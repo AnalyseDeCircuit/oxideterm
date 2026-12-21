@@ -1,6 +1,6 @@
-use alacritty_terminal::{
-    term::{cell::Flags, color::Colors},
-    vte::ansi::{Color, NamedColor, Rgb},
+use oxideterm_terminal_engine::{
+    attributes::{Color, NamedColor, Rgb},
+    screen::{cell::Flags, color::Colors},
 };
 
 use crate::{TerminalAttrs, TerminalColor, TerminalStyleOrigin, TerminalUnderlineStyle};

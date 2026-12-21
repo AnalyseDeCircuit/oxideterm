@@ -47,7 +47,7 @@ cargo check -p oxideterm-gpui-web --target wasm32-unknown-unknown
 
 ### 在 Windows 上放置 ConPTY 运行时
 
-[PTY 加载器](../../../crates/vendor/alacritty-terminal/src/tty/windows/conpty.rs)在可执行文件旁查找 `resources/conpty`，不会从 `PATH` 任意加载 DLL。安装包和便携包会自动放置此资源。标准 x64 开发构建使用：
+[PTY 加载器](../../../crates/terminal/oxideterm-pty/src/tty/windows/conpty.rs)在可执行文件旁查找 `resources/conpty`，不会从 `PATH` 任意加载 DLL。安装包和便携包会自动放置此资源。标准 x64 开发构建使用：
 
 ```sh
 python scripts/release/conpty_runtime.py --target x86_64-pc-windows-msvc --destination target/debug

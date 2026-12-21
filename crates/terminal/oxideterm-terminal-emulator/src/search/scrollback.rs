@@ -1,11 +1,11 @@
 use std::ops::Deref;
 
 use crate::{TerminalSearchMatch, TerminalSearchRange};
-use alacritty_terminal::{
+use oxideterm_terminal_engine::{
     event::EventListener,
     grid::Dimensions,
     index::Line,
-    term::{
+    screen::{
         Term,
         cell::{Cell, Flags},
     },
@@ -149,7 +149,7 @@ impl ColumnMap {
 
 impl SearchRow {
     fn from_grid(
-        row: &alacritty_terminal::grid::Row<Cell>,
+        row: &oxideterm_terminal_engine::grid::Row<Cell>,
         cols: usize,
         across_lines: bool,
         text: &mut String,
@@ -638,9 +638,9 @@ mod tests {
 
     #[test]
     fn search_clamps_requested_columns_to_the_stored_row() {
-        let mut grid = alacritty_terminal::grid::Grid::<Cell>::new(2, 80, 10);
+        let mut grid = oxideterm_terminal_engine::grid::Grid::<Cell>::new(2, 80, 10);
         grid[Line(0)]
-            .cell_mut(alacritty_terminal::index::Column(0))
+            .cell_mut(oxideterm_terminal_engine::index::Column(0))
             .c = 'a';
         grid.scroll_up(&(Line(0)..Line(2)), 1);
         let mut text = String::new();

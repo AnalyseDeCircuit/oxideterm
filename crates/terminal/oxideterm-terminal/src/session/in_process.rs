@@ -147,7 +147,6 @@ impl TerminalSession {
 
 impl InProcessTerminalSession {
     fn finish(&mut self, code: Option<i32>) {
-        self.parser_state.flush_stream_tail();
         self.parser_state.close_recording();
         self.parser_state.retire_transport();
         self.lifecycle = TerminalLifecycle::Exited(code);
@@ -197,6 +196,10 @@ impl TerminalSessionBackend for InProcessTerminalSession {
     fn take_events(&mut self) -> Vec<TerminalEvent> {
         std::mem::take(&mut self.parser_state.pending_events)
     }
+    fn pending_output_flush_delay(&self) -> Option<Duration> {
+        self.parser_state.sync_deadline().map(|at| at.saturating_duration_since(Instant::now()))
+    }
+
     fn read_pending(&mut self) -> bool {
         self.read_pending_with_budget(TerminalDrainBudget::unlimited())
             .changed
@@ -205,6 +208,9 @@ impl TerminalSessionBackend for InProcessTerminalSession {
     fn read_pending_with_budget(&mut self, budget: TerminalDrainBudget) -> TerminalDrainReport {
         let started = Instant::now();
         let mut report = TerminalDrainReport::default();
+        if self.lifecycle.is_running() && self.parser_state.flush_synchronized(false) {
+            report.mark_changed();
+        }
         while self.lifecycle.is_running() && self.parser_state.flush_recording() {
             if budget.time_exhausted(started)
                 || report.events_drained >= budget.max_events
@@ -222,6 +228,11 @@ impl TerminalSessionBackend for InProcessTerminalSession {
                 Ok(event) => event,
                 Err(crossbeam_channel::TryRecvError::Empty) => break,
                 Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                    self.parser_state.flush_stream_tail();
+                    report.mark_changed();
+                    if !self.parser_state.flush_recording() {
+                        break;
+                    }
                     self.finish(None);
                     report.mark_changed();
                     break;
@@ -237,6 +248,14 @@ impl TerminalSessionBackend for InProcessTerminalSession {
                 self.deferred = Some(event);
                 report.budget_exhausted = true;
                 break;
+            }
+            if matches!(event.value(), InProcessEvent::Exit(_)) {
+                self.parser_state.flush_stream_tail();
+                report.mark_changed();
+                if !self.parser_state.flush_recording() {
+                    self.deferred = Some(event);
+                    break;
+                }
             }
             let processing_started = budget.collect_performance_metrics.then(Instant::now);
             self.handle_event(event.into_inner());

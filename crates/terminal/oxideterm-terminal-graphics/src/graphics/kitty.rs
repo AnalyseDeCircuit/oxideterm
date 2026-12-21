@@ -955,9 +955,9 @@ impl GraphicsIngress {
             grid.set_anchor(
                 self.alternate_screen,
                 self.next_placement_serial - 1,
-                Some(alacritty_terminal::index::Point::new(
-                    alacritty_terminal::index::Line(placement.line),
-                    alacritty_terminal::index::Column(placement.col),
+                Some(oxideterm_terminal_engine_core::index::Point::new(
+                    oxideterm_terminal_engine_core::index::Line(placement.line),
+                    oxideterm_terminal_engine_core::index::Column(placement.col),
                 )),
             );
         }

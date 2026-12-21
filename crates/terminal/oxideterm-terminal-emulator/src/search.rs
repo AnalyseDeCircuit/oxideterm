@@ -2,11 +2,11 @@ pub mod scrollback;
 
 use smallvec::SmallVec;
 
-use alacritty_terminal::{
+use oxideterm_terminal_engine::{
     event::EventListener,
     grid::Dimensions,
     index::Line,
-    term::{Term, cell::Flags},
+    screen::{Term, cell::Flags},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,7 +134,7 @@ impl TerminalSearchMatch {
 }
 
 pub fn append_grid_line_text<'a>(
-    cells: impl Iterator<Item = alacritty_terminal::term::cell::CellRef<'a>>,
+    cells: impl Iterator<Item = oxideterm_terminal_engine::screen::cell::CellRef<'a>>,
     line: i32,
     max_cols: usize,
     text: &mut String,

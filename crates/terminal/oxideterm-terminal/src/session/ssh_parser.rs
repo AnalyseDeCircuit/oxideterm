@@ -340,9 +340,7 @@ impl SshParser {
                 if was_active {
                     // Hidden bootstrap output never advanced the frozen prompt's cursor.
                     // Redraw locally so private control bytes do not enter output events or recording.
-                    self.engine
-                        .parser_mut()
-                        .advance(&mut *self.term.lock(), b"\r\x1b[2K");
+                    TerminalEngine::apply_local_ansi(&mut *self.term.lock(), b"\r\x1b[2K");
                 }
                 self.shell_channel.take();
             }
@@ -460,19 +458,47 @@ impl SshParser {
     }
 
     pub(super) fn sync_deadline(&self) -> Option<Instant> {
-        self.engine.sync_deadline()
+        self.engine
+            .sync_deadline()
+            .into_iter()
+            .chain(
+                self.tmux_controller
+                    .as_ref()
+                    .and_then(crate::tmux::TmuxController::sync_deadline),
+            )
+            .min()
     }
 
-    fn flush_synchronized(&mut self, eof: bool) -> bool {
-        if !self
-            .engine
-            .sync_deadline()
-            .is_some_and(|at| eof || at <= Instant::now())
-        {
-            return false;
+    pub(super) fn flush_synchronized(&mut self, eof: bool) -> bool {
+        let mut changed = self.engine.sync_due(eof);
+        if changed {
+            self.advance_display(Input::Flush);
         }
-        self.advance_display(Input::Flush);
-        true
+        if let Some(controller) = &mut self.tmux_controller
+            && controller
+                .sync_deadline()
+                .is_some_and(|at| eof || at <= Instant::now())
+        {
+            let record = self.output_events_enabled
+                || self
+                    .recording_sink
+                    .as_ref()
+                    .is_some_and(oxideterm_audit::RecordingSink::is_enabled);
+            let outcome = controller.flush_synchronized(eof, record, |event| {
+                if let TerminalEvent::Output(bytes) = &event {
+                    if let Some(pending) = &self.recording_pending {
+                        pending.lock().expect("SSH recording output").output(bytes);
+                    }
+                    if !self.output_events_enabled {
+                        return;
+                    }
+                }
+                self.pending_events.push(event);
+            });
+            changed |= outcome.changed;
+            self.queue_internal_tmux_commands(outcome.commands, outcome.replies);
+        }
+        changed
     }
 
     fn advance_display(&mut self, input: Input<'_>) {
@@ -647,11 +673,12 @@ impl SshParser {
 
     pub(super) fn feed_utf8_terminal_output(&mut self, bytes: &[u8]) {
         self.push_output_event(bytes);
-        let mut term = self.term.lock();
-        self.shell_integration
-            .advance(self.engine.parser_mut(), &mut *term, bytes, |event| {
-                self.pending_events.push(event);
-            });
+        display::display_notice(
+            &mut self.shell_integration,
+            &self.term,
+            &mut self.pending_events,
+            bytes,
+        );
     }
 
     pub(super) fn handle_alacritty_event(&mut self, event: AlacEvent) -> bool {
@@ -1141,14 +1168,15 @@ impl SshParser {
             cell_width: resize.cell_width,
             cell_height: resize.cell_height,
         };
-        {
+        let replies = {
             let mut term = self.term.lock();
             term.resize(size);
             self.shell_integration
                 .reflow_command_marks(&term, |event| self.pending_events.push(event));
-            for event in self.engine.synchronize_grid() {
-                self.graphics.handle_event(event);
-            }
+            self.engine.sync_graphics(&mut self.graphics)
+        };
+        for reply in replies {
+            self.write_protocol_bytes(&reply)?;
         }
         if grid_changed {
             if let Some(pending) = &self.recording_pending {

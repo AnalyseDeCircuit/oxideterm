@@ -1,8 +1,7 @@
 //! A transport-independent terminal grid, parser, and snapshot renderer.
 
-mod clear;
 pub mod convert;
-pub use clear::clear_terminal_buffer;
+pub use oxideterm_terminal_engine::clear_terminal_buffer;
 mod emulator;
 pub mod graphics;
 mod grid_text;
@@ -14,7 +13,6 @@ pub mod selection;
 pub mod size;
 mod snapshot;
 
-pub use alacritty_terminal::term::{ClipboardType, TermMode, UnicodeWidthPolicy};
 pub use emulator::{TerminalEmulator, TerminalEmulatorEvent, TerminalEmulatorEvents};
 pub use graphics::{TerminalGraphicsState, terminal_image_data_bytes};
 pub use grid_text::{
@@ -26,6 +24,8 @@ pub use logical_viewport::{
     LogicalViewportAnchor, LogicalViewportRequest, MAX_LOGICAL_CHAIN_SEGMENTS,
     MAX_LOGICAL_VIEWPORT_SEGMENTS, capture_logical_viewport_from_term,
 };
+pub use oxideterm_terminal_engine::screen::{ClipboardType, TermMode};
+pub use oxideterm_terminal_engine::unicode::UnicodeWidthPolicy;
 pub use palette::TerminalPalette;
 pub use search::{TerminalSearchMatch, TerminalSearchRange};
 pub use selection::TerminalSelectionRange;

@@ -192,7 +192,6 @@ impl EtTerminalSession {
         if !self.lifecycle.is_running() {
             return;
         }
-        self.parser_state.flush_stream_tail();
         if confirmed {
             self.parser_state.close_recording();
         } else {
@@ -484,16 +483,12 @@ macro_rules! stream_grid_methods {
             }
             let term = self.parser_state.display_term();
             let mut term = term.lock();
-            let snapshot = snapshot_from_term(
-                &term,
+            oxideterm_terminal_emulator::convert::snapshot_consuming_damage(
+                &mut term,
                 size,
                 &self.parser_state.graphics,
                 &self.parser_state.palette,
-            );
-            // Reset under the same lock so the stamped snapshot is an exact
-            // baseline and later output accumulates fresh damage.
-            term.reset_damage();
-            snapshot
+            )
         }
 
         fn snapshot_incremental(&self, previous: &TerminalSnapshot) -> TerminalSnapshot {
@@ -608,6 +603,10 @@ impl TerminalSessionBackend for EtTerminalSession {
     fn take_events(&mut self) -> Vec<TerminalEvent> {
         std::mem::take(&mut self.parser_state.pending_events)
     }
+    fn pending_output_flush_delay(&self) -> Option<Duration> {
+        self.parser_state.sync_deadline().map(|at| at.saturating_duration_since(Instant::now()))
+    }
+
     fn read_pending(&mut self) -> bool {
         self.read_pending_with_budget(TerminalDrainBudget::unlimited())
             .changed
@@ -616,6 +615,9 @@ impl TerminalSessionBackend for EtTerminalSession {
     fn read_pending_with_budget(&mut self, budget: TerminalDrainBudget) -> TerminalDrainReport {
         let started = Instant::now();
         let mut report = TerminalDrainReport::default();
+        if self.lifecycle.is_running() && self.parser_state.flush_synchronized(false) {
+            report.mark_changed();
+        }
         while self.lifecycle.is_running() && self.parser_state.flush_recording() {
             if budget.time_exhausted(started)
                 || report.events_drained >= budget.max_events
@@ -633,6 +635,11 @@ impl TerminalSessionBackend for EtTerminalSession {
                 Ok(event) => event,
                 Err(crossbeam_channel::TryRecvError::Empty) => break,
                 Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                    self.parser_state.flush_stream_tail();
+                    report.mark_changed();
+                    if !self.parser_state.flush_recording() {
+                        break;
+                    }
                     self.finish(false, None);
                     report.mark_changed();
                     break;
@@ -648,6 +655,14 @@ impl TerminalSessionBackend for EtTerminalSession {
                 self.deferred = Some(event);
                 report.budget_exhausted = true;
                 break;
+            }
+            if matches!(event.value(), EtSessionEvent::Closed(_) | EtSessionEvent::Failed(_)) {
+                self.parser_state.flush_stream_tail();
+                report.mark_changed();
+                if !self.parser_state.flush_recording() {
+                    self.deferred = Some(event);
+                    break;
+                }
             }
             let processing_started = budget.collect_performance_metrics.then(Instant::now);
             self.handle_event(event.into_inner());
@@ -984,7 +999,8 @@ mod et_terminal_tests {
                 .send_control(ConnectionStateChanged(EtConnectionStatus::Connected))
                 .is_ok()
         );
-        assert!(events.send_async(output(b"second"), 6).await.is_ok());
+        let last = b"\x1b[?2026hsecond";
+        assert!(events.send_async(output(last), last.len()).await.is_ok());
         assert!(events.send_control(ExitStatus(17)).is_ok());
         assert!(
             events

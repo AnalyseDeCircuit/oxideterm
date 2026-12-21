@@ -1,12 +1,14 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use alacritty_terminal::{
+use oxideterm_terminal_engine::{
+    OXIDETERM_REMOTE_METADATA_OSC, ShellEvent, ShellInput, TerminalParser,
+};
+use oxideterm_terminal_engine::{
     event::EventListener,
     grid::Dimensions,
     index::Line,
-    term::{Term, TermMode, cell::Flags},
+    screen::{Term, TermMode, cell::Flags},
 };
-use oxideterm_terminal_engine::{OXIDETERM_REMOTE_METADATA_OSC, ShellEvent, TerminalParser};
 use zeroize::Zeroizing;
 
 mod reflow;
@@ -219,7 +221,13 @@ impl TerminalShellIntegration {
         bytes: &[u8],
         mut emit: impl FnMut(crate::TerminalEvent),
     ) -> bool {
-        self.advance_inner(parser, term, bytes, None, &mut emit)
+        self.advance_inner(
+            parser,
+            term,
+            ShellInput::new(bytes, None, None),
+            None,
+            &mut emit,
+        )
     }
 
     /// Advance terminal state and return bytes that are safe to persist in a recording.
@@ -227,21 +235,37 @@ impl TerminalShellIntegration {
         &mut self,
         parser: &mut TerminalParser,
         term: &mut Term<T>,
-        bytes: &[u8],
+        input: ShellInput<'_>,
         mut emit: impl FnMut(crate::TerminalEvent),
     ) -> (bool, Vec<u8>) {
         // Recording retains ordinary terminal protocols but excludes private
         // OSC 7719, whose clipboard payload can contain invisible user text.
-        let mut recordable = Vec::with_capacity(bytes.len());
-        let changed = self.advance_inner(parser, term, bytes, Some(&mut recordable), &mut emit);
+        let mut recordable = Vec::with_capacity(input.bytes().len());
+        let changed = self.advance_inner(parser, term, input, Some(&mut recordable), &mut emit);
         (changed, recordable)
+    }
+
+    pub(crate) fn advance_observed<T: EventListener>(
+        &mut self,
+        parser: &mut TerminalParser,
+        term: &mut Term<T>,
+        input: ShellInput<'_>,
+        capture: bool,
+        mut emit: impl FnMut(crate::TerminalEvent),
+    ) -> Vec<u8> {
+        if capture {
+            self.advance_with_recording(parser, term, input, emit).1
+        } else {
+            self.advance_inner(parser, term, input, None, &mut emit);
+            Vec::new()
+        }
     }
 
     fn advance_inner<T: EventListener>(
         &mut self,
         parser: &mut TerminalParser,
         term: &mut Term<T>,
-        bytes: &[u8],
+        bytes: ShellInput<'_>,
         recordable: Option<&mut Vec<u8>>,
         emit: &mut impl FnMut(crate::TerminalEvent),
     ) -> bool {
@@ -1022,7 +1046,7 @@ pub(crate) fn text_between_positions<T: EventListener>(
             }
         }
         let wrapped = row
-            .cell(alacritty_terminal::index::Column(term.columns() - 1))
+            .cell(oxideterm_terminal_engine::index::Column(term.columns() - 1))
             .flags
             .contains(Flags::WRAPLINE);
         let segment = if wrapped {

@@ -1,5 +1,11 @@
+mod state;
+pub use state::{
+    GraphicsTarget, GraphicsView, TerminalGraphicsState, TerminalImageSnapshot,
+    terminal_image_data_bytes,
+};
+
 use crate::TerminalSize;
-use alacritty_terminal::{event::EventListener, term::Term};
+use oxideterm_terminal_engine_core::{event::EventListener, screen::Term};
 use oxideterm_terminal_graphics::{GraphicsCursor, TerminalGraphicsEvent};
 
 pub fn apply_graphics_terminal_event<T: EventListener>(

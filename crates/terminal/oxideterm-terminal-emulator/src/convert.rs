@@ -1,14 +1,14 @@
+use oxideterm_terminal_engine::damage::{self, FrameBasis, FrameUpdate, Request, ViewportShift};
+#[cfg(test)]
+use oxideterm_terminal_engine::grid::Scroll;
 use std::sync::Arc;
 
-use alacritty_terminal::{
+use oxideterm_terminal_engine::screen::color::Colors;
+use oxideterm_terminal_engine::{
     event::EventListener,
-    grid::{Dimensions, Scroll},
+    grid::Dimensions,
     index::Line,
-    term::{
-        Term, TermDamage,
-        cell::{Cell as AlacrittyCell, Flags},
-        color::Colors,
-    },
+    screen::{Term, cell::Flags},
 };
 
 use crate::{
@@ -35,6 +35,17 @@ pub fn snapshot_from_term<T: EventListener>(
     )
 }
 
+pub fn snapshot_consuming_damage<T: EventListener>(
+    term: &mut Term<T>,
+    size: TerminalSize,
+    graphics: &TerminalGraphicsState,
+    palette: &TerminalPalette,
+) -> TerminalSnapshot {
+    damage::capture_full(term, |term| {
+        snapshot_from_term(term, size, graphics, palette)
+    })
+}
+
 pub fn incremental_snapshot_from_term<T: EventListener>(
     term: &mut Term<T>,
     size: TerminalSize,
@@ -42,71 +53,77 @@ pub fn incremental_snapshot_from_term<T: EventListener>(
     palette: &TerminalPalette,
     previous: &TerminalSnapshot,
 ) -> TerminalSnapshot {
-    let scrollback_lines = term.total_lines().saturating_sub(term.screen_lines());
-    let display_offset = term.grid().display_offset().min(scrollback_lines);
-    let shape_compatible = previous.cols == size.cols
-        && previous.rows == size.rows
-        && previous.display_offset == display_offset
-        && previous.lines.len() == size.rows;
+    update_snapshot(term, size, graphics, palette, previous, Request::Output)
+}
 
-    // Prune the selection when pending damage overwrote its text, before the
-    // same damage is consumed for row reuse.
-    crate::selection::prune_term_selection_on_damage(term, previous);
-    let (dirty_rows, scroll_up) = match term.damage() {
-        TermDamage::Full => (None, None),
-        TermDamage::ScrollUp { lines, damage } => (
-            Some(
-                damage
-                    .filter(|line| line.is_damaged() && line.line < size.rows)
-                    .map(|line| line.line)
-                    .collect::<Vec<_>>(),
-            ),
-            Some(lines),
-        ),
-        TermDamage::Partial(damage) => (
-            Some(
-                damage
-                    .filter(|line| line.is_damaged() && line.line < size.rows)
-                    .map(|line| line.line)
-                    .collect::<Vec<_>>(),
-            ),
-            None,
-        ),
+pub fn scroll_snapshot_from_term<T: EventListener>(
+    term: &mut Term<T>,
+    size: TerminalSize,
+    graphics: &TerminalGraphicsState,
+    palette: &TerminalPalette,
+    delta: i32,
+    previous: &TerminalSnapshot,
+) -> TerminalSnapshot {
+    update_snapshot(
+        term,
+        size,
+        graphics,
+        palette,
+        previous,
+        Request::Scroll(delta),
+    )
+}
+
+fn update_snapshot<T: EventListener>(
+    term: &mut Term<T>,
+    size: TerminalSize,
+    graphics: &TerminalGraphicsState,
+    palette: &TerminalPalette,
+    previous: &TerminalSnapshot,
+    request: Request,
+) -> TerminalSnapshot {
+    let basis = FrameBasis {
+        cols: previous.cols,
+        rows: previous.rows,
+        line_count: previous.lines.len(),
+        display_offset: previous.display_offset,
+        scrollback_lines: previous.scrollback_lines,
     };
-    term.reset_damage();
-
-    if let (Some(scroll_up), Some(dirty_rows)) = (scroll_up, dirty_rows.as_deref())
-        && shape_compatible
-        && display_offset == 0
-        && scroll_up < size.rows
-    {
-        return snapshot_from_term_after_scroll_up(
-            term,
-            size,
-            graphics,
-            palette,
-            scrollback_lines,
-            scroll_up,
-            dirty_rows,
-            previous,
-        );
-    }
-
-    let compatible = shape_compatible && previous.scrollback_lines == scrollback_lines;
-    if !compatible || dirty_rows.is_none() || scroll_up.is_some() {
-        return snapshot_from_term_with_display_offset(
-            term,
-            size,
-            graphics,
-            palette,
-            display_offset,
-            size.rows,
-            Some(previous),
-        );
-    }
-
+    let update = damage::take_update(term, size, basis, request, |term, damage| {
+        crate::selection::selection_overwritten(term, previous, damage)
+    });
+    let scrollback_lines = term.grid().history_size();
+    let display_offset = term.grid().display_offset().min(scrollback_lines);
+    let dirty_rows = match update {
+        FrameUpdate::Full => {
+            return snapshot_from_term_with_display_offset(
+                term,
+                size,
+                graphics,
+                palette,
+                display_offset,
+                size.rows,
+                Some(previous),
+            );
+        }
+        FrameUpdate::ScrollUp { lines, rebuild } => {
+            return snapshot_from_term_after_scroll_up(
+                term,
+                size,
+                graphics,
+                palette,
+                scrollback_lines,
+                lines,
+                rebuild,
+                previous,
+            );
+        }
+        FrameUpdate::Viewport(shift) => {
+            return viewport_snapshot(term, size, graphics, palette, previous, shift);
+        }
+        FrameUpdate::Rows(rows) => rows,
+    };
     let mut snapshot = previous.clone();
-    let dirty_rows = dirty_rows.expect("partial terminal damage must contain row indexes");
     let mut blank_cells = None;
     for &row in &dirty_rows {
         let line_id = snapshot.lines[row].line_id;
@@ -134,20 +151,14 @@ fn snapshot_from_term_after_scroll_up<T: EventListener>(
     palette: &TerminalPalette,
     scrollback_lines: usize,
     scroll_up: usize,
-    dirty_rows: &[usize],
+    rebuild_rows: Vec<bool>,
     previous: &TerminalSnapshot,
 ) -> TerminalSnapshot {
-    let mut rebuild_rows = vec![false; size.rows];
-    rebuild_rows[size.rows - scroll_up..].fill(true);
-    for &dirty_row in dirty_rows {
-        // Damage can be recorded on either side of one or more scrolls. Rebuilding every possible
-        // destination keeps the transform correct without adding per-cell generations to parsing.
-        let first_possible_row = dirty_row.saturating_sub(scroll_up);
-        let last_possible_row = dirty_row.min(size.rows - 1);
-        rebuild_rows[first_possible_row..=last_possible_row].fill(true);
-    }
-
     let mut snapshot = previous.clone();
+    snapshot.cursor_row = previous
+        .cursor_row
+        .checked_sub(scroll_up)
+        .unwrap_or(usize::MAX);
     snapshot.display_offset = 0;
     snapshot.scrollback_lines = scrollback_lines;
     let mut dirty_rows = Vec::new();
@@ -171,72 +182,22 @@ fn snapshot_from_term_after_scroll_up<T: EventListener>(
     snapshot
 }
 
-pub fn scroll_snapshot_from_term<T: EventListener>(
-    term: &mut Term<T>,
+fn viewport_snapshot<T: EventListener>(
+    term: &Term<T>,
     size: TerminalSize,
     graphics: &TerminalGraphicsState,
     palette: &TerminalPalette,
-    delta: i32,
     previous: &TerminalSnapshot,
+    shift: ViewportShift,
 ) -> TerminalSnapshot {
-    // Pruning must see pending output damage before the scroll repaints.
-    crate::selection::prune_term_selection_on_damage(term, previous);
-    // The parser can advance before the UI observes its wakeup. Capture damage
-    // under the same terminal lock, before scrolling adds full-viewport damage.
-    let previous_offset = term.grid().display_offset();
-    let dirty_rows = match term.damage() {
-        TermDamage::Partial(damage) => {
-            let mut dirty_rows = vec![false; size.rows];
-            for line in damage {
-                if let Some(dirty) = dirty_rows.get_mut(line.line) {
-                    *dirty = true;
-                }
-            }
-            Some(dirty_rows)
-        }
-        TermDamage::Full | TermDamage::ScrollUp { .. } => None,
-    };
-    if delta != 0 {
-        term.scroll_display(Scroll::Delta(delta));
-    }
-
-    let scrollback_lines = term.total_lines().saturating_sub(term.screen_lines());
+    let scrollback_lines = term.grid().history_size();
     let display_offset = term.grid().display_offset().min(scrollback_lines);
-    let compatible = previous.cols == size.cols
-        && previous.rows == size.rows
-        && previous.display_offset == previous_offset
-        && previous.scrollback_lines == scrollback_lines
-        && previous.lines.len() == size.rows;
-    let offset_distance = previous.display_offset.abs_diff(display_offset);
-    if !compatible || dirty_rows.is_none() || offset_distance >= size.rows {
-        let snapshot = snapshot_from_term_with_display_offset(
-            term,
-            size,
-            graphics,
-            palette,
-            display_offset,
-            size.rows,
-            Some(previous),
-        );
-        term.reset_damage();
-        return snapshot;
-    }
-
-    let dirty_rows = dirty_rows.expect("partial damage permits row reuse");
-    let previous_row_index = |row: usize| {
-        if display_offset >= previous.display_offset {
-            row.checked_sub(offset_distance)
-        } else {
-            row.checked_add(offset_distance)
-                .filter(|row| *row < previous.lines.len())
-        }
-    };
     let mut rebuilt_rows = Vec::new();
     let mut blank_cells = None;
     let lines = (0..size.rows)
         .map(|row| {
-            previous_row_index(row)
-                .filter(|previous_row| !dirty_rows[*previous_row])
+            shift
+                .reusable_source(row)
                 .and_then(|previous_row| previous.lines.get(previous_row))
                 .cloned()
                 .unwrap_or_else(|| {
@@ -254,12 +215,7 @@ pub fn scroll_snapshot_from_term<T: EventListener>(
         .collect::<Vec<_>>();
 
     // Only overlapping rows without pending damage retain their shared cell buffers.
-    let mapped_cursor_row = if display_offset >= previous.display_offset {
-        previous.cursor_row.checked_add(offset_distance)
-    } else {
-        previous.cursor_row.checked_sub(offset_distance)
-    }
-    .unwrap_or(usize::MAX);
+    let mapped_cursor_row = shift.map_cursor(previous.cursor_row).unwrap_or(usize::MAX);
     let mut snapshot = TerminalSnapshot {
         row_reuse: None,
         logical_context: previous.logical_context.clone(),
@@ -283,7 +239,6 @@ pub fn scroll_snapshot_from_term<T: EventListener>(
         display_offset,
         rebuilt_rows,
     );
-    term.reset_damage();
     snapshot
 }
 
@@ -378,97 +333,39 @@ fn snapshot_row_from_term<T: EventListener>(
     row: usize,
     blank_cells: &mut Option<Arc<Vec<TerminalCell>>>,
 ) -> TerminalRow {
-    let source =
-        snapshot_row_source(term, size, display_offset, row).unwrap_or(SnapshotRowSource {
-            source_id: 0,
-            populated_cols: 0,
-        });
-    if source.populated_cols == 0 {
-        // Rows retain distinct identities. Cursor edits detach just their own buffer
-        // through TerminalRow::cells_mut; palette changes get a fresh frame-local cache.
-        let cells = blank_cells.get_or_insert_with(|| {
-            Arc::new(vec![
-                default_terminal_cell(palette, term.colors());
-                size.cols
-            ])
-        });
-        return TerminalRow {
-            line_id: 0,
-            source_id: source.source_id,
-            absolute_line: row as i64 - display_offset as i64,
-            wrapped: false,
-            active_input: false,
-            signature: 0,
-            cells: Arc::clone(cells),
-        };
-    }
-    snapshot_row_from_source(term, size, palette, display_offset, row, source)
-}
-
-#[derive(Clone, Copy)]
-struct SnapshotRowSource {
-    source_id: usize,
-    populated_cols: usize,
-}
-
-fn snapshot_row_source<T: EventListener>(
-    term: &Term<T>,
-    size: TerminalSize,
-    display_offset: usize,
-    row: usize,
-) -> Option<SnapshotRowSource> {
     let grid_line = row as i32 - display_offset as i32;
-    if grid_line < -(term.grid().history_size() as i32) || grid_line >= term.screen_lines() as i32 {
-        return None;
-    }
-
-    let terminal_row = &term.grid()[Line(grid_line)];
-    let default_cell = AlacrittyCell::default();
-    let populated_cols = terminal_row
-        .iter()
-        .take(size.cols)
-        .rposition(|cell| cell != &default_cell)
-        .map_or(0, |column| column + 1);
-    Some(SnapshotRowSource {
-        // Emulator-owned identity survives scrolling and cannot alias recycled cell storage.
-        source_id: terminal_row.identity(),
-        populated_cols,
-    })
-}
-
-fn snapshot_row_from_source<T: EventListener>(
-    term: &Term<T>,
-    size: TerminalSize,
-    palette: &TerminalPalette,
-    display_offset: usize,
-    row: usize,
-    source: SnapshotRowSource,
-) -> TerminalRow {
-    let grid_line = row as i32 - display_offset as i32;
-    let terminal_row = &term.grid()[Line(grid_line)];
+    let grid = term.grid();
+    let source = (grid_line >= -(grid.history_size() as i32)
+        && grid_line < term.screen_lines() as i32)
+        .then(|| &grid[Line(grid_line)]);
     let overrides = term.colors();
-    let mut cells = Vec::with_capacity(size.cols);
-    let wrapped = append_styled_cells(
-        &mut cells,
-        terminal_row.iter().take(source.populated_cols),
-        palette,
-        overrides,
-    );
-    cells.resize(size.cols, default_terminal_cell(palette, overrides));
+    let (cells, wrapped) =
+        if let Some(content) = source.and_then(|line| line.display_cells(size.cols)) {
+            let mut cells = Vec::with_capacity(size.cols);
+            let wrapped = append_styled_cells(&mut cells, content, palette, overrides);
+            cells.resize(size.cols, default_terminal_cell(palette, overrides));
+            (Arc::new(cells), wrapped)
+        } else {
+            // Preserve row identity while sharing the frame's empty cell buffer.
+            let cells = blank_cells.get_or_insert_with(|| {
+                Arc::new(vec![default_terminal_cell(palette, overrides); size.cols])
+            });
+            (Arc::clone(cells), false)
+        };
     TerminalRow {
         line_id: 0,
-        source_id: source.source_id,
+        source_id: source.map_or(0, |line| line.identity()),
         absolute_line: i64::from(grid_line),
         wrapped,
         active_input: false,
         signature: 0,
-        cells: Arc::new(cells),
+        cells,
     }
 }
 
 pub(crate) fn append_styled_cells<'a>(
     cells: &mut Vec<TerminalCell>,
-    source: impl Iterator<Item = alacritty_terminal::term::cell::CellRef<'a>>,
+    source: impl Iterator<Item = oxideterm_terminal_engine::screen::cell::CellRef<'a>>,
     palette: &TerminalPalette,
     overrides: &Colors,
 ) -> bool {
@@ -638,7 +535,9 @@ fn refresh_snapshot_metadata<T: EventListener>(
     snapshot.cursor_col = cursor_col;
     snapshot.cursor_row = cursor_row;
     snapshot.cursor_shape = content.cursor.shape.into();
-    snapshot.images = graphics.visible_images(display_offset, snapshot.lines.len());
+    snapshot.images = graphics
+        .view()
+        .visible_images(display_offset, snapshot.lines.len());
     resolve_sixel_backgrounds(&mut snapshot.images, palette, term.colors());
     // New rows and metadata changes share a single hash pass after cursor/input flags are final.
     // Shared, unchanged rows retain their signatures without visiting their cells.

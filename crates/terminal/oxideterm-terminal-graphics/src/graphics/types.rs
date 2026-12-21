@@ -301,13 +301,13 @@ pub struct SixelPlacement {
     pub clip_right: usize,
     pub column_offset: i64,
     /// Opaque Sixel backgrounds are resolved against the terminal palette in snapshots.
-    pub background: Option<alacritty_terminal::vte::ansi::Color>,
+    pub background: Option<oxideterm_terminal_engine_core::attributes::Color>,
 }
 
 impl SixelPlacement {
     pub fn background_rgb(&self) -> Option<[u8; 3]> {
         match self.background {
-            Some(alacritty_terminal::vte::ansi::Color::Spec(rgb)) => Some([rgb.r, rgb.g, rgb.b]),
+            Some(oxideterm_terminal_engine_core::attributes::Color::Spec(rgb)) => Some([rgb.r, rgb.g, rgb.b]),
             _ => None,
         }
     }
@@ -444,7 +444,7 @@ pub struct GraphicsIngress {
     sixel_placements: Vec<TerminalImagePlacement>,
     sixel_state: Option<Box<SixelState>>,
     next_placement_serial: u64,
-    grid_events: Option<alacritty_terminal::term::graphics::GraphicsGridEvents>,
+    grid_events: Option<oxideterm_terminal_engine_core::screen::graphics::GraphicsGridEvents>,
     alternate_screen: bool,
     placeholder_rows: HashMap<(bool, i32), Vec<IndexedPlaceholder>>,
     placeholder_rendered: HashMap<u64, TerminalImagePlacement>,

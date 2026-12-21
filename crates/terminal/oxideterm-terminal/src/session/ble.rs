@@ -686,6 +686,7 @@ impl BleSession {
                 Err(crossbeam_channel::TryRecvError::Empty) => break,
                 Err(crossbeam_channel::TryRecvError::Disconnected) => {
                     if self.lifecycle.is_running() {
+                        self.finish_display();
                         if let Some(sink) = &self.recording_sink {
                             sink.interrupt();
                         }
@@ -706,6 +707,23 @@ impl BleSession {
                 break;
             }
 
+            if self.lifecycle.is_running()
+                && matches!(
+                    event.value(),
+                    BleWorkerEvent::Failed(_) | BleWorkerEvent::Closed
+                )
+            {
+                self.finish_display();
+                report.mark_changed();
+                if self
+                    .recording_pending
+                    .as_mut()
+                    .is_some_and(|pending| !pending.flush())
+                {
+                    self.output_queue.push_front(event);
+                    break;
+                }
+            }
             match event.into_inner() {
                 BleWorkerEvent::Connected => {
                     self.connected = true;
@@ -795,31 +813,11 @@ impl BleSession {
         for kind in self.magic_scan.scan(&terminal_bytes) {
             self.pending_events.push(TerminalEvent::MagicDetected(kind));
         }
-        let protocol_responses = SessionDisplay {
-            shell: &mut self.shell_integration,
-            graphics: &mut self.graphics,
-            events: &mut self.pending_events,
-            triggers: self.trigger_stream.as_mut(),
-            decoder: Some((&mut self.encoding_detector, &mut self.output_decoder)),
-            line_endings: None,
-            prompts: None,
-            recording: self.recording_sink.as_ref().filter(|_| remote_output),
-            emit_output: remote_output && self.output_events_enabled,
-        }
-        .dispatch(
-            &mut self.engine,
-            &self.term,
-            self.resize,
-            Input::Bytes(&terminal_bytes),
-            |output| {
-                if let Some(pending) = &mut self.recording_pending {
-                    pending.output(output);
-                }
-            },
-        );
-        for response in protocol_responses {
-            let _ = self.write_protocol_bytes(&response);
-        }
+        self.advance_display(if remote_output {
+            Input::Bytes(&terminal_bytes)
+        } else {
+            Input::Local(&terminal_bytes)
+        });
     }
 
     fn process_terminal_output<'a>(&self, bytes: &'a [u8]) -> std::borrow::Cow<'a, [u8]> {
@@ -897,14 +895,15 @@ impl TerminalSessionBackend for BleSession {
             cell_width: resize.cell_width,
             cell_height: resize.cell_height,
         };
-        {
+        let replies = {
             let mut term = self.term.lock();
             term.resize(size);
             self.shell_integration
                 .reflow_command_marks(&term, |event| self.pending_events.push(event));
-            for event in self.engine.synchronize_grid() {
-                self.graphics.handle_event(event);
-            }
+            self.engine.sync_graphics(&mut self.graphics)
+        };
+        for reply in replies {
+            self.write_protocol_bytes(&reply)?;
         }
         if grid_changed {
             if let Some(pending) = &mut self.recording_pending {

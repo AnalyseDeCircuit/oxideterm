@@ -1,7 +1,7 @@
-use alacritty_terminal::{
+use oxideterm_terminal_engine::{
     index::{Column, Line, Point, Side},
+    screen::{LineDamageBounds, Term, TermDamage, cell::Flags},
     selection::{Selection, SelectionRange, SelectionType},
-    term::{LineDamageBounds, Term, TermDamage, cell::Flags},
 };
 
 use crate::TerminalSnapshot;
@@ -80,22 +80,30 @@ pub fn term_selection<T>(term: &Term<T>) -> Option<TerminalSelectionRange> {
 /// selection size, so a whole-scrollback selection costs no more than a
 /// one-word one.
 pub fn prune_term_selection_on_damage<T>(term: &mut Term<T>, previous: &TerminalSnapshot) {
+    if term.selection.is_some()
+        && term.inspect_damage(|term, damage| selection_overwritten(term, previous, damage))
+    {
+        term.selection = None;
+    }
+}
+
+pub(crate) fn selection_overwritten<T>(
+    term: &Term<T>,
+    previous: &TerminalSnapshot,
+    damage: TermDamage<'_>,
+) -> bool {
     let Some(range) = term
         .selection
         .as_ref()
         .and_then(|selection| selection.to_range(term))
     else {
-        return;
+        return false;
     };
     let display_offset = term.grid().display_offset();
     let cursor = term.grid().cursor.point;
     let previous_cursor = previous_cursor_point(previous);
 
-    // Damage is folded into owned rows while the damage state holds its
-    // borrow; the grid is compared afterwards.
-    let mut damaged_rows = Vec::new();
-    let mut clear = false;
-    match term.damage() {
+    match damage {
         TermDamage::Partial(mut entries) => {
             for entry in &mut entries {
                 // Damage rows are snapshot rows at the current display
@@ -113,15 +121,18 @@ pub fn prune_term_selection_on_damage<T>(term: &mut Term<T>, previous: &Terminal
                 }
                 match previous_row_for_line(previous, line) {
                     Some(previous_row) => {
-                        damaged_rows.push(DamagedRow::new(&range, line, left, right, previous_row));
+                        if DamagedRow::new(&range, line, left, right, previous_row)
+                            .text_changed_from(term, previous)
+                        {
+                            return true;
+                        }
                     }
                     None if !is_cursor_repaint(entry, line, cursor, previous_cursor) => {
                         // The published frame never showed this row, so text
                         // identity cannot be checked; trust the write, but
                         // keep pure cursor repaints from erasing selections
                         // near an off-screen prompt.
-                        clear = true;
-                        break;
+                        return true;
                     }
                     None => {}
                 }
@@ -144,7 +155,11 @@ pub fn prune_term_selection_on_damage<T>(term: &mut Term<T>, previous: &Terminal
                 };
                 let (left, right) =
                     selection_columns_on_line(&range, line).unwrap_or((0, usize::MAX));
-                damaged_rows.push(DamagedRow::new(&range, line, left, right, previous_row));
+                if DamagedRow::new(&range, line, left, right, previous_row)
+                    .text_changed_from(term, previous)
+                {
+                    return true;
+                }
             }
         }
         // Full damage cannot tell overwrites from scrolls, repaints, or mode
@@ -152,13 +167,7 @@ pub fn prune_term_selection_on_damage<T>(term: &mut Term<T>, previous: &Terminal
         TermDamage::Full => {}
     }
 
-    if clear
-        || damaged_rows
-            .iter()
-            .any(|row| row.text_changed_from(term, previous))
-    {
-        term.selection = None;
-    }
+    false
 }
 
 /// A damaged row inside the selection, resolved against the published frame.

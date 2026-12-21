@@ -91,7 +91,7 @@ macro_rules! raw_stream_backend_methods {
     }
 
     fn pending_output_flush_delay(&self) -> Option<Duration> {
-        self.modem_consumer.pending_plain_output_delay()
+        self.modem_consumer.pending_plain_output_delay().into_iter().chain(self.engine.sync_delay()).min()
     }
 
     fn process_info(&self) -> TerminalProcessInfo {
@@ -106,6 +106,10 @@ macro_rules! raw_stream_backend_methods {
     fn read_pending_with_budget(&mut self, budget: TerminalDrainBudget) -> TerminalDrainReport {
         let started = Instant::now();
         let mut report = self.drain_worker_events_with_budget(budget);
+        if self.engine.sync_due(false) {
+            self.advance_display(Input::Flush);
+            report.mark_changed();
+        }
         if self.flush_buffered_modem_output() {
             report.mark_changed();
         }
@@ -282,8 +286,8 @@ macro_rules! raw_stream_backend_methods {
 
     fn snapshot_consuming_damage(&self) -> TerminalSnapshot {
         let mut term = self.term.lock();
-        let snapshot = snapshot_from_term(
-            &term,
+        oxideterm_terminal_emulator::convert::snapshot_consuming_damage(
+            &mut term,
             TerminalSize {
                 cols: self.resize.cols,
                 rows: self.resize.rows,
@@ -292,11 +296,7 @@ macro_rules! raw_stream_backend_methods {
             },
             &self.graphics,
             &self.palette,
-        );
-        // Reset under the same lock so the stamped snapshot is an exact
-        // baseline and later output accumulates fresh damage.
-        term.reset_damage();
-        snapshot
+        )
     }
 
     fn snapshot_incremental(&self, previous: &TerminalSnapshot) -> TerminalSnapshot {
@@ -393,6 +393,47 @@ macro_rules! raw_stream_backend_methods {
 /// Inherent byte-stream methods shared verbatim by SerialSession and BleSession.
 macro_rules! raw_stream_inherent_methods {
 () => {
+    fn finish_display(&mut self) {
+        let tail = self.modem_consumer.flush_pending_plain_output();
+        if !tail.is_empty() {
+            self.handle_modem_consumer_events(tail);
+        }
+        if self.engine.sync_due(true) {
+            self.advance_display(Input::Flush);
+        }
+        self.engine.end_stream();
+    }
+
+    fn advance_display(&mut self, input: Input<'_>) {
+        let protocol_responses = SessionDisplay {
+            shell: &mut self.shell_integration,
+            graphics: &mut self.graphics,
+            events: &mut self.pending_events,
+            triggers: self.trigger_stream.as_mut(),
+            decoder: Some((&mut self.encoding_detector, &mut self.output_decoder)),
+            line_endings: None,
+            prompts: None,
+            recording: self.recording_sink.as_ref(),
+            emit_output: self.output_events_enabled,
+        }
+        .dispatch(
+            &mut self.engine,
+            &self.term,
+            self.resize,
+            input,
+            |output| {
+                if let Some(pending) = &mut self.recording_pending {
+                    pending.output(output);
+                } else if let Some(sink) = &self.recording_sink {
+                    sink.record_output(output);
+                }
+            },
+        );
+        for response in protocol_responses {
+            let _ = self.write_protocol_bytes(&response);
+        }
+    }
+
     fn feed_plain_transport_output(&mut self, bytes: &[u8]) {
         self.feed_display_output(bytes, true);
     }
@@ -404,11 +445,12 @@ macro_rules! raw_stream_inherent_methods {
 
     fn feed_utf8_terminal_output(&mut self, bytes: &[u8]) {
         self.push_output_event(bytes);
-        let mut term = self.term.lock();
-        self.shell_integration
-            .advance(self.engine.parser_mut(), &mut *term, bytes, |event| {
-                self.pending_events.push(event);
-            });
+        display::display_notice(
+            &mut self.shell_integration,
+            &self.term,
+            &mut self.pending_events,
+            bytes,
+        );
     }
 
     fn flush_modem_server_writes(&mut self) -> bool {

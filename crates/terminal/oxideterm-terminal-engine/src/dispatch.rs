@@ -1,24 +1,28 @@
 use std::cell::Cell;
 
-use alacritty_terminal::{event::EventListener, term::Term};
+use oxideterm_terminal_engine_core::{event::EventListener, screen::Term};
 use oxideterm_terminal_graphics::{
     GraphicsIngress, GraphicsOptions, TerminalGraphicsEvent, TerminalGraphicsSegment,
 };
 use web_time::Instant;
 
+use crate::stream::Verbatim;
 use crate::{
-    TerminalParser, TerminalSize,
+    GraphicsTarget, TerminalGraphicsState, TerminalParser, TerminalSize,
     graphics::{apply_graphics_terminal_event, graphics_cursor_from_term},
 };
 
 /// Only ingress can certify a verbatim batch. It has already consumed the
 /// protocol state for these bytes, so the batch must not be scanned again.
 #[must_use]
-pub struct PreparedText<'a>(&'a [u8]);
+pub struct PreparedText<'a>(Verbatim<'a>);
 
 pub enum Input<'a> {
     Bytes(&'a [u8]),
+    /// A self-contained local echo or plugin write, never peer output.
+    Local(&'a [u8]),
     Prepared(PreparedText<'a>),
+    Ordered(&'a [u8]),
     /// Publish an outstanding synchronized update on timeout or EOF.
     Flush,
 }
@@ -30,8 +34,9 @@ pub enum Dispatch<'a, T: EventListener> {
         parser: &'a mut TerminalParser,
         term: &'a mut Term<T>,
         bytes: &'a [u8],
+        proof: Option<Verbatim<'a>>,
     },
-    Graphics(TerminalGraphicsEvent),
+    Reply(Vec<u8>),
 }
 
 /// One engine per display stream, including each independent tmux pane.
@@ -48,9 +53,35 @@ impl TerminalEngine {
         }
     }
 
-    /// For already separated local ANSI updates, not raw transport input.
-    pub fn parser_mut(&mut self) -> &mut TerminalParser {
-        &mut self.parser
+    /// Complete, host-generated ANSI (cursor positioning, prompt repair or
+    /// prediction) must not consume an unfinished escape from the peer.
+    pub fn apply_local_ansi<T: EventListener>(term: &mut Term<T>, bytes: &[u8]) {
+        Self::dispatch_notice(term, bytes, |parser, term, bytes| {
+            parser.advance(term, bytes)
+        });
+    }
+
+    /// A local status message may need shell mark tracking but never participates
+    /// in a transport's partially received control sequence or audit stream.
+    pub fn dispatch_notice<T: EventListener>(
+        term: &mut Term<T>,
+        bytes: &[u8],
+        emit: impl FnOnce(&mut TerminalParser, &mut Term<T>, &[u8]),
+    ) {
+        emit(&mut TerminalParser::new(), term, bytes);
+    }
+
+    /// Capture data already contains ANSI rather than a graphics protocol.
+    /// Replace only parser state; the transport and its file grants survive.
+    pub fn replace_capture<T: EventListener>(&mut self, term: &mut Term<T>, lines: &[Vec<u8>]) {
+        self.ingress.clear_pending_stream();
+        self.parser = TerminalParser::new();
+        for (index, line) in lines.iter().enumerate() {
+            if index != 0 {
+                self.parser.advance(term, b"\r\n");
+            }
+            self.parser.advance(term, line);
+        }
     }
 
     pub fn options(&self) -> &GraphicsOptions {
@@ -63,6 +94,16 @@ impl TerminalEngine {
             .into_iter()
             .chain(self.parser.deadline())
             .min()
+    }
+
+    pub fn sync_delay(&self) -> Option<std::time::Duration> {
+        self.sync_deadline()
+            .map(|at| at.saturating_duration_since(Instant::now()))
+    }
+
+    pub fn sync_due(&self, eof: bool) -> bool {
+        self.sync_deadline()
+            .is_some_and(|at| eof || at <= Instant::now())
     }
 
     pub fn sync_bytes_count(&self) -> usize {
@@ -78,9 +119,22 @@ impl TerminalEngine {
         self.parser = TerminalParser::new();
     }
 
-    /// Resize can generate placement changes without an input packet.
-    pub fn synchronize_grid(&mut self) -> Vec<TerminalGraphicsEvent> {
-        self.ingress.synchronize_grid()
+    /// Geometry-only changes contain no peer requests. Deliver them as one
+    /// transaction when the placement owner is independent of the parser.
+    pub fn grid_changes(&mut self) -> Option<TerminalGraphicsEvent> {
+        let changes = self.ingress.synchronize_grid();
+        (!changes.is_empty()).then_some(TerminalGraphicsEvent::Batch(changes))
+    }
+
+    /// Resize and reflow can change placements even when the peer is idle.
+    /// Defer any protocol replies until after the grid lock is released.
+    #[must_use]
+    pub fn sync_graphics(&mut self, state: &mut TerminalGraphicsState) -> Vec<Vec<u8>> {
+        self.ingress
+            .synchronize_grid()
+            .into_iter()
+            .filter_map(|event| state.handle_event(event))
+            .collect()
     }
 
     pub fn attach_grid<T: EventListener>(&mut self, term: &mut Term<T>) {
@@ -89,10 +143,11 @@ impl TerminalEngine {
 
     /// A successful preflight lets the PTY decode and observe text outside
     /// the grid lock. Failure leaves the whole input for ordered dispatch.
-    pub fn prepare_plain<'a>(&mut self, bytes: &'a [u8]) -> Option<PreparedText<'a>> {
-        self.ingress
-            .try_advance_plain_bytes(bytes)
-            .then_some(PreparedText(bytes))
+    pub fn prepare_input<'a>(&mut self, bytes: &'a [u8]) -> Input<'a> {
+        match self.ingress.prepare_verbatim(bytes) {
+            Some(proof) => Input::Prepared(PreparedText(proof)),
+            None => Input::Ordered(bytes),
+        }
     }
 
     /// The cursor is sampled again after each segment, including when text
@@ -102,11 +157,26 @@ impl TerminalEngine {
         term: &mut Term<T>,
         size: TerminalSize,
         input: Input<'_>,
+        mut graphics: GraphicsTarget<'_>,
         mut emit: impl FnMut(Dispatch<'_, T>),
     ) {
+        let input = match input {
+            Input::Bytes(bytes) => self.prepare_input(bytes),
+            other => other,
+        };
+        let proof = match &input {
+            Input::Prepared(PreparedText(scan)) => Some(*scan),
+            _ => None,
+        };
         self.attach_grid(term);
         let cursor = Cell::new(graphics_cursor_from_term(term, size));
-        let parser = &mut self.parser;
+        let mut local;
+        let parser = if matches!(input, Input::Local(_)) {
+            local = TerminalParser::new();
+            &mut local
+        } else {
+            &mut self.parser
+        };
         let mut advance = |segment: TerminalGraphicsSegment<'_>| {
             match segment {
                 TerminalGraphicsSegment::Terminal(bytes) => {
@@ -114,24 +184,41 @@ impl TerminalEngine {
                         parser,
                         term,
                         bytes: &bytes,
+                        proof,
                     });
                 }
                 TerminalGraphicsSegment::Event(event) => {
                     apply_graphics_terminal_event(term, &event);
-                    emit(Dispatch::Graphics(event));
+                    if let Some(reply) = graphics.apply(event) {
+                        emit(Dispatch::Reply(reply));
+                    }
                 }
             }
             cursor.set(graphics_cursor_from_term(term, size));
         };
         match input {
-            Input::Bytes(bytes) => self
+            Input::Bytes(_) => unreachable!("input was preflighted"),
+            Input::Ordered(bytes) => self
                 .ingress
-                .advance_ordered(bytes, advance, || cursor.get()),
-            Input::Prepared(PreparedText(bytes)) => {
+                .advance_after_probe(bytes, advance, || cursor.get()),
+            Input::Local(bytes) => {
+                self.ingress
+                    .advance_local(bytes, &mut advance, || cursor.get());
+                if parser.deadline().is_some() && parser.stop_sync(term) {
+                    // Deliver the committed clear to shell marks even on a quiet EOF.
+                    emit(Dispatch::Text {
+                        parser,
+                        term,
+                        bytes: &[],
+                        proof: None,
+                    });
+                }
+            }
+            Input::Prepared(PreparedText(scan)) => {
                 for event in self.ingress.synchronize_grid() {
                     advance(TerminalGraphicsSegment::Event(event));
                 }
-                advance(TerminalGraphicsSegment::Terminal(bytes.into()));
+                advance(TerminalGraphicsSegment::Terminal(scan.bytes().into()));
                 for event in self.ingress.synchronize_grid() {
                     advance(TerminalGraphicsSegment::Event(event));
                 }
@@ -139,8 +226,14 @@ impl TerminalEngine {
             Input::Flush => {
                 self.ingress
                     .commit_synchronized(&mut advance, &mut || cursor.get());
-                if parser.deadline().is_some() {
-                    parser.stop_sync(term);
+                if parser.deadline().is_some() && parser.stop_sync(term) {
+                    // Deliver the committed clear to shell marks even on a quiet EOF.
+                    emit(Dispatch::Text {
+                        parser,
+                        term,
+                        bytes: &[],
+                        proof: None,
+                    });
                 }
             }
         }

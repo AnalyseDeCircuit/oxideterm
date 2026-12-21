@@ -192,6 +192,15 @@ impl TerminalTriggerStream {
         self.observe_at(output, Instant::now(), sink);
     }
 
+    /// A previous incomplete scalar must still be resolved before this span.
+    pub fn observe_validated(&mut self, text: &str, sink: impl FnMut(TriggerMatched)) {
+        if self.utf8_pending.is_empty() {
+            self.observe(text, sink);
+        } else {
+            self.observe_bytes(text.as_bytes(), sink);
+        }
+    }
+
     /// Observes UTF-8 bytes while retaining an incomplete multibyte suffix across chunks.
     pub fn observe_bytes(&mut self, output: &[u8], sink: impl FnMut(TriggerMatched)) {
         self.observe_bytes_at(output, Instant::now(), sink);

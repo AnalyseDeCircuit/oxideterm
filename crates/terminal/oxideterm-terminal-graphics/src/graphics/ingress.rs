@@ -66,7 +66,8 @@ impl GraphicsIngress {
         self.clear_pending_stream();
     }
 
-    fn clear_pending_stream(&mut self) {
+    /// Discard partial input on screen replacement without revoking transport permissions.
+    pub fn clear_pending_stream(&mut self) {
         self.state = ParserState::Ground;
         self.utf8_remaining = 0;
         self.kitty_chunks.clear();
@@ -157,41 +158,63 @@ impl GraphicsIngress {
         F: FnMut(TerminalGraphicsSegment<'a>),
         C: FnMut() -> GraphicsCursor,
     {
-        self.advance_ordered_inner(bytes, &mut emit, &mut cursor);
+        self.advance_ordered_inner(bytes, &mut emit, &mut cursor, false);
+    }
+
+    /// Local echo shares placements but must never complete a peer escape or
+    /// become part of a delayed peer frame subsequently sent to a recorder.
+    pub fn advance_local<'a, F, C>(&mut self, bytes: &'a [u8], mut emit: F, mut cursor: C)
+    where
+        F: FnMut(TerminalGraphicsSegment<'a>),
+        C: FnMut() -> GraphicsCursor,
+    {
+        let state = std::mem::replace(&mut self.state, ParserState::Ground);
+        let remaining = std::mem::take(&mut self.utf8_remaining);
+        let chunks = std::mem::take(&mut self.kitty_chunks);
+        let frame = self.sync_buffer.take();
+        let deadline = self.sync_deadline.take();
+        self.advance_ordered_inner(bytes, &mut emit, &mut cursor, false);
+        self.commit_synchronized(&mut emit, &mut cursor);
+        self.state = state;
+        self.utf8_remaining = remaining;
+        self.kitty_chunks = chunks;
+        self.sync_buffer = frame;
+        self.sync_deadline = deadline;
     }
 
     /// Advance the ingress state for a verbatim text chunk without touching the grid.
     /// On success the caller must apply queued grid changes before and after parsing it.
-    pub fn try_advance_plain_bytes(&mut self, bytes: &[u8]) -> bool {
-        if !self.options.enabled
-            || self.sync_buffer.is_some()
-            || bytes.is_empty()
-            || !matches!(self.state, ParserState::Ground)
-        {
-            return false;
+    pub fn prepare_verbatim<'a>(
+        &mut self, bytes: &'a [u8],
+    ) -> Option<oxideterm_terminal_engine_core::stream::Verbatim<'a>> {
+        if self.sync_buffer.is_some() || bytes.is_empty() || !matches!(self.state, ParserState::Ground) {
+            return None;
         }
-
-        // Leave possible OSC/DCS/APC prefixes and split escapes to the ordered parser.
-        if memchr::memchr2(0x1b, 0x90, bytes).is_some()
-            && (bytes.last() == Some(&0x1b)
-                || memchr::memmem::find(bytes, b"\x1b]").is_some()
-                || memchr::memchr3_iter(b'P', b'?', 0x90, bytes).any(|index| {
-                    match bytes[index] {
-                        b'P' => index > 0 && bytes[index - 1] == 0x1b,
-                        0x90 => utf8_tail_pending(&bytes[..index], self.utf8_remaining) == 0,
-                        _ => index >= 2 && bytes[index - 2..].starts_with(SYNC_BEGIN),
-                    }
-                })
-                || memchr::memmem::find(bytes, b"\x1b_").is_some()
-                || (2..SYNC_BEGIN.len()).any(|len| {
-                    bytes.len() >= len && SYNC_BEGIN.starts_with(&bytes[bytes.len() - len..])
-                }))
-        {
-            return false;
-        }
-
+        let proof = oxideterm_terminal_engine_core::stream::Verbatim::scan(bytes, |i| {
+            if !self.options.enabled {
+                return false;
+            }
+            if bytes[i] == 0x90 {
+                return utf8_tail_pending(&bytes[..i], self.utf8_remaining) == 0;
+            }
+            let suffix = &bytes[i..];
+            match suffix.get(1) {
+                Some(b'P' | b'_') => true,
+                Some(b'[') => suffix.starts_with(SYNC_BEGIN) || SYNC_BEGIN.starts_with(suffix),
+                _ => false,
+            }
+        })?;
         self.utf8_remaining = utf8_tail_pending(bytes, self.utf8_remaining);
-        true
+        Some(proof)
+    }
+
+    /// A failed preflight left the stream untouched; resume ordered parsing
+    /// directly rather than running the same probe again under the grid lock.
+    pub fn advance_after_probe<'a>(
+        &mut self, bytes: &'a [u8], mut emit: impl FnMut(TerminalGraphicsSegment<'a>),
+        mut cursor: impl FnMut() -> GraphicsCursor,
+    ) {
+        self.advance_ordered_inner(bytes, &mut emit, &mut cursor, true);
     }
 
     fn advance_ordered_inner<'a>(
@@ -199,6 +222,7 @@ impl GraphicsIngress {
         bytes: &'a [u8],
         mut emit: &mut dyn FnMut(TerminalGraphicsSegment<'a>),
         mut cursor: &mut dyn FnMut() -> GraphicsCursor,
+        probed: bool,
     ) {
         self.emit_grid_changes(&mut emit);
         if !self.options.enabled {
@@ -213,7 +237,7 @@ impl GraphicsIngress {
             self.commit_synchronized(&mut emit, &mut cursor);
         }
 
-        if self.try_advance_plain_bytes(bytes) {
+        if !probed && self.prepare_verbatim(bytes).is_some() {
             emit(TerminalGraphicsSegment::Terminal(bytes.into()));
             if self.grid_events.is_some() {
                 let _ = cursor();
@@ -501,6 +525,7 @@ impl GraphicsIngress {
                 }
             },
             cursor,
+            false,
         );
     }
 
@@ -903,8 +928,8 @@ impl GraphicsIngress {
                 self.grid_events
                     .as_ref()
                     .map(|g| g.sixel_background())
-                    .unwrap_or(alacritty_terminal::vte::ansi::Color::Named(
-                        alacritty_terminal::vte::ansi::NamedColor::Background,
+                    .unwrap_or(oxideterm_terminal_engine_core::attributes::Color::Named(
+                        oxideterm_terminal_engine_core::attributes::NamedColor::Background,
                     ))
             }),
         });
@@ -920,9 +945,9 @@ impl GraphicsIngress {
             grid.set_anchor(
                 self.alternate_screen,
                 placement.sixel.as_ref().unwrap().serial,
-                Some(alacritty_terminal::index::Point::new(
-                    alacritty_terminal::index::Line(placement.line),
-                    alacritty_terminal::index::Column(placement.col),
+                Some(oxideterm_terminal_engine_core::index::Point::new(
+                    oxideterm_terminal_engine_core::index::Line(placement.line),
+                    oxideterm_terminal_engine_core::index::Column(placement.col),
                 )),
             );
         }

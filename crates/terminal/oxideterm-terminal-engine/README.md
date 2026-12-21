@@ -5,23 +5,26 @@
 ## 依赖与所有权（E0）
 
 ```text
-PTY / SSH / Serial / Telnet / Mosh / BLE / ET / 容器 / 回放 / tmux
-      oxideterm-terminal                 oxideterm-terminal-emulator (Web)
-                        ↘               ↙
-                    oxideterm-terminal-engine
-                        ↙               ↘
-           alacritty_terminal → VTE     oxideterm-terminal-graphics
+oxideterm-terminal (会话)       oxideterm-terminal-emulator (快照 / Web)
+               ↘                       ↙
+                  oxideterm-terminal-engine
+                    ↓                 ↓
+                    ↓       oxideterm-terminal-graphics
+                    ↓                 ↓
+                  oxideterm-terminal-engine-core → VTE（内部解析实现）
+                    ↑
+        oxideterm-pty（仅原生进程与 PTY）
 ```
 
 | 所有者 | 负责 | 边界 |
 | --- | --- | --- |
 | 会话或 tmux 窗格 | 每条显示流独占引擎、网格锁和输入次序 | 传输、连接租约、流量许可、录制背压、编码、Shell 语义和权限留在宿主。传输层先截取独占数据，不能把原始文件传输送给引擎。 |
 | 引擎 | 连续字节批、跨片状态、图形光标、同步提交、Shell 记录边界 | 同步借用网格和输入；不持有锁、运行时、线程、定时器或 GPUI。只依赖网格、图形协议与基础工具库。 |
-| 网格和快照 | 列宽、屏幕、历史、选区、损伤及快照复用 | E1 沿用当前 Alacritty 分支、VTE 批处理和增量快照。只有读者消费损伤；引擎不分配逐字符事件列表。 |
+| 网格和快照 | 列宽、屏幕、历史、选区、损伤及快照复用 | 屏幕记录损伤，发布者取走更新，模拟器生成快照。只读历史查询不消费损伤。 |
 
 ## 输入与分派（E1）
 
-- 在持有对应网格时调用 `TerminalEngine::dispatch`。普通输入使用 `Input::Bytes`；本地 PTY 可在锁外调用 `prepare_plain`，成功后必须把返回值交给同一引擎一次，不可重送原片。图形事件先更新网格光标，再交给宿主处理图片和回复。
+- 在持有对应网格时调用 `TerminalEngine::dispatch`。普通输入使用 `Input::Bytes`；本地 PTY 可在锁外调用 `prepare_input`。将返回的 `Prepared` 或 `Ordered` 交给同一引擎一次，后者表示预检已完成，不再重试。图形事件先更新网格光标；引擎分派文字和有序回复。
 - 文本段在回调内完成字符集转换和触发器观察。具有 Shell 集成的流通过 `TerminalParser::advance_shell` 处理元数据、历史坐标与录制，宿主只持久化过滤后的输出。Web 与已分离的内部 ANSI 序列使用 `TerminalParser::advance`。回复由原通道按序发回。
 - 宿主用 `sync_deadline` 安排唤醒。正常输入、空唤醒和明确的同步提交不同；到期或 EOF 用 `Input::Flush`，不再次执行传输过滤。短读、失焦、隐藏或线程交接均不重建解析器。SSH 重连重置流，回放重置重建引擎，tmux 每个窗格独立。
 
@@ -29,11 +32,44 @@ PTY / SSH / Serial / Telnet / Mosh / BLE / ET / 容器 / 回放 / tmux
 
 | 输入 | 现有入口 | 必须保留的差异 |
 | --- | --- | --- |
-| SSH、ET、进程内会话 | [SSH 流适配](../oxideterm-terminal/src/session/ssh_parser.rs) → [SessionDisplay](../oxideterm-terminal/src/session/display.rs) | SSH 的录制队列、提权提示与传输许可都在引擎外；处理完已消费的后缀才能推进传输序号。 |
+| SSH、ET、进程内会话 | [SSH 流适配](../oxideterm-terminal/src/session/ssh_parser.rs) → [SessionDisplay](../oxideterm-terminal/src/session/display.rs) | SSH 的录制队列、提权提示与传输许可都在引擎外；整片处理完才能推进传输序号。 |
 | Serial、BLE、Telnet、Mosh、容器 | [SessionDisplay](../oxideterm-terminal/src/session/display.rs) | 串口本地回显不录制；Telnet 分离图形后再转换换行；Mosh 显示文本不重复解码。 |
 | 本地 PTY | [事件循环](../oxideterm-terminal/src/local_graphics_event_loop.rs) | 只对已确认的纯文本提前解码。输入与图形交错时，必须在下一个图形命令前更新光标。 |
 | tmux、回放、Web | [tmux](../oxideterm-terminal/src/tmux.rs)、[回放](../oxideterm-terminal/src/session/playback.rs)、[模拟器](../oxideterm-terminal-emulator/src/emulator.rs) | 按窗格路由回复；回放不回写远端；模拟器把回复交给调用方。 |
 
-[解析器](src/parser.rs)只向宿主借出 OSC 负载。宿主处理后标记 `handled`；普通未处理的 OSC 按原字节送入 ANSI。私有 OSC 7719 无论能否识别或是否跨片，都不进入录制或 ANSI。图形和文本按[分派器](src/dispatch.rs)的同步回调顺序消费，禁止保存借用片段或在回调中等待传输。
+[解析器](core/src/parser.rs)只向宿主借出 OSC 负载。宿主处理后标记 `handled`；普通未处理的 OSC 按原字节送入 ANSI。私有 OSC 7719 无论能否识别或是否跨片，都不进入录制或 ANSI。图形和文本按[分派器](src/dispatch.rs)的同步回调顺序消费，禁止保存借用片段或在回调中等待传输。
 
 验收时核对显示链中只有引擎构造 ANSI 处理器，测试分片、同步末帧、图文光标顺序、私有 OSC 过滤与快照等价。日志文本提取器和基准中的底层参照不属于显示流。
+
+## 屏幕和历史（E2）
+
+[核心包](core/src/lib.rs)是引擎与图形协议共用的下层实现。它不依赖会话、图像解码器、GPUI 或平台 PTY。拆出这个编译单元是为了让协议实现直接使用网格锚点，而不反向依赖协调协议的上层引擎。同一会话只维护一个活动网格及其备用屏幕。
+
+- [Unicode](core/src/unicode/mod.rs) 同时服务于批写和历史编码。测宽结果由[写屏](core/src/screen/batch.rs)和[历史](core/src/history/text.rs)复用；SIMD 只处理满足前置条件的完整区间，保留标量尾部和不支持架构的原路径。双向排版仍由显示层负责。
+- [屏幕](core/src/screen/mod.rs)拥有模式、光标、选区和[网格](core/src/grid/mod.rs)。[历史存储](core/src/history/mod.rs)提供密集行、紧凑行和只读迭代；[分页与重排](core/src/grid/archive.rs)必须与网格的环形存储一起操作。
+- 来源和许可见 [NOTICE](core/NOTICE) 及 [vendor 变更清单](../../vendor/alacritty-terminal/OXIDETERM_PATCHES.md)。原有上游接口留在参考夹具包，引用同一组类型。为便于核对上游，ANSI 的单个 `Handler` 实现保留在一个文件内；拆出的输入、批写、损伤和测试独立维护。核心包版本不改变终端的 DA2 兼容标识。
+
+## 图形与增量更新（E3）
+
+[图形状态](src/graphics/state.rs)拥有像素引用、图像版本和放置关系。直接会话和 tmux 使用 `GraphicsTarget::Direct`；本地读取线程使用 `Deferred`，协议回复当场交给有序写队列，画面变化整批送往显示端。尺寸变化也要提交网格锚点变更。图形文件权限和解码上限由原协议包执行。
+
+[损伤计划](src/damage.rs)在网格锁内对同一份损伤检查选区和行复用条件。全帧基线使用 `capture_full`；增量更新按 `FrameBasis`、滚动距离和写入范围选择全量、局部行、输出上卷或手动滚动。滚动前后的损伤都必须保留。模拟器只组装快照、处理调色板和可见区元数据；回看用行身份与修订核对复用，不确认实时帧的损伤。
+
+## 传输与回放（E4）
+
+- [SessionDisplay](../oxideterm-terminal/src/session/display.rs) 处理图形分离后的文本。串口、BLE、容器的本地显示用 `Input::Local`，共享图像与网格，但不与设备拼接半个转义、字符或同步帧，也不写入录制。主机状态信息和光标修复不消费对端的解析状态。
+- 按最早的协议截止时间唤醒现有读取循环。tmux 逐窗格检查，只提交到期窗格，回复仍按原窗格路由。结束时先排空传输探测尾部和待显示的同步帧，再处理录制背压和关闭。重连、捕获替换和回放跳转各自丢弃旧流的残片。
+- [回放](../oxideterm-terminal/src/session/playback.rs) 按顺序读取输出和尺寸变化，不重放用户输入，不继承在线连接的本地文件许可，不读写剪贴板或回复对端。录制结束时调用 `finish_recording_output`，不能把每个录制片段当作完整帧。
+
+## 外部依赖（E5）
+
+屏幕、历史、事件、选区和锁来自引擎；[显示属性](attributes/src/lib.rs)由解析器、图形和快照共同引用，不在单元格热路径做转换。[流观察器](core/src/stream.rs)只向日志提供可打印文本，向 Mosh 状态同步提供控制序列与 UTF-8 边界。解析器对象和回调协议留在引擎内部。
+
+[原生 PTY](../oxideterm-pty/src/lib.rs)保留 Unix、ConPTY、子进程退出和轮询令牌。桌面会话负责调度它，Web 不依赖它。vendor 的 `alacritty_terminal` 只供上游参考用例和历史基准，不再是应用依赖。VTE 仍是引擎内部使用的解析器，变更见[清单](../../vendor/vte/OXIDETERM_PATCHES.md)。
+
+## 批次内复用（R0–R6）
+
+- **清除历史**：命令标记只跟随屏幕实际执行的 `ClearMode::Saved`，包括空历史和超时提交。不能从原始字节猜测 CSI；例如 `牛3J` 的 UTF-8 字节恰好以 `9B 33 4A` 结束。
+- **输入**：图形预检同时排除 OSC 和残缺的 ESC。编码检测只借出完整有效的 UTF-8，供提示、触发器及 ANSI 处理共用。`ShellInput` 要求切片地址和长度都相同。转换编码、换行或缓冲区后不沿用原切片的结论；跨包 OSC 仍由 Shell 扫描器处理。
+- **行与列**：解析器借出至多 256 个 CRLF 结束偏移，屏幕依据偏移读原文，延迟滚入历史不再保存另一份行队列。测宽时记住最多两段双宽区间和三字节条件，写屏、短行和文本历史共用。偏移超出范围或区间过碎时按字符处理；含四字节宽字符的区间仍校验 SIMD 分组。行索引和测宽信息只在同步调用中存活。
+- **历史与快照**：从首个样式变化处继续判断 ASCII 分段和直接颜色布局。快照在同一迭代器中去掉默认尾部并读取内容，非默认的重复尾格、软折行和宽字符占位保留。

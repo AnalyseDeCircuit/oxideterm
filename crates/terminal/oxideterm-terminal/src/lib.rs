@@ -1,16 +1,16 @@
 use std::{borrow::Cow, collections::HashMap, env, path::PathBuf, sync::Arc, thread::JoinHandle};
 
-use alacritty_terminal::{
-    event::{Event as AlacEvent, EventListener, Notify, OnResize},
-    grid::{Dimensions, Scroll},
-    sync::FairMutex,
-    term::{Config, Osc52, Term},
-    tty::{self, Shell},
-};
 use anyhow::{Context, Result};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use oxideterm_modem_transfer::{ModemTransfer, ModemTransferRequest};
+use oxideterm_pty::tty::{self, Shell};
 use oxideterm_terminal_encoding::{EncodingHint, TerminalInputEncoder};
+use oxideterm_terminal_engine::{
+    event::{Event as AlacEvent, EventListener, Notify, OnResize},
+    grid::{Dimensions, Scroll},
+    screen::{Config, Osc52, Term},
+    sync::FairMutex,
+};
 use oxideterm_terminal_graphics::TerminalGraphicsEvent;
 
 mod activity;
@@ -50,7 +50,6 @@ pub use tmux::{
 };
 
 pub use activity::TerminalActivityReceiver;
-pub use alacritty_terminal::term::{TermMode, UnicodeWidthPolicy};
 pub use editor_integration::{
     EMACS_FREE_TYPE_INTEGRATION_SOURCE, TerminalEditorApplication, TerminalEditorCapabilities,
     TerminalEditorClipboardEvent, TerminalEditorClipboardOperation, TerminalEditorIntegrationEvent,
@@ -95,6 +94,7 @@ pub use oxideterm_terminal_encoding::{
     EncodingMismatchDetector, TERMINAL_ENCODINGS, TerminalEncoding,
     TerminalInputEncoder as RawTerminalInputEncoder, TerminalOutputDecoder,
 };
+pub use oxideterm_terminal_engine::screen::{TermMode, UnicodeWidthPolicy};
 pub use oxideterm_trzsz::{TrzszTransferDirection, TrzszTransferPolicy, TrzszTransferSelection};
 pub use privilege_prompt::{
     TerminalPrivilegePrompt, TerminalPrivilegePromptEvent, detect_terminal_privilege_prompt,

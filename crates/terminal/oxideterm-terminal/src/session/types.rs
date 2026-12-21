@@ -302,6 +302,9 @@ pub trait TerminalSessionBackend: Send {
         None
     }
     fn feed_recording_output(&mut self, _bytes: &[u8]) {}
+    fn finish_recording_output(&mut self) -> bool {
+        false
+    }
     fn reset_recording_playback(&mut self, _cols: usize, _rows: usize) {}
     fn feed_trzsz_terminal_output(&mut self, _bytes: &[u8]) {}
     fn interrupt_trzsz_transfer(&mut self) {}

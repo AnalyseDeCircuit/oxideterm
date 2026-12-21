@@ -1,9 +1,9 @@
 //! Frozen text from the backend grid, never from a view's scroll position.
-use alacritty_terminal::{
+use oxideterm_terminal_engine::{
     event::EventListener,
     grid::Dimensions,
     index::Line,
-    term::{Term, TermMode, cell::Flags},
+    screen::{Term, TermMode, cell::Flags},
 };
 use std::time::{Instant, SystemTime};
 use zeroize::Zeroizing;
@@ -167,8 +167,8 @@ pub(crate) fn freeze_history<T: EventListener>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alacritty_terminal::{
-        event::VoidListener, grid::Scroll, term::Config, vte::ansi::Processor,
+    use oxideterm_terminal_engine::{
+        TerminalParser, event::VoidListener, grid::Scroll, screen::Config,
     };
     struct Size(usize, usize);
     impl Dimensions for Size {
@@ -195,7 +195,7 @@ mod tests {
             &Size(32, 24),
             VoidListener,
         );
-        let mut parser: Processor = Processor::new();
+        let mut parser = TerminalParser::new();
         let input = (1..=1200).map(|n| format!("{n}\r\n")).collect::<String>();
         parser.advance(&mut term, input.as_bytes());
         term.scroll_display(Scroll::Top);
@@ -248,7 +248,7 @@ mod tests {
     #[test]
     fn screen_freezes_first_line_prompt_and_preserves_soft_wrap_spaces() {
         let mut term = Term::new(Config::default(), &Size(4, 24), VoidListener);
-        let mut parser: Processor = Processor::new();
+        let mut parser = TerminalParser::new();
         parser.advance(&mut term, b"abc def");
         let frozen = read(&term, true);
         let rows = frozen.rows.as_ref().unwrap();
@@ -283,7 +283,7 @@ mod tests {
             &Size(8, 2),
             VoidListener,
         );
-        let mut parser: Processor = Processor::new();
+        let mut parser = TerminalParser::new();
         parser.advance(&mut term, b"a\r\nb\r\nc\r\nd");
         let before = read(&term, false);
         parser.advance(&mut term, b"\r\ne\r\nf");
@@ -315,7 +315,7 @@ mod tests {
             (&b"\x1b[6T"[..], ["", "", "", "", "", ""]),
         ] {
             let mut term = Term::new(Config::default(), &Size(20, 6), VoidListener);
-            let mut parser: Processor = Processor::new();
+            let mut parser = TerminalParser::new();
             parser.advance(&mut term, b"one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix");
             let before = read(&term, false);
             parser.advance(&mut term, control);
@@ -333,7 +333,7 @@ mod tests {
             assert_ne!(before.stamp.cleared, after.stamp.cleared);
         }
         let mut term = Term::new(Config::default(), &Size(20, 6), VoidListener);
-        let mut parser: Processor = Processor::new();
+        let mut parser = TerminalParser::new();
         parser.advance(&mut term, b"one\r\ntwo");
         let before = read(&term, false);
         parser.advance(&mut term, b"\x1b[2J");
@@ -369,7 +369,7 @@ mod tests {
             ("one\r\ntwo\x1b[H", vec!["one", "two", ""], false),
         ] {
             let mut term = Term::new(Config::default(), &Size(20, 6), VoidListener);
-            let mut parser: Processor = Processor::new();
+            let mut parser = TerminalParser::new();
             parser.advance(&mut term, input.as_bytes());
             let before = read(&term, false);
             term.resize(Size(20, 3));
@@ -399,7 +399,7 @@ mod tests {
         for (input, expected, lost) in [("abc", "abc", false), ("abcdefghijk", "abcdefghij", true)]
         {
             let mut term = Term::new(Config::default(), &Size(20, 6), VoidListener);
-            let mut parser: Processor = Processor::new();
+            let mut parser = TerminalParser::new();
             parser.advance(&mut term, b"\x1b[?1049h\x1b[H");
             parser.advance(&mut term, input.as_bytes());
             let before =
@@ -430,7 +430,7 @@ mod tests {
     #[test]
     fn combining_text_is_frozen_with_exact_bounded_allocation() {
         let mut term = Term::new(Config::default(), &Size(20, 6), VoidListener);
-        let mut parser: Processor = Processor::new();
+        let mut parser = TerminalParser::new();
         let expected = "secret".to_owned() + &"\u{301}".repeat(100);
         parser.advance(&mut term, expected.as_bytes());
         let limit = 6 * std::mem::size_of::<TerminalHistoryRow>() + expected.len();

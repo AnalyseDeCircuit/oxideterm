@@ -1,18 +1,18 @@
 use std::{cell::RefCell, rc::Rc};
 
-use alacritty_terminal::{
+use oxideterm_terminal_engine::{Dispatch, GraphicsTarget, Input, TerminalEngine};
+use oxideterm_terminal_engine::{
     event::{Event, EventListener},
     grid::Scroll,
-    term::{ClipboardType, Config, MIN_COLUMNS, MIN_SCREEN_LINES, Term},
+    screen::{ClipboardType, Config, MIN_COLUMNS, MIN_SCREEN_LINES, Term},
 };
-use oxideterm_terminal_engine::{Dispatch, Input, TerminalEngine};
 use web_time::Instant;
 use zeroize::Zeroizing;
 
 use crate::{
     GraphicsOptions, TermMode, TerminalGraphicsState, TerminalPalette, TerminalSize,
     TerminalSnapshot,
-    convert::{incremental_snapshot_from_term, snapshot_from_term},
+    convert::{incremental_snapshot_from_term, snapshot_consuming_damage},
     palette::color_for_alacritty_request,
     size::window_size,
 };
@@ -109,10 +109,7 @@ impl TerminalEmulator {
     #[must_use = "route terminal replies back to the peer"]
     pub fn feed_bytes(&mut self, bytes: &[u8]) -> TerminalEmulatorEvents {
         let mut out = Vec::new();
-        let timed_out = self
-            .engine
-            .sync_deadline()
-            .is_some_and(|at| at <= Instant::now());
+        let timed_out = self.engine.sync_due(false);
         let redraw = timed_out || !bytes.is_empty();
         if timed_out {
             self.dispatch(Input::Flush, &mut out);
@@ -130,23 +127,42 @@ impl TerminalEmulator {
         out
     }
 
+    /// Locally generated display text cannot finish a peer's pending frame,
+    /// issue device replies or write the host clipboard.
+    pub fn feed_local(&mut self, bytes: &[u8]) {
+        self.dispatch(Input::Local(bytes), &mut Vec::new());
+    }
+
+    /// No peer remains to receive replies. Keep the published screen but
+    /// discard partial controls and file permissions before a new stream.
+    pub fn finish_stream(&mut self) {
+        if self.engine.sync_due(true) {
+            self.dispatch(Input::Flush, &mut Vec::new());
+        }
+        self.engine.restart();
+    }
+
     fn dispatch(&mut self, input: Input<'_>, out: &mut TerminalEmulatorEvents) {
-        self.engine
-            .dispatch(&mut self.term, self.size, input, |segment| match segment {
+        self.engine.dispatch(
+            &mut self.term,
+            self.size,
+            input,
+            GraphicsTarget::Direct(&mut self.graphics),
+            |segment| match segment {
                 Dispatch::Text {
                     parser,
                     term,
                     bytes,
+                    ..
                 } => {
                     parser.advance(term, bytes);
                     self.listener.drain(term, self.size, &self.palette, out);
                 }
-                Dispatch::Graphics(event) => {
-                    if let Some(bytes) = self.graphics.handle_event(event) {
-                        out.push(TerminalEmulatorEvent::PtyWrite(Zeroizing::new(bytes)));
-                    }
+                Dispatch::Reply(bytes) => {
+                    out.push(TerminalEmulatorEvent::PtyWrite(Zeroizing::new(bytes)))
                 }
-            });
+            },
+        );
     }
 
     pub fn sync_deadline(&self) -> Option<Instant> {
@@ -159,10 +175,8 @@ impl TerminalEmulator {
         let mut out = Vec::new();
         self.listener
             .drain(&self.term, self.size, &self.palette, &mut out);
-        for event in self.engine.synchronize_grid() {
-            if let Some(bytes) = self.graphics.handle_event(event) {
-                out.push(TerminalEmulatorEvent::PtyWrite(Zeroizing::new(bytes)));
-            }
+        for bytes in self.engine.sync_graphics(&mut self.graphics) {
+            out.push(TerminalEmulatorEvent::PtyWrite(Zeroizing::new(bytes)));
         }
         out
     }
@@ -223,9 +237,7 @@ impl TerminalEmulator {
     }
 
     pub fn snapshot(&mut self) -> TerminalSnapshot {
-        let snapshot = snapshot_from_term(&self.term, self.size, &self.graphics, &self.palette);
-        self.term.reset_damage();
-        snapshot
+        snapshot_consuming_damage(&mut self.term, self.size, &self.graphics, &self.palette)
     }
 
     /// Pass the last snapshot from this emulator; damage is consumed once per frame.
@@ -250,7 +262,7 @@ impl TerminalEmulator {
 
     pub fn set_unicode_width_policy(
         &mut self,
-        policy: alacritty_terminal::term::UnicodeWidthPolicy,
+        policy: oxideterm_terminal_engine::screen::UnicodeWidthPolicy,
     ) {
         self.term.set_unicode_width_policy(policy);
     }

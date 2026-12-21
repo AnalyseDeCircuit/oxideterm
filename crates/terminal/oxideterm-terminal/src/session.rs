@@ -5,13 +5,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use alacritty_terminal::{
-    event::{Event as AlacEvent, EventListener},
-    grid::{Dimensions, Scroll},
-    index::Line,
-    sync::FairMutex,
-    term::{Config, Term},
-};
 use anyhow::{Context, Result, bail};
 use crossbeam_channel::{Receiver, unbounded};
 use oxideterm_modem_transfer::{ModemConsumer, ModemConsumerEvent, ModemTransfer};
@@ -23,7 +16,14 @@ use oxideterm_ssh::{
 use oxideterm_terminal_encoding::{
     EncodingMismatchDetector, TerminalEncoding, TerminalInputEncoder, TerminalOutputDecoder,
 };
-use oxideterm_terminal_engine::{Dispatch, Input, TerminalEngine};
+use oxideterm_terminal_engine::sync::FairMutex;
+use oxideterm_terminal_engine::{Dispatch, GraphicsTarget, Input, TerminalEngine};
+use oxideterm_terminal_engine::{
+    event::{Event as AlacEvent, EventListener},
+    grid::{Dimensions, Scroll},
+    index::Line,
+    screen::{Config, Term},
+};
 use oxideterm_terminal_graphics::{GraphicsOptions, KittyFileTransmissionControl};
 use oxideterm_trzsz::{TrzszConsumer, TrzszConsumerEvent, TrzszTransfer, TrzszTransferPolicy};
 use tokio::sync::mpsc::error::TryRecvError;
@@ -165,10 +165,10 @@ include!("session/docker_exec.rs");
 
 #[cfg(test)]
 mod tests {
-    use alacritty_terminal::{
+    use oxideterm_terminal_engine::{
+        TerminalParser,
         event::{Event as AlacEvent, VoidListener},
         index::{Column, Line, Point},
-        vte::ansi::{Processor, StdSyncHandler},
     };
 
     use super::*;
@@ -333,7 +333,7 @@ mod tests {
         };
         let (listener, event_rx) = local_event_channel();
         let mut term = Term::new(interactive_terminal_config(16), &size, listener);
-        let mut parser = Processor::<StdSyncHandler>::new();
+        let mut parser = TerminalParser::new();
 
         parser.advance(&mut term, b"\x1b]52;c;?\x07");
 
@@ -372,7 +372,7 @@ mod tests {
         let mut config = Config::default();
         config.scrolling_history = 16;
         let mut term = Term::new(config, &size, VoidListener);
-        let mut parser = Processor::<StdSyncHandler>::new();
+        let mut parser = TerminalParser::new();
 
         // More rows than the viewport proves AI tools receive buffer context,
         // not just the currently visible screen.
@@ -394,7 +394,7 @@ mod tests {
             &b"\x1b[2;4r\x1b[?6h\x1b[2;5Hbefore\x1b[3;1H"[..],
         ] {
             let mut term = clear_fixture_term();
-            let mut parser = Processor::<StdSyncHandler>::new();
+            let mut parser = TerminalParser::new();
             parser.advance(&mut term, setup);
 
             clear_terminal_buffer(&mut term);
@@ -430,7 +430,7 @@ mod tests {
     fn clear_terminal_buffer_keeps_the_prompt_line_and_its_cursor() {
         for origin_mode in [&b""[..], &b"\x1b[2;4r\x1b[?6h"[..]] {
             let mut term = clear_fixture_term();
-            let mut parser = Processor::<StdSyncHandler>::new();
+            let mut parser = TerminalParser::new();
             parser.advance(&mut term, b"a\r\nb\r\nc\r\nd\r\ne\r\n");
             parser.advance(&mut term, origin_mode);
             parser.advance(&mut term, b"$ ls");
@@ -455,7 +455,7 @@ mod tests {
             (&b"\x1b[A"[..], Point::new(Line(0), Column(2))),
         ] {
             let mut term = clear_fixture_term();
-            let mut parser = Processor::<StdSyncHandler>::new();
+            let mut parser = TerminalParser::new();
             parser.advance(&mut term, b"old\r\n0123456789abXY");
             parser.advance(&mut term, cursor_keys);
 
@@ -485,7 +485,7 @@ mod tests {
             (&b"\x1b[3A"[..], Point::new(Line(0), Column(4))),
         ] {
             let mut term = clear_fixture_term();
-            let mut parser = Processor::<StdSyncHandler>::new();
+            let mut parser = TerminalParser::new();
             parser.advance(&mut term, b"old output\r\n");
             parser.advance(&mut term, expected_rows.join("").as_bytes());
             parser.advance(&mut term, cursor_keys);
@@ -503,7 +503,7 @@ mod tests {
     #[test]
     fn clear_terminal_buffer_keeps_a_pending_wrap_at_the_last_column() {
         let mut term = clear_fixture_term();
-        let mut parser = Processor::<StdSyncHandler>::new();
+        let mut parser = TerminalParser::new();
         parser.advance(&mut term, b"old\r\n0123456789ab");
 
         clear_terminal_buffer(&mut term);
@@ -515,7 +515,7 @@ mod tests {
     #[test]
     fn clear_terminal_buffer_empties_the_alternate_screen() {
         let mut term = clear_fixture_term();
-        let mut parser = Processor::<StdSyncHandler>::new();
+        let mut parser = TerminalParser::new();
         parser.advance(&mut term, b"\x1b[?1049h\x1b[2;1Heditor");
 
         clear_terminal_buffer(&mut term);

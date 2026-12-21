@@ -47,7 +47,7 @@ If startup or rendering fails under the normal profile, compare the same binary 
 
 ### Stage ConPTY On Windows
 
-The [PTY loader](../../crates/vendor/alacritty-terminal/src/tty/windows/conpty.rs) looks for `resources/conpty` beside the executable; it does not pick up an arbitrary DLL from `PATH`. Installers and portable packages stage this resource automatically. For a standard x64 development build:
+The [PTY loader](../../crates/terminal/oxideterm-pty/src/tty/windows/conpty.rs) looks for `resources/conpty` beside the executable; it does not pick up an arbitrary DLL from `PATH`. Installers and portable packages stage this resource automatically. For a standard x64 development build:
 
 ```sh
 python scripts/release/conpty_runtime.py --target x86_64-pc-windows-msvc --destination target/debug

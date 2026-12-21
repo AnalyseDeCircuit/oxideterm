@@ -1,9 +1,9 @@
 use super::TerminalSearchSource;
 use crate::TerminalSearchMatch;
-use alacritty_terminal::{
+use oxideterm_terminal_engine::{
     grid::{Dimensions, Grid, Row},
     index::Line,
-    term::{
+    screen::{
         TermMode,
         cell::{Cell, CellRef, Flags},
     },

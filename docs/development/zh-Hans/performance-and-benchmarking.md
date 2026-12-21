@@ -40,8 +40,8 @@ cargo bench --locked -p oxideterm-gpui-terminal --features bench --bench termina
 ### 终端输出经过哪些处理环节
 
 - [VTE](../../../crates/vendor/vte/src/lib.rs) 可以批量分派连续的可打印 UTF-8 文本，并批量完成符合条件的 CRLF 行。控制序列和被拆开的 UTF-8 仍走能保留其语义的解析路径。
-- [终端网格](../../../crates/vendor/alacritty-terminal/src/term/mod.rs) 批量处理混合文本，并对常见字符使用等价的快速宽度查找。插入模式、组合记号、换行边界和现有宽字符单元格仍按各自状态处理。满足快速路径的条件时，同一批次内移出视口的行可以通过 [Grid](../../../crates/vendor/alacritty-terminal/src/grid/mod.rs) 直接写入历史。
-- [压缩历史记录](../../../crates/vendor/alacritty-terminal/src/term/cell/history.rs) 存储紧凑的文本段或带索引的单元格。文本表示将宽字符占位格与样式变化分开记录，连续的中日韩文本因此不必耗尽样式段额度。密集的变化和带额外数据的单元格仍由各自的后备路径处理。没有跨行压缩层。
+- [终端网格](../../../crates/terminal/oxideterm-terminal-engine/core/src/screen/handler.rs) 批量处理混合文本，并对常见字符使用等价的快速宽度查找。插入模式、组合记号、换行边界和现有宽字符单元格仍按各自状态处理。满足快速路径的条件时，同一批次内移出视口的行可以通过 [Grid](../../../crates/terminal/oxideterm-terminal-engine/core/src/grid/mod.rs) 直接写入历史。
+- [压缩历史记录](../../../crates/terminal/oxideterm-terminal-engine/core/src/history/mod.rs) 存储紧凑的文本段或带索引的单元格。文本表示将宽字符占位格与样式变化分开记录，连续的中日韩文本因此不必耗尽样式段额度。密集的变化和带额外数据的单元格仍由各自的后备路径处理。没有跨行压缩层。
 - [GPUI 终端视图](../../../crates/terminal/oxideterm-gpui-terminal-view/src/element/paint.rs) 对可见行进行字形整形和绘制，与解析和历史记录的处理分开。分别测量新出现的混合文字行和预热后的行；缓存复用无法消除新内容的字形整形和字体回退成本。
 
 [设置默认值](../../../crates/settings/oxideterm-settings/src/model/base.rs)为 10,000 行回滚缓冲区；显式限制为 1,000 行的测试数据测的是另一个工作集。

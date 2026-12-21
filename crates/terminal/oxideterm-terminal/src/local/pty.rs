@@ -1131,11 +1131,7 @@ impl LocalPtySession {
         }
         let term = self.display_term();
         let mut term = term.lock();
-        let snapshot = snapshot_from_term(&term, self.size, &self.graphics, &self.palette);
-        // The reset must happen while the term lock is still held: releasing it
-        // first would let async output race in between and lose its damage.
-        term.reset_damage();
-        snapshot
+        oxideterm_terminal_emulator::convert::snapshot_consuming_damage(&mut term, self.size, &self.graphics, &self.palette)
     }
 
     pub fn snapshot_incremental(&self, previous: &TerminalSnapshot) -> TerminalSnapshot {
@@ -1234,7 +1230,7 @@ fn windows_shell_pid(pty: &tty::Pty) -> Option<u32> {
 
 #[cfg(test)]
 mod incremental_snapshot_tests {
-    use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
+    use oxideterm_terminal_engine::TerminalParser;
 
     use super::*;
 
@@ -1281,7 +1277,7 @@ mod incremental_snapshot_tests {
             &size,
             listener,
         )));
-        let mut parser = Processor::<StdSyncHandler>::new();
+        let mut parser = TerminalParser::new();
         {
             let mut term = term.lock();
             // Place a wrapped line and a hard break across the search lock chunk boundary.
@@ -1325,7 +1321,7 @@ mod incremental_snapshot_tests {
             &size,
             listener,
         )));
-        Processor::<StdSyncHandler>::new().advance(
+        TerminalParser::new().advance(
             &mut *term.lock(),
             "a中文be\u{301}\r\nfoo \r\nbar".as_bytes(),
         );
@@ -1389,7 +1385,7 @@ mod incremental_snapshot_tests {
             &size,
             listener,
         )));
-        let mut parser = Processor::<StdSyncHandler>::new();
+        let mut parser = TerminalParser::new();
         parser.advance(&mut *term.lock(), b"hit one\r\nhit two\r\ntail");
         let source = TerminalSearchSource::new(term.clone(), size.cols);
         let query = crate::TerminalSearchQuery::new("hit", Default::default()).unwrap();
@@ -1440,7 +1436,7 @@ mod incremental_snapshot_tests {
             &size,
             listener,
         )));
-        let mut parser = Processor::<StdSyncHandler>::new();
+        let mut parser = TerminalParser::new();
         {
             let mut term = term.lock();
             parser.advance(&mut *term, b"prefix needle suffix");

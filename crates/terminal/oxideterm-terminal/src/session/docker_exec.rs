@@ -228,11 +228,12 @@ impl DockerExecSession {
                 Err(crossbeam_channel::TryRecvError::Empty) => break,
                 Err(crossbeam_channel::TryRecvError::Disconnected) => {
                     if self.lifecycle.is_running() {
+                        self.finish_display();
                         if let Some(sink) = &self.recording_sink {
                             sink.interrupt();
                         }
                         self.audit_exit(oxideterm_audit::AuditOutcome::Interrupted);
-                        self.engine.end_stream();
+
                         self.lifecycle = TerminalLifecycle::Exited(None);
                         self.pending_events.push(TerminalEvent::ChildExited(None));
                         report.mark_changed();
@@ -249,14 +250,22 @@ impl DockerExecSession {
                 break;
             }
 
-            if matches!(event.value(), DockerExecWorkerEvent::Eof)
-                && self
+            if self.lifecycle.is_running()
+                && matches!(
+                    event.value(),
+                    DockerExecWorkerEvent::Failed(_) | DockerExecWorkerEvent::Closed | DockerExecWorkerEvent::Eof
+                )
+            {
+                self.finish_display();
+                report.mark_changed();
+                if self
                     .recording_pending
                     .as_mut()
                     .is_some_and(|pending| !pending.flush())
-            {
-                self.output_queue.push_front(event);
-                break;
+                {
+                    self.output_queue.push_front(event);
+                    break;
+                }
             }
             match event.into_inner() {
                 DockerExecWorkerEvent::Connected => {
@@ -290,7 +299,7 @@ impl DockerExecSession {
                         sink.interrupt();
                     }
                     self.audit_exit(oxideterm_audit::AuditOutcome::Failed);
-                    self.engine.end_stream();
+
                     self.lifecycle = TerminalLifecycle::Exited(None);
                     // Daemon-side shell resolution already tried every
                     // candidate; this message is the user-facing verdict.
@@ -317,7 +326,7 @@ impl DockerExecSession {
                         } else {
                             oxideterm_audit::AuditOutcome::Interrupted
                         });
-                        self.engine.end_stream();
+
                         self.lifecycle = TerminalLifecycle::Exited(None);
                         self.pending_events.push(TerminalEvent::ChildExited(None));
                         report.mark_changed();
@@ -347,6 +356,21 @@ impl DockerExecSession {
         for kind in self.magic_scan.scan(&terminal_bytes) {
             self.pending_events.push(TerminalEvent::MagicDetected(kind));
         }
+        self.advance_display(if remote_output {
+            Input::Bytes(&terminal_bytes)
+        } else {
+            Input::Local(&terminal_bytes)
+        });
+    }
+
+    fn finish_display(&mut self) {
+        if self.engine.sync_due(true) {
+            self.advance_display(Input::Flush);
+        }
+        self.engine.end_stream();
+    }
+
+    fn advance_display(&mut self, input: Input<'_>) {
         let protocol_responses = SessionDisplay {
             shell: &mut self.shell_integration,
             graphics: &mut self.graphics,
@@ -355,14 +379,14 @@ impl DockerExecSession {
             decoder: Some((&mut self.encoding_detector, &mut self.output_decoder)),
             line_endings: None,
             prompts: None,
-            recording: self.recording_sink.as_ref().filter(|_| remote_output),
-            emit_output: remote_output && self.output_events_enabled,
+            recording: self.recording_sink.as_ref(),
+            emit_output: self.output_events_enabled,
         }
         .dispatch(
             &mut self.engine,
             &self.term,
             self.resize,
-            Input::Bytes(&terminal_bytes),
+            input,
             |output| {
                 if let Some(pending) = &mut self.recording_pending {
                     pending.output(output);
@@ -375,17 +399,17 @@ impl DockerExecSession {
     }
 
     fn feed_transport_output(&mut self, bytes: &[u8]) {
-        self.push_output_event(bytes);
         self.feed_display_output(bytes, true);
     }
 
     fn feed_utf8_terminal_output(&mut self, bytes: &[u8]) {
         self.push_output_event(bytes);
-        let mut term = self.term.lock();
-        self.shell_integration
-            .advance(self.engine.parser_mut(), &mut *term, bytes, |event| {
-                self.pending_events.push(event);
-            });
+        display::display_notice(
+            &mut self.shell_integration,
+            &self.term,
+            &mut self.pending_events,
+            bytes,
+        );
     }
 
     fn push_output_event(&mut self, bytes: &[u8]) {
@@ -509,6 +533,10 @@ impl TerminalSessionBackend for DockerExecSession {
 
     fn refresh_process_info(&mut self) {}
 
+    fn pending_output_flush_delay(&self) -> Option<Duration> {
+        self.engine.sync_delay()
+    }
+
     fn read_pending(&mut self) -> bool {
         self.read_pending_with_budget(TerminalDrainBudget::unlimited())
             .changed
@@ -517,6 +545,10 @@ impl TerminalSessionBackend for DockerExecSession {
     fn read_pending_with_budget(&mut self, budget: TerminalDrainBudget) -> TerminalDrainReport {
         let started = Instant::now();
         let mut report = self.drain_worker_events_with_budget(budget);
+        if self.engine.sync_due(false) {
+            self.advance_display(Input::Flush);
+            report.mark_changed();
+        }
         while report.events_drained < budget.max_events && !budget.time_exhausted(started) {
             let Ok(event) = self.event_rx.try_recv() else {
                 break;
@@ -638,14 +670,15 @@ impl TerminalSessionBackend for DockerExecSession {
             cell_width: resize.cell_width,
             cell_height: resize.cell_height,
         };
-        {
+        let replies = {
             let mut term = self.term.lock();
             term.resize(size);
             self.shell_integration
                 .reflow_command_marks(&term, |event| self.pending_events.push(event));
-            for event in self.engine.synchronize_grid() {
-                self.graphics.handle_event(event);
-            }
+            self.engine.sync_graphics(&mut self.graphics)
+        };
+        for reply in replies {
+            self.write_protocol_bytes(&reply)?;
         }
         if grid_changed {
             if let Some(pending) = &mut self.recording_pending {
@@ -787,8 +820,8 @@ impl TerminalSessionBackend for DockerExecSession {
 
     fn snapshot_consuming_damage(&self) -> TerminalSnapshot {
         let mut term = self.term.lock();
-        let snapshot = snapshot_from_term(
-            &term,
+        oxideterm_terminal_emulator::convert::snapshot_consuming_damage(
+            &mut term,
             TerminalSize {
                 cols: self.resize.cols,
                 rows: self.resize.rows,
@@ -797,11 +830,7 @@ impl TerminalSessionBackend for DockerExecSession {
             },
             &self.graphics,
             &self.palette,
-        );
-        // Reset under the same lock so the stamped snapshot is an exact
-        // baseline and later output accumulates fresh damage.
-        term.reset_damage();
-        snapshot
+        )
     }
 
     fn snapshot_incremental(&self, previous: &TerminalSnapshot) -> TerminalSnapshot {

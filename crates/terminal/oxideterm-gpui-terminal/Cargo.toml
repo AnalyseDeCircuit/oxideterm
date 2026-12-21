@@ -46,7 +46,7 @@ tokio-util.workspace = true
 tracing.workspace = true
 unicode-segmentation.workspace = true
 unicode-width.workspace = true
-vte.workspace = true
+oxideterm-terminal-engine.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]

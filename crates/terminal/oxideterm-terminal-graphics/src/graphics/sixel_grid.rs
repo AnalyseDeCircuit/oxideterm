@@ -364,9 +364,9 @@ fn register_sixel_anchor(grid: &GraphicsGridEvents, p: &TerminalImagePlacement) 
         grid.set_anchor(
             p.alternate_screen,
             meta.serial,
-            Some(alacritty_terminal::index::Point::new(
-                alacritty_terminal::index::Line(p.line.saturating_add(meta.clip_top as i32)),
-                alacritty_terminal::index::Column(
+            Some(oxideterm_terminal_engine_core::index::Point::new(
+                oxideterm_terminal_engine_core::index::Line(p.line.saturating_add(meta.clip_top as i32)),
+                oxideterm_terminal_engine_core::index::Column(
                     (p.col as i64 + meta.column_offset + meta.clip_left as i64).max(0) as usize,
                 ),
             )),

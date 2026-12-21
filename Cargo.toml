@@ -150,7 +150,6 @@ resolver = "2"
 zed-xim-ctext = { path = "crates/gpui/xim-ctext" }
 zed-xim-parser = { path = "crates/gpui/xim-parser" }
 zed-xim = { path = "crates/gpui/zed-xim" }
-alacritty_terminal = { path = "crates/vendor/alacritty-terminal" }
 gpui = { path = "crates/gpui/gpui" }
 gpui_platform_apple = { path = "crates/gpui/gpui_apple" }
 gpui_platform_macos = { path = "crates/gpui/gpui_macos" }
@@ -286,7 +285,6 @@ accesskit = { version = "0.24.0", features = ["enumn"] }
 accesskit_macos = "0.26.0"
 accesskit_unix = "0.22.0"
 accesskit_windows = "0.34"
-alacritty_terminal = "0.26.0"
 oxideterm-pty = { path = "crates/terminal/oxideterm-pty" }
 oxideterm-terminal-attributes = { path = "crates/terminal/oxideterm-terminal-engine/attributes", default-features = false }
 agent-client-protocol = { version = "=2.0.0", features = ["unstable"] }

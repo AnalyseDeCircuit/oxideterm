@@ -896,6 +896,11 @@ impl TerminalSession {
         self.backend.feed_recording_output(bytes);
     }
 
+    /// Publish the last synchronized frame even when the recording stops mid-update.
+    pub fn finish_recording_output(&mut self) -> bool {
+        self.backend.finish_recording_output()
+    }
+
     pub fn reset_recording_playback(&mut self, cols: usize, rows: usize) {
         self.backend.reset_recording_playback(cols, rows);
     }

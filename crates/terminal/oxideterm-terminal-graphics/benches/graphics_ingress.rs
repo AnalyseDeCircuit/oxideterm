@@ -3,14 +3,14 @@
 
 use std::hint::black_box;
 
-use alacritty_terminal::{
+use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
+use oxideterm_terminal_engine_core::{
+    TerminalParser,
     event::VoidListener,
     grid::Dimensions,
     index::Line,
-    term::{Config, Term},
-    vte::ansi::{Processor, StdSyncHandler},
+    screen::{Config, Term},
 };
-use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use oxideterm_terminal_graphics::{
     GraphicsCursor, GraphicsIngress, GraphicsOptions, TerminalGraphicsSegment,
 };
@@ -143,7 +143,7 @@ fn benchmark_graphics_ingress(criterion: &mut Criterion) {
                             ingress.attach_grid(term.graphics_events());
                             (
                                 std::cell::RefCell::new(term),
-                                Processor::<StdSyncHandler>::new(),
+                                TerminalParser::new(),
                                 ingress,
                             )
                         },
@@ -166,7 +166,7 @@ fn benchmark_graphics_ingress(criterion: &mut Criterion) {
                             }
                             black_box(
                                 term.borrow().grid()[Line(0)]
-                                    .cell(alacritty_terminal::index::Column(0))
+                                    .cell(oxideterm_terminal_engine_core::index::Column(0))
                                     .c,
                             );
                         },

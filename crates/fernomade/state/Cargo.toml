@@ -12,4 +12,4 @@ publish = false
 [dependencies]
 fernomade-wire = { version = "=0.0.0", path = "../wire" }
 vt100.workspace = true
-vte.workspace = true
+oxideterm-terminal-engine-core.workspace = true

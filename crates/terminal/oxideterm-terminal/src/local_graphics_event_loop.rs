@@ -24,18 +24,20 @@ use std::{
 };
 
 use crate::recording_output::RecordingOutput;
-use alacritty_terminal::{
-    event::{Event, EventListener, Notify, OnResize, WindowSize},
-    sync::FairMutex,
-    term::Term,
-    tty::{self, EventedPty, EventedReadWrite},
-};
 use crossbeam_channel::Sender as CrossbeamSender;
 use oxideterm_modem_transfer::{ModemConsumer, ModemConsumerEvent, ModemTransfer};
+use oxideterm_pty::tty::{
+    self, EventedPty, EventedReadWrite, PTY_CHILD_EVENT_TOKEN, PTY_READ_WRITE_TOKEN,
+};
 use oxideterm_terminal_encoding::{
     EncodingMismatchDetector, TerminalEncoding, TerminalOutputDecoder,
 };
-use oxideterm_terminal_engine::{Dispatch, Input, TerminalEngine};
+use oxideterm_terminal_engine::{Dispatch, GraphicsTarget, Input, TerminalEngine};
+use oxideterm_terminal_engine::{
+    event::{Event, EventListener, Notify, OnResize, WindowSize},
+    screen::Term,
+    sync::FairMutex,
+};
 use oxideterm_terminal_graphics::{GraphicsOptions, TerminalGraphicsEvent};
 use polling::{Event as PollingEvent, Events, PollMode, Poller};
 use tokio::sync::oneshot;
@@ -52,12 +54,6 @@ use crate::{
 };
 #[cfg(target_os = "macos")]
 mod read_ahead;
-
-#[cfg(windows)]
-const PTY_READ_WRITE_TOKEN: usize = 2;
-#[cfg(not(windows))]
-const PTY_READ_WRITE_TOKEN: usize = 0;
-const PTY_CHILD_EVENT_TOKEN: usize = 1;
 
 pub(crate) enum LocalGraphicsMsg {
     Input(Cow<'static, [u8]>),
@@ -216,19 +212,22 @@ where
 
         let size = self.size;
         let event_tx = &self.event_tx;
-        let mut observe_encoding = |bytes: &[u8]| {
-            if let Some(hint) = state.encoding_detector.observe(bytes) {
-                let _ = event_tx.send(TerminalEvent::EncodingHint(hint));
-            }
-        };
         let prompt_changes = Cell::new(0u64);
-        let mut observe_decoded = |decoded: &[u8]| {
+        let mut observe_decoded = |decoded: &[u8], valid: Option<&str>| {
             if let Some(stream) = state.trigger_stream.as_mut() {
-                stream.observe_bytes(decoded, |matched| {
+                let matched = |matched| {
                     let _ = event_tx.send(TerminalEvent::TriggerMatched(matched));
-                });
+                };
+                match valid {
+                    Some(text) => stream.observe_validated(text, matched),
+                    None => stream.observe_bytes(decoded, matched),
+                }
             }
-            for event in state.privilege_prompt.observe(decoded) {
+            let changes = match valid {
+                Some(text) => state.privilege_prompt.observe_validated(text),
+                None => state.privilege_prompt.observe(decoded),
+            };
+            for event in changes {
                 prompt_changes.set(prompt_changes.get().wrapping_add(1));
                 let _ = event_tx.send(TerminalEvent::PrivilegePrompt(event));
             }
@@ -239,16 +238,16 @@ where
         let input = if expire_sync {
             Input::Flush
         } else {
-            state
-                .engine
-                .prepare_plain(bytes)
-                .map_or(Input::Bytes(bytes), Input::Prepared)
+            state.engine.prepare_input(bytes)
         };
         let prepared = matches!(&input, Input::Prepared(_)).then(|| {
-            observe_encoding(bytes);
+            let (hint, valid) = state.encoding_detector.observe_checked(bytes);
+            if let Some(hint) = hint {
+                let _ = event_tx.send(TerminalEvent::EncodingHint(hint));
+            }
             let decoded = output_decoder.decode_to_utf8_bytes(bytes);
-            observe_decoded(decoded.as_ref());
-            decoded
+            observe_decoded(decoded.as_ref(), valid);
+            (decoded, valid)
         });
         let lock_started = Instant::now();
         let mut terminal = self.terminal.lock();
@@ -265,57 +264,58 @@ where
             let record_output = output_events_enabled
                 || recording_sink.is_some_and(oxideterm_audit::RecordingSink::is_enabled);
             let shell_integration = &mut state.shell_integration;
-            state
-                .engine
-                .dispatch(terminal, size, input, |segment| match segment {
+            state.engine.dispatch(
+                terminal,
+                size,
+                input,
+                GraphicsTarget::Deferred(&mut graphics_events),
+                |segment| match segment {
                     Dispatch::Text {
                         parser,
                         term: terminal,
                         bytes: terminal_bytes,
+                        proof,
                     } => {
                         parsed_bytes += terminal_bytes.len();
                         let decoded_late;
-                        let decoded = if let Some(decoded) = &prepared {
-                            decoded.as_ref()
+                        let (decoded, valid) = if let Some((decoded, valid)) = &prepared {
+                            (decoded.as_ref(), *valid)
                         } else {
-                            observe_encoding(terminal_bytes);
-                            decoded_late = output_decoder.decode_to_utf8_bytes(terminal_bytes);
-                            observe_decoded(decoded_late.as_ref());
-                            decoded_late.as_ref()
-                        };
-                        if record_output {
-                            // Persist only bytes released by the shell-integration
-                            // scanner so invisible private clipboard OSC cannot enter recordings.
-                            let (_, recordable) = shell_integration.advance_with_recording(
-                                parser,
-                                terminal,
-                                decoded,
-                                |event| {
-                                    let _ = event_tx.send(event);
-                                },
-                            );
-                            if !recordable.is_empty() {
-                                if let Some(pending) = &recording_pending {
-                                    pending.borrow_mut().output(&recordable);
-                                }
-                                if output_events_enabled {
-                                    let _ = event_tx.send(TerminalEvent::Output(recordable));
-                                }
+                            let (hint, valid) =
+                                state.encoding_detector.observe_checked(terminal_bytes);
+                            if let Some(hint) = hint {
+                                let _ = event_tx.send(TerminalEvent::EncodingHint(hint));
                             }
-                        } else {
-                            shell_integration.advance(parser, terminal, decoded, |event| {
+                            decoded_late = output_decoder.decode_to_utf8_bytes(terminal_bytes);
+                            observe_decoded(decoded_late.as_ref(), valid);
+                            (decoded_late.as_ref(), valid)
+                        };
+                        let input =
+                            oxideterm_terminal_engine::ShellInput::new(decoded, valid, proof);
+                        let recordable = shell_integration.advance_observed(
+                            parser,
+                            terminal,
+                            input,
+                            record_output,
+                            |event| {
                                 let _ = event_tx.send(event);
-                            });
+                            },
+                        );
+                        if !recordable.is_empty() {
+                            if let Some(pending) = &recording_pending {
+                                pending.borrow_mut().output(&recordable);
+                            }
+                            if output_events_enabled {
+                                let _ = event_tx.send(TerminalEvent::Output(recordable));
+                            }
                         }
                         priority_writes.extend(protocol.drain(terminal, size));
                     }
-                    Dispatch::Graphics(TerminalGraphicsEvent::Respond(bytes)) => {
+                    Dispatch::Reply(bytes) => {
                         priority_writes.push(Cow::Owned(bytes));
                     }
-                    Dispatch::Graphics(event) => {
-                        graphics_events.push(event);
-                    }
-                });
+                },
+            );
         }
 
         if prompt_changes.get() != 0 {
@@ -370,10 +370,7 @@ where
             if !sink.is_active() {
                 state.shell_channel.take();
                 if was_active {
-                    state
-                        .engine
-                        .parser_mut()
-                        .advance(&mut *self.terminal.lock(), b"\r\x1b[2K");
+                    TerminalEngine::apply_local_ansi(&mut *self.terminal.lock(), b"\r\x1b[2K");
                     self.event_proxy.send_event(Event::Wakeup);
                 }
             }
@@ -466,6 +463,36 @@ where
             }
         }
         (parsed_bytes, graphics_changed)
+    }
+
+    fn flush_synchronized(&self, state: &mut LocalGraphicsState, eof: bool) {
+        if state.engine.sync_due(eof) {
+            let mut wait = Duration::ZERO;
+            self.advance_guarded_bytes(state, &[], &mut wait, true);
+        }
+        if let Some(controller) = &mut state.tmux_controller
+            && controller
+                .sync_deadline()
+                .is_some_and(|at| eof || at <= Instant::now())
+        {
+            let record = state.output_events_enabled
+                || state
+                    .recording_sink
+                    .as_ref()
+                    .is_some_and(oxideterm_audit::RecordingSink::is_enabled);
+            let outcome = controller.flush_synchronized(eof, record, |event| {
+                if let TerminalEvent::Output(bytes) = &event {
+                    if let Some(pending) = &state.recording_pending {
+                        pending.borrow_mut().output(bytes);
+                    }
+                    if !state.output_events_enabled {
+                        return;
+                    }
+                }
+                let _ = self.event_tx.send(event);
+            });
+            state.push_tmux_writes(outcome.commands, outcome.replies);
+        }
     }
 
     fn flush_buffered_modem_output(&mut self, state: &mut LocalGraphicsState, force: bool) {
@@ -608,9 +635,8 @@ where
                             });
                     }
                     self.pty.on_resize(window_size);
-                    let changes = state.engine.synchronize_grid();
-                    if !changes.is_empty() {
-                        let _ = self.graphics_tx.send(TerminalGraphicsEvent::Batch(changes));
+                    if let Some(changes) = state.engine.grid_changes() {
+                        let _ = self.graphics_tx.send(changes);
                     }
                     if grid_changed {
                         if let Some(pending) = &state.recording_pending {
@@ -1086,7 +1112,17 @@ where
 
                 'event_loop: loop {
                     let recording_ready = state.flush_recording();
-                    let sync_deadline = state.engine.sync_deadline();
+                    let sync_deadline = state
+                        .engine
+                        .sync_deadline()
+                        .into_iter()
+                        .chain(
+                            state
+                                .tmux_controller
+                                .as_ref()
+                                .and_then(crate::tmux::TmuxController::sync_deadline),
+                        )
+                        .min();
                     let timeout = if recording_ready {
                         sync_deadline
                             .map(|at| at.saturating_duration_since(Instant::now()))
@@ -1114,8 +1150,7 @@ where
                     // handoff must not commit an incomplete synchronized frame.
                     if recording_ready {
                         if sync_deadline.is_some_and(|at| at <= Instant::now()) {
-                            let mut lock_wait = Duration::ZERO;
-                            self.advance_guarded_bytes(&mut state, &[], &mut lock_wait, true);
+                            self.flush_synchronized(&mut state, false);
                             self.event_proxy.send_event(Event::Wakeup);
                         }
                         self.flush_buffered_modem_output(&mut state, false);
@@ -1246,15 +1281,7 @@ where
                                 if let Ok(report) = self.flush_utf8_residual(&mut state) {
                                     self.send_read_report(report);
                                 }
-                                if state.engine.sync_deadline().is_some() {
-                                    let mut lock_wait = Duration::ZERO;
-                                    self.advance_guarded_bytes(
-                                        &mut state,
-                                        &[],
-                                        &mut lock_wait,
-                                        true,
-                                    );
-                                }
+                                self.flush_synchronized(&mut state, true);
                                 trailing_flushed = true;
                             }
                             if state.flush_recording() {

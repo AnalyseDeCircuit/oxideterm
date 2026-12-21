@@ -9,12 +9,12 @@ version = "0.1.0"
 
 [features]
 default = []
-bench = []
+bench = ["oxideterm-terminal-engine/bench"]
 
 [dependencies]
 oxideterm-environment.workspace = true
 oxideterm-audit.workspace = true
-alacritty_terminal.workspace = true
+oxideterm-pty.workspace = true
 anyhow.workspace = true
 async-channel.workspace = true
 btleplug.workspace = true

@@ -1,9 +1,9 @@
 use crate::{LocalEventListener, TerminalSearchMatch};
-use alacritty_terminal::{sync::FairMutex, term::Term};
 use oxideterm_terminal_emulator::search::scrollback::ScrollbackScan;
 pub use oxideterm_terminal_emulator::search::scrollback::{
     TerminalSearchOptions, TerminalSearchQuery, TerminalSearchResult,
 };
+use oxideterm_terminal_engine::{screen::Term, sync::FairMutex};
 use std::sync::Arc;
 
 mod bounded;
@@ -79,9 +79,9 @@ impl TerminalSearchSource {
 }
 
 #[cfg(test)]
-use alacritty_terminal::term::cell::{Cell, Flags};
-#[cfg(test)]
 use oxideterm_terminal_emulator::search::{append_grid_line_text, search_logical_line_matches};
+#[cfg(test)]
+use oxideterm_terminal_engine::screen::cell::{Cell, Flags};
 
 #[cfg(test)]
 fn search_pattern_matches(
@@ -193,7 +193,9 @@ mod tests {
         let mut text = String::new();
         let mut map = Vec::new();
         append_grid_line_text(
-            cells.iter().map(alacritty_terminal::grid::GridCell::view),
+            cells
+                .iter()
+                .map(oxideterm_terminal_engine::grid::GridCell::view),
             0,
             6,
             &mut text,

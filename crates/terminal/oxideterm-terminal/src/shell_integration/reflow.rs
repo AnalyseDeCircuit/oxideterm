@@ -1,7 +1,7 @@
 use super::*;
 use std::collections::{HashMap, HashSet};
 
-use alacritty_terminal::{grid::Grid, index::Column, term::cell::Cell};
+use oxideterm_terminal_engine::{grid::Grid, index::Column, screen::cell::Cell};
 
 #[derive(Clone, Copy)]
 struct TextAnchor {

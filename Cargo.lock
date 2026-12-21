@@ -3248,8 +3248,8 @@ name = "fernomade-state"
 version = "0.0.0"
 dependencies = [
  "fernomade-wire",
+ "oxideterm-terminal-engine-core",
  "vt100",
- "vte",
 ]
 
 [[package]]
@@ -8521,6 +8521,7 @@ dependencies = [
  "oxideterm-settings",
  "oxideterm-ssh",
  "oxideterm-terminal",
+ "oxideterm-terminal-engine",
  "oxideterm-terminal-recording",
  "oxideterm-terminal-semantic",
  "oxideterm-terminal-triggers",
@@ -8540,7 +8541,6 @@ dependencies = [
  "unicode-segmentation",
  "unicode-width",
  "uuid",
- "vte",
  "zeroize",
 ]
 
@@ -9308,7 +9308,6 @@ dependencies = [
 name = "oxideterm-terminal"
 version = "0.1.0"
 dependencies = [
- "alacritty_terminal",
  "anyhow",
  "async-channel",
  "btleplug",
@@ -9331,6 +9330,7 @@ dependencies = [
  "oxideterm-modem-transfer",
  "oxideterm-mosh",
  "oxideterm-network-proxy",
+ "oxideterm-pty",
  "oxideterm-ssh",
  "oxideterm-terminal-emulator",
  "oxideterm-terminal-encoding",
@@ -9370,7 +9370,6 @@ dependencies = [
 name = "oxideterm-terminal-emulator"
 version = "0.1.0"
 dependencies = [
- "alacritty_terminal",
  "oxideterm-terminal-engine",
  "oxideterm-terminal-graphics",
  "oxideterm-terminal-model",
@@ -9393,11 +9392,9 @@ dependencies = [
 name = "oxideterm-terminal-engine"
 version = "0.1.0"
 dependencies = [
- "alacritty_terminal",
- "memchr",
+ "oxideterm-terminal-engine-core",
  "oxideterm-terminal-graphics",
  "web-time",
- "zeroize",
 ]
 
 [[package]]
@@ -9425,7 +9422,6 @@ dependencies = [
 name = "oxideterm-terminal-graphics"
 version = "0.1.0"
 dependencies = [
- "alacritty_terminal",
  "base64 0.22.1",
  "criterion 0.5.1",
  "flate2",
@@ -9434,6 +9430,7 @@ dependencies = [
  "libc",
  "memchr",
  "oxideterm-image-decoder",
+ "oxideterm-terminal-engine-core",
  "tempfile",
  "thiserror 2.0.20",
  "web-time",

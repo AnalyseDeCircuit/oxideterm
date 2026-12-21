@@ -1,4 +1,4 @@
-use alacritty_terminal::term::graphics::PlaceholderRun;
+use oxideterm_terminal_engine_core::screen::graphics::PlaceholderRun;
 
 struct IndexedPlaceholder {
     run: PlaceholderRun,
@@ -44,9 +44,9 @@ impl GraphicsIngress {
                         grid.set_anchor(
                             alternate,
                             serial,
-                            Some(alacritty_terminal::index::Point::new(
-                                alacritty_terminal::index::Line(line),
-                                alacritty_terminal::index::Column(run.col),
+                            Some(oxideterm_terminal_engine_core::index::Point::new(
+                                oxideterm_terminal_engine_core::index::Line(line),
+                                oxideterm_terminal_engine_core::index::Column(run.col),
                             )),
                         );
                     }
@@ -179,7 +179,7 @@ impl GraphicsIngress {
     fn reflow_placeholders(
         &mut self,
         alternate: bool,
-        anchors: &HashMap<u64, alacritty_terminal::index::Point>,
+        anchors: &HashMap<u64, oxideterm_terminal_engine_core::index::Point>,
         columns: usize,
     ) {
         let rows = std::mem::take(&mut self.placeholder_rows);
@@ -212,9 +212,9 @@ impl GraphicsIngress {
                         grid.set_anchor(
                             alternate,
                             serial,
-                            Some(alacritty_terminal::index::Point::new(
-                                alacritty_terminal::index::Line(row),
-                                alacritty_terminal::index::Column(col),
+                            Some(oxideterm_terminal_engine_core::index::Point::new(
+                                oxideterm_terminal_engine_core::index::Line(row),
+                                oxideterm_terminal_engine_core::index::Column(col),
                             )),
                         );
                     }

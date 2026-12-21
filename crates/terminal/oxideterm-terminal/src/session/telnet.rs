@@ -399,11 +399,12 @@ impl TelnetSession {
                 Err(crossbeam_channel::TryRecvError::Empty) => break,
                 Err(crossbeam_channel::TryRecvError::Disconnected) => {
                     if self.lifecycle.is_running() {
+                        self.finish_display();
                         if let Some(sink) = &self.recording_sink {
                             sink.interrupt();
                         }
                         self.audit_exit(oxideterm_audit::AuditOutcome::Interrupted);
-                        self.engine.end_stream();
+
                         self.lifecycle = TerminalLifecycle::Exited(None);
                         self.pending_events.push(TerminalEvent::ChildExited(None));
                         report.mark_changed();
@@ -420,12 +421,14 @@ impl TelnetSession {
                 break;
             }
 
-            if matches!(event.value(), TelnetWorkerEvent::Eof) {
-                let tail = self.modem_consumer.flush_pending_plain_output();
-                if !tail.is_empty() {
-                    self.handle_modem_consumer_events(tail);
-                    report.mark_changed();
-                }
+            if self.lifecycle.is_running()
+                && matches!(
+                    event.value(),
+                    TelnetWorkerEvent::Failed(_) | TelnetWorkerEvent::Closed | TelnetWorkerEvent::Eof
+                )
+            {
+                self.finish_display();
+                report.mark_changed();
                 if self
                     .recording_pending
                     .as_mut()
@@ -469,7 +472,7 @@ impl TelnetSession {
                         sink.interrupt();
                     }
                     self.audit_exit(oxideterm_audit::AuditOutcome::Failed);
-                    self.engine.end_stream();
+
                     self.lifecycle = TerminalLifecycle::Exited(None);
                     self.feed_utf8_terminal_output(
                         format!("\r\nTelnet connection failed: {error}\r\n").as_bytes(),
@@ -494,7 +497,7 @@ impl TelnetSession {
                         } else {
                             oxideterm_audit::AuditOutcome::Interrupted
                         });
-                        self.engine.end_stream();
+
                         self.lifecycle = TerminalLifecycle::Exited(None);
                         self.pending_events.push(TerminalEvent::ChildExited(None));
                         report.mark_changed();
@@ -521,6 +524,21 @@ impl TelnetSession {
         for kind in self.magic_scan.scan(bytes) {
             self.pending_events.push(TerminalEvent::MagicDetected(kind));
         }
+        self.advance_display(Input::Bytes(bytes));
+    }
+
+    fn finish_display(&mut self) {
+        let tail = self.modem_consumer.flush_pending_plain_output();
+        if !tail.is_empty() {
+            self.handle_modem_consumer_events(tail);
+        }
+        if self.engine.sync_due(true) {
+            self.advance_display(Input::Flush);
+        }
+        self.engine.end_stream();
+    }
+
+    fn advance_display(&mut self, input: Input<'_>) {
         let protocol_responses = SessionDisplay {
             shell: &mut self.shell_integration,
             graphics: &mut self.graphics,
@@ -539,7 +557,7 @@ impl TelnetSession {
             &mut self.engine,
             &self.term,
             self.resize,
-            Input::Bytes(bytes),
+            input,
             |output| {
                 if let Some(pending) = &mut self.recording_pending {
                     pending.output(output);
@@ -609,11 +627,12 @@ impl TelnetSession {
 
     fn feed_utf8_terminal_output(&mut self, bytes: &[u8]) {
         self.push_output_event(bytes);
-        let mut term = self.term.lock();
-        self.shell_integration
-            .advance(self.engine.parser_mut(), &mut *term, bytes, |event| {
-                self.pending_events.push(event);
-            });
+        display::display_notice(
+            &mut self.shell_integration,
+            &self.term,
+            &mut self.pending_events,
+            bytes,
+        );
     }
 
     fn push_output_event(&mut self, bytes: &[u8]) {
@@ -748,6 +767,10 @@ impl TerminalSessionBackend for TelnetSession {
     fn read_pending_with_budget(&mut self, budget: TerminalDrainBudget) -> TerminalDrainReport {
         let started = Instant::now();
         let mut report = self.drain_worker_events_with_budget(budget);
+        if self.engine.sync_due(false) {
+            self.advance_display(Input::Flush);
+            report.mark_changed();
+        }
         if self.flush_buffered_modem_output() {
             report.mark_changed();
         }
@@ -773,7 +796,7 @@ impl TerminalSessionBackend for TelnetSession {
     }
 
     fn pending_output_flush_delay(&self) -> Option<Duration> {
-        self.modem_consumer.pending_plain_output_delay()
+        self.modem_consumer.pending_plain_output_delay().into_iter().chain(self.engine.sync_delay()).min()
     }
 
     fn activity_receiver(&self) -> TerminalActivityReceiver {
@@ -983,14 +1006,15 @@ impl TerminalSessionBackend for TelnetSession {
             cell_width: resize.cell_width,
             cell_height: resize.cell_height,
         };
-        {
+        let replies = {
             let mut term = self.term.lock();
             term.resize(size);
             self.shell_integration
                 .reflow_command_marks(&term, |event| self.pending_events.push(event));
-            for event in self.engine.synchronize_grid() {
-                self.graphics.handle_event(event);
-            }
+            self.engine.sync_graphics(&mut self.graphics)
+        };
+        for reply in replies {
+            self.write_protocol_bytes(&reply)?;
         }
         if grid_changed {
             if let Some(pending) = &mut self.recording_pending {
@@ -1132,8 +1156,8 @@ impl TerminalSessionBackend for TelnetSession {
 
     fn snapshot_consuming_damage(&self) -> TerminalSnapshot {
         let mut term = self.term.lock();
-        let snapshot = snapshot_from_term(
-            &term,
+        oxideterm_terminal_emulator::convert::snapshot_consuming_damage(
+            &mut term,
             TerminalSize {
                 cols: self.resize.cols,
                 rows: self.resize.rows,
@@ -1142,11 +1166,7 @@ impl TerminalSessionBackend for TelnetSession {
             },
             &self.graphics,
             &self.palette,
-        );
-        // Reset under the same lock so the stamped snapshot is an exact
-        // baseline and later output accumulates fresh damage.
-        term.reset_damage();
-        snapshot
+        )
     }
 
     fn snapshot_incremental(&self, previous: &TerminalSnapshot) -> TerminalSnapshot {

@@ -5,12 +5,11 @@ mod tests {
     #[cfg(unix)]
     use crate::recording_test_support::{AuditTestKeys, PausedFiles};
 
-    use alacritty_terminal::{
+    use oxideterm_terminal_engine::{
         event::VoidListener,
-        term::Config,
-        vte::ansi::{Processor, StdSyncHandler},
+        screen::Config,
     };
-    use oxideterm_terminal_engine::{Dispatch, Input, TerminalEngine, TerminalParser};
+    use oxideterm_terminal_engine::{Dispatch, GraphicsTarget, Input, ShellInput, TerminalEngine, TerminalParser};
     use oxideterm_terminal_graphics::{GraphicsIngress, TerminalGraphicsSegment};
 
     use crate::process::{parse_lsof_cwd, parse_process_table_for_group};
@@ -30,7 +29,7 @@ mod tests {
                 cell_height: 0,
             };
             let mut term = Term::new(Config::default(), &size, listener);
-            let mut parser = Processor::<StdSyncHandler>::new();
+            let mut parser = TerminalParser::new();
             parser.advance(&mut term, b"\x1b[12;7H\x1b[6n");
             if direct_reply {
                 assert!(
@@ -803,7 +802,7 @@ wait"#;
         let previous = session.snapshot();
         let term = session.term.clone();
         let mut guard = term.lock_unfair();
-        let mut parser = Processor::<StdSyncHandler>::new();
+        let mut parser = TerminalParser::new();
         parser.advance(&mut *guard, b"\x1b[?2004hupdated");
         let range = crate::TerminalSelectionRange {
             start_line: 0,
@@ -877,7 +876,7 @@ wait"#;
         let previous = session.snapshot();
         let term = session.term.clone();
         let mut guard = term.lock_unfair();
-        let mut parser = Processor::<StdSyncHandler>::new();
+        let mut parser = TerminalParser::new();
         parser.advance(&mut *guard, b"abcdefghijklmnop");
         let (tx, rx) = std::sync::mpsc::channel();
         let caller = std::thread::spawn(move || {
@@ -1045,7 +1044,7 @@ wait"#;
                 cell_height: 6,
             };
             let term = std::cell::RefCell::new(Term::new(Config::default(), &size, listener));
-            let mut parser = Processor::<StdSyncHandler>::new();
+            let mut parser = TerminalParser::new();
             let mut ingress = GraphicsIngress::new(GraphicsOptions {
                 sixel: enabled,
                 ..GraphicsOptions::default()
@@ -1118,21 +1117,23 @@ wait"#;
             let mut engine = TerminalEngine::new(GraphicsOptions::default());
             let mut shell = crate::shell_integration::TerminalShellIntegration::default();
             let graphics = TerminalGraphicsState::default();
-            engine.parser_mut().advance(&mut term, b"\x1b[4;3H");
+            TerminalEngine::apply_local_ansi(&mut term, b"\x1b[4;3H");
             let mut snapshot =
                 snapshot_from_term(&term, size, &graphics, &TerminalPalette::default());
             let frame = b"\x1b[?2026h\x1b[2;1H*\x1b[4;5H\x1b[?2026l";
             for (index, byte) in frame.iter().enumerate() {
-                engine.dispatch(&mut term, size, Input::Bytes(std::slice::from_ref(byte)), |segment| match segment {
-                    Dispatch::Text{parser,term,bytes} => {
+                let mut changes = Vec::new();
+                engine.dispatch(&mut term, size, Input::Bytes(std::slice::from_ref(byte)), GraphicsTarget::Deferred(&mut changes), |segment| match segment {
+                    Dispatch::Text{parser,term,bytes,proof} => {
                         if recording {
-                            shell.advance_with_recording(parser,term,bytes,|_| {});
+                            shell.advance_with_recording(parser,term,ShellInput::new(bytes, std::str::from_utf8(bytes).ok(), proof),|_| {});
                         } else {
                             shell.advance(parser,term,bytes,|_| {});
                         }
                     }
-                    Dispatch::Graphics(_) => panic!("redraw must stay terminal output"),
+                    Dispatch::Reply(_) => panic!("redraw must stay terminal output"),
                 });
+                assert!(changes.is_empty(), "redraw must not emit graphics");
                 snapshot = incremental_snapshot_from_term(
                     &mut term,
                     size,
@@ -1176,7 +1177,7 @@ wait"#;
             cell_height: 20,
         };
         let mut term = Term::new(Config::default(), &size, VoidListener);
-        let mut parser = Processor::<StdSyncHandler>::new();
+        let mut parser = TerminalParser::new();
         let graphics = TerminalGraphicsState::default();
 
         // TUI applications commonly move the cursor into scratch space before hiding it.
@@ -1200,7 +1201,7 @@ wait"#;
             cell_height: 20,
         };
         let mut term = Term::new(Config::default(), &size, VoidListener);
-        let mut parser = Processor::<StdSyncHandler>::new();
+        let mut parser = TerminalParser::new();
         parser.advance(&mut term, "\x1b[48;2;1;2;3m中\x1b[m".as_bytes());
 
         let snapshot = snapshot_from_term(
@@ -1231,7 +1232,7 @@ wait"#;
             cell_height: 20,
         };
         let mut term = Term::new(Config::default(), &size, VoidListener);
-        let mut parser = Processor::<StdSyncHandler>::new();
+        let mut parser = TerminalParser::new();
         let graphics = TerminalGraphicsState::default();
 
         // Vim enters the alternate screen and clears it after the shell has already
@@ -1276,7 +1277,7 @@ wait"#;
             ..initial_size
         };
         let mut term = Term::new(Config::default(), &initial_size, VoidListener);
-        let mut parser = Processor::<StdSyncHandler>::new();
+        let mut parser = TerminalParser::new();
         let graphics = TerminalGraphicsState::default();
 
         // A delayed workspace layout resize can arrive just after a TUI enters the alternate
@@ -1307,7 +1308,7 @@ wait"#;
             cell_height: 20,
         };
         let mut term = Term::new(Config::default(), &size, VoidListener);
-        let mut parser = Processor::<StdSyncHandler>::new();
+        let mut parser = TerminalParser::new();
         let graphics = TerminalGraphicsState::default();
 
         // Vim hides the cursor while clearing its status line, writes the edited row,
@@ -1342,7 +1343,7 @@ wait"#;
             cell_height: 20,
         };
         let term = std::cell::RefCell::new(Term::new(Config::default(), &size, VoidListener));
-        let mut parser = Processor::<StdSyncHandler>::new();
+        let mut parser = TerminalParser::new();
         let mut ingress = GraphicsIngress::new(GraphicsOptions::default());
         let mut graphics = TerminalGraphicsState::default();
         ingress.attach_grid(term.borrow_mut().graphics_events());
@@ -1382,7 +1383,7 @@ wait"#;
             cell_height: 17,
         };
         let mut term = Term::new(Config::default(), &size, VoidListener);
-        let mut parser = Processor::<StdSyncHandler>::new();
+        let mut parser = TerminalParser::new();
         parser.advance(&mut term, b"012345678901234567890123456789X");
 
         let snapshot = snapshot_from_term(
@@ -1422,7 +1423,7 @@ wait"#;
             cell_height: 17,
         };
         let mut term = Term::new(Config::default(), &size, VoidListener);
-        let mut parser = Processor::<StdSyncHandler>::new();
+        let mut parser = TerminalParser::new();
         parser.advance(
             &mut term,
             b"alpha\r\nbravo\r\ncharlie\r\ndelta\r\necho\r\nfoxtrot",
@@ -1689,6 +1690,13 @@ wait"#;
             b"\x1b]133;A;click_events=1\x07$ ls\r\n\x1b]133;C;cmdline_url=ls\x07file\r\n\x1b]133;D;0\x07",
             |event| events.push(event),
         );
+        // U+725B ends in 0x9B, not a standalone CSI introducer.
+        let before = integration.command_marks();
+        integration.advance(&mut parser, &mut term, "牛3J".as_bytes(), |event| events.push(event));
+        assert_eq!(integration.command_marks(), before);
+        assert!(!events.iter().any(|event| matches!(
+            event, TerminalEvent::CommandMark(TerminalCommandMarkEvent::Reset)
+        )));
         integration.advance(
             &mut parser,
             &mut term,
@@ -2076,7 +2084,7 @@ wait"#;
                     let (_, bytes) = integration.advance_with_recording(
                         &mut parser,
                         &mut term,
-                        chunk,
+                        ShellInput::new(chunk, std::str::from_utf8(chunk).ok(), None),
                         |event| events.push(event),
                     );
                     recorded.extend(bytes);
@@ -2110,7 +2118,7 @@ wait"#;
             let mut recorded = Vec::new();
             for chunk in [&input[..split], &input[split..]] {
                 let (_, bytes) =
-                    integration.advance_with_recording(&mut parser, &mut term, chunk, |_| {});
+                    integration.advance_with_recording(&mut parser, &mut term, ShellInput::new(chunk, None, None), |_| {});
                 recorded.extend(bytes);
             }
             assert_eq!(recorded, input, "split {split}");
@@ -2154,11 +2162,11 @@ wait"#;
         ));
 
         let (_, first) =
-            integration.advance_with_recording(&mut parser, &mut term, &oversized, |_| {});
+            integration.advance_with_recording(&mut parser, &mut term, ShellInput::new(&oversized, None, None), |_| {});
         let (_, second) = integration.advance_with_recording(
             &mut parser,
             &mut term,
-            b"sensitive-tail\x07after",
+            ShellInput::new(b"sensitive-tail\x07after", None, None),
             |_| {},
         );
 
@@ -2181,7 +2189,7 @@ wait"#;
         let (_, recorded) = integration.advance_with_recording(
             &mut parser,
             &mut term,
-            "❯ typed input".as_bytes(),
+            ShellInput::new("❯ typed input".as_bytes(), Some("❯ typed input"), None),
             |_| {},
         );
 

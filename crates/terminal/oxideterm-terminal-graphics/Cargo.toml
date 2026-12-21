@@ -12,7 +12,7 @@ default = []
 bench = []
 
 [dependencies]
-alacritty_terminal.workspace = true
+oxideterm-terminal-engine-core.workspace = true
 base64.workspace = true
 flate2.workspace = true
 icy_sixel.workspace = true

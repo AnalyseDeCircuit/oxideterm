@@ -561,131 +561,21 @@ fn split_common_history(
 }
 
 fn history_tail_is_screen_diff_safe(common: &[StateOperation], tail: &[StateOperation]) -> bool {
-    let mut parser = vte::Parser::new();
-    let mut audit = ScreenDiffAudit::default();
-    for operation in common {
-        if let StateOperation::HostBytes(bytes) = operation {
-            parser.advance(&mut audit, bytes);
-        }
-    }
-    audit.begin_tail_audit();
-    for operation in tail {
-        match operation {
-            StateOperation::HostBytes(bytes) => parser.advance(&mut audit, bytes),
-            StateOperation::Resize { .. } => return false,
-            StateOperation::SessionControl(_) => {}
-        }
-    }
-    // A printable probe is dispatched unchanged only when the VTE parser is
-    // in ground state with no incomplete UTF-8 code point.
-    audit.begin_boundary_probe();
-    parser.advance(&mut audit, b"~");
-    audit.probe_is_ground()
+    // A screen diff cannot replay divergent changes to the viewport size.
+    !tail
+        .iter()
+        .any(|op| matches!(op, StateOperation::Resize { .. }))
+        && history_ends_at_ground(common.iter().chain(tail))
 }
 
-fn history_ends_at_ground(operations: &[StateOperation]) -> bool {
-    let mut parser = vte::Parser::new();
-    let mut audit = ScreenDiffAudit::default();
+fn history_ends_at_ground<'a>(operations: impl IntoIterator<Item = &'a StateOperation>) -> bool {
+    let mut boundary = oxideterm_terminal_engine_core::stream::StreamBoundary::default();
     for operation in operations {
         if let StateOperation::HostBytes(bytes) = operation {
-            parser.advance(&mut audit, bytes);
+            boundary.advance(bytes);
         }
     }
-    audit.begin_boundary_probe();
-    parser.advance(&mut audit, b"~");
-    audit.probe_is_ground()
-}
-
-struct ScreenDiffAudit {
-    reconstructible: bool,
-    auditing: bool,
-    probing: bool,
-    probe_prints: usize,
-    probe_other_actions: usize,
-}
-
-impl Default for ScreenDiffAudit {
-    fn default() -> Self {
-        Self {
-            reconstructible: true,
-            auditing: false,
-            probing: false,
-            probe_prints: 0,
-            probe_other_actions: 0,
-        }
-    }
-}
-
-impl ScreenDiffAudit {
-    fn begin_tail_audit(&mut self) {
-        self.auditing = true;
-        self.reconstructible = true;
-    }
-
-    fn begin_boundary_probe(&mut self) {
-        self.probing = true;
-        self.probe_prints = 0;
-        self.probe_other_actions = 0;
-    }
-
-    const fn probe_is_ground(&self) -> bool {
-        self.probe_prints == 1 && self.probe_other_actions == 0
-    }
-
-    fn record_other_action(&mut self) {
-        if self.probing {
-            self.probe_other_actions += 1;
-        } else if self.auditing {
-            self.reconstructible = false;
-        }
-    }
-}
-
-impl vte::Perform for ScreenDiffAudit {
-    fn print(&mut self, character: char) {
-        if self.probing {
-            self.probe_prints += usize::from(character == '~');
-            self.probe_other_actions += usize::from(character != '~');
-        }
-    }
-
-    fn execute(&mut self, byte: u8) {
-        if self.probing {
-            self.probe_other_actions += 1;
-        } else if self.auditing && !matches!(byte, b'\x08' | b'\x09' | b'\x0a' | b'\x0d') {
-            self.reconstructible = false;
-        }
-    }
-
-    fn hook(&mut self, _params: &vte::Params, _intermediates: &[u8], _ignore: bool, _action: char) {
-        self.record_other_action();
-    }
-
-    fn put(&mut self, _byte: u8) {
-        self.record_other_action();
-    }
-
-    fn unhook(&mut self) {
-        self.record_other_action();
-    }
-
-    fn osc_dispatch(&mut self, _params: &[&[u8]], _bell_terminated: bool) {
-        self.record_other_action();
-    }
-
-    fn csi_dispatch(
-        &mut self,
-        _params: &vte::Params,
-        _intermediates: &[u8],
-        _ignore: bool,
-        _action: char,
-    ) {
-        self.record_other_action();
-    }
-
-    fn esc_dispatch(&mut self, _intermediates: &[u8], _ignore: bool, _byte: u8) {
-        self.record_other_action();
-    }
+    boundary.is_complete()
 }
 
 #[cfg(test)]

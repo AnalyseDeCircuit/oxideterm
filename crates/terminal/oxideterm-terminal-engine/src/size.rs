@@ -1,4 +1,4 @@
-use alacritty_terminal::{event::WindowSize, grid::Dimensions};
+use oxideterm_terminal_engine_core::{event::WindowSize, grid::Dimensions};
 
 #[derive(Clone, Copy, Debug)]
 pub struct TerminalSize {

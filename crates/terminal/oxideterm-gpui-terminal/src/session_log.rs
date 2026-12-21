@@ -1,3 +1,4 @@
+use oxideterm_terminal_engine::stream::PrintableTextFilter;
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, BufWriter, Write},
@@ -511,42 +512,6 @@ impl Write for BoundedLogWriter {
 
     fn flush(&mut self) -> io::Result<()> {
         self.writer.flush()
-    }
-}
-
-#[derive(Default)]
-struct PrintableTextFilter {
-    parser: vte::Parser,
-    output: String,
-}
-
-impl PrintableTextFilter {
-    fn filter(&mut self, bytes: &[u8]) -> String {
-        let mut performer = PrintableTextCollector {
-            output: &mut self.output,
-        };
-        self.parser.advance(&mut performer, bytes);
-        std::mem::take(&mut self.output)
-    }
-}
-
-struct PrintableTextCollector<'a> {
-    output: &'a mut String,
-}
-
-impl vte::Perform for PrintableTextCollector<'_> {
-    fn print(&mut self, character: char) {
-        self.output.push(character);
-    }
-
-    fn print_text(&mut self, text: &str) {
-        self.output.push_str(text);
-    }
-
-    fn execute(&mut self, byte: u8) {
-        if matches!(byte, b'\n' | b'\r' | b'\t') {
-            self.output.push(byte as char);
-        }
     }
 }
 

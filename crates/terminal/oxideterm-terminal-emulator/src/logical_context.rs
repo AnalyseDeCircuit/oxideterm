@@ -4,11 +4,11 @@
 use crate::{
     TerminalLogicalContext, TerminalLogicalContextRow, TerminalLogicalMember, TerminalSnapshot,
 };
-use alacritty_terminal::{
+use oxideterm_terminal_engine::{
     event::EventListener,
     grid::Dimensions,
     index::Line,
-    term::{Term, cell::Flags},
+    screen::{Term, cell::Flags},
 };
 use std::{
     collections::hash_map::DefaultHasher,

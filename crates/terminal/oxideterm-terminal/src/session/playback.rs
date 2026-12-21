@@ -17,9 +17,11 @@ impl PlaybackTerminalSession {
     fn new(
         cols: usize,
         rows: usize,
-        graphics_options: GraphicsOptions,
+        mut graphics_options: GraphicsOptions,
         scrollback_lines: usize,
     ) -> Self {
+        // A recording must not inherit a live session's local file grant.
+        graphics_options.kitty_file_transmission = KittyFileTransmissionControl::new();
         let (listener, event_rx) = local_event_channel();
         let size = TerminalSize {
             cols: cols.max(2),
@@ -69,27 +71,43 @@ impl PlaybackTerminalSession {
         if bytes.is_empty() {
             return;
         }
+        self.dispatch_output(Input::Bytes(bytes));
+        if self.engine.sync_deadline().is_some() {
+            self.listener.send_event(AlacEvent::Wakeup);
+        }
+    }
+
+    fn flush_frame(&mut self, eof: bool) -> bool {
+        if !self.engine.sync_due(eof) {
+            return false;
+        }
+        self.dispatch_output(Input::Flush);
+        true
+    }
+
+    fn dispatch_output(&mut self, input: Input<'_>) {
         let mut term = self.term.lock();
         self.engine.dispatch(
             &mut term,
             self.size,
-            Input::Bytes(bytes),
+            input,
+            GraphicsTarget::Direct(&mut self.graphics),
             |segment| match segment {
                 Dispatch::Text {
                     parser,
                     term,
                     bytes: terminal_bytes,
+                    proof,
                 } => {
                     self.shell_integration
-                        .advance(parser, term, terminal_bytes, |event| {
+                        .advance_observed(parser, term, oxideterm_terminal_engine::ShellInput::new(
+                            terminal_bytes, None, proof,
+                        ), false, |event| {
                             self.pending_events.push(event)
                         });
                 }
-                Dispatch::Graphics(event) => {
-                    if let Some(response) = self.graphics.handle_event(event) {
-                        let _ = response;
-                    }
-                }
+                // Replay has no peer and must never send live protocol replies.
+                Dispatch::Reply(_) => {}
             },
         );
     }
@@ -121,17 +139,7 @@ impl PlaybackTerminalSession {
                         .push(TerminalEvent::BlinkChanged(blinking));
                     changed = true;
                 }
-                AlacEvent::ClipboardStore(_, text) => {
-                    self.pending_events
-                        .push(TerminalEvent::ClipboardStore(text));
-                }
-                AlacEvent::ClipboardLoad(_format, callback) => {
-                    self.pending_events
-                        .push(TerminalEvent::ClipboardLoad(Arc::new(move |text| {
-                            callback(text)
-                        })));
-                }
-                AlacEvent::PtyWrite(_) => {}
+                // Replays cannot read or write the host clipboard or reply to a peer.
                 _ => {}
             }
         }
@@ -155,6 +163,15 @@ mod recording_capture_tests {
         assert!(playback.audit_context().is_none());
         playback.feed_recording_output(b"replayed output");
         assert!(playback.buffer_text().contains("replayed output"));
+        playback.feed_recording_output(b"\x1b[?2026h\r\nlast");
+        assert!(!playback.buffer_text().contains("last"));
+        assert!(playback.finish_recording_output());
+        assert!(playback.buffer_text().contains("last"));
+        playback.feed_recording_output(b"\x1b[?2026hstale");
+        playback.reset_recording_playback(20, 4);
+        playback.feed_recording_output(b"fresh");
+        assert!(!playback.finish_recording_output());
+        assert_eq!(playback.buffer_text().trim(), "fresh");
         assert!(playback.audit_context().is_none());
     }
 }
@@ -182,12 +199,17 @@ impl TerminalSessionBackend for PlaybackTerminalSession {
 
     fn refresh_process_info(&mut self) {}
 
+    fn pending_output_flush_delay(&self) -> Option<Duration> {
+        self.engine.sync_delay()
+    }
+
     fn read_pending(&mut self) -> bool {
-        self.drain_alacritty_events()
+        let flushed = self.flush_frame(false);
+        self.drain_alacritty_events() || flushed
     }
 
     fn read_pending_with_budget(&mut self, _budget: TerminalDrainBudget) -> TerminalDrainReport {
-        let changed = self.drain_alacritty_events();
+        let changed = self.read_pending();
         let mut report = TerminalDrainReport::default();
         if changed {
             report.mark_changed();
@@ -240,6 +262,10 @@ impl TerminalSessionBackend for PlaybackTerminalSession {
         self.feed_output(bytes);
     }
 
+    fn finish_recording_output(&mut self) -> bool {
+        self.flush_frame(true)
+    }
+
     fn reset_recording_playback(&mut self, cols: usize, rows: usize) {
         self.reset(cols, rows);
     }
@@ -265,9 +291,8 @@ impl TerminalSessionBackend for PlaybackTerminalSession {
             term.resize(next);
             self.shell_integration
                 .reflow_command_marks(&term, |event| self.pending_events.push(event));
-            for event in self.engine.synchronize_grid() {
-                self.graphics.handle_event(event);
-            }
+            // Playback applies placements but has no live peer for replies.
+            let _ = self.engine.sync_graphics(&mut self.graphics);
         }
         self.size = next;
         Ok(())
@@ -379,11 +404,7 @@ impl TerminalSessionBackend for PlaybackTerminalSession {
 
     fn snapshot_consuming_damage(&self) -> TerminalSnapshot {
         let mut term = self.term.lock();
-        let snapshot = snapshot_from_term(&term, self.size, &self.graphics, &self.palette);
-        // Reset under the same lock so the stamped snapshot is an exact
-        // baseline and later output accumulates fresh damage.
-        term.reset_damage();
-        snapshot
+        oxideterm_terminal_emulator::convert::snapshot_consuming_damage(&mut term, self.size, &self.graphics, &self.palette)
     }
 
     fn snapshot_incremental(&self, previous: &TerminalSnapshot) -> TerminalSnapshot {
@@ -441,5 +462,6 @@ fn playback_config(scrollback_lines: usize) -> Config {
     let mut config = Config::default();
     config.scrolling_history = scrollback_lines;
     config.kitty_keyboard = true;
+    config.osc52 = oxideterm_terminal_engine::screen::Osc52::Disabled;
     config
 }

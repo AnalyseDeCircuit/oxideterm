@@ -1,4 +1,4 @@
-use alacritty_terminal::term::graphics::{
+use oxideterm_terminal_engine_core::screen::graphics::{
     SIXEL_MAX_COLORS as SIXEL_COLORS, SIXEL_MAX_DIMENSION as SIXEL_DIMENSION,
 };
 

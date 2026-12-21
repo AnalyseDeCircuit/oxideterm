@@ -263,17 +263,30 @@ impl EncodingMismatchDetector {
     }
 
     pub fn observe(&mut self, bytes: &[u8]) -> Option<EncodingHint> {
+        self.observe_checked(bytes).0
+    }
+
+    /// A borrowed proof is returned only for a self-contained UTF-8 chunk.
+    /// A split scalar still contributes to detection, never to this proof.
+    pub fn observe_checked<'a>(
+        &mut self,
+        bytes: &'a [u8],
+    ) -> (Option<EncodingHint>, Option<&'a str>) {
         if !self.enabled || self.emitted || bytes.is_empty() {
-            return None;
+            return (None, None);
         }
 
         self.observed_bytes = self.observed_bytes.saturating_add(bytes.len());
-        let invalid = self.invalid_utf8_bytes(bytes);
+        let (invalid, valid) = self.invalid_utf8_bytes(bytes);
         self.invalid_bytes = self.invalid_bytes.saturating_add(invalid);
         let remaining = Self::MAX_SAMPLE_BYTES.saturating_sub(self.sample.len());
         self.sample
             .extend_from_slice(&bytes[..bytes.len().min(remaining)]);
 
+        (self.hint(), valid)
+    }
+
+    fn hint(&mut self) -> Option<EncodingHint> {
         if self.observed_bytes < Self::MIN_OBSERVED_BYTES
             || self.sample.len() < Self::MIN_SAMPLE_BYTES
             || self.invalid_bytes < Self::MIN_INVALID_BYTES
@@ -304,7 +317,8 @@ impl EncodingMismatchDetector {
 impl EncodingMismatchDetector {
     /// Counts the bytes of `bytes` that are not UTF-8, treating a sequence
     /// split across reads as the whole sequence.
-    fn invalid_utf8_bytes(&mut self, mut bytes: &[u8]) -> usize {
+    fn invalid_utf8_bytes<'a>(&mut self, mut bytes: &'a [u8]) -> (usize, Option<&'a str>) {
+        let independent = self.incomplete_len == 0;
         let mut invalid = 0;
         if self.incomplete_len != 0 {
             let pending = self.incomplete_len;
@@ -326,7 +340,7 @@ impl EncodingMismatchDetector {
                     None => {
                         self.incomplete[..joined.len()].copy_from_slice(joined);
                         self.incomplete_len = joined.len();
-                        return 0;
+                        return (0, None);
                     }
                     Some(len) => {
                         invalid += len;
@@ -339,7 +353,7 @@ impl EncodingMismatchDetector {
         let mut index = 0;
         while index < bytes.len() {
             match std::str::from_utf8(&bytes[index..]) {
-                Ok(_) => break,
+                Ok(text) => return (invalid, (independent && index == 0).then_some(text)),
                 Err(error) => {
                     index += error.valid_up_to();
                     match error.error_len() {
@@ -357,7 +371,7 @@ impl EncodingMismatchDetector {
                 }
             }
         }
-        invalid
+        (invalid, None)
     }
 }
 

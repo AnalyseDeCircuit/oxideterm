@@ -1,8 +1,8 @@
-use alacritty_terminal::{
+use oxideterm_terminal_engine::{
     event::EventListener,
     grid::Dimensions,
     index::Line,
-    term::{Term, cell::Flags},
+    screen::{Term, cell::Flags},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,11 +139,7 @@ mod tests {
     use super::*;
     use crate::TerminalSize;
     use GridTextExtractResult::{Extracted, TooLarge};
-    use alacritty_terminal::{
-        event::VoidListener,
-        term::Config,
-        vte::ansi::{Processor, StdSyncHandler},
-    };
+    use oxideterm_terminal_engine::{TerminalParser, event::VoidListener, screen::Config};
 
     fn terminal(cols: usize, rows: usize, text: &str) -> Term<VoidListener> {
         let size = TerminalSize {
@@ -153,7 +149,7 @@ mod tests {
             cell_height: 16,
         };
         let mut term = Term::new(Config::default(), &size, VoidListener);
-        Processor::<StdSyncHandler>::new().advance(&mut term, text.as_bytes());
+        TerminalParser::new().advance(&mut term, text.as_bytes());
         term
     }
 
@@ -203,7 +199,7 @@ mod tests {
             extract_grid_text_from_term(&term, all),
             Extracted("old\nlive".into())
         );
-        Processor::<StdSyncHandler>::new().advance(&mut term, b"\x1b[?1049h\x1b[Halt");
+        TerminalParser::new().advance(&mut term, b"\x1b[?1049h\x1b[Halt");
         assert_eq!(
             extract_grid_text_from_term(&term, all),
             Extracted("alt".into())

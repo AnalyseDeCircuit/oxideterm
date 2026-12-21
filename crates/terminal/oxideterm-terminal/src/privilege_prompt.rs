@@ -100,6 +100,12 @@ impl Default for TerminalPrivilegePromptStream {
 }
 
 impl TerminalPrivilegePromptStream {
+    pub(crate) fn observe_validated(&mut self, output: &str) -> Vec<TerminalPrivilegePromptEvent> {
+        let mut events = Vec::new();
+        self.observe_chunk::<true>(output.as_bytes(), &mut events);
+        events
+    }
+
     pub(crate) fn observe(&mut self, output: &[u8]) -> Vec<TerminalPrivilegePromptEvent> {
         let mut events = Vec::new();
         let remaining = self.observe_chunk::<false>(output, &mut events);
@@ -162,7 +168,7 @@ impl TerminalPrivilegePromptStream {
                     bytes = &bytes[1..];
                 }
                 _ if VALID_UTF8 => {
-                    // SAFETY: this mode is used only on Utf8Chunk::valid().
+                    // SAFETY: this mode starts with a validated str and advances at scalar boundaries.
                     let text = unsafe { std::str::from_utf8_unchecked(bytes) };
                     let character = text.chars().next().unwrap();
                     self.observe_character(character, events);

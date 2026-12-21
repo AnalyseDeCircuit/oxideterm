@@ -1025,16 +1025,12 @@ impl TerminalSessionBackend for SshPtyCore {
         }
         let term = self.parser_state.display_term();
         let mut term = term.lock();
-        let snapshot = snapshot_from_term(
-            &term,
+        oxideterm_terminal_emulator::convert::snapshot_consuming_damage(
+            &mut term,
             size,
             &self.parser_state.graphics,
             &self.parser_state.palette,
-        );
-        // Reset under the same lock so the stamped snapshot is an exact
-        // baseline and later output accumulates fresh damage.
-        term.reset_damage();
-        snapshot
+        )
     }
 
     fn snapshot_incremental(&self, previous: &TerminalSnapshot) -> TerminalSnapshot {

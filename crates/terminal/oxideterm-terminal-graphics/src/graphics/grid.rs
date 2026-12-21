@@ -1,4 +1,4 @@
-use alacritty_terminal::term::graphics::{GraphicsGridChange, GraphicsGridEvents};
+use oxideterm_terminal_engine_core::screen::graphics::{GraphicsGridChange, GraphicsGridEvents};
 
 impl GraphicsIngress {
     pub fn attach_grid(&mut self, events: GraphicsGridEvents) {
@@ -95,11 +95,11 @@ impl GraphicsIngress {
                             grid.set_anchor(
                                 false,
                                 kitty.serial,
-                                Some(alacritty_terminal::index::Point::new(
-                                    alacritty_terminal::index::Line(
+                                Some(oxideterm_terminal_engine_core::index::Point::new(
+                                    oxideterm_terminal_engine_core::index::Line(
                                         p.line.saturating_add(kitty.clip_top as i32),
                                     ),
-                                    alacritty_terminal::index::Column(p.col),
+                                    oxideterm_terminal_engine_core::index::Column(p.col),
                                 )),
                             );
                             events.push(TerminalGraphicsEvent::Place(p.clone()));
@@ -210,11 +210,11 @@ impl GraphicsIngress {
                             grid.set_anchor(
                                 alternate,
                                 kitty.serial,
-                                Some(alacritty_terminal::index::Point::new(
-                                    alacritty_terminal::index::Line(
+                                Some(oxideterm_terminal_engine_core::index::Point::new(
+                                    oxideterm_terminal_engine_core::index::Line(
                                         p.line.saturating_add(kitty.clip_top as i32),
                                     ),
-                                    alacritty_terminal::index::Column(p.col),
+                                    oxideterm_terminal_engine_core::index::Column(p.col),
                                 )),
                             );
                             events.push(TerminalGraphicsEvent::Place(p.clone()));
