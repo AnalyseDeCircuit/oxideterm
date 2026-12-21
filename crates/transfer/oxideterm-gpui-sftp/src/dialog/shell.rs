@@ -131,6 +131,40 @@ impl SftpDialogView {
                 None,
             ),
             SftpDialog::EditorCloseConfirm { .. } => unreachable!(),
+            SftpDialog::ExternalEditConflict {
+                remote_path,
+                local_path,
+                ..
+            } => (
+                self.i18n.t("sftp.external_edit.conflict_title"),
+                oxideterm_sftp::display_remote_path(&remote_path).into_owned(),
+                div()
+                    .px(px(16.0))
+                    .py(px(14.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .text_size(px(ui.text_xs))
+                            .text_color(rgb(theme.text))
+                            .child(self.i18n.t("sftp.external_edit.conflict_desc")),
+                    )
+                    .child(
+                        div()
+                            .px(px(10.0))
+                            .py(px(6.0))
+                            .rounded(px(self.tokens.radii.sm))
+                            .bg(rgb(theme.bg_sunken))
+                            .font_family(self.mono_font.clone())
+                            .text_size(px(ui.text_xs))
+                            .text_color(rgb(theme.text_muted))
+                            .truncate()
+                            .child(local_path),
+                    )
+                    .into_any_element(),
+                None,
+            ),
         };
         let width = match &dialog {
             SftpDialog::Drives(_) => SFTP_DIALOG_WIDTH_XS,
@@ -138,7 +172,9 @@ impl SftpDialogView {
             | SftpDialog::NewFolder { .. }
             | SftpDialog::Delete { .. } => SFTP_DIALOG_WIDTH_SM,
             SftpDialog::Permissions { .. } => SFTP_DIALOG_WIDTH_PERMISSIONS,
-            SftpDialog::Elevate { .. } => SFTP_DIALOG_WIDTH_ELEVATE,
+            SftpDialog::Elevate { .. } | SftpDialog::ExternalEditConflict { .. } => {
+                SFTP_DIALOG_WIDTH_ELEVATE
+            }
             SftpDialog::BookmarkEdit { .. } | SftpDialog::Conflict => SFTP_DIALOG_WIDTH_LG,
             SftpDialog::Diff { .. } => SFTP_DIALOG_WIDTH_5XL,
             SftpDialog::Preview { .. } => SFTP_DIALOG_WIDTH_4XL,
@@ -234,13 +270,20 @@ impl SftpDialogView {
                                     .text_size(px(ui.text_sm))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(theme.text_heading))
-                                    .when(matches!(&dialog, SftpDialog::Conflict), |row| {
-                                        row.child(render_lucide_icon(
-                                            LucideIcon::AlertTriangle,
-                                            20.0,
-                                            rgb(SFTP_YELLOW),
-                                        ))
-                                    })
+                                    .when(
+                                        matches!(
+                                            &dialog,
+                                            SftpDialog::Conflict
+                                                | SftpDialog::ExternalEditConflict { .. }
+                                        ),
+                                        |row| {
+                                            row.child(render_lucide_icon(
+                                                LucideIcon::AlertTriangle,
+                                                18.0,
+                                                rgb(SFTP_YELLOW),
+                                            ))
+                                        },
+                                    )
                                     .when(matches!(&dialog, SftpDialog::Diff { .. }), |row| {
                                         row.child(render_lucide_icon(
                                             LucideIcon::ArrowLeftRight,
@@ -739,6 +782,69 @@ impl SftpDialogView {
                                 this.send(
                                     SftpDialogRequest::Resolve(SftpConflictResolution::Overwrite),
                                     _window,
+                                    cx,
+                                );
+                                cx.stop_propagation();
+                                cx.notify();
+                            }),
+                        )),
+                )
+                .into_any_element();
+        }
+
+        if let SftpDialog::ExternalEditConflict { session_id, .. } = dialog.clone() {
+            let sid_keep = session_id.clone();
+            let sid_reload = session_id.clone();
+            let sid_overwrite = session_id;
+            return footer
+                .justify_between()
+                .child(self.render_sftp_button_variant(
+                    self.i18n.t("sftp.external_edit.conflict_keep_local"),
+                    SftpButtonVariant::Ghost,
+                    cx.listener(move |this, _event, window, cx| {
+                        this.send(
+                            SftpDialogRequest::ResolveExternalEditConflict {
+                                session_id: sid_keep.clone(),
+                                resolution: SftpExternalEditConflictResolution::KeepLocal,
+                            },
+                            window,
+                            cx,
+                        );
+                        cx.stop_propagation();
+                        cx.notify();
+                    }),
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(8.0))
+                        .child(self.render_sftp_button_variant(
+                            self.i18n.t("sftp.external_edit.conflict_reload"),
+                            SftpButtonVariant::Secondary,
+                            cx.listener(move |this, _event, window, cx| {
+                                this.send(
+                                    SftpDialogRequest::ResolveExternalEditConflict {
+                                        session_id: sid_reload.clone(),
+                                        resolution:
+                                            SftpExternalEditConflictResolution::ReloadRemote,
+                                    },
+                                    window,
+                                    cx,
+                                );
+                                cx.stop_propagation();
+                                cx.notify();
+                            }),
+                        ))
+                        .child(self.render_sftp_button_variant(
+                            self.i18n.t("sftp.external_edit.conflict_overwrite"),
+                            SftpButtonVariant::Destructive,
+                            cx.listener(move |this, _event, window, cx| {
+                                this.send(
+                                    SftpDialogRequest::ResolveExternalEditConflict {
+                                        session_id: sid_overwrite.clone(),
+                                        resolution: SftpExternalEditConflictResolution::Overwrite,
+                                    },
+                                    window,
                                     cx,
                                 );
                                 cx.stop_propagation();

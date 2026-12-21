@@ -69,6 +69,8 @@ impl WorkspaceApp {
         // without silently re-elevating.
         let remote_id = SftpRemoteId::Node(node_id.clone());
         let active_connection_id = self.node_router.connection_id_for_node(node_id);
+        self.sftp_external_edits
+            .invalidate_elevated_for_remote(&remote_id, active_connection_id.as_deref());
         let surfaces = std::iter::once(SftpSurfaceId::Sidebar)
             .chain(self.sftp_pages.keys().copied().map(SftpSurfaceId::Tab))
             .collect::<Vec<_>>();

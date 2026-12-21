@@ -1253,6 +1253,7 @@ impl WorkspaceApp {
             forwarding_service,
             forwarding_runtime,
             sftp_transfer_manager,
+            sftp_external_edits: oxideterm_gpui_sftp::native::SftpExternalEditManager::default(),
             background_transfers: Vec::new(),
             _background_transfer_observation: background_transfer_observation,
             sftp_progress_store,

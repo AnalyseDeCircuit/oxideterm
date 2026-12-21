@@ -30,6 +30,7 @@ use shutdown::{
 impl WorkspaceApp {
     pub(in crate::workspace) fn shutdown_final_session_services(&self) {
         // This runs only from WorkspaceApp Entity release, after all window leases are gone.
+        self.sftp_external_edits.stop_all();
         let _ = shutdown_workspace_session_services_blocking(
             self.forwarding_runtime.as_ref(),
             self.sftp_transfer_manager.as_ref(),

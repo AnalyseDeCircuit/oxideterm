@@ -802,6 +802,20 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
         ),
         settings_search_entry(
             SettingsTab::Sftp,
+            SettingsSectionId::SftpEditing,
+            "settings_view.sftp.editing",
+            &[
+                "settings_view.sftp.default_editor",
+                "settings_view.sftp.default_editor_hint",
+                "settings_view.sftp.external_editors",
+                "settings_view.sftp.external_edit_auto_upload",
+                "settings_view.sftp.external_edit_auto_upload_hint",
+                "settings_view.sftp.external_edit_conflict",
+                "settings_view.sftp.external_edit_conflict_hint",
+            ],
+        ),
+        settings_search_entry(
+            SettingsTab::Sftp,
             SettingsSectionId::SftpPerformance,
             "settings_view.sftp.performance",
             &[

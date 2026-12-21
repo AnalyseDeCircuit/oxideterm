@@ -528,6 +528,7 @@ pub struct SettingsWorkspaceEntity {
     pub(crate) ssh_login_error: Option<&'static str>,
     pub totp_draft: Option<TotpDraft>,
     pub totp_error: Option<oxideterm_connections::totp::TotpError>,
+    pub sftp_editor_draft: Option<crate::sftp_page::SftpExternalEditorDraft>,
     pub privilege_error: Option<String>,
     pub privilege_editor_open: bool,
     pub privilege_scope_id: Option<String>,
@@ -774,6 +775,7 @@ impl SettingsWorkspaceEntity {
             ssh_login_error: None,
             totp_draft: None,
             totp_error: None,
+            sftp_editor_draft: None,
             privilege_error: None,
             privilege_editor_open: false,
             privilege_scope_id: None,
@@ -2498,6 +2500,22 @@ impl SettingsWorkspaceEntity {
             SettingsInput::TotpPeriod => {
                 self.totp_draft.as_ref().map(|draft| draft.period.as_str())
             }
+            SettingsInput::SftpEditorName => self
+                .sftp_editor_draft
+                .as_ref()
+                .map(|draft| draft.name.as_str()),
+            SettingsInput::SftpEditorExecutable => self
+                .sftp_editor_draft
+                .as_ref()
+                .map(|draft| draft.executable.as_str()),
+            SettingsInput::SftpEditorArgs => self
+                .sftp_editor_draft
+                .as_ref()
+                .map(|draft| draft.args.as_str()),
+            SettingsInput::SftpEditorExtensions => self
+                .sftp_editor_draft
+                .as_ref()
+                .map(|draft| draft.extensions.as_str()),
             SettingsInput::LocalPrivilegeUsernameHint => Some(&self.privilege_draft.username_hint),
             SettingsInput::LocalPrivilegeSecret => Some(&self.privilege_draft.secret),
             SettingsInput::LocalPrivilegePromptPatterns => {
@@ -2606,6 +2624,10 @@ impl SettingsWorkspaceEntity {
             | SettingsInput::TotpSecret
             | SettingsInput::TotpPattern
             | SettingsInput::TotpPeriod
+            | SettingsInput::SftpEditorName
+            | SettingsInput::SftpEditorExecutable
+            | SettingsInput::SftpEditorArgs
+            | SettingsInput::SftpEditorExtensions
             | SettingsInput::LocalPrivilegeUsernameHint
             | SettingsInput::LocalPrivilegeSecret
             | SettingsInput::LocalPrivilegePromptPatterns
@@ -2825,6 +2847,14 @@ impl SettingsWorkspaceEntity {
             | SettingsInput::TotpSecret
             | SettingsInput::TotpPattern
             | SettingsInput::TotpPeriod => self.totp_error = None,
+            SettingsInput::SftpEditorName
+            | SettingsInput::SftpEditorExecutable
+            | SettingsInput::SftpEditorArgs
+            | SettingsInput::SftpEditorExtensions => {
+                if let Some(draft) = self.sftp_editor_draft.as_mut() {
+                    draft.error = None;
+                }
+            }
             _ => {}
         }
     }
@@ -2920,6 +2950,22 @@ impl SettingsWorkspaceEntity {
             SettingsInput::TotpSecret => self.totp_draft.as_mut().map(|draft| &mut *draft.secret),
             SettingsInput::TotpPattern => self.totp_draft.as_mut().map(|draft| &mut draft.pattern),
             SettingsInput::TotpPeriod => self.totp_draft.as_mut().map(|draft| &mut draft.period),
+            SettingsInput::SftpEditorName => self
+                .sftp_editor_draft
+                .as_mut()
+                .map(|draft| &mut draft.name),
+            SettingsInput::SftpEditorExecutable => self
+                .sftp_editor_draft
+                .as_mut()
+                .map(|draft| &mut draft.executable),
+            SettingsInput::SftpEditorArgs => self
+                .sftp_editor_draft
+                .as_mut()
+                .map(|draft| &mut draft.args),
+            SettingsInput::SftpEditorExtensions => self
+                .sftp_editor_draft
+                .as_mut()
+                .map(|draft| &mut draft.extensions),
             SettingsInput::LocalPrivilegeUsernameHint => {
                 Some(&mut self.privilege_draft.username_hint)
             }

@@ -18,7 +18,9 @@ use oxideterm_ssh::{
 use oxideterm_workspace::PaneId;
 mod browsing;
 mod console;
+mod external_edit;
 pub use browsing::{BrowserEffect, BrowserPolicy, BrowserRoutes, SurfaceBinding};
+pub use external_edit::{SftpExternalEditLaunch, SftpExternalEditManager};
 mod transfers;
 pub use console::{SftpConsoleRuntime, WorkspaceSftpConsoleHost};
 mod files;

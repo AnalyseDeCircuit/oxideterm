@@ -201,6 +201,10 @@ impl SftpBrowserView {
                 snapshot.remote.loading,
                 false,
             ))
+            .when_some(
+                self.render_sftp_external_edit_bar(true, false, cx),
+                |root, bar| root.child(bar),
+            )
             .child(self.render_sftp_sidebar_transfer_queue(&node_id, cx));
         if !dialog_open && let Some(menu) = context_menu {
             // The menu is window-anchored so it can extend beyond the narrow
@@ -492,6 +496,10 @@ impl SftpBrowserView {
                                 }),
                             ),
                     ),
+            )
+            .when_some(
+                self.render_sftp_external_edit_bar(false, has_background, cx),
+                |root, bar| root.child(bar),
             )
             .child(self.render_sftp_transfer_queue(queue_height, has_background, cx))
             .child(

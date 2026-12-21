@@ -23,6 +23,7 @@ mod container_runtime;
 mod directory_progress;
 mod elevation;
 mod error;
+pub mod external_edit;
 #[cfg(not(target_family = "wasm"))]
 mod ftp_runtime;
 #[cfg(not(target_family = "wasm"))]
@@ -88,6 +89,7 @@ pub use container_runtime::{ContainerRuntime, ContainerTransferRequest, run_cont
 pub use directory_progress::DirectoryProgressAccumulator;
 pub use elevation::*;
 pub use error::SftpError;
+pub use external_edit::*;
 #[cfg(not(target_family = "wasm"))]
 pub use ftp_runtime::{FtpRuntime, FtpTransferRequest, MutationSession, run_ftp_transfer};
 pub use oxideterm_topology::NodeId;

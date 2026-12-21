@@ -57,6 +57,7 @@ impl SftpWorkspaceEntity {
             x,
             y,
             tree: false,
+            page: SftpContextMenuPage::Main,
         });
         cx.notify();
     }
@@ -82,6 +83,7 @@ impl SftpWorkspaceEntity {
             x,
             y,
             tree: true,
+            page: SftpContextMenuPage::Main,
         });
         cx.notify();
     }

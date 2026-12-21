@@ -10,7 +10,8 @@ mod dialog;
 pub use browser::{SelectionRole, SftpBrowserFrame, SftpBrowserRequest, SftpBrowserView};
 mod diff;
 pub use dialog::{
-    SftpDialogFrame, SftpDialogIme, SftpDialogRequest, SftpDialogView, SftpPreviewEditorPreferences,
+    SftpDialogFrame, SftpDialogIme, SftpDialogRequest, SftpDialogView,
+    SftpExternalEditConflictResolution, SftpPreviewEditorPreferences,
 };
 #[cfg(not(target_family = "wasm"))]
 pub mod native_video;

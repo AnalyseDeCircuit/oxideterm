@@ -249,6 +249,8 @@ pub enum SelectAnchorId {
     SettingsAiMcpAuthMode,
     SettingsSftpPresentation,
     SettingsSftpProtocol,
+    SettingsSftpDefaultEditor,
+    SettingsSftpExternalEditConflict,
     SettingsSftpConcurrent,
     SettingsSftpDirectoryParallelism,
     SettingsSftpConflict,
@@ -423,6 +425,8 @@ impl SelectAnchorId {
                 | Self::SettingsAiMcpAuthMode
                 | Self::SettingsSftpPresentation
                 | Self::SettingsSftpProtocol
+                | Self::SettingsSftpDefaultEditor
+                | Self::SettingsSftpExternalEditConflict
                 | Self::SettingsSftpConcurrent
                 | Self::SettingsSftpDirectoryParallelism
                 | Self::SettingsSftpConflict

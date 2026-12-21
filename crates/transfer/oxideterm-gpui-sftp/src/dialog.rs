@@ -72,6 +72,13 @@ const SFTP_EDITOR_DIALOG_WIDTH_6XL: f32 = 1152.0; // Tauri max-w-6xl
 const SFTP_PREVIEW_DIALOG_HEIGHT_RATIO: f32 = 0.85; // Tauri SFTP preview/editor h-[85vh]
 const SFTP_DIFF_DIALOG_HEIGHT_RATIO: f32 = 0.80; // Tauri FileDiffDialog h-[80vh]
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SftpExternalEditConflictResolution {
+    Overwrite,
+    KeepLocal,
+    ReloadRemote,
+}
+
 pub enum SftpDialogRequest {
     Close,
     Accept,
@@ -86,6 +93,10 @@ pub enum SftpDialogRequest {
     },
     Resolve(SftpConflictResolution),
     CancelConflicts,
+    ResolveExternalEditConflict {
+        session_id: String,
+        resolution: SftpExternalEditConflictResolution,
+    },
     InputPressed(SftpInput, MouseDownEvent),
     InputDragged(MouseMoveEvent),
 }
@@ -511,12 +522,41 @@ impl SftpDialogView {
 }
 
 impl Render for SftpDialogView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(dialog) = self
-            .source
-            .upgrade()
-            .and_then(|source| source.read(cx).dialog())
-        else {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(source) = self.source.upgrade() else {
+            return div().size(px(0.0)).into_any_element();
+        };
+        // Direct-edit requests load through the same text preview pipeline, then promote
+        // straight into the built-in editor before the preview body paints.
+        let promote_name = {
+            let state = source.read(cx);
+            if state.preview_open_in_editor
+                && !state.preview_loading
+                && matches!(state.preview_content.as_deref(), Some(PreviewContent::Text { .. }))
+            {
+                match state.dialog.as_ref() {
+                    Some(SftpDialog::Preview { name }) => Some(name.clone()),
+                    _ => None,
+                }
+            } else {
+                None
+            }
+        };
+        if let Some(name) = promote_name {
+            source.update(cx, |sftp, cx| {
+                sftp.preview_open_in_editor = false;
+                sftp.open_preview_editor(
+                    &name,
+                    self.tokens,
+                    &self.editor_preferences,
+                    &self.i18n,
+                    self.search_labels.clone(),
+                    window,
+                    cx,
+                );
+            });
+        }
+        let Some(dialog) = source.read(cx).dialog() else {
             return div().size(px(0.0)).into_any_element();
         };
         self.render_sftp_dialog(dialog, self.has_background, cx)

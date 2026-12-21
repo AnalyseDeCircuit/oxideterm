@@ -163,6 +163,7 @@ impl WorkspaceApp {
             reveal_terminal_key,
             can_sync_terminal: self.sftp_terminal_target_pane(cx).is_some(),
             sftp_console_enabled: self.settings_store.settings().sftp.console_enabled,
+            external_editors: self.settings_store.settings().sftp.external_editors.clone(),
             has_background,
             tree_enabled: self.settings_store.settings().sftp.sidebar_view_mode
                 == oxideterm_settings::SftpSidebarViewMode::Tree,
@@ -281,6 +282,39 @@ impl WorkspaceApp {
             SftpBrowserRequest::TreeDownload(file) => self.queue_sftp_tree_download(file, cx),
             SftpBrowserRequest::Preview(pane, file) => {
                 self.open_or_preview_sftp_file(pane, &file, cx)
+            }
+            SftpBrowserRequest::EditFile(pane, file) => {
+                self.open_sftp_file_with_default_editor(pane, &file, cx)
+            }
+            SftpBrowserRequest::EditFileBuiltIn(pane, file) => {
+                self.open_sftp_file_for_direct_edit(pane, &file, cx)
+            }
+            SftpBrowserRequest::EditFileExternal(pane, file, target) => {
+                self.open_sftp_file_in_external_editor(pane, &file, target, cx)
+            }
+            SftpBrowserRequest::ExternalEditSyncNow(session_id, force_overwrite) => {
+                self.sftp_external_edits
+                    .sync_now(&session_id, force_overwrite);
+            }
+            SftpBrowserRequest::ExternalEditReloadRemote(session_id) => {
+                self.sftp_external_edits.reload_remote(&session_id);
+            }
+            SftpBrowserRequest::ExternalEditStop(session_id) => {
+                self.sftp_external_edits.stop_session(&session_id);
+            }
+            SftpBrowserRequest::ExternalEditOpenLocal(session_id) => {
+                if let Err(err) = self.sftp_external_edits.open_local_copy(&session_id) {
+                    self.push_sftp_toast(
+                        self.i18n.t("sftp.toast.open_external_failed"),
+                        Some(err),
+                        TerminalNoticeVariant::Error,
+                        cx,
+                    );
+                }
+            }
+            SftpBrowserRequest::ExternalEditToggleAutoUpload(session_id, enabled) => {
+                self.sftp_external_edits
+                    .set_auto_upload(&session_id, enabled);
             }
             SftpBrowserRequest::Extract(file) => self.extract_remote_sftp_archive(file, cx),
             SftpBrowserRequest::SaveBookmark => self.save_current_sftp_bookmark(cx),

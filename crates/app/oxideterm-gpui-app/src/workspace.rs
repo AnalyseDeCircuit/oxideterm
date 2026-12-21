@@ -521,6 +521,7 @@ pub(crate) struct WorkspaceApp {
     forwarding_service: forwards::ForwardingRuntimeService,
     forwarding_runtime: Arc<tokio::runtime::Runtime>,
     sftp_transfer_manager: Arc<SftpTransferManager>,
+    sftp_external_edits: oxideterm_gpui_sftp::native::SftpExternalEditManager,
     background_transfers: Vec<background_tasks::TransferSummary>,
     _background_transfer_observation: Task<()>,
     sftp_progress_store: Arc<dyn ProgressStore>,

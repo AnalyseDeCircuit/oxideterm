@@ -22,12 +22,16 @@ impl SftpBrowserView {
                 self.i18n.t("sftp.context.upload"),
                 self.i18n.t("sftp.context.download"),
                 self.i18n.t("sftp.context.preview"),
+                self.i18n.t("sftp.context.edit"),
+                self.i18n.t("sftp.context.open_with"),
                 self.i18n.t("sftp.context.extract"),
                 self.i18n.t("sftp.context.rename"),
                 self.i18n.t("sftp.context.permissions"),
                 self.i18n.t("sftp.context.copy_path"),
                 self.i18n.t("sftp.context.delete"),
                 self.i18n.t("sftp.context.new_folder"),
+                self.i18n.t("settings_view.sftp.editor_builtin"),
+                self.i18n.t("settings_view.sftp.editor_system_default"),
             ]
             .iter()
             .map(String::as_str),
@@ -61,7 +65,7 @@ impl SftpBrowserView {
         } else {
             None
         };
-        let (remote_loading, pair_primary_loading, can_chmod) = {
+        let (remote_loading, pair_primary_loading, is_sftp_remote, can_chmod) = {
             let sftp = self.sftp_view().read(cx);
             let target_remote = match menu.pane {
                 SftpPane::Local => sftp.pair_primary_remote_id.as_ref(),
@@ -74,6 +78,7 @@ impl SftpBrowserView {
             (
                 sftp.remote_loading,
                 sftp.pair_primary_loading,
+                is_sftp_remote,
                 is_sftp_remote && selected_count > 0 && menu.file.is_some(),
             )
         };
@@ -92,77 +97,173 @@ impl SftpBrowserView {
         } else {
             self.i18n.t("sftp.context.download")
         };
-        let popup = context_menu_event_boundary(
-            context_menu_content(&self.tokens)
-                .w(px(menu_width))
-                .min_w_0()
-                .when(has_background, |surface| {
-                    surface.border_color(sftp_border(theme.border, has_background))
-                }),
-        )
-        .when(selected_count > 0, |menu_el| {
-            menu_el.child(self.render_sftp_context_menu_guarded_item(
-                if menu.pane == SftpPane::Local {
-                    LucideIcon::Upload
-                } else {
-                    LucideIcon::Download
-                },
-                transfer_label,
+        let popup = if menu.page == SftpContextMenuPage::OpenWith
+            && let Some(file) = menu.file.clone()
+        {
+            let back_menu = menu.clone();
+            let mut sorted_editors = self.external_editors.clone();
+            sorted_editors.sort_by_key(|editor| !editor.matches_filename(&file.name));
+            let mut open_with = context_menu_event_boundary(
+                context_menu_content(&self.tokens)
+                    .w(px(menu_width))
+                    .min_w_0()
+                    .when(has_background, |surface| {
+                        surface.border_color(sftp_border(theme.border, has_background))
+                    }),
+            )
+            .child(self.render_sftp_action_menu_row(
+                LucideIcon::ChevronLeft,
+                self.i18n.t("sftp.context.open_with"),
+                None,
                 false,
                 false,
-                transfer_loading,
+                false,
                 has_background,
                 move |this, _event, _window, cx| {
-                    if tree_mode {
-                        if let Some(file) = tree_download_file.clone() {
-                            this.send(SftpBrowserRequest::TreeDownload(file), None, cx);
-                        }
-                    } else {
-                        this.send(SftpBrowserRequest::Transfer(menu.pane, direction), None, cx);
+                    this.sftp_view().update(cx, |sftp, cx| {
+                        sftp.context_menu = Some(SftpContextMenu {
+                            page: SftpContextMenuPage::Main,
+                            ..back_menu.clone()
+                        });
+                        cx.notify();
+                    });
+                },
+                cx,
+            ))
+            .child(context_menu_separator(&self.tokens))
+            .child(self.render_sftp_context_menu_guarded_item(
+                LucideIcon::FileCode,
+                self.i18n.t("settings_view.sftp.editor_builtin"),
+                false,
+                false,
+                pane_loading,
+                has_background,
+                {
+                    let file = file.clone();
+                    move |this, _event, _window, cx| {
+                        this.send(
+                            SftpBrowserRequest::EditFileBuiltIn(menu.pane, file.clone()),
+                            None,
+                            cx,
+                        );
                     }
                 },
                 cx,
             ))
-        })
-        .when_some(menu.file.clone(), |menu_el, file| {
-            if menu.pane != SftpPane::Remote || file.file_type == SftpFileType::Directory {
-                menu_el
-            } else {
-                let can_extract = selected_count == 1
-                    && oxideterm_environment::archive::archive_kind(&file.name).is_some_and(
-                        |kind| {
-                            !cfg!(target_family = "wasm")
-                                || kind == oxideterm_environment::archive::ArchiveKind::Zip
-                        },
-                    )
-                    && !matches!(
-                        self.sftp_view().read(cx).current_remote_id.clone(),
-                        Some(SftpRemoteId::Ftp(_) | SftpRemoteId::Container(_))
-                    );
-                menu_el
-                    .child(self.render_sftp_context_menu_guarded_item(
-                        LucideIcon::Eye,
-                        self.i18n.t("sftp.context.preview"),
-                        false,
-                        false,
+            .child(self.render_sftp_context_menu_guarded_item(
+                LucideIcon::ExternalLink,
+                self.i18n.t("settings_view.sftp.editor_system_default"),
+                false,
+                false,
+                pane_loading,
+                has_background,
+                {
+                    let file = file.clone();
+                    move |this, _event, _window, cx| {
+                        this.send(
+                            SftpBrowserRequest::EditFileExternal(
+                                menu.pane,
+                                file.clone(),
+                                oxideterm_sftp::SftpExternalEditTarget::SystemDefault,
+                            ),
+                            None,
+                            cx,
+                        );
+                    }
+                },
+                cx,
+            ));
+            if !sorted_editors.is_empty() {
+                open_with = open_with.child(context_menu_separator(&self.tokens));
+                for editor in sorted_editors {
+                    let matched = editor.matches_filename(&file.name);
+                    let target = oxideterm_sftp::SftpExternalEditTarget::Custom {
+                        id: editor.id.clone(),
+                        name: editor.name.clone(),
+                        executable: editor.executable.clone(),
+                        args: editor.args.clone(),
+                    };
+                    let file = file.clone();
+                    open_with = open_with.child(self.render_sftp_action_menu_row(
+                        LucideIcon::ExternalLink,
+                        editor.name,
+                        matched.then_some(SftpActionMenuTrailing::Check),
                         pane_loading,
+                        matched,
+                        true,
                         has_background,
-                        {
-                            let file = file.clone();
-                            move |this, _event, _window, cx| {
-                                this.send(
-                                    SftpBrowserRequest::Preview(menu.pane, file.clone()),
-                                    None,
-                                    cx,
-                                );
-                            }
+                        move |this, _event, _window, cx| {
+                            this.send(
+                                SftpBrowserRequest::EditFileExternal(
+                                    menu.pane,
+                                    file.clone(),
+                                    target.clone(),
+                                ),
+                                None,
+                                cx,
+                            );
                         },
                         cx,
-                    ))
-                    .when(can_extract, |menu_el| {
-                        menu_el.child(self.render_sftp_context_menu_guarded_item(
-                            LucideIcon::FolderArchive,
-                            self.i18n.t("sftp.context.extract"),
+                    ));
+                }
+            }
+            open_with
+        } else {
+            context_menu_event_boundary(
+                context_menu_content(&self.tokens)
+                    .w(px(menu_width))
+                    .min_w_0()
+                    .when(has_background, |surface| {
+                        surface.border_color(sftp_border(theme.border, has_background))
+                    }),
+            )
+            .when(selected_count > 0, |menu_el| {
+                menu_el.child(self.render_sftp_context_menu_guarded_item(
+                    if menu.pane == SftpPane::Local {
+                        LucideIcon::Upload
+                    } else {
+                        LucideIcon::Download
+                    },
+                    transfer_label,
+                    false,
+                    false,
+                    transfer_loading,
+                    has_background,
+                    move |this, _event, _window, cx| {
+                        if tree_mode {
+                            if let Some(file) = tree_download_file.clone() {
+                                this.send(SftpBrowserRequest::TreeDownload(file), None, cx);
+                            }
+                        } else {
+                            this.send(SftpBrowserRequest::Transfer(menu.pane, direction), None, cx);
+                        }
+                    },
+                    cx,
+                ))
+            })
+            .when_some(menu.file.clone(), |menu_el, file| {
+                if menu.pane != SftpPane::Remote || file.file_type == SftpFileType::Directory {
+                    menu_el
+                } else {
+                    let can_extract = selected_count == 1
+                        && oxideterm_environment::archive::archive_kind(&file.name).is_some_and(
+                            |kind| {
+                                !cfg!(target_family = "wasm")
+                                    || kind == oxideterm_environment::archive::ArchiveKind::Zip
+                            },
+                        )
+                        && !matches!(
+                            self.sftp_view().read(cx).current_remote_id.clone(),
+                            Some(SftpRemoteId::Ftp(_) | SftpRemoteId::Container(_))
+                        );
+                    let can_open_with = !cfg!(target_family = "wasm")
+                        && is_sftp_remote
+                        && selected_count == 1;
+                    let open_with_menu = menu.clone();
+                    menu_el
+                        .child(self.render_sftp_context_menu_guarded_item(
+                            LucideIcon::Eye,
+                            self.i18n.t("sftp.context.preview"),
                             false,
                             false,
                             pane_loading,
@@ -170,163 +271,230 @@ impl SftpBrowserView {
                             {
                                 let file = file.clone();
                                 move |this, _event, _window, cx| {
-                                    this.send(SftpBrowserRequest::Extract(file.clone()), None, cx);
-                                    cx.notify();
+                                    this.send(
+                                        SftpBrowserRequest::Preview(menu.pane, file.clone()),
+                                        None,
+                                        cx,
+                                    );
                                 }
                             },
                             cx,
                         ))
-                    })
-            }
-        })
-        .when(menu.file.is_some() && selected_count == 1, |menu_el| {
-            menu_el.child(self.render_sftp_context_menu_guarded_item(
-                LucideIcon::Pencil,
-                self.i18n.t("sftp.context.rename"),
-                false,
-                false,
-                pane_loading,
-                has_background,
-                {
-                    let file = menu.file.clone();
-                    move |this, _event, _window, cx| {
-                        if let Some(file) = file.as_ref() {
-                            this.sftp_view().update(cx, |sftp, cx| {
-                                sftp.open_rename_dialog(
-                                    menu.pane,
-                                    file.name.clone(),
-                                    tree_mode.then(|| file.path.clone()),
-                                    cx,
-                                );
-                            });
+                        .when(selected_count == 1, |menu_el| {
+                            menu_el.child(self.render_sftp_context_menu_guarded_item(
+                                LucideIcon::FileCode,
+                                self.i18n.t("sftp.context.edit"),
+                                false,
+                                false,
+                                pane_loading,
+                                has_background,
+                                {
+                                    let file = file.clone();
+                                    move |this, _event, _window, cx| {
+                                        this.send(
+                                            SftpBrowserRequest::EditFile(menu.pane, file.clone()),
+                                            None,
+                                            cx,
+                                        );
+                                    }
+                                },
+                                cx,
+                            ))
+                        })
+                        .when(can_open_with, |menu_el| {
+                            menu_el.child(self.render_sftp_action_menu_row(
+                                LucideIcon::ExternalLink,
+                                self.i18n.t("sftp.context.open_with"),
+                                Some(SftpActionMenuTrailing::Chevron),
+                                pane_loading,
+                                false,
+                                false,
+                                has_background,
+                                move |this, _event, _window, cx| {
+                                    this.sftp_view().update(cx, |sftp, cx| {
+                                        sftp.context_menu = Some(SftpContextMenu {
+                                            page: SftpContextMenuPage::OpenWith,
+                                            ..open_with_menu.clone()
+                                        });
+                                        cx.notify();
+                                    });
+                                },
+                                cx,
+                            ))
+                        })
+                        .when(can_extract, |menu_el| {
+                            menu_el.child(self.render_sftp_context_menu_guarded_item(
+                                LucideIcon::FolderArchive,
+                                self.i18n.t("sftp.context.extract"),
+                                false,
+                                false,
+                                pane_loading,
+                                has_background,
+                                {
+                                    let file = file.clone();
+                                    move |this, _event, _window, cx| {
+                                        this.send(
+                                            SftpBrowserRequest::Extract(file.clone()),
+                                            None,
+                                            cx,
+                                        );
+                                        cx.notify();
+                                    }
+                                },
+                                cx,
+                            ))
+                        })
+                }
+            })
+            .when(menu.file.is_some() && selected_count == 1, |menu_el| {
+                menu_el.child(self.render_sftp_context_menu_guarded_item(
+                    LucideIcon::Pencil,
+                    self.i18n.t("sftp.context.rename"),
+                    false,
+                    false,
+                    pane_loading,
+                    has_background,
+                    {
+                        let file = menu.file.clone();
+                        move |this, _event, _window, cx| {
+                            if let Some(file) = file.as_ref() {
+                                this.sftp_view().update(cx, |sftp, cx| {
+                                    sftp.open_rename_dialog(
+                                        menu.pane,
+                                        file.name.clone(),
+                                        tree_mode.then(|| file.path.clone()),
+                                        cx,
+                                    );
+                                });
+                            }
                         }
-                    }
-                },
-                cx,
-            ))
-        })
-        .when(can_chmod, |menu_el| {
-            let tree_chmod_file = if tree_mode { menu.file.clone() } else { None };
-            menu_el.child(self.render_sftp_context_menu_guarded_item(
-                LucideIcon::Shield,
-                self.i18n.t("sftp.context.permissions"),
-                false,
-                false,
-                pane_loading,
-                has_background,
-                move |this, _event, _window, cx| {
-                    let targets = if tree_mode {
-                        tree_chmod_file
-                            .clone()
-                            .map(|file| {
-                                vec![oxideterm_sftp::ChmodTarget {
-                                    current_mode: file
-                                        .permissions
-                                        .as_deref()
-                                        .and_then(oxideterm_sftp::parse_octal_permissions),
-                                    path: file.path,
-                                }]
-                            })
-                            .unwrap_or_default()
-                    } else {
-                        let selected = this.sftp_selected_names(menu.pane, cx);
-                        let sftp = this.sftp_view().read(cx);
-                        let files = match menu.pane {
-                            SftpPane::Local => &sftp.local_files,
-                            SftpPane::Remote => &sftp.remote_files,
-                        };
-                        selected
-                            .into_iter()
-                            .filter_map(|name| {
-                                files.iter().find(|file| file.name == name).map(|file| {
-                                    oxideterm_sftp::ChmodTarget {
+                    },
+                    cx,
+                ))
+            })
+            .when(can_chmod, |menu_el| {
+                let tree_chmod_file = if tree_mode { menu.file.clone() } else { None };
+                menu_el.child(self.render_sftp_context_menu_guarded_item(
+                    LucideIcon::Shield,
+                    self.i18n.t("sftp.context.permissions"),
+                    false,
+                    false,
+                    pane_loading,
+                    has_background,
+                    move |this, _event, _window, cx| {
+                        let targets = if tree_mode {
+                            tree_chmod_file
+                                .clone()
+                                .map(|file| {
+                                    vec![oxideterm_sftp::ChmodTarget {
                                         current_mode: file
                                             .permissions
                                             .as_deref()
                                             .and_then(oxideterm_sftp::parse_octal_permissions),
-                                        path: file.path.clone(),
-                                    }
+                                        path: file.path,
+                                    }]
                                 })
-                            })
-                            .collect()
-                    };
-                    this.sftp_view().update(cx, |sftp, cx| {
-                        sftp.open_permissions_dialog(menu.pane, targets, cx);
-                    });
-                },
-                cx,
-            ))
-        })
-        .when_some(menu.file.clone(), |menu_el, file| {
-            menu_el.child(self.render_sftp_context_menu_guarded_item(
-                LucideIcon::Copy,
-                self.i18n.t("sftp.context.copy_path"),
-                false,
-                false,
-                pane_loading,
-                has_background,
-                move |this, _event, _window, cx| {
-                    let path = if tree_mode && !file.path.is_empty() {
-                        file.path.clone()
-                    } else {
-                        let base = {
+                                .unwrap_or_default()
+                        } else {
+                            let selected = this.sftp_selected_names(menu.pane, cx);
                             let sftp = this.sftp_view().read(cx);
-                            match menu.pane {
-                                SftpPane::Local => sftp.local_path.clone(),
-                                SftpPane::Remote => sftp.remote_path.clone(),
-                            }
+                            let files = match menu.pane {
+                                SftpPane::Local => &sftp.local_files,
+                                SftpPane::Remote => &sftp.remote_files,
+                            };
+                            selected
+                                .into_iter()
+                                .filter_map(|name| {
+                                    files.iter().find(|file| file.name == name).map(|file| {
+                                        oxideterm_sftp::ChmodTarget {
+                                            current_mode: file
+                                                .permissions
+                                                .as_deref()
+                                                .and_then(oxideterm_sftp::parse_octal_permissions),
+                                            path: file.path.clone(),
+                                        }
+                                    })
+                                })
+                                .collect()
                         };
-                        join_sftp_path(&base, &file.name)
-                    };
-                    cx.write_to_clipboard(ClipboardItem::new_string(path));
-                },
-                cx,
-            ))
-        })
-        .when(selected_count > 0, |menu_el| {
-            menu_el.child(self.render_sftp_context_menu_guarded_item(
-                LucideIcon::Trash2,
-                self.i18n.t("sftp.context.delete"),
-                true,
+                        this.sftp_view().update(cx, |sftp, cx| {
+                            sftp.open_permissions_dialog(menu.pane, targets, cx);
+                        });
+                    },
+                    cx,
+                ))
+            })
+            .when_some(menu.file.clone(), |menu_el, file| {
+                menu_el.child(self.render_sftp_context_menu_guarded_item(
+                    LucideIcon::Copy,
+                    self.i18n.t("sftp.context.copy_path"),
+                    false,
+                    false,
+                    pane_loading,
+                    has_background,
+                    move |this, _event, _window, cx| {
+                        let path = if tree_mode && !file.path.is_empty() {
+                            file.path.clone()
+                        } else {
+                            let base = {
+                                let sftp = this.sftp_view().read(cx);
+                                match menu.pane {
+                                    SftpPane::Local => sftp.local_path.clone(),
+                                    SftpPane::Remote => sftp.remote_path.clone(),
+                                }
+                            };
+                            join_sftp_path(&base, &file.name)
+                        };
+                        cx.write_to_clipboard(ClipboardItem::new_string(path));
+                    },
+                    cx,
+                ))
+            })
+            .when(selected_count > 0, |menu_el| {
+                menu_el.child(self.render_sftp_context_menu_guarded_item(
+                    LucideIcon::Trash2,
+                    self.i18n.t("sftp.context.delete"),
+                    true,
+                    false,
+                    pane_loading,
+                    has_background,
+                    move |this, _event, _window, cx| {
+                        let (files, paths) = if tree_mode {
+                            tree_delete_file
+                                .clone()
+                                .map(|file| (vec![file.name], vec![file.path]))
+                                .unwrap_or_default()
+                        } else {
+                            (this.sftp_selected_names(menu.pane, cx), Vec::new())
+                        };
+                        this.sftp_view().update(cx, |sftp, cx| {
+                            sftp.set_dialog(SftpDialog::Delete {
+                                pane: menu.pane,
+                                files,
+                                paths,
+                            });
+                            cx.notify();
+                        });
+                    },
+                    cx,
+                ))
+            })
+            .child(context_menu_separator(&self.tokens))
+            .child(self.render_sftp_context_menu_guarded_item(
+                LucideIcon::FolderOpen,
+                self.i18n.t("sftp.context.new_folder"),
+                false,
                 false,
                 pane_loading,
                 has_background,
                 move |this, _event, _window, cx| {
-                    let (files, paths) = if tree_mode {
-                        tree_delete_file
-                            .clone()
-                            .map(|file| (vec![file.name], vec![file.path]))
-                            .unwrap_or_default()
-                    } else {
-                        (this.sftp_selected_names(menu.pane, cx), Vec::new())
-                    };
                     this.sftp_view().update(cx, |sftp, cx| {
-                        sftp.set_dialog(SftpDialog::Delete {
-                            pane: menu.pane,
-                            files,
-                            paths,
-                        });
-                        cx.notify();
+                        sftp.open_new_folder_dialog(menu.pane, tree_new_folder_base.clone(), cx);
                     });
                 },
                 cx,
             ))
-        })
-        .child(context_menu_separator(&self.tokens))
-        .child(self.render_sftp_context_menu_guarded_item(
-            LucideIcon::FolderOpen,
-            self.i18n.t("sftp.context.new_folder"),
-            false,
-            false,
-            pane_loading,
-            has_background,
-            move |this, _event, _window, cx| {
-                this.sftp_view().update(cx, |sftp, cx| {
-                    sftp.open_new_folder_dialog(menu.pane, tree_new_folder_base.clone(), cx);
-                });
-            },
-            cx,
-        ));
+        };
 
         let menu_visible = self.sftp_view().read(cx).context_menu_presence.phase()
             == oxideterm_gpui_ui::motion::ExitPhase::Visible;

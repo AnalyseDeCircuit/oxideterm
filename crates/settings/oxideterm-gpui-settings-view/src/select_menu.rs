@@ -795,6 +795,83 @@ impl<S: CoreSelectOwner> CoreSelectMenu<'_, S> {
                 }
                 Some(popup)
             }
+            (SettingsTab::Sftp, SettingsSelect::SftpDefaultEditor) => {
+                use oxideterm_settings::SftpDefaultEditor;
+                let mut popup = select_overlay_popup(&self.tokens, width);
+                let mut options: Vec<(String, SftpDefaultEditor)> = vec![
+                    (
+                        self.i18n.t("settings_view.sftp.editor_builtin"),
+                        SftpDefaultEditor::BuiltIn,
+                    ),
+                    (
+                        self.i18n.t("settings_view.sftp.editor_system_default"),
+                        SftpDefaultEditor::SystemDefault,
+                    ),
+                ];
+                for editor in &settings.sftp.external_editors {
+                    options.push((
+                        editor.name.clone(),
+                        SftpDefaultEditor::Custom {
+                            id: editor.id.clone(),
+                        },
+                    ));
+                }
+                for (label, choice) in options {
+                    let selected = choice == settings.sftp.default_editor;
+                    popup = popup.child(select_option_action(
+                        select_option(&self.tokens, label, selected),
+                        false,
+                        false,
+                        self.action(move |this, _event, _window, cx| {
+                            this.send(SelectMenuRequest::Close, _window, cx);
+                            let next = choice.clone();
+                            this.send(
+                                SelectMenuRequest::Edit(Box::new(move |settings| {
+                                    settings.sftp.default_editor = next;
+                                })),
+                                _window,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }),
+                    ));
+                }
+                Some(popup)
+            }
+            (SettingsTab::Sftp, SettingsSelect::SftpExternalEditConflict) => {
+                use oxideterm_settings::SftpExternalEditConflictAction;
+                let mut popup = select_overlay_popup(&self.tokens, width);
+                for action in [
+                    SftpExternalEditConflictAction::Ask,
+                    SftpExternalEditConflictAction::Overwrite,
+                    SftpExternalEditConflictAction::KeepLocal,
+                ] {
+                    popup = popup.child(select_option_action(
+                        select_option(
+                            &self.tokens,
+                            crate::sftp_page::sftp_external_edit_conflict_label(
+                                action,
+                                &self.i18n,
+                            ),
+                            action == settings.sftp.external_edit_conflict_action,
+                        ),
+                        false,
+                        false,
+                        self.action(move |this, _event, _window, cx| {
+                            this.send(SelectMenuRequest::Close, _window, cx);
+                            this.send(
+                                SelectMenuRequest::Edit(Box::new(move |settings| {
+                                    settings.sftp.external_edit_conflict_action = action;
+                                })),
+                                _window,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }),
+                    ));
+                }
+                Some(popup)
+            }
             (SettingsTab::Sftp, SettingsSelect::SftpConflict) => {
                 let mut popup = select_overlay_popup(&self.tokens, width);
                 for action in [

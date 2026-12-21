@@ -98,6 +98,7 @@ impl SftpWorkspaceEntity {
         self.reset_preview_editor();
         self.preview_pane = Some(pane);
         self.preview_path = Some(file.path.clone());
+        self.preview_open_in_editor = false;
         self.preview_content = None;
         self.preview_image = None;
         self.preview_asset_owner = None;
@@ -118,6 +119,19 @@ impl SftpWorkspaceEntity {
         });
         cx.notify();
         self.preview_generation
+    }
+
+    /// Start loading a remote file intending to jump straight into the built-in editor once text loads.
+    pub fn begin_remote_direct_edit(
+        &mut self,
+        pane: SftpPane,
+        file: &SftpFileEntry,
+        plugin_preview: Option<SftpDocumentPreview>,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let generation = self.begin_remote_preview(pane, file, plugin_preview, cx);
+        self.preview_open_in_editor = true;
+        generation
     }
 
     pub(crate) fn preview_pane_is_editable(&self) -> bool {

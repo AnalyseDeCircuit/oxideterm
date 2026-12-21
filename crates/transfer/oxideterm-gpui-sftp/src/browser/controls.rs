@@ -272,6 +272,323 @@ impl SftpBrowserView {
             .into_any_element()
     }
 
+    pub(super) fn render_sftp_external_edit_bar(
+        &self,
+        compact: bool,
+        has_background: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (sessions, expanded) = {
+            let sftp = self.sftp_view().read(cx);
+            if sftp.external_edit_sessions.is_empty() {
+                return None;
+            }
+            (
+                sftp.external_edit_sessions.clone(),
+                sftp.external_edit_expanded,
+            )
+        };
+        let ui = self.sftp_ui_metrics();
+        let theme = self.tokens.ui;
+        let has_attention = sessions.iter().any(|s| {
+            matches!(
+                s.state,
+                oxideterm_sftp::SftpExternalEditState::Conflict
+                    | oxideterm_sftp::SftpExternalEditState::UploadFailed(_)
+                    | oxideterm_sftp::SftpExternalEditState::ElevationLost(_)
+            )
+        });
+        let header_accent = if has_attention {
+            SFTP_YELLOW
+        } else {
+            theme.accent
+        };
+        let title = self
+            .i18n
+            .t("sftp.external_edit.bar_title")
+            .replace("{{count}}", &sessions.len().to_string());
+
+        let header = div()
+            .id("sftp-external-edit-bar-toggle")
+            .h(px(ui.size(24.0)))
+            .px(px(8.0))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(6.0))
+            .cursor_pointer()
+            .hover(|row| row.bg(sftp_hover_bg(theme.bg_hover, has_background)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _event, _window, cx| {
+                    this.sftp_view().update(cx, |sftp, cx| {
+                        sftp.external_edit_expanded = !sftp.external_edit_expanded;
+                        cx.notify();
+                    });
+                    cx.stop_propagation();
+                }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(render_lucide_icon(
+                        LucideIcon::FileCode,
+                        ui.size(SFTP_ICON_SM),
+                        rgb(header_accent),
+                    ))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(ui.text_xs))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgb(theme.text))
+                            .child(title),
+                    ),
+            )
+            .child(render_lucide_icon(
+                if expanded {
+                    LucideIcon::ChevronDown
+                } else {
+                    LucideIcon::ChevronRight
+                },
+                ui.size(SFTP_ICON_SM),
+                rgb(theme.text_muted),
+            ));
+
+        let mut bar = div()
+            .flex_none()
+            .w_full()
+            .rounded(px(if compact { 0.0 } else { self.tokens.radii.sm }))
+            .border_1()
+            .border_color(if has_attention {
+                rgba((SFTP_YELLOW << 8) | 0x66)
+            } else {
+                sftp_border(theme.border, has_background)
+            })
+            .bg(sftp_panel_bg(theme.bg_panel, has_background, 0xff))
+            .flex()
+            .flex_col()
+            .child(header);
+
+        if expanded {
+            let mut list = div()
+                .w_full()
+                .border_t_1()
+                .border_color(sftp_border(theme.border, has_background))
+                .flex()
+                .flex_col();
+            for (index, session) in sessions.into_iter().enumerate() {
+                use oxideterm_sftp::SftpExternalEditState;
+                let (status_text, status_color) = match &session.state {
+                    SftpExternalEditState::Downloading => (
+                        self.i18n.t("sftp.external_edit.status_downloading"),
+                        theme.text_muted,
+                    ),
+                    SftpExternalEditState::Watching => (
+                        if session.auto_upload {
+                            self.i18n.t("sftp.external_edit.status_watching")
+                        } else {
+                            self.i18n.t("sftp.external_edit.status_paused")
+                        },
+                        theme.text_muted,
+                    ),
+                    SftpExternalEditState::Uploading => (
+                        self.i18n.t("sftp.external_edit.status_uploading"),
+                        theme.accent,
+                    ),
+                    SftpExternalEditState::Synced => (
+                        self.i18n.t("sftp.external_edit.status_synced"),
+                        theme.success,
+                    ),
+                    SftpExternalEditState::Conflict => (
+                        self.i18n.t("sftp.external_edit.status_conflict"),
+                        SFTP_YELLOW,
+                    ),
+                    SftpExternalEditState::UploadFailed(_) => (
+                        self.i18n.t("sftp.external_edit.status_failed"),
+                        SFTP_RED,
+                    ),
+                    SftpExternalEditState::ElevationLost(_) => (
+                        self.i18n.t("sftp.external_edit.status_elevation_lost"),
+                        SFTP_YELLOW,
+                    ),
+                    SftpExternalEditState::Stopped => (
+                        self.i18n.t("sftp.external_edit.status_paused"),
+                        theme.text_muted,
+                    ),
+                };
+                let is_conflict = matches!(session.state, SftpExternalEditState::Conflict);
+                let is_elevation_lost =
+                    matches!(session.state, SftpExternalEditState::ElevationLost(_));
+                let can_sync = !is_elevation_lost
+                    && !matches!(
+                        session.state,
+                        SftpExternalEditState::Downloading | SftpExternalEditState::Uploading
+                    );
+                let sid_conflict = session.session_id.clone();
+                let conflict_name = session.file_name.clone();
+                let conflict_remote = session.remote_path.clone();
+                let conflict_local = session.local_path.clone();
+                let sid_sync = session.session_id.clone();
+                let sid_open = session.session_id.clone();
+                let sid_stop = session.session_id.clone();
+
+                let mut row = div()
+                    .id(("sftp-external-edit-row", index))
+                    .h(px(ui.size(26.0)))
+                    .px(px(8.0))
+                    .when(index > 0, |r| {
+                        r.border_t_1()
+                            .border_color(rgba((theme.border << 8) | 0x4d))
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_family(self.mono_font.clone())
+                                    .text_size(px(ui.text_xs))
+                                    .text_color(rgb(theme.text))
+                                    .child(session.file_name.clone()),
+                            )
+                            .when_some(session.elevated_user.clone(), |row, user| {
+                                row.child(
+                                    div()
+                                        .flex_none()
+                                        .px(px(4.0))
+                                        .rounded(px(self.tokens.radii.sm))
+                                        .bg(rgba((SFTP_YELLOW << 8) | 0x22))
+                                        .text_size(px(ui.text_xs))
+                                        .text_color(rgb(SFTP_YELLOW))
+                                        .child(format!("sudo·{user}")),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(ui.text_xs))
+                                    .text_color(rgb(status_color))
+                                    .child(status_text),
+                            ),
+                    );
+
+                let mut actions = div().flex_none().flex().items_center().gap(px(4.0));
+                if is_conflict {
+                    actions = actions.child(
+                        div()
+                            .id(("sftp-ext-resolve", index))
+                            .h(px(ui.size(18.0)))
+                            .px(px(6.0))
+                            .rounded(px(self.tokens.radii.sm))
+                            .bg(rgba((SFTP_YELLOW << 8) | 0x24))
+                            .border_1()
+                            .border_color(rgba((SFTP_YELLOW << 8) | 0x66))
+                            .hover(|b| b.bg(rgba((SFTP_YELLOW << 8) | 0x38)))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .text_size(px(ui.text_xs))
+                            .text_color(rgb(theme.text))
+                            .child(self.i18n.t("sftp.external_edit.action_resolve"))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _event, _window, cx| {
+                                    this.sftp_view().update(cx, |sftp, cx| {
+                                        sftp.set_dialog(SftpDialog::ExternalEditConflict {
+                                            session_id: sid_conflict.clone(),
+                                            file_name: conflict_name.clone(),
+                                            remote_path: conflict_remote.clone(),
+                                            local_path: conflict_local.clone(),
+                                        });
+                                        cx.notify();
+                                    });
+                                    cx.stop_propagation();
+                                }),
+                            ),
+                    );
+                } else if can_sync {
+                    actions = actions.child(self.workspace_tooltip_icon_button(
+                        LucideIcon::Upload,
+                        ui.size(SFTP_ICON_SM),
+                        rgb(if session.has_unsynced_changes {
+                            theme.accent
+                        } else {
+                            theme.text_muted
+                        }),
+                        IconButtonOptions::compact(ui.size(20.0)),
+                        self.i18n.t("sftp.external_edit.action_sync_now"),
+                        "sftp-ext-sync",
+                        true,
+                        cx.listener(move |this, _event, _window, cx| {
+                            this.send(
+                                SftpBrowserRequest::ExternalEditSyncNow(sid_sync.clone(), false),
+                                None,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }),
+                        cx.entity(),
+                    ));
+                }
+                actions = actions
+                    .child(self.workspace_tooltip_icon_button(
+                        LucideIcon::ExternalLink,
+                        ui.size(SFTP_ICON_SM),
+                        rgb(theme.text_muted),
+                        IconButtonOptions::compact(ui.size(20.0)),
+                        self.i18n.t("sftp.external_edit.action_open_local"),
+                        "sftp-ext-open",
+                        true,
+                        cx.listener(move |this, _event, _window, cx| {
+                            this.send(
+                                SftpBrowserRequest::ExternalEditOpenLocal(sid_open.clone()),
+                                None,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }),
+                        cx.entity(),
+                    ))
+                    .child(self.workspace_tooltip_icon_button(
+                        LucideIcon::X,
+                        ui.size(SFTP_ICON_SM),
+                        rgb(theme.text_muted),
+                        IconButtonOptions::compact(ui.size(20.0)),
+                        self.i18n.t("sftp.external_edit.action_stop"),
+                        "sftp-ext-stop",
+                        true,
+                        cx.listener(move |this, _event, _window, cx| {
+                            this.send(
+                                SftpBrowserRequest::ExternalEditStop(sid_stop.clone()),
+                                None,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }),
+                        cx.entity(),
+                    ));
+                row = row.child(actions);
+                list = list.child(row);
+            }
+            bar = bar.child(list);
+        }
+
+        Some(bar.into_any_element())
+    }
+
     pub(super) fn render_sftp_icon_button(
         &self,
         icon: LucideIcon,

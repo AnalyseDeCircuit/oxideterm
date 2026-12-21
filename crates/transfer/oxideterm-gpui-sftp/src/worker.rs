@@ -894,6 +894,32 @@ impl SftpWorkspaceEntity {
                     }
                 }
             }
+            SftpWorkerResult::ExternalEditUpdated {
+                sessions,
+                conflict_session,
+                refresh_remote,
+            } => {
+                self.external_edit_sessions = sessions;
+                if let Some(conflict) = conflict_session
+                    && self.dialog.is_none()
+                {
+                    self.set_dialog(SftpDialog::ExternalEditConflict {
+                        session_id: conflict.session_id,
+                        file_name: conflict.file_name,
+                        remote_path: conflict.remote_path,
+                        local_path: conflict.local_path,
+                    });
+                }
+                if refresh_remote {
+                    self.request_remote_load();
+                    self.push_remote_load_pending_effect(effects);
+                }
+                true
+            }
+            SftpWorkerResult::ExternalEditNotice { file_name, outcome } => {
+                effects.push_back(SftpWorkspaceEffect::ExternalEditNotice { file_name, outcome });
+                false
+            }
         }
     }
 
@@ -1156,10 +1182,15 @@ impl SftpWorkspaceEntity {
                     _ => None,
                 };
                 self.preview_asset_owner = asset_owner;
+                if !matches!(content, PreviewContent::Text { .. }) {
+                    // Non-text payloads stay in the preview dialog instead of opening the text editor.
+                    self.preview_open_in_editor = false;
+                }
                 self.preview_content = Some(Arc::new(content));
                 self.preview_error = None;
             }
             Err(error) => {
+                self.preview_open_in_editor = false;
                 self.preview_content = None;
                 self.preview_image = None;
                 self.preview_asset_owner = None;

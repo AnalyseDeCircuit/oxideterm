@@ -92,6 +92,16 @@ pub enum SftpSurfaceId {
 
 pub use oxideterm_sftp::SftpRemoteId;
 
+#[derive(Clone, Debug)]
+pub enum SftpExternalEditNoticeKind {
+    Synced,
+    Reloaded,
+    Conflict,
+    ElevationLost,
+    SyncFailed(String),
+    LaunchFailed(String),
+}
+
 #[derive(Debug)]
 pub enum SftpWorkerResult {
     StartRemoteLoad {
@@ -210,6 +220,15 @@ pub enum SftpWorkerResult {
         #[cfg(target_family = "wasm")]
         result: Result<oxideterm_sftp::SftpElevationInfo, oxideterm_sftp::SftpElevationError>,
     },
+    ExternalEditUpdated {
+        sessions: Vec<oxideterm_sftp::SftpExternalEditSessionSnapshot>,
+        conflict_session: Option<oxideterm_sftp::SftpExternalEditSessionSnapshot>,
+        refresh_remote: bool,
+    },
+    ExternalEditNotice {
+        file_name: String,
+        outcome: SftpExternalEditNoticeKind,
+    },
 }
 
 impl SftpWorkerResult {
@@ -292,6 +311,10 @@ pub enum SftpWorkspaceEffect {
     ElevationLost {
         target_user: String,
     },
+    ExternalEditNotice {
+        file_name: String,
+        outcome: SftpExternalEditNoticeKind,
+    },
     ReloadPairPrimaryDirectory,
 }
 
@@ -355,6 +378,13 @@ pub enum SftpWorkspaceEvent {
     },
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SftpContextMenuPage {
+    #[default]
+    Main,
+    OpenWith,
+}
+
 #[derive(Clone, Debug)]
 pub struct SftpContextMenu {
     pub pane: SftpPane,
@@ -364,6 +394,7 @@ pub struct SftpContextMenu {
     /// Tree rows are not part of `remote_files`; their menu actions resolve
     /// absolute paths from the row instead of the flat-pane selection.
     pub tree: bool,
+    pub page: SftpContextMenuPage,
 }
 
 /// Window-anchored bookmark popover. The bookmark store is shared across tabs.
@@ -508,6 +539,12 @@ pub enum SftpDialog {
     EditorCloseConfirm {
         name: String,
     },
+    ExternalEditConflict {
+        session_id: String,
+        file_name: String,
+        remote_path: String,
+        local_path: String,
+    },
 }
 
 pub struct SftpDocumentPreview {
@@ -640,6 +677,11 @@ pub struct SftpWorkspaceEntity {
     pub pair_primary_elevated_handle: Option<Arc<crate::native::SftpElevatedHandle>>,
     pub preview_pane: Option<SftpPane>,
     pub preview_path: Option<String>,
+    /// When true, `PreviewLoaded` text content automatically promotes straight into the built-in editor.
+    pub preview_open_in_editor: bool,
+    /// Active external-editor file-watch sessions displayed in the compact edit status bar.
+    pub external_edit_sessions: Vec<oxideterm_sftp::SftpExternalEditSessionSnapshot>,
+    pub external_edit_expanded: bool,
     // Preview payloads can contain large text or media buffers. Renderers share
     // immutable snapshots instead of cloning the payload on every frame.
     pub preview_content: Option<Arc<PreviewContent>>,
@@ -805,6 +847,9 @@ impl SftpWorkspaceEntity {
             pair_primary_elevated_handle: None,
             preview_pane: None,
             preview_path: None,
+            preview_open_in_editor: false,
+            external_edit_sessions: Vec::new(),
+            external_edit_expanded: true,
             preview_content: None,
             preview_image: None,
             preview_asset_owner: None,
@@ -1155,6 +1200,7 @@ impl SftpWorkspaceEntity {
         self.preview_image = None;
         self.preview_path = None;
         self.preview_pane = None;
+        self.preview_open_in_editor = false;
         self.preview_error = None;
         self.preview_loading = false;
         self.preview_hex_loading_more = false;

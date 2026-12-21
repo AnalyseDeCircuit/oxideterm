@@ -652,6 +652,15 @@ impl Browser {
                 self.reload(SftpPane::Remote, cx);
             }
             Preview(p, f) => self.open(p, &f, cx),
+            EditFile(p, f) | EditFileBuiltIn(p, f) => {
+                self.open(p, &f, cx);
+                self.state.update(cx, |s, cx| {
+                    if s.preview_path.is_some() {
+                        s.preview_open_in_editor = true;
+                        cx.notify();
+                    }
+                });
+            }
             Transfer(p, d) => {
                 let s = self.state.read(cx);
                 let names = if p == SftpPane::Local {
@@ -874,6 +883,7 @@ impl Browser {
                 self.state
                     .update(cx, |s, cx| s.cancel_transfer_conflicts(cx));
             }
+            SftpDialogRequest::ResolveExternalEditConflict { .. } => {}
             SftpDialogRequest::LoadHex {
                 path,
                 offset,
@@ -1113,6 +1123,7 @@ impl Render for Browser {
             reveal_terminal_key: terminal.as_ref().and_then(|t| t.2.clone()),
             can_sync_terminal: terminal.is_some(),
             sftp_console_enabled: false,
+            external_editors: Vec::new(),
             tree_enabled: self.sidebar.is_some_and(|s| s.tree),
             bookmarks: self.bookmarks.clone(),
             bookmark_remote_key: Some(self.bookmark_key()),

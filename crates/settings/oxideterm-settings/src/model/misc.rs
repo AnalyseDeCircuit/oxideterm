@@ -45,9 +45,88 @@ impl LocalTerminalSettings {
     }
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SftpDefaultEditor {
+    #[default]
+    BuiltIn,
+    SystemDefault,
+    Custom {
+        id: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SftpExternalEditConflictAction {
+    #[default]
+    Ask,
+    Overwrite,
+    KeepLocal,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SftpExternalEditor {
+    pub id: String,
+    pub name: String,
+    pub executable: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub extensions: Vec<String>,
+}
+
+pub fn normalize_sftp_editor_extension(ext: &str) -> Option<String> {
+    let ext = ext.trim().trim_start_matches('.');
+    if ext.is_empty() || ext.contains(['/', '\\']) || ext.contains(char::is_whitespace) {
+        return None;
+    }
+    Some(ext.to_lowercase())
+}
+
+pub fn parse_sftp_editor_extensions(raw: &str) -> Vec<String> {
+    let mut extensions = Vec::new();
+    for ext in raw
+        .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+        .filter_map(normalize_sftp_editor_extension)
+    {
+        if !extensions.contains(&ext) {
+            extensions.push(ext);
+        }
+    }
+    extensions
+}
+
+impl SftpExternalEditor {
+    pub fn matches_filename(&self, filename: &str) -> bool {
+        let filename = filename.to_lowercase();
+        self.extensions
+            .iter()
+            .filter_map(|ext| normalize_sftp_editor_extension(ext))
+            .any(|ext| {
+                filename
+                    .strip_suffix(&ext)
+                    .is_some_and(|stem| stem.ends_with('.'))
+            })
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SftpSettings {
+    #[serde(default)]
+    pub default_editor: SftpDefaultEditor,
+    #[serde(default)]
+    pub external_editors: Vec<SftpExternalEditor>,
+    #[serde(default = "default_true")]
+    pub external_edit_auto_upload: bool,
+    #[serde(default)]
+    pub external_edit_conflict_action: SftpExternalEditConflictAction,
     #[serde(default)]
     pub auto_open_on_connect: bool,
     #[serde(default)]
@@ -80,6 +159,10 @@ pub struct SftpSettings {
 impl Default for SftpSettings {
     fn default() -> Self {
         Self {
+            default_editor: SftpDefaultEditor::BuiltIn,
+            external_editors: Vec::new(),
+            external_edit_auto_upload: true,
+            external_edit_conflict_action: SftpExternalEditConflictAction::Ask,
             auto_open_on_connect: false,
             follow_terminal_directory: false,
             console_enabled: false,
@@ -93,6 +176,30 @@ impl Default for SftpSettings {
             speed_limit_kbps: 0,
             conflict_action: ConflictAction::Ask,
             extra: ExtraFields::new(),
+        }
+    }
+}
+
+impl SftpSettings {
+    pub fn find_external_editor(&self, id: &str) -> Option<&SftpExternalEditor> {
+        self.external_editors.iter().find(|editor| editor.id == id)
+    }
+
+    pub fn resolve_editor_for_filename(&self, filename: &str) -> SftpDefaultEditor {
+        if let Some(editor) = self
+            .external_editors
+            .iter()
+            .find(|e| e.matches_filename(filename))
+        {
+            return SftpDefaultEditor::Custom {
+                id: editor.id.clone(),
+            };
+        }
+        match &self.default_editor {
+            SftpDefaultEditor::Custom { id } if self.find_external_editor(id).is_none() => {
+                SftpDefaultEditor::BuiltIn
+            }
+            editor => editor.clone(),
         }
     }
 }
@@ -891,6 +998,44 @@ impl PersistedSettings {
 mod misc_tests {
     use super::{HostToolsSettings, PersistedSettings, SettingsApplicationProxyMode};
     use crate::{DEFAULT_WINDOW_OPACITY, UpdateProxyMode, UpdateSource};
+
+    #[test]
+    fn sftp_editor_extension_priority_and_missing_default() {
+        use super::{
+            SftpDefaultEditor::*, SftpSettings, normalize_sftp_editor_extension,
+            parse_sftp_editor_extensions,
+        };
+
+        let extensions = parse_sftp_editor_extensions(" .RS, tar.GZ;rs .md bad/path bad\\path .");
+        assert_eq!(extensions, ["rs", "tar.gz", "md"]);
+        assert_eq!(normalize_sftp_editor_extension("two words"), None);
+        let mut settings: SftpSettings = serde_json::from_value(serde_json::json!({
+            "maxConcurrentTransfers": 3, "directoryParallelism": 4,
+            "speedLimitEnabled": false, "speedLimitKBps": 0, "conflictAction": "ask",
+            "externalEditors": [
+                {"id":"first", "name":"A", "executable":"a", "extensions":extensions},
+                {"id":"second", "name":"B", "executable":"b", "extensions":[".GZ"]}
+            ]
+        }))
+        .unwrap();
+        assert!(settings.external_edit_auto_upload);
+        assert_eq!(settings.default_editor, BuiltIn);
+        settings.default_editor = Custom {
+            id: "second".into(),
+        };
+        for name in ["main.Rs", "release.TAR.gz"] {
+            assert_eq!(
+                settings.resolve_editor_for_filename(name),
+                Custom { id: "first".into() }
+            );
+        }
+        assert_eq!(
+            settings.resolve_editor_for_filename("colors"),
+            settings.default_editor
+        );
+        settings.external_editors.pop();
+        assert_eq!(settings.resolve_editor_for_filename("plain.gz"), BuiltIn);
+    }
 
     #[test]
     fn command_palette_mru_deduplicates_promotes_and_bounds_entries() {

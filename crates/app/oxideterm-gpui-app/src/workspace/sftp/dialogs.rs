@@ -84,6 +84,23 @@ impl WorkspaceApp {
             } => self.spawn_remote_sftp_preview_hex(path, offset, generation, cx),
             SftpDialogRequest::Resolve(action) => self.resolve_sftp_transfer_conflict(action, cx),
             SftpDialogRequest::CancelConflicts => self.cancel_sftp_transfer_conflicts(cx),
+            SftpDialogRequest::ResolveExternalEditConflict {
+                session_id,
+                resolution,
+            } => {
+                match resolution {
+                    oxideterm_gpui_sftp::SftpExternalEditConflictResolution::Overwrite => {
+                        self.sftp_external_edits.sync_now(&session_id, true);
+                    }
+                    oxideterm_gpui_sftp::SftpExternalEditConflictResolution::ReloadRemote => {
+                        self.sftp_external_edits.reload_remote(&session_id);
+                    }
+                    oxideterm_gpui_sftp::SftpExternalEditConflictResolution::KeepLocal => {
+                        self.sftp_external_edits.set_auto_upload(&session_id, false);
+                    }
+                }
+                self.close_sftp_dialog(cx);
+            }
             SftpDialogRequest::InputPressed(input, event) => {
                 self.ime_marked_text = None;
                 window.focus(&self.focus_handle, cx);

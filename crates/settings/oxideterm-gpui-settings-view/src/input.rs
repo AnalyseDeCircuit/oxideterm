@@ -224,6 +224,10 @@ pub fn has_dedicated_draft_owner(input: SettingsInput) -> bool {
             | SettingsInput::TotpSecret
             | SettingsInput::TotpPattern
             | SettingsInput::TotpPeriod
+            | SettingsInput::SftpEditorName
+            | SettingsInput::SftpEditorExecutable
+            | SettingsInput::SftpEditorArgs
+            | SettingsInput::SftpEditorExtensions
             | SettingsInput::LocalPrivilegeUsernameHint
             | SettingsInput::LocalPrivilegeSecret
             | SettingsInput::LocalPrivilegePromptPatterns

@@ -533,6 +533,41 @@ impl SftpWorkers<'_> {
                     TerminalNoticeVariant::Warning,
                 ));
             }
+            SftpWorkspaceEffect::ExternalEditNotice { file_name, outcome } => {
+                let (title, description, variant) = match outcome {
+                    SftpExternalEditNoticeKind::Synced => (
+                        self.i18n.t("sftp.external_edit.toast_synced"),
+                        Some(file_name),
+                        TerminalNoticeVariant::Success,
+                    ),
+                    SftpExternalEditNoticeKind::Reloaded => (
+                        self.i18n.t("sftp.external_edit.toast_reloaded"),
+                        Some(file_name),
+                        TerminalNoticeVariant::Default,
+                    ),
+                    SftpExternalEditNoticeKind::Conflict => (
+                        self.i18n.t("sftp.external_edit.toast_conflict"),
+                        Some(file_name),
+                        TerminalNoticeVariant::Warning,
+                    ),
+                    SftpExternalEditNoticeKind::ElevationLost => (
+                        self.i18n.t("sftp.external_edit.toast_elevation_lost"),
+                        Some(file_name),
+                        TerminalNoticeVariant::Warning,
+                    ),
+                    SftpExternalEditNoticeKind::SyncFailed(err) => (
+                        self.i18n.t("sftp.external_edit.toast_sync_failed"),
+                        Some(format!("{file_name}: {err}")),
+                        TerminalNoticeVariant::Error,
+                    ),
+                    SftpExternalEditNoticeKind::LaunchFailed(err) => (
+                        self.i18n.t("sftp.external_edit.toast_launch_failed"),
+                        Some(format!("{file_name}: {err}")),
+                        TerminalNoticeVariant::Error,
+                    ),
+                };
+                return Some(BrowserEffect::Toast(title, description, variant));
+            }
             SftpWorkspaceEffect::ReloadPairPrimaryDirectory => {
                 return Some(BrowserEffect::ReloadPair);
             }

@@ -78,6 +78,7 @@ pub enum SettingsSectionId {
     NetworkRouting,
     NetworkPublicMcp,
     SftpOpening,
+    SftpEditing,
     SftpPerformance,
     SftpConflict,
     IdeEditing,
@@ -430,6 +431,7 @@ pub fn settings_tab_sections(
         ],
         SettingsTab::Sftp => vec![
             SettingsSectionId::SftpOpening,
+            SettingsSectionId::SftpEditing,
             SettingsSectionId::SftpPerformance,
             SettingsSectionId::SftpConflict,
         ],

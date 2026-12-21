@@ -187,7 +187,10 @@ fn supported(tab: SettingsTab, section: SettingsSectionId) -> bool {
                 | TerminalHighlightSemantic
                 | TerminalHighlightRules
         ),
-        SettingsTab::Sftp => matches!(section, SftpOpening | SftpPerformance | SftpConflict),
+        SettingsTab::Sftp => matches!(
+            section,
+            SftpOpening | SftpEditing | SftpPerformance | SftpConflict
+        ),
         SettingsTab::Ide => matches!(
             section,
             IdeEditing | IdeTypography | IdeAgent | IdeAgentPrivacy

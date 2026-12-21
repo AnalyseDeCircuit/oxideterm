@@ -81,6 +81,10 @@ pub fn is_surface_input(input: SettingsInput) -> bool {
             | SettingsInput::TotpSecret
             | SettingsInput::TotpPattern
             | SettingsInput::TotpPeriod
+            | SettingsInput::SftpEditorName
+            | SettingsInput::SftpEditorExecutable
+            | SettingsInput::SftpEditorArgs
+            | SettingsInput::SftpEditorExtensions
     )
 }
 

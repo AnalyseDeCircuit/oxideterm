@@ -149,6 +149,8 @@ impl SettingsSelectAnchorExt for SettingsSelect {
             Self::AiMcpAuthMode => SelectAnchorId::SettingsAiMcpAuthMode,
             Self::SftpPresentation => SelectAnchorId::SettingsSftpPresentation,
             Self::SftpProtocol => SelectAnchorId::SettingsSftpProtocol,
+            Self::SftpDefaultEditor => SelectAnchorId::SettingsSftpDefaultEditor,
+            Self::SftpExternalEditConflict => SelectAnchorId::SettingsSftpExternalEditConflict,
             Self::SftpConcurrent => SelectAnchorId::SettingsSftpConcurrent,
             Self::SftpDirectoryParallelism => SelectAnchorId::SettingsSftpDirectoryParallelism,
             Self::SftpConflict => SelectAnchorId::SettingsSftpConflict,
