@@ -355,6 +355,7 @@ fn save_profile(
                             ide: tools.ide,
                             port_forwarding: tools.port_forwarding,
                             drill_down: tools.drill_down,
+                            host_tools: tools.host_tools,
                         })
                         .or_else(|| existing.map(|connection| connection.options.ssh_tools))
                         .unwrap_or_default(),
@@ -1265,6 +1266,7 @@ pub(super) fn ssh_connection_projection(
             "ide": connection.options.ssh_tools.ide,
             "port_forwarding": connection.options.ssh_tools.port_forwarding,
             "drill_down": connection.options.ssh_tools.drill_down,
+            "host_tools": connection.options.ssh_tools.host_tools,
         },
         "ssh_channel_strategy": match connection.options.ssh_channel_strategy {
             SshChannelStrategy::Multiplexed => "multiplexed",

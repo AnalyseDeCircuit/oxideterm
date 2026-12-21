@@ -301,22 +301,22 @@ impl HostToolsEntity {
             return false;
         };
         match resource {
-            "containers" => {
-                if !self.visibility.sidebar_is_visible() {
-                    // Resource snapshots are scoped to the mounted Host Tools sidebar.
+            "containers" | "overview" | "processes" | "docker" => {
+                let config = self.effective_sampling_config();
+                if self.selected_connection_id() != Some(connection_id.as_str())
+                    || !match resource {
+                        "containers" => config.containers,
+                        "processes" => config.processes,
+                        "docker" => config.docker,
+                        _ => config.system,
+                    }
+                {
                     return false;
                 }
-                self.start_profiler(connection_id.clone(), self.sampling_config, runtime, cx);
-                // The inventory has its own cadence; wake its sampler even when
-                // the metrics profiler was already running.
-                return self.request_container_sampling_refresh(&connection_id);
-            }
-            "overview" | "processes" | "docker" => {
-                if !self.visibility.sidebar_is_visible() {
-                    // Resource snapshots are scoped to the mounted Host Tools sidebar.
-                    return false;
+                if config.containers {
+                    return self.request_container_sampling_refresh(&connection_id);
                 }
-                self.start_profiler(connection_id, self.sampling_config, runtime, cx);
+                self.request_profiler_refresh(connection_id, cx);
             }
             "services" => {
                 self.request_service_snapshot(

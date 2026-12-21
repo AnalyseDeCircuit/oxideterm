@@ -251,6 +251,8 @@
       "tool_port_forwarding_hint": "이 호스트에서 사용자 관리 포트 포워딩과 저장된 SSH 터널을 허용합니다. 점프 호스트 체인과 원격 데스크톱 터널에는 영향을 주지 않습니다.",
       "tool_drill_down": "다음 홉으로 드릴다운 허용",
       "tool_drill_down_hint": "이 활성 노드에서 대화형으로 다음 홉에 연결할 수 있도록 허용합니다. 다른 연결에 설정된 정적 점프 호스트 경로에는 영향을 주지 않습니다.",
+      "tool_host_tools": "호스트 도구 활성화",
+      "tool_host_tools_hint": "이 호스트에서 호스트 도구 모니터링, 스냅샷 수집 및 운영 작업(AI, MCP, 플러그인 호스트 조회 포함)을 허용합니다. 감사 정책이 엄격하거나 제한된 서버에서는 비활성화를 권장합니다.",
       "ssh_tools_disabled_count": "도구 {{count}}개 비활성화됨",
       "generate_key": "생성",
       "generate_key_confirm": "생성 후 사용"

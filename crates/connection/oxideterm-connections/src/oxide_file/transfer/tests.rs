@@ -2825,6 +2825,7 @@ mod tests {
         let mut source_connection = saved_connection("conn-1", "Prod");
         source_connection.options.connect_timeout_seconds = Some(imported_connect_timeout_seconds);
         source_connection.options.ssh_tools.ide = false;
+        source_connection.options.ssh_tools.host_tools = false;
         source
             .upsert_imported_connection(source_connection)
             .unwrap();
@@ -2872,6 +2873,7 @@ mod tests {
             replace_target.get("existing").unwrap().options.ssh_tools,
             crate::ConnectionSshTools {
                 ide: false,
+                host_tools: false,
                 ..Default::default()
             }
         );
@@ -2896,6 +2898,7 @@ mod tests {
             crate::ConnectionSshTools {
                 sftp: false,
                 ide: false,
+                host_tools: false,
                 ..Default::default()
             }
         );

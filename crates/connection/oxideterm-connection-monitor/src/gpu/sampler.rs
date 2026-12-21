@@ -6,13 +6,14 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use tokio::{
     runtime::Handle,
     sync::{Notify, mpsc, oneshot},
     task::JoinHandle,
+    time::Instant,
 };
 
 use crate::{ResourceSampleShell, ResourceSampler, shell_init_command};
@@ -23,6 +24,8 @@ use super::{
     GPU_MAX_OUTPUT_SIZE, GPU_SAMPLE_TIMEOUT, GpuSnapshot, GpuSnapshotStatus, GpuUpdate,
     build_gpu_sample_command, clamp_gpu_interval_secs, parse_gpu_snapshot,
 };
+
+const GPU_MAX_CONSECUTIVE_FAILURES: u32 = 3;
 
 /// Owns one page-scoped GPU sampler and its cancellation path.
 pub struct GpuSamplingTask {
@@ -153,92 +156,86 @@ async fn sample_loop(
         return;
     }
 
-    let mut shell = match open_gpu_shell(sampler.as_ref(), &os_type).await {
-        Ok(shell) => shell,
-        Err(error) => {
-            emit_error(&update_tx, &connection_id, &error);
-            return;
-        }
-    };
+    let mut shell: Option<Box<dyn ResourceSampleShell>> = None;
     let command = build_gpu_sample_command(&os_type);
     let interval = Duration::from_secs(interval_secs);
-    let mut last_sample_started: Option<Instant> = None;
+    let mut consecutive_failures = 0_u32;
+    let mut last_started: Option<Instant> = None;
 
-    loop {
-        if let Some(last_started) = last_sample_started {
-            let mut stopped = false;
+    'sampling: loop {
+        if let Some(started) = last_started {
             loop {
-                let target = if background_throttled.load(Ordering::Acquire) {
+                let base = if background_throttled.load(Ordering::Acquire) {
                     interval.saturating_mul(3)
                 } else {
                     interval
                 };
-                let remaining = target.saturating_sub(last_started.elapsed());
-                if remaining.is_zero() {
-                    break;
-                }
+                let delay = if consecutive_failures == 0 {
+                    base
+                } else {
+                    crate::profiler::retry_delay(base, consecutive_failures)
+                };
                 tokio::select! {
                     biased;
-                    _ = &mut stop_rx => {
-                        let _ = shell.close().await;
-                        stopped = true;
-                        break;
-                    }
-                    _ = cadence_wake.notified() => {}
-                    _ = tokio::time::sleep(remaining) => break,
+                    _ = &mut stop_rx => break 'sampling,
+                    _ = cadence_wake.notified() => continue,
+                    _ = tokio::time::sleep_until(started + delay) => break,
                 }
             }
-            if stopped {
-                break;
+        }
+        last_started = Some(Instant::now());
+        // Opening a replacement channel is part of the same retry budget as reading it.
+        let attempt = async {
+            if shell.is_none() {
+                shell = Some(open_gpu_shell(sampler.as_ref(), &os_type).await?);
             }
-        }
-        if stop_rx.try_recv().is_ok() {
-            let _ = shell.close().await;
-            break;
-        }
-        last_sample_started = Some(Instant::now());
-        // A provider read can take most of the sample timeout, so stop
-        // must close the shell without waiting for it.
+            shell
+                .as_mut()
+                .unwrap()
+                .sample_until(
+                    &command,
+                    GPU_END_MARKER,
+                    GPU_SAMPLE_TIMEOUT,
+                    GPU_MAX_OUTPUT_SIZE,
+                )
+                .await
+                .map_err(|error| error.to_string())
+        };
         let sampled = tokio::select! {
             biased;
-            _ = &mut stop_rx => {
-                let _ = shell.close().await;
-                break;
-            }
-            sampled = shell.sample_until(
-                &command,
-                GPU_END_MARKER,
-                GPU_SAMPLE_TIMEOUT,
-                GPU_MAX_OUTPUT_SIZE,
-            ) => sampled,
+            _ = &mut stop_rx => break,
+            result = attempt => result,
         };
         match sampled {
             Ok(output) => {
                 let snapshot = parse_gpu_snapshot(&output, now_ms());
-                let sampling_complete = matches!(
+                let failed = matches!(snapshot.status, GpuSnapshotStatus::Error(_));
+                let complete = matches!(
                     snapshot.status,
                     GpuSnapshotStatus::Unavailable | GpuSnapshotStatus::NoDevices
                 );
                 emit_snapshot(&update_tx, &connection_id, snapshot);
-                if sampling_complete {
-                    // Capability absence is stable until the user
-                    // explicitly refreshes, so release this shell now.
-                    let _ = shell.close().await;
+                if complete {
                     break;
                 }
-            }
-            Err(error) => {
-                emit_error(&update_tx, &connection_id, &error.to_string());
-                let _ = shell.close().await;
-                match open_gpu_shell(sampler.as_ref(), &os_type).await {
-                    Ok(reopened) => shell = reopened,
-                    Err(open_error) => {
-                        emit_error(&update_tx, &connection_id, &open_error);
-                        break;
-                    }
+                if !failed {
+                    consecutive_failures = 0;
+                    continue;
                 }
             }
+            Err(error) => emit_error(&update_tx, &connection_id, &error),
         }
+        consecutive_failures += 1;
+        if consecutive_failures >= GPU_MAX_CONSECUTIVE_FAILURES {
+            break;
+        }
+        if let Some(mut failed) = shell.take() {
+            let _ = tokio::time::timeout(GPU_SAMPLE_TIMEOUT, failed.close()).await;
+        }
+        last_started = Some(Instant::now());
+    }
+    if let Some(mut shell) = shell {
+        let _ = tokio::time::timeout(GPU_SAMPLE_TIMEOUT, shell.close()).await;
     }
 }
 
@@ -338,6 +335,9 @@ mod tests {
         ) -> ResourceSamplerFuture<'a, Result<String, crate::ResourceSampleError>> {
             Box::pin(async move {
                 self.sample_count.fetch_add(1, Ordering::SeqCst);
+                if self.output.is_empty() {
+                    return Err(crate::ResourceSampleError::Failed("closed".into()));
+                }
                 Ok(self.output.clone())
             })
         }
@@ -348,6 +348,36 @@ mod tests {
                 Ok(())
             })
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn repeated_read_errors_close_three_channels_and_stop() {
+        let closes = Arc::new(AtomicUsize::new(0));
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let task = start_gpu_sampling_on_with_interval(
+            "gpu".into(),
+            Arc::new(TestSampler {
+                close_count: closes.clone(),
+                sample_count: Default::default(),
+                output: String::new(),
+            }),
+            "Linux".into(),
+            10,
+            tx,
+            Handle::current(),
+        );
+        let start = tokio::time::Instant::now();
+        for second in [0, 10, 30] {
+            let update = rx.recv().await.unwrap();
+            assert_eq!(
+                update.snapshot.status,
+                GpuSnapshotStatus::Error("closed".into())
+            );
+            assert_eq!(start.elapsed(), Duration::from_secs(second));
+        }
+        assert!(rx.recv().await.is_none());
+        assert!(task.is_finished());
+        assert_eq!(closes.load(Ordering::SeqCst), 3);
     }
 
     #[tokio::test]

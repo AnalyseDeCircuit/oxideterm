@@ -34,6 +34,16 @@ impl PublicMcpBackground {
             request.finish(ToolEnvelope::failed("The node handle is unavailable"));
             return;
         };
+        if !self
+            .node_router
+            .available_node_ssh_tools(&lease.node_id)
+            .is_some_and(|tools| tools.host_tools)
+        {
+            request.finish(ToolEnvelope::failed(
+                "Host Tools is disabled for this SSH node",
+            ));
+            return;
+        }
         let platform = self
             .node_router
             .resolve_connection_now(&lease.node_id)
@@ -81,6 +91,16 @@ impl PublicMcpBackground {
             request.finish(ToolEnvelope::failed("The node handle is unavailable"));
             return;
         };
+        if !self
+            .node_router
+            .available_node_ssh_tools(&lease.node_id)
+            .is_some_and(|tools| tools.host_tools)
+        {
+            request.finish(ToolEnvelope::failed(
+                "Host Tools is disabled for this SSH node",
+            ));
+            return;
+        }
         let resource = args.resource;
         let log_preset = args.log_preset;
         let limit = args.limit as usize;
@@ -160,6 +180,16 @@ impl PublicMcpBackground {
             request.finish(ToolEnvelope::failed("The node handle is unavailable"));
             return;
         };
+        if !self
+            .node_router
+            .available_node_ssh_tools(&lease.node_id)
+            .is_some_and(|tools| tools.host_tools)
+        {
+            request.finish(ToolEnvelope::failed(
+                "Host Tools is disabled for this SSH node",
+            ));
+            return;
+        }
         let operation = args.operation.clone();
         let cancellation = request.cancellation_token();
         let router = self.node_router.clone();

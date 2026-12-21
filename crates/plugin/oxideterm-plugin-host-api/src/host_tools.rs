@@ -219,6 +219,12 @@ async fn native_plugin_host_tools_result(
     extension: Option<NativePluginHostMonitorDef>,
 ) -> Result<Value, String> {
     let node_id = required_string_arg(args, "nodeId")?;
+    if !router
+        .available_node_ssh_tools(&NodeId::new(node_id.clone()))
+        .is_some_and(|tools| tools.host_tools)
+    {
+        return Err("Host Tools is disabled for this SSH node".to_string());
+    }
     let os_type = required_string_arg(args, "osType")?;
     if method == "runExtension" {
         let extension = extension.ok_or_else(|| {
@@ -759,6 +765,22 @@ mod tests {
             },
             timeout_seconds: 10,
             max_output_bytes: 256 * 1024,
+        }
+    }
+
+    #[tokio::test]
+    async fn disabled_node_rejects_capture_and_extension_before_route_resolution() {
+        let router = NodeRouter::new(oxideterm_ssh::SshConnectionRegistry::default());
+        let mut config = oxideterm_ssh::SshConfig::default();
+        config.ssh_tools.host_tools = false;
+        router.upsert_node(NodeId::new("restricted"), config);
+        let args = json!({"nodeId": "restricted", "osType": "Linux", "resource": "services"});
+        let extension = host_monitor_definition(NativePluginHostMonitorOutputFormat::Json);
+        for (method, definition) in [("capture", None), ("runExtension", Some(extension))] {
+            assert_eq!(
+                native_plugin_host_tools_result(&router, method, &args, definition).await,
+                Err("Host Tools is disabled for this SSH node".to_string())
+            );
         }
     }
 

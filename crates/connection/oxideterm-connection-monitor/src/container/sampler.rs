@@ -37,13 +37,7 @@ const CONTAINER_SAMPLE_TIMEOUT: Duration = Duration::from_secs(30);
 /// a daemon that starts after the connection is picked up without paying the
 /// probe cost on every sample.
 const DISCOVERY_EVERY_TICKS: u32 = 4;
-/// A host without any container engine must not keep an extra SSH channel open
-/// forever. Release the shell after discovery and re-probe on this TTL, or
-/// immediately when the panel asks for a refresh.
-const NO_ENGINE_REPROBE: Duration = Duration::from_secs(300);
-/// A failed shell open retries instead of ending the task; the profiler entry
-/// stays alive so the panel can still request a refresh.
-const OPEN_RETRY: Duration = Duration::from_secs(15);
+const CONTAINER_MAX_CONSECUTIVE_FAILURES: u32 = 3;
 /// The profiler stretches its cadence in the background; container inventory
 /// follows the same multiplier so a 5s interval does not keep probing remotely.
 const BACKGROUND_INTERVAL_MULTIPLIER: u32 = 3;
@@ -113,8 +107,32 @@ async fn run_sampling(
     let mut known: Vec<ContainerInstance> = Vec::new();
     let mut ticks_since_discovery: u32 = 0;
     let mut force_discovery = true;
+    let mut consecutive_failures = 0_u32;
+    let mut parked = false;
 
     'run: loop {
+        if parked || consecutive_failures >= CONTAINER_MAX_CONSECUTIVE_FAILURES {
+            // A foreground transition is not permission to retry an unavailable host.
+            release_shell(&mut shell).await;
+            tokio::select! {
+                biased;
+                _ = &mut stop_rx => break,
+                _ = refresh.notified() => {}
+            }
+            parked = false;
+            consecutive_failures = 0;
+        } else if consecutive_failures > 0 {
+            let base = effective_interval(registry.background_throttled(), interval);
+            tokio::select! {
+                biased;
+                _ = &mut stop_rx => break,
+                _ = refresh.notified() => {
+                    consecutive_failures = 0;
+                    force_discovery = true;
+                }
+                _ = tokio::time::sleep(crate::profiler::retry_delay(base, consecutive_failures)) => {}
+            }
+        }
         if shell.is_none() {
             match open_shell_cancellable(sampler.as_ref(), &os_type, &mut stop_rx).await {
                 Ok(opened) => {
@@ -136,20 +154,13 @@ async fn run_sampling(
                     if !record(&registry, &update_tx, &connection_id, generation, snapshot) {
                         break 'run;
                     }
-                    tracing::debug!(
-                        connection_id,
-                        "container sampling shell unavailable; retrying"
-                    );
-                    if !wait_for_reopen(&refresh, &mut stop_rx, OPEN_RETRY).await {
-                        break 'run;
-                    }
-                    force_discovery = true;
-                    ticks_since_discovery = 0;
+                    consecutive_failures += 1;
                     continue;
                 }
             }
         }
 
+        let mut failed = false;
         let mut discovery_error = None;
         let discovery_due = force_discovery || ticks_since_discovery >= DISCOVERY_EVERY_TICKS;
         if discovery_due {
@@ -172,6 +183,7 @@ async fn run_sampling(
             };
             match discovery {
                 Err(message) => {
+                    failed = true;
                     // Publish once per tick, after any fallback sample.
                     if shell.is_some() && !known.is_empty() {
                         discovery_error = Some(message);
@@ -205,14 +217,7 @@ async fn run_sampling(
                     ) {
                         break 'run;
                     }
-                    // Release the second SSH channel until the TTL, a panel
-                    // refresh, or a foreground wake asks for a re-probe.
-                    release_shell(&mut shell).await;
-                    if !wait_for_reopen(&refresh, &mut stop_rx, NO_ENGINE_REPROBE).await {
-                        break 'run;
-                    }
-                    force_discovery = true;
-                    ticks_since_discovery = 0;
+                    parked = true;
                     continue;
                 }
                 Ok(discovery) => {
@@ -243,6 +248,7 @@ async fn run_sampling(
                         (status, Vec::new())
                     }
                 };
+                failed |= !matches!(status, ContainerStatus::Available);
                 engines.push(ContainerEngineSnapshot {
                     instance: instance.clone(),
                     status,
@@ -270,12 +276,12 @@ async fn run_sampling(
             }
         }
 
-        if shell.is_none() {
-            if !wait_for_reopen(&refresh, &mut stop_rx, OPEN_RETRY).await {
-                break 'run;
-            }
+        // Count one failure per inventory tick, even when several engines fail.
+        if failed {
+            consecutive_failures += 1;
             continue;
         }
+        consecutive_failures = 0;
 
         ticks_since_discovery = ticks_since_discovery.saturating_add(1);
         let wait = effective_interval(registry.background_throttled(), interval);
@@ -286,6 +292,7 @@ async fn run_sampling(
                 force_discovery = true;
                 ticks_since_discovery = 0;
             }
+            _ = registry.cadence_wake.notified() => {}
             _ = tokio::time::sleep(wait) => {}
         }
     }
@@ -299,20 +306,6 @@ fn effective_interval(throttled: bool, interval: Duration) -> Duration {
         interval.saturating_mul(BACKGROUND_INTERVAL_MULTIPLIER)
     } else {
         interval
-    }
-}
-
-/// Wait for a re-probe trigger. Returns false when the profiler stopped first.
-async fn wait_for_reopen(
-    refresh: &Notify,
-    stop_rx: &mut oneshot::Receiver<()>,
-    ttl: Duration,
-) -> bool {
-    tokio::select! {
-        biased;
-        _ = &mut *stop_rx => false,
-        _ = refresh.notified() => true,
-        _ = tokio::time::sleep(ttl) => true,
     }
 }
 
@@ -724,7 +717,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn no_engine_releases_the_shell_and_reprobes_after_ttl() {
+    async fn no_engine_releases_the_shell_without_timed_reprobes() {
         let registry = ProfilerRegistry::new();
         assert!(registry.start("conn"));
         let opens = Arc::new(AtomicUsize::new(0));
@@ -752,16 +745,16 @@ mod tests {
             Some(ContainerStatus::Unavailable { .. })
         ));
 
-        tokio::time::sleep(NO_ENGINE_REPROBE + Duration::from_secs(1)).await;
-        assert_eq!(opens.load(Ordering::SeqCst), 2);
-
+        registry.set_background_throttled(true);
+        registry.set_background_throttled(false);
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        assert_eq!(opens.load(Ordering::SeqCst), 1);
         drop(task);
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        assert_eq!(closes.load(Ordering::SeqCst), 2);
+        assert_eq!(closes.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test(start_paused = true)]
-    async fn refresh_reopens_without_waiting_for_the_ttl() {
+    async fn explicit_refresh_reopens_after_empty_discovery() {
         let registry = ProfilerRegistry::new();
         assert!(registry.start("conn"));
         let opens = Arc::new(AtomicUsize::new(0));
@@ -995,7 +988,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn reusable_discovery_limit_keeps_the_shell_for_a_retry() {
+    async fn reusable_discovery_limit_retries_then_parks_until_refresh() {
         let registry = ProfilerRegistry::new();
         assert!(registry.start("conn"));
         let opens = Arc::new(AtomicUsize::new(0));
@@ -1009,7 +1002,7 @@ mod tests {
             15,
             registry.clone(),
             None,
-            refresh,
+            refresh.clone(),
             0,
         );
 
@@ -1023,6 +1016,12 @@ mod tests {
             Some(ContainerStatus::Error { .. })
         ));
 
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        assert_eq!(closes.load(Ordering::SeqCst), 1);
+        assert_eq!(opens.load(Ordering::SeqCst), 1);
+        refresh.notify_one();
+        tokio::task::yield_now().await;
+        assert_eq!(opens.load(Ordering::SeqCst), 2);
         drop(task);
     }
 }

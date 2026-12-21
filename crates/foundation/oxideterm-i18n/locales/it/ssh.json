@@ -251,6 +251,8 @@
       "tool_port_forwarding_hint": "Consente inoltri di porta gestiti dall'utente e tunnel SSH salvati per questo host. Le catene jump-host e i tunnel desktop remoto non vengono modificati.",
       "tool_drill_down": "Consenti salto al nodo successivo",
       "tool_drill_down_hint": "Consente connessioni interattive al salto successivo da questo nodo attivo. Le rotte jump-host statiche configurate su altre connessioni restano invariate.",
+      "tool_host_tools": "Abilita strumenti host",
+      "tool_host_tools_hint": "Consente monitoraggio, snapshot e operazioni degli strumenti host (incluse query di IA, MCP e plugin) per questo host. Disattiva sui server soggetti ad audit o con restrizioni.",
       "ssh_tools_disabled_count": "{{count}} strumenti disabilitati",
       "generate_key": "Genera",
       "generate_key_confirm": "Genera e usa"

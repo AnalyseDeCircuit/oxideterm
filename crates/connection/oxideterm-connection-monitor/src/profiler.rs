@@ -8,7 +8,7 @@ use std::{
         Arc, Mutex, MutexGuard,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 use std::{future::Future, pin::Pin, time::Duration};
 
@@ -18,6 +18,7 @@ use tokio::{
     runtime::Handle,
     sync::{Notify, mpsc, oneshot},
     task::JoinHandle,
+    time::Instant,
 };
 
 #[cfg(not(target_family = "wasm"))]
@@ -59,6 +60,13 @@ pub const RESOURCE_CHANNEL_OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 // normal inventories so SSH capture truncation does not look like a parser failure.
 pub const RESOURCE_MAX_OUTPUT_SIZE: usize = 256 * 1024;
 pub const RESOURCE_MAX_CONSECUTIVE_FAILURES: u32 = 3;
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn retry_delay(interval: Duration, failures: u32) -> Duration {
+    interval
+        .saturating_mul(2_u32.saturating_pow(failures.saturating_sub(1)))
+        .min(interval.max(Duration::from_secs(120)))
+}
 pub const RESOURCE_END_MARKER: &str = "===END===";
 
 const SYSTEM_INFO_COMMAND_LINUX: &str = concat!(
@@ -337,7 +345,7 @@ impl CachedSystemInfo {
 pub struct ProfilerRegistry {
     profilers: Arc<Mutex<HashMap<String, ConnectionProfilerEntry>>>,
     background_throttled: Arc<AtomicBool>,
-    cadence_wake: Arc<Notify>,
+    pub(crate) cadence_wake: Arc<Notify>,
     next_container_generation: Arc<AtomicU64>,
 }
 
@@ -352,12 +360,6 @@ impl ProfilerRegistry {
         if previous && !throttled {
             // Returning to foreground focus should promptly re-evaluate wait deadlines.
             self.cadence_wake.notify_waiters();
-            let profilers = lock(&self.profilers);
-            for entry in profilers.values() {
-                if let Some(refresh) = &entry.container_refresh {
-                    refresh.notify_one();
-                }
-            }
         }
     }
 
@@ -1133,7 +1135,13 @@ async fn sample_loop(
                 if !enabled {
                     Duration::MAX
                 } else if let Some(started) = last {
-                    (interval * factor).saturating_sub(now.duration_since(started))
+                    let base = interval * factor;
+                    let delay = if consecutive_failures == 0 {
+                        base
+                    } else {
+                        retry_delay(base, consecutive_failures)
+                    };
+                    delay.saturating_sub(now.duration_since(started))
                 } else {
                     Duration::ZERO
                 }
@@ -1151,7 +1159,10 @@ async fn sample_loop(
                     let _ = tokio::time::timeout(RESOURCE_SAMPLE_TIMEOUT, shell.close()).await;
                     return;
                 }
-                _ = refresh.notified() => break (has_system_probe, has_process_probe),
+                _ = refresh.notified() => {
+                    consecutive_failures = 0;
+                    break (has_system_probe, has_process_probe);
+                }
                 _ = std::future::ready(()), if wait.is_zero() => {
                     break (system.is_zero(), processes.is_zero());
                 }
@@ -2014,6 +2025,30 @@ fi
         assert_eq!(opens.load(std::sync::atomic::Ordering::SeqCst), 1);
         registry.stop("conn-1");
         assert!(!registry.request_refresh("conn-1"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn transient_failures_back_off_before_degrading() {
+        let registry = ProfilerRegistry::new();
+        let (requests, mut samples) = mpsc::unbounded_channel();
+        let (updates, mut updated) = mpsc::channel(1);
+        registry.start_test_profiler(
+            "backoff",
+            Arc::new(ControlledSampler {
+                requests,
+                opens: Default::default(),
+            }),
+            Some(updates),
+        );
+        let start = tokio::time::Instant::now();
+        for second in [0, 10, 30] {
+            let reply = samples.recv().await.unwrap();
+            assert_eq!(start.elapsed(), Duration::from_secs(second));
+            reply.send(Ok("===END===\n".into())).unwrap();
+            updated.recv().await.unwrap();
+        }
+        assert_eq!(registry.state("backoff"), Some(ProfilerState::Degraded));
+        registry.stop("backoff");
     }
 
     #[tokio::test]

@@ -144,6 +144,64 @@ fn snapshot_timer_tracks_visibility_tool_and_monitoring(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn failed_log_deliveries_park_polling_until_manual_refresh(cx: &mut TestAppContext) {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    let entity = cx.new(|cx| HostToolsEntity::new(tx, rx, SshConnectionRegistry::default(), cx));
+    entity.update(cx, |host, cx| {
+        host.visibility = HostToolsVisibility::VisibleSidebar;
+        host.lifecycle_runtime = Some(runtime.handle().clone());
+        host.monitoring.logs_sampling_interval_secs = 5;
+        host.messages = Some(HostToolsMessages::default());
+        host.test_snapshot_dispatches = Some(Vec::new());
+        host.select_tool(ContextSidebarTool::Logs, cx);
+        host.select_connection("alpha".into(), None, cx);
+    });
+    for (delay, expected) in [(10, 1), (20, 2), (300, 2)] {
+        entity.update(cx, |host, _| {
+            let request = HostLogSnapshotRequest {
+                connection_id: "alpha".into(),
+                preset: LogPreset::All,
+                limit: HOST_LOG_SNAPSHOT_LIMIT,
+                feedback: HostSnapshotFeedback::Silent,
+                failure_fallback: "failed".into(),
+            };
+            host.host_logs.running = Some(request.clone());
+            host.host_logs.snapshot_in_flight = true;
+            host.reliable_delivery_tx
+                .send(super::delivery::HostToolsReliableDelivery::LogSnapshot(
+                    HostLogSnapshotDelivery {
+                        request,
+                        result: Err(()),
+                    },
+                ))
+                .unwrap();
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(delay));
+        cx.run_until_parked();
+        entity.read_with(cx, |host, _| {
+            assert_eq!(
+                host.test_snapshot_dispatches.as_ref().unwrap(),
+                &vec![ContextSidebarTool::Logs; expected]
+            );
+        });
+    }
+    entity.update(cx, |host, cx| {
+        host.request_active_tool_snapshot(HostSnapshotFeedback::Toast, cx);
+    });
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(5));
+    cx.run_until_parked();
+    entity.read_with(cx, |host, _| {
+        assert_eq!(
+            host.test_snapshot_dispatches.as_deref(),
+            Some(&[ContextSidebarTool::Logs; 4][..])
+        );
+    });
+}
+
+#[gpui::test]
 fn filesystem_panel_routes_search_edits_only_while_focused(cx: &mut TestAppContext) {
     let (profiler_update_tx, profiler_update_rx) = tokio::sync::mpsc::channel(1);
     let entity = cx.new(|cx| {
@@ -245,16 +303,20 @@ fn visibility_stops_page_samplers_but_keeps_reliable_actions_and_node_owner(
     cx.executor().allow_parking();
     let runtime = tokio::runtime::Runtime::new().expect("create test runtime");
     let registry = SshConnectionRegistry::default();
-    let node_consumer = ConnectionConsumer::NodeRouter("node-visibility".to_string());
-    let handle = registry.acquire(
-        SshConfig {
-            host: "host.example".to_string(),
-            username: "alice".to_string(),
-            auth: AuthMethod::Agent,
-            ..SshConfig::default()
-        },
-        node_consumer.clone(),
-    );
+    let node = oxideterm_ssh::NodeId::new("node-visibility");
+    let router = NodeRouter::new(registry.clone());
+    let node_consumer = ConnectionConsumer::NodeRouter(node.0.clone());
+    let config = SshConfig {
+        host: "host.example".to_string(),
+        username: "alice".to_string(),
+        auth: AuthMethod::Agent,
+        ..SshConfig::default()
+    };
+    let handle = registry.acquire(config.clone(), node_consumer.clone());
+    router.upsert_node(node.clone(), config);
+    router
+        .bind_connection(&node, handle.connection_id())
+        .unwrap();
     assert!(handle.set_remote_env(RemoteEnvInfo {
         os_type: "Linux".to_string(),
         os_version: None,
@@ -268,6 +330,15 @@ fn visibility_stops_page_samplers_but_keeps_reliable_actions_and_node_owner(
     }));
     let connection_id = handle.connection_id().to_string();
     handle.set_physical(Arc::new("first transport"));
+    let other = registry.acquire(
+        SshConfig {
+            host: "other.example".into(),
+            ..Default::default()
+        },
+        ConnectionConsumer::NodeRouter("other".into()),
+    );
+    other.set_physical(Arc::new("other transport"));
+    assert!(other.set_remote_env(handle.remote_env().unwrap()));
     let shell_open_count = Arc::new(AtomicUsize::new(0));
     let shell_close_count = Arc::new(AtomicUsize::new(0));
     let test_sampler: Arc<dyn ResourceSampler> = Arc::new(VisibilityCountingSampler {
@@ -296,6 +367,30 @@ fn visibility_stops_page_samplers_but_keeps_reliable_actions_and_node_owner(
         entity.refresh_lifecycle_tick(cx);
         assert!(entity.last_pool_refresh.is_some());
         assert!(entity.lifecycle_refresh_task.is_some());
+        struct NoPrompts;
+        impl SshPromptHandler for NoPrompts {
+            fn keyboard_interactive(
+                &self,
+                _: oxideterm_ssh::KeyboardInteractivePromptRequest,
+            ) -> std::pin::Pin<
+                Box<
+                    dyn std::future::Future<
+                            Output = Result<
+                                oxideterm_ssh::KeyboardInteractiveResponses,
+                                oxideterm_ssh::SshPromptError,
+                            >,
+                        > + Send
+                        + '_,
+                >,
+            > {
+                unreachable!("sampling must not prompt")
+            }
+        }
+        entity.set_ssh_consumer_context(
+            router.clone(),
+            Arc::new(NoPrompts),
+            Arc::new(|_| unreachable!("sampling must not request keys")),
+        );
         entity.test_resource_sampler = Some(test_sampler);
         entity.test_snapshot_dispatches = Some(Vec::new());
         entity.messages = Some(HostToolsMessages {
@@ -323,13 +418,10 @@ fn visibility_stops_page_samplers_but_keeps_reliable_actions_and_node_owner(
         );
     });
 
-    // Visible GPU owns one profiler shell and one page-scoped GPU shell.
-    wait_for_counter(&shell_open_count, 2);
+    // The GPU page owns only the detailed sampler, never a summary shell.
+    wait_for_counter(&shell_open_count, 1);
     entity.read_with(cx, |entity, _cx| {
-        assert_eq!(
-            entity.profiler_registry.state(&connection_id),
-            Some(ProfilerState::Running)
-        );
+        assert_eq!(entity.profiler_registry.state(&connection_id), None);
         assert!(entity.gpu_sampling_is_running(&connection_id));
     });
 
@@ -354,7 +446,7 @@ fn visibility_stops_page_samplers_but_keeps_reliable_actions_and_node_owner(
         entity.reliable_delivery_tx.clone()
     });
 
-    wait_for_counter(&shell_close_count, 2);
+    wait_for_counter(&shell_close_count, 1);
     let hidden_shell_open_count = shell_open_count.load(Ordering::SeqCst);
     std::thread::sleep(Duration::from_millis(25));
     assert_eq!(
@@ -409,18 +501,12 @@ fn visibility_stops_page_samplers_but_keeps_reliable_actions_and_node_owner(
         entity.request_active_tool_snapshot(HostSnapshotFeedback::Silent, cx);
     });
 
-    // Re-showing Services restarts only the shared profiler plus Services.
-    wait_for_counter(&shell_open_count, hidden_shell_open_count + 1);
-    std::thread::sleep(Duration::from_millis(25));
-    assert_eq!(
-        shell_open_count.load(Ordering::SeqCst),
-        hidden_shell_open_count + 1
-    );
     entity.read_with(cx, |entity, _cx| {
         assert_eq!(
-            entity.profiler_registry.state(&connection_id),
-            Some(ProfilerState::Running)
+            shell_open_count.load(Ordering::SeqCst),
+            hidden_shell_open_count
         );
+        assert_eq!(entity.profiler_registry.state(&connection_id), None);
         assert!(!entity.gpu_sampling_is_running(&connection_id));
         assert_eq!(
             entity
@@ -430,11 +516,58 @@ fn visibility_stops_page_samplers_but_keeps_reliable_actions_and_node_owner(
             &[ContextSidebarTool::Services]
         );
     });
+    entity.update(cx, |entity, cx| {
+        entity.select_tool(ContextSidebarTool::Monitor, cx);
+        assert_eq!(
+            entity.profiler_registry.state(&connection_id),
+            Some(ProfilerState::Running)
+        );
+        entity.select_tool(ContextSidebarTool::Logs, cx);
+        assert_eq!(entity.profiler_registry.state(&connection_id), None);
+        entity.select_tool(ContextSidebarTool::Processes, cx);
+        assert_eq!(
+            entity.profiler_registry.state(&connection_id),
+            Some(ProfilerState::Running)
+        );
+        entity.select_connection_for_active_tool(other.connection_id().into(), None, cx);
+        assert_eq!(
+            entity.profiler_registry.state(other.connection_id()),
+            Some(ProfilerState::Running)
+        );
+        assert_eq!(entity.profiler_registry.state(&connection_id), None);
+        entity.select_connection_for_active_tool(connection_id.clone(), None, cx);
+        assert_eq!(entity.profiler_registry.state(other.connection_id()), None);
+        assert_eq!(
+            entity.profiler_registry.state(&connection_id),
+            Some(ProfilerState::Running)
+        );
+    });
     // A fast reconnect can replace the transport between two pool snapshots.
     handle.set_physical(Arc::new("replacement transport"));
     entity.update(cx, |entity, cx| {
         entity.refresh_pool_snapshot(cx);
         assert_eq!(entity.profiler_registry.state(&connection_id), None);
+        assert!(entity.host_command_target(&connection_id).is_some());
+        let mut tools = router.node_ssh_tools(&node).unwrap();
+        tools.host_tools = false;
+        router.update_node_ssh_tools(&node, tools);
+        entity.retire_connection_for_policy(&connection_id, cx);
+        assert!(entity.host_command_target(&connection_id).is_none());
+        assert!(
+            entity
+                .host_command_target(LOCAL_HOST_CONNECTION_ID)
+                .is_some()
+        );
+        let HostBackend::Desktop(host) = &entity.backend else {
+            unreachable!()
+        };
+        assert!(entity.desktop_sampler(host, &connection_id).is_none());
+        assert!(
+            !entity
+                .monitor_connections()
+                .iter()
+                .any(|item| item.connection_id == connection_id)
+        );
     });
     assert_eq!(handle.info().ref_count, 1);
     assert_eq!(handle.info().consumers, vec![node_consumer]);
@@ -718,6 +851,7 @@ fn service_snapshot_actions_and_logs_are_entity_owned_and_redacted(cx: &mut Test
             local_connection_label: "This machine".to_string(),
             ..HostToolsMessages::default()
         });
+        entity.select_connection("connection-1".to_string(), None, cx);
         entity.select_tool(ContextSidebarTool::Services, cx);
         assert!(
             entity

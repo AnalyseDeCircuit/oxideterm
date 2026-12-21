@@ -79,6 +79,10 @@ impl FilesystemPanel {
         self.expanded_index = (self.expanded_index != Some(index)).then_some(index);
     }
 
+    pub(super) fn cancel_refresh(&mut self) {
+        self.running = None;
+    }
+
     pub fn refresh_in_flight(&self) -> bool {
         self.running.is_some()
     }

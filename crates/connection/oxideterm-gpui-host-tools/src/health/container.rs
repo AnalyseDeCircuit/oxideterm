@@ -3847,6 +3847,13 @@ impl HostToolsEntity {
                 succeeded,
             },
         ));
+        if !self.visibility.sidebar_is_visible()
+            || self.active_tool() != ContextSidebarTool::Container
+            || !self.monitoring.docker_enabled
+        {
+            cx.notify();
+            return;
+        }
         // Refresh the inventory so the panel never knowingly lies after a
         // succeeded or partially applied mutation. Wake the sampler first: the
         // Containers tab consumes its snapshot, not the manual one below.

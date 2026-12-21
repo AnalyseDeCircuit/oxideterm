@@ -251,6 +251,8 @@
       "tool_port_forwarding_hint": "Permite encaminhamentos de porta gerenciados pelo usuário e túneis SSH salvos para este host. Cadeias de jump host e túneis de área de trabalho remota não são afetados.",
       "tool_drill_down": "Permitir salto para o próximo host",
       "tool_drill_down_hint": "Permite abrir conexões interativas para o próximo salto a partir deste nó ativo. Rotas estáticas de jump host em outras conexões não são afetadas.",
+      "tool_host_tools": "Ativar Ferramentas do Host",
+      "tool_host_tools_hint": "Permite monitoramento, snapshots e operações das Ferramentas do Host (incluindo consultas de IA, MCP e plugins) para este host. Desative em servidores auditados ou restritos.",
       "ssh_tools_disabled_count": "{{count}} ferramentas desativadas",
       "generate_key": "Gerar",
       "generate_key_confirm": "Gerar e usar"

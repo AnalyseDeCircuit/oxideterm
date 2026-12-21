@@ -237,6 +237,76 @@ async fn cold_jump_chain_returns_only_the_ready_target_lease() {
 }
 
 #[tokio::test]
+async fn live_lease_cannot_bypass_host_tools_revocation() {
+    use oxideterm_public_mcp::calls::{
+        ConnectNodeArgs, HostToolOperation, HostToolResource, HostToolsCaptureArgs,
+        HostToolsCatalogArgs, HostToolsOperateArgs,
+    };
+    let (_dir, host, mut backend, client, mut receiver) = dispatch_fixture(&[
+        ToolGroup::NodeSession,
+        ToolGroup::HostToolsObserve,
+        ToolGroup::HostToolsOperate,
+    ]);
+    let registry = SshConnectionRegistry::default();
+    backend.node_router = NodeRouter::new(registry.clone());
+    let node = NodeId::new("restricted");
+    let config = oxideterm_ssh::SshConfig::default();
+    let handle = registry.acquire(
+        config.clone(),
+        ConnectionConsumer::NodeRouter(node.0.clone()),
+    );
+    handle.set_physical(Arc::new(()));
+    registry.mark_state(
+        handle.connection_id(),
+        oxideterm_ssh::ConnectionState::Active,
+    );
+    let router = &backend.node_router;
+    router.upsert_node(node.clone(), config);
+    router
+        .bind_connection(&node, handle.connection_id())
+        .unwrap();
+    let (request, response) = queued_request(
+        &host,
+        &mut receiver,
+        &client,
+        PublicToolCall::ConnectNode(ConnectNodeArgs {
+            connection_ref: ConnectionRef::new(),
+        }),
+    )
+    .await;
+    backend.acquire_node_lease(request, node.clone(), "saved".into(), None);
+    let node_ref: NodeRef =
+        serde_json::from_value(response.await.unwrap().data.unwrap()["node_ref"].clone()).unwrap();
+    let mut tools = router.node_ssh_tools(&node).unwrap();
+    tools.host_tools = false;
+    router.update_node_ssh_tools(&node, tools);
+    for call in [
+        PublicToolCall::HostToolsCatalog(HostToolsCatalogArgs {
+            node_ref: node_ref.clone(),
+        }),
+        PublicToolCall::HostToolsCapture(HostToolsCaptureArgs {
+            node_ref: node_ref.clone(),
+            resource: HostToolResource::Services,
+            log_preset: Default::default(),
+            limit: 10,
+        }),
+        PublicToolCall::HostToolsOperate(Box::new(HostToolsOperateArgs {
+            node_ref,
+            operation: HostToolOperation::ServiceRestart {
+                service_id: "demo.service".into(),
+            },
+        })),
+    ] {
+        let (request, response) = queued_request(&host, &mut receiver, &client, call).await;
+        assert!(backend.dispatch(request).is_ok());
+        assert_eq!(
+            response.await.unwrap().error.as_deref(),
+            Some("Host Tools is disabled for this SSH node")
+        );
+    }
+}
+
+#[tokio::test]
 async fn disconnecting_one_shared_node_releases_its_mcp_and_sftp_consumers() {
     use oxideterm_ssh::{ConnectionState, SshConfig};
     let (_dir, host, mut backend, client, mut receiver) = dispatch_fixture(&[

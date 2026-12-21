@@ -251,6 +251,8 @@
       "tool_port_forwarding_hint": "Allow user-managed port forwards and saved SSH tunnels for this host. Jump-host chaining and remote desktop tunnels remain unaffected.",
       "tool_drill_down": "Allow drilling down to next hop",
       "tool_drill_down_hint": "Allow opening interactive jump-host connections from this active node. Static jump-host routes configured on other connections remain unaffected.",
+      "tool_host_tools": "Enable Host Tools",
+      "tool_host_tools_hint": "Allow Host Tools monitoring, snapshots, and host operations (including AI, MCP, and plugin host queries) for this host. Disable for audited or restricted servers.",
       "ssh_tools_disabled_count": "{{count}} tools disabled",
       "generate_key": "Generate",
       "generate_key_confirm": "Generate & Use"

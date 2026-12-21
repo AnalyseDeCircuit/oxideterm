@@ -251,6 +251,8 @@
       "tool_port_forwarding_hint": "允许为此主机管理端口转发规则与已保存的 SSH 隧道。不影响跳板机链路与远程桌面隧道。",
       "tool_drill_down": "允许钻入下一跳",
       "tool_drill_down_hint": "允许从该活跃节点交互式钻入下一跳主机。不影响其他连接中已配置的静态跳板链。",
+      "tool_host_tools": "启用主机工具",
+      "tool_host_tools_hint": "允许为此主机执行主机工具监控、快照采集与运维操作（含 AI、MCP 与插件主机查询）。对强审计或受限服务器建议关闭。",
       "ssh_tools_disabled_count": "已禁用 {{count}} 项工具",
       "generate_key": "生成密钥",
       "generate_key_confirm": "生成并选用"

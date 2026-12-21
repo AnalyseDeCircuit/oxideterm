@@ -9044,6 +9044,17 @@ impl ConnectionFormView {
                 |form| form.ssh_tools.port_forwarding = !form.ssh_tools.port_forwarding,
                 cx,
             ))
+            .child(self.form_hairline())
+            .child(self.render_connection_switch_row_with_help(
+                "new-connection-tool-host-tools-help",
+                "new-connection-tool-host-tools",
+                "ssh.form.tool_host_tools",
+                "ssh.form.tool_host_tools_hint",
+                ssh_tools.host_tools,
+                false,
+                |form| form.ssh_tools.host_tools = !form.ssh_tools.host_tools,
+                cx,
+            ))
             .when(include_drill_down, |content| {
                 content.child(self.form_hairline()).child(
                     self.render_connection_switch_row_with_help(

@@ -99,6 +99,9 @@ impl WorkspaceApp {
         let node_id = self
             .ai_node_for_tool_authority(tool_session_id, arguments, cx)
             .map_err(|_| "The Host Tools node capability is no longer available.".to_string())?;
+        if !self.node_allows_host_tools(&node_id) {
+            return Err("Host Tools is disabled for this SSH node".into());
+        }
         let connection_id = self.ai_node_connection_id(&node_id)?;
         let (resource, refresh_requested) = ai_host_tools_query(arguments);
         let snapshot = oxideterm_ai::sanitize_json_for_ai(
@@ -143,6 +146,9 @@ impl WorkspaceApp {
         let node_id = self
             .ai_node_for_tool_authority(tool_session_id, arguments, cx)
             .map_err(|_| "The Host Tools node capability is no longer available.".to_string())?;
+        if !self.node_allows_host_tools(&node_id) {
+            return Err("Host Tools is disabled for this SSH node".into());
+        }
         let connection_id = self.ai_node_connection_id(&node_id)?;
         let command = ai_host_tool_control(arguments)?;
         self.host_tools.update(cx, |host_tools, cx| {

@@ -190,7 +190,23 @@ impl HostToolsEntity {
                     self.finish_host_container_action(delivery, cx);
                 }
                 HostToolsReliableDelivery::ServiceSnapshot(delivery) => {
+                    let id = delivery.request.connection_id.clone();
+                    let current =
+                        self.host_services.snapshot_running.as_ref() == Some(&delivery.request);
                     self.finish_host_service_snapshot(delivery, cx);
+                    if current {
+                        let success =
+                            self.host_services
+                                .snapshot
+                                .as_ref()
+                                .is_some_and(|snapshot| {
+                                    matches!(
+                                        snapshot.status,
+                                        ResourceServiceStatus::Available { .. }
+                                    )
+                                });
+                        self.record_poll_result(ContextSidebarTool::Services, &id, success, cx);
+                    }
                 }
                 HostToolsReliableDelivery::ServiceAction(delivery) => {
                     self.finish_host_service_action(delivery, cx);
@@ -217,10 +233,26 @@ impl HostToolsEntity {
                     self.finish_host_mux_read(delivery, cx);
                 }
                 HostToolsReliableDelivery::LogSnapshot(delivery) => {
+                    let id = delivery.request.connection_id.clone();
+                    let current = self.host_logs.running.as_ref() == Some(&delivery.request);
                     self.finish_host_logs_snapshot(delivery, cx);
+                    if current {
+                        let success = self.host_logs.snapshot.as_ref().is_some_and(|snapshot| {
+                            matches!(snapshot.status, ResourceLogStatus::Available { .. })
+                        });
+                        self.record_poll_result(ContextSidebarTool::Logs, &id, success, cx);
+                    }
                 }
                 HostToolsReliableDelivery::PortSnapshot(delivery) => {
+                    let id = delivery.request.connection_id.clone();
+                    let current = self.host_ports.running.as_ref() == Some(&delivery.request);
                     self.finish_host_ports_snapshot(delivery, cx);
+                    if current {
+                        let success = self.host_ports.snapshot.as_ref().is_some_and(|snapshot| {
+                            matches!(snapshot.status, ResourcePortStatus::Available { .. })
+                        });
+                        self.record_poll_result(ContextSidebarTool::Ports, &id, success, cx);
+                    }
                 }
                 HostToolsReliableDelivery::RedisSnapshot(delivery) => {
                     self.finish_host_redis_snapshot(delivery, cx);
@@ -241,7 +273,21 @@ impl HostToolsEntity {
                     self.finish_host_redis_create_key(delivery, cx);
                 }
                 HostToolsReliableDelivery::FilesystemSnapshot(delivery) => {
+                    let id = delivery.request.connection_id.clone();
+                    let current = self.host_filesystems.refresh_in_flight();
                     self.finish_host_filesystems_snapshot(delivery, cx);
+                    if current && !self.host_filesystems.refresh_in_flight() {
+                        let success =
+                            self.host_filesystems
+                                .snapshot_for(&id)
+                                .is_some_and(|snapshot| {
+                                    matches!(
+                                        snapshot.status,
+                                        ResourceFilesystemStatus::Available { .. }
+                                    )
+                                });
+                        self.record_poll_result(ContextSidebarTool::Filesystems, &id, success, cx);
+                    }
                 }
                 HostToolsReliableDelivery::PackageSnapshot(delivery) => {
                     self.finish_host_packages_snapshot(delivery, cx);

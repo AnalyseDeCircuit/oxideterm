@@ -6,6 +6,7 @@ impl HostToolsEntity {
         connection_id: String,
         cx: &mut Context<Self>,
     ) {
+        self.reset_poll_failures(cx);
         let (Some(runtime), Some(messages)) =
             (self.lifecycle_runtime.clone(), self.messages.as_ref())
         else {
@@ -128,8 +129,7 @@ impl HostToolsEntity {
     }
 
     pub fn pause_service_refreshes(&mut self) {
-        // A bounded capture already in flight may finish, while coalesced
-        // page-only refresh work is discarded when Services is hidden.
+        // Coalesced refreshes belong to the current page only.
         self.host_services.snapshot_pending = None;
     }
 
@@ -443,6 +443,7 @@ impl HostToolsEntity {
         cx: &mut Context<Self>,
     ) {
         if !self.monitoring.services_enabled
+            || self.selected_connection_id() != Some(connection_id.as_str())
             || !self.visibility.sidebar_is_visible()
             || self.active_tool() != ContextSidebarTool::Services
         {

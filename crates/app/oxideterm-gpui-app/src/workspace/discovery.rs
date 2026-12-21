@@ -54,7 +54,14 @@ impl WorkspaceApp {
             .is_some_and(|tools| tools.drill_down)
     }
 
+    pub(in crate::workspace) fn node_allows_host_tools(&self, node_id: &NodeId) -> bool {
+        self.node_router
+            .available_node_ssh_tools(node_id)
+            .is_some_and(|tools| tools.host_tools)
+    }
+
     pub(in crate::workspace) fn sync_saved_ssh_tools(&mut self, cx: &mut Context<Self>) {
+        let mut host_policy_changed = false;
         for node in self.node_router.node_metadata_snapshots() {
             let Some(tools) = node
                 .origin
@@ -67,6 +74,16 @@ impl WorkspaceApp {
             if !self.node_router.update_node_ssh_tools(&node.id, tools) {
                 continue;
             }
+            if node.ssh_tools.host_tools != tools.host_tools {
+                host_policy_changed = true;
+                if !tools.host_tools
+                    && let Some(id) = node.connection_id.as_deref()
+                {
+                    self.host_tools.update(cx, |entity, cx| {
+                        entity.retire_connection_for_policy(id, cx);
+                    });
+                }
+            }
             if node.ssh_tools.sftp && !tools.sftp {
                 self.park_sftp_for_node(&node.id, cx);
             }
@@ -75,6 +92,9 @@ impl WorkspaceApp {
                 self.forwarding_service
                     .stop_node_forwards_for_policy(node.id);
             }
+        }
+        if host_policy_changed {
+            self.sync_host_tools_lifecycle(true, cx);
         }
     }
 

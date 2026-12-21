@@ -1848,6 +1848,7 @@ fn merge_options(
     existing.ssh_tools.ide &= imported.ssh_tools.ide;
     existing.ssh_tools.port_forwarding &= imported.ssh_tools.port_forwarding;
     existing.ssh_tools.drill_down &= imported.ssh_tools.drill_down;
+    existing.ssh_tools.host_tools &= imported.ssh_tools.host_tools;
     if policy != crate::ConnectionSftpOnConnectPolicy::Inherit {
         existing.set_sftp_on_connect_policy(policy);
     }

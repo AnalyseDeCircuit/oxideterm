@@ -41,6 +41,17 @@ impl DesktopHost {
             managed_key_resolver,
         });
     }
+    pub(super) fn connection_allows_host_tools(&self, connection_id: &str) -> bool {
+        connection_id == LOCAL_HOST_CONNECTION_ID
+            || self.ssh_consumer_context.as_ref().is_none_or(|context| {
+                let router = &context.node_router;
+                router
+                    .node_id_for_connection(connection_id)
+                    .and_then(|id| router.available_node_ssh_tools(&id))
+                    .is_none_or(|tools| tools.host_tools)
+            })
+    }
+
     fn remote_sampler(
         &self,
         handle: oxideterm_ssh::SshConnectionHandle,
@@ -96,6 +107,7 @@ impl DesktopHost {
             });
             connections
         };
+        connections.retain(|item| self.connection_allows_host_tools(&item.connection_id));
         // The local target stays last so an existing SSH selection keeps its
         // position. It appears once the localized label has been delivered.
         if let Some(label) = messages.map(|messages| messages.local_connection_label.clone()) {
@@ -115,6 +127,9 @@ impl DesktopHost {
         })
     }
     pub(super) fn host_command_target(&self, connection_id: &str) -> Option<HostCaptureTarget> {
+        if !self.connection_allows_host_tools(connection_id) {
+            return None;
+        }
         if connection_id == LOCAL_HOST_CONNECTION_ID {
             return Some(Arc::new(HostCommandTarget::Local));
         }
@@ -135,6 +150,9 @@ impl HostToolsEntity {
         host: &DesktopHost,
         id: &str,
     ) -> Option<(Arc<dyn ResourceSampler>, String)> {
+        if !host.connection_allows_host_tools(id) {
+            return None;
+        }
         if id == LOCAL_HOST_CONNECTION_ID {
             return Some((
                 Arc::new(LocalResourceSampler),

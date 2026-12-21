@@ -109,6 +109,10 @@ pub struct HostToolsEntity {
     connection_labels: HashMap<String, String>,
     pub(crate) messages: Option<HostToolsMessages>,
     pub(crate) lifecycle_refresh_task: Option<Task<()>>,
+    pub(crate) running_config: Option<oxideterm_connection_monitor::ResourceSamplingConfig>,
+    pub(crate) snapshot_failures: u32,
+    #[cfg(not(target_family = "wasm"))]
+    snapshot_tasks: std::cell::RefCell<Vec<capture::SnapshotTask>>,
     pub(crate) snapshot_poll_task: Option<Task<()>>,
     pub(crate) snapshot_poll_key: Option<(ContextSidebarTool, String, u64, bool)>,
     pub(crate) window_active: bool,
@@ -358,6 +362,10 @@ impl HostToolsEntity {
             connection_labels: HashMap::new(),
             messages: None,
             lifecycle_refresh_task: None,
+            running_config: None,
+            snapshot_failures: 0,
+            #[cfg(not(target_family = "wasm"))]
+            snapshot_tasks: Default::default(),
             snapshot_poll_task: None,
             snapshot_poll_key: None,
             window_active: true,
@@ -673,6 +681,10 @@ impl HostToolsEntity {
     }
 
     pub fn request_profiler_refresh(&mut self, connection_id: String, cx: &mut Context<Self>) {
+        let config = self.effective_sampling_config();
+        if self.selected_connection_id() != Some(connection_id.as_str()) || config.is_empty() {
+            return;
+        }
         match &self.backend {
             HostBackend::Bridge(bridge) => {
                 if self.visibility.sidebar_is_visible() && !self.sampling_config.is_empty() {
@@ -682,7 +694,7 @@ impl HostToolsEntity {
             }
             #[cfg(not(target_family = "wasm"))]
             HostBackend::Desktop(host) => {
-                if !self.visibility.sidebar_is_visible() || self.sampling_config.is_empty() {
+                if !host.connection_allows_host_tools(&connection_id) {
                     return;
                 }
                 if host
@@ -700,7 +712,7 @@ impl HostToolsEntity {
                 let Some(runtime) = self.lifecycle_runtime.clone() else {
                     return;
                 };
-                self.start_profiler(connection_id, self.sampling_config, runtime, cx);
+                self.start_profiler(connection_id, config, runtime, cx);
             }
         }
     }
@@ -738,7 +750,10 @@ impl HostToolsEntity {
         if self.active_tool == tool {
             return false;
         }
+        self.cancel_page_reads(cx);
+        self.snapshot_failures = 0;
         self.active_tool = tool;
+        self.sync_selected_sampling(cx);
         self.sync_snapshot_polling(cx);
         cx.notify();
         true
@@ -773,7 +788,8 @@ impl HostToolsEntity {
         };
         let delivery_tx = self.reliable_delivery_tx.clone();
         // Probe output stays inside the Entity and is parsed before render.
-        runtime.spawn(async move {
+        let owner = request.connection_id.clone();
+        let task = runtime.spawn(async move {
             let result = target
                 .run_command_capture(&command, timeout, max_output_size)
                 .await
@@ -782,6 +798,7 @@ impl HostToolsEntity {
                 HostRedisSnapshotDelivery { request, result },
             ));
         });
+        self.track_snapshot_task(owner, ContextSidebarTool::Redis, &task);
         true
     }
 
@@ -804,7 +821,8 @@ impl HostToolsEntity {
         };
         let delivery_tx = self.reliable_delivery_tx.clone();
         // Browse output stays inside the Entity and is parsed before render.
-        runtime.spawn(async move {
+        let owner = request.connection_id.clone();
+        let task = runtime.spawn(async move {
             let result = target
                 .run_secret_command_capture_with_stdin(&command, payload, timeout, max_output_size)
                 .await
@@ -813,6 +831,7 @@ impl HostToolsEntity {
                 HostRedisKeysDelivery { request, result },
             ));
         });
+        self.track_snapshot_task(owner, ContextSidebarTool::Redis, &task);
         true
     }
 
@@ -835,7 +854,8 @@ impl HostToolsEntity {
             return false;
         };
         let delivery_tx = self.reliable_delivery_tx.clone();
-        runtime.spawn(async move {
+        let owner = request.connection_id.clone();
+        let task = runtime.spawn(async move {
             let result = target
                 .run_secret_command_capture_with_stdin(&command, payload, timeout, max_output_size)
                 .await
@@ -844,6 +864,7 @@ impl HostToolsEntity {
                 HostRedisValueDelivery { request, result },
             ));
         });
+        self.track_snapshot_task(owner, ContextSidebarTool::Redis, &task);
         true
     }
 
@@ -987,7 +1008,8 @@ impl HostToolsEntity {
         let target = self.host_command_target(&request.connection_id)?;
         let delivery_tx = self.reliable_delivery_tx.clone();
         // Capture output stays inside the Entity and is parsed before render.
-        Some(runtime.spawn(async move {
+        let owner = request.connection_id.clone();
+        let task = runtime.spawn(async move {
             let result = target
                 .run_command_capture(&command, timeout, max_output_size)
                 .await
@@ -997,7 +1019,9 @@ impl HostToolsEntity {
                     HostContainerCaptureDelivery { request, result },
                 ),
             );
-        }))
+        });
+        self.track_snapshot_task(owner, ContextSidebarTool::Container, &task);
+        Some(task)
     }
 
     /// Stops the running container discovery probe. Its delivery is dropped
@@ -1114,19 +1138,7 @@ impl HostToolsEntity {
             self.ui.host_redis_password = zeroize::Zeroizing::new(String::new());
         }
 
-        if let Some(runtime) = self.lifecycle_runtime.clone() {
-            // Tool selection replaces only page samplers. Long-running SSH,
-            // transfer, and forwarding ownership remains outside this Entity.
-            self.update_lifecycle(
-                self.visibility,
-                self.monitoring.clone(),
-                self.sampling_config,
-                runtime,
-                true,
-                cx,
-            );
-            self.request_active_tool_snapshot(HostSnapshotFeedback::Silent, cx);
-        }
+        self.request_active_tool_snapshot(HostSnapshotFeedback::Silent, cx);
         cx.emit(HostToolsEvent::ToolSelected);
         true
     }
@@ -1287,7 +1299,9 @@ impl HostToolsEntity {
     ) {
         if self.selected_connection_id.as_deref() != Some(connection_id.as_str()) {
             if let Some(id) = self.selected_connection_id_owned() {
-                self.cancel_bridge_captures(Some(&id));
+                self.cancel_page_reads(cx);
+                self.stop_page_sampling();
+                self.snapshot_failures = 0;
                 self.retire_docker_action(&id);
             }
             self.host_tmux.mux.clear_host();
@@ -1302,9 +1316,7 @@ impl HostToolsEntity {
             // Queued reads were made against the old host: starting one now
             // would read the old node and install its tree under the new host.
             self.host_redis.keys_pending = None;
-            // The in-flight read still runs on the old node. Forgetting its
-            // marker discards the late result and keeps the new host from
-            // waiting behind a request it did not make.
+            // A delivery already queued for the old node must not update the new tree.
             self.host_redis.keys_running = None;
             self.host_redis.keys_in_flight = false;
             self.host_redis.collapsed_databases.clear();
@@ -1359,6 +1371,9 @@ impl HostToolsEntity {
         feedback: HostSnapshotFeedback,
         cx: &mut Context<Self>,
     ) {
+        if feedback.should_toast() {
+            self.reset_poll_failures(cx);
+        }
         if !self.visibility.sidebar_is_visible()
             || !self.active_tool.monitoring_enabled(&self.monitoring)
         {
@@ -1399,6 +1414,8 @@ impl HostToolsEntity {
             dispatches.push(self.active_tool);
             return;
         }
+        let polling = self.active_tool.supports_optional_snapshot_polling()
+            && !self.poll_in_flight(self.active_tool);
         let notices = match self.active_tool {
             ContextSidebarTool::Services => {
                 self.request_service_snapshot(
@@ -1481,6 +1498,13 @@ impl HostToolsEntity {
             | ContextSidebarTool::Gpu
             | ContextSidebarTool::Processes => Vec::new(),
         };
+        if polling
+            && !self.poll_in_flight(self.active_tool)
+            && let Some(id) = self.selected_connection_id_owned()
+        {
+            // Missing routes and command construction errors have no asynchronous delivery.
+            self.record_poll_result(self.active_tool, &id, false, cx);
+        }
         for notice in notices {
             cx.emit(HostToolsEvent::ShowNotice(notice));
         }
@@ -1488,10 +1512,11 @@ impl HostToolsEntity {
 
     pub fn take_selected_connection(&mut self, cx: &mut Context<Self>) -> Option<String> {
         self.ui.host_redis_password = zeroize::Zeroizing::default();
+        self.cancel_page_reads(cx);
+        self.snapshot_failures = 0;
         let selected = self.selected_connection_id.take();
         self.sync_snapshot_polling(cx);
         if let Some(id) = selected.as_deref() {
-            self.cancel_bridge_captures(Some(id));
             self.retire_docker_action(id);
         }
         self.close_selector(true, cx);
@@ -1601,6 +1626,7 @@ impl HostToolsEntity {
         runtime: HostToolsRuntime,
         cx: &mut Context<Self>,
     ) {
+        self.running_config = Some(sampling_config);
         match &self.backend {
             HostBackend::Bridge(bridge) => {
                 let _ = runtime;
@@ -1828,9 +1854,7 @@ impl HostToolsEntity {
 }
 
 impl HostToolsEntity {
-    /// Escaping the capture dialog cancels its request too. The spawn cannot be
-    /// aborted, so bumping the dialog epoch is what keeps the late delivery
-    /// from landing in a later dialog that asks for the same capture.
+    /// The dialog epoch also rejects completions queued just before cancellation.
     pub(crate) fn invalidate_container_text_dialog(&mut self, cx: &mut Context<Self>) {
         if self.host_container.invalidate_container_text_dialog() {
             cx.notify();

@@ -596,6 +596,7 @@ impl NodeRuntimeStore {
             tools.sftp &= assets;
             tools.ide &= assets;
             tools.port_forwarding &= assets;
+            tools.host_tools &= assets;
             tools.drill_down = false;
         }
         Some(tools)

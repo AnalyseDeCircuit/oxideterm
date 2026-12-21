@@ -1168,6 +1168,14 @@ mod tests {
 
         let legacy: ConnectionOptions = serde_json::from_str("{}").unwrap();
         assert_eq!(legacy.ssh_tools.disabled_count(), 0);
+        assert!(legacy.ssh_tools.host_tools);
+        let restricted: ConnectionSshTools =
+            serde_json::from_str(r#"{"host_tools":false}"#).unwrap();
+        assert_eq!(restricted.disabled_count(), 1);
+        assert_eq!(
+            serde_json::to_value(restricted).unwrap(),
+            serde_json::json!({"host_tools": false})
+        );
         assert!(
             serde_json::to_value(&legacy)
                 .unwrap()
@@ -1186,6 +1194,7 @@ mod tests {
                 ide: true,
                 port_forwarding: false,
                 drill_down: true,
+                host_tools: true,
             }
         );
         assert_eq!(options.ssh_tools.disabled_count(), 2);

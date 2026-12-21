@@ -182,6 +182,8 @@ pub struct ConnectionSshTools {
     pub port_forwarding: bool,
     #[serde(skip_serializing_if = "is_true")]
     pub drill_down: bool,
+    #[serde(skip_serializing_if = "is_true")]
+    pub host_tools: bool,
 }
 
 fn is_true(value: &bool) -> bool {
@@ -195,6 +197,7 @@ impl Default for ConnectionSshTools {
             ide: true,
             port_forwarding: true,
             drill_down: true,
+            host_tools: true,
         }
     }
 }
@@ -205,10 +208,16 @@ impl ConnectionSshTools {
     }
 
     pub fn disabled_count(&self) -> usize {
-        [self.sftp, self.ide, self.port_forwarding, self.drill_down]
-            .into_iter()
-            .filter(|enabled| !enabled)
-            .count()
+        [
+            self.sftp,
+            self.ide,
+            self.port_forwarding,
+            self.drill_down,
+            self.host_tools,
+        ]
+        .into_iter()
+        .filter(|enabled| !enabled)
+        .count()
     }
 }
 

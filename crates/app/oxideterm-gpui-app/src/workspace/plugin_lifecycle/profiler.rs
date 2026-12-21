@@ -13,6 +13,7 @@ pub(super) fn native_plugin_profiler_node_connection_ids(
         .node_router
         .node_metadata_snapshots()
         .into_iter()
+        .filter(|node| workspace.node_allows_host_tools(&node.id))
         .filter_map(|node| {
             node.connection_id
                 .map(|connection_id| (node.id.0, connection_id))

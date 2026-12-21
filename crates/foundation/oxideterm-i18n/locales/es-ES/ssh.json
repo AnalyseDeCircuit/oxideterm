@@ -251,6 +251,8 @@
       "tool_port_forwarding_hint": "Permite los reenvíos de puertos gestionados por el usuario y los túneles SSH guardados en este host. Las cadenas de salto y los túneles de escritorio remoto no se ven afectados.",
       "tool_drill_down": "Permitir saltar al siguiente nodo",
       "tool_drill_down_hint": "Permite abrir conexiones interactivas al siguiente salto desde este nodo activo. Las rutas de salto estáticas de otras conexiones no se ven afectadas.",
+      "tool_host_tools": "Habilitar herramientas de host",
+      "tool_host_tools_hint": "Permite la monitorización, las capturas y las operaciones de herramientas de host (incluidas consultas de IA, MCP y complementos) en este host. Desactívalo en servidores auditados o restringidos.",
       "ssh_tools_disabled_count": "{{count}} herramientas desactivadas",
       "generate_key": "Generar",
       "generate_key_confirm": "Generar y usar"
