@@ -10,12 +10,12 @@ use oxideterm_sftp::{
     MutationSession, ProgressStore, SftpElevationConfig, SftpElevationError, SftpElevationInfo,
     SftpError, SftpSession, SftpTransferGuard, SftpTransferManager, open_elevated_sftp_session,
 };
-use zeroize::Zeroizing;
 use oxideterm_ssh::{
     ConnectionConsumer, ConnectionConsumerLease, ConnectionState, DedicatedConnectionLease,
     ManagedKeyResolver, NodeRouter, SshConnectionHandle, SshPromptHandler,
 };
 use oxideterm_workspace::PaneId;
+use zeroize::Zeroizing;
 mod browsing;
 mod console;
 mod external_edit;
@@ -95,7 +95,11 @@ impl std::fmt::Debug for SftpElevatedHandle {
 }
 
 impl SftpElevatedHandle {
-    pub fn is_alive_for(&self, remote_id: &SftpRemoteId, current_connection_id: Option<&str>) -> bool {
+    pub fn is_alive_for(
+        &self,
+        remote_id: &SftpRemoteId,
+        current_connection_id: Option<&str>,
+    ) -> bool {
         &self.remote_id == remote_id
             && !self.session.is_closed()
             && self.connection.has_physical()
@@ -196,8 +200,8 @@ impl SftpRemoteBackend {
             .map_err(SftpElevationError::Transport)?;
         let connection_id = connection.connection_id().to_string();
         let session_id = format!("{}:sudo:{}", remote_id.storage_key(), uuid::Uuid::new_v4());
-        let launched = open_elevated_sftp_session(connection.clone(), session_id, config, password)
-            .await?;
+        let launched =
+            open_elevated_sftp_session(connection.clone(), session_id, config, password).await?;
         let mut session = launched.session;
         if let Self::Node {
             router, node_id, ..

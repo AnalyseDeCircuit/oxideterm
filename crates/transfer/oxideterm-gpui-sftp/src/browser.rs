@@ -91,7 +91,11 @@ pub enum SftpBrowserRequest {
     Preview(SftpPane, SftpFileEntry),
     EditFile(SftpPane, SftpFileEntry),
     EditFileBuiltIn(SftpPane, SftpFileEntry),
-    EditFileExternal(SftpPane, SftpFileEntry, oxideterm_sftp::SftpExternalEditTarget),
+    EditFileExternal(
+        SftpPane,
+        SftpFileEntry,
+        oxideterm_sftp::SftpExternalEditTarget,
+    ),
     ExternalEditSyncNow(String, bool),
     ExternalEditReloadRemote(String),
     ExternalEditStop(String),

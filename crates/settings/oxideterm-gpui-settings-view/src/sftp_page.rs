@@ -57,7 +57,10 @@ fn parse_editor_args(raw: &str) -> Vec<String> {
             Some(q) => {
                 if ch == q {
                     quote = None;
-                } else if ch == '\\' && q == '"' && chars.peek().is_some_and(|&c| c == '"' || c == '\\') {
+                } else if ch == '\\'
+                    && q == '"'
+                    && chars.peek().is_some_and(|&c| c == '"' || c == '\\')
+                {
                     if let Some(escaped) = chars.next() {
                         current.push(escaped);
                     }
@@ -320,12 +323,7 @@ impl SettingsControls<'_> {
                     }),
                 );
 
-            let mut list_section = div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .child(header);
+            let mut list_section = div().w_full().flex().flex_col().gap(px(8.0)).child(header);
 
             if settings.sftp.external_editors.is_empty() && draft.is_none() {
                 list_section = list_section.child(
@@ -441,17 +439,21 @@ impl SettingsControls<'_> {
                                         ),
                                         IconButtonOptions::compact(24.0),
                                     )
-                                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                        let next = SftpExternalEditorDraft::from_editor(&edit_clone);
-                                        edit_entity.update(cx, |s, cx| {
-                                            s.sftp_editor_draft = Some(next);
-                                            s.focus_settings_entity_input(
-                                                SettingsInput::SftpEditorName,
-                                                cx,
-                                            );
-                                        });
-                                        cx.stop_propagation();
-                                    }),
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        move |_, _, cx| {
+                                            let next =
+                                                SftpExternalEditorDraft::from_editor(&edit_clone);
+                                            edit_entity.update(cx, |s, cx| {
+                                                s.sftp_editor_draft = Some(next);
+                                                s.focus_settings_entity_input(
+                                                    SettingsInput::SftpEditorName,
+                                                    cx,
+                                                );
+                                            });
+                                            cx.stop_propagation();
+                                        },
+                                    ),
                                 )
                                 .child(
                                     icon_button(
@@ -463,38 +465,41 @@ impl SettingsControls<'_> {
                                         ),
                                         IconButtonOptions::compact(24.0),
                                     )
-                                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                        let id_for_draft = delete_id.clone();
-                                        delete_entity.update(cx, |s, cx| {
-                                            if s.sftp_editor_draft
-                                                .as_ref()
-                                                .and_then(|d| d.editing_id.as_deref())
-                                                == Some(id_for_draft.as_str())
-                                            {
-                                                s.sftp_editor_draft = None;
-                                                cx.notify();
-                                            }
-                                        });
-                                        let id_for_edit = delete_id.clone();
-                                        delete_dispatch(
-                                            SettingsWindowRequest::Edit(Box::new(move |s| {
-                                                s.sftp
-                                                    .external_editors
-                                                    .retain(|item| item.id != id_for_edit);
-                                                if matches!(
-                                                    &s.sftp.default_editor,
-                                                    SftpDefaultEditor::Custom { id }
-                                                        if id == &id_for_edit
-                                                ) {
-                                                    s.sftp.default_editor =
-                                                        SftpDefaultEditor::BuiltIn;
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        move |_, window, cx| {
+                                            let id_for_draft = delete_id.clone();
+                                            delete_entity.update(cx, |s, cx| {
+                                                if s.sftp_editor_draft
+                                                    .as_ref()
+                                                    .and_then(|d| d.editing_id.as_deref())
+                                                    == Some(id_for_draft.as_str())
+                                                {
+                                                    s.sftp_editor_draft = None;
+                                                    cx.notify();
                                                 }
-                                            })),
-                                            window,
-                                            cx,
-                                        );
-                                        cx.stop_propagation();
-                                    }),
+                                            });
+                                            let id_for_edit = delete_id.clone();
+                                            delete_dispatch(
+                                                SettingsWindowRequest::Edit(Box::new(move |s| {
+                                                    s.sftp
+                                                        .external_editors
+                                                        .retain(|item| item.id != id_for_edit);
+                                                    if matches!(
+                                                        &s.sftp.default_editor,
+                                                        SftpDefaultEditor::Custom { id }
+                                                            if id == &id_for_edit
+                                                    ) {
+                                                        s.sftp.default_editor =
+                                                            SftpDefaultEditor::BuiltIn;
+                                                    }
+                                                })),
+                                                window,
+                                                cx,
+                                            );
+                                            cx.stop_propagation();
+                                        },
+                                    ),
                                 ),
                         ),
                 );
@@ -525,18 +530,20 @@ impl SettingsControls<'_> {
                         ),
                         cx,
                     ))
-                    .child(self.setting_row(
-                        "settings_view.sftp.editor_executable",
-                        "",
-                        self.settings_text_input_control_fill(
-                            SettingsInput::SftpEditorExecutable,
-                            &draft.executable,
-                            self.i18n
-                                .t("settings_view.sftp.editor_executable_placeholder"),
+                    .child(
+                        self.setting_row(
+                            "settings_view.sftp.editor_executable",
+                            "",
+                            self.settings_text_input_control_fill(
+                                SettingsInput::SftpEditorExecutable,
+                                &draft.executable,
+                                self.i18n
+                                    .t("settings_view.sftp.editor_executable_placeholder"),
+                                cx,
+                            ),
                             cx,
                         ),
-                        cx,
-                    ))
+                    )
                     .child(self.setting_row(
                         "settings_view.sftp.editor_args",
                         "settings_view.sftp.editor_args_hint",
@@ -548,18 +555,20 @@ impl SettingsControls<'_> {
                         ),
                         cx,
                     ))
-                    .child(self.setting_row(
-                        "settings_view.sftp.editor_extensions",
-                        "settings_view.sftp.editor_extensions_hint",
-                        self.settings_text_input_control_fill(
-                            SettingsInput::SftpEditorExtensions,
-                            &draft.extensions,
-                            self.i18n
-                                .t("settings_view.sftp.editor_extensions_placeholder"),
+                    .child(
+                        self.setting_row(
+                            "settings_view.sftp.editor_extensions",
+                            "settings_view.sftp.editor_extensions_hint",
+                            self.settings_text_input_control_fill(
+                                SettingsInput::SftpEditorExtensions,
+                                &draft.extensions,
+                                self.i18n
+                                    .t("settings_view.sftp.editor_extensions_placeholder"),
+                                cx,
+                            ),
                             cx,
                         ),
-                        cx,
-                    ))
+                    )
                     .when_some(draft.error, |form, error_key| {
                         form.child(
                             div()
@@ -580,14 +589,17 @@ impl SettingsControls<'_> {
                                     self.i18n.t("sftp.dialogs.cancel"),
                                     ButtonTone::Secondary,
                                 )
-                                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                    cancel_entity.update(cx, |s, cx| {
-                                        s.sftp_editor_draft = None;
-                                        s.settings_focused_input = None;
-                                        cx.notify();
-                                    });
-                                    cx.stop_propagation();
-                                }),
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    move |_, _, cx| {
+                                        cancel_entity.update(cx, |s, cx| {
+                                            s.sftp_editor_draft = None;
+                                            s.settings_focused_input = None;
+                                            cx.notify();
+                                        });
+                                        cx.stop_propagation();
+                                    },
+                                ),
                             )
                             .child(
                                 button(
@@ -595,16 +607,18 @@ impl SettingsControls<'_> {
                                     self.i18n.t("settings_view.sftp.save_editor"),
                                     ButtonTone::Primary,
                                 )
-                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                    let Some(current) =
-                                        save_entity.read(cx).sftp_editor_draft.clone()
-                                    else {
-                                        return;
-                                    };
-                                    let name = current.name.trim().to_owned();
-                                    let executable = current.executable.trim().to_owned();
-                                    if name.is_empty() || executable.is_empty() {
-                                        save_entity.update(cx, |s, cx| {
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    move |_, window, cx| {
+                                        let Some(current) =
+                                            save_entity.read(cx).sftp_editor_draft.clone()
+                                        else {
+                                            return;
+                                        };
+                                        let name = current.name.trim().to_owned();
+                                        let executable = current.executable.trim().to_owned();
+                                        if name.is_empty() || executable.is_empty() {
+                                            save_entity.update(cx, |s, cx| {
                                             if let Some(d) = s.sftp_editor_draft.as_mut() {
                                                 d.error = Some(
                                                     "settings_view.sftp.editor_validation_required",
@@ -612,45 +626,46 @@ impl SettingsControls<'_> {
                                             }
                                             cx.notify();
                                         });
+                                            cx.stop_propagation();
+                                            return;
+                                        }
+                                        let args = parse_editor_args(&current.args);
+                                        let extensions =
+                                            parse_sftp_editor_extensions(&current.extensions);
+                                        let id = current
+                                            .editing_id
+                                            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+                                        let editor = SftpExternalEditor {
+                                            id: id.clone(),
+                                            name,
+                                            executable,
+                                            args,
+                                            extensions,
+                                        };
+                                        save_entity.update(cx, |s, cx| {
+                                            s.sftp_editor_draft = None;
+                                            s.settings_focused_input = None;
+                                            cx.notify();
+                                        });
+                                        save_dispatch(
+                                            SettingsWindowRequest::Edit(Box::new(move |s| {
+                                                if let Some(slot) = s
+                                                    .sftp
+                                                    .external_editors
+                                                    .iter_mut()
+                                                    .find(|item| item.id == id)
+                                                {
+                                                    *slot = editor;
+                                                } else {
+                                                    s.sftp.external_editors.push(editor);
+                                                }
+                                            })),
+                                            window,
+                                            cx,
+                                        );
                                         cx.stop_propagation();
-                                        return;
-                                    }
-                                    let args = parse_editor_args(&current.args);
-                                    let extensions =
-                                        parse_sftp_editor_extensions(&current.extensions);
-                                    let id = current
-                                        .editing_id
-                                        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-                                    let editor = SftpExternalEditor {
-                                        id: id.clone(),
-                                        name,
-                                        executable,
-                                        args,
-                                        extensions,
-                                    };
-                                    save_entity.update(cx, |s, cx| {
-                                        s.sftp_editor_draft = None;
-                                        s.settings_focused_input = None;
-                                        cx.notify();
-                                    });
-                                    save_dispatch(
-                                        SettingsWindowRequest::Edit(Box::new(move |s| {
-                                            if let Some(slot) = s
-                                                .sftp
-                                                .external_editors
-                                                .iter_mut()
-                                                .find(|item| item.id == id)
-                                            {
-                                                *slot = editor;
-                                            } else {
-                                                s.sftp.external_editors.push(editor);
-                                            }
-                                        })),
-                                        window,
-                                        cx,
-                                    );
-                                    cx.stop_propagation();
-                                }),
+                                    },
+                                ),
                             ),
                     );
                 list_section = list_section.child(form);
@@ -694,7 +709,10 @@ pub fn sftp_presentation_label(
     i18n.t(key)
 }
 
-pub fn sftp_default_editor_label(settings: &oxideterm_settings::SftpSettings, i18n: &I18n) -> String {
+pub fn sftp_default_editor_label(
+    settings: &oxideterm_settings::SftpSettings,
+    i18n: &I18n,
+) -> String {
     match &settings.default_editor {
         SftpDefaultEditor::BuiltIn => i18n.t("settings_view.sftp.editor_builtin"),
         SftpDefaultEditor::SystemDefault => i18n.t("settings_view.sftp.editor_system_default"),

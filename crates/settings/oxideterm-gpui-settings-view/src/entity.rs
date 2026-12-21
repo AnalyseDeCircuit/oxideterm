@@ -2950,18 +2950,16 @@ impl SettingsWorkspaceEntity {
             SettingsInput::TotpSecret => self.totp_draft.as_mut().map(|draft| &mut *draft.secret),
             SettingsInput::TotpPattern => self.totp_draft.as_mut().map(|draft| &mut draft.pattern),
             SettingsInput::TotpPeriod => self.totp_draft.as_mut().map(|draft| &mut draft.period),
-            SettingsInput::SftpEditorName => self
-                .sftp_editor_draft
-                .as_mut()
-                .map(|draft| &mut draft.name),
+            SettingsInput::SftpEditorName => {
+                self.sftp_editor_draft.as_mut().map(|draft| &mut draft.name)
+            }
             SettingsInput::SftpEditorExecutable => self
                 .sftp_editor_draft
                 .as_mut()
                 .map(|draft| &mut draft.executable),
-            SettingsInput::SftpEditorArgs => self
-                .sftp_editor_draft
-                .as_mut()
-                .map(|draft| &mut draft.args),
+            SettingsInput::SftpEditorArgs => {
+                self.sftp_editor_draft.as_mut().map(|draft| &mut draft.args)
+            }
             SettingsInput::SftpEditorExtensions => self
                 .sftp_editor_draft
                 .as_mut()

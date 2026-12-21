@@ -256,9 +256,8 @@ impl SftpBrowserView {
                             self.sftp_view().read(cx).current_remote_id.clone(),
                             Some(SftpRemoteId::Ftp(_) | SftpRemoteId::Container(_))
                         );
-                    let can_open_with = !cfg!(target_family = "wasm")
-                        && is_sftp_remote
-                        && selected_count == 1;
+                    let can_open_with =
+                        !cfg!(target_family = "wasm") && is_sftp_remote && selected_count == 1;
                     let open_with_menu = menu.clone();
                     menu_el
                         .child(self.render_sftp_context_menu_guarded_item(

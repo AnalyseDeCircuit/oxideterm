@@ -48,10 +48,7 @@ impl SftpRoutes for WorkspaceApp {
             SftpRemoteId::Ftp(_) | SftpRemoteId::Container(_) => None,
         }
     }
-    fn lease_elevation_consumer(
-        &self,
-        id: &SftpRemoteId,
-    ) -> Option<Arc<ConnectionConsumerLease>> {
+    fn lease_elevation_consumer(&self, id: &SftpRemoteId) -> Option<Arc<ConnectionConsumerLease>> {
         let connection_id = self.active_connection_id(id)?;
         let consumer_id = match id {
             SftpRemoteId::Node(node_id) => {

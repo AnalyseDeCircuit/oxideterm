@@ -78,11 +78,7 @@ impl SftpBrowserView {
                             true,
                             cx.listener(move |this, _event, window, cx| {
                                 window.focus(&this.focus_handle, cx);
-                                this.send(
-                                    SftpBrowserRequest::OpenElevate(pane),
-                                    Some(window),
-                                    cx,
-                                );
+                                this.send(SftpBrowserRequest::OpenElevate(pane), Some(window), cx);
                                 cx.stop_propagation();
                                 cx.notify();
                             }),
@@ -408,10 +404,9 @@ impl SftpBrowserView {
                         self.i18n.t("sftp.external_edit.status_conflict"),
                         SFTP_YELLOW,
                     ),
-                    SftpExternalEditState::UploadFailed(_) => (
-                        self.i18n.t("sftp.external_edit.status_failed"),
-                        SFTP_RED,
-                    ),
+                    SftpExternalEditState::UploadFailed(_) => {
+                        (self.i18n.t("sftp.external_edit.status_failed"), SFTP_RED)
+                    }
                     SftpExternalEditState::ElevationLost(_) => (
                         self.i18n.t("sftp.external_edit.status_elevation_lost"),
                         SFTP_YELLOW,

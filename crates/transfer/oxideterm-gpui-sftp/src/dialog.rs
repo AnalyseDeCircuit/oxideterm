@@ -532,7 +532,10 @@ impl Render for SftpDialogView {
             let state = source.read(cx);
             if state.preview_open_in_editor
                 && !state.preview_loading
-                && matches!(state.preview_content.as_deref(), Some(PreviewContent::Text { .. }))
+                && matches!(
+                    state.preview_content.as_deref(),
+                    Some(PreviewContent::Text { .. })
+                )
             {
                 match state.dialog.as_ref() {
                     Some(SftpDialog::Preview { name }) => Some(name.clone()),

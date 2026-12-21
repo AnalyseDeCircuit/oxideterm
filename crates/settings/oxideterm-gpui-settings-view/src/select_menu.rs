@@ -849,10 +849,7 @@ impl<S: CoreSelectOwner> CoreSelectMenu<'_, S> {
                     popup = popup.child(select_option_action(
                         select_option(
                             &self.tokens,
-                            crate::sftp_page::sftp_external_edit_conflict_label(
-                                action,
-                                &self.i18n,
-                            ),
+                            crate::sftp_page::sftp_external_edit_conflict_label(action, &self.i18n),
                             action == settings.sftp.external_edit_conflict_action,
                         ),
                         false,
