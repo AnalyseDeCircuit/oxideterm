@@ -6,6 +6,53 @@ Stable releases are listed newest first. The release workflow combines each vers
 section with `stable-changelog.zh.md` as the bilingual changelog attached to the
 corresponding GitHub Release.
 
+## 2.5.7
+
+#### ✨ Key Highlights
+
+- **Edit remote files directly**: Open a file in the built-in editor or an external app, upload changes on save, and review conflicts if the remote copy has changed.
+- **Elevate one pane and edit permissions in bulk**: Use `sudo` to browse restricted directories in a single SFTP pane, or update POSIX permissions on multiple files at once.
+- **Spend less time waiting for directories**: SFTP reuses browsing channels, shows recent listings from cache, and starts new navigation without waiting for the previous directory to finish loading.
+- **Batch terminal output**: The new terminal engine reuses line boundaries and character widths to reduce repeated work on mixed-width text, colored logs, and frequent screen updates.
+- **Review commands before approving**: Built-in AI and external MCP approvals show pending terminal input and whether Enter will be sent.
+
+#### 📂 SFTP editing and permissions
+
+- **Choose an editor**: Right-click a file in the sidebar or dual-pane browser and choose **Edit** to skip the preview. Configure a default editor, launch arguments, and file extensions in SFTP settings. Extension matches take precedence, and **Open with External Editor** lets you choose an app for a single edit. ([#929](https://github.com/AnalyseDeCircuit/oxideterm/issues/929))
+- **Upload on save**: External editing defaults to automatic uploads. You can pause uploads or sync manually. If the remote file changes while you edit, the default policy asks whether to overwrite it, reload it, or keep your local copy and pause uploads.
+- **Elevate with sudo**: Choose a target user from the pane menu or permission-denied prompt. Use passwordless sudo, enter a password, or reuse a saved elevation credential. The host must allow sudo to run a standalone `sftp-server` without a TTY. Hosts limited to `internal-sftp` or enforcing `requiretty` are not supported. ([#983](https://github.com/AnalyseDeCircuit/oxideterm/issues/983))
+- **Keep elevation local**: A status strip shows the elevated account and lets you exit. Other panes, the console, AI, MCP, and plugins do not inherit elevation. Reconnecting requires fresh authorization. Elevated transfers use SFTP only, with no SCP or tar fallback.
+- **Edit permissions**: Right-click one or more items in the sidebar, dual-pane browser, or directory tree. Checkboxes and octal input stay in sync, and you can change only selected bits across files. SetUID, SetGID, and Sticky bits are supported. Unknown permissions no longer appear as `000`. ([#986](https://github.com/AnalyseDeCircuit/oxideterm/issues/986))
+
+#### ⚡ SFTP browsing and transfers
+
+- **Channel reuse**: Directory navigation, tree expansion, and path completion reuse the browsing channel. Transfers still follow the connection’s configured policy. Directories with many symlinks now use up to eight concurrent target lookups.
+- **Rapid navigation**: A new request can start immediately. The previous request stops reading after its current reply and closes its directory handle. The list stays visible, with a loading indicator in the footer only after 150 ms.
+- **Revisit recent directories**: Each pane caches up to eight directories for 30 seconds, with a combined limit of 4,096 entries and a 2 MiB data budget. Caches are isolated by session. Previous and cached listings remain read-only until the server confirms the new listing.
+- **Large files and batches**: Subsequent files on the same SSH connection can reuse recent transfer windows, tracked separately for uploads and downloads. Out-of-order data now counts toward the download buffer budget. Upload buffers respect negotiated write limits, and directory downloads no longer calculate latency percentiles for every chunk.
+- **Timeouts and cancellation**: Timeouts now cover waits for data, queue capacity, and final write acknowledgments. Cancellation interrupts transfer and rate-limit waits without disconnecting the shared SSH connection.
+- **Download conflicts**: Conflict checks now inspect the local filesystem instead of relying on the visible list. **Keep Both** rechecks the new filename. If another program creates the target before the download starts, SFTP and SCP prompt again. ([#994](https://github.com/AnalyseDeCircuit/oxideterm/issues/994))
+
+#### 🖥️ Terminal engine and performance
+
+- **One terminal engine**: Local PTYs, SSH, serial, Telnet, Mosh, ET, and tmux now share `oxideterm-terminal-engine`. OxideTerm maintains the Alacritty-derived screen and history code and handles ANSI commands in the engine. VTE still parses the byte stream.
+- **Screen and history updates**: Parsing, screen writes, and history storage reuse validated UTF-8, line boundaries, and column widths. Mixed-width lines reuse runs of double-width characters, with SIMD acceleration on supported ARM64 and x86-64 processors.
+- **Colored logs and inline graphics**: Batched common color and style sequences and reduced duplicate OSC parsing between shell integration and the terminal. Synchronized updates preserve text and graphics order with fewer temporary copies. Large OSC buffers are released after use.
+- **Busy and idle sessions**: During sustained output, the focused pane gets priority when retrying screen updates. Idle sessions release unused reader resources. Fixed a missing final frame at the end of recording playback.
+- **Command sender**: Hide the input row without hiding the bottom command bar. The toolbar toggle and **Show Command Sender** setting stay in sync across restarts. ([#926](https://github.com/AnalyseDeCircuit/oxideterm/issues/926))
+
+#### 🛡️ Host Tools, AI, and MCP
+
+- **Per-connection Host Tools**: The new **Enable Host Tools** switch defaults to on. Turning it off disables host monitoring, snapshots, and management tools for that connection, including Host Tools requests from AI, MCP, and plugins. Hidden monitoring panels stop their page-specific sampling, and repeated failures trigger longer retry intervals.
+- **Approval previews**: Built-in AI tool cards show pending commands even when arguments are collapsed. **View Details** expands the current external MCP request. Terminal previews distinguish control keys and an appended Enter. Fixed mouse-wheel scrolling in floating approvals so you can read long commands without dragging the scrollbar. ([#996](https://github.com/AnalyseDeCircuit/oxideterm/issues/996))
+- **Tool limits and continuation**: Separate messages explain when a run hits the round limit or requests too many calls in one round. Completed tool calls and their matching results carry over after a round limit, transient streaming error, or cancellation. The maximum round setting can now exceed 30; the default remains 25. ([#995](https://github.com/AnalyseDeCircuit/oxideterm/issues/995))
+- **Nested scrolling in AI settings**: In **Provider Settings** and **Model context capacity (advanced)**, the list under the pointer scrolls first. The surrounding page takes over at the boundary instead of moving at the same time.
+
+#### 🛠️ Desktop compatibility
+
+- **Windows**: Fixed a taskbar icon that could stay unchanged after the system tray icon had already switched.
+- **Ubuntu**: Fixed missing Dock highlighting for the focused window on first launch under X11 and XWayland.
+
 ## 2.5.6
 
 #### ✨ Key Highlights
