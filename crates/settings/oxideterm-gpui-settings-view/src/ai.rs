@@ -311,16 +311,32 @@ pub fn settings_ai_model_provider_section(
     }
 }
 
-pub fn settings_ai_model_row_list_frame(list_height: f32, rows: AnyElement) -> AnyElement {
-    // Virtualized model rows need a bounded height without an extra bordered box
-    // so long catalogs scroll internally inside the parent settings card.
+fn nested_ai_list<R: IntoElement>(
+    scrollbar_id: impl Into<gpui::ElementId>,
+    list_height: f32,
+    state: gpui::ListState,
+    spec: oxideterm_gpui_ui::virtual_list::TauriVirtualListSpec,
+    render_row: impl FnMut(usize, &mut gpui::Window, &mut gpui::App) -> R + 'static,
+) -> gpui::Div {
+    let rows = oxideterm_gpui_ui::virtual_list::tauri_virtual_list(state.clone(), spec, render_row);
+    let previous = std::cell::Cell::new(state.logical_scroll_top());
+    let scrollbar = oxideterm_gpui_ui::scroll::Scrollbar::for_list(&state).id(scrollbar_id);
     div()
+        .relative()
         .w_full()
         .min_w(px(0.0))
         .overflow_hidden()
         .h(px(list_height))
+        // Each list handles the wheel before its frame. Only pass it up to
+        // the next list if this one stayed put, including at either edge.
+        .on_scroll(move |_, _, cx| {
+            let current = state.logical_scroll_top();
+            if previous.replace(current) != current {
+                cx.stop_propagation();
+            }
+        })
         .child(rows)
-        .into_any_element()
+        .child(scrollbar)
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -114,26 +114,24 @@ impl AiProviderSettingsView {
             let hidden_count_for_rows = hidden_count;
             let list_height = ai_provider_model_chip_list_height(row_count);
             body = body.child(
-                div()
-                    .w_full()
-                    .min_w(px(0.0))
-                    .px(px(16.0))
-                    .pb(px(AI_PROVIDER_MODEL_CHIP_LIST_BOTTOM_PADDING))
-                    .h(px(list_height))
-                    .child(tauri_virtual_list(
-                        state,
-                        spec,
-                        move |row_index, _window, cx| {
-                            workspace.update(cx, |this, cx| {
-                                this.ai_provider_model_chip_row(
-                                    provider_index,
-                                    row_index,
-                                    hidden_count_for_rows,
-                                    cx,
-                                )
-                            })
-                        },
-                    )),
+                nested_ai_list(
+                    ("ai-provider-chips-scrollbar", provider_index),
+                    list_height,
+                    state,
+                    spec,
+                    move |row_index, _window, cx| {
+                        workspace.update(cx, |this, cx| {
+                            this.ai_provider_model_chip_row(
+                                provider_index,
+                                row_index,
+                                hidden_count_for_rows,
+                                cx,
+                            )
+                        })
+                    },
+                )
+                .px(px(16.0))
+                .pb(px(AI_PROVIDER_MODEL_CHIP_LIST_BOTTOM_PADDING)),
             );
         }
 

@@ -17,7 +17,7 @@ use oxideterm_gpui_ui::{
     tooltip::tooltip_view,
     virtual_list::{
         TauriVirtualListSpec, VirtualListSignatureCache,
-        sync_tauri_variable_list_state_by_signatures, tauri_virtual_list,
+        sync_tauri_variable_list_state_by_signatures,
     },
 };
 use oxideterm_settings_model::{
@@ -563,9 +563,12 @@ fn provider(
             list.clone()
         };
         let list_height = (models.len() as f32 * ROW_HEIGHT).min(MAX_PROVIDER_LIST_HEIGHT);
-        settings_ai_model_row_list_frame(
+        nested_ai_list(
+            ("ai-context-model-scrollbar", provider_index),
             list_height,
-            tauri_virtual_list(list, spec, move |display_index, _, cx| {
+            list,
+            spec,
+            move |display_index, _, cx| {
                 let Some((controls, (model_index, model))) =
                     source(cx).zip(models.get(display_index))
                 else {
@@ -582,9 +585,9 @@ fn provider(
                     display_index == 0,
                     cx,
                 )
-            })
-            .into_any_element(),
+            },
         )
+        .into_any_element()
     });
     settings_ai_model_provider_section(header, rows)
 }
@@ -753,4 +756,76 @@ fn model_row(
         is_active_model,
         is_first,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Context, Render, ScrollDelta, ScrollEvent, Window, point, size};
+    use oxideterm_gpui_ui::virtual_list::tauri_virtual_list;
+
+    #[gpui::test]
+    fn model_rows_consume_wheel_before_the_settings_page(cx: &mut gpui::TestAppContext) {
+        struct Page(ListState, ListState, Option<ListState>);
+        impl Render for Page {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let models = self.1.clone();
+                let providers = self.2.clone();
+                let spec = TauriVirtualListSpec::new(px(ROW_HEIGHT), ROW_OVERSCAN);
+                tauri_virtual_list(self.0.clone(), spec, move |index, _, _| {
+                    if index != 0 {
+                        return div().h(px(300.)).into_any_element();
+                    }
+                    let models = models.clone();
+                    let model_list = move || {
+                        nested_ai_list("models", 88., models.clone(), spec, |_, _, _| {
+                            div().w_full().h(px(ROW_HEIGHT))
+                        })
+                    };
+                    let Some(cards) = &providers else {
+                        return model_list().into_any_element();
+                    };
+                    nested_ai_list("providers", 112., cards.clone(), spec, move |ix, _, _| {
+                        if ix == 0 {
+                            model_list()
+                        } else {
+                            div().h(px(44.))
+                        }
+                    })
+                    .into_any_element()
+                })
+            }
+        }
+
+        for with_cards in [false, true] {
+            let list = |count| ListState::new(count, ListAlignment::Top, px(0.)).measure_all();
+            let page = list(2);
+            let models = list(3);
+            let providers = with_cards.then(|| list(2));
+            let (_, cx) =
+                cx.add_window_view(|_, _| Page(page.clone(), models.clone(), providers.clone()));
+            cx.simulate_resize(size(px(400.), px(200.)));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let mut wheel = |delta, inner, middle, outer| {
+                cx.simulate_event(ScrollEvent {
+                    position: point(px(40.), px(30.)),
+                    delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
+                    ..Default::default()
+                });
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                assert_eq!(models.scroll_px_offset_for_scrollbar().y, px(inner));
+                if let Some(cards) = &providers {
+                    assert_eq!(cards.scroll_px_offset_for_scrollbar().y, px(middle));
+                }
+                assert_eq!(page.scroll_px_offset_for_scrollbar().y, px(outer));
+            };
+            // A tick reaching an edge still belongs to the list that moved.
+            wheel(-60., -44., 0., 0.);
+            if with_cards {
+                wheel(-20., -44., -20., 0.);
+            }
+            wheel(-20., -44., -20., -20.);
+            wheel(12., -32., -20., -20.);
+        }
+    }
 }

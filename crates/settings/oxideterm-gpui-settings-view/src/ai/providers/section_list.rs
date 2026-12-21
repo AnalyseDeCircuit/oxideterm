@@ -14,19 +14,16 @@ impl AiProviderSettingsView {
             let workspace = cx.entity();
             let list_height = self.ai_provider_card_list_estimated_height(cx);
             Some(
-                div()
-                    .w_full()
-                    .min_w(px(0.0))
-                    .h(px(list_height))
-                    .child(tauri_virtual_list(
-                        state,
-                        spec,
-                        move |index, _window, cx| {
-                            workspace
-                                .update(cx, |this, cx| this.ai_provider_card_list_item(index, cx))
-                        },
-                    ))
-                    .into_any_element(),
+                nested_ai_list(
+                    "ai-provider-cards-scrollbar",
+                    list_height,
+                    state,
+                    spec,
+                    move |index, _window, cx| {
+                        workspace.update(cx, |this, cx| this.ai_provider_card_list_item(index, cx))
+                    },
+                )
+                .into_any_element(),
             )
         } else {
             None

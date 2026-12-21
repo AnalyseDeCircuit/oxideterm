@@ -28,7 +28,7 @@ use oxideterm_gpui_ui::{
     text_input::TextInputContentAlign,
     virtual_list::{
         TauriVirtualListSpec, VirtualListSignatureCache,
-        sync_tauri_variable_list_state_by_signatures, tauri_virtual_list,
+        sync_tauri_variable_list_state_by_signatures,
     },
 };
 use oxideterm_i18n::I18n;
@@ -39,7 +39,10 @@ use oxideterm_settings_model::{
 };
 use oxideterm_theme::ThemeTokens;
 
-use super::{available, confirm::AiSettingsConfirmIntent, section, settings_ai_collapsible_header};
+use super::{
+    available, confirm::AiSettingsConfirmIntent, nested_ai_list, section,
+    settings_ai_collapsible_header,
+};
 use crate::{
     SettingsInput, SettingsSelect,
     components::{SettingsControlsSource, SettingsEdit},
