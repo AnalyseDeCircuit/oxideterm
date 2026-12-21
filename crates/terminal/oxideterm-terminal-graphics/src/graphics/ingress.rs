@@ -1,8 +1,6 @@
-const SYNC_BEGIN: &[u8] = b"\x1b[?2026h";
-const SYNC_END: &[u8] = b"\x1b[?2026l";
-// Match the ANSI processor's bounded synchronized-update window.
-const SYNC_LIMIT: usize = 0x20_0000;
-const SYNC_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(150);
+use oxideterm_terminal_engine_core::ansi::synchronized::{
+    SYNC_BEGIN, SYNC_BUFFER_SIZE as SYNC_LIMIT, SYNC_END, SYNC_UPDATE_TIMEOUT as SYNC_TIMEOUT,
+};
 
 struct PlacementOptions {
     move_cursor: bool,
