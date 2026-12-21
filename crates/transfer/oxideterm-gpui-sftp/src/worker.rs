@@ -76,6 +76,8 @@ impl SftpWorkspaceEntity {
     pub fn activate_view(&mut self, surface_id: SftpSurfaceId, remote_id: SftpRemoteId) {
         let surface_changed = self.current_surface_id != Some(surface_id);
         if surface_changed || self.current_remote_id.as_ref() != Some(&remote_id) {
+            #[cfg(not(target_family = "wasm"))]
+            self.downloads.cancel();
             self.sync_browsing = false;
             self.bookmark_menu = None;
             self.action_menu = None;
@@ -153,6 +155,8 @@ impl SftpWorkspaceEntity {
         primary_remote_id: SftpRemoteId,
         primary_initial_path: Option<String>,
     ) {
+        #[cfg(not(target_family = "wasm"))]
+        self.downloads.cancel();
         self.cancel_local_listing();
         self.local_completion_task = None;
         self.completion_selection.remove(&SftpPane::Local);
@@ -193,6 +197,8 @@ impl SftpWorkspaceEntity {
                 .insert(remote_id.clone(), self.remote_path.clone());
         }
         self.current_surface_id = None;
+        #[cfg(not(target_family = "wasm"))]
+        self.downloads.cancel();
         self.cancel_local_listing();
         self.local_completion_task = None;
         self.sync_browsing = false;
@@ -528,6 +534,34 @@ impl SftpWorkspaceEntity {
             } => self.apply_transfer_progress(id, transferred, total, speed),
             SftpWorkerResult::TransferProtocolResolved { id, protocol } => {
                 self.apply_transfer_protocol(id, protocol)
+            }
+            #[cfg(not(target_family = "wasm"))]
+            SftpWorkerResult::LocalDownloadCollision {
+                remote_id,
+                transfer_id,
+                id,
+                error,
+            } => {
+                if self.retry_local_collision(id, &remote_id, &transfer_id, effects, cx) {
+                    effects.push_back(SftpWorkspaceEffect::TransferFinishedForReconnect {
+                        remote_id,
+                        transfer_id,
+                        success: false,
+                    });
+                    return true;
+                }
+                self.reduce_worker_result(
+                    SftpWorkerResult::TransferComplete {
+                        remote_id,
+                        transfer_id,
+                        id,
+                        result: Err(error),
+                        refresh_remote: false,
+                        refresh_local: false,
+                    },
+                    effects,
+                    cx,
+                )
             }
             SftpWorkerResult::TransferComplete {
                 remote_id,

@@ -5,6 +5,8 @@ use super::*;
 
 pub enum SftpConflictDecision {
     Cancel,
+    #[cfg(not(target_family = "wasm"))]
+    Queued,
     Continue,
     Execute {
         pending_transfers: Vec<SftpPendingTransfer>,
@@ -170,6 +172,8 @@ impl SftpWorkspaceEntity {
         cx: &mut Context<Self>,
     ) {
         self.conflict_state = Some(SftpConflictState {
+            #[cfg(not(target_family = "wasm"))]
+            download: None,
             conflicts,
             current_index: 0,
             pending_transfers,
@@ -193,7 +197,7 @@ impl SftpWorkspaceEntity {
         remote_id: SftpRemoteId,
         pending_transfers: Vec<SftpPendingTransfer>,
         resolved_actions: HashMap<String, SftpConflictResolution>,
-        upload_target: Option<(&str, &[SftpFileEntry])>,
+        explicit_target: Option<(&str, &[SftpFileEntry])>,
         configured_protocol: RemoteTransferProtocol,
         cx: &mut Context<Self>,
     ) -> Vec<SftpTransferLaunch> {
@@ -202,9 +206,8 @@ impl SftpWorkspaceEntity {
         };
 
         // Resolve names against the target snapshot before mutating queue state.
-        // Explicit upload targets (terminal drop) are resolved against the
-        // destination directory, not the SFTP pane's visible directory.
-        let target_files = match upload_target {
+        // Terminal drops and native downloads carry their own destination snapshot.
+        let target_files = match explicit_target {
             Some((_, target_files)) => target_files,
             None => self.target_files(direction),
         };
@@ -269,11 +272,14 @@ impl SftpWorkspaceEntity {
             let is_directory = transfer.source.file_type == SftpFileType::Directory;
             let local_path = match direction {
                 SftpTransferDirection::Upload => transfer.source.path.clone(),
-                SftpTransferDirection::Download => join_local_path(&self.local_path, &target_name),
+                SftpTransferDirection::Download => join_local_path(
+                    explicit_target.map_or(self.local_path.as_str(), |(directory, _)| directory),
+                    &target_name,
+                ),
             };
             let remote_path = match direction {
                 SftpTransferDirection::Upload => {
-                    let target_dir = upload_target
+                    let target_dir = explicit_target
                         .map(|(target_dir, _)| target_dir)
                         .unwrap_or(&self.remote_path);
                     join_sftp_path(target_dir, &target_name)
@@ -354,10 +360,7 @@ impl SftpWorkspaceEntity {
                     .insert(conflict.file_name.clone(), resolution);
             }
             cx.notify();
-            return SftpConflictDecision::Execute {
-                pending_transfers: conflict_state.pending_transfers,
-                resolved_actions: conflict_state.resolved_actions,
-            };
+            return self.finish_transfer_conflict(conflict_state, cx);
         }
 
         if let Some(conflict) = conflict_state.conflicts.get(current_index) {
@@ -374,10 +377,28 @@ impl SftpWorkspaceEntity {
             SftpConflictDecision::Continue
         } else {
             cx.notify();
-            SftpConflictDecision::Execute {
-                pending_transfers: conflict_state.pending_transfers,
-                resolved_actions: conflict_state.resolved_actions,
-            }
+            self.finish_transfer_conflict(conflict_state, cx)
+        }
+    }
+
+    fn finish_transfer_conflict(
+        &mut self,
+        conflict: SftpConflictState,
+        _cx: &mut Context<Self>,
+    ) -> SftpConflictDecision {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(target) = conflict.download {
+            self.queue_download_check(
+                target,
+                conflict.pending_transfers,
+                conflict.resolved_actions,
+                _cx,
+            );
+            return SftpConflictDecision::Queued;
+        }
+        SftpConflictDecision::Execute {
+            pending_transfers: conflict.pending_transfers,
+            resolved_actions: conflict.resolved_actions,
         }
     }
 
@@ -475,6 +496,20 @@ impl SftpWorkspaceEntity {
         protocol: RemoteTransferProtocol,
         cx: &mut Context<Self>,
     ) -> Vec<SftpTransferLaunch> {
+        #[cfg(not(target_family = "wasm"))]
+        if self.pair_primary_remote_id.is_none()
+            && pending
+                .first()
+                .is_some_and(|t| t.direction == SftpTransferDirection::Download)
+        {
+            if let Some(pane) = clear_selection
+                && self.clear_selection(pane)
+            {
+                cx.notify();
+            }
+            self.queue_local_download(remote_id, pending, policy, protocol, cx);
+            return Vec::new();
+        }
         let conflicts = self.transfer_conflicts(&pending);
         let launches = if !conflicts.is_empty() && policy == oxideterm_settings::ConflictAction::Ask
         {

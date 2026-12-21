@@ -25,6 +25,7 @@ pub enum SshTransferError {
     ScpUnavailable,
     ProtocolUnavailable,
     OpenChannel(String),
+    LocalTargetExists(String),
     Transfer(String),
 }
 
@@ -262,6 +263,15 @@ where
         }
     });
 
+    // Preserve a create-if-absent collision before transport errors become display text.
+    let mut local_collision = false;
+    let mut file_error = |error: crate::SftpError| {
+        local_collision = direction == TransferDirection::Download
+            && !is_directory
+            && download_disposition == LocalDownloadDisposition::CreateNew
+            && matches!(&error, crate::SftpError::IoError(io) if io.kind() == std::io::ErrorKind::AlreadyExists);
+        error.to_string()
+    };
     let result = async {
         if is_directory || protocol == TransferProtocol::Scp {
             manager.mark_background_transfer_active(&transfer_id);
@@ -306,7 +316,7 @@ where
                 )
                 .await,
             }
-            .map_err(|error| error.to_string())?;
+            .map_err(&mut file_error)?;
             result.items
         } else {
             match (direction, is_directory, resume_directory_strategy.clone()) {
@@ -648,7 +658,7 @@ where
                     Some(transfer_id.clone()),
                 )
                 .await
-                .map_err(|error| error.to_string())?;
+                .map_err(&mut file_error)?;
                 0
             }
             }
@@ -660,6 +670,26 @@ where
     drop(prepared_sftp);
     // Drain the producer's final progress before freezing the task result.
     let _ = progress_task.await;
+
+    if local_collision
+        && let Err(error) = &result
+        && tokio::fs::symlink_metadata(&local_path).await.is_ok()
+    {
+        if protocol == TransferProtocol::Scp {
+            // The staged SCP file was discarded. The existing file is not resumable.
+            let _ = manager.finish_background_transfer(
+                &transfer_id,
+                BackgroundTransferState::Cancelled,
+                None,
+                None,
+            );
+            progress_store
+                .delete(&transfer_id)
+                .await
+                .map_err(|error| SshTransferError::Transfer(error.to_string()))?;
+        }
+        return Err(SshTransferError::LocalTargetExists(error.clone()));
+    }
 
     if is_directory || protocol == TransferProtocol::Scp {
         match &result {

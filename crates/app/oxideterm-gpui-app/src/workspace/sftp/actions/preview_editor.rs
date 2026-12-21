@@ -72,7 +72,13 @@ impl WorkspaceApp {
         };
         let protocol = self.transfer_protocol_for_remote(&remote_id);
         if let Some(launch) = self.sftp_view().update(cx, |state, cx| {
-            state.prepare_preview_download(remote_id, name, protocol, cx)
+            state.prepare_preview_download(
+                remote_id,
+                name,
+                self.settings_store.settings().sftp.conflict_action,
+                protocol,
+                cx,
+            )
         }) {
             self.spawn_sftp_transfer_launch(launch, cx);
         }

@@ -82,6 +82,8 @@ mod layout;
 mod path_state;
 pub use keyboard::{SftpKeyAction, SftpKeyResult};
 pub use path_state::{SftpCompletionLoad, SftpPathLoad, remote_path_completion_request};
+#[cfg(not(target_family = "wasm"))]
+mod download;
 mod editor_state;
 mod file_mutation;
 mod local_host;

@@ -521,11 +521,25 @@ impl SftpWorkers<'_> {
             )
             .await;
             let started = matches!(transfer, Ok(()) | Err(SshTransferError::Transfer(_)));
-            let result = transfer.map_err(|error| match error {
-                SshTransferError::ScpUnavailable => scp_unavailable_error,
-                SshTransferError::ProtocolUnavailable => transfer_protocol_unavailable_error,
-                SshTransferError::OpenChannel(error) | SshTransferError::Transfer(error) => error,
-            });
+            let result = match transfer {
+                Ok(()) => Ok(()),
+                Err(SshTransferError::LocalTargetExists(error)) => {
+                    let _ = tx.send(SftpWorkerResult::LocalDownloadCollision {
+                        id,
+                        transfer_id,
+                        remote_id,
+                        error,
+                    });
+                    return;
+                }
+                Err(SshTransferError::ScpUnavailable) => Err(scp_unavailable_error),
+                Err(SshTransferError::ProtocolUnavailable) => {
+                    Err(transfer_protocol_unavailable_error)
+                }
+                Err(SshTransferError::OpenChannel(error) | SshTransferError::Transfer(error)) => {
+                    Err(error)
+                }
+            };
             let _ = tx.send(SftpWorkerResult::TransferComplete {
                 remote_id,
                 transfer_id,

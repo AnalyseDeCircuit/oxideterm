@@ -23,6 +23,48 @@ pub fn list_local_files(path: &str) -> std::io::Result<Vec<SftpFileEntry>> {
 }
 
 #[cfg(not(target_family = "wasm"))]
+pub fn local_download_target(
+    directory: &str,
+    name: &str,
+) -> std::io::Result<Option<std::fs::Metadata>> {
+    use std::{
+        fs, io,
+        path::{Component, Path},
+    };
+
+    // Only a single leaf may be resolved against the chosen download directory.
+    let mut parts = Path::new(name).components();
+    if !matches!(parts.next(), Some(Component::Normal(leaf)) if leaf == name)
+        || parts.next().is_some()
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let path = Path::new(directory).join(name);
+    // Even a dangling symlink occupies the name. Do not follow it for conflict checks.
+    match fs::symlink_metadata(path) {
+        Ok(meta) => Ok(Some(meta)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub fn available_local_download_name(
+    directory: &str,
+    name: &str,
+    reserved: &std::collections::HashSet<String>,
+) -> std::io::Result<String> {
+    for counter in 1..usize::MAX {
+        let candidate = crate::path_utils::numbered_conflict_name(name, counter);
+        if !reserved.contains(&candidate) && local_download_target(directory, &candidate)?.is_none()
+        {
+            return Ok(candidate);
+        }
+    }
+    Err(std::io::ErrorKind::AlreadyExists.into())
+}
+
+#[cfg(not(target_family = "wasm"))]
 fn sftp_file_entry_from_local(entry: oxideterm_local_files::LocalFileEntry) -> SftpFileEntry {
     let is_symlink = entry.file_type == oxideterm_local_files::LocalFileType::Symlink;
     SftpFileEntry {

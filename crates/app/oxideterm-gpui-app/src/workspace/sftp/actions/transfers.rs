@@ -17,22 +17,13 @@ impl WorkspaceApp {
         let Some(remote_id) = self.visible_sftp_remote_id(cx) else {
             return;
         };
-        let conflict_action = self.settings_store.settings().sftp.conflict_action;
         let missing_path_error = self.i18n.t("sftp.scp.enter_remote_file_path_error");
-        let Some((pending_transfers, resolved_actions)) =
-            self.sftp_view().update(cx, |sftp, cx| {
-                sftp.prepare_quick_scp_download(conflict_action, missing_path_error, cx)
-            })
-        else {
+        let Some(pending) = self.sftp_view().update(cx, |sftp, cx| {
+            sftp.prepare_quick_scp_download(missing_path_error, cx)
+        }) else {
             return;
         };
-        self.execute_sftp_pending_transfers(
-            remote_id,
-            pending_transfers,
-            resolved_actions,
-            None,
-            cx,
-        );
+        self.queue_interactive_sftp_transfers(remote_id, vec![pending], None, cx);
     }
 
     pub(in crate::workspace) fn resume_sftp_incomplete_transfer(

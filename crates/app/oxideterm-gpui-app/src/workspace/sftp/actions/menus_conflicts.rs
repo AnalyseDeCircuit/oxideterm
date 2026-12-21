@@ -138,7 +138,7 @@ impl WorkspaceApp {
         self.queue_interactive_sftp_transfers(remote_id, vec![pending], Some(SftpPane::Remote), cx);
     }
 
-    fn queue_interactive_sftp_transfers(
+    pub(in crate::workspace::sftp) fn queue_interactive_sftp_transfers(
         &mut self,
         remote_id: SftpRemoteId,
         pending: Vec<SftpPendingTransfer>,
@@ -262,7 +262,9 @@ impl WorkspaceApp {
         match self.sftp_view().update(cx, |sftp, cx| {
             sftp.resolve_transfer_conflict(resolution, cx)
         }) {
-            SftpConflictDecision::Cancel => self.close_sftp_dialog(cx),
+            SftpConflictDecision::Cancel | SftpConflictDecision::Queued => {
+                self.close_sftp_dialog(cx)
+            }
             SftpConflictDecision::Continue => {}
             SftpConflictDecision::Execute {
                 pending_transfers,

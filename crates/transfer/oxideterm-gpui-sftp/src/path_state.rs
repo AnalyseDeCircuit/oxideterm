@@ -85,6 +85,8 @@ mod tests {
         while_active!(
             conflict_state,
             Some(SftpConflictState {
+                #[cfg(not(target_family = "wasm"))]
+                download: None,
                 conflicts: Vec::new(),
                 current_index: 0,
                 pending_transfers: Vec::new(),

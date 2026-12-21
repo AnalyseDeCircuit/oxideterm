@@ -110,14 +110,29 @@ pub enum SftpTransferControl {
 }
 
 impl SftpWorkspaceEntity {
+    #[cfg(not(target_family = "wasm"))]
     pub fn prepare_preview_download(
         &mut self,
         remote_id: SftpRemoteId,
         name: &str,
+        policy: oxideterm_settings::ConflictAction,
         protocol: RemoteTransferProtocol,
         cx: &mut Context<Self>,
     ) -> Option<SftpTransferLaunch> {
         let remote_path = self.preview_path.clone()?;
+        if self.pair_primary_remote_id.is_none() {
+            let source = self
+                .remote_files
+                .iter()
+                .find(|file| file.path == remote_path)
+                .cloned()
+                .unwrap_or_else(|| {
+                    sftp_file_entry(name.to_owned(), remote_path, SftpFileType::File, 0, None)
+                });
+            let pending = self.pending_tree_download(source);
+            self.queue_local_download(remote_id, vec![pending], policy, protocol, cx);
+            return None;
+        }
         let local_path = join_local_path(&self.local_path, name);
         let size = self
             .remote_files
@@ -160,13 +175,9 @@ impl SftpWorkspaceEntity {
 
     pub fn prepare_quick_scp_download(
         &mut self,
-        conflict_action: oxideterm_settings::ConflictAction,
         missing_path_error: String,
         cx: &mut Context<Self>,
-    ) -> Option<(
-        Vec<SftpPendingTransfer>,
-        HashMap<String, SftpConflictResolution>,
-    )> {
+    ) -> Option<SftpPendingTransfer> {
         let remote_path = self.remote_path_input.trim();
         let Some(name) = remote_path
             .trim_end_matches(['/', '\\'])
@@ -178,49 +189,18 @@ impl SftpWorkspaceEntity {
             cx.notify();
             return None;
         };
-        let pending_transfers = vec![SftpPendingTransfer {
+        Some(SftpPendingTransfer {
             name: name.to_string(),
             direction: SftpTransferDirection::Download,
-            source: SftpFileEntry {
-                name: name.to_string(),
-                path: remote_path.to_string(),
-                file_type: SftpFileType::File,
-                size_known: true,
-                size: 0,
-                modified: None,
-                permissions: None,
-                owner: None,
-                group: None,
-                is_symlink: false,
-                symlink_target: None,
-            },
+            source: sftp_file_entry(
+                name.to_owned(),
+                remote_path.to_owned(),
+                SftpFileType::File,
+                0,
+                None,
+            ),
             protocol_override: Some(RemoteTransferProtocol::Scp),
-        }];
-        // Conflict detection borrows the entity-owned file list instead of
-        // copying every local row into a temporary render-layer snapshot.
-        let conflicts = sftp_transfer_conflicts(&pending_transfers, &self.local_files);
-        if !conflicts.is_empty() && conflict_action == oxideterm_settings::ConflictAction::Ask {
-            self.conflict_state = Some(SftpConflictState {
-                conflicts,
-                current_index: 0,
-                pending_transfers,
-                resolved_actions: HashMap::new(),
-                apply_to_all: false,
-            });
-            self.set_dialog(SftpDialog::Conflict);
-            cx.notify();
-            return None;
-        }
-        let resolved_actions = conflicts
-            .into_iter()
-            .map(|conflict| {
-                (
-                    conflict.file_name,
-                    sftp_conflict_resolution_from_settings(conflict_action),
-                )
-            })
-            .collect();
-        Some((pending_transfers, resolved_actions))
+        })
     }
 
     pub fn begin_incomplete_transfer_load(&mut self, remote_id: SftpRemoteId) -> bool {

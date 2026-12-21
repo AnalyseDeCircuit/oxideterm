@@ -71,6 +71,8 @@ mod drag_tests {
         let workspace = shell.read_with(cx, |shell, _| shell.session_entity());
         cx.run_until_parked();
         let view = workspace.read_with(cx, |workspace, _| workspace.sftp_view().clone());
+        let downloads = tempfile::tempdir().unwrap();
+        std::fs::write(downloads.path().join("drag.txt"), b"existing").unwrap();
         for (source, target, direction, path, release_outside, font_size, row_height) in [
             (
                 SftpPane::Local,
@@ -118,7 +120,7 @@ mod drag_tests {
                 sftp.remote_files = vec![file("/remote/drag.txt")];
                 sftp.local_selected.clear();
                 sftp.remote_selected.clear();
-                sftp.local_path = "/local".into();
+                sftp.local_path = downloads.path().to_string_lossy().into_owned();
                 sftp.remote_path = "/remote".into();
                 sftp.remote_loading = false;
                 sftp.remote_load_pending = false;
@@ -182,6 +184,7 @@ mod drag_tests {
                 end
             };
             cx.simulate_mouse_up(release, MouseButton::Left, gpui::Modifiers::default());
+            cx.run_until_parked();
             view.read_with(cx, |sftp, _| {
                 if let Some(direction) = direction {
                     let conflicts = sftp
@@ -233,7 +236,9 @@ mod drag_tests {
                 sftp.remote_load_pending = false;
                 sftp.remote_load_inflight = false;
                 sftp.init_error = None;
-                sftp.local_files = vec![file("/local/drag.txt")];
+                // The sidebar has no local listing, even when the destination exists.
+                sftp.local_path = downloads.path().to_string_lossy().into_owned();
+                sftp.local_files.clear();
                 let mut directory = file("/remote/dir");
                 directory.name = "dir".into();
                 directory.file_type = SftpFileType::Directory;
@@ -329,6 +334,7 @@ mod drag_tests {
             );
         });
         assert!(dispatch("left", cx));
+        cx.run_until_parked();
         workspace.update(cx, |workspace, cx| {
             workspace.sftp_view.update(cx, |sftp, _| {
                 let pending = &sftp.conflict_state.as_ref().unwrap().pending_transfers;

@@ -119,6 +119,13 @@ pub enum SftpWorkerResult {
         id: u64,
         protocol: RemoteTransferProtocol,
     },
+    #[cfg(not(target_family = "wasm"))]
+    LocalDownloadCollision {
+        remote_id: SftpRemoteId,
+        transfer_id: String,
+        id: u64,
+        error: String,
+    },
     TransferComplete {
         remote_id: SftpRemoteId,
         transfer_id: String,
@@ -369,6 +376,8 @@ pub struct SftpPendingTransfer {
 
 #[derive(Clone, Debug)]
 pub struct SftpConflictState {
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) download: Option<download::DownloadTarget>,
     pub conflicts: Vec<SftpConflictInfo>,
     pub current_index: usize,
     pub pending_transfers: Vec<SftpPendingTransfer>,
@@ -549,6 +558,8 @@ pub struct SftpWorkspaceEntity {
     pub(crate) dialog_exit_generation: Option<u64>,
     pub(crate) dialog_exit_task: Option<Task<()>>,
     pub conflict_state: Option<SftpConflictState>,
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) downloads: download::DownloadQueue,
     pub dialog_value: String,
     pub dialog_bookmark_local_path: String,
     pub dialog_bookmark_remote_path: String,
@@ -703,6 +714,8 @@ impl SftpWorkspaceEntity {
             dialog_exit_generation: None,
             dialog_exit_task: None,
             conflict_state: None,
+            #[cfg(not(target_family = "wasm"))]
+            downloads: Default::default(),
             dialog_value: String::new(),
             dialog_bookmark_local_path: String::new(),
             dialog_bookmark_remote_path: String::new(),
@@ -1057,6 +1070,8 @@ impl SftpWorkspaceEntity {
         self.preview_font_size = SFTP_PREVIEW_FONT_DEFAULT_SIZE;
         self.reset_preview_editor();
         self.set_input_focus(None, cx);
+        #[cfg(not(target_family = "wasm"))]
+        self.start_next_download_check(cx);
         cx.notify();
         true
     }

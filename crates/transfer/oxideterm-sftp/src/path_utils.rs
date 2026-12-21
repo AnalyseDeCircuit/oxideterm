@@ -118,19 +118,23 @@ pub fn unique_conflict_name<'a>(
     existing_names: impl IntoIterator<Item = &'a str>,
 ) -> String {
     let existing_names = existing_names.into_iter().collect::<HashSet<_>>();
-    let (base_name, extension) = match name.rfind('.') {
-        Some(index) if index > 0 => (&name[..index], &name[index..]),
-        _ => (name, ""),
-    };
-
-    let mut counter = 1usize;
+    let mut counter = 1;
     loop {
-        let candidate = format!("{base_name} ({counter}){extension}");
+        let candidate = numbered_conflict_name(name, counter);
         if !existing_names.contains(candidate.as_str()) {
             return candidate;
         }
         counter += 1;
     }
+}
+
+pub(crate) fn numbered_conflict_name(name: &str, counter: usize) -> String {
+    let (base_name, extension) = match name.rfind('.') {
+        Some(index) if index > 0 => (&name[..index], &name[index..]),
+        _ => (name, ""),
+    };
+
+    format!("{base_name} ({counter}){extension}")
 }
 
 #[cfg(test)]
