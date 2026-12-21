@@ -655,7 +655,12 @@
       "inspect_and_confirm": "檢視並確認",
       "deny": "拒絕",
       "allow_once": "允許一次",
-      "truncated_hint": "完整操作內容須在 AI 面板中檢視後再確認。"
+      "collapse": "收合詳細資料",
+      "text_input": "文字 · {{bytes}} 位元組",
+      "hex_input": "十六進位 · {{bytes}} 位元組",
+      "append_enter": "傳送後附加 Enter",
+      "no_enter": "不額外附加 Enter",
+      "truncated_hint": "預覽已截斷，請先查看完整內容再核准。"
     }
   }
 }

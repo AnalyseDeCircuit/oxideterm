@@ -655,7 +655,12 @@
       "inspect_and_confirm": "Revisar e confirmar",
       "deny": "Negar",
       "allow_once": "Permitir uma vez",
-      "truncated_hint": "Revise os detalhes completos no painel de IA antes de aprovar."
+      "collapse": "Recolher",
+      "text_input": "Texto · {{bytes}} bytes",
+      "hex_input": "Hexadecimal · {{bytes}} bytes",
+      "append_enter": "Adicionar Enter no final",
+      "no_enter": "Sem Enter adicional",
+      "truncated_hint": "Prévia truncada. Confira o conteúdo completo antes de aprovar."
     }
   }
 }

@@ -1821,6 +1821,14 @@ impl AiAssistantSidebarView {
                         .child(view.summary.clone()),
                 );
             }
+            let terminal_input = (status == AiToolStatus::PendingApproval
+                && risk != AiToolRisk::CredentialSensitive)
+                .then(|| {
+                    arguments_value.as_ref().and_then(|args| {
+                        crate::floating_approval::terminal_input_preview(&name, args)
+                    })
+                })
+                .flatten();
             let command_preview = (risk != AiToolRisk::CredentialSensitive)
                 .then(|| arguments_value.as_ref().and_then(ai_tool_command_preview))
                 .flatten();
@@ -1828,6 +1836,36 @@ impl AiAssistantSidebarView {
                 .as_ref()
                 .map(|(_, parameters)| parameters.clone())
                 .unwrap_or_else(|| pretty_tool_json_or_raw(&arguments));
+            // Keep the operation visible next to its decision, even with parameters collapsed.
+            let collapsed_command = command_preview
+                .as_ref()
+                .filter(|_| status == AiToolStatus::PendingApproval && !expanded)
+                .map(|(text, _)| (text, None));
+            if let Some((text, enter)) = terminal_input
+                .as_ref()
+                .map(|(text, enter)| (text, *enter))
+                .or(collapsed_command)
+            {
+                item = item.child(
+                    ai_tool_args_pre(
+                        &self.tokens,
+                        ("ai-pending-input", ai_message_element_seed(&id)),
+                        div().child(text.as_str().to_owned()),
+                        tool_mono_font.clone(),
+                        &args_scroll,
+                    )
+                    .text_size(px(self.tokens.metrics.ui_text_sm))
+                    .text_color(rgb(self.tokens.ui.text)),
+                );
+                if let Some(enter) = enter {
+                    item = item.child(
+                        div()
+                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                            .text_color(rgb(self.tokens.ui.text_muted))
+                            .child(self.i18n.t(crate::floating_approval::enter_label(enter))),
+                    );
+                }
+            }
             let mut details = ai_tool_details(&self.tokens);
             details = details.child(
                 div()

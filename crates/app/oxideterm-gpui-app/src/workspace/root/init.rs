@@ -761,7 +761,6 @@ impl WorkspaceApp {
         );
         let inline_owner = cx.weak_entity();
         let floating_approval_owner = inline_owner.clone();
-        let floating_mcp_inspect_owner = inline_owner.clone();
         let floating_mcp_resolve_owner = inline_owner.clone();
         let floating_approval = cx.new(|cx| {
             use oxideterm_gpui_ai::floating_approval::{
@@ -780,11 +779,6 @@ impl WorkspaceApp {
                 Rc::new(move |conversation_id, agent_run_id, cx| {
                     let _ = floating_approval_owner.update(cx, |workspace, cx| {
                         workspace.inspect_ai_floating_approval(conversation_id, agent_run_id, cx);
-                    });
-                }),
-                Rc::new(move |_id, window, cx| {
-                    let _ = floating_mcp_inspect_owner.update(cx, |workspace, cx| {
-                        workspace.open_public_mcp_settings(window, cx);
                     });
                 }),
                 Rc::new(move |id, approved, cx| {

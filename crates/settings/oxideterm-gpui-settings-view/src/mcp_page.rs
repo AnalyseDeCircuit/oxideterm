@@ -36,6 +36,27 @@ const SETTINGS_PUBLIC_MCP_ACTION_ICON_SIZE: f32 = 14.0;
 const PUBLIC_MCP_CLIENT_MODAL_WIDTH: f32 = 680.0;
 const PUBLIC_MCP_CLIENT_MODAL_MAX_HEIGHT: f32 = 660.0;
 
+pub fn terminal_input_description(
+    input: &oxideterm_public_mcp::approval::TerminalInputReview,
+    i18n: &oxideterm_i18n::I18n,
+) -> String {
+    let kind = if input.is_text {
+        "ai.floating_approval.text_input"
+    } else {
+        "ai.floating_approval.hex_input"
+    };
+    let enter = if input.append_enter {
+        "ai.floating_approval.append_enter"
+    } else {
+        "ai.floating_approval.no_enter"
+    };
+    format!(
+        "{} · {}",
+        i18n.t(kind).replace("{{bytes}}", &input.bytes.to_string()),
+        i18n.t(enter)
+    )
+}
+
 fn public_mcp_tool_group_label_key(tool_group: oxideterm_public_mcp::ToolGroup) -> &'static str {
     match tool_group {
         oxideterm_public_mcp::ToolGroup::Basic => "settings_view.network.mcp_group_basic",
@@ -496,7 +517,8 @@ impl McpSettingsPage<'_> {
                     .i18n
                     .t("settings_view.network.approval_client")
                     .replace("{{client}}", &client_label);
-                let target_label = (self.target_label)(&approval.client_ref, &approval.target, cx);
+                let target_label =
+                    (self.target_label)(&approval.client_ref, approval.review_target(), cx);
                 let mut approval_details = div()
                     .min_w(px(0.0))
                     .flex_1()
@@ -521,15 +543,35 @@ impl McpSettingsPage<'_> {
                             .text_color(rgb(self.tokens.ui.text_muted))
                             .child(target_label),
                     );
-                if let Some(command) = approval.review.command() {
-                    let command_summary = self
-                        .i18n
-                        .t("settings_view.network.approval_command")
-                        .replace("{{command}}", command);
+                let input = approval.review.terminal_input();
+                if let Some(input) = input {
                     approval_details = approval_details.child(
                         div()
+                            .text_color(rgb(self.tokens.ui.text))
+                            .child(terminal_input_description(input, self.i18n)),
+                    );
+                }
+                let preview = input
+                    .map(|input| input.preview.as_str().to_owned())
+                    .or_else(|| {
+                        approval.review.command().map(|command| {
+                            self.i18n
+                                .t("settings_view.network.approval_command")
+                                .replace("{{command}}", command)
+                        })
+                    });
+                if let Some(preview) = preview.filter(|s| !s.is_empty()) {
+                    approval_details = approval_details.child(
+                        div()
+                            .id(gpui::SharedString::from(format!(
+                                "mcp-preview-{}",
+                                approval.approval_ref.as_str()
+                            )))
                             .w_full()
                             .min_w(px(0.0))
+                            .max_h(px(240.0))
+                            .overflow_y_scrollbar()
+                            .on_scroll(|_, _, cx| cx.stop_propagation())
                             .rounded(px(self.tokens.radii.sm))
                             .bg(rgb(self.tokens.ui.bg_hover))
                             .px(px(SETTINGS_PUBLIC_MCP_COMMAND_PADDING_X))
@@ -538,7 +580,7 @@ impl McpSettingsPage<'_> {
                             .text_size(px(self.tokens.metrics.ui_text_xs))
                             .text_color(rgb(self.tokens.ui.text))
                             .whitespace_normal()
-                            .child(command_summary),
+                            .child(preview),
                     );
                 }
                 if let Some(working_directory) = approval.review.working_directory() {

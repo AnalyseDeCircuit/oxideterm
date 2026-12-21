@@ -655,7 +655,12 @@
       "inspect_and_confirm": "확인 후 승인",
       "deny": "거부",
       "allow_once": "한 번 허용",
-      "truncated_hint": "승인하기 전에 AI 패널에서 전체 내용을 확인해야 합니다."
+      "collapse": "세부 정보 접기",
+      "text_input": "텍스트 · {{bytes}}바이트",
+      "hex_input": "16진수 · {{bytes}}바이트",
+      "append_enter": "마지막에 Enter 추가",
+      "no_enter": "Enter 추가 안 함",
+      "truncated_hint": "미리보기가 잘렸습니다. 승인하기 전에 전체 내용을 확인하세요."
     }
   }
 }

@@ -3574,6 +3574,15 @@ mod tests {
                 assert!(approval.target.contains(terminal.as_str()));
                 assert!(!approval.target.contains(INPUT));
                 assert!(approval.review.command().is_none());
+                let input = approval
+                    .review
+                    .terminal_input()
+                    .expect("local terminal review");
+                assert_eq!(approval.review_target(), terminal.as_str());
+                assert_eq!(input.preview.as_str(), r#""fixture-sensitive-input""#);
+                assert!(input.is_text && !input.append_enter);
+                assert!(!format!("{approval:?}").contains(INPUT));
+                assert!(!serde_json::to_string(&approval).unwrap().contains(INPUT));
                 if replace_backend {
                     backend.cancel();
                     assert_eq!(execution.await.unwrap().is_error, Some(true));

@@ -655,7 +655,12 @@
       "inspect_and_confirm": "Xem và xác nhận",
       "deny": "Từ chối",
       "allow_once": "Cho phép một lần",
-      "truncated_hint": "Cần xem đầy đủ chi tiết trong bảng AI trước khi phê duyệt."
+      "collapse": "Thu gọn",
+      "text_input": "Văn bản · {{bytes}} byte",
+      "hex_input": "Thập lục phân · {{bytes}} byte",
+      "append_enter": "Thêm Enter ở cuối",
+      "no_enter": "Không thêm Enter",
+      "truncated_hint": "Bản xem trước đã bị rút gọn. Hãy xem toàn bộ nội dung trước khi phê duyệt."
     }
   }
 }

@@ -1,4 +1,4 @@
-use gpui::{App, Context, Window};
+use gpui::{App, Context};
 use oxideterm_gpui_ai::floating_approval::ExternalFloatingApproval;
 use oxideterm_public_mcp::{
     ApprovalRef, ApprovalStatus, ClientRef, DomainRequest, PublicToolCall, ToolEnvelope,
@@ -136,13 +136,24 @@ impl WorkspaceApp {
                     .get(&approval.client_ref)
                     .cloned()
                     .unwrap_or_else(|| approval.client_ref.to_string());
-                let target_label =
-                    self.public_mcp_target_label(&approval.client_ref, &approval.target, cx);
-                let preview_text = approval
-                    .review
-                    .command()
-                    .map(|command| zeroize::Zeroizing::new(command.to_owned()));
+                let target_label = self.public_mcp_target_label(
+                    &approval.client_ref,
+                    approval.review_target(),
+                    cx,
+                );
                 let mut detail_lines = Vec::new();
+                let preview_text = if let Some(input) = approval.review.terminal_input() {
+                    detail_lines.push(zeroize::Zeroizing::new(
+                        oxideterm_gpui_settings_view::mcp_page::terminal_input_description(
+                            input, &self.i18n,
+                        ),
+                    ));
+                    Some(input.preview.clone())
+                } else {
+                    approval.review.command().map(|command| {
+                        std::sync::Arc::new(zeroize::Zeroizing::new(command.to_owned()))
+                    })
+                };
                 if let Some(working_directory) = approval.review.working_directory() {
                     detail_lines.push(zeroize::Zeroizing::new(
                         self.i18n
@@ -184,18 +195,6 @@ impl WorkspaceApp {
         }
         self.settings_workspace.update(cx, |_, cx| cx.notify());
         cx.notify();
-    }
-
-    pub(in crate::workspace) fn open_public_mcp_settings(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_settings_destination(
-            oxideterm_gpui_settings_view::desktop_edits::Destination::PublicMcp,
-            window,
-            cx,
-        );
     }
 
     pub(in crate::workspace) fn change_public_mcp_client(

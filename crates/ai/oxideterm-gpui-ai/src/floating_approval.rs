@@ -1,4 +1,4 @@
-use std::{collections::HashSet, fmt, rc::Rc};
+use std::{collections::HashSet, fmt, rc::Rc, sync::Arc};
 
 use gpui::{App, Context, Entity, Render, SharedString, Window, div, prelude::*, px, rgb, svg};
 use oxideterm_gpui_ui::{
@@ -11,13 +11,13 @@ use oxideterm_gpui_ui::{
 use oxideterm_i18n::I18n;
 use oxideterm_theme::ThemeTokens;
 use serde_json::Value;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use super::AiWorkspaceEntity;
 
 const MAX_FLOATING_PREVIEW_CHARS: usize = 4096;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct FloatingApprovalItem {
     pub generation: u64,
     pub tool_call_id: String,
@@ -28,8 +28,26 @@ pub struct FloatingApprovalItem {
     pub tool_name: String,
     pub preview_text: String,
     pub preview_truncated: bool,
+    pub terminal_enter: Option<bool>,
     /// Boolean live approvals can be decided inline; multi-choice selectors still use the AI panel.
     pub can_approve_inline: bool,
+}
+
+impl Drop for FloatingApprovalItem {
+    fn drop(&mut self) {
+        self.preview_text.zeroize();
+    }
+}
+
+impl fmt::Debug for FloatingApprovalItem {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("FloatingApprovalItem")
+            .field("generation", &self.generation)
+            .field("preview_truncated", &self.preview_truncated)
+            .field("can_approve_inline", &self.can_approve_inline)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, Eq, PartialEq)]
@@ -39,7 +57,7 @@ pub struct ExternalFloatingApproval {
     pub source_badge: String,
     pub target_label: Option<String>,
     pub tool_name: String,
-    pub preview_text: Option<Zeroizing<String>>,
+    pub preview_text: Option<Arc<Zeroizing<String>>>,
     pub detail_lines: Vec<Zeroizing<String>>,
     pub approve_label: String,
     pub reject_label: String,
@@ -168,22 +186,24 @@ impl AiWorkspaceEntity {
                         .join(", ")
                 })
             });
-        let payload = match value {
-            Some(Value::Null) => String::new(),
-            Some(Value::String(text)) => text.clone(),
-            Some(Value::Object(fields)) if fields.is_empty() => String::new(),
-            Some(Value::Array(values)) if values.is_empty() => String::new(),
-            Some(value) => execution_payload(value, target_label.as_deref()),
-            None => arguments.unwrap_or_default().to_owned(),
-        };
-        let sanitized;
-        let payload = if runtime.is_some() {
-            payload.as_str()
+        let tool_name = field("name").and_then(Value::as_str).unwrap_or(id);
+        let (payload, terminal_enter) = value
+            .and_then(|v| terminal_input_preview(tool_name, v))
+            .unwrap_or_else(|| {
+                let text = match value {
+                    Some(Value::Null) => String::new(),
+                    Some(Value::String(text)) => text.clone(),
+                    Some(Value::Array(values)) if values.is_empty() => String::new(),
+                    Some(value) => execution_payload(value, target_label.as_deref()),
+                    None => arguments.unwrap_or_default().to_owned(),
+                };
+                (Zeroizing::new(text), None)
+            });
+        let (preview_text, preview_truncated) = if runtime.is_some() {
+            bounded_preview(&payload)
         } else {
-            sanitized = oxideterm_ai::sanitize_for_persistence(&payload);
-            &sanitized
+            bounded_preview(&oxideterm_ai::sanitize_for_persistence(&payload))
         };
-        let (preview_text, preview_truncated) = bounded_preview(payload);
         // Persisted calls can omit the command or file contents even when a path remains.
         let history_only = runtime.is_none() && field("approvalGeneration").is_some();
         Some(FloatingApprovalItem {
@@ -193,10 +213,8 @@ impl AiWorkspaceEntity {
             conversation_title: conversation.map(|c| c.title.clone()).unwrap_or_default(),
             agent_run_id: agent_id.map(ToString::to_string),
             target_label,
-            tool_name: field("name")
-                .and_then(Value::as_str)
-                .unwrap_or(id)
-                .to_owned(),
+            tool_name: tool_name.to_owned(),
+            terminal_enter,
             preview_text,
             preview_truncated,
             can_approve_inline: !history_only
@@ -204,6 +222,36 @@ impl AiWorkspaceEntity {
                 && !self.pending_acp_permission_choices.contains_key(key)
                 && !self.pending_tool_candidate_selections.contains_key(key),
         })
+    }
+}
+
+pub(crate) fn terminal_input_preview(
+    tool_name: &str,
+    args: &Value,
+) -> Option<(Zeroizing<String>, Option<bool>)> {
+    if tool_name != "send_terminal_input" {
+        return None;
+    }
+    if let Some(key) = args.get("key").and_then(Value::as_str) {
+        let bytes = oxideterm_ai::terminal_observation::ai_terminal_input_payload(args);
+        return Some((Zeroizing::new(format!("{key} ({bytes:02X?})")), None));
+    }
+    let enter = args
+        .get("append_enter")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let text = args.get("text").and_then(Value::as_str).unwrap_or_default();
+    if text.is_empty() && !enter {
+        return None;
+    }
+    Some((Zeroizing::new(format!("{text:?}")), Some(enter)))
+}
+
+pub(crate) fn enter_label(enter: bool) -> &'static str {
+    if enter {
+        "ai.floating_approval.append_enter"
+    } else {
+        "ai.floating_approval.no_enter"
     }
 }
 
@@ -261,11 +309,7 @@ fn execution_payload(value: &Value, shown_target: Option<&str>) -> String {
 }
 
 fn bounded_preview(payload: &str) -> (String, bool) {
-    let trimmed = payload.trim();
-    if trimmed.is_empty() {
-        return (String::new(), false);
-    }
-    let mut chars = trimmed.chars();
+    let mut chars = payload.chars();
     let visible: String = chars.by_ref().take(MAX_FLOATING_PREVIEW_CHARS).collect();
     let truncated = chars.next().is_some();
     if truncated {
@@ -305,7 +349,7 @@ pub struct FloatingApprovalOverlay {
     known_keys: HashSet<FloatingKey>,
     frame: FloatingApprovalFrame,
     on_inspect: Rc<dyn Fn(String, Option<String>, &mut App)>,
-    on_inspect_external: Rc<dyn Fn(String, &mut Window, &mut App)>,
+    expanded_external: Option<String>,
     on_resolve_external: Rc<dyn Fn(String, bool, &mut App)>,
 }
 
@@ -314,7 +358,6 @@ impl FloatingApprovalOverlay {
         ai: Entity<AiWorkspaceEntity>,
         frame: FloatingApprovalFrame,
         on_inspect: Rc<dyn Fn(String, Option<String>, &mut App)>,
-        on_inspect_external: Rc<dyn Fn(String, &mut Window, &mut App)>,
         on_resolve_external: Rc<dyn Fn(String, bool, &mut App)>,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -342,7 +385,7 @@ impl FloatingApprovalOverlay {
             known_keys,
             frame,
             on_inspect,
-            on_inspect_external,
+            expanded_external: None,
             on_resolve_external,
         }
     }
@@ -402,11 +445,20 @@ impl FloatingApprovalOverlay {
             }
         }
         self.known_keys = keys;
+        if self.expanded_external.as_ref().is_some_and(|id| {
+            !self
+                .frame
+                .external_approvals
+                .iter()
+                .any(|item| &item.id == id)
+        }) {
+            self.expanded_external = None;
+        }
     }
 }
 
 impl Render for FloatingApprovalOverlay {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entries = self.entries(cx);
         let count = entries.len();
         if count == 0 {
@@ -424,18 +476,33 @@ impl Render for FloatingApprovalOverlay {
         let theme = tokens.ui;
         let i18n = &frame.i18n;
 
+        let expanded = matches!(entry, FloatingEntry::External(item)
+            if self.expanded_external.as_ref() == Some(&item.id));
         let inspect_target = match entry {
-            FloatingEntry::Ai(item) => {
-                Ok((item.conversation_id.clone(), item.agent_run_id.clone()))
-            }
+            FloatingEntry::Ai(item) => Ok((
+                item.conversation_id.clone(),
+                item.agent_run_id.clone(),
+                item.generation,
+                item.tool_call_id.clone(),
+            )),
             FloatingEntry::External(item) => Err(item.id.clone()),
         };
-        let inspect = move |this: &Self, window: &mut Window, cx: &mut App| match &inspect_target {
-            Ok((conversation, agent)) => {
+        let inspect = move |this: &mut Self, cx: &mut Context<Self>| match &inspect_target {
+            Ok((conversation, agent, generation, id)) => {
                 (this.on_inspect)(conversation.clone(), agent.clone(), cx);
+                this.ai.update(cx, |ai, cx| {
+                    if let Some(run) = ai.chat_stream_runs.get(generation) {
+                        ai.chat_ui
+                            .tool_call_expansion_state
+                            .insert(format!("{}:{id}", run.assistant_id));
+                        cx.notify();
+                    }
+                });
             }
             Err(id) => {
-                (this.on_inspect_external)(id.clone(), window, cx);
+                this.expanded_external = (!expanded).then(|| id.clone());
+                this.collapsed = false;
+                cx.notify();
             }
         };
 
@@ -457,7 +524,7 @@ impl Render for FloatingApprovalOverlay {
             .text_size(px(tokens.metrics.ui_text_sm))
             .text_color(rgb(theme.text));
 
-        if self.collapsed || remote_desktop_fullscreen {
+        if self.collapsed || (remote_desktop_fullscreen && !expanded) {
             let pill_label = if has_external {
                 format!(
                     "{} ({count})",
@@ -478,9 +545,9 @@ impl Render for FloatingApprovalOverlay {
                 .hover(|style| style.border_color(rgb(theme.accent)))
                 .child(alert)
                 .child(pill_label)
-                .on_click(cx.listener(move |this, _, window, cx| {
+                .on_click(cx.listener(move |this, _, _, cx| {
                     if remote_desktop_fullscreen {
-                        inspect(this, window, cx);
+                        inspect(this, cx);
                     } else {
                         this.collapsed = false;
                         cx.notify();
@@ -522,6 +589,7 @@ impl Render for FloatingApprovalOverlay {
                         .id("ai-approval-prev")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.active_index = (this.active_index + count - 1) % count;
+                            this.expanded_external = None;
                             cx.notify();
                         })),
                 )
@@ -535,6 +603,7 @@ impl Render for FloatingApprovalOverlay {
                         .id("ai-approval-next")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.active_index = (this.active_index + 1) % count;
+                            this.expanded_external = None;
                             cx.notify();
                         })),
                 )
@@ -544,6 +613,7 @@ impl Render for FloatingApprovalOverlay {
                     .id("ai-approval-collapse")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.collapsed = true;
+                        this.expanded_external = None;
                         cx.notify();
                     })),
             );
@@ -621,7 +691,10 @@ impl Render for FloatingApprovalOverlay {
                     format!("ai-{}-{}", item.generation, item.tool_call_id),
                     item.preview_text.clone(),
                     item.preview_truncated,
-                    Vec::new(),
+                    item.terminal_enter
+                        .map(|enter| i18n.t(enter_label(enter)))
+                        .into_iter()
+                        .collect(),
                     i18n.t(inspect_key),
                     buttons,
                 )
@@ -630,7 +703,13 @@ impl Render for FloatingApprovalOverlay {
                 let (preview_text, preview_truncated) = item
                     .preview_text
                     .as_deref()
-                    .map(|text| bounded_preview(text))
+                    .map(|text| {
+                        if expanded {
+                            (text.as_str().to_owned(), false)
+                        } else {
+                            bounded_preview(text)
+                        }
+                    })
                     .unwrap_or_else(|| (String::new(), false));
                 let detail_lines: Vec<String> = item
                     .detail_lines
@@ -662,7 +741,11 @@ impl Render for FloatingApprovalOverlay {
                     preview_text,
                     preview_truncated,
                     detail_lines,
-                    i18n.t("ai.floating_approval.inspect"),
+                    i18n.t(if expanded {
+                        "ai.floating_approval.collapse"
+                    } else {
+                        "ai.floating_approval.inspect"
+                    }),
                     buttons,
                 )
             }
@@ -671,14 +754,17 @@ impl Render for FloatingApprovalOverlay {
         let mut footer = div().flex().flex_wrap().items_center().gap(px(6.0)).child(
             action(inspect_label, ButtonVariant::Ghost)
                 .id("ai-approval-inspect")
-                .on_click(cx.listener(move |this, _, window, cx| inspect(this, window, cx))),
+                .on_click(cx.listener(move |this, _, _, cx| inspect(this, cx))),
         );
         if !footer_actions.is_empty() {
             footer = footer.child(div().flex_1()).children(footer_actions);
         }
 
+        let viewport = window.viewport_size();
+        let width = (viewport.width - px(40.0 + frame.right_offset)).max(px(1.0));
+        let preview_height = (viewport.height - px(240.0)).max(px(60.0));
         shell
-            .w(px(380.0))
+            .w(width.min(px(if expanded { 680.0 } else { 380.0 })))
             .rounded(px(tokens.radii.lg))
             .flex_col()
             .p(px(12.0))
@@ -694,7 +780,7 @@ impl Render for FloatingApprovalOverlay {
                         row.child(
                             div()
                                 .min_w_0()
-                                .truncate()
+                                .when(!expanded, |label| label.truncate())
                                 .bg(rgb(theme.bg_panel))
                                 .rounded(px(tokens.radii.sm))
                                 .px(px(6.0))
@@ -711,7 +797,7 @@ impl Render for FloatingApprovalOverlay {
                     card.child(
                         div()
                             .min_w_0()
-                            .truncate()
+                            .when(!expanded, |label| label.truncate())
                             .text_color(rgb(theme.text_muted))
                             .text_size(px(tokens.metrics.ui_text_xs))
                             .child(target),
@@ -726,7 +812,7 @@ impl Render for FloatingApprovalOverlay {
                         )))
                         .w_full()
                         .min_w_0()
-                        .max_h(px(180.0))
+                        .max_h(preview_height.min(px(if expanded { 480.0 } else { 180.0 })))
                         .overflow_y_scrollbar()
                         .on_scroll(|_, _, cx| cx.stop_propagation())
                         .whitespace_normal()
@@ -783,6 +869,9 @@ mod tests {
             message.tool_calls.push(json!({
                 "id": "call", "function": {"name": "shell", "arguments": "{}"}, "host": "dev"
             }));
+            message.tool_calls.push(json!({
+                "id": "input", "name": "send_terminal_input", "arguments": "{}"
+            }));
             chat.add_message("active", message);
             let generation = ai.begin_chat_stream("active".into(), "reply".into()).0;
             let (tx, mut rx) = tokio::sync::oneshot::channel();
@@ -804,6 +893,7 @@ mod tests {
                 target_label: Some("dev".into()),
                 tool_name: "shell".into(),
                 preview_text: "pwd".into(),
+                terminal_enter: None,
                 preview_truncated: false,
                 can_approve_inline: true,
             };
@@ -850,6 +940,32 @@ mod tests {
             assert_eq!(rx.try_recv(), Ok(false));
             assert!(ai.pending_background_approvals(false).is_empty());
 
+            let (tx, mut rx) = tokio::sync::oneshot::channel();
+            assert!(ai.register_tool_approval(generation, "input".into(), tx));
+            for (args, expected, enter) in [
+                (
+                    json!({"text": " ls\r\n", "append_enter": true}),
+                    r#"" ls\r\n""#,
+                    Some(true),
+                ),
+                (json!({"text":"pwd"}), r#""pwd""#, Some(false)),
+                (json!({"key":"ctrl_c"}), "ctrl_c ([03])", None),
+            ] {
+                ai.update_tool_approval_preview(
+                    generation,
+                    "reply",
+                    "input",
+                    &args.to_string(),
+                    "pending_user_approval",
+                );
+                let item = &ai.pending_background_approvals(true)[0];
+                assert_eq!(item.preview_text, expected);
+                assert_eq!(item.terminal_enter, enter);
+                assert!(!format!("{item:?}").contains(expected));
+            }
+            assert!(ai.resolve_tool_approval(generation, "input", false));
+            assert_eq!(rx.try_recv(), Ok(false));
+
             ai.register_tool_candidate_selection_decision(
                 generation,
                 "select".into(),
@@ -882,7 +998,7 @@ mod tests {
             source_badge: "Claude".into(),
             target_label: Some("prod".into()),
             tool_name: "run_command".into(),
-            preview_text: Some(Zeroizing::new("secret-token=hunter2".into())),
+            preview_text: Some(Arc::new(Zeroizing::new("secret-token=hunter2".into()))),
             detail_lines: vec![Zeroizing::new("/srv/secret-dir".into())],
             approve_label: "Approve".into(),
             reject_label: "Reject".into(),

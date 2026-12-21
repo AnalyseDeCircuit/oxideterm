@@ -655,7 +655,12 @@
       "inspect_and_confirm": "確認して承認",
       "deny": "拒否",
       "allow_once": "1回許可",
-      "truncated_hint": "承認前に AI パネルで完全な内容を確認してください。"
+      "collapse": "詳細を閉じる",
+      "text_input": "テキスト · {{bytes}} バイト",
+      "hex_input": "16 進数 · {{bytes}} バイト",
+      "append_enter": "末尾に Enter を追加",
+      "no_enter": "Enter の追加なし",
+      "truncated_hint": "プレビューは一部のみです。承認前に全文を確認してください。"
     }
   }
 }

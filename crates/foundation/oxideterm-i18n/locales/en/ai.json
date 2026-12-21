@@ -655,7 +655,12 @@
       "inspect_and_confirm": "Inspect & confirm",
       "deny": "Deny",
       "allow_once": "Allow once",
-      "truncated_hint": "Full details must be reviewed in the AI panel before approving."
+      "collapse": "Collapse",
+      "text_input": "Text · {{bytes}} bytes",
+      "hex_input": "Hex · {{bytes}} bytes",
+      "append_enter": "Append Enter",
+      "no_enter": "No extra Enter",
+      "truncated_hint": "Preview shortened. Inspect the full input before approving."
     }
   }
 }

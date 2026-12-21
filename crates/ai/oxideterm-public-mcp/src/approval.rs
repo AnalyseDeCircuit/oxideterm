@@ -1,5 +1,6 @@
 use std::{
     collections::HashMap,
+    sync::Arc,
     time::{Duration, SystemTime},
 };
 
@@ -26,9 +27,55 @@ pub enum ApprovalStatus {
 pub struct ApprovalReview {
     command: Option<Zeroizing<String>>,
     working_directory: Option<Zeroizing<String>>,
+    terminal_input: Option<TerminalInputReview>,
+}
+
+// Terminal input may be a password, a partial line or arbitrary bytes, not a shell command.
+// Share only the local display buffer across approval snapshots, never the executable payload.
+#[derive(Clone)]
+pub struct TerminalInputReview {
+    pub preview: Arc<Zeroizing<String>>,
+    pub is_text: bool,
+    pub append_enter: bool,
+    pub bytes: usize,
+}
+
+impl TerminalInputReview {
+    fn from_input(input: &[u8], is_text: bool, append_enter: bool) -> Self {
+        use std::fmt::Write;
+
+        // Quotes preserve boundary whitespace; escaped controls cannot affect the approval UI.
+        let text = if is_text {
+            std::str::from_utf8(input).ok()
+        } else {
+            None
+        };
+        let preview = if let Some(text) = text {
+            Zeroizing::new(format!("{text:?}"))
+        } else {
+            let mut hex = Zeroizing::new(String::with_capacity(input.len() * 3));
+            for (index, byte) in input.iter().enumerate() {
+                if index != 0 {
+                    hex.push(' ');
+                }
+                let _ = write!(hex, "{byte:02X}");
+            }
+            hex
+        };
+        Self {
+            preview: Arc::new(preview),
+            is_text: text.is_some(),
+            append_enter,
+            bytes: input.len(),
+        }
+    }
 }
 
 impl ApprovalReview {
+    pub fn terminal_input(&self) -> Option<&TerminalInputReview> {
+        self.terminal_input.as_ref()
+    }
+
     pub fn command(&self) -> Option<&str> {
         self.command.as_deref().map(String::as_str)
     }
@@ -42,6 +89,10 @@ impl std::fmt::Debug for ApprovalReview {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("ApprovalReview")
+            .field(
+                "terminal_input",
+                &self.terminal_input.as_ref().map(|_| "[REDACTED]"),
+            )
             .field("command", &self.command.as_ref().map(|_| "[REDACTED]"))
             .field(
                 "working_directory",
@@ -67,6 +118,19 @@ pub struct ApprovalProjection {
     pub review: ApprovalReview,
 }
 
+impl ApprovalProjection {
+    /// The local UI renders input metadata separately, outside the ellipsized target.
+    pub fn review_target(&self) -> &str {
+        if self.review.terminal_input().is_some() {
+            self.target
+                .split_once(' ')
+                .map_or(&self.target, |(id, _)| id)
+        } else {
+            &self.target
+        }
+    }
+}
+
 struct PendingApproval {
     projection: ApprovalProjection,
     call: Option<PublicToolCall>,
@@ -77,6 +141,8 @@ struct PendingApproval {
 
 impl PendingApproval {
     fn wake(&mut self, status: ApprovalStatus) {
+        // The frozen call, not the display material, is used for dispatch after approval.
+        self.projection.review = ApprovalReview::default();
         if let Some(decision) = self.decision.take() {
             let _ = decision.send(status);
         }
@@ -446,21 +512,30 @@ impl ApprovalStore {
 
 fn approval_review(call: &PublicToolCall) -> ApprovalReview {
     match call {
+        PublicToolCall::SubmitTerminal(args) => ApprovalReview {
+            terminal_input: Some(TerminalInputReview::from_input(
+                &args.input,
+                args.is_text,
+                args.append_enter,
+            )),
+            ..Default::default()
+        },
         PublicToolCall::StartCommand(args) => ApprovalReview {
             command: Some(Zeroizing::new(args.command.to_string())),
             working_directory: args
                 .working_directory
                 .as_ref()
                 .map(|directory| Zeroizing::new(directory.to_string())),
+            ..Default::default()
         },
         PublicToolCall::QuickCommandsSave(args) => ApprovalReview {
             command: Some(Zeroizing::new(args.command.to_string())),
-            working_directory: None,
+            ..Default::default()
         },
         PublicToolCall::PreparedQuickCommandRun(args) => ApprovalReview {
             // The approved payload is already target-expanded and remains frozen in this entry.
             command: Some(Zeroizing::new(args.command.to_string())),
-            working_directory: None,
+            ..Default::default()
         },
         _ => ApprovalReview::default(),
     }

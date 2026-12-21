@@ -655,7 +655,12 @@
       "inspect_and_confirm": "Prüfen & bestätigen",
       "deny": "Ablehnen",
       "allow_once": "Einmal erlauben",
-      "truncated_hint": "Vollständige Details vor der Freigabe im KI-Panel prüfen."
+      "collapse": "Einklappen",
+      "text_input": "Text · {{bytes}} Byte",
+      "hex_input": "Hexadezimal · {{bytes}} Byte",
+      "append_enter": "Eingabetaste anhängen",
+      "no_enter": "Keine zusätzliche Eingabetaste",
+      "truncated_hint": "Vorschau gekürzt. Vor der Freigabe den vollständigen Inhalt prüfen."
     }
   }
 }
