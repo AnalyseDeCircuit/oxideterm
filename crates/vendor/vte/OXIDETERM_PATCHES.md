@@ -50,9 +50,21 @@ The original licenses, Cargo.toml.orig and upstream metadata remain here.
 - The engine forwards indexed lines to the screen without rescanning for CRLF.
   REP uses the same offsets to skip empty records. Only unindexed callers
   need to discover boundaries. Unhandled controls do not log payloads.
-- Complete SGR sequences with zero to three digits can bypass parameter
-  assembly, but still use the existing CSI dispatcher. Split and compound
-  sequences retain the normal state machine.
+- E13: `Parser::try_dispatch_osc` borrows the fields of an already framed
+  OSC in Ground (std only). The 16-field cap, empty fields and BEL/ST flag
+  match streaming dispatch. C0, pending UTF-8, non-Ground state or an active
+  ANSI sync frame require normal byte processing. The engine owns routing,
+  recording, clipboard policy and private metadata, not this parser.
+- E14: the Ground CSI scanner now accepts short decimal fields separated
+  by semicolons and colons. It writes into the existing Params table; SGR
+  still goes through `action_csi_dispatch`. Long fields, splits, full tables,
+  intermediates and other final bytes resume at the first unconsumed byte.
+  Preserve saturating arithmetic, empty subparameters and stop boundaries.
+- E16: the std streaming OSC buffer keeps at most 64 KiB of capacity after
+  dispatch. This is not an input limit. The fixed-size no_std path is unchanged.
+- E11, E12 and E15 belong to [graphics ingress](../../terminal/oxideterm-terminal-graphics/src/graphics/ingress.rs),
+  not the VTE fork. See the [engine contract](../../terminal/oxideterm-terminal-engine/README.md)
+  for sync, borrowed dispatch and packet-boundary behavior.
 - Focused tests cover batch dispatch boundaries and scalar compatibility.
 
 Keep terminal semantics outside this fork. Optimized dispatch must preserve
