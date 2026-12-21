@@ -597,6 +597,7 @@ class ReleaseDocumentTests(unittest.TestCase):
                 {path.name for path in destination.iterdir()},
                 {
                     "BACKGROUND-ASSETS-LICENSE.md",
+                    "ALACRITTY-LICENSE-APACHE",
                     "GPUI-LICENSE-APACHE",
                     "LICENSE",
                     "MATERIAL-ICON-THEME-LICENSE-MIT",
@@ -613,6 +614,10 @@ class ReleaseDocumentTests(unittest.TestCase):
                 },
             )
             self.assertGreater((destination / "THIRD_PARTY_NOTICES.md").stat().st_size, 0)
+            self.assertIn(
+                "Copyright 2020 The Alacritty Project",
+                (destination / "ALACRITTY-LICENSE-APACHE").read_text(encoding="utf-8"),
+            )
             background_license = (
                 destination / "BACKGROUND-ASSETS-LICENSE.md"
             ).read_text(encoding="utf-8")
@@ -1051,6 +1056,7 @@ class LinuxPackagingTests(unittest.TestCase):
 
             release_documents = []
             for name in (
+                "ALACRITTY-LICENSE-APACHE",
                 "GPUI-LICENSE-APACHE",
                 "LICENSE",
                 "MICROSOFT-TERMINAL-LICENSE-MIT",

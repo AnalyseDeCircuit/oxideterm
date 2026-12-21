@@ -478,7 +478,7 @@ OxideTerm sử dụng các dự án mã nguồn mở sau:
 
 - [russh](https://github.com/warp-tech/russh) và [aws-lc-rs](https://github.com/aws/aws-lc-rs): SSH và mật mã
 - [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui): framework giao diện GPU của Zed
-- [alacritty_terminal](https://github.com/alacritty/alacritty): mô phỏng terminal (VT100–VT500)
+- [Alacritty](https://github.com/alacritty/alacritty): nguồn mã quản lý màn hình, PTY gốc và các bài kiểm thử tham chiếu của [bộ máy terminal OxideTerm](../../crates/terminal/oxideterm-terminal-engine/UPSTREAM.md)
 - [portable-pty](https://github.com/wez/wezterm/tree/main/pty): shell cục bộ, dùng ConPTY trên Windows
 - [Tokio](https://tokio.rs): runtime bất đồng bộ
 - [Wasmtime](https://wasmtime.dev/): chạy plugin WASM

@@ -810,8 +810,8 @@ flowchart TB
         Transport["oxideterm-terminal<br/>local PTY and SSH terminal backends"]
         Ingress["GraphicsIngress in oxideterm-terminal-graphics<br/>ordered terminal bytes and graphics events"]
         ShellMarks["Decode text and scan shell-integration markers<br/>private OSC excluded from recordings"]
-        Parser["vte ANSI processor<br/>shared components in oxideterm-terminal-emulator"]
-        TextGrid["alacritty_terminal<br/>screen grid and compact history"]
+        Parser["vte byte parser<br/>ANSI interpretation in Engine Core"]
+        TextGrid["oxideterm-terminal-engine-core<br/>screen grid and compact history"]
         Snapshot["TerminalPane stamps terminal-model snapshots<br/>shared cells, stable line IDs and row signatures"]
         Roles["Logical lines and semantic roles<br/>command-mark snapshot version"]
         RowLayout["Row layout in oxideterm-gpui-terminal-view<br/>selection, cursor, links and theme"]
@@ -855,8 +855,8 @@ Terminal drawing passes through these boundaries:
 
 | Stage | Owner | Reuse and invalidation |
 |---|---|---|
-| Transport output and protocol parsing | `oxideterm-terminal`, `oxideterm-terminal-graphics`, `vte` and `alacritty_terminal` | Ordered graphics/control parsing feeds the text grid and graphics events. OSC payload scanning stops at BEL or ESC and preserves the storage limit and partial-input state. |
-| Grid and history | `alacritty_terminal` | Writable rows use dense cells. History can use repeated-tail or packed storage when beneficial; read-only iteration does not expand compact rows. |
+| Transport output and protocol parsing | `oxideterm-terminal`, `oxideterm-terminal-graphics`, `oxideterm-terminal-engine` and `vte` | Ordered graphics/control parsing feeds the text grid and graphics events. OSC payload scanning stops at BEL or ESC and preserves the storage limit and partial-input state. |
+| Grid and history | `oxideterm-terminal-engine-core` | Writable rows use dense cells. History can use repeated-tail or packed storage when beneficial; read-only iteration does not expand compact rows. |
 | Display snapshots | `oxideterm-terminal-model` defines the data; `oxideterm-terminal-emulator` builds snapshots from the grid | Rows share cell data through `Arc`, with stable line identities and paint-relevant signatures. |
 | Row layout and text shaping | `TerminalLayoutCache` in `oxideterm-gpui-terminal-view` | Row keys include content, selection, cursor, theme and highlight state. When a row changes, unchanged text runs can retain shaping and paint caches if text, column, cell count and complete style match. Font size, cell width and line height changes invalidate run reuse. |
 | Semantic roles | Terminal logical-line layout | Classification uses absolute logical-line ranges, active-input state and the immutable command-mark snapshot. A weak snapshot reference detects replacement without retaining command text. |
@@ -3434,7 +3434,7 @@ flowchart TB
 
 ## Native Crate Map
 
-The map groups responsibilities and shows how the native desktop host connects them. Short crate names omit the `oxideterm-` prefix except for `vte` and `alacritty_terminal`; the protocol helpers are packages in the plugin marketplace, outside the native app.
+The map groups responsibilities and shows how the native desktop host connects them. Short crate names omit the `oxideterm-` prefix except for `vte`; the protocol helpers are packages in the plugin marketplace, outside the native app.
 
 ```mermaid
 %%{init: {"layout": "dagre", "flowchart": {"nodeSpacing": 45, "rankSpacing": 75, "curve": "basis"}}}%%
@@ -3443,7 +3443,7 @@ flowchart TB
     SharedUI["gpui-shell / gpui-ui / gpui-platform<br/>workspace / theme"]
     FeatureViews["gpui-connections / gpui-settings-view / gpui-cloud-sync"]
     TerminalUI["gpui-terminal / gpui-terminal-view"]
-    Terminal["terminal / terminal-emulator / terminal-model<br/>vte / alacritty_terminal"]
+    Terminal["terminal / terminal-emulator / terminal-model<br/>terminal-engine / terminal-engine-core / vte"]
     Remote["ssh / topology / session-adapter<br/>sftp / ftp / forwarding"]
     FileViews["gpui-sftp / gpui-file-manager / gpui-forwards"]
     HostTools["gpui-host-tools / connection-monitor<br/>containers and Redis"]
@@ -3491,7 +3491,7 @@ flowchart TB
 | Shared GPUI components and platform helpers | `oxideterm-gpui-ui`, `oxideterm-gpui-platform`, `oxideterm-theme` |
 | Terminal rendering and terminal domain | `oxideterm-gpui-terminal`, `oxideterm-gpui-terminal-view`, `oxideterm-terminal`, `oxideterm-terminal-*` |
 | Command delivery and reusable quick commands | `oxideterm-gpui-command-sender`, `oxideterm-gpui-quick-commands`, `oxideterm-quick-commands` |
-| Terminal parsing, grid and history | Workspace forks of `vte` and `alacritty_terminal`; `oxideterm-terminal-emulator` builds snapshots from `oxideterm-terminal-model` rows and cells |
+| Terminal parsing, grid and history | `oxideterm-terminal-engine` orders text and graphics; `vte` parses bytes and `oxideterm-terminal-engine-core` owns ANSI, the grid and history; `oxideterm-terminal-emulator` builds snapshots from `oxideterm-terminal-model` rows and cells |
 | BLE terminal transport | `oxideterm-ble`, `oxideterm-terminal/src/session/ble.rs` |
 | Terminal modem transfers | `oxideterm-modem-transfer`, terminal modem worker integration |
 | SSH, node routing, reconnect | `oxideterm-ssh`, `oxideterm-topology`, `oxideterm-session-adapter`, `oxideterm-gpui-ssh-runtime` |

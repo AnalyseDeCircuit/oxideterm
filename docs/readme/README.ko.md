@@ -478,7 +478,7 @@ OxideTerm은 다음 오픈 소스 프로젝트를 기반으로 합니다:
 
 - [russh](https://github.com/warp-tech/russh)와 [aws-lc-rs](https://github.com/aws/aws-lc-rs): SSH 및 암호화
 - [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui): Zed의 GPU UI 프레임워크
-- [alacritty_terminal](https://github.com/alacritty/alacritty): 터미널 에뮬레이션(VT100–VT500)
+- [Alacritty](https://github.com/alacritty/alacritty): [OxideTerm 터미널 엔진](../../crates/terminal/oxideterm-terminal-engine/UPSTREAM.md)의 화면 관리, 네이티브 PTY 및 참조 테스트의 기반
 - [portable-pty](https://github.com/wez/wezterm/tree/main/pty): 로컬 셸, Windows에서는 ConPTY
 - [Tokio](https://tokio.rs): 비동기 런타임
 - [Wasmtime](https://wasmtime.dev/): WASM 플러그인 실행

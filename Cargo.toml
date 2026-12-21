@@ -139,7 +139,6 @@ members = [
   "crates/ui/oxideterm-render-policy",
   "crates/ui/oxideterm-theme",
 
-  "crates/vendor/alacritty-terminal",
   "crates/vendor/russh-sftp",
   "crates/vendor/vte",
 ]

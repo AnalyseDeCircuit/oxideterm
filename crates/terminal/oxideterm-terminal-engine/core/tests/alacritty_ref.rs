@@ -1,3 +1,4 @@
+// Adapted from alacritty_terminal 0.26.0, tests/ref.rs (Apache-2.0). See ../NOTICE.
 #![cfg(feature = "serde")]
 use serde::Deserialize;
 use serde_json as json;
@@ -6,12 +7,12 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::Path;
 
-use alacritty_terminal::event::{Event, EventListener};
-use alacritty_terminal::grid::{Dimensions, Grid};
-use alacritty_terminal::index::{Column, Line};
-use alacritty_terminal::term::cell::Cell;
-use alacritty_terminal::term::test::TermSize;
-use alacritty_terminal::term::{Config, Term};
+use oxideterm_terminal_engine_core::event::{Event, EventListener};
+use oxideterm_terminal_engine_core::grid::{Dimensions, Grid};
+use oxideterm_terminal_engine_core::index::{Column, Line};
+use oxideterm_terminal_engine_core::screen::cell::Cell;
+use oxideterm_terminal_engine_core::screen::test::TermSize;
+use oxideterm_terminal_engine_core::screen::{Config, Term};
 use oxideterm_terminal_engine_core::ansi;
 
 macro_rules! ref_tests {
@@ -19,7 +20,7 @@ macro_rules! ref_tests {
         $(
             #[test]
             fn $name() {
-                let test_dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/ref"));
+                let test_dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/alacritty"));
                 let test_path = test_dir.join(stringify!($name));
                 ref_test(&test_path);
             }

@@ -123,7 +123,7 @@ Desktop and Web use the same [section routes and order](../../crates/settings/ox
 | `KeybindingsScope(usize)` | Conditional | Lists only actions and scopes with handlers. The gateway does not list remote SFTP. Local file manager and preview actions remain listed when the browser supports authorized directory selection. |
 | `HelpVersion` | Listed | Shows the current Web build version, without the desktop update channel. |
 | `HelpDiagnostics` | Listed | Exports workspace mode, connection status, session count, and viewport and rendering information. The report does not read terminal text, paths, connection addresses, or credentials. |
-| `HelpTechStack` | Listed | Lists only what the Web build actually uses: Rust, GPUI, WebAssembly, wgpu, and alacritty_terminal. |
+| `HelpTechStack` | Listed | Lists only what the Web build actually uses: Rust, GPUI, WebAssembly, wgpu, and `oxideterm-terminal-engine`. |
 | `HelpResources` | Listed | The browser can open resource URLs. |
 | `HelpSafety` | Listed | Safety information remains available and does not grant local system privileges. |
 | `HelpLegal` | Listed | License and third-party documents can open within the page. |

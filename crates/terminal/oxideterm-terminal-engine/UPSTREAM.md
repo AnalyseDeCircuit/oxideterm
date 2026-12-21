@@ -1,44 +1,62 @@
-# OxideTerm Alacritty Terminal Vendor Patches
+# OxideTerm terminal engine: upstream sources and modifications
 
-This directory is an OxideTerm-maintained fork of the crates.io
-`alacritty_terminal` 0.26.0 package. Keep upstream formatting intact so future
-upgrades can distinguish OxideTerm's behavioral changes from the imported
-source.
+OxideTerm maintains the screen, grid, history and native PTY code derived
+from Alacritty. The workspace no longer includes or links a separate
+`alacritty_terminal` package. The reference recordings remain independent
+of the implementation under test.
 
 ## Exact Upstream Baseline
 
 - Repository: `https://github.com/alacritty/alacritty`
 - Upstream path: `alacritty_terminal`
 - Version: `0.26.0`
+- Authors: Christian Duerr, Joe Wilm and the Alacritty contributors
 - Commit: `94e7c8874e526b1e67b349d9ba30ddf81669119e`
 - Crates.io archive SHA-256: `bda177466b9524d59f1b12f0dd30b68696788e9992a7e959021c4a0ed96fcf59`
 - License: `Apache-2.0`
 - Imported: `2026-08-23`
 
-The original `LICENSE-APACHE`, upstream metadata and `Cargo.toml.orig` remain here.
-The active manifest keeps the reference event loop and fixtures. It forwards
-the original screen types and the serde/bench features to the single
-[engine core](../../terminal/oxideterm-terminal-engine/core/). This preserves the
-reference fixtures and history benchmark without a second implementation.
-The core retains the upstream license and its own modification notice. Its DA2
-response uses the original 0.26.0 compatibility version, not the workspace version.
+The original Apache-2.0 license text accompanies both [Engine Core](core/LICENSE-APACHE)
+and the [native PTY](../oxideterm-pty/LICENSE-APACHE). Their modification notices
+are [here](core/NOTICE) and [here](../oxideterm-pty/NOTICE). Native distributions
+include [ALACRITTY-LICENSE-APACHE](../../../licenses/third-party/ALACRITTY-LICENSE-APACHE)
+and credit Alacritty as adapted source, independently of Cargo dependency discovery.
 
-Paths in the screen inventory below are relative to the engine core, which
-also owns the shared FairMutex. Native tty and thread sources now live in
-[oxideterm-pty](../../terminal/oxideterm-pty/). Unix poll tokens are public
-so both loops use the same values. The Unix account lookup now checks the
-status and result before accessing the initialized passwd entry; the existing
-lookup test checks the lifetime boundary for borrowed strings. ConPTY uses a local size conversion
-because WindowSize and COORD are now both external types. The reference
-package re-exports the adapter; production sessions depend on it directly.
+## Maintained boundaries
+
+- [Engine Core](core/src/lib.rs) owns the screen, grid, history, selection,
+  event types and shared FairMutex. The DA2 compatibility response uses
+  0.26.0 rather than the workspace version.
+- [oxideterm-pty](../oxideterm-pty/) owns native TTY and thread code. Unix
+  poll tokens are public. Account lookup checks both the return status and
+  result pointer before reading passwd data, with a lifetime regression test.
+  ConPTY uses a local conversion between external WindowSize and COORD types.
+- [LocalGraphicsEventLoop](../oxideterm-terminal/src/local_graphics_event_loop.rs)
+  adapts the PTY loop for ordered graphics interception. E19 removed the
+  unused reference event loop, its type re-exports and upstream package metadata.
+- The [ANSI interpreter](core/src/ansi/mod.rs) was adapted separately from
+  `alacritty/vte` 0.15.0, revision `3b3da71c34cc1256c7e20981cf03f8eb95e08ffc`.
+  Its source file carries an Apache-2.0 notice. See the [VTE patch inventory](../../vendor/vte/OXIDETERM_PATCHES.md)
+  for the remaining byte parser and the [display attributes](attributes/).
+
+## Reference data and measurements (E19)
+
+[alacritty_ref](core/tests/alacritty_ref.rs) replays all 45 [reference cases](core/tests/fixtures/alacritty/)
+through the production ANSI processor and screen. Each case keeps the original
+`alacritty.recording`, `config.json`, `size.json` and `grid.json`. Never derive
+expected grids from the implementation being checked. The integration test
+requires the default `serde` feature.
+
+[history](core/benches/history.rs) is OxideTerm's benchmark driver. Its inputs,
+sample loops, allocation counters and output are unchanged. In the workspace
+bench profile, moving the **driver** from the old package to Engine Core
+changes its optimization level from `s` to `3`; Engine Core already used `3`.
+Use a common driver and profile on both revisions or establish a new
+baseline before attributing a throughput difference to implementation changes.
 
 ## Local Patch Inventory
 
-- The reference event loop (`src/event_loop.rs`), `tests/ref.rs` and
-  `benches/history.rs` use the [engine ANSI processor](../../terminal/oxideterm-terminal-engine/core/src/ansi/processor.rs)
-  and the same Handler as production. This package no longer depends on or
-  re-exports VTE. The [parser patch inventory](../vte/OXIDETERM_PATCHES.md)
-  records the interpreter split and attribution.
+Paths below are relative to [Engine Core](core/).
 
 - `src/screen/handler.rs` reports saved-history clears at semantic dispatch,
   not via an independent raw CSI search. Indexed CRLF batches feed one scroll
@@ -130,6 +148,5 @@ package re-exports the adapter; production sessions depend on it directly.
   without rollback transactions, preserving a single coordinate space across
   Sixel/Kitty graphics, shell integration, and history compaction.
 
-The maintained boundary includes the ASCII write path and compact row storage,
-including its scrolling, reflow, and read adapters. Protocol interpretation,
-terminal modes, and logical cell contents continue to follow upstream behavior.
+The reference fixtures protect the recorded upstream behaviors. OxideTerm
+extensions and storage-specific invariants have separate tests in Engine Core.

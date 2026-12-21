@@ -4,12 +4,12 @@ use std::hint::black_box;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
-use alacritty_terminal::event::VoidListener;
-use alacritty_terminal::grid::{CellView, Dimensions, HistoryStorage};
-use alacritty_terminal::index::{Column, Direction, Line, Point, Side};
-use alacritty_terminal::term::cell::PackedHistory;
-use alacritty_terminal::term::search::RegexSearch;
-use alacritty_terminal::term::{Config, Term, UnicodeWidthPolicy};
+use oxideterm_terminal_engine_core::event::VoidListener;
+use oxideterm_terminal_engine_core::grid::{CellView, Dimensions, HistoryStorage};
+use oxideterm_terminal_engine_core::index::{Column, Direction, Line, Point, Side};
+use oxideterm_terminal_engine_core::screen::cell::PackedHistory;
+use oxideterm_terminal_engine_core::screen::search::RegexSearch;
+use oxideterm_terminal_engine_core::screen::{Config, Term, UnicodeWidthPolicy};
 use oxideterm_terminal_engine_core::ansi::Processor;
 
 struct TrackedAllocator;
@@ -394,7 +394,7 @@ fn main() {
             if sample != 0 {
                 println!(
                     "{name},{sample},{},{retained},{after_read},{resize_peak},{fill},{steady},{read},{resize},{search},{after_resize},{after_search},{reverse_search},{narrow},{encode}",
-                    std::mem::size_of::<alacritty_terminal::term::cell::Cell>()
+                    std::mem::size_of::<oxideterm_terminal_engine_core::screen::cell::Cell>()
                 );
             }
             black_box(term);

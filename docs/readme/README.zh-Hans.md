@@ -478,7 +478,7 @@ OxideTerm 基于以下开源项目构建：
 
 - [russh](https://github.com/warp-tech/russh) 和 [aws-lc-rs](https://github.com/aws/aws-lc-rs)：SSH 协议与加密
 - [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui)：来自 Zed 编辑器的 GPU 加速界面框架
-- [alacritty_terminal](https://github.com/alacritty/alacritty)：终端模拟（VT100–VT500）
+- [Alacritty](https://github.com/alacritty/alacritty)：[OxideTerm 终端引擎](../../crates/terminal/oxideterm-terminal-engine/UPSTREAM.md)的屏幕、原生 PTY 和参考测试源自该项目
 - [portable-pty](https://github.com/wez/wezterm/tree/main/pty)：本地 Shell，在 Windows 上使用 ConPTY
 - [Tokio](https://tokio.rs)：异步运行时
 - [Wasmtime](https://wasmtime.dev/)：运行 WASM 插件

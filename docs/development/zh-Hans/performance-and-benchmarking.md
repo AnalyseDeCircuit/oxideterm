@@ -8,7 +8,7 @@
 
 | 现象 | 从哪里开始 | 测量范围 |
 | --- | --- | --- |
-| 输出到达终端网格耗时过长 | [`terminal_pipeline`](../../../crates/terminal/oxideterm-terminal/benches/terminal_pipeline.rs)、[`history`](../../../crates/vendor/alacritty-terminal/benches/history.rs)或[进程到 PTY 的负载](#终端基准测试负载) | 分辨解析与网格处理耗时、录制回放流水线耗时，以及进程到 PTY 的吞吐量。三者均不测量实际显示呈现。 |
+| 输出到达终端网格耗时过长 | [`terminal_pipeline`](../../../crates/terminal/oxideterm-terminal/benches/terminal_pipeline.rs)、[`history`](../../../crates/terminal/oxideterm-terminal-engine/core/benches/history.rs)或[进程到 PTY 的负载](#终端基准测试负载) | 分辨解析与网格处理耗时、录制回放流水线耗时，以及进程到 PTY 的吞吐量。三者均不测量实际显示呈现。 |
 | 滚动、选择或缓存预热后的重绘发生卡顿 | 先测 [`terminal_render`](../../../crates/terminal/oxideterm-gpui-terminal/benches/terminal_render.rs)，再测受影响的原生渲染器 | 在无头环境中测量布局和场景构建；随后在受影响的平台上验证用户实际看到的画面。 |
 | 图像集中到达或播放动画时，保留的内存过多 | [`graphics_ingress`](../../../crates/terminal/oxideterm-terminal-graphics/benches/graphics_ingress.rs) 和 [`image_cache`](../../../crates/terminal/oxideterm-gpui-terminal/benches/image_cache.rs) | 协议扫描和宿主侧缓存开销。GPU 内存和播放功耗需单独测量。 |
 | SSH 输出或文件操作等待 I/O | [SSH 解析阶段](ssh-terminal-parsing.md)或受影响的[运行时所有者](runtime-ownership.md) | 区分通道交付、工作任务完成、界面应用结果和显示呈现。测量文件操作时，记录端点、文件大小和网络条件。 |
@@ -36,6 +36,15 @@ cargo bench --locked -p oxideterm-gpui-terminal --features bench --bench termina
 脚本按需准备测试数据，执行预热和正式测量，并在 `benchmark/results/` 下写入 JSONL、JSON 和 Markdown 摘要。进程到 PTY 的吞吐量不衡量渲染完成时间、输入延迟或远程网络性能。
 
 做前后对比时，固定测试数据大小、预热次数、正式测量次数、终端尺寸、渲染器配置、字体、主题、回滚缓冲区设置、电源模式和机器。随结果一起记录基线提交和本次测量所用的提交。
+
+### 历史基准与兼容性测试
+
+```sh
+cargo test --locked -p oxideterm-terminal-engine-core --test alacritty_ref
+cargo bench --locked -p oxideterm-terminal-engine-core --features bench --bench history
+```
+
+参考测试使用独立的录制数据和预期网格，不运行基准。下文的历史基准命令已更新为现有入口，历史测量值保持原样。E19 迁移后，基准驱动的优化等级从 `s` 变为 `3`，内核本身仍为 `3`。跨版本对照要统一驱动和优化等级，或重新测量基线。
 
 ### 终端输出经过哪些处理环节
 
@@ -409,7 +418,7 @@ cargo test -p oxideterm-gpui-terminal search
 本地原始结果：`target/memory-evaluation/history-before.csv`、`history-candidate.csv`、`history-palette.csv`、`tabs-before.txt`、`tabs-after.txt` 和 `animation-baseline.txt`。未采用的直接查调色板补丁在同一目录下，文件名为 `rejected-palette.patch`。
 
 ```sh
-cargo bench -p alacritty_terminal --bench history
+cargo bench -p oxideterm-terminal-engine-core --features bench --bench history
 cargo bench -p oxideterm-gpui-terminal --features bench --bench terminal_render -- \
   'terminal_(tab_switch_frame|playback_output_frame)' \
   --sample-size 10 --warm-up-time 1 --measurement-time 2
@@ -417,7 +426,7 @@ cargo bench -p oxideterm-gpui-terminal --features bench --bench terminal_render 
 
 ### 批量将 ASCII 写入历史记录（2026-11-27）
 
-`cargo bench -p alacritty_terminal --bench history -- --plain` 对采用 CRLF 行尾的纯文本基准测量解析器与网格。它按 16 KiB 一次读取约 16 MiB 数据，送入使用默认回滚缓冲区的 120 列、40 行终端。在同一台机器上，预热一次后运行五次，中位数从 **320.84 MiB/s 提升到 820.51 MiB/s（2.56×）**。两次测量均使用优化后的 bench 配置。
+`cargo bench -p oxideterm-terminal-engine-core --features bench --bench history -- --plain` 对采用 CRLF 行尾的纯文本基准测量解析器与网格。它按 16 KiB 一次读取约 16 MiB 数据，送入使用默认回滚缓冲区的 120 列、40 行终端。在同一台机器上，预热一次后运行五次，中位数从 **320.84 MiB/s 提升到 820.51 MiB/s（2.56×）**。两次测量均使用优化后的 bench 配置。
 
 单独处理开头未凑完整的行后，一次读取中的余下内容即可走批量路径。该批次内移出屏幕的行直接写入历史；最后仍可见的行继续使用可写单元格。较早的桌面运行（2026-11-23，本地报告 `20261123T062729Z-23183`）测得进程到 PTY 的吞吐量为 187.035 MiB/s，此处没有重测该层。
 
@@ -444,7 +453,7 @@ cargo bench --locked -p oxideterm-terminal --bench terminal_pipeline -- \
 第三阶段以完成后的八字节实现为基线，在编辑生产代码之前已将基线保存到 `target/text-history/baseline-src/` 和 `phase2.patch`。两个版本均在同一台 Apple M5 上测量，使用 ARM64 macOS 26.6.2、Rust 1.97.0 和优化 bench 配置，预热一次后采五个样本。以下数值为中位数；每 MB 表示请求了 1,000,000 字节的堆内存。
 
 ```sh
-cargo bench --locked -p alacritty_terminal --bench history
+cargo bench --locked -p oxideterm-terminal-engine-core --features bench --bench history
 cargo bench --locked -p oxideterm-terminal --bench history_search
 ```
 
@@ -506,7 +515,7 @@ cargo bench --locked -p oxideterm-terminal --bench history_search
 
 第二阶段的基线是下文完成后的重复行尾实现，而非原始的上游网格。源码快照保留在本地 `target/packed-history/tail-baseline-src/`，基线测试程序位于 `target/packed-history/baseline-harness.rs`。基准新增确定性的伪随机满行、各段长 40 列且共用八种前景色的文本、每列 RGB 色各异的文本，以及每四列一组、含一个组合记号的中日韩字符与 ASCII 混合文本。每行以 SGR 重置和 CRLF 结尾。这些输入不同于第一阶段的重复数字语料，因此请使用本节的成对基线。
 
-运行 `cargo bench --locked -p alacritty_terminal --bench history`。硬件、工具链、历史行上限、屏幕高度、预热和五次测量采样均与第一阶段相同。每个样本先填满 20,000 历史行，再写入 20,040 行，读取留存文本，在整个缓冲区中查找不命中的正则，随后把列宽加倍再恢复。搜索测量的是内核的 `RegexSearch` 遍历，不是桌面后台搜索界面。
+运行 `cargo bench --locked -p oxideterm-terminal-engine-core --features bench --bench history`。硬件、工具链、历史行上限、屏幕高度、预热和五次测量采样均与第一阶段相同。每个样本先填满 20,000 历史行，再写入 20,040 行，读取留存文本，在整个缓冲区中查找不命中的正则，随后把列宽加倍再恢复。搜索测量的是内核的 `RegexSearch` 遍历，不是桌面后台搜索界面。
 
 | 负载 | 留存堆内存：前 → 后（MB） | 稳态输出：前 → 后（ms） | 搜索：前 → 后（ms） | 列宽加倍再恢复：前 → 后（ms） |
 | --- | ---: | ---: | ---: | ---: |
@@ -532,7 +541,7 @@ cargo bench --locked -p oxideterm-terminal --bench history_search
 第一阶段的历史记录基准直接测试解析器和网格，不启动桌面应用。下文归档的测量使用原来的三场景测试程序；现在该命令运行扩展后的第二阶段负载：
 
 ```sh
-cargo bench --locked -p alacritty_terminal --bench history
+cargo bench --locked -p oxideterm-terminal-engine-core --features bench --bench history
 ```
 
 基线：`f2593f3bd6d950b5a4bd8be88c2932e82a69bd25`，在改变存储前加入同一个基准测试程序。环境：Apple M5、ARM64、macOS 26.6.2、Rust 1.97.0，以及 Cargo 的优化 bench 配置。每个场景使用 40 屏幕行，历史上限为 20,000 行。预热一次后采五个样本。短行含 66 个 ASCII 字符，满行含 400 个。每个样本先在终端填入 20,040 行，达到历史上限后再写入 20,040 行；随后读取所有留存行，把列数加倍再恢复。

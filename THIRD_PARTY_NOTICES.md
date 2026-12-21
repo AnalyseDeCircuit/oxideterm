@@ -2,21 +2,21 @@
 
 This file lists third-party Rust crates and detected licenses, including transitive dependencies.
 It is generated from `cargo deny list -f json -l crate`.
-Generated: 2026-12-19T08:27:36.606986Z
+Generated: 2026-12-21T16:31:22.353977Z
 
 ## Summary
 
-- MIT: 1038
-- Apache-2.0: 831
+- MIT: 1042
+- Apache-2.0: 832
 - Apache-2.0 WITH LLVM-exception: 58
-- Zlib: 44
+- Zlib: 45
 - BSD-3-Clause: 22
 - Unicode-3.0: 22
 - MPL-2.0: 20
+- ISC: 12
 - Unlicense: 11
 - BSD-2-Clause: 10
-- ISC: 10
-- CC0-1.0: 6
+- CC0-1.0: 7
 - MIT-0: 4
 - BSL-1.0: 3
 - LGPL-2.1-or-later: 2
@@ -64,7 +64,6 @@ This section is a review prompt for binary distribution; it does not replace leg
 | agent-client-protocol-schema | 1.5.0 | Apache-2.0 | https://crates.io/crates/agent-client-protocol-schema |
 | ahash | 0.8.12 | MIT, Apache-2.0 | https://crates.io/crates/ahash |
 | aho-corasick | 1.1.4 | Unlicense, MIT | https://crates.io/crates/aho-corasick |
-| alacritty_terminal | 0.26.0 | Apache-2.0 | vendored in repository |
 | aligned | 0.4.3 | MIT, Apache-2.0 | https://crates.io/crates/aligned |
 | aligned-vec | 0.6.4 | MIT | https://crates.io/crates/aligned-vec |
 | alloca | 0.4.0 | MIT | https://crates.io/crates/alloca |
@@ -471,6 +470,8 @@ This section is a review prompt for binary distribution; it does not replace leg
 | imagesize | 0.15.0 | MIT | https://crates.io/crates/imagesize |
 | imgref | 1.12.1 | CC0-1.0, Apache-2.0 | https://crates.io/crates/imgref |
 | indexmap | 2.14.0 | Apache-2.0, MIT | https://crates.io/crates/indexmap |
+| inotify | 0.11.5 | ISC | https://crates.io/crates/inotify |
+| inotify-sys | 0.1.8 | ISC | https://crates.io/crates/inotify-sys |
 | inout | 0.1.4 | MIT, Apache-2.0 | https://crates.io/crates/inout |
 | inout | 0.2.2 | MIT, Apache-2.0 | https://crates.io/crates/inout |
 | instant-distance | 0.6.1 | MIT, Apache-2.0 | https://crates.io/crates/instant-distance |
@@ -509,6 +510,8 @@ This section is a review prompt for binary distribution; it does not replace leg
 | keyring | 3.6.3 | MIT, Apache-2.0 | https://crates.io/crates/keyring |
 | khronos-egl | 6.0.0 | MIT, Apache-2.0 | https://crates.io/crates/khronos-egl |
 | khronos_api | 3.1.0 | Apache-2.0 | https://crates.io/crates/khronos_api |
+| kqueue | 1.2.1 | MIT | https://crates.io/crates/kqueue |
+| kqueue-sys | 1.1.2 | MIT | https://crates.io/crates/kqueue-sys |
 | kstring | 2.0.2 | MIT, Apache-2.0 | https://crates.io/crates/kstring |
 | kube | 5.1.0 | Apache-2.0 | https://crates.io/crates/kube |
 | kube-client | 5.1.0 | Apache-2.0 | https://crates.io/crates/kube-client |
@@ -585,7 +588,9 @@ This section is a review prompt for binary distribution; it does not replace leg
 | nom | 7.1.3 | MIT | https://crates.io/crates/nom |
 | nom | 8.0.0 | MIT | https://crates.io/crates/nom |
 | noop_proc_macro | 0.3.0 | MIT | https://crates.io/crates/noop_proc_macro |
+| notify | 8.2.2 | CC0-1.0 | https://crates.io/crates/notify |
 | notify-rust | 4.18.0 | MIT, Apache-2.0 | https://crates.io/crates/notify-rust |
+| notify-types | 2.3.1 | MIT, Apache-2.0 | https://crates.io/crates/notify-types |
 | ntapi | 0.4.3 | Apache-2.0, MIT | https://crates.io/crates/ntapi |
 | nu-ansi-term | 0.50.3 | MIT | https://crates.io/crates/nu-ansi-term |
 | num | 0.4.3 | MIT, Apache-2.0 | https://crates.io/crates/num |
@@ -618,6 +623,7 @@ This section is a review prompt for binary distribution; it does not replace leg
 | objc2-core-graphics | 0.3.2 | Zlib, Apache-2.0, MIT | https://crates.io/crates/objc2-core-graphics |
 | objc2-core-image | 0.3.2 | Zlib, Apache-2.0, MIT | https://crates.io/crates/objc2-core-image |
 | objc2-core-media | 0.3.2 | Zlib, Apache-2.0, MIT | https://crates.io/crates/objc2-core-media |
+| objc2-core-services | 0.3.2 | Zlib, Apache-2.0, MIT | https://crates.io/crates/objc2-core-services |
 | objc2-core-text | 0.3.2 | Zlib, Apache-2.0, MIT | https://crates.io/crates/objc2-core-text |
 | objc2-core-video | 0.3.2 | Zlib, Apache-2.0, MIT | https://crates.io/crates/objc2-core-video |
 | objc2-encode | 4.1.0 | MIT | https://crates.io/crates/objc2-encode |
@@ -1259,6 +1265,7 @@ This section is a review prompt for binary distribution; it does not replace leg
 
 | Component | Source Revision | License | License File |
 |---|---|---|---|
+| Alacritty (alacritty_terminal 0.26.0): terminal engine, native PTY and reference fixtures | 94e7c8874e526b1e67b349d9ba30ddf81669119e | Apache-2.0 | ALACRITTY-LICENSE-APACHE |
 | Microsoft Terminal text contrast and gamma correction | 1283c0f5b99a2961673249fa77c6b986efb5086c | MIT | MICROSOFT-TERMINAL-LICENSE-MIT |
 
 ## Bundled Fonts / Assets

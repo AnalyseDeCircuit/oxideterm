@@ -254,19 +254,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "alacritty_terminal"
-version = "0.26.0"
-dependencies = [
- "libc",
- "log",
- "oxideterm-pty",
- "oxideterm-terminal-engine-core",
- "polling",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "aligned"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

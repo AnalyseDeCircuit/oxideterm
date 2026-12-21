@@ -39,11 +39,12 @@ const HELP_ISSUES_URL: &str = "https://github.com/AnalyseDeCircuit/oxideterm/iss
 const HELP_WECHAT_GROUP_URL: &str = "https://github.com/AnalyseDeCircuit/oxideterm/issues/752";
 const HELP_DISCUSSIONS_URL: &str = "https://github.com/AnalyseDeCircuit/oxideterm/discussions";
 // Product and library names stay untranslated so every locale uses their canonical spelling.
+const TERMINAL_ENGINE_BADGE: (&str, u32) = ("oxideterm-terminal-engine", 0xf46d01);
 const HELP_TECH_BADGES: [(&str, u32); 14] = [
     ("Rust", 0xf97316),
     ("GPUI", 0x38bdf8),
     ("Tokio", 0x3b82f6),
-    ("alacritty_terminal", 0xf46d01),
+    TERMINAL_ENGINE_BADGE,
     ("russh", 0xeab308),
     ("rustls / aws-lc-rs", 0x10b981),
     ("tree-sitter", 0x14b8a6),
@@ -160,7 +161,7 @@ impl HelpPresentation<'_> {
                 ("GPUI", 0x38bdf8),
                 ("WebAssembly", 0xa855f7),
                 ("wgpu", 0x3b82f6),
-                ("alacritty_terminal", 0xf46d01),
+                TERMINAL_ENGINE_BADGE,
             ]),
             _ => self.section(section, cx),
         }

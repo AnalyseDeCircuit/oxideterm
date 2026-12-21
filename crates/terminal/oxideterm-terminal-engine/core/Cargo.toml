@@ -17,6 +17,15 @@ serde = [
     "oxideterm-terminal-attributes/serde",
 ]
 
+[[test]]
+name = "alacritty_ref"
+required-features = ["serde"]
+
+[[bench]]
+name = "history"
+harness = false
+required-features = ["bench"]
+
 [dependencies]
 arrayvec = "0.7"
 cursor-icon = { version = "1.0.0", default-features = false }

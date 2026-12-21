@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //
 // This module adapts the PTY event-loop structure used by alacritty_terminal
-// (Apache-2.0 OR MIT) so OxideTerm can intercept graphics protocols between
-// PTY reads and the ANSI parser. The graphics interception, event routing, and
-// public integration points are OxideTerm-specific.
+// (Apache-2.0; see the engine UPSTREAM.md) so OxideTerm can intercept
+// graphics protocols between PTY reads and the ANSI parser. The graphics
+// interception, event routing, and public integration points are OxideTerm-specific.
 
 use std::{
     borrow::Cow,

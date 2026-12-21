@@ -123,7 +123,7 @@
 | `KeybindingsScope(usize)` | 按状态显示 | 仅展示有处理程序的动作与范围；网关不列出远端 SFTP；浏览器支持授权目录选择时，仍列出本机文件管理和预览。 |
 | `HelpVersion` | 列入 | 显示当前 Web 构建版本，不提供桌面更新通道。 |
 | `HelpDiagnostics` | 列入 | 导出工作区模式、连接状态、会话数量、视口与渲染信息。报告不读取终端文字、路径、连接地址或凭据。 |
-| `HelpTechStack` | 列入 | 只列出网页实际使用的 Rust、GPUI、WebAssembly、wgpu 和 alacritty_terminal。 |
+| `HelpTechStack` | 列入 | 只列出网页实际使用的 Rust、GPUI、WebAssembly、wgpu 和 `oxideterm-terminal-engine`。 |
 | `HelpResources` | 列入 | 资源：URL 可交给浏览器打开。 |
 | `HelpSafety` | 列入 | 安全：保留帮助信息，不因此获得本地系统权限。 |
 | `HelpLegal` | 列入 | 许可：可在页内打开许可与第三方文档。 |

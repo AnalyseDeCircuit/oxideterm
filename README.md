@@ -474,7 +474,7 @@ OxideTerm is built on these open source projects:
 
 - [russh](https://github.com/warp-tech/russh) and [aws-lc-rs](https://github.com/aws/aws-lc-rs): SSH protocol and cryptography
 - [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui): GPU-accelerated UI framework from the Zed editor
-- [alacritty_terminal](https://github.com/alacritty/alacritty): terminal emulation (VT100–VT500)
+- [Alacritty](https://github.com/alacritty/alacritty): source of the screen, native PTY and reference tests adapted for the [OxideTerm terminal engine](crates/terminal/oxideterm-terminal-engine/UPSTREAM.md)
 - [portable-pty](https://github.com/wez/wezterm/tree/main/pty): local shells, using ConPTY on Windows
 - [Tokio](https://tokio.rs): async runtime
 - [Wasmtime](https://wasmtime.dev/): runs WASM plugins

@@ -47,7 +47,7 @@ oxideterm-terminal (会话)       oxideterm-terminal-emulator (快照 / Web)
 
 - [Unicode](core/src/unicode/mod.rs) 同时服务于批写和历史编码。测宽结果由[写屏](core/src/screen/batch.rs)和[历史](core/src/history/text.rs)复用；SIMD 只处理满足前置条件的完整区间，保留标量尾部和不支持架构的原路径。双向排版仍由显示层负责。
 - [屏幕](core/src/screen/mod.rs)拥有模式、光标、选区和[网格](core/src/grid/mod.rs)。[历史存储](core/src/history/mod.rs)提供密集行、紧凑行和只读迭代；[分页与重排](core/src/grid/archive.rs)必须与网格的环形存储一起操作。
-- 来源和许可见 [NOTICE](core/NOTICE) 及 [vendor 变更清单](../../vendor/alacritty-terminal/OXIDETERM_PATCHES.md)。原有上游接口留在参考夹具包，引用同一组类型。为便于核对上游，ANSI 的单个 `Handler` 实现保留在一个文件内；拆出的输入、批写、损伤和测试独立维护。核心包版本不改变终端的 DA2 兼容标识。
+- 来源和许可见 [NOTICE](core/NOTICE) 及 [上游来源与修改记录](UPSTREAM.md)。为便于核对上游，ANSI 的单个 `Handler` 实现保留在一个文件内；拆出的输入、批写、损伤和测试独立维护。核心包版本不改变终端的 DA2 兼容标识。
 
 ## 图形与增量更新（E3）
 
@@ -65,11 +65,11 @@ oxideterm-terminal (会话)       oxideterm-terminal-emulator (快照 / Web)
 
 屏幕、历史、事件、选区和锁来自引擎；[显示属性](attributes/src/lib.rs)由解析器、图形和快照共同引用，不在单元格热路径做转换。[流观察器](core/src/stream.rs)只向日志提供可打印文本，向 Mosh 状态同步提供控制序列与 UTF-8 边界。解析器对象和回调协议留在引擎内部。
 
-[原生 PTY](../oxideterm-pty/src/lib.rs)保留 Unix、ConPTY、子进程退出和轮询令牌。桌面会话负责调度它，Web 不依赖它。vendor 的 `alacritty_terminal` 只供上游参考用例和历史基准，不再是应用依赖。VTE 仍是引擎内部使用的解析器，变更见[清单](../../vendor/vte/OXIDETERM_PATCHES.md)。
+[原生 PTY](../oxideterm-pty/src/lib.rs)保留 Unix、ConPTY、子进程退出和轮询令牌。桌面会话负责调度它，Web 不依赖它。VTE 仍是引擎内部使用的解析器，变更见[清单](../../vendor/vte/OXIDETERM_PATCHES.md)。
 
 ## ANSI 控制语义（E6–E10）
 
-`TerminalParser` 持有 [ANSI Processor](core/src/ansi/processor.rs)。VTE 负责字节状态机、跨片 UTF-8、参数和批量扫描；Processor 将回调解释为 [Handler](core/src/ansi/handler.rs) 操作，由[屏幕](core/src/screen/handler.rs)执行。原生事件循环、参考用例和历史基准也使用这套接口。修改控制语义时从 [ansi](core/src/ansi/mod.rs) 入手，不需要修改 VTE。
+`TerminalParser` 持有 [ANSI Processor](core/src/ansi/processor.rs)。VTE 负责字节状态机、跨片 UTF-8、参数和批量扫描；Processor 将回调解释为 [Handler](core/src/ansi/handler.rs) 操作，由[屏幕](core/src/screen/handler.rs)执行。本地终端、参考用例和历史基准使用同一套控制语义。修改控制语义时从 [ansi](core/src/ansi/mod.rs) 入手，不需要修改 VTE。
 
 | 控制序列 | 处理范围 |
 | --- | --- |
@@ -100,3 +100,14 @@ oxideterm-terminal (会话)       oxideterm-terminal-emulator (快照 / Web)
 - **输入**：图形预检同时排除 OSC 和残缺的 ESC。编码检测只借出完整有效的 UTF-8，供提示、触发器及 ANSI 处理共用。`ShellInput` 要求切片地址和长度都相同。转换编码、换行或缓冲区后不沿用原切片的结论；未由图形入口组帧的跨包 OSC 由 Shell 扫描器处理。
 - **行与列**：解析器借出至多 256 个 CRLF 结束偏移，屏幕依据偏移读原文，延迟滚入历史不再保存另一份行队列。测宽时记住最多两段双宽区间和三字节条件，写屏、短行和文本历史共用。偏移超出范围或区间过碎时按字符处理；含四字节宽字符的区间仍校验 SIMD 分组。行索引和测宽信息只在同步调用中存活。
 - **历史与快照**：从首个样式变化处继续判断 ASCII 分段和直接颜色布局。快照在同一迭代器中去掉默认尾部并读取内容，非默认的重复尾格、软折行和宽字符占位保留。
+
+## 上游兼容性与历史基准（E19）
+
+OxideTerm 独立维护从 Alacritty 演化而来的终端引擎，不再依赖 `alacritty_terminal`。本地 PTY 使用 [LocalGraphicsEventLoop](../oxideterm-terminal/src/local_graphics_event_loop.rs)。[参考测试](core/tests/alacritty_ref.rs)直接使用 Engine Core，将 45 组原始录制的回放结果与保存的网格逐格比较。迁移时不得改写录制内容或重新生成预期网格。
+
+```sh
+cargo test --locked -p oxideterm-terminal-engine-core --test alacritty_ref
+cargo bench --locked -p oxideterm-terminal-engine-core --features bench --bench history
+```
+
+[历史基准](core/benches/history.rs)的输入、计量方式和采样次数不变。迁移后基准驱动本身的优化等级从 `s` 变为 `3`，内核原本就是 `3`。跨迁移版本比较时，应统一驱动和优化等级，或重新建立基线。

@@ -27,7 +27,6 @@ PERMISSIVE_LICENSES = {
 }
 
 VENDORED_WORKSPACE_PACKAGES = {
-    "alacritty_terminal",
     "gpui",
     "gpui_platform_apple",
     "gpui_renderer_d3d11",
@@ -41,6 +40,7 @@ VENDORED_WORKSPACE_PACKAGES = {
     "zed-xim-parser",
     "zed-xim",
 }
+ALACRITTY_TERMINAL_REVISION = "94e7c8874e526b1e67b349d9ba30ddf81669119e"
 MICROSOFT_TERMINAL_REVISION = "1283c0f5b99a2961673249fa77c6b986efb5086c"
 
 
@@ -102,7 +102,7 @@ def cargo_deny_license_data(cwd: Path) -> dict[str, dict[str, list[str]]]:
 def workspace_package_names(cwd: Path) -> set[str]:
     # `cargo deny list` includes local workspace packages. Third-party notices
     # should describe external/vendor obligations, not OxideTerm's own GPL
-    # crates. Keep vendored workspace packages such as alacritty_terminal:
+    # crates. Keep vendored workspace packages such as vte:
     # those are local paths, but still third-party attribution obligations.
     completed = subprocess.run(
         ["cargo", "metadata", "--no-deps", "--format-version", "1"],
@@ -210,6 +210,12 @@ def bundled_asset_notices(cwd: Path) -> list[BundledAssetNotice]:
 def adapted_source_notices(cwd: Path) -> list[AdaptedSourceNotice]:
     """Describe source-derived code that cargo metadata cannot attribute."""
     sources = [
+        AdaptedSourceNotice(
+            component="Alacritty (alacritty_terminal 0.26.0): terminal engine, native PTY and reference fixtures",
+            source_revision=ALACRITTY_TERMINAL_REVISION,
+            license_name="Apache-2.0",
+            license_file="ALACRITTY-LICENSE-APACHE",
+        ),
         AdaptedSourceNotice(
             component="Microsoft Terminal text contrast and gamma correction",
             source_revision=MICROSOFT_TERMINAL_REVISION,

@@ -805,8 +805,8 @@ flowchart TB
         Transport["oxideterm-terminal<br/>本地 PTY 与 SSH 终端后端"]
         Ingress["oxideterm-terminal-graphics 中的 GraphicsIngress<br/>按序输出终端字节与图像事件"]
         ShellMarks["解码文本并扫描 Shell 集成标记<br/>录制过滤私有 OSC"]
-        Parser["vte ANSI 处理器<br/>共用 oxideterm-terminal-emulator 组件"]
-        TextGrid["alacritty_terminal<br/>屏幕网格与紧凑历史存储"]
+        Parser["vte 字节解析器<br/>Engine Core 解释 ANSI 控制序列"]
+        TextGrid["oxideterm-terminal-engine-core<br/>屏幕网格与紧凑历史存储"]
         Snapshot["TerminalPane 为 terminal-model 快照标记代次<br/>共享单元格、稳定行 ID 与内容签名"]
         Roles["逻辑行与语义角色<br/>命令标记快照版本"]
         RowLayout["oxideterm-gpui-terminal-view 行布局<br/>选择区、光标、链接与主题"]
@@ -850,8 +850,8 @@ flowchart TB
 
 | 阶段 | 负责模块 | 复用与失效规则 |
 |---|---|---|
-| 传输输出与协议解析 | `oxideterm-terminal`、`oxideterm-terminal-graphics`、`vte` 和 `alacritty_terminal` | 图像与控制序列按顺序解析，更新文本网格并产生图像事件。OSC 载荷批量扫描在 BEL 或 ESC 处停止，保留存储上限和分块输入状态。 |
-| 网格与历史 | `alacritty_terminal` | 可写行使用完整单元格数组。历史行在有收益时采用重复尾部或打包存储；只读遍历不展开压缩行。 |
+| 传输输出与协议解析 | `oxideterm-terminal`、`oxideterm-terminal-graphics`、`oxideterm-terminal-engine` 和 `vte` | 图像与控制序列按顺序解析，更新文本网格并产生图像事件。OSC 载荷批量扫描在 BEL 或 ESC 处停止，保留存储上限和分块输入状态。 |
+| 网格与历史 | `oxideterm-terminal-engine-core` | 可写行使用完整单元格数组。历史行在有收益时采用重复尾部或打包存储；只读遍历不展开压缩行。 |
 | 显示快照 | `oxideterm-terminal-model` 定义数据；`oxideterm-terminal-emulator` 从网格生成快照 | 行通过 `Arc` 共享单元格数据，并使用稳定行标识及绘制相关签名识别变化。 |
 | 行布局与文字排版 | `oxideterm-gpui-terminal-view` 中的 `TerminalLayoutCache` | 行缓存键包含内容、选择区、光标、主题和高亮状态。行变化后，文本、列位置、单元格数和完整样式一致的片段仍可复用排版与绘制缓存；字号、单元格宽度或行高变化会使片段复用失效。 |
 | 语义角色 | 终端逻辑行布局 | 分类依据逻辑行的绝对范围、当前输入状态和不可变命令标记快照。弱引用用于识别快照替换，不延长命令文本的生命周期。 |
@@ -3420,7 +3420,7 @@ flowchart TB
 
 ## Native Crate 对照
 
-此图按职责归类，展示原生桌面端如何衔接各功能。除 `vte` 和 `alacritty_terminal` 外，crate 简写省略 `oxideterm-` 前缀；协议辅助进程由插件市场单独分发，不随原生应用内置。
+此图按职责归类，展示原生桌面端如何衔接各功能。除 `vte` 外，crate 简写省略 `oxideterm-` 前缀；协议辅助进程由插件市场单独分发，不随原生应用内置。
 
 ```mermaid
 %%{init: {"layout": "dagre", "flowchart": {"nodeSpacing": 45, "rankSpacing": 75, "curve": "basis"}}}%%
@@ -3429,7 +3429,7 @@ flowchart TB
     SharedUI["gpui-shell / gpui-ui / gpui-platform<br/>workspace / theme"]
     FeatureViews["gpui-connections / gpui-settings-view / gpui-cloud-sync"]
     TerminalUI["gpui-terminal / gpui-terminal-view"]
-    Terminal["terminal / terminal-emulator / terminal-model<br/>vte / alacritty_terminal"]
+    Terminal["terminal / terminal-emulator / terminal-model<br/>terminal-engine / terminal-engine-core / vte"]
     Remote["ssh / topology / session-adapter<br/>sftp / ftp / forwarding"]
     FileViews["gpui-sftp / gpui-file-manager / gpui-forwards"]
     HostTools["gpui-host-tools / connection-monitor<br/>容器和 Redis"]
@@ -3477,7 +3477,7 @@ flowchart TB
 | 共享 GPUI 组件和平台辅助 | `oxideterm-gpui-ui`, `oxideterm-gpui-platform`, `oxideterm-theme` |
 | 终端渲染和终端领域 | `oxideterm-gpui-terminal`、`oxideterm-gpui-terminal-view`、`oxideterm-terminal`、`oxideterm-terminal-*` |
 | 命令发送与快捷命令 | `oxideterm-gpui-command-sender`、`oxideterm-gpui-quick-commands`、`oxideterm-quick-commands` |
-| 终端解析、网格与历史 | 工作区维护的 `vte`、`alacritty_terminal` 分支；`oxideterm-terminal-emulator` 使用 `oxideterm-terminal-model` 的行和单元格生成快照 |
+| 终端解析、网格与历史 | `oxideterm-terminal-engine` 按序分派图文，`vte` 解析字节，`oxideterm-terminal-engine-core` 负责 ANSI、网格与历史；`oxideterm-terminal-emulator` 使用 `oxideterm-terminal-model` 的行和单元格生成快照 |
 | BLE 终端传输 | `oxideterm-ble`、`oxideterm-terminal/src/session/ble.rs` |
 | 终端 modem 传输 | `oxideterm-modem-transfer`, 终端 modem worker 集成 |
 | SSH、节点路由、重连 | `oxideterm-ssh`, `oxideterm-topology`, `oxideterm-session-adapter`, `oxideterm-gpui-ssh-runtime` |
