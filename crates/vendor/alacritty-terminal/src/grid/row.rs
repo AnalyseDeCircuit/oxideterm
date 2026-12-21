@@ -178,7 +178,8 @@ impl Row<Cell> {
         style: &Cell,
         reuse: Option<PackedHistory>,
     ) -> (RowData<Cell>, usize) {
-        if line.is_ascii() {
+        // With zero wide or combining cells, only ASCII can have one byte per column.
+        if wide_count == 0 && line.len() == cols {
             return self.pack_ascii(line, style, reuse);
         }
         debug_assert_eq!(self.occ, 0);

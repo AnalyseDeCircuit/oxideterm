@@ -142,46 +142,23 @@ impl TextHistory {
         self.text.reserve_exact(exact_bytes);
         if wide_count == 0 {
             self.text.push_str(text);
+        } else if cols == wide_count * 2 {
+            // Every measured character needs a spacer, including four-byte glyphs.
+            #[cfg(any(
+                all(target_arch = "aarch64", target_feature = "neon"),
+                all(target_arch = "x86_64", target_feature = "sse2"),
+            ))]
+            crate::term::wide::append_history(&mut self.text, text, cols);
+            #[cfg(not(any(
+                all(target_arch = "aarch64", target_feature = "neon"),
+                all(target_arch = "x86_64", target_feature = "sse2"),
+            )))]
+            for c in text.chars() {
+                self.text.push(c);
+                self.text.push('\0');
+            }
         } else {
-            // Copy contiguous narrow UTF-8 slices directly and insert NUL only after wide chars.
-            // No Unicode codepoint below U+1100 (UTF-8 lead < 0xE1) has display width 2.
-            let bytes = text.as_bytes();
-            let mut run_start = 0;
-            let mut i = 0;
-            while i < bytes.len() {
-                let lead = bytes[i];
-                if lead < 0x80 {
-                    i += 1;
-                    continue;
-                }
-                if lead < 0xe0 {
-                    i += 2;
-                    continue;
-                }
-                if lead == 0xe0 {
-                    i += 3;
-                    continue;
-                }
-                if (0xe5..=0xe9).contains(&lead) || (0xeb..=0xec).contains(&lead) {
-                    let next = i + 3;
-                    self.text.push_str(&text[run_start..next]);
-                    self.text.push('\0');
-                    run_start = next;
-                    i = next;
-                    continue;
-                }
-                let c = text[i..].chars().next().unwrap();
-                let next = i + c.len_utf8();
-                if crate::term::char_width_fast(c) == Some(2) {
-                    self.text.push_str(&text[run_start..next]);
-                    self.text.push('\0');
-                    run_start = next;
-                }
-                i = next;
-            }
-            if run_start < bytes.len() {
-                self.text.push_str(&text[run_start..]);
-            }
+            self.append_mixed(text, cols, wide_count);
         }
         if tail.is_some() {
             self.text.push(' ');
@@ -206,10 +183,66 @@ impl TextHistory {
         self.len = cols + usize::from(tail.is_some());
         self.runs.push(run(self.len, last));
         self.wide_spacers = wide_count > 0;
-        self.ascii = !self.wide_spacers && self.text.is_ascii();
+        self.ascii = !self.wide_spacers && text.len() == cols;
         self.plain =
             self.ascii && style.extra.as_ref().is_none_or(|extra| extra.zerowidth.is_empty());
         self.reclaim();
+    }
+
+    #[inline]
+    fn append_mixed(&mut self, text: &str, _cols: usize, wide_count: usize) {
+        #[cfg(any(
+            all(target_arch = "aarch64", target_feature = "neon"),
+            all(target_arch = "x86_64", target_feature = "sse2"),
+        ))]
+        if crate::term::wide::simple_runs(text, _cols, wide_count) {
+            crate::term::wide::runs(text, |run, ascii| {
+                if ascii {
+                    self.text.push_str(run);
+                } else {
+                    crate::term::wide::append_history(&mut self.text, run, run.len() / 3 * 2);
+                }
+            });
+            return;
+        }
+        // Copy contiguous narrow UTF-8 slices directly and insert NUL only after wide chars.
+        // No Unicode codepoint below U+1100 (UTF-8 lead < 0xE1) has display width 2.
+        let bytes = text.as_bytes();
+        let mut run_start = 0;
+        let mut i = 0;
+        let mut remaining = wide_count;
+        while remaining != 0 && i < bytes.len() {
+            let lead = bytes[i];
+            if lead < 0x80 {
+                i += 1;
+                continue;
+            }
+            if lead < 0xe0 {
+                i += 2;
+                continue;
+            }
+            if lead == 0xe0 {
+                i += 3;
+                continue;
+            }
+            if crate::term::is_simple_wide_lead(lead) {
+                i += 3;
+            } else {
+                let c = text[i..].chars().next().unwrap();
+                i += c.len_utf8();
+                if crate::term::char_width_fast(c) != Some(2) {
+                    continue;
+                }
+            }
+            self.text.push_str(&text[run_start..i]);
+            self.text.push('\0');
+            run_start = i;
+            remaining -= 1;
+        }
+        debug_assert_eq!(remaining, 0);
+        if run_start < bytes.len() {
+            self.text.push_str(&text[run_start..]);
+        }
     }
 
     pub(super) fn iter(&self) -> TextIter<'_> {

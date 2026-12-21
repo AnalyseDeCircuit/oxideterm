@@ -22,18 +22,26 @@ source files are retained from the published package.
 
 - `rustfmt.toml` prevents workspace formatting from rewriting the imported
   source.
-- `src/term/mod.rs` implements `Handler::input_text` for printable ASCII spans.
+- `src/term/mod.rs` implements `Handler::input_text` and `Handler::input_ascii`.
 - The fast path is restricted to the ASCII charset, line-wrap mode, overwrite
   mode, single-column printable ASCII, and destinations without wide-cell
-  metadata. It uses VTE's printable-text callback contract with `str::is_ascii`
-  to avoid rescanning every byte; unsupported terminal state resumes the scalar
-  `input` path.
+  metadata. The ASCII callback reuses VTE's classification. Unsupported terminal
+  state resumes the scalar `input` path.
 - Batched cells clone the current cursor template, preserve hyperlink and style
   state, and keep cursor wrapping, scrolling, and damage behavior equivalent to
   scalar input.
-- `src/term/mod.rs` batches complete short ASCII lines when the cursor and full
-  scroll region permit it, advancing the existing grid in bounded groups while
-  retaining the scalar path for selections, scrollback views, and complex state.
+- `src/term/mod.rs` isolates wrapping records and complex Unicode lines. The
+  UTF-8 queue holds at most three scroll batches, including lookahead and rows
+  to pack directly into history. Both paths use normal scroll bookkeeping for
+  selections, scrollback offsets, graphics and damage.
+- `src/term/wide.rs` measures independent CJK prefixes and transcodes eight
+  UTF-8 triples at a time on AArch64 NEON and x86-64 SSE2. Generic x86-64
+  binaries select SSSE3 shuffles at runtime when available. Mixed rows use
+  measured columns and wide counts to identify ASCII plus wide triples, then
+  stream borrowed spans without allocating a run list. Other mixed rows and
+  short tails retain scalar handling. Fresh dense rows receive typed writes;
+  history retains UTF-8 with NUL spacers. No SIMD stores target Rust cells.
+  Other architectures keep the scalar implementation.
 - `src/term/mod.rs` reports accumulated full-viewport upward scrolling separately
   from incompatible full damage. This adds no work to printable-cell writes and
   lets OxideTerm reuse retained snapshot rows after ordinary output scrolling.
@@ -58,7 +66,7 @@ source files are retained from the published package.
 - `src/grid/history.rs` defines borrowed cell reads and cell-specific history
   storage. Grid and row cell access is explicit (`cell` / `cell_mut`); immutable
   reads, search, selection, and serialization never materialize history. Writable
-  screen rows retain the original 24-byte cells. Scrolling reuses both evicted
+  screen rows use 16-byte cores with row-local extras or owned cells. Scrolling reuses both evicted
   packed storage and departing dense screen buffers. Narrowing releases obsolete
   packed capacity; growing default tails does not allocate every implicit column.
 - `src/term/cell/history/text.rs` stores suitable history as UTF-8 primary
