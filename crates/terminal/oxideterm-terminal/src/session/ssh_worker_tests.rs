@@ -358,6 +358,23 @@ fn ssh_parses_and_sends_replies_without_ui_drains() {
     fixture.send("\r\n中文 🦀 final\r\n".as_bytes());
     wait_until(|| fixture.terminal.buffer_text().contains("中文 🦀 final"));
     assert!(fixture.terminal.read_pending());
+
+    // No end marker, UI drain, or subsequent packet can wake this hidden pane.
+    fixture.terminal.set_background_output(true);
+    fixture.send(b"\x1b[?2026hquiet\x1b[6n");
+    assert_eq!(
+        fixture
+            .input
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .0,
+        b"\x1b[3;6R"
+    );
+    fixture.terminal.set_background_output(false);
+    assert_eq!(
+        fixture.terminal.snapshot().lines[2].text().trim_end(),
+        "quiet"
+    );
 }
 
 #[test]

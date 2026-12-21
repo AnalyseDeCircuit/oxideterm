@@ -1818,6 +1818,9 @@ impl TerminalPane {
             cx.notify();
         } else {
             self.cancel_search_refresh();
+            // The grid has already scrolled. A hidden pane needs no more
+            // interpolation frames, but retains unsent touchpad input.
+            self.clear_smooth_scroll_animation();
             let images = self.suspend_render_caches();
             if !images.is_empty() {
                 // Defer until the current window is back in App.windows too.

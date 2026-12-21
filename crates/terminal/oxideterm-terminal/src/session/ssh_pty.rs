@@ -667,6 +667,13 @@ impl TerminalSessionBackend for SshPtyCore {
         self.parser_state
             .modem_consumer
             .pending_plain_output_delay()
+            .into_iter()
+            .chain(
+                self.parser_state
+                    .sync_deadline()
+                    .map(|at| at.saturating_duration_since(Instant::now())),
+            )
+            .min()
     }
 
     fn activity_receiver(&self) -> TerminalActivityReceiver {

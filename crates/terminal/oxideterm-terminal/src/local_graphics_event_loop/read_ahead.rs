@@ -23,6 +23,8 @@ const BUFFER_COUNT: usize = 4;
 const SATURATED_READ_BYTES: usize = 1024;
 const REFILL_RETRIES: usize = 16;
 const GATHER_BUDGET: Duration = Duration::from_millis(3);
+// One deadline after a burst, not a periodic idle wakeup.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(2);
 type Buffer = Zeroizing<Box<[u8]>>;
 
 fn read_buffer(size: usize) -> Buffer {
@@ -49,6 +51,7 @@ pub(super) struct PtyReadAhead {
     spare: Sender<Buffer>,
     current: Option<Batch>,
     finish: Arc<AtomicBool>,
+    retired: Arc<AtomicBool>,
     stop: Sender<()>,
     poll: Arc<Poller>,
     thread: Option<JoinHandle<()>>,
@@ -67,6 +70,8 @@ impl PtyReadAhead {
         let (stop, stopped) = bounded(1);
         let finish = Arc::new(AtomicBool::new(false));
         let finish_reader = finish.clone();
+        let retired = Arc::new(AtomicBool::new(false));
+        let idle = retired.clone();
         let reader_poll = poll.clone();
         // The registered file outlives the worker's poll registration.
         unsafe {
@@ -115,9 +120,15 @@ impl PtyReadAhead {
                                 }
                                 if len > 0 { break; }
                                 events.clear();
-                                match reader_poll.wait(&mut events, None) {
+                                match reader_poll.wait(&mut events, Some(IDLE_TIMEOUT)) {
                                     Err(error) if error.kind() == ErrorKind::Interrupted => continue,
                                     result => { result?; },
+                                }
+                                if events.is_empty() && !finish_reader.load(Ordering::Acquire) {
+                                    // No live bytes in this slot. All published batches stay
+                                    // with the consumer until their tails have been parsed.
+                                    idle.store(true, Ordering::Release);
+                                    return Ok(());
                                 }
                             },
                             Err(error) => return Err(error),
@@ -130,7 +141,9 @@ impl PtyReadAhead {
                         }
                         consumer.notify()?;
                     }
-                    if eof || finish_reader.load(Ordering::Acquire) { return Ok(()); }
+                    if eof || (len == 0 && finish_reader.load(Ordering::Acquire)) {
+                        return Ok(());
+                    }
                 }
             })();
             if let Err(error) = result {
@@ -148,6 +161,7 @@ impl PtyReadAhead {
             spare,
             current: None,
             finish,
+            retired,
             stop,
             poll,
             thread: Some(thread),
@@ -155,7 +169,11 @@ impl PtyReadAhead {
     }
 
     pub(super) fn has_pending(&self) -> bool {
-        self.current.is_some() || !self.ready.is_empty()
+        self.current.is_some() || !self.ready.is_empty() || self.retired()
+    }
+
+    pub(super) fn retired(&self) -> bool {
+        self.retired.load(Ordering::Acquire)
     }
 
     pub(super) fn finish(&self) {

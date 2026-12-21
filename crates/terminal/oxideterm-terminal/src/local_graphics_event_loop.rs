@@ -12,7 +12,7 @@ use std::{
     cell::RefCell,
     collections::VecDeque,
     fmt::{self, Display, Formatter},
-    io::{self, ErrorKind, Write},
+    io::{self, ErrorKind, Read, Write},
     num::NonZeroUsize,
     rc::Rc,
     sync::{
@@ -40,8 +40,6 @@ use oxideterm_terminal_graphics::{
     GraphicsIngress, GraphicsOptions, TerminalGraphicsEvent, TerminalGraphicsSegment,
 };
 use polling::{Event as PollingEvent, Events, PollMode, Poller};
-#[cfg(not(target_os = "macos"))]
-use std::io::Read;
 use tokio::sync::oneshot;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -133,7 +131,9 @@ pub(crate) struct LocalGraphicsEventLoop<U: EventListener> {
     poll: Arc<Poller>,
     // Stop the reader and release its master descriptor before PTY child teardown.
     #[cfg(target_os = "macos")]
-    read_ahead: read_ahead::PtyReadAhead,
+    read_ahead: Option<read_ahead::PtyReadAhead>,
+    #[cfg(target_os = "macos")]
+    read_ahead_unavailable: bool,
     pty: tty::Pty,
     process_tree: Arc<crate::LocalPtyProcessTree>,
     rx: PeekableReceiver<LocalGraphicsMsg>,
@@ -178,12 +178,12 @@ where
     ) -> io::Result<Self> {
         let (tx, rx) = mpsc::channel();
         let poll = Arc::new(Poller::new()?);
-        #[cfg(target_os = "macos")]
-        let read_ahead = read_ahead::PtyReadAhead::new(pty.file().try_clone()?, poll.clone())?;
         Ok(Self {
             poll,
             #[cfg(target_os = "macos")]
-            read_ahead,
+            read_ahead: None,
+            #[cfg(target_os = "macos")]
+            read_ahead_unavailable: false,
             pty,
             process_tree,
             rx: PeekableReceiver::new(rx),
@@ -312,7 +312,9 @@ where
                     graphics_events.push(event);
                 }
             };
-            if prepared.is_some() {
+            if expire_sync {
+                graphics.commit_synchronized(&mut advance, &mut || cursor.get());
+            } else if prepared.is_some() {
                 for event in graphics.synchronize_grid() {
                     advance(TerminalGraphicsSegment::Event(event));
                 }
@@ -477,7 +479,7 @@ where
         (parsed_bytes, graphics_changed)
     }
 
-    fn flush_buffered_modem_output(&mut self, state: &mut LocalGraphicsState, force: bool) -> bool {
+    fn flush_buffered_modem_output(&mut self, state: &mut LocalGraphicsState, force: bool) {
         // The PTY reader owns both the detector and parser, so an expiring
         // prefix is committed on this loop without a second background task.
         let events = if force {
@@ -486,7 +488,7 @@ where
             state.modem_consumer.flush_expired_plain_output()
         };
         if events.is_empty() {
-            return false;
+            return;
         }
 
         let mut lock_wait = Duration::ZERO;
@@ -495,7 +497,6 @@ where
         if graphics_changed || parsed_bytes > 0 {
             self.event_proxy.send_event(Event::Wakeup);
         }
-        true
     }
 
     pub(crate) fn channel(&self) -> LocalGraphicsEventLoopSender {
@@ -699,7 +700,8 @@ where
     fn pty_read(
         &mut self,
         state: &mut LocalGraphicsState,
-        #[cfg(not(target_os = "macos"))] buf: &mut [u8],
+        buf: &mut [u8],
+        #[cfg(target_os = "macos")] exiting: bool,
     ) -> io::Result<LocalPtyReadReport> {
         if !state.flush_recording() {
             return Ok(LocalPtyReadReport {
@@ -717,21 +719,31 @@ where
 
         loop {
             #[cfg(target_os = "macos")]
-            let batch = match self.read_ahead.take_ready() {
-                Ok(Some(batch)) => batch,
-                Ok(None) => {
-                    self.read_eof = true;
-                    break;
+            let batch = if let Some(reader) = &mut self.read_ahead {
+                match reader.take_ready() {
+                    Ok(Some(batch)) => Some(batch),
+                    Ok(None) if reader.retired() => {
+                        // The channel is drained and the duplicate descriptor is
+                        // joined before the original master resumes direct reads.
+                        self.read_ahead = None;
+                        None
+                    }
+                    Ok(None) => {
+                        self.read_eof = true;
+                        break;
+                    }
+                    Err(err)
+                        if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) =>
+                    {
+                        break;
+                    }
+                    Err(err) => return Err(err),
                 }
-                Err(err)
-                    if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) =>
-                {
-                    break;
-                }
-                Err(err) => return Err(err),
+            } else {
+                None
             };
             #[cfg(target_os = "macos")]
-            let bytes = {
+            let read = if let Some(batch) = &batch {
                 let remaining = LOCAL_MAX_LOCKED_PARSE_BYTES - raw_bytes;
                 let budget = if state.shell_channel.is_some()
                     || state.modem_consumer.active_transfer().is_some()
@@ -741,19 +753,27 @@ where
                     // Give keyboard traffic an admission point inside a large read-ahead batch.
                     remaining.min(2 * LOCAL_PTY_READ_BUFFER_BYTES)
                 };
-                batch.prefix(budget)
+                Ok(batch.prefix(budget))
+            } else {
+                let limit = buf.len().min(LOCAL_MAX_LOCKED_PARSE_BYTES - raw_bytes);
+                self.pty.reader().read(&mut buf[..limit]).map(|n| &buf[..n])
             };
             #[cfg(not(target_os = "macos"))]
-            let read = self.pty.reader().read(buf);
-            #[cfg(not(target_os = "macos"))]
+            let read = self.pty.reader().read(buf).map(|n| &buf[..n]);
             let bytes = match read {
-                Ok(0) => {
+                Ok([]) => {
                     self.read_eof = true;
                     break;
                 }
-                Ok(got) => &buf[..got],
+                Ok(bytes) => bytes,
                 Err(err) => match err.kind() {
-                    ErrorKind::Interrupted | ErrorKind::WouldBlock => break,
+                    #[cfg(target_os = "macos")]
+                    ErrorKind::WouldBlock if exiting => {
+                        self.read_eof = true;
+                        break;
+                    }
+                    ErrorKind::Interrupted => continue,
+                    ErrorKind::WouldBlock => break,
                     _ => return Err(err),
                 },
             };
@@ -765,7 +785,35 @@ where
             let (parsed_bytes, changed) =
                 self.advance_processed_output(state, bytes, &mut lock_wait);
             #[cfg(target_os = "macos")]
-            self.read_ahead.consume(batch, chunk_bytes);
+            if let Some(batch) = batch {
+                self.read_ahead
+                    .as_mut()
+                    .unwrap()
+                    .consume(batch, chunk_bytes);
+            } else {
+                buf[..chunk_bytes].zeroize();
+                // Sparse prompts stay on the event loop. Only sustained output
+                // warrants a second reader and its bounded four-slot pool.
+                if !exiting
+                    && !self.read_ahead_unavailable
+                    && raw_bytes >= LOCAL_PTY_READ_BUFFER_BYTES
+                {
+                    match self
+                        .pty
+                        .file()
+                        .try_clone()
+                        .and_then(|file| read_ahead::PtyReadAhead::new(file, self.poll.clone()))
+                    {
+                        Ok(reader) => self.read_ahead = Some(reader),
+                        Err(error) => {
+                            // The original descriptor is still readable. Do not
+                            // terminate the shell or retry a failed spawn on every read.
+                            self.read_ahead_unavailable = true;
+                            tracing::warn!(%error, "PTY read-ahead unavailable; using direct reads");
+                        }
+                    }
+                }
+            }
             terminal_lock_wait_duration += lock_wait;
             output_processing_duration += processing_started.elapsed().saturating_sub(lock_wait);
             max_data_chunk_bytes = max_data_chunk_bytes.max(chunk_bytes);
@@ -798,7 +846,7 @@ where
         }
 
         #[cfg(target_os = "macos")]
-        if self.read_ahead.has_pending() && state.flush_recording() {
+        if self.read_ahead.as_ref().is_some_and(|r| r.has_pending()) && state.flush_recording() {
             self.poll.notify()?;
         }
         Ok(LocalPtyReadReport {
@@ -1036,12 +1084,8 @@ where
                 }
                 let mut child_exited = false;
                 let mut trailing_flushed = false;
-                #[cfg(not(target_os = "macos"))]
                 let mut buf = [0u8; LOCAL_PTY_READ_BUFFER_BYTES];
                 let poll_opts = PollMode::Level;
-                #[cfg(target_os = "macos")]
-                let mut interest = PollingEvent::none(0);
-                #[cfg(not(target_os = "macos"))]
                 let mut interest = PollingEvent::readable(0);
 
                 if let Err(error) = unsafe { self.pty.register(&self.poll, interest, poll_opts) } {
@@ -1053,23 +1097,16 @@ where
 
                 'event_loop: loop {
                     let recording_ready = state.flush_recording();
-                    let handler = state.parser.sync_timeout();
-                    let parser_timeout = handler
-                        .sync_timeout()
-                        .map(|deadline| deadline.saturating_duration_since(Instant::now()));
-                    let timeout = [
-                        parser_timeout,
-                        state
-                            .graphics
-                            .sync_deadline()
-                            .map(|deadline| deadline.saturating_duration_since(Instant::now())),
-                        recording_ready
-                            .then(|| state.modem_consumer.pending_plain_output_delay())
-                            .flatten(),
-                    ]
-                    .into_iter()
-                    .flatten()
-                    .min();
+                    let sync_deadline = state.sync_deadline();
+                    let timeout = if recording_ready {
+                        sync_deadline
+                            .map(|at| at.saturating_duration_since(Instant::now()))
+                            .into_iter()
+                            .chain(state.modem_consumer.pending_plain_output_delay())
+                            .min()
+                    } else {
+                        None
+                    };
 
                     events.clear();
                     if let Err(error) = self.poll.wait(&mut events, timeout) {
@@ -1084,26 +1121,21 @@ where
 
                     let modem_writes_queued = self.flush_modem_server_writes(&mut state);
                     let recording_ready = state.flush_recording();
-                    let modem_output_flushed =
-                        recording_ready && self.flush_buffered_modem_output(&mut state, false);
+                    // Activity notifications are not timeouts. A spare-buffer
+                    // handoff must not commit an incomplete synchronized frame.
+                    if recording_ready {
+                        if sync_deadline.is_some_and(|at| at <= Instant::now()) {
+                            let mut lock_wait = Duration::ZERO;
+                            self.advance_guarded_bytes(&mut state, &[], &mut lock_wait, true);
+                            self.event_proxy.send_event(Event::Wakeup);
+                        }
+                        self.flush_buffered_modem_output(&mut state, false);
+                    }
                     #[cfg(target_os = "macos")]
-                    let pending_reads = recording_ready && self.read_ahead.has_pending();
+                    let pending_reads = recording_ready
+                        && self.read_ahead.as_ref().is_some_and(|r| r.has_pending());
                     #[cfg(not(target_os = "macos"))]
                     let pending_reads = false;
-                    if events.is_empty()
-                        && !pending_reads
-                        && self.rx.peek().is_none()
-                        && !modem_writes_queued
-                        && !modem_output_flushed
-                        && !child_exited
-                    {
-                        let mut lock_wait = Duration::ZERO;
-                        self.advance_guarded_bytes(&mut state, &[], &mut lock_wait, true);
-                        self.event_proxy.send_event(Event::Wakeup);
-                        // Recording capacity can return through a poll notification
-                        // without any fd events. Still refresh PTY interest below;
-                        // otherwise Linux leaves reads disabled after backpressure.
-                    }
 
                     if !self.drain_recv_channel(&mut state, child_exited) {
                         break;
@@ -1112,8 +1144,9 @@ where
                     if pending_reads {
                         match self.pty_read(
                             &mut state,
-                            #[cfg(not(target_os = "macos"))]
                             &mut buf,
+                            #[cfg(target_os = "macos")]
+                            child_exited,
                         ) {
                             Ok(report) => self.send_read_report(report),
                             Err(error) => {
@@ -1136,7 +1169,9 @@ where
                                     }
                                     child_exited = true;
                                     #[cfg(target_os = "macos")]
-                                    self.read_ahead.finish();
+                                    if let Some(reader) = &self.read_ahead {
+                                        reader.finish();
+                                    }
                                     let _ = self.poll.notify();
                                 }
                             }
@@ -1148,8 +1183,9 @@ where
                                 if event.readable && state.flush_recording() {
                                     match self.pty_read(
                                         &mut state,
-                                        #[cfg(not(target_os = "macos"))]
                                         &mut buf,
+                                        #[cfg(target_os = "macos")]
+                                        child_exited,
                                     ) {
                                         Ok(report) => self.send_read_report(report),
                                         Err(error) => {
@@ -1200,8 +1236,9 @@ where
                         if self.drain_on_exit && !self.read_eof {
                             match self.pty_read(
                                 &mut state,
-                                #[cfg(not(target_os = "macos"))]
                                 &mut buf,
+                                #[cfg(target_os = "macos")]
+                                child_exited,
                             ) {
                                 Ok(report) => self.send_read_report(report),
                                 #[cfg(unix)]
@@ -1220,6 +1257,15 @@ where
                                 if let Ok(report) = self.flush_utf8_residual(&mut state) {
                                     self.send_read_report(report);
                                 }
+                                if state.sync_deadline().is_some() {
+                                    let mut lock_wait = Duration::ZERO;
+                                    self.advance_guarded_bytes(
+                                        &mut state,
+                                        &[],
+                                        &mut lock_wait,
+                                        true,
+                                    );
+                                }
                                 trailing_flushed = true;
                             }
                             if state.flush_recording() {
@@ -1236,7 +1282,8 @@ where
                     self.queue_protocol_replies(&mut state);
                     let needs_write = state.needs_write();
                     #[cfg(target_os = "macos")]
-                    let needs_read = false;
+                    let needs_read =
+                        !self.read_eof && self.read_ahead.is_none() && state.flush_recording();
                     #[cfg(not(target_os = "macos"))]
                     let needs_read = !self.read_eof && state.flush_recording();
                     if needs_write != interest.writable || needs_read != interest.readable {
@@ -1382,6 +1429,14 @@ struct LocalGraphicsState {
 }
 
 impl LocalGraphicsState {
+    fn sync_deadline(&self) -> Option<Instant> {
+        self.graphics
+            .sync_deadline()
+            .into_iter()
+            .chain(self.parser.sync_timeout().sync_timeout())
+            .min()
+    }
+
     fn new(
         graphics_options: GraphicsOptions,
         encoding: TerminalEncoding,

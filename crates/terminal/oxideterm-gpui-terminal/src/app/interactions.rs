@@ -806,7 +806,7 @@ impl TerminalPane {
         self.clear_smooth_scroll_animation() || had_remainder
     }
 
-    fn clear_smooth_scroll_animation(&mut self) -> bool {
+    pub(super) fn clear_smooth_scroll_animation(&mut self) -> bool {
         // Application mouse and alternate-scroll input must accumulate sub-row touchpad deltas.
         let had_animation = f32::from(self.smooth_scroll_offset_px).abs() > f32::EPSILON
             || self.smooth_scroll_animation.is_some();

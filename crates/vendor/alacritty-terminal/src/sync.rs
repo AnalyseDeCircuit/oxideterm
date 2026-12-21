@@ -37,6 +37,12 @@ impl<T> FairMutex<T> {
         self.data.lock()
     }
 
+    /// Reserve a turn without extending the deadline while waiting for the data.
+    pub fn try_lock_until(&self, deadline: std::time::Instant) -> Option<MutexGuard<'_, T>> {
+        let _next = self.next.try_lock_until(deadline)?;
+        self.data.try_lock_until(deadline)
+    }
+
     /// Unfairly lock the mutex.
     pub fn lock_unfair(&self) -> MutexGuard<'_, T> {
         self.data.lock()

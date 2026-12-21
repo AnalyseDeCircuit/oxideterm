@@ -309,6 +309,7 @@ impl SshParser {
 
     pub(super) fn flush_stream_tail(&mut self) {
         self.flush_text_tail();
+        self.flush_synchronized(true);
     }
 
     pub(super) fn acquire_shell_channel(&mut self) -> Result<crate::ShellChannel> {
@@ -456,6 +457,45 @@ impl SshParser {
         for kind in self.magic_scan.scan(bytes) {
             self.pending_events.push(TerminalEvent::MagicDetected(kind));
         }
+        self.advance_display(Some(bytes));
+    }
+
+    pub(super) fn sync_deadline(&self) -> Option<Instant> {
+        self.graphics_ingress
+            .sync_deadline()
+            .into_iter()
+            .chain(self.parser.sync_timeout().sync_timeout())
+            .min()
+    }
+
+    fn flush_synchronized(&mut self, eof: bool) -> bool {
+        let Some(deadline) = self.sync_deadline() else {
+            return false;
+        };
+        if !eof && deadline > Instant::now() {
+            return false;
+        }
+        // A timeout is not another transport packet. In particular, never
+        // replay a plugin transform or expose a private OSC to the recorder.
+        if self
+            .graphics_ingress
+            .sync_deadline()
+            .is_some_and(|at| eof || at <= Instant::now())
+        {
+            self.advance_display(None);
+        }
+        if self
+            .parser
+            .sync_timeout()
+            .sync_timeout()
+            .is_some_and(|at| eof || at <= Instant::now())
+        {
+            self.parser.stop_sync(&mut *self.term.lock());
+        }
+        true
+    }
+
+    fn advance_display(&mut self, bytes: Option<&[u8]>) {
         let mut term = self.term.lock();
         let size = TerminalSize {
             cols: self.resize.cols,
@@ -466,69 +506,72 @@ impl SshParser {
         self.graphics_ingress.attach_grid(term.graphics_events());
         let cursor = Cell::new(graphics_cursor_from_term(&term, size));
         let mut protocol_responses = Vec::new();
-        self.graphics_ingress.advance_ordered(
-            bytes,
-            |segment| match segment {
-                TerminalGraphicsSegment::Terminal(terminal_bytes) => {
-                    if let Some(hint) = self.encoding_detector.observe(&terminal_bytes) {
-                        self.pending_events.push(TerminalEvent::EncodingHint(hint));
-                    }
-                    let decoded = self.output_decoder.decode_to_utf8_bytes(&terminal_bytes);
-                    if let Some(stream) = self.trigger_stream.as_mut() {
-                        stream.observe_bytes(decoded.as_ref(), |matched| {
-                            self.pending_events
-                                .push(TerminalEvent::TriggerMatched(matched));
-                        });
-                    }
-                    for event in self.privilege_prompt.observe(decoded.as_ref()) {
+        let mut advance = |segment: TerminalGraphicsSegment<'_>| match segment {
+            TerminalGraphicsSegment::Terminal(terminal_bytes) => {
+                if let Some(hint) = self.encoding_detector.observe(&terminal_bytes) {
+                    self.pending_events.push(TerminalEvent::EncodingHint(hint));
+                }
+                let decoded = self.output_decoder.decode_to_utf8_bytes(&terminal_bytes);
+                if let Some(stream) = self.trigger_stream.as_mut() {
+                    stream.observe_bytes(decoded.as_ref(), |matched| {
                         self.pending_events
-                            .push(TerminalEvent::PrivilegePrompt(event));
-                    }
-                    let record_output = self.output_events_enabled
-                        || self
-                            .recording_sink
-                            .as_ref()
-                            .is_some_and(oxideterm_audit::RecordingSink::is_enabled);
-                    if record_output {
-                        // The scanner removes private OSC before persistence;
-                        // decoded clipboard payloads must never reach a recording.
-                        let (_, recordable) = self.shell_integration.advance_with_recording(
-                            &mut self.parser,
-                            &mut *term,
-                            decoded.as_ref(),
-                            |event| self.pending_events.push(event),
-                        );
-                        if !recordable.is_empty() {
-                            if let Some(pending) = &self.recording_pending {
-                                pending
-                                    .lock()
-                                    .expect("SSH recording output")
-                                    .output(&recordable);
-                            }
-                            if self.output_events_enabled {
-                                self.pending_events.push(TerminalEvent::Output(recordable));
-                            }
+                            .push(TerminalEvent::TriggerMatched(matched));
+                    });
+                }
+                for event in self.privilege_prompt.observe(decoded.as_ref()) {
+                    self.pending_events
+                        .push(TerminalEvent::PrivilegePrompt(event));
+                }
+                let record_output = self.output_events_enabled
+                    || self
+                        .recording_sink
+                        .as_ref()
+                        .is_some_and(oxideterm_audit::RecordingSink::is_enabled);
+                if record_output {
+                    // The scanner removes private OSC before persistence;
+                    // decoded clipboard payloads must never reach a recording.
+                    let (_, recordable) = self.shell_integration.advance_with_recording(
+                        &mut self.parser,
+                        &mut *term,
+                        decoded.as_ref(),
+                        |event| self.pending_events.push(event),
+                    );
+                    if !recordable.is_empty() {
+                        if let Some(pending) = &self.recording_pending {
+                            pending
+                                .lock()
+                                .expect("SSH recording output")
+                                .output(&recordable);
                         }
-                    } else {
-                        self.shell_integration.advance(
-                            &mut self.parser,
-                            &mut *term,
-                            decoded.as_ref(),
-                            |event| self.pending_events.push(event),
-                        );
+                        if self.output_events_enabled {
+                            self.pending_events.push(TerminalEvent::Output(recordable));
+                        }
                     }
-                    cursor.set(graphics_cursor_from_term(&term, size));
+                } else {
+                    self.shell_integration.advance(
+                        &mut self.parser,
+                        &mut *term,
+                        decoded.as_ref(),
+                        |event| self.pending_events.push(event),
+                    );
                 }
-                TerminalGraphicsSegment::Event(event) => {
-                    apply_graphics_terminal_event(&mut term, &event);
-                    cursor.set(graphics_cursor_from_term(&term, size));
-                    if let Some(response) = self.graphics.handle_event(event) {
-                        protocol_responses.push(response);
-                    }
+                cursor.set(graphics_cursor_from_term(&term, size));
+            }
+            TerminalGraphicsSegment::Event(event) => {
+                apply_graphics_terminal_event(&mut term, &event);
+                cursor.set(graphics_cursor_from_term(&term, size));
+                if let Some(response) = self.graphics.handle_event(event) {
+                    protocol_responses.push(response);
                 }
-            },
-            || cursor.get(),
-        );
+            }
+        };
+        if let Some(bytes) = bytes {
+            self.graphics_ingress
+                .advance_ordered(bytes, advance, || cursor.get());
+        } else {
+            self.graphics_ingress
+                .commit_synchronized(&mut advance, &mut || cursor.get());
+        }
         drop(term);
         for response in protocol_responses {
             let _ = self.write_protocol_bytes(&response);
@@ -674,13 +717,13 @@ impl SshParser {
         } else {
             self.modem_consumer.flush_pending_plain_output()
         };
-        let changed = !events.is_empty();
+        let mut changed = !events.is_empty();
         self.handle_modem_consumer_events(events);
-        if running {
-            changed
-        } else {
-            self.flush_text_tail() || changed
+        if !running {
+            changed |= self.flush_text_tail();
         }
+        changed |= self.flush_synchronized(!running);
+        changed
     }
 
     pub(super) fn feed_utf8_terminal_output(&mut self, bytes: &[u8]) {

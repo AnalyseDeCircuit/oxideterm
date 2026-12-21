@@ -430,7 +430,7 @@ wait"#;
         let config = crate::LocalPtyConfig {
             shell: Some(
                 crate::ShellInfo::new("test-sh", "Test", "/bin/sh")
-                    .with_args(vec!["-c".into(), "exit 7".into()]),
+                    .with_args(vec!["-c".into(), "printf '\\033[?2026htail'; exit 7".into()]),
             ),
             load_profile: false,
             ..Default::default()
@@ -454,6 +454,8 @@ wait"#;
             session.lifecycle,
             TerminalLifecycle::Exited(Some(7))
         ));
+        // EOF, rather than another packet or the sync timer, completes the last frame.
+        assert_eq!(session.snapshot().lines[0].text().trim_end(), "tail");
         let page = tokio::runtime::Runtime::new()
             .unwrap()
             .block_on(service.client().query(AuditQuery {

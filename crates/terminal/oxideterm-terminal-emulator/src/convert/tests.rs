@@ -497,6 +497,33 @@ fn incremental_snapshot_preserves_rows_across_multiple_output_scrolls() {
     assert!(Arc::ptr_eq(&previous.lines[3].cells, &next.lines[1].cells));
     assert!(next.lines[2].text().starts_with("prompt-completed"));
     assert_snapshot_content_eq(&next, &full);
+
+    // A deferred reader can miss entire batches, a screen switch and a resize.
+    // Compare each resumed frame with the grid, including source identities.
+    let mut previous = next;
+    let mut viewport = size;
+    term.scroll_display(Scroll::Delta(2));
+    for (bytes, cols, rows) in [
+        ("\r\n回看\r\nmore\r\n日志\r\nagain", 16, 5),
+        ("\x1b[?1049h\x1b[2Jalternate", 16, 5),
+        ("\x1b[?1049l\r\nwide 界\r\nnext", 10, 4),
+        ("\r\na\r\nb\r\nc\r\nd\r\ne\r\nf", 18, 6),
+    ] {
+        parser.advance(&mut term, bytes.as_bytes());
+        if (cols, rows) != (viewport.cols, viewport.rows) {
+            viewport.cols = cols;
+            viewport.rows = rows;
+            term.resize(viewport);
+        }
+        let palette = TerminalPalette::default();
+        let frame =
+            incremental_snapshot_from_term(&mut term, viewport, &graphics, &palette, &previous);
+        assert_snapshot_content_eq(
+            &frame,
+            &snapshot_from_term(&term, viewport, &graphics, &palette),
+        );
+        previous = frame;
+    }
 }
 
 #[test]

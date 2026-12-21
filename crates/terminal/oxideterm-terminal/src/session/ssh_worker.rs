@@ -9,6 +9,9 @@ const CONTROL_BYTES: usize = 1024 * 1024;
 const CONTROL_COUNT: usize = 256;
 const EVENT_BYTES: usize = 1024 * 1024;
 const BACKGROUND_REDRAW_INTERVAL: Duration = Duration::from_millis(64);
+// Worker-pool fairness is independent of the much shorter core lock budget.
+// Avoid a round trip through an overloaded I/O executor on every display frame.
+const ACTIVE_BURST_LIMIT: Duration = Duration::from_millis(64);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Order {
@@ -102,6 +105,8 @@ fn release_parser_runtime(runtime: Arc<Runtime>) {
 pub struct SshPtySession {
     shared: Arc<Shared>,
     activity: TerminalActivityReceiver,
+    focused: bool,
+    snapshot_deferred: AtomicBool,
 }
 
 impl SshPtySession {
@@ -173,57 +178,22 @@ impl SshPtySession {
             pending_unicode_width_policy: std::sync::atomic::AtomicU8::new(0),
             ui,
         });
-        let Some(runtime) = runtime else {
+        if let Some(runtime) = runtime {
+            runtime
+                .handle()
+                .clone()
+                .spawn(drive_worker(shared.clone(), wake_rx, runtime));
+        } else {
             shared.failed.store(true, Ordering::Release);
             finish_worker(&shared);
             shared.finished.store(true, Ordering::Release);
-            return Self { shared, activity };
-        };
-        let worker_shared = shared.clone();
-        let worker_runtime = runtime.handle().clone();
-        let (finished_tx, finished_rx) = tokio::sync::oneshot::channel();
-        match std::thread::Builder::new()
-            .name("ssh-terminal-parser".into())
-            .spawn(move || {
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    run_worker(&worker_shared, wake_rx, worker_runtime)
-                }));
-                if result.is_err() {
-                    worker_shared.failed.store(true, Ordering::Release);
-                }
-                finish_worker(&worker_shared);
-                worker_shared.finished.store(true, Ordering::Release);
-                worker_shared.ui.notify();
-                let _ = finished_tx.send(());
-            }) {
-            Ok(thread) => {
-                runtime.handle().clone().spawn(async move {
-                    // Do not occupy a second OS thread while the parser is alive.
-                    let _ = finished_rx.await;
-                    let joined = tokio::task::spawn_blocking(move || {
-                        if thread.join().is_err() {
-                            tracing::error!("SSH parser thread panicked during cleanup");
-                        }
-                    })
-                    .await;
-                    if joined.is_err() {
-                        tracing::error!("SSH parser completion task failed");
-                    }
-                    release_parser_runtime(runtime);
-                });
-            }
-            Err(_) => {
-                shared.failed.store(true, Ordering::Release);
-                let failed = shared.clone();
-                runtime.handle().clone().spawn_blocking(move || {
-                    finish_worker(&failed);
-                    failed.finished.store(true, Ordering::Release);
-                    failed.ui.notify();
-                    release_parser_runtime(runtime);
-                });
-            }
         }
-        Self { shared, activity }
+        Self {
+            shared,
+            activity,
+            focused: false,
+            snapshot_deferred: AtomicBool::new(false),
+        }
     }
 
     fn enqueue(
@@ -331,12 +301,84 @@ impl Drop for SshPtySession {
     }
 }
 
-fn run_worker(shared: &Shared, wake_rx: TerminalActivityReceiver, runtime: tokio::runtime::Handle) {
-    let mut control: Option<(Control, u64)> = None;
-    let mut slow_parser = false;
-    let mut last_background_redraw = None;
-    let mut redraw_pending = false;
-    let mut writable_task: Option<tokio::task::JoinHandle<()>> = None;
+#[derive(Default)]
+struct WorkerState {
+    control: Option<(Control, u64)>,
+    slow_parser: bool,
+    last_background_redraw: Option<Instant>,
+    redraw_pending: bool,
+}
+
+struct Park {
+    state: WorkerState,
+    deadline: Option<Instant>,
+    writer: Option<oxideterm_ssh::SshCommandSender>,
+}
+
+// One owner serializes bursts. Idle panes retain parser state but no dedicated
+// thread, and parsing never occupies an asynchronous transport executor.
+async fn drive_worker(shared: Arc<Shared>, wake: TerminalActivityReceiver, runtime: Arc<Runtime>) {
+    let mut state = WorkerState::default();
+    loop {
+        let active = shared.clone();
+        let parked = tokio::task::spawn_blocking(move || run_worker(&active, state)).await;
+        let Park {
+            state: next,
+            deadline,
+            writer,
+        } = match parked {
+            Ok(Some(park)) => park,
+            Ok(None) => break,
+            Err(_) => {
+                shared.failed.store(true, Ordering::Release);
+                break;
+            }
+        };
+        state = next;
+        if shared.cancelled.load(Ordering::Acquire) || shared.failed.load(Ordering::Acquire) {
+            break;
+        }
+        // The bounded activity channel retains an edge even during handoff.
+        // A writer wait is cancelled with this turn, never detached on close.
+        let wait = async {
+            if let Some(writer) = writer {
+                tokio::select! {
+                    _ = wake.notified() => {},
+                    _ = writer.wait_writable() => {},
+                }
+            } else {
+                wake.notified().await;
+            }
+        };
+        if let Some(deadline) = deadline {
+            if deadline > Instant::now() {
+                let _ = tokio::time::timeout_at(deadline.into(), wait).await;
+            }
+        } else {
+            wait.await;
+        }
+    }
+    let cleanup = shared.clone();
+    if tokio::task::spawn_blocking(move || finish_worker(&cleanup))
+        .await
+        .is_err()
+    {
+        tracing::error!("SSH parser cleanup failed");
+        shared.failed.store(true, Ordering::Release);
+    }
+    shared.finished.store(true, Ordering::Release);
+    shared.ui.notify();
+    release_parser_runtime(runtime);
+}
+
+fn run_worker(shared: &Shared, state: WorkerState) -> Option<Park> {
+    let WorkerState {
+        mut control,
+        mut slow_parser,
+        mut last_background_redraw,
+        mut redraw_pending,
+    } = state;
+    let started = Instant::now();
     loop {
         if shared.cancelled.load(Ordering::Acquire) || shared.failed.load(Ordering::Acquire) {
             break;
@@ -344,6 +386,8 @@ fn run_worker(shared: &Shared, wake_rx: TerminalActivityReceiver, runtime: tokio
         let mut progress = false;
         let mut delay = None;
         let mut wait_writer = None;
+        let mut notify = false;
+        let mut drained = None;
         {
             let mut core = shared.core.lock();
             if shared.cancelled.load(Ordering::Acquire) {
@@ -447,11 +491,7 @@ fn run_worker(shared: &Shared, wake_rx: TerminalActivityReceiver, runtime: tokio
                 }
             }
             if !core.parser_state.pending_writes.is_empty() {
-                wait_writer = core
-                    .parser_state
-                    .command_tx
-                    .clone()
-                    .zip(core.runtime.clone());
+                wait_writer = core.parser_state.command_tx.clone();
             } else if !events_full && recording_ready && !core.parser_state.transfer_input_full() {
                 if control.as_ref().is_some_and(|(next, boundary)| {
                     core.consumed_sequence >= *boundary
@@ -464,8 +504,13 @@ fn run_worker(shared: &Shared, wake_rx: TerminalActivityReceiver, runtime: tokio
                     }
                     progress = true;
                 } else {
-                    // A pending control still drains to its captured boundary in short turns.
-                    let max_bytes = if control.is_some() || slow_parser {
+                    // A turn consumes at most one transport sequence. Keep bulk
+                    // parsing the backlog ahead of an ordered control (e.g. focus),
+                    // then use short slices for the sequence at its boundary.
+                    let at_boundary = control.as_ref().is_some_and(|(_, boundary)| {
+                        boundary.saturating_sub(core.consumed_sequence) <= 1
+                    });
+                    let max_bytes = if at_boundary || slow_parser {
                         SSH_OUTPUT_PARSE_SLICE_BYTES
                     } else {
                         SSH_OUTPUT_BULK_SLICE_BYTES
@@ -482,11 +527,7 @@ fn run_worker(shared: &Shared, wake_rx: TerminalActivityReceiver, runtime: tokio
                                 * report.drained_bytes as u128;
                     }
                     progress |= report.changed || report.drained_bytes > 0;
-                    shared
-                        .report
-                        .lock()
-                        .expect("SSH parser report")
-                        .combine(report);
+                    drained = Some(report);
                 }
                 // Terminal-generated replies must reach the ordered writer before
                 // another transport slice can generate dependent side effects.
@@ -509,12 +550,14 @@ fn run_worker(shared: &Shared, wake_rx: TerminalActivityReceiver, runtime: tokio
                 }
                 delay = core.pending_output_flush_delay();
             }
-            if progress {
-                shared
-                    .report
-                    .lock()
-                    .expect("SSH parser report")
-                    .mark_changed();
+            if progress || drained.is_some() {
+                let mut report = shared.report.lock().expect("SSH parser report");
+                if let Some(drained) = drained {
+                    report.combine(drained);
+                }
+                if progress {
+                    report.mark_changed();
+                }
             }
             core.worker_control_pending = control.is_some();
             redraw_pending |= progress || !core.parser_state.pending_events.is_empty();
@@ -534,7 +577,7 @@ fn run_worker(shared: &Shared, wake_rx: TerminalActivityReceiver, runtime: tokio
                     Duration::ZERO
                 };
                 if remaining.is_zero() {
-                    shared.ui.notify();
+                    notify = true;
                     redraw_pending = false;
                     if background {
                         last_background_redraw = Some(Instant::now());
@@ -544,33 +587,29 @@ fn run_worker(shared: &Shared, wake_rx: TerminalActivityReceiver, runtime: tokio
                 }
             }
         }
-        if let Some((sender, runtime)) = wait_writer {
-            if writable_task.as_ref().is_none_or(|task| task.is_finished()) {
-                let wake = shared.wake.clone();
-                writable_task = Some(runtime.spawn(async move {
-                    sender.wait_writable().await;
-                    wake.notify();
-                }));
-            }
-        } else if progress {
-            continue;
+        if notify {
+            shared.ui.notify();
         }
-        // Only idle waiting enters the runtime. Parsing stays on this OS thread,
-        // and the same bounded activity channel wakes output, controls and close.
-        runtime.block_on(async {
-            match delay {
-                Some(delay) => {
-                    let _ = tokio::time::timeout(delay, wake_rx.notified()).await;
-                }
-                None => {
-                    let _ = wake_rx.notified().await;
-                }
+        if wait_writer.is_none() && progress {
+            // Requeue continuous producers behind other runnable panes. Each
+            // individual turn still releases the core lock at its own budget.
+            if started.elapsed() < ACTIVE_BURST_LIMIT {
+                continue;
             }
+            delay = Some(Duration::ZERO);
+        }
+        return Some(Park {
+            state: WorkerState {
+                control,
+                slow_parser,
+                last_background_redraw,
+                redraw_pending,
+            },
+            deadline: delay.map(|delay| Instant::now() + delay),
+            writer: wait_writer,
         });
     }
-    if let Some(task) = writable_task {
-        task.abort();
-    }
+    None
 }
 
 fn finish_worker(shared: &Shared) {
@@ -669,6 +708,7 @@ fn finish_worker(shared: &Shared) {
 // Return true for state transitions and events that must bypass redraw pacing.
 fn publish(shared: &Shared, core: &mut SshPtyCore) -> bool {
     let mut urgent = false;
+    let mode = core.mode();
     {
         let mut status = shared.status.lock().expect("SSH parser status");
         if let Some(title) = &core.parser_state.title {
@@ -688,7 +728,7 @@ fn publish(shared: &Shared, core: &mut SshPtyCore) -> bool {
         if !core.parser_state.shell_channel_active() {
             status.shell_owned = None;
         }
-        status.mode = core.mode();
+        status.mode = mode;
         if core.handle.is_none() {
             status.connection = None;
         } else if status.connection.is_none() {
@@ -777,6 +817,7 @@ fn event_bytes(event: &TerminalEvent) -> usize {
 
 impl TerminalSessionBackend for SshPtySession {
     fn reconnect_ssh(&mut self, config: SshSessionConfig) -> Result<()> {
+        self.snapshot_deferred.store(false, Ordering::Release);
         let shared = Arc::downgrade(&self.shared);
         self.enqueue(0, move |core| {
             core.reconnect(config)?;
@@ -1194,7 +1235,10 @@ impl TerminalSessionBackend for SshPtySession {
     }
 
     fn set_focused(&mut self, focused: bool) -> Result<()> {
-        self.enqueue(0, move |core| core.set_focused(focused))
+        self.enqueue(0, move |core| core.set_focused(focused))?;
+        self.focused = focused;
+        self.snapshot_deferred.store(false, Ordering::Release);
+        Ok(())
     }
 
     fn resize_with_cell_size(&mut self, resize: TerminalResize) -> Result<()> {
@@ -1387,7 +1431,12 @@ impl TerminalSessionBackend for SshPtySession {
     }
 
     fn set_background_output(&self, background: bool) {
-        self.shared.background.store(background, Ordering::Release);
+        if self.shared.background.swap(background, Ordering::AcqRel) != background {
+            self.snapshot_deferred.store(false, Ordering::Release);
+            if !background {
+                self.shared.wake.notify();
+            }
+        }
     }
 
     fn take_events(&mut self) -> Vec<TerminalEvent> {
@@ -1439,10 +1488,27 @@ impl TerminalSessionBackend for SshPtySession {
         Option<crate::TerminalSelectionRange>,
         TermMode,
     )> {
-        let core = if allow_defer {
-            self.shared.core.try_lock_unfair()?
-        } else {
+        let retry = self.snapshot_deferred.swap(false, Ordering::AcqRel);
+        let core = if !allow_defer {
             self.shared.core.lock()
+        } else if let Some(core) = self.shared.core.try_lock_unfair() {
+            core
+        } else {
+            if !self.focused
+                || self.shared.background.load(Ordering::Acquire)
+                || self.shared.cancelled.load(Ordering::Acquire)
+            {
+                return None;
+            }
+            // The first miss costs no wait. Only the focused pane's retry
+            // reserves a turn and the lease expires even if parsing stalls.
+            if retry {
+                let deadline = Instant::now() + crate::backpressure::PARSER_TURN_BUDGET / 2;
+                self.shared.core.try_lock_until(deadline)?
+            } else {
+                self.snapshot_deferred.store(true, Ordering::Release);
+                return None;
+            }
         };
         // The parser and its graphics placements cannot advance while these
         // three parts of the render snapshot are captured together.

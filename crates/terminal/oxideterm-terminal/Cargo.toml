@@ -70,6 +70,11 @@ harness = false
 required-features = ["bench"]
 
 [[bench]]
+name = "session_turns"
+harness = false
+required-features = ["bench"]
+
+[[bench]]
 name = "privilege_prompt_stream"
 harness = false
 required-features = ["bench"]

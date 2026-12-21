@@ -478,7 +478,8 @@ impl GraphicsIngress {
         evicted
     }
 
-    fn commit_synchronized<'a>(
+    /// Commit a pending frame in wire order when the stream ends or its deadline expires.
+    pub fn commit_synchronized<'a>(
         &mut self,
         emit: &mut impl FnMut(TerminalGraphicsSegment<'a>),
         cursor: &mut impl FnMut() -> GraphicsCursor,
