@@ -41,6 +41,9 @@ pub use params::{Params, ParamsIter};
 const MAX_INTERMEDIATES: usize = 2;
 const MAX_OSC_PARAMS: usize = 16;
 const MAX_OSC_RAW: usize = 1024;
+/// Keep normal title and hyperlink capacity, but release exceptional transfers.
+#[cfg(feature = "std")]
+const OSC_RETAIN_LIMIT: usize = 64 * 1024;
 /// Limit borrowed line indexes without retaining a per-session allocation.
 pub const LINE_BATCH_LIMIT: usize = 256;
 const MIN_BATCH_TEXT_BYTES: usize = 4;
@@ -166,6 +169,37 @@ impl Parser {
     /// A transport can splice streams only between complete controls and UTF-8 scalars.
     pub fn at_boundary(&self) -> bool {
         matches!(self.state, State::Ground) && self.partial_utf8_len == 0
+    }
+
+    /// Dispatch a complete, already framed OSC without rebuilding its raw buffer.
+    /// Stateful controls and interrupted UTF-8 must instead consume the original wire bytes.
+    #[cfg(feature = "std")]
+    #[inline]
+    pub fn try_dispatch_osc<P: Perform>(
+        &mut self,
+        performer: &mut P,
+        payload: &[u8],
+        bell: bool,
+    ) -> bool {
+        if !self.at_boundary() {
+            return false;
+        }
+        let mut fields = ArrayVec::<&[u8], MAX_OSC_PARAMS>::new();
+        let mut start = 0;
+        for (index, &byte) in payload.iter().enumerate() {
+            if byte < 0x20 {
+                return false;
+            }
+            if byte == b';' && !fields.is_full() {
+                fields.push(&payload[start..index]);
+                start = index + 1;
+            }
+        }
+        if !fields.is_full() {
+            fields.push(&payload[start..]);
+        }
+        performer.osc_dispatch(&fields, bell);
+        true
     }
 
     /// Create a new Parser
@@ -776,6 +810,10 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
         self.action_osc_put_param();
         self.osc_dispatch(performer, byte);
         self.osc_raw.clear();
+        #[cfg(feature = "std")]
+        if self.osc_raw.capacity() > OSC_RETAIN_LIMIT {
+            self.osc_raw = Vec::new();
+        }
         self.osc_num_params = 0;
     }
 
@@ -818,27 +856,43 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
     ) -> usize {
         self.reset_params();
         if bytes.get(esc_pos + 1) == Some(&b'[') {
-            // Only commit a complete SGR with zero to three decimal digits.
-            // Leave private, compound and split sequences at the normal CSI entry.
-            let tail = &bytes[esc_pos + 2..];
+            // Keep short fields in registers. Commit each separator directly to
+            // Params, so a split sequence, long field or non-SGR resumes at the
+            // first unconsumed byte, with the subparameter shape intact.
+            let mut pos = esc_pos + 2;
             let mut param = 0;
-            for (i, &byte) in tail.iter().take(4).enumerate() {
+            let mut digits = 0;
+            while let Some(&byte) = bytes.get(pos) {
                 match byte {
                     b'm' => {
                         self.param = param;
                         self.action_csi_dispatch(performer, byte);
-                        return esc_pos + 3 + i;
+                        return pos + 1;
                     },
-                    b'0'..=b'9' => param = param * 10 + u16::from(byte - b'0'),
+                    b'0'..=b'9' if digits < 3 => {
+                        param = param * 10 + u16::from(byte - b'0');
+                        digits += 1;
+                    },
+                    b';' | b':' => {
+                        if byte == b';' {
+                            self.params.push(param);
+                        } else {
+                            self.params.extend(param);
+                        }
+                        param = 0;
+                        digits = 0;
+                        if self.params.is_full() {
+                            pos += 1;
+                            break;
+                        }
+                    },
                     _ => break,
                 }
+                pos += 1;
             }
-            if matches!(tail.first(), Some(b'0'..=b'9' | b';' | b':')) {
-                self.state = State::CsiParam;
-            } else {
-                self.state = State::CsiEntry;
-            }
-            esc_pos + 2
+            self.param = param;
+            self.state = if pos == esc_pos + 2 { State::CsiEntry } else { State::CsiParam };
+            pos
         } else {
             self.state = State::Escape;
             esc_pos + 1
@@ -1639,7 +1693,8 @@ mod tests {
     fn csi_batches_preserve_controls_subparameters_and_chunk_boundaries() {
         let bytes = b"\x1b[?38:2::255:128:0;999999m\x1b[1\x07;2 q\x1b[12\x18Z\
                       \x1b[mA\x1b[0m\x1b[7mB\x1b[31m\x1b[105m\x1b[999999m\
-                      \x1b[1;34m\x1b[4:3m\x1b[32\x07m\x1b[3\x1aM";
+                      \x1b[1;34m\x1b[4:3m\x1b[38;5;196;48;2;255;128;0m\
+                      \x1b[38:2::72:183:255;1m\x1b[32\x07m\x1b[3\x1aM";
         let expected = vec![
             Sequence::Csi(
                 vec![vec![38, 2, 0, 255, 128, 0], vec![65535]],
@@ -1661,6 +1716,11 @@ mod tests {
             Sequence::Csi(vec![vec![65535]], vec![], false, 'm'),
             Sequence::Csi(vec![vec![1], vec![34]], vec![], false, 'm'),
             Sequence::Csi(vec![vec![4, 3]], vec![], false, 'm'),
+            Sequence::Csi(
+                vec![vec![38], vec![5], vec![196], vec![48], vec![2], vec![255], vec![128], vec![0]],
+                vec![], false, 'm',
+            ),
+            Sequence::Csi(vec![vec![38, 2, 0, 72, 183, 255], vec![1]], vec![], false, 'm'),
             Sequence::Execute(7),
             Sequence::Csi(vec![vec![32]], vec![], false, 'm'),
             Sequence::Execute(0x1a),
@@ -1914,6 +1974,9 @@ mod tests {
 
     #[test]
     fn exceed_max_buffer_size() {
+        #[cfg(feature = "std")]
+        const NUM_BYTES: usize = 128 * 1024;
+        #[cfg(not(feature = "std"))]
         const NUM_BYTES: usize = MAX_OSC_RAW + 100;
         const INPUT_START: &[u8] = b"\x1b]52;s";
         const INPUT_END: &[u8] = b"\x07";
@@ -1929,6 +1992,8 @@ mod tests {
 
         // Terminate escape for dispatch
         parser.advance(&mut dispatcher, INPUT_END);
+        #[cfg(feature = "std")]
+        assert!(parser.osc_raw.capacity() <= 64 * 1024);
 
         assert_eq!(dispatcher.dispatched.len(), 1);
         match &dispatcher.dispatched[0] {
