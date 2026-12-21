@@ -1837,6 +1837,48 @@ mod tests {
     }
 
     #[test]
+    fn ai_tool_use_max_rounds_allows_unbounded_positive_values_and_clamps_below_min() {
+        let large = sanitize_settings_value(json!({
+            "ai": {
+                "toolUse": {
+                    "autoApproveTools": {},
+                    "maxRounds": 200
+                }
+            }
+        }))
+        .expect("sanitize large maxRounds");
+        assert_eq!(large.settings.ai.tool_use.max_rounds, Some(200));
+        assert!(
+            !large
+                .validation_warnings
+                .iter()
+                .any(|warning| warning.contains("ai.toolUse.maxRounds")),
+            "large maxRounds should not be clamped: {:?}",
+            large.validation_warnings
+        );
+
+        let below_min = sanitize_settings_value(json!({
+            "ai": {
+                "toolUse": {
+                    "autoApproveTools": {},
+                    "maxRounds": 0
+                }
+            }
+        }))
+        .expect("sanitize zero maxRounds");
+        assert_eq!(
+            below_min.settings.ai.tool_use.max_rounds,
+            Some(MIN_AI_TOOL_MAX_ROUNDS)
+        );
+        assert!(
+            below_min
+                .validation_warnings
+                .iter()
+                .any(|warning| warning.contains("ai.toolUse.maxRounds"))
+        );
+    }
+
+    #[test]
     fn ai_tool_policy_defaults_fill_new_capabilities_without_overwriting_saved_choices() {
         let sanitized = sanitize_settings_value(json!({
             "ai": {

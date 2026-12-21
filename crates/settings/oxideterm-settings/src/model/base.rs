@@ -12,7 +12,9 @@ pub const BACKEND_HOT_BUFFER_MIN: i64 = 5_000;
 pub const BACKEND_HOT_BUFFER_MAX: i64 = 12_000;
 pub const DEFAULT_AI_TOOL_MAX_ROUNDS: i64 = 25;
 pub const MIN_AI_TOOL_MAX_ROUNDS: i64 = 1;
-pub const MAX_AI_TOOL_MAX_ROUNDS: i64 = 30;
+// Do not impose an artificial upper cap on tool rounds; only the lower bound
+// (`MIN_AI_TOOL_MAX_ROUNDS`) is enforced.
+pub const MAX_AI_TOOL_MAX_ROUNDS: i64 = i64::MAX;
 pub const DEFAULT_AI_TOOL_MAX_CALLS_PER_ROUND: i64 = 8;
 pub const MIN_AI_TOOL_MAX_CALLS_PER_ROUND: i64 = 1;
 pub const MAX_AI_TOOL_MAX_CALLS_PER_ROUND: i64 = 32;

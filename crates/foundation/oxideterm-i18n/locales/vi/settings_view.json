@@ -1558,6 +1558,8 @@
       "provider_disabled": "Đã tắt",
       "provider_models_summary": "{{count}} mô hình",
       "stream_failed": "Phản hồi bị gián đoạn mà không có lý do lỗi rõ ràng.",
+      "tool_round_limit": "Đã dừng thực thi công cụ do đạt giới hạn số vòng công cụ tối đa. Tiến trình đã hoàn thành được giữ lại — gửi “Tiếp tục” để chạy tiếp hoặc tăng Số vòng công cụ tối đa trong cài đặt AI.",
+      "tool_calls_per_round_limit": "Đã dừng thực thi công cụ vì mô hình yêu cầu quá nhiều lệnh gọi trong một vòng. Tiến trình đã hoàn thành được giữ lại — gửi “Tiếp tục” để chạy tiếp.",
       "chat_rejected": "Nhà cung cấp đã từ chối yêu cầu trò chuyện.",
       "chat_endpoint": "Không thể truy cập giao diện trò chuyện. Hãy kiểm tra URL của nhà cung cấp.",
       "chat_timeout": "Đã hết thời gian chờ mô hình phản hồi.",

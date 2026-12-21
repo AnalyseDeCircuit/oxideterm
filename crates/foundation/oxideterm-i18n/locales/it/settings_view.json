@@ -1558,6 +1558,8 @@
       "provider_disabled": "Disabilitato",
       "provider_models_summary": "{{count}} modelli",
       "stream_failed": "La risposta si è interrotta senza indicare un motivo riconoscibile.",
+      "tool_round_limit": "L’esecuzione degli strumenti si è fermata al raggiungimento del limite massimo di round. I passaggi completati sono stati conservati: invia «Continua» per riprendere oppure aumenta i round massimi nelle impostazioni IA.",
+      "tool_calls_per_round_limit": "L’esecuzione degli strumenti si è fermata perché il modello ha richiesto troppe chiamate in un solo round. I passaggi completati sono stati conservati: invia «Continua» per riprendere.",
       "chat_rejected": "Il fornitore ha rifiutato la richiesta di chat.",
       "chat_endpoint": "L’interfaccia di chat non è accessibile. Controlla l’URL del fornitore.",
       "chat_timeout": "Il tempo di attesa della risposta del modello è scaduto.",

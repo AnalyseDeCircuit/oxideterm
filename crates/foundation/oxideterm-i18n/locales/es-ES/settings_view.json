@@ -1558,6 +1558,8 @@
       "provider_disabled": "Deshabilitado",
       "provider_models_summary": "{{count}} modelos",
       "stream_failed": "La respuesta se interrumpió sin indicar un error reconocible.",
+      "tool_round_limit": "La ejecución de herramientas se detuvo al alcanzar el límite de rondas. El progreso completado se ha conservado: envía «Continuar» para reanudar o aumenta las rondas máximas en los ajustes de IA.",
+      "tool_calls_per_round_limit": "La ejecución de herramientas se detuvo porque el modelo solicitó demasiadas llamadas en una sola ronda. El progreso completado se ha conservado: envía «Continuar» para reanudar.",
       "chat_rejected": "El proveedor rechazó la solicitud de chat.",
       "chat_endpoint": "No se puede acceder a la interfaz de chat. Comprueba la URL del proveedor.",
       "chat_timeout": "Se agotó el tiempo de espera de la respuesta del modelo.",

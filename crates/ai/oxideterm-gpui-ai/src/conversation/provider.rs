@@ -359,14 +359,17 @@ impl<Node: Clone + Eq + Hash + 'static, Terminal: Clone + 'static>
                 model: config.model.clone(),
             },
             scope,
-            config
-                .tool_policy
-                .max_rounds
-                .unwrap_or(oxideterm_settings::DEFAULT_AI_TOOL_MAX_ROUNDS)
-                .clamp(
-                    oxideterm_settings::MIN_AI_TOOL_MAX_ROUNDS,
-                    oxideterm_settings::MAX_AI_TOOL_MAX_ROUNDS,
-                ) as usize,
+            usize::try_from(
+                config
+                    .tool_policy
+                    .max_rounds
+                    .unwrap_or(oxideterm_settings::DEFAULT_AI_TOOL_MAX_ROUNDS)
+                    .clamp(
+                        oxideterm_settings::MIN_AI_TOOL_MAX_ROUNDS,
+                        oxideterm_settings::MAX_AI_TOOL_MAX_ROUNDS,
+                    ),
+            )
+            .unwrap_or(usize::MAX),
         );
         self.state.update(cx, |ai, _cx| {
             ai.bind_agent_run(generation, run.clone(), false);

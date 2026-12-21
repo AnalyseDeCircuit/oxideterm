@@ -1558,6 +1558,8 @@
       "provider_disabled": "Désactivé",
       "provider_models_summary": "{{count}} modèles",
       "stream_failed": "La réponse s’est interrompue sans indiquer de cause identifiable.",
+      "tool_round_limit": "L’exécution des outils s’est arrêtée après avoir atteint le nombre maximal de cycles. Les étapes terminées sont conservées : envoyez « Continuer » pour reprendre ou augmentez les cycles d’outils maximum dans les paramètres IA.",
+      "tool_calls_per_round_limit": "L’exécution des outils s’est arrêtée car le modèle a demandé trop d’appels d’outils en un seul cycle. Les étapes terminées sont conservées : envoyez « Continuer » pour reprendre.",
       "chat_rejected": "Le fournisseur a refusé la requête de chat.",
       "chat_endpoint": "L’interface de chat est inaccessible. Vérifiez l’URL du fournisseur.",
       "chat_timeout": "Le délai d’attente de la réponse du modèle a expiré.",

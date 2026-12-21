@@ -1621,4 +1621,44 @@ mod tests {
         );
         assert!(!settings.ai.user_context_windows.contains_key("openai"));
     }
+
+    #[test]
+    fn ai_tool_use_max_rounds_draft_accepts_large_values_and_clamps_below_min() {
+        let mut settings = PersistedSettings::default();
+        assert_eq!(
+            apply_persisted_settings_input_draft(
+                &mut settings,
+                SettingsInput::AiToolUseMaxRounds,
+                "250",
+            ),
+            SettingsInputDraftApply::Applied
+        );
+        assert_eq!(settings.ai.tool_use.max_rounds, Some(250));
+
+        assert_eq!(
+            apply_persisted_settings_input_draft(
+                &mut settings,
+                SettingsInput::AiToolUseMaxRounds,
+                "0",
+            ),
+            SettingsInputDraftApply::Applied
+        );
+        assert_eq!(
+            settings.ai.tool_use.max_rounds,
+            Some(MIN_AI_TOOL_MAX_ROUNDS)
+        );
+
+        assert_eq!(
+            apply_persisted_settings_input_draft(
+                &mut settings,
+                SettingsInput::AiToolUseMaxRounds,
+                "not-a-number",
+            ),
+            SettingsInputDraftApply::Invalid
+        );
+        assert_eq!(
+            settings.ai.tool_use.max_rounds,
+            Some(MIN_AI_TOOL_MAX_ROUNDS)
+        );
+    }
 }

@@ -1558,6 +1558,8 @@
       "provider_disabled": "Disabled",
       "provider_models_summary": "{{count}} models",
       "stream_failed": "The reply stopped without a recognized error reason.",
+      "tool_round_limit": "Tool execution stopped after reaching the maximum tool rounds. Completed steps have been kept—send “Continue” to resume, or raise Max Tool Rounds in AI settings.",
+      "tool_calls_per_round_limit": "Tool execution stopped because the model requested too many tool calls in a single round. Completed steps have been kept—send “Continue” to resume.",
       "chat_rejected": "The provider rejected the chat request.",
       "chat_endpoint": "The chat endpoint is unavailable. Check the provider URL.",
       "chat_timeout": "The request timed out while waiting for the model.",

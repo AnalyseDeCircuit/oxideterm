@@ -1558,6 +1558,8 @@
       "provider_disabled": "已停用",
       "provider_models_summary": "{{count}} 个模型",
       "stream_failed": "回复未完成，未收到可识别的错误原因。",
+      "tool_round_limit": "已达到工具调用最大轮数限制，当前已完成进度已保留。发送“继续”可接着执行，或在 AI 设置中调高「最大工具轮数」。",
+      "tool_calls_per_round_limit": "模型单轮请求的工具调用数量超过上限，已停止本轮执行。已完成进度已保留，发送“继续”可接着执行。",
       "chat_rejected": "提供商拒绝了聊天请求。",
       "chat_endpoint": "无法访问聊天接口。请检查提供商地址。",
       "chat_timeout": "等待模型回复超时。",

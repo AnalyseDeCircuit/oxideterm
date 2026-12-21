@@ -329,7 +329,8 @@ impl AgentRuntime {
 
     pub fn refund_empty_round(&self, run: &AgentRunRef) -> Result<(), AgentError> {
         let mut state = self.state.lock();
-        current_group(&mut state, run)?.remaining_rounds += 1;
+        let group = current_group(&mut state, run)?;
+        group.remaining_rounds = group.remaining_rounds.saturating_add(1);
         Ok(())
     }
 

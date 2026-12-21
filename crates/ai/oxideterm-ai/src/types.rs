@@ -385,6 +385,8 @@ pub fn stream_error_label(error: &str) -> Option<&'static str> {
         "agent_context_full" => Some("settings_view.ai.agent_context_full"),
         "ai_stream_interrupted" => Some("settings_view.ai.stream_interrupted"),
         "ai_output_incomplete" => Some("settings_view.ai.output_incomplete"),
+        "ai_tool_round_limit" => Some("settings_view.ai.tool_round_limit"),
+        "ai_tool_calls_per_round_limit" => Some("settings_view.ai.tool_calls_per_round_limit"),
         "stream_failed" => Some("settings_view.ai.stream_failed"),
         "chat_rejected" => Some("settings_view.ai.chat_rejected"),
         "chat_endpoint" => Some("settings_view.ai.chat_endpoint"),

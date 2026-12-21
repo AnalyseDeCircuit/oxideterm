@@ -1558,6 +1558,8 @@
       "provider_disabled": "Deaktiviert",
       "provider_models_summary": "{{count}} Modelle",
       "stream_failed": "Die Antwort endete ohne erkennbaren Fehlergrund.",
+      "tool_round_limit": "Die Tool-Ausführung wurde nach Erreichen der maximalen Tool-Runden gestoppt. Abgeschlossene Schritte bleiben erhalten – senden Sie „Weiter“, um fortzufahren, oder erhöhen Sie die maximalen Tool-Runden in den KI-Einstellungen.",
+      "tool_calls_per_round_limit": "Die Tool-Ausführung wurde gestoppt, da das Modell zu viele Tool-Aufrufe in einer einzelnen Runde angefordert hat. Abgeschlossene Schritte bleiben erhalten – senden Sie „Weiter“, um fortzufahren.",
       "chat_rejected": "Der Anbieter hat die Chatanfrage abgelehnt.",
       "chat_endpoint": "Die Chatschnittstelle ist nicht erreichbar. Prüfen Sie die Anbieter-URL.",
       "chat_timeout": "Beim Warten auf das Modell wurde das Zeitlimit überschritten.",
