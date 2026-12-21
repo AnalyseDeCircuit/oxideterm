@@ -106,7 +106,10 @@ members = [
   "crates/terminal/oxideterm-terminal",
   "crates/terminal/oxideterm-terminal-emulator",
   "crates/terminal/oxideterm-terminal-encoding",
+  "crates/terminal/oxideterm-pty",
+  "crates/terminal/oxideterm-terminal-engine/attributes",
   "crates/terminal/oxideterm-terminal-engine",
+  "crates/terminal/oxideterm-terminal-engine/core",
   "crates/terminal/oxideterm-terminal-graphics",
   "crates/terminal/oxideterm-terminal-model",
   "crates/terminal/oxideterm-terminal-recording",
@@ -260,6 +263,7 @@ oxideterm-terminal = { path = "crates/terminal/oxideterm-terminal" }
 oxideterm-terminal-emulator = { path = "crates/terminal/oxideterm-terminal-emulator" }
 oxideterm-terminal-encoding = { path = "crates/terminal/oxideterm-terminal-encoding" }
 oxideterm-terminal-engine = { path = "crates/terminal/oxideterm-terminal-engine" }
+oxideterm-terminal-engine-core = { path = "crates/terminal/oxideterm-terminal-engine/core", default-features = false }
 oxideterm-terminal-graphics = { path = "crates/terminal/oxideterm-terminal-graphics" }
 oxideterm-terminal-model = { path = "crates/terminal/oxideterm-terminal-model" }
 oxideterm-terminal-recording = { path = "crates/terminal/oxideterm-terminal-recording" }
@@ -283,6 +287,8 @@ accesskit_macos = "0.26.0"
 accesskit_unix = "0.22.0"
 accesskit_windows = "0.34"
 alacritty_terminal = "0.26.0"
+oxideterm-pty = { path = "crates/terminal/oxideterm-pty" }
+oxideterm-terminal-attributes = { path = "crates/terminal/oxideterm-terminal-engine/attributes", default-features = false }
 agent-client-protocol = { version = "=2.0.0", features = ["unstable"] }
 anyhow = "1.0"
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "notification", "open_uri", "file_chooser", "settings", "trash"] }
@@ -546,10 +552,12 @@ opt-level = "s"
 [profile.release.package]
 # Terminal parsing, grid state, unicode/encoding, triggers, and paint hot paths
 vte = { opt-level = 3 }
-alacritty_terminal = { opt-level = 3 }
+oxideterm-pty = { opt-level = 3 }
+oxideterm-terminal-attributes = { opt-level = 3 }
 oxideterm-terminal = { opt-level = 3 }
 oxideterm-terminal-emulator = { opt-level = 3 }
 oxideterm-terminal-engine = { opt-level = 3 }
+oxideterm-terminal-engine-core = { opt-level = 3 }
 oxideterm-terminal-model = { opt-level = 3 }
 oxideterm-terminal-unicode = { opt-level = 3 }
 oxideterm-terminal-encoding = { opt-level = 3 }
@@ -687,7 +695,13 @@ opt-level = 2
 [profile.dev.package.vte]
 opt-level = 2
 
-[profile.dev.package.alacritty_terminal]
+[profile.dev.package.oxideterm-pty]
+opt-level = 3
+
+[profile.dev.package.oxideterm-terminal-attributes]
+opt-level = 2
+
+[profile.dev.package.oxideterm-terminal-engine-core]
 opt-level = 2
 
 [profile.dev.package.regex]

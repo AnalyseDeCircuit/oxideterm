@@ -1,0 +1,2 @@
+# Keep the formatting of the imported PTY sources for upstream comparisons.
+disable_all_formatting = true

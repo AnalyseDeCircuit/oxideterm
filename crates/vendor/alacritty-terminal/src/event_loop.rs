@@ -18,10 +18,9 @@ use crate::event::{self, Event, EventListener, WindowSize};
 use crate::sync::FairMutex;
 use crate::term::Term;
 use crate::{thread, tty};
-use vte::ansi;
+use crate::vte::ansi;
 
-/// Max bytes to read from the PTY before forced terminal synchronization.
-pub(crate) const READ_BUFFER_SIZE: usize = 0x10_0000;
+use oxideterm_pty::READ_BUFFER_SIZE;
 
 /// Max bytes to read from the PTY while the terminal is locked.
 const MAX_LOCKED_READ: usize = u16::MAX as usize;

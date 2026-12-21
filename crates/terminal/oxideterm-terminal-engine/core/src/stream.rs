@@ -1,0 +1,88 @@
+//! Streaming observers for consumers that do not own a screen.
+
+/// The exact input inspected by ingress. A decoder or newline transform
+/// cannot carry this proof to a different buffer.
+#[derive(Clone, Copy)]
+pub struct Verbatim<'a> {
+    bytes: &'a [u8],
+}
+
+impl<'a> Verbatim<'a> {
+    /// The shell owns OSC and incomplete ESC. The caller additionally rejects
+    /// graphics and synchronization introducers, including raw C1 DCS.
+    pub fn scan(bytes: &'a [u8], mut reserved: impl FnMut(usize) -> bool) -> Option<Self> {
+        for i in memchr::memchr2_iter(0x1b, 0x90, bytes) {
+            if bytes[i] == 0x1b && matches!(bytes.get(i + 1), None | Some(b']')) {
+                return None;
+            }
+            if reserved(i) {
+                return None;
+            }
+        }
+        Some(Self { bytes })
+    }
+
+    pub fn bytes(self) -> &'a [u8] {
+        self.bytes
+    }
+
+}
+
+/// Tracks incomplete controls and UTF-8 across transport fragments without
+/// injecting sentinel bytes into the stream or retaining any screen cells.
+#[derive(Default)]
+pub struct StreamBoundary(vte::Parser);
+
+impl StreamBoundary {
+    pub fn advance(&mut self, bytes: &[u8]) {
+        struct Ignore;
+        impl vte::Perform for Ignore {}
+        self.0.advance(&mut Ignore, bytes);
+    }
+
+    pub fn is_complete(&self) -> bool {
+        self.0.at_boundary()
+    }
+}
+
+#[derive(Default)]
+pub struct PrintableTextFilter {
+    parser: vte::Parser,
+    output: String,
+}
+
+impl PrintableTextFilter {
+    pub fn filter(&mut self, bytes: &[u8]) -> String {
+        let mut performer = PrintableTextCollector {
+            output: &mut self.output,
+        };
+        self.parser.advance(&mut performer, bytes);
+        std::mem::take(&mut self.output)
+    }
+}
+
+struct PrintableTextCollector<'a> {
+    output: &'a mut String,
+}
+
+impl vte::Perform for PrintableTextCollector<'_> {
+    fn print(&mut self, character: char) {
+        self.output.push(character);
+    }
+
+    fn print_text(&mut self, text: &str) {
+        self.output.push_str(text);
+    }
+
+    fn execute(&mut self, byte: u8) {
+        if matches!(byte, b'\n' | b'\r' | b'\t') {
+            self.output.push(byte as char);
+        }
+    }
+}
+
+
+#[cfg(feature = "bench")]
+mod benchmark;
+#[cfg(feature = "bench")]
+pub use benchmark::ParserCounter;

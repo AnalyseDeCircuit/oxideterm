@@ -1,0 +1,66 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-terminal-engine-core"
+version = "0.1.0"
+edition.workspace = true
+license = "Apache-2.0 AND GPL-3.0-only"
+publish = false
+
+[features]
+default = ["serde"]
+bench = []
+serde = [
+    "dep:serde",
+    "bitflags/serde",
+    "vte/serde",
+    "oxideterm-terminal-attributes/serde",
+]
+
+[dependencies]
+arrayvec = "0.7"
+oxideterm-terminal-attributes = { workspace = true, features = ["std"] }
+memchr.workspace = true
+web-time.workspace = true
+zeroize.workspace = true
+
+[dependencies.base64]
+version = "0.22.0"
+
+[dependencies.bitflags]
+version = "2.4.1"
+
+[dependencies.log]
+version = "0.4"
+
+[dependencies.parking_lot]
+version = "0.12.0"
+
+[dependencies.regex-automata]
+version = "0.4.3"
+
+[dependencies.serde]
+version = "1"
+features = [
+    "derive",
+    "rc",
+]
+optional = true
+
+[dependencies.unicode-segmentation]
+version = "1.12"
+
+[dependencies.unicode-width]
+version = "0.2.0"
+
+[dependencies.vte]
+version = "0.15.0"
+features = [
+    "std",
+    "ansi",
+]
+default-features = false
+
+[dev-dependencies.serde_json]
+version = "1.0.0"

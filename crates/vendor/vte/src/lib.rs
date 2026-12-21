@@ -32,7 +32,6 @@
 use core::mem::MaybeUninit;
 use core::str;
 
-#[cfg(not(feature = "std"))]
 use arrayvec::ArrayVec;
 
 mod params;
@@ -44,6 +43,8 @@ pub use params::{Params, ParamsIter};
 const MAX_INTERMEDIATES: usize = 2;
 const MAX_OSC_PARAMS: usize = 16;
 const MAX_OSC_RAW: usize = 1024;
+/// Limit borrowed line indexes without retaining a per-session allocation.
+pub const LINE_BATCH_LIMIT: usize = 256;
 const MIN_BATCH_TEXT_BYTES: usize = 4;
 const MIN_BATCH_LINES_BYTES: usize = 128;
 
@@ -76,7 +77,7 @@ fn printable_ascii_prefix(bytes: &[u8]) -> usize {
 // 'end', then printable bytes of the next record through 'scanned'.
 #[derive(Default)]
 struct AsciiRun {
-    lines: usize,
+    ends: ArrayVec<usize, LINE_BATCH_LIMIT>,
     max_len: usize,
     end: usize,
     scanned: usize,
@@ -86,16 +87,16 @@ impl AsciiRun {
     #[inline]
     fn scan(bytes: &[u8]) -> Self {
         let mut run = Self::default();
-        while run.end < bytes.len() {
+        while run.end < bytes.len() && !run.ends.is_full() {
             let len = printable_ascii_prefix(&bytes[run.end..]);
             run.scanned = run.end + len;
             if !bytes[run.scanned..].starts_with(b"\r\n") {
                 break;
             }
             run.max_len = run.max_len.max(len);
-            run.lines += 1;
             run.scanned += 2;
             run.end = run.scanned;
+            run.ends.push(run.end);
         }
         run
     }
@@ -164,6 +165,11 @@ pub struct Parser<const OSC_RAW_BUF_SIZE: usize = MAX_OSC_RAW> {
 }
 
 impl Parser {
+    /// A transport can splice streams only between complete controls and UTF-8 scalars.
+    pub fn at_boundary(&self) -> bool {
+        matches!(self.state, State::Ground) && self.partial_utf8_len == 0
+    }
+
     /// Create a new Parser
     pub fn new() -> Parser {
         Default::default()
@@ -238,9 +244,9 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
         bytes: &[u8],
     ) -> usize {
         if performer.can_terminate_in_ground() {
-            self.advance_until_stop::<P, true>(performer, bytes)
+            self.advance_until_stop::<P, true>(performer, bytes, None)
         } else {
-            self.advance_until_stop::<P, false>(performer, bytes)
+            self.advance_until_stop::<P, false>(performer, bytes, None)
         }
     }
 
@@ -249,6 +255,7 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
         &mut self,
         performer: &mut P,
         bytes: &[u8],
+        validated: Option<&str>,
     ) -> usize {
         let mut i = 0;
 
@@ -260,7 +267,13 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
         while i != bytes.len() && !performer.terminated() {
             match self.state {
                 State::Ground => {
-                    i += self.advance_ground::<P, STOP_IN_GROUND>(performer, &bytes[i..])
+                    // Byte-oriented controls can end inside a scalar. Only
+                    // resume the validated path on a real character boundary.
+                    if let Some(text) = validated.and_then(|s| s.get(i..)) {
+                        i += self.advance_valid_ground(performer, text);
+                    } else {
+                        i += self.advance_ground::<P, STOP_IN_GROUND>(performer, &bytes[i..]);
+                    }
                 },
                 State::CsiParam => i += self.advance_csi_params::<P, true>(performer, &bytes[i..]),
                 State::OscString => i += self.advance_osc_bytes::<P, true>(performer, &bytes[i..]),
@@ -817,6 +830,25 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
         }
     }
 
+    // For validated text the printable scan itself finds ESC. Do not search
+    // for a boundary first and then scan the same bytes to classify them.
+    #[inline]
+    fn advance_valid_ground<P: Perform>(&mut self, performer: &mut P, text: &str) -> usize {
+        let bytes = text.as_bytes();
+        let used = if bytes[0] == 0x1b {
+            0
+        } else if bytes.len() >= MIN_BATCH_LINES_BYTES {
+            Self::dispatch_line_run(performer, text, AsciiRun::scan(bytes))
+        } else {
+            Self::ground_dispatch::<P, true>(performer, text)
+        };
+        if bytes.get(used) == Some(&0x1b) {
+            self.enter_escape_from_ground(performer, bytes, used)
+        } else {
+            used
+        }
+    }
+
     /// Advance the parser state from ground.
     ///
     /// The ground state is handled separately since it can only be left using
@@ -828,7 +860,6 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
         performer: &mut P,
         bytes: &[u8],
     ) -> usize {
-        // Find the next escape character.
         let num_bytes = bytes.len();
         let plain_chars = memchr::memchr(0x1B, bytes).unwrap_or(num_bytes);
 
@@ -1046,6 +1077,7 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
         let mut remaining = text;
         while let Some(&first) = remaining.as_bytes().first() {
             match first {
+                0x1b => break,
                 0..=0x1f => {
                     performer.execute(first);
                     remaining = &remaining[1..];
@@ -1093,15 +1125,15 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
     // switches the scanner, not the start of the current record.
     fn dispatch_line_run<P: Perform>(performer: &mut P, text: &str, ascii: AsciiRun) -> usize {
         let bytes = text.as_bytes();
-        let AsciiRun { mut lines, max_len, mut end, scanned } = ascii;
+        let AsciiRun { mut ends, max_len, mut end, scanned } = ascii;
         let mut start = 0;
-        if lines >= 2 {
-            performer.print_text_lines(&text[..end], lines, max_len);
-            if end == bytes.len() {
+        if ends.len() >= 2 {
+            performer.print_indexed_lines(&text[..end], &ends, Some(max_len));
+            if end == bytes.len() || ends.is_full() {
                 return end;
             }
             start = end;
-            lines = 0;
+            ends.clear();
         }
 
         let mut index = scanned;
@@ -1113,18 +1145,21 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
                 }
                 index += 2;
                 end = index;
-                lines += 1;
+                ends.push(end - start);
+                if ends.is_full() {
+                    break;
+                }
             }
         }
 
-        match lines {
+        match ends.len() {
             0 => (),
             1 => {
                 Self::dispatch_printable_text(performer, &text[start..end - 2], end <= scanned);
                 performer.execute(b'\r');
                 performer.execute(b'\n');
             },
-            _ => performer.print_utf8_lines(&text[start..end], lines),
+            _ => performer.print_indexed_lines(&text[start..end], &ends, None),
         }
 
         // Reuse the printable prefix even when the record is interrupted
@@ -1132,7 +1167,7 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
         if end < index {
             Self::dispatch_printable_text(performer, &text[end..index], index <= scanned);
         }
-        if index == bytes.len() {
+        if index == bytes.len() || ends.is_full() {
             return index;
         }
         index + Self::ground_dispatch::<P, true>(performer, &text[index..])
@@ -1169,6 +1204,14 @@ enum State {
 /// referenced if something isn't clear. If the site disappears at some point in
 /// the future, consider checking archive.org.
 pub trait Perform {
+    /// Ends include CRLF and are relative to this borrowed batch.
+    fn print_indexed_lines(&mut self, text: &str, ends: &[usize], ascii_max: Option<usize>) {
+        match ascii_max {
+            Some(max) => self.print_text_lines(text, ends.len(), max),
+            None => self.print_utf8_lines(text, ends.len()),
+        }
+    }
+
     /// Draw a character to the screen and update states.
     fn print(&mut self, _c: char) {}
 

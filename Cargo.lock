@@ -257,26 +257,14 @@ dependencies = [
 name = "alacritty_terminal"
 version = "0.26.0"
 dependencies = [
- "base64 0.22.1",
- "bitflags 2.13.2",
- "home",
  "libc",
  "log",
- "miow",
- "parking_lot",
- "piper",
+ "oxideterm-pty",
+ "oxideterm-terminal-engine-core",
  "polling",
- "regex-automata",
- "rustix",
- "rustix-openpty",
  "serde",
  "serde_json",
- "signal-hook",
- "unicode-segmentation",
- "unicode-width",
  "vte",
- "windows-sys 0.59.0",
- "zeroize",
 ]
 
 [[package]]
@@ -8973,6 +8961,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxideterm-pty"
+version = "0.1.0"
+dependencies = [
+ "home",
+ "libc",
+ "log",
+ "miow",
+ "oxideterm-terminal-engine-core",
+ "piper",
+ "polling",
+ "rustix",
+ "rustix-openpty",
+ "signal-hook",
+ "windows-sys 0.59.0",
+ "zeroize",
+]
+
+[[package]]
 name = "oxideterm-public-mcp"
 version = "0.1.0"
 dependencies = [
@@ -9353,6 +9359,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxideterm-terminal-attributes"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "serde",
+]
+
+[[package]]
 name = "oxideterm-terminal-emulator"
 version = "0.1.0"
 dependencies = [
@@ -9382,6 +9396,27 @@ dependencies = [
  "alacritty_terminal",
  "memchr",
  "oxideterm-terminal-graphics",
+ "web-time",
+ "zeroize",
+]
+
+[[package]]
+name = "oxideterm-terminal-engine-core"
+version = "0.1.0"
+dependencies = [
+ "arrayvec",
+ "base64 0.22.1",
+ "bitflags 2.13.2",
+ "log",
+ "memchr",
+ "oxideterm-terminal-attributes",
+ "parking_lot",
+ "regex-automata",
+ "serde",
+ "serde_json",
+ "unicode-segmentation",
+ "unicode-width",
+ "vte",
  "web-time",
  "zeroize",
 ]
@@ -14158,7 +14193,7 @@ dependencies = [
  "cursor-icon",
  "log",
  "memchr",
- "serde",
+ "oxideterm-terminal-attributes",
  "web-time",
 ]
 

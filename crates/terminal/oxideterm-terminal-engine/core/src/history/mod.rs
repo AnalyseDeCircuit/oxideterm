@@ -1,0 +1,1145 @@
+// Copyright (C) 2026 AnalyseDeCircuit
+// SPDX-License-Identifier: GPL-3.0-only
+//! Lossless text runs, with eight-byte indexed cells for frequently alternating attributes.
+use std::sync::Arc;
+
+use crate::grid::GridCell;
+use crate::screen::cell::{Cell, CellExtra, Flags, Hyperlink};
+use crate::vte::ansi::{Color, NamedColor};
+
+pub(crate) mod storage;
+pub use storage::{CellView, HistoryCursor, HistoryStorage};
+
+mod text;
+use text::TextHistory;
+
+// Bound table construction even when every terminal cell carries distinct metadata.
+const MAX_ROW_ATTRIBUTES: usize = 16;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Attributes {
+    fg: Color,
+    bg: Color,
+    extra: Option<Arc<CellExtra>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+struct PackedCell {
+    c: char,
+    flags: Flags,
+    attributes: u16,
+}
+
+const _: () = assert!(std::mem::size_of::<PackedCell>() == 8);
+
+#[derive(Clone, Debug)]
+struct IndexedHistory {
+    cells: Vec<PackedCell>,
+    attributes: Vec<Attributes>,
+}
+
+/// The slot belongs to one row only. Mutable owned-cell access decodes the row
+/// first, so edits, reflow and cross-row moves never transport a bare slot.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CellCore {
+    pub(crate) c: char,
+    pub(crate) fg: Color,
+    pub(crate) bg: Color,
+    pub(crate) flags: Flags,
+    extra_slot: u16,
+}
+
+const _: () = assert!(std::mem::size_of::<CellCore>() == 16);
+
+impl CellCore {
+    pub(crate) fn plain(cell: &Cell) -> Self {
+        debug_assert!(cell.extra.is_none());
+        Self { c: cell.c, fg: cell.fg, bg: cell.bg, flags: cell.flags, extra_slot: 0 }
+    }
+
+    #[inline]
+    fn resolve(self, extras: &[Arc<CellExtra>]) -> CellRef<'_> {
+        CellRef {
+            c: self.c,
+            fg: self.fg,
+            bg: self.bg,
+            flags: self.flags,
+            extra: self.extra_slot.checked_sub(1).map(|slot| &extras[usize::from(slot)]),
+        }
+    }
+
+}
+
+// Only owned cells and unadorned writable cores enter the run encoders.
+trait SourceCell {
+    fn read(&self) -> CellRef<'_>;
+}
+
+impl SourceCell for Cell {
+    #[inline]
+    fn read(&self) -> CellRef<'_> { self.view() }
+}
+
+impl SourceCell for CellCore {
+    #[inline]
+    fn read(&self) -> CellRef<'_> { self.resolve(&[]) }
+}
+
+#[derive(Clone, Debug)]
+struct RichCores {
+    cells: Box<[CellCore]>,
+    extras: Box<[Arc<CellExtra>]>,
+}
+
+fn plain_flags(flags: Flags) -> bool {
+    !flags.intersects(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+}
+
+#[derive(Clone, Copy, Debug)]
+struct AsciiRun {
+    end: u16,
+    fg: Color,
+    flags: Flags,
+}
+
+#[derive(Clone, Debug)]
+struct BandedAscii {
+    text: Box<str>,
+    runs: Box<[AsciiRun]>,
+}
+
+impl BandedAscii {
+    fn cell(&self, index: usize) -> CellRef<'_> {
+        let run = self.runs.partition_point(|run| usize::from(run.end) <= index);
+        let style = self.runs[run];
+        CellRef {
+            c: char::from(self.text.as_bytes()[index]),
+            fg: style.fg,
+            bg: Color::Named(NamedColor::Background),
+            flags: style.flags,
+            extra: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ColorStride {
+    Indexed = 2,
+    Rgb = 4,
+    RgbPair = 7,
+}
+
+impl ColorStride {
+    fn layout(cell: CellRef<'_>) -> Option<Self> {
+        match (cell.fg, cell.bg) {
+            (Color::Indexed(_), Color::Named(NamedColor::Background)) => Some(Self::Indexed),
+            (Color::Spec(_), Color::Named(NamedColor::Background)) => Some(Self::Rgb),
+            (Color::Spec(_), Color::Spec(_)) => Some(Self::RgbPair),
+            _ => None,
+        }
+    }
+
+    fn cell(self, bytes: &[u8], index: usize, flags: Flags) -> CellRef<'static> {
+        use crate::vte::ansi::Rgb;
+        let bytes = &bytes[index * self as usize..];
+        let rgb = |i: usize| Color::Spec(Rgb { r: bytes[i], g: bytes[i + 1], b: bytes[i + 2] });
+        CellRef {
+            c: char::from(bytes[0]),
+            fg: if matches!(self, Self::Indexed) { Color::Indexed(bytes[1]) } else { rgb(1) },
+            bg: if matches!(self, Self::RgbPair) { rgb(4) } else { Color::Named(NamedColor::Background) },
+            flags,
+            extra: None,
+        }
+    }
+}
+
+// Compare retained payloads outside the common row header. Small rows need a
+// proportional win; for long rows one saved cache line already pays for indirection.
+fn storage_budget(columns: usize) -> usize {
+    let dense = columns * std::mem::size_of::<CellCore>();
+    dense - (dense / 4).min(64)
+}
+
+#[derive(Clone, Debug)]
+pub struct PackedHistory(History);
+
+impl PackedHistory {
+    fn ascii_buffer(reuse: Option<Self>, len: usize) -> String {
+        let mut text = match reuse {
+            Some(Self(History::Ascii { text, .. })) => String::from(text),
+            _ => String::new(),
+        };
+        text.clear();
+        text.reserve_exact(len);
+        text
+    }
+
+    pub(crate) fn cores_mut(&mut self) -> &mut [CellCore] {
+        let History::Core(cells) = &mut self.0 else { unreachable!("expected screen cells") };
+        cells
+    }
+
+    pub(crate) fn cores(&self) -> Option<&[CellCore]> {
+        match &self.0 {
+            History::Core(cells) => Some(cells),
+            _ => None,
+        }
+    }
+
+    fn encode_source(source: &[impl SourceCell], reuse: Option<Self>) -> Option<Self> {
+        let first = source.first()?.read();
+        let mut reuse = reuse;
+        if first.extra.is_none() && first.c.is_ascii() && first.c != '\0' && plain_flags(first.flags)
+            && let Some(packed) = Self::encode_ascii(source, first, &mut reuse)
+        {
+            return Some(packed);
+        }
+        let (text_reuse, indexed_reuse) = match reuse {
+            Some(Self(History::Text(text))) => (Some(text), None),
+            Some(Self(History::Indexed(cells))) => (None, Some(cells)),
+            _ => (None, None),
+        };
+        if let Some(text) = TextHistory::encode(source, text_reuse) {
+            return Some(Self(History::Text(text)));
+        }
+        IndexedHistory::encode(source, indexed_reuse).map(|cells| Self(History::Indexed(cells)))
+    }
+
+    fn encode_ascii(
+        source: &[impl SourceCell], first: CellRef<'_>, reuse: &mut Option<Self>,
+    ) -> Option<Self> {
+        let last = source.last()?.read();
+        let padded = source.len() > 1 && last == Cell::default()
+            && (first.fg != last.fg || first.flags != last.flags);
+        let end = source.len() - usize::from(padded);
+        let base = first.flags - Flags::WRAPLINE;
+        let wrap = last.flags & Flags::WRAPLINE;
+        let default_bg = Color::Named(NamedColor::Background);
+        let mut text = String::new();
+        if first.bg == default_bg && (end < 2 || source[1].read().fg == first.fg) {
+            let old = if matches!(reuse, Some(Self(History::Ascii { .. }))) { reuse.take() } else { None };
+            text = Self::ascii_buffer(old, source.len());
+            for (i, cell) in source[..end].iter().enumerate() {
+                let cell = cell.read();
+                if !cell.c.is_ascii() || cell.c == '\0' || cell.extra.is_some() || !plain_flags(cell.flags) {
+                    return None;
+                }
+                let expected = if i + 1 == source.len() { base | wrap } else { base };
+                if cell.fg != first.fg || cell.bg != first.bg || cell.flags != expected { break; }
+                text.push(cell.c);
+            }
+            if text.len() == end {
+                if padded { text.push(' '); }
+                return Some(Self(History::Ascii {
+                    text: text.into_boxed_str(), fg: first.fg, flags: base | wrap, padded,
+                }));
+            }
+        }
+
+        // Continue at the first style change. The same transitions determine
+        // whether bands fit and when direct colors beat a text run table.
+        let stride = ColorStride::layout(first);
+        let limit = stride.map_or(source.len() * 8, |s| end * s as usize);
+        let mut bands = arrayvec::ArrayVec::<AsciiRun, 16>::new();
+        let mut banded = first.bg == default_bg && u16::try_from(source.len()).is_ok();
+        let mut colors = stride.is_some();
+        let mut changes = 1;
+        let mut previous = (first.fg, first.bg);
+        let prefix = text.len();
+        if banded && prefix != 0 {
+            bands.push(AsciiRun { end: prefix as u16, fg: first.fg, flags: base });
+        }
+        for (i, cell) in source.iter().enumerate().skip(prefix) {
+            let cell = cell.read();
+            if !cell.c.is_ascii() || cell.c == '\0' || cell.extra.is_some() || !plain_flags(cell.flags) {
+                return None;
+            }
+            if i < end {
+                let expected = if i + 1 == source.len() { base | wrap } else { base };
+                colors &= cell.flags == expected;
+                changes += usize::from((cell.fg, cell.bg) != previous);
+            }
+            if banded {
+                if cell.bg != default_bg {
+                    banded = false;
+                } else if let Some(run) = bands.last_mut()
+                    && (run.fg, run.flags) == (cell.fg, cell.flags)
+                {
+                    run.end = (i + 1) as u16;
+                } else if bands.is_full()
+                    || source.len() + std::mem::size_of::<BandedAscii>()
+                        + (bands.len() + 1) * std::mem::size_of::<AsciiRun>() >= limit
+                {
+                    banded = false;
+                } else {
+                    bands.push(AsciiRun { end: (i + 1) as u16, fg: cell.fg, flags: cell.flags });
+                }
+                if banded && prefix != 0 { text.push(cell.c); }
+            }
+            if !banded {
+                if !colors { return None; }
+                if !TextHistory::cheaper_than(end, changes, limit) { break; }
+            }
+            previous = (cell.fg, cell.bg);
+        }
+        if banded {
+            // Highly fragmented colors were rejected before allocating a string.
+            if prefix == 0 {
+                text.reserve_exact(source.len());
+                text.extend(source.iter().map(|cell| cell.read().c));
+            }
+            return Some(Self(History::Bands(Box::new(BandedAscii {
+                text: text.into_boxed_str(), runs: bands.as_slice().into(),
+            }))));
+        }
+        if !colors || TextHistory::cheaper_than(end, changes, limit) { return None; }
+        Self::encode_colors(&source[..end], stride?, base, padded, reuse)
+    }
+
+    fn encode_colors(
+        source: &[impl SourceCell], stride: ColorStride, flags: Flags, padded: bool, reuse: &mut Option<Self>,
+    ) -> Option<Self> {
+        let payload = source.len() * stride as usize;
+        let mut bytes = if matches!(reuse, Some(Self(History::Colors { .. }))) {
+            let Some(Self(History::Colors { bytes, .. })) = reuse.take() else { unreachable!() };
+            Vec::from(bytes)
+        } else {
+            Vec::new()
+        };
+        bytes.clear();
+        bytes.reserve_exact(payload);
+        let last_flags = source.last()?.read().flags & Flags::WRAPLINE;
+        if padded && !last_flags.is_empty() { return None; }
+        for (i, cell) in source.iter().enumerate() {
+            let cell = cell.read();
+            let expected = if i + 1 == source.len() { flags | last_flags } else { flags };
+            if cell.flags != expected || cell.extra.is_some() || !cell.c.is_ascii() || cell.c == '\0' {
+                return None;
+            }
+            bytes.push(cell.c as u8);
+            match (stride, cell.fg, cell.bg) {
+                (ColorStride::Indexed, Color::Indexed(fg), Color::Named(NamedColor::Background)) => bytes.push(fg),
+                (ColorStride::Rgb, Color::Spec(fg), Color::Named(NamedColor::Background)) => bytes.extend([fg.r, fg.g, fg.b]),
+                (ColorStride::RgbPair, Color::Spec(fg), Color::Spec(bg)) => bytes.extend([fg.r, fg.g, fg.b, bg.r, bg.g, bg.b]),
+                _ => return None,
+            }
+        }
+        Some(Self(History::Colors { bytes: bytes.into_boxed_slice(), stride, flags: flags | last_flags, padded }))
+    }
+
+    pub(crate) fn from_ascii(text: &str, style: &Cell, tail: Option<&Cell>, reuse: Option<Self>) -> Self {
+        if style.extra.is_none() && plain_flags(style.flags) && !style.flags.contains(Flags::WRAPLINE)
+            && style.bg == Color::Named(NamedColor::Background)
+            && tail.is_none_or(|cell| cell == &Cell::default())
+        {
+            let mut buffer = Self::ascii_buffer(reuse, text.len() + usize::from(tail.is_some()));
+            buffer.push_str(text);
+            if tail.is_some() {
+                buffer.push(' ');
+            }
+            return Self(History::Ascii {
+                text: buffer.into_boxed_str(), fg: style.fg, flags: style.flags,
+                padded: tail.is_some() && (style.fg != Cell::default().fg || !style.flags.is_empty()),
+            });
+        }
+        let mut row = match reuse {
+            Some(Self(History::Text(row))) => row,
+            _ => Box::default(),
+        };
+        row.set_ascii(text, style, tail);
+        Self(History::Text(row))
+    }
+
+    pub(crate) fn from_utf8(
+        line: crate::unicode::MeasuredLine<'_>,
+        style: &Cell,
+        tail: Option<&Cell>,
+        reuse: Option<Self>,
+    ) -> Self {
+        let mut row = match reuse {
+            Some(Self(History::Text(row))) => row,
+            _ => Box::default(),
+        };
+        row.set_utf8(line, style, tail);
+        Self(History::Text(row))
+    }
+}
+
+#[derive(Clone, Debug)]
+enum History {
+    Blank,
+    Ascii { text: Box<str>, fg: Color, flags: Flags, padded: bool },
+    Colors { bytes: Box<[u8]>, stride: ColorStride, flags: Flags, padded: bool },
+    Bands(Box<BandedAscii>),
+    Core(Box<[CellCore]>),
+    Rich(Box<RichCores>),
+    Text(Box<TextHistory>),
+    Indexed(Box<IndexedHistory>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CellRef<'a> {
+    pub c: char,
+    pub fg: Color,
+    pub bg: Color,
+    pub flags: Flags,
+    pub extra: Option<&'a Arc<CellExtra>>,
+}
+
+impl<'a> CellRef<'a> {
+    #[inline]
+    pub fn zerowidth(&self) -> Option<&'a [char]> {
+        self.extra.map(|extra| extra.zerowidth.as_slice())
+    }
+    #[inline]
+    pub fn hyperlink(&self) -> Option<Hyperlink> {
+        self.extra.and_then(|extra| extra.hyperlink.clone())
+    }
+    #[inline]
+    pub fn underline_color(&self) -> Option<Color> {
+        self.extra.and_then(|extra| extra.underline_color)
+    }
+    #[inline]
+    pub fn flags(&self) -> &Flags {
+        &self.flags
+    }
+}
+
+impl PartialEq<Cell> for CellRef<'_> {
+    fn eq(&self, cell: &Cell) -> bool {
+        *self == cell.view()
+    }
+}
+impl PartialEq<&Cell> for CellRef<'_> {
+    fn eq(&self, cell: &&Cell) -> bool {
+        *self == cell.view()
+    }
+}
+
+fn attribute_run_len<const FLAGS_MASK: u16>(source: &[impl SourceCell]) -> usize {
+    let first = source[0].read();
+    let first_flags = first.flags.bits() & FLAGS_MASK;
+    // Choose the color representation outside the scan. Comparing two Color enums inside every
+    // iteration otherwise repeats both discriminant dispatches for ordinary terminal output.
+    if first.extra.is_none() {
+        match (first.fg, first.bg) {
+            (Color::Named(fg), Color::Named(bg)) => return source[1..].iter().position(|cell| {
+                let cell = cell.read();
+                !matches!((cell.fg, cell.bg), (Color::Named(f), Color::Named(b)) if f == fg && b == bg)
+                    || cell.extra.is_some()
+                    || (FLAGS_MASK != 0 && (cell.flags.bits() & FLAGS_MASK) != first_flags)
+            }).map_or(source.len(), |i| i + 1),
+            (Color::Indexed(fg), Color::Named(bg)) => return source[1..].iter().position(|cell| {
+                let cell = cell.read();
+                !matches!((cell.fg, cell.bg), (Color::Indexed(f), Color::Named(b)) if f == fg && b == bg)
+                    || cell.extra.is_some()
+                    || (FLAGS_MASK != 0 && (cell.flags.bits() & FLAGS_MASK) != first_flags)
+            }).map_or(source.len(), |i| i + 1),
+            (Color::Spec(fg), Color::Spec(bg)) => return source[1..].iter().position(|cell| {
+                let cell = cell.read();
+                !matches!((cell.fg, cell.bg), (Color::Spec(f), Color::Spec(b)) if f == fg && b == bg)
+                    || cell.extra.is_some()
+                    || (FLAGS_MASK != 0 && (cell.flags.bits() & FLAGS_MASK) != first_flags)
+            }).map_or(source.len(), |i| i + 1),
+            (Color::Spec(fg), Color::Named(bg)) => return source[1..].iter().position(|cell| {
+                let cell = cell.read();
+                !matches!((cell.fg, cell.bg), (Color::Spec(f), Color::Named(b)) if f == fg && b == bg)
+                    || cell.extra.is_some()
+                    || (FLAGS_MASK != 0 && (cell.flags.bits() & FLAGS_MASK) != first_flags)
+            }).map_or(source.len(), |i| i + 1),
+            _ => {},
+        }
+    }
+    source[1..]
+        .iter()
+        .position(|cell| {
+                let cell = cell.read();
+            cell.fg != first.fg
+                || cell.bg != first.bg
+                || cell.extra != first.extra
+                || (FLAGS_MASK != 0 && (cell.flags.bits() & FLAGS_MASK) != first_flags)
+        })
+        .map_or(source.len(), |i| i + 1)
+}
+
+impl CellView<Cell> for CellRef<'_> {
+    #[inline]
+    fn is_graphics_placeholder(&self) -> bool {
+        self.c == '\u{10eeee}'
+    }
+    #[inline]
+    fn flags(&self) -> &Flags {
+        &self.flags
+    }
+    #[inline]
+    fn is_empty(&self) -> bool {
+        (self.c == ' ' || self.c == '\t')
+            && self.bg == Color::Named(NamedColor::Background)
+            && self.fg == Color::Named(NamedColor::Foreground)
+            && !self.flags.intersects(
+                Flags::INVERSE
+                    | Flags::ALL_UNDERLINES
+                    | Flags::STRIKEOUT
+                    | Flags::WRAPLINE
+                    | Flags::WIDE_CHAR_SPACER
+                    | Flags::LEADING_WIDE_CHAR_SPACER,
+            )
+            && self.extra.map(|extra| extra.zerowidth.is_empty()) != Some(false)
+    }
+    #[inline]
+    fn into_owned(self) -> Cell {
+        Cell {
+            c: self.c,
+            fg: self.fg,
+            bg: self.bg,
+            flags: self.flags,
+            extra: self.extra.cloned(),
+        }
+    }
+}
+
+impl IndexedHistory {
+    fn encode(source: &[impl SourceCell], reuse: Option<Box<Self>>) -> Option<Box<Self>> {
+        let budget = storage_budget(source.len());
+        let payload = source.len() * std::mem::size_of::<PackedCell>();
+        if payload + std::mem::size_of::<Attributes>() + std::mem::size_of::<Self>() > budget {
+            return None;
+        }
+        let mut storage = reuse.unwrap_or_else(|| Box::new(Self {
+            cells: Vec::with_capacity(source.len()),
+            attributes: Vec::with_capacity(1),
+        }));
+        let Self { cells, attributes } = &mut *storage;
+        cells.clear();
+        attributes.clear();
+        cells.reserve_exact(source.len());
+        if cells.capacity() > source.len() * 4 / 3 {
+            cells.shrink_to(source.len());
+        }
+        let mut start = 0;
+        while start < source.len() {
+            let first = source[start].read();
+            let end = start + attribute_run_len::<0>(&source[start..]);
+            let matches =
+                |a: &Attributes| a.fg == first.fg && a.bg == first.bg && a.extra.as_ref() == first.extra;
+            let attribute = if let Some(found) = attributes.iter().position(matches) {
+                found as u16
+            } else {
+                // Bound conversion work on high-entropy streams; original cells remain lossless.
+                if attributes.len() == MAX_ROW_ATTRIBUTES {
+                    return None;
+                }
+                let next = attributes.len() as u16;
+                attributes.push(Attributes {
+                    fg: first.fg,
+                    bg: first.bg,
+                    extra: first.extra.cloned(),
+                });
+                if payload
+                    + attributes.len() * std::mem::size_of::<Attributes>()
+                    + std::mem::size_of::<Self>()
+                    > budget
+                {
+                    return None;
+                }
+                next
+            };
+            // Copy only character and flags through this loop, with no per-cell table lookup
+            // or reference-count change. Attribute ownership is per distinct row attribute.
+            cells.extend(source[start..end].iter().map(|cell| PackedCell {
+                c: cell.read().c,
+                flags: cell.read().flags,
+                attributes: attribute,
+            }));
+            start = end;
+        }
+        attributes.shrink_to_fit();
+        (storage.bytes() <= budget).then_some(storage)
+    }
+    fn len(&self) -> usize {
+        self.cells.len()
+    }
+    fn bytes(&self) -> usize {
+        self.cells.capacity() * std::mem::size_of::<PackedCell>()
+            + self.attributes.capacity() * std::mem::size_of::<Attributes>()
+            + std::mem::size_of::<Self>()
+    }
+    #[inline]
+    fn cell(&self, index: usize) -> CellRef<'_> {
+        let cell = self.cells[index];
+        let a = &self.attributes[usize::from(cell.attributes)];
+        CellRef {
+            c: cell.c,
+            flags: cell.flags,
+            fg: a.fg,
+            bg: a.bg,
+            extra: a.extra.as_ref(),
+        }
+    }
+    fn truncate(&mut self, len: usize) {
+        self.cells.truncate(len);
+        if let Some(tail) = self.cells.last() {
+            let keep = self
+                .cells
+                .iter()
+                .rposition(|cell| cell != tail)
+                .map_or(1, |i| i + 2);
+            if self.cells.len() - keep >= (self.cells.len() / 4).max(4) {
+                self.cells.truncate(keep);
+            }
+        }
+        if self.cells.len() <= self.cells.capacity() * 3 / 4 {
+            self.cells.shrink_to_fit();
+        }
+    }
+    fn extend_tail(&mut self, len: usize) {
+        self.cells.resize(len, *self.cells.last().unwrap());
+    }
+    fn push(&mut self, value: Cell) -> bool {
+        let key = Attributes {
+            fg: value.fg,
+            bg: value.bg,
+            extra: value.extra,
+        };
+        let index = match self.attributes.iter().position(|entry| entry == &key) {
+            Some(index) => index,
+            None => {
+                if self.attributes.len() > usize::from(u16::MAX) {
+                    return false;
+                }
+                self.attributes.reserve_exact(1);
+                self.attributes.push(key);
+                self.attributes.len() - 1
+            }
+        };
+        self.cells.reserve_exact(1);
+        self.cells.push(PackedCell {
+            c: value.c,
+            flags: value.flags,
+            attributes: index as u16,
+        });
+        true
+    }
+}
+
+impl HistoryStorage<Cell> for PackedHistory {
+    type Iter<'a> = HistoryIter<'a>;
+    fn iter_cells(&self) -> Self::Iter<'_> {
+        HistoryIter(match &self.0 {
+            History::Text(text) => HistoryIterInner::Text(text.iter()),
+            _ => HistoryIterInner::Indexed(IndexedIter { stored: self, range: 0..self.len() }),
+        })
+    }
+
+    fn spare() -> Option<Self> { Some(Self(History::Blank)) }
+
+    fn screen(columns: usize) -> Option<Self> {
+        Some(Self(History::Core(vec![CellCore::plain(&Cell::default()); columns].into_boxed_slice())))
+    }
+
+    fn screen_from_cells(cells: &[Cell]) -> Option<Self> {
+        cells.iter().all(|cell| cell.extra.is_none()).then(|| {
+            Self(History::Core(cells.iter().map(CellCore::plain).collect()))
+        })
+    }
+
+    fn reset_screen(&mut self, occ: usize, template: &Cell) {
+        let cells = self.cores_mut();
+        let dirty = if cells.last().is_some_and(|cell| cell.bg != template.bg) { cells.len() } else { occ };
+        cells[..dirty].fill(CellCore::plain(&Cell::from(template.bg)));
+    }
+
+    fn pack_screen(&self, occ: usize, reuse: Option<Self>) -> Option<Self> {
+        let cells = self.cores()?;
+        let tail = cells.last()?;
+        let keep = cells[..occ.min(cells.len() - 1)].iter()
+            .rposition(|cell| cell != tail).map_or(1, |i| i + 2);
+        Self::encode_source(&cells[..keep], reuse).or_else(|| {
+            (keep < cells.len()).then(|| Self(History::Core(cells[..keep].into())))
+        })
+    }
+
+    fn dense_fallback(source: &[Cell]) -> Option<Self> {
+        // A slot table is worthwhile only while its box and references cost
+        // less than keeping the original pointer in every cell.
+        let savings = source.len() * (std::mem::size_of::<Cell>() - std::mem::size_of::<CellCore>());
+        if savings <= std::mem::size_of::<RichCores>() && source.iter().any(|cell| cell.extra.is_some()) {
+            return None;
+        }
+        let mut extras: Vec<Arc<CellExtra>> = Vec::new();
+        let mut cells = Vec::with_capacity(source.len());
+        for cell in source {
+            let extra_slot = if let Some(extra) = &cell.extra {
+                if extras.last() != Some(extra) {
+                    if extras.len() == usize::from(u16::MAX)
+                        || std::mem::size_of::<RichCores>()
+                            + (extras.len() + 1) * std::mem::size_of::<Arc<CellExtra>>() >= savings
+                    {
+                        return None;
+                    }
+                    extras.push(extra.clone());
+                }
+                u16::try_from(extras.len()).ok()?
+            } else {
+                0
+            };
+            cells.push(CellCore { c: cell.c, fg: cell.fg, bg: cell.bg, flags: cell.flags, extra_slot });
+        }
+        let cells = cells.into_boxed_slice();
+        Some(if extras.is_empty() {
+            Self(History::Core(cells))
+        } else {
+            Self(History::Rich(Box::new(RichCores { cells, extras: extras.into_boxed_slice() })))
+        })
+    }
+
+    fn is_dense_fallback(&self) -> bool {
+        matches!(self.0, History::Core(_) | History::Rich(_) | History::Colors { .. } | History::Bands(_))
+    }
+
+    fn encode(source: &[Cell], reuse: Option<Self>) -> Option<Self> {
+        Self::encode_source(source, reuse)
+    }
+    fn len(&self) -> usize {
+        match &self.0 {
+            History::Blank => 1,
+            History::Ascii { text, .. } => text.len(),
+            History::Bands(line) => line.text.len(),
+            History::Colors { bytes, stride, padded, .. } => bytes.len() / *stride as usize + usize::from(*padded),
+            History::Core(cells) => cells.len(),
+            History::Rich(row) => row.cells.len(),
+            History::Text(text) => text.len(),
+            History::Indexed(cells) => cells.len(),
+        }
+    }
+    fn bytes(&self) -> usize {
+        (match &self.0 {
+            History::Ascii { text, .. } => text.len(),
+            History::Blank => 0,
+            History::Bands(line) => std::mem::size_of::<BandedAscii>() + line.text.len()
+                + std::mem::size_of_val(&*line.runs),
+            History::Colors { bytes, .. } => bytes.len(),
+            History::Core(cells) => std::mem::size_of_val(&**cells),
+            History::Rich(row) => std::mem::size_of::<RichCores>()
+                + std::mem::size_of_val(&*row.cells) + std::mem::size_of_val(&*row.extras),
+            History::Text(text) => text.bytes(),
+            History::Indexed(cells) => cells.bytes(),
+        }) + std::mem::size_of::<Self>()
+    }
+    #[inline]
+    fn cell(&self, index: usize) -> CellRef<'_> {
+        self.cell_with_cursor(index, &mut HistoryCursor::default())
+    }
+    #[inline(always)]
+    fn cell_with_cursor(&self, index: usize, cursor: &mut HistoryCursor) -> CellRef<'_> {
+        match &self.0 {
+            History::Blank => CellRef {
+                c: ' ', fg: Color::Named(NamedColor::Foreground),
+                bg: Color::Named(NamedColor::Background), flags: Flags::empty(), extra: None,
+            },
+            History::Ascii { text, fg, flags, padded } => {
+                let last = index + 1 == text.len();
+                let blank = last && *padded;
+                CellRef {
+                    c: char::from(text.as_bytes()[index]),
+                    fg: if blank { Color::Named(NamedColor::Foreground) } else { *fg },
+                    bg: Color::Named(NamedColor::Background),
+                    flags: if blank { Flags::empty() } else if last { *flags } else { *flags - Flags::WRAPLINE },
+                    extra: None,
+                }
+            },
+            History::Bands(line) => line.cell(index),
+            History::Colors { bytes, stride, flags, padded } => {
+                if *padded && index * *stride as usize == bytes.len() {
+                    return CellRef {
+                        c: ' ', fg: Color::Named(NamedColor::Foreground),
+                        bg: Color::Named(NamedColor::Background), flags: Flags::empty(), extra: None,
+                    };
+                }
+                let last = (index + 1) * *stride as usize == bytes.len();
+                stride.cell(bytes, index, if last { *flags } else { *flags - Flags::WRAPLINE })
+            },
+            History::Core(cells) => cells[index].read(),
+            History::Rich(row) => row.cells[index].resolve(&row.extras),
+            History::Text(text) => text.cell(index, cursor),
+            History::Indexed(cells) => cells.cell(index),
+        }
+    }
+    fn ascii_prefix(&self) -> Option<&str> {
+        match &self.0 {
+            History::Ascii { text, .. } => Some(text),
+            History::Bands(line) => Some(&line.text),
+            History::Text(text) => text.ascii_prefix(),
+            _ => None,
+        }
+    }
+    fn decode(&self, range: std::ops::Range<usize>) -> Vec<Cell> {
+        match &self.0 {
+            History::Text(text) => text.decode(range),
+            _ => range.map(|i| self.cell(i).into_owned()).collect(),
+        }
+    }
+    fn truncate(&mut self, len: usize) {
+        match &mut self.0 {
+            History::Blank => {},
+            History::Bands(line) => {
+                if len < line.text.len() {
+                    line.text = line.text[..len].into();
+                    let mut runs = Vec::from(std::mem::take(&mut line.runs));
+                    let keep = runs.partition_point(|r| usize::from(r.end) < len) + 1;
+                    runs.truncate(keep);
+                    runs[keep - 1].end = u16::try_from(len).unwrap();
+                    line.runs = runs.into_boxed_slice();
+                }
+            },
+            History::Colors { bytes, stride, flags, padded } => {
+                if len <= bytes.len() / *stride as usize { *padded = false; }
+                if len < bytes.len() / *stride as usize {
+                    let mut value = Vec::from(std::mem::take(bytes));
+                    value.truncate(len * *stride as usize);
+                    *bytes = value.into_boxed_slice();
+                    flags.remove(Flags::WRAPLINE);
+                }
+            },
+            History::Ascii { text, flags, padded, .. } => {
+                if len >= text.len() { return; }
+                flags.remove(Flags::WRAPLINE);
+                *padded = false;
+                let mut value = String::from(std::mem::take(text));
+                value.truncate(len);
+                *text = value.into_boxed_str();
+            },
+            History::Core(cells) => {
+                let mut owned = Vec::from(std::mem::take(cells));
+                owned.truncate(len);
+                *cells = owned.into_boxed_slice();
+            },
+            History::Rich(row) => {
+                let mut cells = Vec::from(std::mem::take(&mut row.cells));
+                cells.truncate(len);
+                let slots = cells.iter().map(|cell| cell.extra_slot).max().unwrap_or(0);
+                let mut extras = Vec::from(std::mem::take(&mut row.extras));
+                extras.truncate(usize::from(slots));
+                row.cells = cells.into_boxed_slice();
+                row.extras = extras.into_boxed_slice();
+            },
+            History::Text(text) => text.truncate(len),
+            History::Indexed(cells) => cells.truncate(len),
+        }
+    }
+    fn extend_tail(&mut self, len: usize) {
+        fn extend_cores(cells: &mut Box<[CellCore]>, len: usize) {
+            if len > cells.len() && let Some(tail) = cells.last().copied() {
+                let mut owned = Vec::from(std::mem::take(cells));
+                owned.resize(len, tail);
+                *cells = owned.into_boxed_slice();
+            }
+        }
+        match &mut self.0 {
+            History::Ascii { text, .. } if len > text.len() => {
+                let mut value = String::from(std::mem::take(text));
+                let tail = char::from(*value.as_bytes().last().unwrap());
+                value.extend(std::iter::repeat_n(tail, len - value.len()));
+                *text = value.into_boxed_str();
+            },
+            History::Blank | History::Bands(_) | History::Ascii { .. } | History::Colors { .. } => {},
+            History::Core(cells) => extend_cores(cells, len),
+            History::Rich(row) => extend_cores(&mut row.cells, len),
+            History::Text(text) => text.extend_tail(len),
+            History::Indexed(cells) => cells.extend_tail(len),
+        }
+    }
+    fn push(&mut self, value: Cell) -> bool {
+        match &mut self.0 {
+            History::Ascii { text, fg, flags, padded } if value == Cell::default() && !flags.contains(Flags::WRAPLINE) => {
+                let mut string = String::from(std::mem::take(text));
+                *padded = *fg != value.fg || !flags.is_empty();
+                string.push(value.c);
+                *text = string.into_boxed_str();
+                true
+            },
+            History::Blank | History::Bands(_) | History::Ascii { .. } | History::Colors { .. } | History::Core(_) | History::Rich(_) => false,
+            History::Text(text) => text.push(value),
+            History::Indexed(cells) => cells.push(value),
+        }
+    }
+}
+
+struct IndexedIter<'a> {
+    stored: &'a PackedHistory,
+    range: std::ops::Range<usize>,
+}
+impl<'a> Iterator for IndexedIter<'a> {
+    type Item = CellRef<'a>;
+    fn next(&mut self) -> Option<Self::Item> {
+        self.range.next().map(|i| self.stored.cell(i))
+    }
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        self.range.nth(n).map(|i| self.stored.cell(i))
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.range.size_hint()
+    }
+    fn fold<B, F>(self, value: B, mut f: F) -> B
+    where
+        F: FnMut(B, Self::Item) -> B,
+    {
+        self.range
+            .fold(value, |value, i| f(value, self.stored.cell(i)))
+    }
+}
+impl DoubleEndedIterator for IndexedIter<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.range.next_back().map(|i| self.stored.cell(i))
+    }
+    fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
+        self.range.nth_back(n).map(|i| self.stored.cell(i))
+    }
+}
+impl ExactSizeIterator for IndexedIter<'_> {}
+
+pub struct HistoryIter<'a>(HistoryIterInner<'a>);
+enum HistoryIterInner<'a> {
+    Text(text::TextIter<'a>),
+    Indexed(IndexedIter<'a>),
+}
+impl<'a> Iterator for HistoryIter<'a> {
+    type Item = CellRef<'a>;
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        match &mut self.0 {
+            HistoryIterInner::Text(iter) => iter.next(),
+            HistoryIterInner::Indexed(iter) => iter.next(),
+        }
+    }
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        match &mut self.0 {
+            HistoryIterInner::Text(iter) => iter.nth(n),
+            HistoryIterInner::Indexed(iter) => iter.nth(n),
+        }
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match &self.0 {
+            HistoryIterInner::Text(iter) => iter.size_hint(),
+            HistoryIterInner::Indexed(iter) => iter.size_hint(),
+        }
+    }
+    fn fold<B, F>(self, value: B, f: F) -> B
+    where
+        F: FnMut(B, Self::Item) -> B,
+    {
+        match self.0 {
+            HistoryIterInner::Text(iter) => iter.fold(value, f),
+            HistoryIterInner::Indexed(iter) => iter.fold(value, f),
+        }
+    }
+}
+impl DoubleEndedIterator for HistoryIter<'_> {
+    #[inline]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        match &mut self.0 {
+            HistoryIterInner::Text(iter) => iter.next_back(),
+            HistoryIterInner::Indexed(iter) => iter.next_back(),
+        }
+    }
+    fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
+        match &mut self.0 {
+            HistoryIterInner::Text(iter) => iter.nth_back(n),
+            HistoryIterInner::Indexed(iter) => iter.nth_back(n),
+        }
+    }
+}
+impl ExactSizeIterator for HistoryIter<'_> {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vte::ansi::Rgb;
+
+    #[test]
+    fn packed_full_line_preserves_character_flags_and_sparse_metadata() {
+        let mut source: Vec<Cell> = (0..400)
+            .map(|i| Cell {
+                c: char::from(b'a' + (i % 23) as u8),
+                flags: Flags::from_bits_retain(i as u16),
+                fg: if i < 200 {
+                    Color::Named(NamedColor::Red)
+                } else {
+                    Color::Spec(Rgb { r: 1, g: 2, b: 3 })
+                },
+                ..Cell::default()
+            })
+            .collect();
+        for cell in &mut source[20..40] {
+            cell.set_hyperlink(Some(Hyperlink::new(
+                Some("one"),
+                "https://example.test/a".into(),
+            )));
+        }
+        source[45].push_zerowidth('\u{301}');
+        source[46].set_underline_color(Some(Color::Indexed(9)));
+        let mut packed = PackedHistory::encode(&source, None).unwrap();
+        assert!(packed.bytes() < 400 * 12);
+        for i in 0..400 {
+            let cell = packed.cell(i);
+            assert_eq!(cell.c, char::from(b'a' + (i % 23) as u8));
+            assert_eq!(cell.flags.bits(), i as u16);
+            assert_eq!(
+                cell.fg,
+                if i < 200 {
+                    Color::Named(NamedColor::Red)
+                } else {
+                    Color::Spec(Rgb { r: 1, g: 2, b: 3 })
+                }
+            );
+        }
+        assert_eq!(
+            packed.cell(20).hyperlink().unwrap().uri(),
+            "https://example.test/a"
+        );
+        assert!(packed.cell(40).hyperlink().is_none());
+        assert_eq!(packed.cell(45).zerowidth(), Some(&['\u{301}'][..]));
+        assert_eq!(packed.cell(46).underline_color(), Some(Color::Indexed(9)));
+        let mut edited = packed.cell(45).into_owned();
+        edited.push_zerowidth('\u{302}');
+        assert_eq!(packed.cell(45).zerowidth(), Some(&['\u{301}'][..]));
+        packed.truncate(200);
+        assert!(
+            packed.bytes() < 200 * 12,
+            "narrowing releases obsolete cell capacity"
+        );
+        assert_eq!(packed.cell(199).c, char::from(b'a' + (199 % 23) as u8));
+    }
+
+    #[test]
+    fn reused_history_switches_between_text_and_palette_cells() {
+        let mut reuse = None;
+        for kind in [0, 1, 2, 3, 0] {
+            let source: Vec<Cell> = (0..400)
+                .map(|i| Cell {
+                    c: if kind == 2 {
+                        ['é', 'λ'][i % 2]
+                    } else {
+                        char::from(b'a' + (i % 23) as u8)
+                    },
+                    fg: Color::Indexed(match kind { 1 => (i % 2) as u8, 3 => (i / 100) as u8, _ => 7 }),
+                    ..Cell::default()
+                })
+                .collect();
+            let packed = PackedHistory::encode(&source, reuse).unwrap();
+            assert!(packed.bytes() < 400 * 9);
+            if kind == 1 {
+                assert_eq!(packed.bytes() - std::mem::size_of::<PackedHistory>(), 400 * 2);
+            }
+            if kind == 3 {
+                assert!(packed.bytes() - std::mem::size_of::<PackedHistory>() <= 400 + 64);
+            }
+            assert_eq!(packed.ascii_prefix().is_some(), matches!(kind, 0 | 3));
+            let mut cursor = HistoryCursor::default();
+            for i in (0..400).rev() {
+                let cell = packed.cell_with_cursor(i, &mut cursor);
+                assert_eq!(
+                    cell.c,
+                    if kind == 2 {
+                        ['é', 'λ'][i % 2]
+                    } else {
+                        char::from(b'a' + (i % 23) as u8)
+                    }
+                );
+                assert_eq!(
+                    cell.fg,
+                    Color::Indexed(match kind { 1 => (i % 2) as u8, 3 => (i / 100) as u8, _ => 7 })
+                );
+            }
+            reuse = Some(packed);
+        }
+    }
+
+    #[test]
+    fn high_entropy_attributes_skip_shared_tables() {
+        let source: Vec<Cell> = (0..400)
+            .map(|i| Cell {
+                c: char::from(b'a' + (i % 23) as u8),
+                fg: Color::Spec(Rgb {
+                    r: (i / 256) as u8,
+                    g: i as u8,
+                    b: 5,
+                }),
+                ..Cell::default()
+            })
+            .collect();
+        let packed = PackedHistory::encode(&source, None).unwrap();
+        assert_eq!(packed.bytes() - std::mem::size_of::<PackedHistory>(), 400 * 4);
+        assert!(packed.iter_cells().eq(source.iter().map(GridCell::view)));
+        let mut padded = source.clone();
+        padded.push(Cell::default());
+        let padded = PackedHistory::encode(&padded, None).unwrap();
+        assert_eq!(padded.cell(399), source[399]);
+        assert_eq!(padded.cell(400), Cell::default());
+        let mut paired = source;
+        for cell in &mut paired {
+            cell.bg = Color::Spec(Rgb { r: 90, g: 91, b: 92 });
+        }
+        let paired_history = PackedHistory::encode(&paired, Some(packed)).unwrap();
+        assert_eq!(paired_history.bytes() - std::mem::size_of::<PackedHistory>(), 400 * 7);
+        assert!(paired_history.iter_cells().eq(paired.iter().map(GridCell::view)));
+    }
+
+    #[test]
+    fn wide_char_rows_pack_into_text_history_losslessly() {
+        let mut source = Vec::new();
+        for ch in "OxideTerm: 中文日本語한국어🚀测试文本".chars() {
+            let w = crate::unicode::char_width_fast(ch).unwrap();
+            if w == 2 {
+                source.push(Cell {
+                    c: ch,
+                    flags: Flags::WIDE_CHAR | Flags::BOLD,
+                    fg: Color::Indexed(3),
+                    ..Cell::default()
+                });
+                source.push(Cell {
+                    c: ' ',
+                    flags: Flags::WIDE_CHAR_SPACER | Flags::BOLD,
+                    fg: Color::Indexed(3),
+                    ..Cell::default()
+                });
+            } else {
+                source.push(Cell {
+                    c: ch,
+                    flags: Flags::BOLD,
+                    fg: Color::Indexed(3),
+                    ..Cell::default()
+                });
+            }
+        }
+        source.push(Cell::default());
+
+        let mut packed = PackedHistory::encode(&source, None).unwrap();
+        assert!(
+            matches!(packed.0, History::Text(_)),
+            "CJK wide row should stay in TextHistory rather than falling back to IndexedHistory"
+        );
+        // Verify forward iter, reverse iter, random cursor access, and decode.
+        let forward: Vec<Cell> = packed.iter_cells().map(|c| c.into_owned()).collect();
+        assert_eq!(forward, source);
+        let backward: Vec<Cell> = packed.iter_cells().rev().map(|c| c.into_owned()).collect();
+        let expected_rev: Vec<Cell> = source.iter().rev().cloned().collect();
+        assert_eq!(backward, expected_rev);
+        assert_eq!(packed.decode(0..source.len()), source);
+        let mut cursor = HistoryCursor::default();
+        for (i, expected) in source.iter().enumerate() {
+            assert_eq!(packed.cell_with_cursor(i, &mut cursor).into_owned(), *expected);
+        }
+
+        // Truncating right between a wide char and its spacer must preserve WIDE_CHAR.
+        let mid_wide = source
+            .iter()
+            .position(|c| c.flags.contains(Flags::WIDE_CHAR))
+            .unwrap()
+            + 1;
+        packed.truncate(mid_wide);
+        assert_eq!(packed.decode(0..mid_wide), source[..mid_wide]);
+    }
+}

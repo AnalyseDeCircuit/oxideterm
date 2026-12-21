@@ -15,14 +15,37 @@ source.
 - License: `Apache-2.0`
 - Imported: `2026-08-23`
 
-The original `LICENSE-APACHE`, `.cargo_vcs_info.json`, normalized manifest, and
-source files are retained from the published package.
+The original `LICENSE-APACHE`, upstream metadata and `Cargo.toml.orig` remain here.
+The active manifest keeps the reference event loop and fixtures. It forwards
+the original screen types and the serde/bench features to the single
+[engine core](../../terminal/oxideterm-terminal-engine/core/). This preserves the
+reference fixtures and history benchmark without a second implementation.
+The core retains the upstream license and its own modification notice. Its DA2
+response uses the original 0.26.0 compatibility version, not the workspace version.
+
+Paths in the screen inventory below are relative to the engine core, which
+also owns the shared FairMutex. Native tty and thread sources now live in
+[oxideterm-pty](../../terminal/oxideterm-pty/). Unix poll tokens are public
+so both loops use the same values. The Unix account lookup now checks the
+status and result before accessing the initialized passwd entry; the existing
+lookup test checks the lifetime boundary for borrowed strings. ConPTY uses a local size conversion
+because WindowSize and COORD are now both external types. The reference
+package re-exports the adapter; production sessions depend on it directly.
 
 ## Local Patch Inventory
 
+- `src/screen/handler.rs` reports saved-history clears at semantic dispatch,
+  not via an independent raw CSI search. Indexed CRLF batches feed one scroll
+  writer for ASCII and Unicode. `src/unicode/mod.rs` keeps two wide ranges
+  and triple framing per measured line, shared by direct history and screen
+  output. Fragmented rows use scalar classification.
+- `src/history/mod.rs` shares ASCII prefix work and color transition counts
+  across encoding candidates. `Row::display_cells` removes implicit default
+  padding without materializing it or dropping colored blanks.
+
 - `rustfmt.toml` prevents workspace formatting from rewriting the imported
   source.
-- `src/term/mod.rs` implements `Handler::input_text` and `Handler::input_ascii`.
+- `src/screen/handler.rs` implements `Handler::input_text` and `Handler::input_ascii`.
 - The fast path is restricted to the ASCII charset, line-wrap mode, overwrite
   mode, single-column printable ASCII, and destinations without wide-cell
   metadata. The ASCII callback reuses VTE's classification. Unsupported terminal
@@ -30,11 +53,11 @@ source files are retained from the published package.
 - Batched cells clone the current cursor template, preserve hyperlink and style
   state, and keep cursor wrapping, scrolling, and damage behavior equivalent to
   scalar input.
-- `src/term/mod.rs` isolates wrapping records and complex Unicode lines. The
+- `src/screen/handler.rs` isolates wrapping records and complex Unicode lines. The
   UTF-8 queue holds at most three scroll batches, including lookahead and rows
   to pack directly into history. Both paths use normal scroll bookkeeping for
   selections, scrollback offsets, graphics and damage.
-- `src/term/wide.rs` measures independent CJK prefixes and transcodes eight
+- `src/unicode/wide.rs` measures independent CJK prefixes and transcodes eight
   UTF-8 triples at a time on AArch64 NEON and x86-64 SSE2. Generic x86-64
   binaries select SSSE3 shuffles at runtime when available. Mixed rows use
   measured columns and wide counts to identify ASCII plus wide triples, then
@@ -42,7 +65,7 @@ source files are retained from the published package.
   short tails retain scalar handling. Fresh dense rows receive typed writes;
   history retains UTF-8 with NUL spacers. No SIMD stores target Rust cells.
   Other architectures keep the scalar implementation.
-- `src/term/mod.rs` reports accumulated full-viewport upward scrolling separately
+- `src/screen/damage.rs` reports accumulated full-viewport upward scrolling separately
   from incompatible full damage. This adds no work to printable-cell writes and
   lets OxideTerm reuse retained snapshot rows after ordinary output scrolling.
 - Differential tests compare the batch and scalar paths across wrapping,
@@ -57,19 +80,19 @@ source files are retained from the published package.
   restores writable rows and compacts completed history rows during reflow.
 - Terminal snapshot, text extraction, search, and line-length readers use logical
   row iteration instead of assuming that history is a contiguous cell slice.
-- `src/term/cell/history.rs` adds eight-byte history cells (character, all flags,
+- `src/history/mod.rs` adds eight-byte history cells (character, all flags,
   and a row-local attribute index). Exact colors and `CellExtra` values are shared
   without quantization. Repeated-tail compression remains available in both
   representations. Conversion requires at least 25% estimated storage savings;
   attribute discovery is bounded at 16 distinct entries to avoid expensive
   conversion attempts on high-entropy streams. Rejected rows retain full cells.
-- `src/grid/history.rs` defines borrowed cell reads and cell-specific history
+- `src/history/storage.rs` defines borrowed cell reads and cell-specific history
   storage. Grid and row cell access is explicit (`cell` / `cell_mut`); immutable
   reads, search, selection, and serialization never materialize history. Writable
   screen rows use 16-byte cores with row-local extras or owned cells. Scrolling reuses both evicted
   packed storage and departing dense screen buffers. Narrowing releases obsolete
   packed capacity; growing default tails does not allocate every implicit column.
-- `src/term/cell/history/text.rs` stores suitable history as UTF-8 primary
+- `src/history/text.rs` stores suitable history as UTF-8 primary
   characters and exact attribute/flag runs. Admission compares retained capacities
   and limits run discovery to 16 runs; more fragmented rows use eight-byte indexed
   cells or full cells. Wide placeholders and combining metadata retain Alacritty's
@@ -92,7 +115,7 @@ source files are retained from the published package.
 - Zero-width input marks the mutated cell as damaged; the mark lands behind the
   cursor without moving it, so repaint and OxideTerm's selection pruning both
   observe combining-character changes.
-- `src/term/grapheme.rs` implements DEC Mode 2027 (`CSI ? 2027 h/l` + `DECRQM`)
+- `src/unicode/grapheme.rs` implements DEC Mode 2027 (`CSI ? 2027 h/l` + `DECRQM`)
   with a default `Codepoint` policy (reports `PermanentlyReset (4)`), plus
   optional `Auto` (starts in Codepoint mode, enables grapheme width on `?2027h`,
   resets on `?2027l`) and `Grapheme` (`PermanentlySet (3)`) policies. Width

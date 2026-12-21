@@ -1,0 +1,52 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-pty"
+version = "0.1.0"
+edition.workspace = true
+license = "Apache-2.0 AND GPL-3.0-only"
+publish = false
+
+[dependencies]
+oxideterm-terminal-engine-core.workspace = true
+log = "0.4"
+zeroize.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies.home]
+version = "0.5.5"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies.libc]
+version = "0.2"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies.polling]
+version = "3.8.0"
+
+[target."cfg(unix)".dependencies.rustix]
+version = "1.0.0"
+features = ["std"]
+default-features = false
+
+[target."cfg(unix)".dependencies.rustix-openpty]
+version = "0.2.0"
+
+[target."cfg(unix)".dependencies.signal-hook]
+version = "0.4.3"
+
+[target."cfg(windows)".dependencies.miow]
+version = "0.6.0"
+
+[target."cfg(windows)".dependencies.piper]
+version = "0.2.1"
+
+[target."cfg(windows)".dependencies.windows-sys]
+version = "0.59.0"
+features = [
+    "Win32_System_Console",
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Security",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
+]

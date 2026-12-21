@@ -1,0 +1,8 @@
+OxideTerm native PTY contains modified portions of alacritty_terminal
+0.26.0 (Christian Duerr, Joe Wilm and the Alacritty contributors), Apache-2.0.
+Upstream: https://github.com/alacritty/alacritty
+Source revision: 94e7c8874e526b1e67b349d9ba30ddf81669119e, alacritty_terminal/.
+The Apache license and existing per-file notices are retained. OxideTerm's
+original additions are distributed under the project GPL-3.0-only license.
+See crates/vendor/alacritty-terminal/OXIDETERM_PATCHES.md for the relocation
+and modification inventory.

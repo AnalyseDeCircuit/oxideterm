@@ -36,12 +36,8 @@ resolver = "2"
 
 [features]
 default = ["serde"]
-bench = []
-serde = [
-    "dep:serde",
-    "bitflags/serde",
-    "vte/serde",
-]
+bench = ["oxideterm-terminal-engine-core/bench"]
+serde = ["dep:serde", "oxideterm-terminal-engine-core/serde"]
 
 [lib]
 name = "alacritty_terminal"
@@ -56,23 +52,15 @@ name = "history"
 harness = false
 required-features = ["bench"]
 
-[dependencies.base64]
-version = "0.22.0"
+[dependencies.oxideterm-terminal-engine-core]
+workspace = true
 
-[dependencies.bitflags]
-version = "2.4.1"
-
-[dependencies.zeroize]
-version = "1"
+[dependencies.vte]
+workspace = true
+features = ["ansi"]
 
 [dependencies.log]
 version = "0.4"
-
-[dependencies.parking_lot]
-version = "0.12.0"
-
-[dependencies.regex-automata]
-version = "0.4.3"
 
 [dependencies.serde]
 version = "1"
@@ -82,57 +70,14 @@ features = [
 ]
 optional = true
 
-[dependencies.unicode-segmentation]
-version = "1.12"
-
-[dependencies.unicode-width]
-version = "0.2.0"
-
-[dependencies.vte]
-version = "0.15.0"
-features = [
-    "std",
-    "ansi",
-]
-default-features = false
-
 [dev-dependencies.serde_json]
 version = "1.0.0"
 
-[target.'cfg(not(target_family = "wasm"))'.dependencies.home]
-version = "0.5.5"
+[target.'cfg(not(target_family = "wasm"))'.dependencies.oxideterm-pty]
+workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies.libc]
 version = "0.2"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies.polling]
 version = "3.8.0"
-
-[target."cfg(unix)".dependencies.rustix]
-version = "1.0.0"
-features = ["std"]
-default-features = false
-
-[target."cfg(unix)".dependencies.rustix-openpty]
-version = "0.2.0"
-
-[target."cfg(unix)".dependencies.signal-hook]
-version = "0.4.3"
-
-[target."cfg(windows)".dependencies.miow]
-version = "0.6.0"
-
-[target."cfg(windows)".dependencies.piper]
-version = "0.2.1"
-
-[target."cfg(windows)".dependencies.windows-sys]
-version = "0.59.0"
-features = [
-    "Win32_System_Console",
-    "Win32_Foundation",
-    "Win32_Globalization",
-    "Win32_Security",
-    "Win32_System_LibraryLoader",
-    "Win32_System_Threading",
-    "Win32_System_WindowsProgramming",
-]

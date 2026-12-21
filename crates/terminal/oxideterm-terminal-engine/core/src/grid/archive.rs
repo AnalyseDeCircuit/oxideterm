@@ -1,0 +1,539 @@
+// Copyright (C) 2026 AnalyseDeCircuit
+// SPDX-License-Identifier: GPL-3.0-only
+//! Width-independent directory above the writable ring. Pages end at hard
+//! breaks, so an untouched page can skip any number of intermediate widths.
+
+use std::collections::VecDeque;
+use std::mem;
+use std::sync::OnceLock;
+
+use parking_lot::Mutex;
+
+use super::{CellView, Dimensions, Grid, GridCell, Row};
+use crate::index::{Column, Line, Point};
+use crate::screen::cell::Flags;
+
+const PAGE_ROWS: usize = 256;
+
+fn wraps<T: GridCell>(row: &Row<T>) -> bool {
+    row.last().is_some_and(|cell| cell.flags().contains(Flags::WRAPLINE))
+}
+
+/// Pairs of double-width columns with identical geometry share one entry,
+/// including across adjacent logical lines with the same wide span.
+#[derive(Debug)]
+struct WideBand {
+    first: u16,
+    last: u16,
+    start: u16,
+    end: u16,
+}
+
+#[derive(Debug)]
+struct Summary {
+    heads: std::ops::RangeInclusive<usize>,
+    longest: usize,
+    groups: usize,
+    // Uniform output (including fixed-width logs) needs no per-line table.
+    widths: Vec<u16>,
+    wide: Vec<WideBand>,
+    simple: bool,
+    placeholders: bool,
+}
+
+impl Summary {
+    fn measure<T: GridCell>(rows: &[Row<T>]) -> Self {
+        let mut result = Self {
+            heads: 0..=0, longest: 0, groups: 0, widths: Vec::new(),
+            simple: true, placeholders: false, wide: Vec::new(),
+        };
+        let (mut low, mut high) = (usize::MAX, 0);
+        let mut prefix = 0;
+        for row in rows.iter().rev() {
+            if prefix == 0 {
+                low = low.min(row.identity());
+                high = high.max(row.identity());
+            }
+            if row.ascii_prefix().is_none() {
+                let mut wide = false;
+                for (i, cell) in row.iter().take(row.stored_columns()).enumerate() {
+                    result.placeholders |= cell.is_graphics_placeholder();
+                    if !result.simple { continue; }
+                    let flags = *cell.flags();
+                    if flags.contains(Flags::WIDE_CHAR_SPACER) != wide {
+                        result.simple = false;
+                        continue;
+                    }
+                    wide = flags.contains(Flags::WIDE_CHAR);
+                    if wide {
+                        result.add_wide(prefix + i);
+                    }
+                }
+                result.simple &= !wide;
+            }
+            if wraps(row) {
+                let spacer = row.last().unwrap().flags().contains(Flags::LEADING_WIDE_CHAR_SPACER);
+                prefix += row.len() - usize::from(spacer);
+                continue;
+            }
+            let used = if row.last().is_some_and(|cell| !cell.is_empty()) {
+                row.len()
+            } else {
+                let stored = row.stored_columns();
+                (0..stored).rev().find(|&i| !row.cell(Column(i)).is_empty()).map_or(0, |i| i + 1)
+            };
+            // A completely blank continuation can disappear when widening.
+            let width = (prefix + used).max(1);
+            result.simple &= width <= u16::MAX as usize && (prefix == 0 || used != 0);
+            if result.simple {
+                if result.groups != 0 && result.longest != width && result.widths.is_empty() {
+                    result.widths.resize(result.groups, result.longest as u16);
+                }
+                if !result.widths.is_empty() {
+                    result.widths.push(width as u16);
+                }
+            }
+            result.longest = result.longest.max(width);
+            if result.wide.len() > 1 {
+                let split = result.wide.len() - 1;
+                let (previous, last) = result.wide.split_at_mut(split);
+                let prev = &mut previous[split - 1];
+                let tail = &last[0];
+                if prev.last as usize + 1 == tail.first as usize
+                    && prev.start == tail.start && prev.end == tail.end
+                {
+                    prev.last = tail.last;
+                    result.wide.pop();
+                }
+            }
+            result.groups += 1;
+            prefix = 0;
+        }
+        if !result.simple {
+            result.widths = Vec::new();
+            result.wide = Vec::new();
+            if result.groups != rows.len() {
+                // A blank continuation on an exact margin can remain a separate
+                // row. Resolve these uncommon layouts with the actual reflow.
+                result.longest = usize::MAX;
+            }
+        } else if result.wide.is_empty() {
+            // Without wide pairs only the distribution of lengths matters.
+            result.widths.sort_unstable();
+        }
+        result.heads = low..=high;
+        result
+    }
+
+    fn add_wide(&mut self, column: usize) {
+        if self.groups > u16::MAX as usize || column + 2 > u16::MAX as usize {
+            self.simple = false;
+            return;
+        }
+        let group = self.groups as u16;
+        let start = column as u16;
+        if let Some(band) = self.wide.last_mut()
+            && band.first == group && band.end == start
+        {
+            band.end += 2;
+        } else if self.wide.len() < PAGE_ROWS {
+            self.wide.push(WideBand { first: group, last: group, start, end: start + 2 });
+        } else {
+            // Bound metadata on adversarial alternating narrow and wide text.
+            self.simple = false;
+        }
+    }
+
+    fn count(&self, columns: usize) -> Option<usize> {
+        if columns >= self.longest {
+            Some(self.groups)
+        } else if !self.simple || columns < 2 {
+            None
+        } else if !self.wide.is_empty() {
+            let mut count = 0;
+            let mut bands = self.wide.as_slice();
+            let uniform = self.widths.is_empty() && self.wide.len() == 1
+                && self.wide[0].first == 0 && self.wide[0].last as usize + 1 == self.groups;
+            for group in 0..if uniform { 1 } else { self.groups } {
+                while bands.first().is_some_and(|b| (b.last as usize) < group) {
+                    bands = &bands[1..];
+                }
+                let width = self.widths.get(group).map_or(self.longest, |w| *w as usize);
+                let mut end = columns;
+                count += 1;
+                while end < width {
+                    let split = bands.iter().take_while(|b| b.first as usize <= group).any(|b| {
+                        (b.start as usize..b.end as usize).contains(&(end - 1))
+                            && (end - 1 - b.start as usize).is_multiple_of(2)
+                    });
+                    end += columns - usize::from(split);
+                    count += 1;
+                }
+            }
+            Some(if uniform { count * self.groups } else { count })
+        } else if self.widths.is_empty() {
+            Some(self.groups * self.longest.div_ceil(columns))
+        } else if self.longest / columns < self.groups {
+            // Every line contributes one extra row at each threshold it crosses.
+            let mut count = self.groups;
+            for end in (columns..self.longest).step_by(columns) {
+                count += self.groups - self.widths.partition_point(|&w| w as usize <= end);
+            }
+            Some(count)
+        } else {
+            Some(self.widths.iter().map(|&width| (width as usize).div_ceil(columns)).sum())
+        }
+    }
+}
+
+type Reflow<T> = fn(Vec<Row<T>>, usize) -> Vec<Row<T>>;
+
+#[derive(Debug)]
+struct Page<T: GridCell> {
+    start: usize,
+    count: usize,
+    columns: usize,
+    summary: Option<Summary>,
+    // Exclusive resize moves the old allocation here. The first reader takes
+    // it once; readers then borrow the result without locking or cloning.
+    source: Mutex<Vec<Row<T>>>,
+    current: OnceLock<Vec<Row<T>>>,
+    heap: OnceLock<usize>,
+    source_bytes: usize,
+    reflow: Reflow<T>,
+}
+
+impl<T: GridCell> Clone for Page<T> {
+    fn clone(&self) -> Self {
+        // A cloned row gets a new identity, so its head bounds must be rebuilt.
+        Self::new(self.start, self.rows().to_vec(), self.reflow)
+    }
+}
+
+impl<T: GridCell> Page<T> {
+    fn new(start: usize, rows: Vec<Row<T>>, reflow: Reflow<T>) -> Self {
+        let summary = Summary::measure(&rows);
+        Self {
+            start, count: rows.len(), columns: rows[0].len(), summary: Some(summary),
+            heap: OnceLock::from(Self::row_bytes(&rows)), current: OnceLock::from(rows),
+            source: Mutex::default(), source_bytes: 0, reflow,
+        }
+    }
+
+    fn row_bytes(rows: &Vec<Row<T>>) -> usize {
+        rows.capacity() * mem::size_of::<Row<T>>() + rows.iter().map(Row::heap_bytes).sum::<usize>()
+    }
+
+    fn rows(&self) -> &Vec<Row<T>> {
+        self.current.get_or_init(|| {
+            let source = mem::take(&mut *self.source.lock());
+            let rows = (self.reflow)(source, self.columns);
+            debug_assert_eq!(rows.len(), self.count);
+            let _ = self.heap.set(Self::row_bytes(&rows));
+            rows
+        })
+    }
+
+    fn into_rows(self) -> Vec<Row<T>> {
+        self.current.into_inner().unwrap_or_else(|| (self.reflow)(self.source.into_inner(), self.columns))
+    }
+
+    fn resize(&mut self, columns: usize, skip: usize) {
+        if skip != 0 || self.summary.is_none() {
+            self.rows();
+            let rows = self.current.get_mut().unwrap();
+            rows.truncate(self.count - skip);
+            self.count = rows.len();
+            self.summary = Some(Summary::measure(rows));
+            self.heap.take();
+        }
+        if let Some(rows) = self.current.take() {
+            self.source_bytes = self.heap.take().unwrap_or_else(|| Self::row_bytes(&rows));
+            *self.source.get_mut() = rows;
+        }
+        self.columns = columns;
+        if let Some(count) = self.summary.as_ref().unwrap().count(columns) {
+            self.count = count;
+            return;
+        }
+        let source = mem::take(self.source.get_mut());
+        let rows = (self.reflow)(source, columns);
+        self.count = rows.len();
+        self.summary = Some(Summary::measure(&rows));
+        self.heap = OnceLock::from(Self::row_bytes(&rows));
+        self.current = OnceLock::from(rows);
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Archive<T: GridCell> {
+    pages: VecDeque<Page<T>>,
+    first: usize,
+    end: usize,
+}
+
+impl<T: GridCell> Archive<T> {
+    pub(super) fn len(&self) -> usize { self.end - self.first }
+
+    fn locate(&self, distance: usize) -> (usize, usize) {
+        assert!(distance <= self.len());
+        let index = self.end - distance;
+        let page = self.pages.partition_point(|page| page.start <= index) - 1;
+        let entry = &self.pages[page];
+        (page, entry.count - 1 - (index - entry.start))
+    }
+
+    pub(super) fn row(&self, distance: usize) -> &Row<T> {
+        let (page, row) = self.locate(distance);
+        &self.pages[page].rows()[row]
+    }
+
+    pub(super) fn row_mut(&mut self, distance: usize) -> &mut Row<T> {
+        let (page, row) = self.locate(distance);
+        let entry = &mut self.pages[page];
+        entry.rows();
+        entry.summary = None;
+        entry.heap.take();
+        &mut entry.current.get_mut().unwrap()[row]
+    }
+
+    pub(super) fn bytes(&self) -> usize {
+        mem::size_of::<Self>() + self.pages.capacity() * mem::size_of::<Page<T>>()
+            + self.pages.iter().map(|page| {
+                let metadata = page.summary.as_ref().map_or(0, |s| {
+                    s.widths.capacity() * mem::size_of::<u16>()
+                        + s.wide.capacity() * mem::size_of::<WideBand>()
+                });
+                let rows = if let Some(rows) = page.current.get() {
+                    *page.heap.get_or_init(|| Page::row_bytes(rows))
+                } else {
+                    page.source_bytes
+                };
+                metadata + rows
+            }).sum::<usize>()
+    }
+}
+
+impl<T: GridCell> Grid<T> {
+    #[inline]
+    pub(super) fn hot_top(&self) -> i32 {
+        self.lines as i32 - self.raw.len() as i32
+    }
+
+    pub(super) fn evict_archive(&mut self, count: usize) -> usize {
+        if count == 0 { return 0; }
+        let Some(archive) = &mut self.archive else { return 0 };
+        let removed = count.min(archive.len());
+        archive.first += removed;
+        while archive.pages.front().is_some_and(|p| p.start + p.count <= archive.first) {
+            archive.pages.pop_front();
+        }
+        if archive.pages.is_empty() { self.archive = None; }
+        removed
+    }
+
+    pub(super) fn discard_oldest(&mut self, count: usize) {
+        let remaining = count - self.evict_archive(count);
+        if remaining != 0 { self.raw.shrink_lines(remaining); }
+    }
+
+    pub(super) fn restore_history(&mut self, needed: usize) {
+        while self.raw.len() - self.lines < needed {
+            let Some(archive) = &mut self.archive else { break };
+            let page = archive.pages.pop_back().unwrap();
+            let keep = archive.end - page.start.max(archive.first);
+            archive.end = page.start;
+            let mut rows = page.into_rows();
+            rows.truncate(keep);
+            self.raw.restore_oldest(rows);
+            if archive.pages.is_empty() { self.archive = None; }
+        }
+    }
+
+    fn row_span(&self, line: Line) -> (usize, bool) {
+        let last = self[line].cell(self.last_column());
+        let width = self.columns - usize::from(last.flags().contains(Flags::LEADING_WIDE_CHAR_SPACER));
+        (width, last.flags().contains(Flags::WRAPLINE))
+    }
+
+    /// Anchors survive a width change even when the physical continuation is removed.
+    pub(crate) fn logical_position(&self, point: Point) -> Option<(usize, usize)> {
+        let mut line = point.line;
+        if line < self.topmost_line() || line > self.bottommost_line() { return None; }
+        let mut offset = point.column.0.min(self.row_span(line).0.saturating_sub(1));
+        while line > self.topmost_line() {
+            let (width, wrapped) = self.row_span(line - 1);
+            if !wrapped { break; }
+            offset += width;
+            line -= 1;
+        }
+        Some((self[line].identity(), offset))
+    }
+
+    pub(crate) fn physical_position(&self, mut line: Line, mut offset: usize) -> Option<Point> {
+        while line <= self.bottommost_line() {
+            let (width, wrapped) = self.row_span(line);
+            if offset < width || !wrapped {
+                return Some(Point::new(line, Column(offset.min(width.saturating_sub(1)))));
+            }
+            offset -= width;
+            line += 1;
+        }
+        None
+    }
+
+    /// Visit only pages whose range can contain a requested logical head.
+    /// Row numbers are relative to the writable screen, just like grid indexing.
+    pub fn visit_logical_heads(&self, wanted: &mut [usize], mut visit: impl FnMut(usize, Line)) {
+        if wanted.is_empty() { return; }
+        wanted.sort_unstable();
+        let mut scan = |top: i32, rows: &[Row<T>]| {
+            let mut head = true;
+            for (offset, row) in rows.iter().rev().enumerate() {
+                if head && wanted.binary_search(&row.identity()).is_ok() {
+                    visit(row.identity(), Line(top + offset as i32));
+                }
+                head = !wraps(row);
+            }
+        };
+        if let Some(archive) = &self.archive {
+            for page in &archive.pages {
+                let skip = archive.first.saturating_sub(page.start);
+                if skip == 0 && let Some(summary) = &page.summary {
+                    let first = wanted.partition_point(|id| id < summary.heads.start());
+                    if wanted.get(first).is_none_or(|id| !summary.heads.contains(id)) { continue; }
+                }
+                let top = self.hot_top() - (archive.end - page.start - skip) as i32;
+                scan(top, &page.rows()[..page.count - skip]);
+            }
+        }
+        let mut head = true;
+        for line in self.hot_top()..self.lines as i32 {
+            let row = &self.raw[Line(line)];
+            if head && wanted.binary_search(&row.identity()).is_ok() {
+                visit(row.identity(), Line(line));
+            }
+            head = !wraps(row);
+        }
+    }
+
+    pub(crate) fn visit_placeholder_rows(&self, mut visit: impl FnMut(i32)) {
+        if let Some(archive) = &self.archive {
+            for page in &archive.pages {
+                if page.summary.as_ref().is_some_and(|s| !s.placeholders) { continue; }
+                let start = self.hot_top() - (archive.end - page.start.max(archive.first)) as i32;
+                let end = self.hot_top() - (archive.end - page.start - page.count) as i32;
+                for line in start..end { visit(line); }
+            }
+        }
+        for line in self.hot_top()..self.lines as i32 { visit(line); }
+    }
+}
+
+impl<T: GridCell + Default> Grid<T> {
+    pub(super) fn archive_history(&mut self) {
+        if !T::REFLOW_HISTORY { return; }
+        while self.raw.len() - self.lines >= PAGE_ROWS * 2 {
+            let history = self.raw.len() - self.lines;
+            // Never strand part of a logical line on the other side of a page.
+            // Check the nominal cut first. Bound the retry window on a long
+            // unterminated line so every incoming byte cannot rescan its prefix.
+            let tail = (PAGE_ROWS + 1).max(history.saturating_sub(2 * PAGE_ROWS));
+            let Some(count) = std::iter::once(PAGE_ROWS).chain(tail..=history - PAGE_ROWS)
+                .find(|&n| !wraps(&self.raw[Line(-((history - n + 1) as i32))]))
+            else { break };
+            let rows = self.raw.detach_oldest(count);
+            let archive = self.archive.get_or_insert_with(|| Box::new(Archive {
+                pages: VecDeque::new(), first: 0, end: 0,
+            }));
+            archive.pages.push_back(Page::new(archive.end, rows, Self::reflow_page));
+            archive.end += count;
+        }
+    }
+
+    fn reflow_page(mut rows: Vec<Row<T>>, columns: usize) -> Vec<Row<T>> {
+        let old = rows[0].len();
+        if columns == old { return rows; }
+        // The sentinel isolates cursor semantics from a page of complete history.
+        let mut grid = Self::new(1, old, rows.len());
+        rows.insert(0, Row::spare(old));
+        grid.raw.replace_inner(rows);
+        if columns > old {
+            grid.grow_columns(true, columns);
+        } else {
+            grid.shrink_columns(true, columns);
+        }
+        let mut rows = grid.raw.take_all();
+        rows.remove(0);
+        if rows.capacity() > rows.len().saturating_mul(2) {
+            rows.shrink_to_fit();
+        }
+        rows
+    }
+
+    pub(super) fn prepare_archived_resize(&mut self, columns: usize, reflow: bool) {
+        if !reflow {
+            self.restore_history(self.history_size());
+            return;
+        }
+        // A caller editing the final cell of a page may have joined it to the next.
+        // Re-establish a hard boundary before treating the pages independently.
+        if let Some(a) = &self.archive
+            && let Some(page) = a.pages.iter().find(|p| p.summary.is_none() && wraps(&p.rows()[0]))
+        {
+            self.restore_history(self.history_size() - page.start.saturating_sub(a.first));
+        }
+        if columns > self.columns {
+            let mut breaks = 0;
+            let mut end = self.lines as i32;
+            while self.archive.is_some() && breaks < self.lines {
+                let start = self.hot_top();
+                breaks += (start..end).filter(|&i| !wraps(&self.raw[Line(i)])).count();
+                if breaks >= self.lines { break; }
+                end = start;
+                self.restore_history(self.raw.len() - self.lines + 1);
+            }
+        }
+        let Some(a) = &mut self.archive else { return };
+        let mut end = 0;
+        for page in &mut a.pages {
+            let skip = a.first.saturating_sub(page.start);
+            page.start = end;
+            page.resize(columns, skip);
+            end += page.count;
+        }
+        a.first = 0;
+        a.end = end;
+    }
+}
+
+// Reference recordings use the original bottom-first ring format even when
+// some rows live in the directory. Stream them rather than cloning the grid.
+#[cfg(feature = "serde")]
+impl<T: GridCell + serde::Serialize> serde::Serialize for Grid<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        struct Rows<'a, T: GridCell>(&'a Grid<T>);
+        impl<T: GridCell + serde::Serialize> serde::Serialize for Rows<'_, T> {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                let grid = self.0;
+                s.collect_seq((grid.topmost_line().0..grid.lines as i32).rev().map(|i| &grid[Line(i)]))
+            }
+        }
+        #[derive(serde::Serialize)]
+        struct Raw<R> { inner: R, zero: usize, visible_lines: usize, len: usize }
+        let mut state = serializer.serialize_struct("Grid", 5)?;
+        if self.archive.is_some() {
+            state.serialize_field("raw", &Raw {
+                inner: Rows(self), zero: 0, visible_lines: self.lines, len: self.total_lines(),
+            })?;
+        } else {
+            state.serialize_field("raw", &self.raw)?;
+        }
+        state.serialize_field("columns", &self.columns)?;
+        state.serialize_field("lines", &self.lines)?;
+        state.serialize_field("display_offset", &self.display_offset)?;
+        state.serialize_field("max_scroll_limit", &self.max_scroll_limit)?;
+        state.end()
+    }
+}

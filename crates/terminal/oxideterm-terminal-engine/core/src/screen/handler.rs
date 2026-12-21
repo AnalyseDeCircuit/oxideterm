@@ -1,0 +1,1388 @@
+// Adapted by OxideTerm from alacritty_terminal 0.26.0; see NOTICE.
+use super::*;
+
+impl<T: EventListener> Handler for Term<T> {
+    #[inline]
+    fn input(&mut self, c: char) {
+        if c == '\u{10eeee}' || self.damage.graphics.is_some() {
+            self.input_graphics_character(c);
+        } else {
+            self.input_character(c);
+        }
+    }
+
+    /// Write printable text without splitting UTF-8 or losing terminal cell boundaries.
+    fn input_text(&mut self, text: &str) {
+        if text.is_ascii() {
+            self.input_ascii(text);
+        } else {
+            self.input_mixed_text(text);
+        }
+    }
+
+    // Line batches have already passed the parser's printable ASCII scan.
+    fn input_ascii(&mut self, text: &str) {
+        debug_assert!(text.is_ascii());
+        let active_charset = self.grid.cursor.charsets[self.active_charset];
+        if !self.pending_grapheme_prepend.is_empty()
+            || !self.mode.contains(TermMode::LINE_WRAP)
+            || self.mode.contains(TermMode::INSERT)
+            || self.grid.cursor.template.flags.intersects(
+                Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER,
+            )
+        {
+            for character in text.chars() {
+                self.input(character);
+            }
+            return;
+        }
+
+        let bytes = text.as_bytes();
+        let columns = self.columns();
+        let mut processed = 0;
+        while processed < bytes.len() {
+            if self.grid.cursor.input_needs_wrap {
+                self.wrapline();
+            }
+
+            let line = self.grid.cursor.point.line;
+            let start = self.grid.cursor.point.column.0;
+            let write_len = (columns - start).min(bytes.len() - processed);
+            if let Some(events) = &self.damage.graphics { events.dirty_row(line.0); }
+            let end = start + write_len;
+            self.erase_sixel(line.0, line.0 + 1, start, end);
+
+            let template = self.grid.cursor.template.clone();
+            let row_fresh = self.grid[line].occupied_len() == 0;
+            let src = &bytes[processed..processed + write_len];
+            let mut written = 0;
+            if active_charset == StandardCharset::Ascii && template.extra.is_none()
+                && let Some(cells) = self.grid[line].core_cells_mut(start..end)
+            {
+                let mut core = CellCore::plain(&template);
+                let count = if row_fresh { write_len } else {
+                    cells.iter().position(|cell| cell.flags.intersects(
+                        Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER,
+                    )).unwrap_or(write_len)
+                };
+                for (cell, &byte) in cells[..count].iter_mut().zip(src) {
+                    core.c = char::from(byte);
+                    *cell = core;
+                }
+                written = count;
+            } else {
+                let cells = self.grid[line].cells_mut(start..end);
+                for (cell, &byte) in cells.iter_mut().zip(src) {
+                    if !row_fresh && cell.flags.intersects(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER) {
+                        break;
+                    }
+                    written += 1;
+                    cell.c = active_charset.map(char::from(byte));
+                    cell.fg = template.fg;
+                    cell.bg = template.bg;
+                    cell.flags = template.flags;
+                    cell.extra.clone_from(&template.extra);
+                }
+            }
+
+            if written < write_len {
+                // Repair the first overlapping wide cell at its actual cursor position.
+                // Completed cells need neither a second scan nor scalar rewriting.
+                self.grid.cursor.point.column = Column(start + written);
+                processed += written;
+                self.input(bytes[processed] as char);
+                processed += 1;
+                continue;
+            }
+
+            processed += write_len;
+            if end == columns {
+                self.grid.cursor.point.column = self.last_column();
+                self.grid.cursor.input_needs_wrap = true;
+            } else {
+                self.grid.cursor.point.column = Column(end);
+            }
+            if write_len > 0 && self.mode.contains(TermMode::GRAPHEME_CLUSTER) {
+                self.record_grapheme_anchor(line, Column(end - 1));
+            }
+        }
+    }
+
+    fn input_text_lines(&mut self, text: &str, _: usize, max: usize) {
+        self.unindexed_lines(text, Some(max));
+    }
+
+    fn input_utf8_lines(&mut self, text: &str, _: usize) {
+        self.unindexed_lines(text, None);
+    }
+
+    fn input_indexed_lines(&mut self, text: &str, ends: &[usize], ascii_max: Option<usize>) {
+        #[cfg(feature = "bench")]
+        if ascii_max.is_some() {
+            self.batch_stats.ascii_lines += ends.len();
+        } else {
+            self.batch_stats.utf8_lines += ends.len();
+        }
+        let lines = Lines { text, ends };
+        let ascii = ascii_max.is_some();
+        let can_scroll = self.grid.cursor.charsets[self.active_charset] == StandardCharset::Ascii
+            && self.pending_grapheme_prepend.is_empty()
+            && (ascii || self.damage.graphics.is_none())
+            && !self.graphics_events.as_ref().is_some_and(|e| {
+                e.has_fixed_sixel(self.mode.contains(TermMode::ALT_SCREEN))
+            })
+            && self.mode.contains(TermMode::LINE_WRAP)
+            && !self.mode.contains(TermMode::INSERT)
+            && self.scroll_region == (Line(0)..Line(self.screen_lines() as i32))
+            && self.screen_lines() > 1
+            && ends.len() >= 2
+            && !self.grid.cursor.template.flags.intersects(
+                Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER,
+            );
+        let mut start = 0;
+        if !can_scroll {
+            for i in 0..ends.len() {
+                self.input_record(lines.get(i), ascii);
+            }
+            return;
+        }
+        // Consume partial cursor rows and non-scrolling rows before measuring.
+        while start < ends.len() && (self.grid.cursor.input_needs_wrap
+            || self.grid.cursor.point.column != Column(0)
+            || self.grid.cursor.point.line != self.bottommost_line())
+        {
+            self.input_record(lines.get(start), ascii);
+            start += 1;
+        }
+        if start == ends.len() {
+            return;
+        }
+        if let Some(max) = ascii_max {
+            let columns = self.columns();
+            if max > columns {
+                for i in start..ends.len() {
+                    let line = lines.get(i);
+                    if line.len() > columns {
+                        self.scroll_records::<true>(i - start, |j| MeasuredLine::ascii(lines.get(start + j)));
+                        self.input_record(line, true);
+                        start = i + 1;
+                    }
+                }
+            }
+            self.scroll_records::<true>(ends.len() - start, |j| MeasuredLine::ascii(lines.get(start + j)));
+        } else {
+            self.measured_records(lines, start);
+        }
+        self.clear_grapheme_state();
+    }
+
+    #[inline]
+    fn decaln(&mut self) {
+        self.clear_grapheme_state();
+        trace!("Decalnning");
+        self.erase_sixel(0, self.screen_lines() as i32, 0, self.columns());
+
+        for line in (0..self.screen_lines()).map(Line::from) {
+            for column in 0..self.columns() {
+                let cell = self.grid[line].cell_mut(Column(column));
+                *cell = Cell::default();
+                cell.c = 'E';
+            }
+        }
+
+        self.mark_fully_damaged();
+    }
+
+    #[inline]
+    fn goto(&mut self, line: i32, col: usize) {
+        self.flush_pending_grapheme_prepend();
+        self.clear_grapheme_state();
+        let line = Line(line);
+        let col = Column(col);
+
+        trace!("Going to: line={line}, col={col}");
+        let (y_offset, max_y) = if self.mode.contains(TermMode::ORIGIN) {
+            (self.scroll_region.start, self.scroll_region.end - 1)
+        } else {
+            (Line(0), self.bottommost_line())
+        };
+
+        self.damage_cursor();
+        self.grid.cursor.point.line = cmp::max(cmp::min(line + y_offset, max_y), Line(0));
+        self.grid.cursor.point.column = cmp::min(col, self.last_column());
+        self.damage_cursor();
+        self.grid.cursor.input_needs_wrap = false;
+    }
+
+    #[inline]
+    fn goto_line(&mut self, line: i32) {
+        trace!("Going to line: {line}");
+        self.goto(line, self.grid.cursor.point.column.0)
+    }
+
+    #[inline]
+    fn goto_col(&mut self, col: usize) {
+        trace!("Going to column: {col}");
+        self.goto(self.grid.cursor.point.line.0, col)
+    }
+
+    #[inline]
+    fn insert_blank(&mut self, count: usize) {
+        self.clear_grapheme_state();
+        let cursor = &self.grid.cursor;
+        let bg = cursor.template.bg;
+
+        // Ensure inserting within terminal bounds
+        let count = cmp::min(count, self.columns() - cursor.point.column.0);
+
+        let source = cursor.point.column;
+
+        let line = cursor.point.line;
+        self.shift_sixel_columns(line.0, source.0, count, true);
+        self.damage.damage_line(line.0 as usize, 0, self.columns() - 1);
+
+        self.grid[line].shift_cells(source.0, count, true, bg.into());
+    }
+
+    #[inline]
+    fn move_up(&mut self, lines: usize) {
+        trace!("Moving up: {lines}");
+
+        let line = self.grid.cursor.point.line - lines;
+        let column = self.grid.cursor.point.column;
+        self.goto(line.0, column.0)
+    }
+
+    #[inline]
+    fn move_down(&mut self, lines: usize) {
+        trace!("Moving down: {lines}");
+
+        let line = self.grid.cursor.point.line + lines;
+        let column = self.grid.cursor.point.column;
+        self.goto(line.0, column.0)
+    }
+
+    #[inline]
+    fn move_forward(&mut self, cols: usize) {
+        self.flush_pending_grapheme_prepend();
+        self.clear_grapheme_state();
+        trace!("Moving forward: {cols}");
+        let last_column = cmp::min(self.grid.cursor.point.column + cols, self.last_column());
+
+        let cursor_line = self.grid.cursor.point.line.0 as usize;
+        self.damage.damage_line(cursor_line, self.grid.cursor.point.column.0, last_column.0);
+
+        self.grid.cursor.point.column = last_column;
+        self.grid.cursor.input_needs_wrap = false;
+    }
+
+    #[inline]
+    fn move_backward(&mut self, cols: usize) {
+        self.flush_pending_grapheme_prepend();
+        self.clear_grapheme_state();
+        trace!("Moving backward: {cols}");
+        let column = self.grid.cursor.point.column.saturating_sub(cols);
+
+        let cursor_line = self.grid.cursor.point.line.0 as usize;
+        self.damage.damage_line(cursor_line, column, self.grid.cursor.point.column.0);
+
+        self.grid.cursor.point.column = Column(column);
+        self.grid.cursor.input_needs_wrap = false;
+    }
+
+    #[inline]
+    fn identify_terminal(&mut self, intermediate: Option<char>) {
+        match intermediate {
+            None => {
+                trace!("Reporting primary device attributes");
+                let text = if self.graphics_events.as_ref().is_some_and(|e| e.sixel_enabled()) {
+                    String::from("\x1b[?62;4c")
+                } else {
+                    String::from("\x1b[?6c")
+                };
+                self.event_proxy.send_event(Event::PtyWrite(text));
+            },
+            Some('>') => {
+                trace!("Reporting secondary device attributes");
+                let version = version_number(DA2_COMPAT_VERSION);
+                let text = format!("\x1b[>0;{version};1c");
+                self.event_proxy.send_event(Event::PtyWrite(text));
+            },
+            _ => debug!("Unsupported device attributes intermediate"),
+        }
+    }
+
+    #[inline]
+    fn report_keyboard_mode(&mut self) {
+        if !self.config.kitty_keyboard {
+            return;
+        }
+
+        trace!("Reporting active keyboard mode");
+        let current_mode =
+            self.keyboard_mode_stack.last().unwrap_or(&KeyboardModes::NO_MODE).bits();
+        let text = format!("\x1b[?{current_mode}u");
+        self.event_proxy.send_event(Event::PtyWrite(text));
+    }
+
+    #[inline]
+    fn push_keyboard_mode(&mut self, mode: KeyboardModes) {
+        if !self.config.kitty_keyboard {
+            return;
+        }
+
+        trace!("Pushing `{mode:?}` keyboard mode into the stack");
+
+        if self.keyboard_mode_stack.len() >= KEYBOARD_MODE_STACK_MAX_DEPTH {
+            let removed = self.title_stack.remove(0);
+            trace!(
+                "Removing '{removed:?}' from bottom of keyboard mode stack that exceeds its \
+                 maximum depth"
+            );
+        }
+
+        self.keyboard_mode_stack.push(mode);
+        self.set_keyboard_mode(mode.into(), KeyboardModesApplyBehavior::Replace);
+    }
+
+    #[inline]
+    fn pop_keyboard_modes(&mut self, to_pop: u16) {
+        if !self.config.kitty_keyboard {
+            return;
+        }
+
+        trace!("Attempting to pop {to_pop} keyboard modes from the stack");
+        let new_len = self.keyboard_mode_stack.len().saturating_sub(to_pop as usize);
+        self.keyboard_mode_stack.truncate(new_len);
+
+        // Reload active mode.
+        let mode = self.keyboard_mode_stack.last().copied().unwrap_or(KeyboardModes::NO_MODE);
+        self.set_keyboard_mode(mode.into(), KeyboardModesApplyBehavior::Replace);
+    }
+
+    #[inline]
+    fn set_keyboard_mode(&mut self, mode: KeyboardModes, apply: KeyboardModesApplyBehavior) {
+        if !self.config.kitty_keyboard {
+            return;
+        }
+
+        self.set_keyboard_mode(mode.into(), apply);
+    }
+
+    #[inline]
+    fn device_status(&mut self, arg: usize) {
+        trace!("Reporting device status: {arg}");
+        match arg {
+            5 => {
+                let text = String::from("\x1b[0n");
+                self.event_proxy.send_event(Event::PtyWrite(text));
+            },
+            6 => {
+                let pos = self.grid.cursor.point;
+                let text = format!("\x1b[{};{}R", pos.line + 1, pos.column + 1);
+                self.event_proxy.send_event(Event::PtyWrite(text));
+            },
+            _ => debug!("unknown device status query: {arg}"),
+        };
+    }
+
+    #[inline]
+    fn private_device_status(&mut self, arg: usize) {
+        if arg == 996 {
+            self.event_proxy.send_event(Event::ColorSchemeRequest);
+        }
+    }
+
+    #[inline]
+    fn move_down_and_cr(&mut self, lines: usize) {
+        trace!("Moving down and cr: {lines}");
+
+        let line = self.grid.cursor.point.line + lines;
+        self.goto(line.0, 0)
+    }
+
+    #[inline]
+    fn move_up_and_cr(&mut self, lines: usize) {
+        trace!("Moving up and cr: {lines}");
+
+        let line = self.grid.cursor.point.line - lines;
+        self.goto(line.0, 0)
+    }
+
+    /// Insert tab at cursor position.
+    #[inline]
+    fn put_tab(&mut self, mut count: u16) {
+        self.flush_pending_grapheme_prepend();
+        self.clear_grapheme_state();
+        // A tab after the last column is the same as a linebreak.
+        if self.grid.cursor.input_needs_wrap {
+            self.wrapline();
+            return;
+        }
+
+        while self.grid.cursor.point.column < self.columns() && count != 0 {
+            count -= 1;
+
+            let c = self.grid.cursor.charsets[self.active_charset].map('\t');
+            let cell = self.grid.cursor_cell();
+            if cell.c == ' ' {
+                cell.c = c;
+            }
+
+            loop {
+                if (self.grid.cursor.point.column + 1) == self.columns() {
+                    break;
+                }
+
+                self.grid.cursor.point.column += 1;
+
+                if self.tabs[self.grid.cursor.point.column] {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Backspace.
+    #[inline]
+    fn backspace(&mut self) {
+        self.flush_pending_grapheme_prepend();
+        self.clear_grapheme_state();
+        trace!("Backspace");
+
+        if self.grid.cursor.point.column > Column(0) {
+            let line = self.grid.cursor.point.line.0 as usize;
+            let column = self.grid.cursor.point.column.0;
+            self.grid.cursor.point.column -= 1;
+            self.grid.cursor.input_needs_wrap = false;
+            self.damage.damage_line(line, column - 1, column);
+        }
+    }
+
+    /// Carriage return.
+    #[inline]
+    fn carriage_return(&mut self) {
+        self.flush_pending_grapheme_prepend();
+        self.clear_grapheme_state();
+        trace!("Carriage return");
+        let new_col = 0;
+        let line = self.grid.cursor.point.line.0 as usize;
+        self.damage.damage_line(line, new_col, self.grid.cursor.point.column.0);
+        self.grid.cursor.point.column = Column(new_col);
+        self.grid.cursor.input_needs_wrap = false;
+    }
+
+    /// Linefeed.
+    #[inline]
+    fn linefeed(&mut self) {
+        self.flush_pending_grapheme_prepend();
+        self.clear_grapheme_state();
+        trace!("Linefeed");
+        let next = self.grid.cursor.point.line + 1;
+        if next == self.scroll_region.end {
+            self.scroll_up(1);
+        } else if next < self.screen_lines() {
+            self.damage_cursor();
+            self.grid.cursor.point.line += 1;
+            self.damage_cursor();
+        }
+    }
+
+    /// Set current position as a tabstop.
+    #[inline]
+    fn bell(&mut self) {
+        trace!("Bell");
+        self.event_proxy.send_event(Event::Bell);
+    }
+
+    #[inline]
+    fn substitute(&mut self) {
+        trace!("[unimplemented] Substitute");
+    }
+
+    /// Run LF/NL.
+    ///
+    /// LF/NL mode has some interesting history. According to ECMA-48 4th
+    /// edition, in LINE FEED mode,
+    ///
+    /// > The execution of the formatter functions LINE FEED (LF), FORM FEED
+    /// > (FF), LINE TABULATION (VT) cause only movement of the active position in
+    /// > the direction of the line progression.
+    ///
+    /// In NEW LINE mode,
+    ///
+    /// > The execution of the formatter functions LINE FEED (LF), FORM FEED
+    /// > (FF), LINE TABULATION (VT) cause movement to the line home position on
+    /// > the following line, the following form, etc. In the case of LF this is
+    /// > referred to as the New Line (NL) option.
+    ///
+    /// Additionally, ECMA-48 4th edition says that this option is deprecated.
+    /// ECMA-48 5th edition only mentions this option (without explanation)
+    /// saying that it's been removed.
+    ///
+    /// As an emulator, we need to support it since applications may still rely
+    /// on it.
+    #[inline]
+    fn newline(&mut self) {
+        self.linefeed();
+
+        if self.mode.contains(TermMode::LINE_FEED_NEW_LINE) {
+            self.carriage_return();
+        }
+    }
+
+    #[inline]
+    fn set_horizontal_tabstop(&mut self) {
+        trace!("Setting horizontal tabstop");
+        self.tabs[self.grid.cursor.point.column] = true;
+    }
+
+    #[inline]
+    fn scroll_up(&mut self, lines: usize) {
+        let origin = self.scroll_region.start;
+        self.scroll_up_relative(origin, lines);
+    }
+
+    #[inline]
+    fn scroll_down(&mut self, lines: usize) {
+        let origin = self.scroll_region.start;
+        self.scroll_down_relative(origin, lines);
+    }
+
+    #[inline]
+    fn insert_blank_lines(&mut self, lines: usize) {
+        trace!("Inserting blank {lines} lines");
+
+        let origin = self.grid.cursor.point.line;
+        if self.scroll_region.contains(&origin) {
+            self.scroll_down_relative(origin, lines);
+        }
+    }
+
+    #[inline]
+    fn delete_lines(&mut self, lines: usize) {
+        let origin = self.grid.cursor.point.line;
+        let lines = cmp::min(self.screen_lines() - origin.0 as usize, lines);
+
+        trace!("Deleting {lines} lines");
+
+        if lines > 0 && self.scroll_region.contains(&origin) {
+            self.scroll_up_relative(origin, lines);
+        }
+    }
+
+    #[inline]
+    fn erase_chars(&mut self, count: usize) {
+        self.clear_grapheme_state();
+        let cursor = &self.grid.cursor;
+
+        trace!("Erasing chars: count={}, col={}", count, cursor.point.column);
+
+        let start = cursor.point.column;
+        let end = cmp::min(start + count, Column(self.columns()));
+
+        // Cleared cells have current background color set.
+        let bg = self.grid.cursor.template.bg;
+        let line = cursor.point.line;
+        self.erase_sixel(line.0, line.0 + 1, start.0, end.0);
+        self.damage.damage_line(line.0 as usize, start.0, end.0);
+        self.grid[line].clear_cells(start.0..end.0, bg);
+    }
+
+    #[inline]
+    fn delete_chars(&mut self, count: usize) {
+        self.clear_grapheme_state();
+        let columns = self.columns();
+        let cursor = &self.grid.cursor;
+        let bg = cursor.template.bg;
+
+        // Ensure deleting within terminal bounds.
+        let count = cmp::min(count, columns - cursor.point.column.0);
+
+        let start = cursor.point.column.0;
+        let line = cursor.point.line;
+        self.shift_sixel_columns(line.0, start, count, false);
+        self.damage.damage_line(line.0 as usize, 0, self.columns() - 1);
+        self.grid[line].shift_cells(start, count, false, bg.into());
+    }
+
+    #[inline]
+    fn move_backward_tabs(&mut self, count: u16) {
+        self.flush_pending_grapheme_prepend();
+        self.clear_grapheme_state();
+        trace!("Moving backward {count} tabs");
+
+        let old_col = self.grid.cursor.point.column.0;
+        for _ in 0..count {
+            let mut col = self.grid.cursor.point.column;
+
+            if col == 0 {
+                break;
+            }
+
+            for i in (0..(col.0)).rev() {
+                if self.tabs[index::Column(i)] {
+                    col = index::Column(i);
+                    break;
+                }
+            }
+            self.grid.cursor.point.column = col;
+        }
+
+        let line = self.grid.cursor.point.line.0 as usize;
+        self.damage.damage_line(line, self.grid.cursor.point.column.0, old_col);
+    }
+
+    #[inline]
+    fn move_forward_tabs(&mut self, count: u16) {
+        self.flush_pending_grapheme_prepend();
+        self.clear_grapheme_state();
+        trace!("Moving forward {count} tabs");
+
+        let num_cols = self.columns();
+        let old_col = self.grid.cursor.point.column.0;
+        for _ in 0..count {
+            let mut col = self.grid.cursor.point.column;
+
+            if col == num_cols - 1 {
+                break;
+            }
+
+            for i in col.0 + 1..num_cols {
+                col = index::Column(i);
+                if self.tabs[col] {
+                    break;
+                }
+            }
+
+            self.grid.cursor.point.column = col;
+        }
+
+        let line = self.grid.cursor.point.line.0 as usize;
+        self.damage.damage_line(line, old_col, self.grid.cursor.point.column.0);
+    }
+
+    #[inline]
+    fn save_cursor_position(&mut self) {
+        trace!("Saving cursor position");
+
+        self.grid.saved_cursor = self.grid.cursor.clone();
+    }
+
+    #[inline]
+    fn restore_cursor_position(&mut self) {
+        self.flush_pending_grapheme_prepend();
+        self.clear_grapheme_state();
+        trace!("Restoring cursor position");
+
+        self.damage_cursor();
+        self.grid.cursor = self.grid.saved_cursor.clone();
+        self.damage_cursor();
+    }
+
+    #[inline]
+    fn clear_line(&mut self, mode: ansi::LineClearMode) {
+        self.clear_grapheme_state();
+        trace!("Clearing line: {mode:?}");
+
+        let cursor = &self.grid.cursor;
+        let bg = cursor.template.bg;
+        let point = cursor.point;
+
+        let (left, right) = match mode {
+            ansi::LineClearMode::Right if cursor.input_needs_wrap => return,
+            ansi::LineClearMode::Right => (point.column, Column(self.columns())),
+            ansi::LineClearMode::Left => (Column(0), point.column + 1),
+            ansi::LineClearMode::All => (Column(0), Column(self.columns())),
+        };
+
+        self.damage.damage_line(point.line.0 as usize, left.0, right.0 - 1);
+        self.erase_sixel(point.line.0, point.line.0 + 1, left.0, right.0);
+
+        self.grid[point.line].clear_cells(left.0..right.0, bg);
+
+        let range = self.grid.cursor.point.line..=self.grid.cursor.point.line;
+        self.selection = self.selection.take().filter(|s| !s.intersects_range(range));
+    }
+
+    /// Set the indexed color value.
+    #[inline]
+    fn set_color(&mut self, index: usize, color: Rgb) {
+        trace!("Setting color[{index}] = {color:?}");
+
+        // Damage terminal if the color changed and it's not the cursor.
+        if index != NamedColor::Cursor as usize && self.colors[index] != Some(color) {
+            self.mark_fully_damaged();
+        }
+
+        self.colors[index] = Some(color);
+    }
+
+    /// Respond to a color query escape sequence.
+    #[inline]
+    fn dynamic_color_sequence(&mut self, prefix: String, index: usize, terminator: &str) {
+        trace!("Requested write of escape sequence for color code {prefix}: color[{index}]");
+
+        let terminator = terminator.to_owned();
+        self.event_proxy.send_event(Event::ColorRequest(
+            index,
+            Arc::new(move |color| {
+                format!(
+                    "\x1b]{};rgb:{1:02x}{1:02x}/{2:02x}{2:02x}/{3:02x}{3:02x}{4}",
+                    prefix, color.r, color.g, color.b, terminator
+                )
+            }),
+        ));
+    }
+
+    /// Reset the indexed color to original value.
+    #[inline]
+    fn reset_color(&mut self, index: usize) {
+        trace!("Resetting color[{index}]");
+
+        // Damage terminal if the color changed and it's not the cursor.
+        if index != NamedColor::Cursor as usize && self.colors[index].is_some() {
+            self.mark_fully_damaged();
+        }
+
+        self.colors[index] = None;
+    }
+
+    /// Store data into clipboard.
+    #[inline]
+    fn clipboard_store(&mut self, clipboard: u8, base64: &[u8]) {
+        if !matches!(self.config.osc52, Osc52::OnlyCopy | Osc52::CopyPaste) {
+            debug!("Denied osc52 store");
+            return;
+        }
+
+        let clipboard_type = match clipboard {
+            b'c' => ClipboardType::Clipboard,
+            b'p' | b's' => ClipboardType::Selection,
+            _ => return,
+        };
+
+        if let Ok(bytes) = Base64.decode(base64) {
+            if let Ok(text) = String::from_utf8(bytes) {
+                self.event_proxy.send_event(Event::ClipboardStore(clipboard_type, text));
+            }
+        }
+    }
+
+    /// Load data from clipboard.
+    #[inline]
+    fn clipboard_load(&mut self, clipboard: u8, terminator: &str) {
+        if !matches!(self.config.osc52, Osc52::OnlyPaste | Osc52::CopyPaste) {
+            debug!("Denied osc52 load");
+            return;
+        }
+
+        let clipboard_type = match clipboard {
+            b'c' => ClipboardType::Clipboard,
+            b'p' | b's' => ClipboardType::Selection,
+            _ => return,
+        };
+
+        let terminator = terminator.to_owned();
+
+        self.event_proxy.send_event(Event::ClipboardLoad(
+            clipboard_type,
+            Arc::new(move |text| {
+                let base64 = Base64.encode(text);
+                format!("\x1b]52;{};{}{}", clipboard as char, base64, terminator)
+            }),
+        ));
+    }
+
+    #[inline]
+    fn clear_screen(&mut self, mode: ansi::ClearMode) {
+        self.clear_grapheme_state();
+        trace!("Clearing screen: {mode:?}");
+        // A saved-lines command invalidates shell coordinates even on an empty grid.
+        if matches!(mode, ansi::ClearMode::Saved) {
+            self.saved_history_clears = self.saved_history_clears.wrapping_add(1);
+        }
+        if matches!(mode, ansi::ClearMode::All | ansi::ClearMode::Saved) {
+            self.record_graphics_change(graphics::GraphicsGridChange::Clear { alternate: self.mode.contains(TermMode::ALT_SCREEN), history: matches!(mode, ansi::ClearMode::Saved) });
+        }
+        let bg = self.grid.cursor.template.bg;
+
+        let screen_lines = self.screen_lines();
+
+        match mode {
+            ansi::ClearMode::Above => {
+                let cursor = self.grid.cursor.point;
+                self.erase_sixel(0, cursor.line.0, 0, self.columns());
+                self.erase_sixel(cursor.line.0, cursor.line.0 + 1, 0, cursor.column.0 + 1);
+
+                // If clearing more than one line.
+                if cursor.line > 0 {
+                    // Fully clear all lines before the current line.
+                    self.grid.reset_region(..cursor.line);
+                }
+
+                // Clear up to the current column in the current line.
+                let end = cmp::min(cursor.column + 1, Column(self.columns()));
+                self.grid[cursor.line].clear_cells(0..end.0, bg);
+
+                let range = Line(0)..=cursor.line;
+                self.selection = self.selection.take().filter(|s| !s.intersects_range(range));
+            },
+            ansi::ClearMode::Below => {
+                let cursor = self.grid.cursor.point;
+                let columns = self.columns();
+                self.erase_sixel(cursor.line.0, cursor.line.0 + 1, cursor.column.0, columns);
+                self.erase_sixel(cursor.line.0 + 1, screen_lines as i32, 0, columns);
+                self.grid[cursor.line].clear_cells(cursor.column.0..columns, bg);
+
+                if (cursor.line.0 as usize) < screen_lines - 1 {
+                    self.grid.reset_region((cursor.line + 1)..);
+                }
+
+                let range = cursor.line..Line(screen_lines as i32);
+                self.selection = self.selection.take().filter(|s| !s.intersects_range(range));
+            },
+            ansi::ClearMode::All => {
+                if self.mode.contains(TermMode::ALT_SCREEN) {
+                    self.grid.reset_region(..);
+                } else {
+                    let old_offset = self.grid.display_offset();
+
+                    let scrolled = self.grid.clear_viewport();
+                    if scrolled > 0 {
+                        self.record_graphics_change(graphics::GraphicsGridChange::Scroll { alternate: false, start: 0, end: screen_lines as i32, delta: -(scrolled as i32), topmost: self.grid.topmost_line().0, history: true });
+                    }
+
+                    // Compute number of lines scrolled by clearing the viewport.
+                    let lines = self.grid.display_offset().saturating_sub(old_offset);
+
+                    self.vi_mode_cursor.point.line =
+                        (self.vi_mode_cursor.point.line - lines).grid_clamp(self, Boundary::Grid);
+                }
+
+                self.selection = None;
+            },
+            ansi::ClearMode::Saved if self.history_size() > 0 => {
+                self.grid.clear_history();
+
+                self.vi_mode_cursor.point.line =
+                    self.vi_mode_cursor.point.line.grid_clamp(self, Boundary::Cursor);
+
+                self.selection = self.selection.take().filter(|s| !s.intersects_range(..Line(0)));
+            },
+            // We have no history to clear.
+            ansi::ClearMode::Saved => (),
+        }
+
+        self.mark_fully_damaged();
+    }
+
+    #[inline]
+    fn clear_tabs(&mut self, mode: ansi::TabulationClearMode) {
+        trace!("Clearing tabs: {mode:?}");
+        match mode {
+            ansi::TabulationClearMode::Current => {
+                self.tabs[self.grid.cursor.point.column] = false;
+            },
+            ansi::TabulationClearMode::All => {
+                self.tabs.clear_all();
+            },
+        }
+    }
+
+    /// Reset all important fields in the term struct.
+    #[inline]
+    fn reset_state(&mut self) {
+        self.record_graphics_change(graphics::GraphicsGridChange::Reset);
+        if self.mode.contains(TermMode::ALT_SCREEN) {
+            mem::swap(&mut self.grid, &mut self.inactive_grid);
+        }
+        self.active_charset = Default::default();
+        self.cursor_style = None;
+        self.grid.reset();
+        self.inactive_grid.reset();
+        self.scroll_region = Line(0)..Line(self.screen_lines() as i32);
+        self.tabs = TabStops::new(self.columns());
+        self.title_stack = Vec::new();
+        self.title = None;
+        self.selection = None;
+        self.vi_mode_cursor = Default::default();
+        self.keyboard_mode_stack = Default::default();
+        self.inactive_keyboard_mode_stack = Default::default();
+
+        // Preserve vi mode across resets.
+        self.mode &= TermMode::VI;
+        self.mode.insert(TermMode::default());
+        self.apply_unicode_width_policy(self.config.unicode_width_policy);
+
+        self.event_proxy.send_event(Event::CursorBlinkingChange);
+        self.mark_fully_damaged();
+    }
+
+    #[inline]
+    fn reverse_index(&mut self) {
+        self.flush_pending_grapheme_prepend();
+        self.clear_grapheme_state();
+        trace!("Reversing index");
+        // If cursor is at the top.
+        if self.grid.cursor.point.line == self.scroll_region.start {
+            self.scroll_down(1);
+        } else {
+            self.damage_cursor();
+            self.grid.cursor.point.line = cmp::max(self.grid.cursor.point.line - 1, Line(0));
+            self.damage_cursor();
+        }
+    }
+
+    #[inline]
+    fn set_hyperlink(&mut self, hyperlink: Option<Hyperlink>) {
+        trace!("Setting hyperlink: {hyperlink:?}");
+        self.grid.cursor.template.set_hyperlink(hyperlink.map(|e| e.into()));
+    }
+
+    /// Set a terminal attribute.
+    #[inline]
+    fn terminal_attribute(&mut self, attr: Attr) {
+        trace!("Setting attribute: {attr:?}");
+        let cursor = &mut self.grid.cursor;
+        match attr {
+            Attr::Foreground(color) => cursor.template.fg = color,
+            Attr::Background(color) => cursor.template.bg = color,
+            Attr::UnderlineColor(color) => cursor.template.set_underline_color(color),
+            Attr::Reset => {
+                cursor.template.fg = Color::Named(NamedColor::Foreground);
+                cursor.template.bg = Color::Named(NamedColor::Background);
+                cursor.template.flags = Flags::empty();
+                cursor.template.set_underline_color(None);
+            },
+            Attr::Reverse => cursor.template.flags.insert(Flags::INVERSE),
+            Attr::CancelReverse => cursor.template.flags.remove(Flags::INVERSE),
+            Attr::Bold => cursor.template.flags.insert(Flags::BOLD),
+            Attr::CancelBold => cursor.template.flags.remove(Flags::BOLD),
+            Attr::Dim => cursor.template.flags.insert(Flags::DIM),
+            Attr::CancelBoldDim => cursor.template.flags.remove(Flags::BOLD | Flags::DIM),
+            Attr::Italic => cursor.template.flags.insert(Flags::ITALIC),
+            Attr::CancelItalic => cursor.template.flags.remove(Flags::ITALIC),
+            Attr::Underline => {
+                cursor.template.flags.remove(Flags::ALL_UNDERLINES);
+                cursor.template.flags.insert(Flags::UNDERLINE);
+            },
+            Attr::DoubleUnderline => {
+                cursor.template.flags.remove(Flags::ALL_UNDERLINES);
+                cursor.template.flags.insert(Flags::DOUBLE_UNDERLINE);
+            },
+            Attr::Undercurl => {
+                cursor.template.flags.remove(Flags::ALL_UNDERLINES);
+                cursor.template.flags.insert(Flags::UNDERCURL);
+            },
+            Attr::DottedUnderline => {
+                cursor.template.flags.remove(Flags::ALL_UNDERLINES);
+                cursor.template.flags.insert(Flags::DOTTED_UNDERLINE);
+            },
+            Attr::DashedUnderline => {
+                cursor.template.flags.remove(Flags::ALL_UNDERLINES);
+                cursor.template.flags.insert(Flags::DASHED_UNDERLINE);
+            },
+            Attr::CancelUnderline => cursor.template.flags.remove(Flags::ALL_UNDERLINES),
+            Attr::Hidden => cursor.template.flags.insert(Flags::HIDDEN),
+            Attr::CancelHidden => cursor.template.flags.remove(Flags::HIDDEN),
+            Attr::Strike => cursor.template.flags.insert(Flags::STRIKEOUT),
+            Attr::CancelStrike => cursor.template.flags.remove(Flags::STRIKEOUT),
+            _ => {
+                debug!("Term got unhandled attr: {attr:?}");
+            },
+        }
+    }
+
+    #[inline]
+    fn set_private_mode(&mut self, mode: PrivateMode) {
+        let mode = match mode {
+            PrivateMode::Named(mode) => mode,
+            PrivateMode::Unknown(mode) => {
+                if self.graphics_events.as_ref().is_some_and(|e| e.set_sixel_mode(mode, true)) {
+                    return;
+                }
+                debug!("Ignoring unknown mode {mode} in set_private_mode");
+                return;
+            },
+        };
+
+        trace!("Setting private mode: {mode:?}");
+        match mode {
+            NamedPrivateMode::UrgencyHints => self.mode.insert(TermMode::URGENCY_HINTS),
+            NamedPrivateMode::SwapScreenAndSetRestoreCursor => {
+                if !self.mode.contains(TermMode::ALT_SCREEN) {
+                    self.swap_alt();
+                }
+            },
+            NamedPrivateMode::ShowCursor => self.mode.insert(TermMode::SHOW_CURSOR),
+            NamedPrivateMode::CursorKeys => self.mode.insert(TermMode::APP_CURSOR),
+            // Mouse protocols are mutually exclusive.
+            NamedPrivateMode::ReportMouseClicks => {
+                self.mode.remove(TermMode::MOUSE_MODE);
+                self.mode.insert(TermMode::MOUSE_REPORT_CLICK);
+                self.event_proxy.send_event(Event::MouseCursorDirty);
+            },
+            NamedPrivateMode::ReportCellMouseMotion => {
+                self.mode.remove(TermMode::MOUSE_MODE);
+                self.mode.insert(TermMode::MOUSE_DRAG);
+                self.event_proxy.send_event(Event::MouseCursorDirty);
+            },
+            NamedPrivateMode::ReportAllMouseMotion => {
+                self.mode.remove(TermMode::MOUSE_MODE);
+                self.mode.insert(TermMode::MOUSE_MOTION);
+                self.event_proxy.send_event(Event::MouseCursorDirty);
+            },
+            NamedPrivateMode::ReportFocusInOut => self.mode.insert(TermMode::FOCUS_IN_OUT),
+            NamedPrivateMode::BracketedPaste => self.mode.insert(TermMode::BRACKETED_PASTE),
+            NamedPrivateMode::ReportColorScheme => self.mode.insert(TermMode::REPORT_COLOR_SCHEME),
+            NamedPrivateMode::Win32Input => self.mode.insert(TermMode::WIN32_INPUT),
+            // Mouse encodings are mutually exclusive.
+            NamedPrivateMode::SgrMouse => {
+                self.mode.remove(TermMode::UTF8_MOUSE);
+                self.mode.insert(TermMode::SGR_MOUSE);
+            },
+            NamedPrivateMode::Utf8Mouse => {
+                self.mode.remove(TermMode::SGR_MOUSE);
+                self.mode.insert(TermMode::UTF8_MOUSE);
+            },
+            NamedPrivateMode::AlternateScroll => self.mode.insert(TermMode::ALTERNATE_SCROLL),
+            NamedPrivateMode::LineWrap => self.mode.insert(TermMode::LINE_WRAP),
+            NamedPrivateMode::Origin => {
+                self.mode.insert(TermMode::ORIGIN);
+                self.goto(0, 0);
+            },
+            NamedPrivateMode::ColumnMode => self.deccolm(),
+            NamedPrivateMode::BlinkingCursor => {
+                let style = self.cursor_style.get_or_insert(self.config.default_cursor_style);
+                style.blinking = true;
+                self.event_proxy.send_event(Event::CursorBlinkingChange);
+            },
+            NamedPrivateMode::SyncUpdate => (),
+            NamedPrivateMode::GraphemeCluster => {
+                if self.config.unicode_width_policy != UnicodeWidthPolicy::Codepoint {
+                    self.mode.insert(TermMode::GRAPHEME_CLUSTER);
+                }
+            },
+        }
+    }
+
+    #[inline]
+    fn unset_private_mode(&mut self, mode: PrivateMode) {
+        let mode = match mode {
+            PrivateMode::Named(mode) => mode,
+            PrivateMode::Unknown(mode) => {
+                if self.graphics_events.as_ref().is_some_and(|e| e.set_sixel_mode(mode, false)) {
+                    return;
+                }
+                debug!("Ignoring unknown mode {mode} in unset_private_mode");
+                return;
+            },
+        };
+
+        trace!("Unsetting private mode: {mode:?}");
+        match mode {
+            NamedPrivateMode::UrgencyHints => self.mode.remove(TermMode::URGENCY_HINTS),
+            NamedPrivateMode::SwapScreenAndSetRestoreCursor => {
+                if self.mode.contains(TermMode::ALT_SCREEN) {
+                    self.swap_alt();
+                }
+            },
+            NamedPrivateMode::ShowCursor => self.mode.remove(TermMode::SHOW_CURSOR),
+            NamedPrivateMode::CursorKeys => self.mode.remove(TermMode::APP_CURSOR),
+            NamedPrivateMode::ReportMouseClicks => {
+                self.mode.remove(TermMode::MOUSE_REPORT_CLICK);
+                self.event_proxy.send_event(Event::MouseCursorDirty);
+            },
+            NamedPrivateMode::ReportCellMouseMotion => {
+                self.mode.remove(TermMode::MOUSE_DRAG);
+                self.event_proxy.send_event(Event::MouseCursorDirty);
+            },
+            NamedPrivateMode::ReportAllMouseMotion => {
+                self.mode.remove(TermMode::MOUSE_MOTION);
+                self.event_proxy.send_event(Event::MouseCursorDirty);
+            },
+            NamedPrivateMode::ReportFocusInOut => self.mode.remove(TermMode::FOCUS_IN_OUT),
+            NamedPrivateMode::BracketedPaste => self.mode.remove(TermMode::BRACKETED_PASTE),
+            NamedPrivateMode::ReportColorScheme => self.mode.remove(TermMode::REPORT_COLOR_SCHEME),
+            NamedPrivateMode::Win32Input => self.mode.remove(TermMode::WIN32_INPUT),
+            NamedPrivateMode::SgrMouse => self.mode.remove(TermMode::SGR_MOUSE),
+            NamedPrivateMode::Utf8Mouse => self.mode.remove(TermMode::UTF8_MOUSE),
+            NamedPrivateMode::AlternateScroll => self.mode.remove(TermMode::ALTERNATE_SCROLL),
+            NamedPrivateMode::LineWrap => self.mode.remove(TermMode::LINE_WRAP),
+            NamedPrivateMode::Origin => self.mode.remove(TermMode::ORIGIN),
+            NamedPrivateMode::ColumnMode => self.deccolm(),
+            NamedPrivateMode::BlinkingCursor => {
+                let style = self.cursor_style.get_or_insert(self.config.default_cursor_style);
+                style.blinking = false;
+                self.event_proxy.send_event(Event::CursorBlinkingChange);
+            },
+            NamedPrivateMode::SyncUpdate => (),
+            NamedPrivateMode::GraphemeCluster => {
+                if self.config.unicode_width_policy != UnicodeWidthPolicy::Grapheme {
+                    self.flush_pending_grapheme_prepend();
+                    self.mode.remove(TermMode::GRAPHEME_CLUSTER);
+                    self.clear_grapheme_state();
+                }
+            },
+        }
+    }
+
+    #[inline]
+    fn graphics_attribute(&mut self, item: u16, action: u16, value: [u16; 2]) {
+        if let Some(response) = self
+            .graphics_events
+            .as_ref()
+            .and_then(|e| e.sixel_attribute(item, action, value))
+        {
+            self.event_proxy.send_event(Event::PtyWrite(response));
+        }
+    }
+
+    fn report_private_mode(&mut self, mode: PrivateMode) {
+        trace!("Reporting private mode {mode:?}");
+        let state = match mode {
+            PrivateMode::Named(mode) => match mode {
+                NamedPrivateMode::CursorKeys => self.mode.contains(TermMode::APP_CURSOR).into(),
+                NamedPrivateMode::Origin => self.mode.contains(TermMode::ORIGIN).into(),
+                NamedPrivateMode::LineWrap => self.mode.contains(TermMode::LINE_WRAP).into(),
+                NamedPrivateMode::BlinkingCursor => {
+                    let style = self.cursor_style.get_or_insert(self.config.default_cursor_style);
+                    style.blinking.into()
+                },
+                NamedPrivateMode::ShowCursor => self.mode.contains(TermMode::SHOW_CURSOR).into(),
+                NamedPrivateMode::ReportMouseClicks => {
+                    self.mode.contains(TermMode::MOUSE_REPORT_CLICK).into()
+                },
+                NamedPrivateMode::ReportCellMouseMotion => {
+                    self.mode.contains(TermMode::MOUSE_DRAG).into()
+                },
+                NamedPrivateMode::ReportAllMouseMotion => {
+                    self.mode.contains(TermMode::MOUSE_MOTION).into()
+                },
+                NamedPrivateMode::ReportFocusInOut => {
+                    self.mode.contains(TermMode::FOCUS_IN_OUT).into()
+                },
+                NamedPrivateMode::Utf8Mouse => self.mode.contains(TermMode::UTF8_MOUSE).into(),
+                NamedPrivateMode::SgrMouse => self.mode.contains(TermMode::SGR_MOUSE).into(),
+                NamedPrivateMode::AlternateScroll => {
+                    self.mode.contains(TermMode::ALTERNATE_SCROLL).into()
+                },
+                NamedPrivateMode::UrgencyHints => {
+                    self.mode.contains(TermMode::URGENCY_HINTS).into()
+                },
+                NamedPrivateMode::SwapScreenAndSetRestoreCursor => {
+                    self.mode.contains(TermMode::ALT_SCREEN).into()
+                },
+                NamedPrivateMode::BracketedPaste => {
+                    self.mode.contains(TermMode::BRACKETED_PASTE).into()
+                },
+                NamedPrivateMode::SyncUpdate => ModeState::Reset,
+                NamedPrivateMode::GraphemeCluster => match self.config.unicode_width_policy {
+                    UnicodeWidthPolicy::Codepoint => ModeState::PermanentlyReset,
+                    UnicodeWidthPolicy::Grapheme => ModeState::PermanentlySet,
+                    UnicodeWidthPolicy::Auto => {
+                        self.mode.contains(TermMode::GRAPHEME_CLUSTER).into()
+                    },
+                },
+                NamedPrivateMode::ReportColorScheme => {
+                    self.mode.contains(TermMode::REPORT_COLOR_SCHEME).into()
+                },
+                NamedPrivateMode::ColumnMode => ModeState::NotSupported,
+                NamedPrivateMode::Win32Input => self.mode.contains(TermMode::WIN32_INPUT).into(),
+            },
+            PrivateMode::Unknown(mode) => self.graphics_events.as_ref()
+                .and_then(|e| e.sixel_mode(mode))
+                .map(ModeState::from)
+                .unwrap_or(ModeState::NotSupported),
+        };
+
+        self.event_proxy.send_event(Event::PtyWrite(format!(
+            "\x1b[?{};{}$y",
+            mode.raw(),
+            state as u8,
+        )));
+    }
+
+    #[inline]
+    fn set_mode(&mut self, mode: ansi::Mode) {
+        let mode = match mode {
+            ansi::Mode::Named(mode) => mode,
+            ansi::Mode::Unknown(mode) => {
+                debug!("Ignoring unknown mode {mode} in set_mode");
+                return;
+            },
+        };
+
+        trace!("Setting public mode: {mode:?}");
+        match mode {
+            NamedMode::Insert => {
+                self.flush_pending_grapheme_prepend();
+                self.clear_grapheme_state();
+                self.mode.insert(TermMode::INSERT);
+            },
+            NamedMode::LineFeedNewLine => self.mode.insert(TermMode::LINE_FEED_NEW_LINE),
+        }
+    }
+
+    #[inline]
+    fn unset_mode(&mut self, mode: ansi::Mode) {
+        let mode = match mode {
+            ansi::Mode::Named(mode) => mode,
+            ansi::Mode::Unknown(mode) => {
+                debug!("Ignoring unknown mode {mode} in unset_mode");
+                return;
+            },
+        };
+
+        trace!("Setting public mode: {mode:?}");
+        match mode {
+            NamedMode::Insert => {
+                self.flush_pending_grapheme_prepend();
+                self.clear_grapheme_state();
+                self.mode.remove(TermMode::INSERT);
+                self.mark_fully_damaged();
+            },
+            NamedMode::LineFeedNewLine => self.mode.remove(TermMode::LINE_FEED_NEW_LINE),
+        }
+    }
+
+    #[inline]
+    fn report_mode(&mut self, mode: ansi::Mode) {
+        trace!("Reporting mode {mode:?}");
+        let state = match mode {
+            ansi::Mode::Named(mode) => match mode {
+                NamedMode::Insert => self.mode.contains(TermMode::INSERT).into(),
+                NamedMode::LineFeedNewLine => {
+                    self.mode.contains(TermMode::LINE_FEED_NEW_LINE).into()
+                },
+            },
+            ansi::Mode::Unknown(_) => ModeState::NotSupported,
+        };
+
+        self.event_proxy.send_event(Event::PtyWrite(format!(
+            "\x1b[{};{}$y",
+            mode.raw(),
+            state as u8,
+        )));
+    }
+
+    #[inline]
+    fn set_scrolling_region(&mut self, top: usize, bottom: Option<usize>) {
+        // Fallback to the last line as default.
+        let bottom = bottom.unwrap_or_else(|| self.screen_lines());
+
+        if top >= bottom {
+            debug!("Invalid scrolling region: ({top};{bottom})");
+            return;
+        }
+
+        // Bottom should be included in the range, but range end is not
+        // usually included. One option would be to use an inclusive
+        // range, but instead we just let the open range end be 1
+        // higher.
+        let start = Line(top as i32 - 1);
+        let end = Line(bottom as i32);
+
+        trace!("Setting scrolling region: ({start};{end})");
+
+        let screen_lines = Line(self.screen_lines() as i32);
+        self.scroll_region.start = cmp::min(start, screen_lines);
+        self.scroll_region.end = cmp::min(end, screen_lines);
+        self.goto(0, 0);
+    }
+
+    #[inline]
+    fn set_keypad_application_mode(&mut self) {
+        trace!("Setting keypad application mode");
+        self.mode.insert(TermMode::APP_KEYPAD);
+    }
+
+    #[inline]
+    fn unset_keypad_application_mode(&mut self) {
+        trace!("Unsetting keypad application mode");
+        self.mode.remove(TermMode::APP_KEYPAD);
+    }
+
+    #[inline]
+    fn configure_charset(&mut self, index: CharsetIndex, charset: StandardCharset) {
+        trace!("Configuring charset {index:?} as {charset:?}");
+        self.grid.cursor.charsets[index] = charset;
+    }
+
+    #[inline]
+    fn set_active_charset(&mut self, index: CharsetIndex) {
+        trace!("Setting active charset {index:?}");
+        self.active_charset = index;
+    }
+
+    #[inline]
+    fn set_cursor_style(&mut self, style: Option<CursorStyle>) {
+        trace!("Setting cursor style {style:?}");
+        self.cursor_style = style;
+
+        // Notify UI about blinking changes.
+        self.event_proxy.send_event(Event::CursorBlinkingChange);
+    }
+
+    #[inline]
+    fn set_cursor_shape(&mut self, shape: CursorShape) {
+        trace!("Setting cursor shape {shape:?}");
+
+        let style = self.cursor_style.get_or_insert(self.config.default_cursor_style);
+        style.shape = shape;
+    }
+
+    #[inline]
+    fn set_title(&mut self, title: Option<String>) {
+        trace!("Setting title to '{title:?}'");
+
+        self.title.clone_from(&title);
+
+        let title_event = match title {
+            Some(title) => Event::Title(title),
+            None => Event::ResetTitle,
+        };
+
+        self.event_proxy.send_event(title_event);
+    }
+
+    #[inline]
+    fn push_title(&mut self) {
+        trace!("Pushing '{:?}' onto title stack", self.title);
+
+        if self.title_stack.len() >= TITLE_STACK_MAX_DEPTH {
+            let removed = self.title_stack.remove(0);
+            trace!(
+                "Removing '{removed:?}' from bottom of title stack that exceeds its maximum depth"
+            );
+        }
+
+        self.title_stack.push(self.title.clone());
+    }
+
+    #[inline]
+    fn pop_title(&mut self) {
+        trace!("Attempting to pop title from stack...");
+
+        if let Some(popped) = self.title_stack.pop() {
+            trace!("Title '{popped:?}' popped from stack");
+            self.set_title(popped);
+        }
+    }
+
+    #[inline]
+    fn text_area_size_pixels(&mut self) {
+        self.event_proxy.send_event(Event::TextAreaSizeRequest(Arc::new(move |window_size| {
+            let height = window_size.num_lines * window_size.cell_height;
+            let width = window_size.num_cols * window_size.cell_width;
+            format!("\x1b[4;{height};{width}t")
+        })));
+    }
+
+    #[inline]
+    fn text_area_size_chars(&mut self) {
+        let text = format!("\x1b[8;{};{}t", self.screen_lines(), self.columns());
+        self.event_proxy.send_event(Event::PtyWrite(text));
+    }
+}

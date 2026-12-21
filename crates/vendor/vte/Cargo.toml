@@ -46,13 +46,14 @@ repository = "https://github.com/alacritty/vte"
 
 [features]
 ansi = [
+    "dep:oxideterm-terminal-attributes",
     "log",
     "cursor-icon",
     "bitflags",
 ]
 default = ["std"]
-serde = ["dep:serde"]
-std = ["memchr/std", "dep:web-time"]
+serde = ["oxideterm-terminal-attributes?/serde"]
+std = ["oxideterm-terminal-attributes?/std", "memchr/std", "dep:web-time"]
 
 [lib]
 name = "vte"
@@ -84,9 +85,8 @@ optional = true
 version = "2.7.4"
 default-features = false
 
-[dependencies.serde]
-version = "1.0.160"
-features = ["derive"]
+[dependencies.oxideterm-terminal-attributes]
+workspace = true
 optional = true
 
 [target.'cfg(target_family = "wasm")'.dependencies]
