@@ -70,7 +70,8 @@ pub use browser_entries::{
 };
 #[cfg(not(target_family = "wasm"))]
 pub use browser_io::{
-    audit_browser_listing, load_sftp_listing, load_sftp_preview, write_sftp_preview,
+    audit_browser_listing, list_remote_sftp_once, load_sftp_listing, load_sftp_preview,
+    write_sftp_preview,
 };
 pub use browser_queue::{
     BrowserTransferEvent, ResumedTransferPaths, SftpTransferItem, SftpTransferState,

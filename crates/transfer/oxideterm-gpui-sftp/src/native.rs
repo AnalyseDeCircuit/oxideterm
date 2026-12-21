@@ -24,7 +24,10 @@ pub use external_edit::{SftpExternalEditLaunch, SftpExternalEditManager};
 mod transfers;
 pub use console::{SftpConsoleRuntime, WorkspaceSftpConsoleHost};
 mod files;
+mod listing;
 pub use files::{load_remote_sftp_completion_listing, load_remote_sftp_listing};
+pub use listing::BrowseUpdate;
+pub(crate) use listing::{BrowseSlot, BrowseTicket};
 #[cfg(test)]
 mod tests;
 

@@ -258,6 +258,77 @@ mod entity_delivery_tests {
 
         assert_eq!(effect_events.load(Ordering::Acquire), 0);
         cx.read(|cx| assert!(!entity.read(cx).remote_load_inflight));
+
+        // Even for the same surface, generation and path, a queued old
+        // result must not release its successor's slot or replace its rows.
+        entity.update(cx, |sftp, _| {
+            let remote = sftp.current_remote_id.clone().unwrap();
+            let surface = sftp.current_surface_id.unwrap();
+            sftp.remote_path = "/current".into();
+            sftp.remote_files = vec![file_entry("original")];
+            sftp.request_remote_load();
+            let old = sftp.start_remote_load(surface, &remote).unwrap();
+            old.ticket.finish(
+                &sender,
+                SftpWorkerResult::RemoteList {
+                    surface_id: surface,
+                    remote_id: remote.clone(),
+                    view_generation: sftp.view_generation,
+                    session_id: "stale".into(),
+                    path: "/current".into(),
+                    result: Ok(RemoteSftpListing {
+                        cwd: "/current".into(),
+                        files: vec![file_entry("wrong")],
+                    }),
+                },
+            );
+            sftp.request_remote_load();
+            sftp.start_remote_load(surface, &remote).unwrap();
+        });
+        cx.run_until_parked();
+        cx.read(|cx| {
+            let state = entity.read(cx);
+            assert!(state.remote_load_inflight);
+            assert_eq!(state.remote_files[0].name, "original");
+            assert!(state.transfer_blocked());
+            assert!(!state.surface_render_snapshot().remote.loading);
+            assert_eq!(
+                state.browser_list_data(SftpPane::Remote).files[0].name,
+                "original"
+            );
+        });
+        assert_eq!(effect_events.load(Ordering::Acquire), 0);
+    }
+
+    #[tokio::test]
+    async fn cached_rows_are_scoped_to_one_live_directory_owner() {
+        let first: Arc<dyn Send + Sync> = Arc::new(());
+        let replacement: Arc<dyn Send + Sync> = Arc::new(());
+        let mut slot = BrowseSlot::default();
+        let ticket = slot.begin(SftpPane::Remote);
+        let (tx, rx) = delivery::ActiveDeliverySender::channel();
+        let owner = Arc::downgrade(&first);
+        ticket.remember(
+            &owner,
+            "/private",
+            &Ok(RemoteSftpListing {
+                cwd: "/private".into(),
+                files: vec![file_entry("private.txt")],
+            }),
+        );
+        let next = slot.begin(SftpPane::Remote);
+        next.run(&tx, async {
+            next.preview(&tx, &owner, "/private");
+        })
+        .await;
+        assert!(matches!(rx.try_recv(), Ok(SftpWorkerResult::Browse {
+            update: BrowseUpdate::Preview(files), ..
+        }) if files[0].name == "private.txt"));
+        next.preview(&tx, &Arc::downgrade(&replacement), "/private");
+        assert!(matches!(
+            rx.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        ));
     }
 
     #[gpui::test]
@@ -546,8 +617,10 @@ mod tests {
             oxideterm_audit::AuditSource::User
         );
 
-        state.remote_load_inflight = false;
+        // A fresh request for the same path must revoke the previous one
+        // before that worker returns, without inheriting its audit context.
         state.request_remote_load();
+        assert!(!request.ticket.current());
         let request = state.start_remote_load(surface, &remote).unwrap();
         assert_eq!(request.path, "/manual");
         assert!(request.audit_request.is_none());

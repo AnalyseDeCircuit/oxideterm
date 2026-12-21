@@ -98,6 +98,7 @@ mod tests {
             context_menu,
             Some(SftpContextMenu {
                 pane: SftpPane::Remote,
+                page: SftpContextMenuPage::Main,
                 file: None,
                 x: 0.,
                 y: 0.,

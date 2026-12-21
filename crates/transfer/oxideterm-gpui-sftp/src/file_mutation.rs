@@ -136,6 +136,18 @@ impl SftpWorkspaceEntity {
         let Some(dialog) = self.dialog.clone() else {
             return Wait;
         };
+        match &dialog {
+            SftpDialog::Rename { pane, .. }
+            | SftpDialog::NewFolder { pane, .. }
+            | SftpDialog::Delete { pane, .. }
+            | SftpDialog::Permissions { pane, .. }
+                if self.pane_loading(*pane) =>
+            {
+                return Wait;
+            }
+            SftpDialog::Conflict if self.transfer_blocked() => return Wait,
+            _ => {}
+        }
         // Handle sudo elevation before touching `dialog_value` as a plain String so
         // typed passwords move directly into a zeroizing buffer without extra copies.
         if let SftpDialog::Elevate {

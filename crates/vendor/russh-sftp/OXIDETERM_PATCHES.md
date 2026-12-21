@@ -121,6 +121,11 @@ unbounded handler. `RawSftpSession` and `SftpSession` do not use it.
 
 ## Directory listing and capacity hints
 
+Browser navigation uses `read_dir_while` to stop a superseded read between
+batches and await CLOSE on the same subsystem. Do not abort OPENDIR mid-flight:
+its reply supplies the handle that must be released. Cancellation never closes
+the shared channel and never returns an incomplete listing as a success.
+
 `read_dir` appends server batches linearly and preserves server order, instead
 of rebuilding the accumulated vector for every batch. If listing fails after
 opening a directory, it attempts CLOSE before returning the original error.

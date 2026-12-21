@@ -222,13 +222,29 @@ impl SftpSession {
 
     /// Returns an iterator over the entries within a directory.
     pub async fn read_dir<P: Into<String>>(&self, path: P) -> SftpResult<ReadDir> {
+        self.read_dir_while(path, || true).await
+    }
+
+    /// Finish the current RPC before cancelling a superseded listing. In
+    /// particular, dropping OPENDIR would lose the handle needed by CLOSE.
+    pub async fn read_dir_while<P: Into<String>>(
+        &self,
+        path: P,
+        current: impl Fn() -> bool,
+    ) -> SftpResult<ReadDir> {
         let path: String = path.into();
         let parent = Arc::from(path.as_str());
-
+        if !current() {
+            return Err(Error::IO("directory request superseded".into()));
+        }
         let handle = self.session.opendir(path).await?.handle;
         let mut files = Vec::new();
 
         loop {
+            if !current() {
+                self.session.close(handle).await?;
+                return Err(Error::IO("directory request superseded".into()));
+            }
             match self.session.readdir(handle.as_str()).await {
                 Ok(name) => {
                     append_name_files(&mut files, name.files);

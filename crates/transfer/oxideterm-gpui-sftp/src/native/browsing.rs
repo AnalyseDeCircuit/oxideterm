@@ -326,22 +326,39 @@ impl SftpWorkers<'_> {
         }) else {
             return;
         };
-        let Some(backend) = self.pane_backend(SftpPane::Local, &remote_id) else {
-            return;
-        };
-        view.update(cx, |sftp, cx| {
+        let backend = self.pane_backend(SftpPane::Local, &remote_id);
+        let ticket = view.update(cx, |sftp, cx| {
             sftp.pair_primary_loading = true;
+            let ticket = sftp.begin_browse(SftpPane::Local);
             cx.notify();
+            ticket
         });
         self.runtime.spawn(async move {
-            let result = load_remote_sftp_listing(backend, &path).await;
-            let _ = delivery.send(SftpWorkerResult::PairPrimaryList {
-                surface_id,
-                remote_id,
-                view_generation,
-                path,
-                result,
-            });
+            let result = if let Some(backend) = backend {
+                ticket
+                    .run(
+                        &delivery,
+                        files::load_remote_sftp_listing_inner(
+                            backend,
+                            &path,
+                            true,
+                            Some((&ticket, &delivery)),
+                        ),
+                    )
+                    .await
+            } else {
+                Err("SFTP endpoint is no longer available".to_string())
+            };
+            ticket.finish(
+                &delivery,
+                SftpWorkerResult::PairPrimaryList {
+                    surface_id,
+                    remote_id,
+                    view_generation,
+                    path,
+                    result,
+                },
+            );
         });
     }
 

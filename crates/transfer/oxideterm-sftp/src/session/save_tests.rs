@@ -13,6 +13,8 @@ struct Files {
     chown_unsupported: bool,
     stall_stat: bool,
     stall_readdir: bool,
+    readdir_calls: usize,
+    closed_directories: usize,
     atomic: bool,
     reject_install: bool,
     reject_restore: bool,
@@ -172,7 +174,10 @@ impl Handler for Server {
         }
         Ok(ok(id))
     }
-    async fn close(&mut self, id: u32, _: String) -> Result<Status, StatusCode> {
+    async fn close(&mut self, id: u32, handle: String) -> Result<Status, StatusCode> {
+        if handle == "directory" {
+            self.files.lock().unwrap().closed_directories += 1;
+        }
         Ok(ok(id))
     }
     async fn setstat(
@@ -288,6 +293,7 @@ impl Handler for Server {
         })
     }
     async fn readdir(&mut self, id: u32, _: String) -> Result<Name, StatusCode> {
+        self.files.lock().unwrap().readdir_calls += 1;
         if self.files.lock().unwrap().stall_readdir {
             std::future::pending::<()>().await;
         }
@@ -736,6 +742,28 @@ async fn ordinary_save_preserves_ownership_and_degrades_when_chown_is_rejected()
         .expect("config replacement must reject failed chown");
     assert!(matches!(error, SftpError::WriteError(_)));
     assert_eq!(state.lock().unwrap().bytes["/etc.conf"], b"keep");
+}
+
+#[tokio::test]
+async fn superseded_listing_closes_its_handle_and_leaves_the_channel_usable() {
+    let (sftp, state) = session(Files {
+        bytes: HashMap::from([("/current".into(), b"data".to_vec())]),
+        ..Default::default()
+    })
+    .await;
+    let current = || state.lock().unwrap().readdir_calls == 0;
+    let cancelled = crate::list_remote_sftp_once(&sftp, "/", &current).await;
+    assert!(matches!(cancelled, Err(SftpError::TransferCancelled)));
+    {
+        let server = state.lock().unwrap();
+        assert_eq!(server.readdir_calls, 1);
+        assert_eq!(server.closed_directories, 1);
+    }
+    let fresh = crate::list_remote_sftp_once(&sftp, "/", &|| true)
+        .await
+        .unwrap();
+    assert_eq!(fresh.files[0].path, "/current");
+    assert_eq!(state.lock().unwrap().closed_directories, 2);
 }
 
 #[tokio::test]

@@ -284,7 +284,7 @@ impl SftpWorkspaceEntity {
             cx.notify();
         }
         let drag = drag?;
-        if !drag.active || drag.source_pane == pane {
+        if self.transfer_blocked() || !drag.active || drag.source_pane == pane {
             return None;
         }
         let direction = match drag.source_pane {
@@ -477,10 +477,42 @@ impl SftpWorkspaceEntity {
 }
 
 impl SftpWorkspaceEntity {
+    pub(crate) fn pane_loading(&self, pane: SftpPane) -> bool {
+        match pane {
+            SftpPane::Remote => self.remote_loading,
+            SftpPane::Local => self.pair_primary_loading,
+        }
+    }
+
+    pub(crate) fn transfer_blocked(&self) -> bool {
+        self.remote_loading || self.pair_primary_loading
+    }
+
+    fn show_loading(&self, pane: SftpPane) -> bool {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.pane_loading(pane) && self.browse[pane as usize].delayed
+        }
+        #[cfg(target_family = "wasm")]
+        self.pane_loading(pane)
+    }
+
+    // Only the renderer may borrow a cached listing. Selection, transfers
+    // and mutation targets always use the authoritative file vectors.
+    fn displayed_files(&self, pane: SftpPane) -> &[SftpFileEntry] {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(files) = &self.browse[pane as usize].preview {
+            return files;
+        }
+        match pane {
+            SftpPane::Local => &self.local_files,
+            SftpPane::Remote => &self.remote_files,
+        }
+    }
+
     pub(crate) fn browser_list_data(&self, pane: SftpPane) -> SftpFileListData<'_> {
-        let (files, filter, sort_field, sort_direction, selected, scroll, loading) = match pane {
+        let (filter, sort_field, sort_direction, selected, scroll, loading) = match pane {
             SftpPane::Local => (
-                &self.local_files,
                 &self.local_filter,
                 self.local_sort_field,
                 self.local_sort_direction,
@@ -489,7 +521,6 @@ impl SftpWorkspaceEntity {
                 self.pair_primary_loading,
             ),
             SftpPane::Remote => (
-                &self.remote_files,
                 &self.remote_filter,
                 self.remote_sort_field,
                 self.remote_sort_direction,
@@ -498,6 +529,11 @@ impl SftpWorkspaceEntity {
                 self.remote_loading,
             ),
         };
+        let mut tree = self.sftp_tree_data();
+        let files = self.displayed_files(pane);
+        if pane == SftpPane::Remote {
+            tree.root = files;
+        }
         SftpFileListData {
             files,
             filter,
@@ -508,7 +544,7 @@ impl SftpWorkspaceEntity {
             loading,
             compact: self.current_surface_id == Some(SftpSurfaceId::Sidebar),
             drag_over: self.drag_over_pane == Some(pane),
-            tree: self.sftp_tree_data(),
+            tree,
             tree_selected: self.tree_selected.as_deref(),
         }
     }
@@ -585,12 +621,12 @@ pub struct SftpSurfaceRenderSnapshot {
 impl SftpWorkspaceEntity {
     pub fn surface_render_snapshot(&self) -> SftpSurfaceRenderSnapshot {
         let (local_total, local_visible, local_selected_bytes) = pane_counts_and_selected_size(
-            &self.local_files,
+            self.displayed_files(SftpPane::Local),
             &self.local_filter,
             &self.local_selected,
         );
         let (remote_total, remote_visible, remote_selected_bytes) = pane_counts_and_selected_size(
-            &self.remote_files,
+            self.displayed_files(SftpPane::Remote),
             &self.remote_filter,
             &self.remote_selected,
         );
@@ -613,7 +649,7 @@ impl SftpWorkspaceEntity {
                 visible_count: local_visible,
                 selected_count: self.local_selected.len(),
                 selected_size_bytes: local_selected_bytes,
-                loading: self.pair_primary_loading,
+                loading: self.show_loading(SftpPane::Local),
                 path_editing: self.editing_local_path,
                 path_input: self.local_path_input.clone(),
                 elevation: self.pair_primary_elevation.clone(),
@@ -627,7 +663,7 @@ impl SftpWorkspaceEntity {
                 visible_count: remote_visible,
                 selected_count: self.remote_selected.len(),
                 selected_size_bytes: remote_selected_bytes,
-                loading: self.remote_loading,
+                loading: self.show_loading(SftpPane::Remote),
                 path_editing: self.editing_remote_path,
                 path_input: self.remote_path_input.clone(),
                 elevation: self.remote_elevation.clone(),

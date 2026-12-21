@@ -7,7 +7,7 @@ pub async fn load_remote_sftp_listing(
     backend: SftpRemoteBackend,
     path: &str,
 ) -> Result<RemoteSftpListing, String> {
-    load_remote_sftp_listing_inner(backend, path, true).await
+    load_remote_sftp_listing_inner(backend, path, true, None).await
 }
 
 pub async fn load_remote_sftp_completion_listing(
@@ -15,13 +15,17 @@ pub async fn load_remote_sftp_completion_listing(
     path: &str,
 ) -> Result<RemoteSftpListing, String> {
     // Typeahead is observational and must not replace the visible SFTP cwd.
-    load_remote_sftp_listing_inner(backend, path, false).await
+    load_remote_sftp_listing_inner(backend, path, false, None).await
 }
 
-async fn load_remote_sftp_listing_inner(
+pub(super) async fn load_remote_sftp_listing_inner(
     backend: SftpRemoteBackend,
     path: &str,
     update_ready_path: bool,
+    browse: Option<(
+        &BrowseTicket,
+        &delivery::ActiveDeliverySender<SftpWorkerResult>,
+    )>,
 ) -> Result<RemoteSftpListing, String> {
     if let SftpRemoteBackend::Ftp { runtime } = &backend {
         return runtime.listing(path).await;
@@ -29,26 +33,143 @@ async fn load_remote_sftp_listing_inner(
     if let SftpRemoteBackend::Container { runtime } = &backend {
         return runtime.listing(path).await;
     }
-    let listing =
-        oxideterm_sftp::load_sftp_listing(|| backend.acquire_transfer_sftp(), path).await?;
-    if update_ready_path
-        && let SftpRemoteBackend::Node {
-            router, node_id, ..
-        } = &backend
-    {
-        let connection = router
-            .resolve_connection(node_id)
-            .await
-            .map_err(|error| error.to_string())?;
-        router
-            .mark_sftp_ready_from_listing(
-                node_id,
-                connection.handle.connection_id(),
-                Some(listing.cwd.clone()),
-            )
-            .map_err(|error| error.to_string())?;
+    let current = || browse.is_none_or(|(ticket, _)| ticket.current());
+    if !current() {
+        return Err(SftpError::TransferCancelled.to_string());
     }
-    Ok(listing)
+    let connection = backend.resolve_connection().await?;
+    let route = match &backend {
+        SftpRemoteBackend::Node {
+            router,
+            node_id,
+            _route_lease,
+            ..
+        } => {
+            let id = router
+                .connection_id_for_node(node_id)
+                .ok_or_else(|| "SFTP route disconnected".to_string())?;
+            if _route_lease
+                .as_ref()
+                .is_some_and(|lease| lease.connection_id() != id)
+            {
+                return Err("SFTP route changed".into());
+            }
+            Some((router, node_id, id))
+        }
+        _ => None,
+    };
+    let mut retry = true;
+    loop {
+        if !current() {
+            return Err(SftpError::TransferCancelled.to_string());
+        }
+        if !connection.has_physical() {
+            return Err(
+                SftpError::NotInitialized(connection.connection_id().to_owned()).to_string(),
+            );
+        }
+        // Keep the backend's consumer lease alive, but borrow the shared mutex
+        // only to snapshot the session. Network I/O is multiplexed by russh.
+        let (session, generation, owner): (_, _, std::sync::Weak<dyn Send + Sync>) =
+            if let SftpRemoteBackend::Elevated { handle } = &backend {
+                (
+                    handle.session.share(),
+                    None,
+                    Arc::downgrade(handle) as std::sync::Weak<dyn Send + Sync>,
+                )
+            } else {
+                let shared = connection
+                    .acquire_sftp_with_meta()
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let mut session = shared.session.lock().await.share();
+                // A console may have changed the shared cwd. Browser-relative
+                // paths must still resolve from the login directory.
+                session.set_cwd(session.home().to_owned());
+                if let Some((router, id, _)) = &route {
+                    session = session.with_resolved_node_audit(router.audit_context(id).as_ref());
+                }
+                (
+                    session,
+                    Some(shared.generation),
+                    Arc::downgrade(&shared.session) as std::sync::Weak<dyn Send + Sync>,
+                )
+            };
+
+        let valid = || {
+            current()
+                && route.as_ref().is_none_or(|(router, node, id)| {
+                    router.connection_id_for_node(node).as_ref() == Some(id)
+                })
+        };
+        if !valid() {
+            return Err("SFTP route changed".into());
+        }
+        if !session.is_closed()
+            && let Some((ticket, tx)) = browse
+        {
+            ticket.preview(tx, &owner, path);
+        }
+        let result = if session.is_closed() {
+            Err(SftpError::ChannelError("SFTP channel closed".into()))
+        } else {
+            oxideterm_sftp::list_remote_sftp_once(&session, path, &current).await
+        };
+        if !valid() {
+            return Err("SFTP browsing request retired".into());
+        }
+        if let Some(generation) = generation {
+            if session.is_closed() {
+                connection
+                    .invalidate_sftp_if_generation(Some(generation))
+                    .await;
+                if retry
+                    && result
+                        .as_ref()
+                        .is_err_and(SftpError::is_channel_recoverable)
+                {
+                    retry = false;
+                    continue;
+                }
+                return Err(result
+                    .err()
+                    .unwrap_or_else(|| SftpError::ChannelError("SFTP channel closed".into()))
+                    .to_string());
+            }
+            // A server STATUS failure need not mean the shared transport
+            // died. Retry the read once without revoking other consumers.
+            if retry
+                && result
+                    .as_ref()
+                    .is_err_and(SftpError::is_channel_recoverable)
+            {
+                retry = false;
+                continue;
+            }
+            if connection
+                .acquire_existing_sftp_generation(generation)
+                .await
+                .is_none()
+            {
+                return Err("SFTP channel changed".into());
+            }
+        }
+        if !valid() || session.is_closed() || !connection.has_physical() {
+            return Err(result
+                .err()
+                .map_or_else(|| "SFTP channel changed".into(), |e| e.to_string()));
+        }
+        if let Some((ticket, _)) = browse {
+            ticket.remember(&owner, path, &result);
+        }
+        let listing = result.map_err(|e| e.to_string())?;
+        if update_ready_path && let Some((router, node, id)) = &route {
+            router
+                .mark_sftp_ready_from_listing(node, id, Some(listing.cwd.clone()))
+                .map_err(|e| e.to_string())?;
+        }
+        return Ok(listing);
+    }
 }
 
 pub async fn load_remote_sftp_preview(
@@ -113,6 +234,7 @@ impl SftpWorkers<'_> {
         tx: delivery::ActiveDeliverySender<SftpWorkerResult>,
     ) {
         let SftpRemoteLoadRequest {
+            ticket,
             surface_id,
             remote_id,
             path,
@@ -136,28 +258,19 @@ impl SftpWorkers<'_> {
                         None,
                     );
             }
-            let _ = tx.send(SftpWorkerResult::RemoteList {
-                surface_id,
-                remote_id,
-                view_generation,
-                session_id,
-                path,
-                result: Err("SFTP endpoint is no longer available".to_string()),
-            });
+            ticket.finish(
+                &tx,
+                SftpWorkerResult::RemoteList {
+                    surface_id,
+                    remote_id,
+                    view_generation,
+                    session_id,
+                    path,
+                    result: Err("SFTP endpoint is no longer available".to_string()),
+                },
+            );
             return;
         };
-        if !matches!(
-            &backend,
-            SftpRemoteBackend::Ftp { .. }
-                | SftpRemoteBackend::Container { .. }
-                | SftpRemoteBackend::Elevated { .. }
-        ) {
-            let owner_backend = backend.clone();
-            runtime.spawn(async move {
-                // The visible surface creates one shared SFTP channel through its explicit owner.
-                let _ = owner_backend.acquire_sftp().await;
-            });
-        }
         runtime.spawn(async move {
             let audit_context = audit_request.map(|request| {
                 let owner = match &backend {
@@ -184,20 +297,23 @@ impl SftpWorkers<'_> {
                 };
                 owner.map_or(request.clone(), |owner| owner.with_request(&request))
             });
-            let result = oxideterm_sftp::audit_browser_listing(
+            let listing = oxideterm_sftp::audit_browser_listing(
                 &path,
                 audit_context,
-                load_remote_sftp_listing(backend, &path),
-            )
-            .await;
-            let _ = tx.send(SftpWorkerResult::RemoteList {
-                surface_id,
-                remote_id,
-                view_generation,
-                session_id,
-                path,
-                result,
-            });
+                load_remote_sftp_listing_inner(backend, &path, true, Some((&ticket, &tx))),
+            );
+            let result = ticket.run(&tx, listing).await;
+            ticket.finish(
+                &tx,
+                SftpWorkerResult::RemoteList {
+                    surface_id,
+                    remote_id,
+                    view_generation,
+                    session_id,
+                    path,
+                    result,
+                },
+            );
         });
     }
 

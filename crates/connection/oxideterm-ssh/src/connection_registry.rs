@@ -965,7 +965,17 @@ impl SshConnectionHandle {
     }
 
     pub async fn invalidate_sftp(&self) -> bool {
+        self.invalidate_sftp_if_generation(None).await
+    }
+
+    /// A late failure from an old browser must not retire its replacement.
+    pub async fn invalidate_sftp_if_generation(&self, expected: Option<u64>) -> bool {
         let mut guard = self.entry.sftp.lock().await;
+        if expected.is_some_and(|generation| {
+            generation != self.entry.sftp_generation.load(Ordering::Acquire)
+        }) {
+            return false;
+        }
         self.entry.sftp_generation.fetch_add(1, Ordering::AcqRel);
         let had_sftp = guard.clear();
         if had_sftp {

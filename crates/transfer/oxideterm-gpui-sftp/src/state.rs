@@ -104,6 +104,12 @@ pub enum SftpExternalEditNoticeKind {
 
 #[derive(Debug)]
 pub enum SftpWorkerResult {
+    #[cfg(not(target_family = "wasm"))]
+    Browse {
+        pane: SftpPane,
+        ticket: std::sync::Weak<()>,
+        update: native::BrowseUpdate,
+    },
     StartRemoteLoad {
         surface_id: SftpSurfaceId,
         remote_id: SftpRemoteId,
@@ -254,6 +260,8 @@ impl SftpWorkerResult {
 }
 
 pub struct SftpRemoteLoadRequest {
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) ticket: native::BrowseTicket,
     pub surface_id: SftpSurfaceId,
     pub remote_id: SftpRemoteId,
     pub view_generation: u64,
@@ -631,6 +639,8 @@ pub struct SftpWorkspaceEntity {
     pub(crate) local_listing_task: Option<Task<()>>,
     pub(crate) local_completion_task: Option<Task<()>>,
     pub remote_files: Vec<SftpFileEntry>,
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) browse: [native::BrowseSlot; 2],
     pub remote_loading: bool,
     pub remote_load_pending: bool,
     pub remote_load_inflight: bool,
@@ -805,6 +815,8 @@ impl SftpWorkspaceEntity {
             local_completion_task: None,
             local_host,
             remote_files: Vec::new(),
+            #[cfg(not(target_family = "wasm"))]
+            browse: Default::default(),
             remote_loading: false,
             remote_load_pending: false,
             remote_load_inflight: false,

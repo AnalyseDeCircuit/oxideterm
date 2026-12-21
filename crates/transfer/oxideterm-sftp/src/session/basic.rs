@@ -158,7 +158,7 @@ impl SftpSession {
         filter: Option<ListFilter>,
     ) -> Result<Vec<FileInfo>, SftpError> {
         let canonical_path = self.resolve_path(path).await?;
-        self.list_dir_resolved(&canonical_path, filter).await
+        self.list_dir_resolved(&canonical_path, filter, &|| true).await
     }
 
     pub async fn list_dir_with_cwd(
@@ -166,8 +166,17 @@ impl SftpSession {
         path: &str,
         filter: Option<ListFilter>,
     ) -> Result<(String, Vec<FileInfo>), SftpError> {
+        self.list_dir_while(path, filter, &|| true).await
+    }
+
+    pub(crate) async fn list_dir_while(
+        &self,
+        path: &str,
+        filter: Option<ListFilter>,
+        current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<(String, Vec<FileInfo>), SftpError> {
         let canonical_path = self.resolve_path(path).await?;
-        let entries = self.list_dir_resolved(&canonical_path, filter).await?;
+        let entries = self.list_dir_resolved(&canonical_path, filter, current).await?;
         Ok((canonical_path, entries))
     }
 
@@ -175,12 +184,18 @@ impl SftpSession {
         &self,
         canonical_path: &str,
         filter: Option<ListFilter>,
+        current: &(dyn Fn() -> bool + Sync),
     ) -> Result<Vec<FileInfo>, SftpError> {
         debug!("Listing SFTP directory: {canonical_path}");
         let read_dir = self
-            .run_directory_list_rpc("readdir", canonical_path, self.sftp.read_dir(canonical_path))
-            .await?;
+            .run_directory_list_rpc("readdir", canonical_path, self.sftp.read_dir_while(canonical_path, current))
+            .await;
+        if !current() {
+            return Err(SftpError::TransferCancelled);
+        }
+        let read_dir = read_dir?;
         let mut entries = Vec::new();
+        let mut has_links = false;
 
         for entry in read_dir {
             let name = entry.file_name();
@@ -197,31 +212,11 @@ impl SftpSession {
             let full_path = join_remote_path(canonical_path, &name);
             let metadata = entry.metadata();
             let entry_file_type = file_type_from_attrs(&metadata);
-            let (symlink_target, target_file_type) = if entry_file_type == FileType::Symlink {
-                let symlink_target = tokio::time::timeout(
-                    self.request_timeout,
-                    self.sftp.read_link(&full_path),
-                )
-                .await
-                .ok()
-                .and_then(Result::ok);
-                let target_file_type = tokio::time::timeout(
-                    self.request_timeout,
-                    self.sftp.metadata(&full_path),
-                )
-                .await
-                .ok()
-                .and_then(Result::ok)
-                .map(|target_metadata| file_type_from_attrs(&target_metadata));
-                (symlink_target, target_file_type)
-            } else {
-                (None, None)
-            };
-            let file_type = classify_list_entry_file_type(entry_file_type, target_file_type);
+            has_links |= entry_file_type == FileType::Symlink;
             entries.push(FileInfo {
                 name: crate::display_remote_path(&name).into_owned(),
                 path: full_path,
-                file_type,
+                file_type: entry_file_type,
                 size: metadata.size.unwrap_or(0),
                 modified: metadata.mtime.map(|mtime| mtime as i64).unwrap_or(0),
                 permissions: crate::format_octal_permissions(metadata.permissions)
@@ -229,7 +224,7 @@ impl SftpSession {
                 owner: metadata.uid.map(|uid| uid.to_string()),
                 group: metadata.gid.map(|gid| gid.to_string()),
                 is_symlink: entry_file_type == FileType::Symlink,
-                symlink_target,
+                symlink_target: None,
             });
         }
 
@@ -237,6 +232,42 @@ impl SftpSession {
             && let Ok(glob_pattern) = glob::Pattern::new(pattern)
         {
             entries.retain(|entry| glob_pattern.matches(&entry.name));
+        }
+
+        if has_links {
+            // READLINK and STAT are independent. Resolve at most eight RPCs
+            // at once, in place, so completion order cannot change list order.
+            const CONCURRENT_LINKS: usize = 4;
+            let mut resolving = stream::FuturesUnordered::new();
+            for entry in &mut entries {
+                if !entry.is_symlink {
+                    continue;
+                }
+                if !current() {
+                    return Err(SftpError::TransferCancelled);
+                }
+                resolving.push(async move {
+                    let (target, metadata) = tokio::join!(
+                        tokio::time::timeout(
+                            self.request_timeout,
+                            self.sftp.read_link(&entry.path)
+                        ),
+                        tokio::time::timeout(self.request_timeout, self.sftp.metadata(&entry.path)),
+                    );
+                    entry.symlink_target = target.ok().and_then(Result::ok);
+                    entry.file_type = classify_list_entry_file_type(
+                        FileType::Symlink,
+                        metadata
+                            .ok()
+                            .and_then(Result::ok)
+                            .map(|attrs| file_type_from_attrs(&attrs)),
+                    );
+                });
+                if resolving.len() == CONCURRENT_LINKS {
+                    resolving.next().await;
+                }
+            }
+            while resolving.next().await.is_some() {}
         }
 
         let sort_order = filter

@@ -656,8 +656,7 @@ impl NodeRouter {
         let event = self.runtime.set_sftp_ready(node_id, true, cwd)?;
         if was_new {
             self.emitter.dispatch(&event);
-            // The shared channel is a separate owner from short-lived listing
-            // channels, so capability consumers receive its own lifecycle event.
+            // Capability consumers track the exact shared channel generation.
             let owner_event = self.runtime.shared_sftp_session_changed(
                 node_id,
                 resolved.connection_id,
@@ -735,8 +734,10 @@ impl NodeRouter {
         connection_id: &str,
         cwd: Option<String>,
     ) -> Result<NodeStateEvent, RouteError> {
-        // Directory listing now uses a short-lived SFTP channel. Keep the shared
-        // node/registry state in sync without borrowing the shared session mutex.
+        // A listing can finish after a reconnect changed the node's route.
+        if self.connection_id_for_node(node_id).as_deref() != Some(connection_id) {
+            return Err(RouteError::CapabilityUnavailable("SFTP route changed".into()));
+        }
         let _ = self
             .registry
             .mark_sftp_session(connection_id, true, cwd.clone());

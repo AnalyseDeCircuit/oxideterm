@@ -10,8 +10,7 @@ use crate::{
 };
 use oxideterm_audit::{AuditCategory, AuditContext, AuditOperation};
 
-// Use short-lived channels for browser I/O so a slow operation cannot hold
-// the shared directory owner. A recoverable channel failure gets one retry.
+// Callers that own channel recovery may use the single-attempt operation below.
 pub async fn load_sftp_listing<F>(
     acquire: impl Fn() -> F,
     path: &str,
@@ -20,10 +19,10 @@ where
     F: Future<Output = Result<SftpSession, String>>,
 {
     let session = acquire().await?;
-    match list_remote_sftp_once(&session, path).await {
+    match list_remote_sftp_once(&session, path, &|| true).await {
         Err(error) if error.is_channel_recoverable() => {
             let session = acquire().await?;
-            list_remote_sftp_once(&session, path)
+            list_remote_sftp_once(&session, path, &|| true)
                 .await
                 .map_err(|error| error.to_string())
         }
@@ -107,21 +106,23 @@ pub async fn write_sftp_preview(
     })
 }
 
-async fn list_remote_sftp_once(
+pub async fn list_remote_sftp_once(
     sftp: &SftpSession,
     path: &str,
+    current: &(dyn Fn() -> bool + Sync),
 ) -> Result<RemoteSftpListing, SftpError> {
     // Tauri's node_sftp_list_dir performs one SFTP path resolution inside
     // list_dir. Native used to canonicalize here and then list_dir canonicalized
     // again, adding a visible RTT on every folder change.
     let (cwd, entries) = sftp
-        .list_dir_with_cwd(
+        .list_dir_while(
             path,
             Some(RemoteListFilter {
                 show_hidden: true,
                 pattern: None,
                 sort: RemoteSortOrder::Name,
             }),
+            current,
         )
         .await?;
     Ok(remote_listing_from_file_infos(cwd, entries))

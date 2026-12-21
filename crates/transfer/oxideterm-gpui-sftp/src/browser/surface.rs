@@ -194,6 +194,7 @@ impl SftpBrowserView {
             })
             .child(self.render_sftp_file_list(SftpPane::Remote, false, cx))
             .child(self.render_sftp_pane_footer(
+                SftpPane::Remote,
                 snapshot.remote.total_count,
                 snapshot.remote.visible_count,
                 snapshot.remote.selected_count,
@@ -683,6 +684,7 @@ impl SftpBrowserView {
             })
             .child(self.render_sftp_file_list(pane, has_background, cx))
             .child(self.render_sftp_pane_footer(
+                pane,
                 total_count,
                 visible_count,
                 selected_count,
@@ -695,6 +697,7 @@ impl SftpBrowserView {
 
     fn render_sftp_pane_footer(
         &self,
+        pane: SftpPane,
         total_count: usize,
         visible_count: usize,
         selected_count: usize,
@@ -740,7 +743,23 @@ impl SftpBrowserView {
             .text_size(px(ui.text_xs))
             .text_color(rgb(theme.text_muted))
             .font_features(oxideterm_gpui_ui::tabular_nums_features())
-            .child(div().truncate().child(count_text))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .when(loading, |row| {
+                        row.child(oxideterm_gpui_ui::motion::animated_spinner(
+                            &self.tokens,
+                            ("sftp-file-list-loading", pane as usize),
+                            svg()
+                                .path(LucideIcon::LoaderCircle.path())
+                                .size(px(12.0))
+                                .text_color(rgb(theme.text_muted)),
+                        ))
+                    })
+                    .child(div().truncate().child(count_text)),
+            )
             .when_some(selected_text, |footer, text| {
                 footer.child(div().flex_none().child(text))
             })

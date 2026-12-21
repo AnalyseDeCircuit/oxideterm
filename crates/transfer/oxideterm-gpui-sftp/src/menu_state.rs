@@ -392,6 +392,8 @@ impl SftpWorkspaceEntity {
             }
         };
         if removed.is_some() {
+            #[cfg(not(target_family = "wasm"))]
+            self.reset_browse(pane);
             cx.notify();
         }
         removed
@@ -425,6 +427,7 @@ impl SftpWorkspaceEntity {
                     dropped_users.push(info.target_user);
                 }
                 self.remote_elevated_handle = None;
+                self.reset_browse(SftpPane::Remote);
             }
             if let Some(handle) = self.pair_primary_elevated_handle.as_ref()
                 && &handle.remote_id == remote_id
@@ -434,6 +437,7 @@ impl SftpWorkspaceEntity {
                     dropped_users.push(info.target_user);
                 }
                 self.pair_primary_elevated_handle = None;
+                self.reset_browse(SftpPane::Local);
             }
         }
         #[cfg(target_family = "wasm")]
@@ -530,6 +534,9 @@ impl SftpWorkspaceEntity {
         configured_protocol: RemoteTransferProtocol,
         cx: &mut Context<Self>,
     ) -> Vec<SftpTransferLaunch> {
+        if explicit_target.is_none() && self.transfer_blocked() {
+            return Vec::new();
+        }
         let Some(direction) = pending_transfers.first().map(|transfer| transfer.direction) else {
             return Vec::new();
         };

@@ -11,7 +11,6 @@ use gpui::{
 };
 use oxideterm_gpui_ui::{
     icons::LucideIcon,
-    motion::animated_spinner,
     scroll::Scrollbar,
     virtual_list::{TauriVirtualListSpec, tauri_virtual_uniform_list},
 };
@@ -406,7 +405,7 @@ impl Render for SftpFileListView {
                 MouseButton::Left,
                 self.request(move |_| SftpFileListRequest::DragEnded(pane)),
             )
-            .when(pane == SftpPane::Remote, |list| {
+            .when(pane == SftpPane::Remote && !loading, |list| {
                 #[cfg(target_family = "wasm")]
                 {
                     list.can_drop(|drag, _, _| drag.is::<gpui::BrowserFileDrop>())
@@ -444,34 +443,8 @@ impl Render for SftpFileListView {
                 }),
             );
 
-        if data.loading {
-            return list
-                .child(
-                    div()
-                        .w_full()
-                        .py(px(48.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .gap(px(8.0))
-                        .text_size(px(ui.text_xs))
-                        .text_color(rgb(theme.text_muted))
-                        .child(animated_spinner(
-                            &tokens,
-                            ("sftp-file-list-loading", pane as usize),
-                            svg()
-                                .path(LucideIcon::LoaderCircle.path())
-                                .size(px(20.0))
-                                .text_color(rgb(theme.text_muted)),
-                        ))
-                        .child((self.frame.selectable_text)(
-                            "sftp-file-list-loading",
-                            pane as u64,
-                            self.frame.i18n.t("sftp.file_list.loading"),
-                            theme.text_muted,
-                        )),
-                )
-                .into_any_element();
+        if loading && data.files.is_empty() {
+            return list.into_any_element();
         }
 
         if tree_mode {

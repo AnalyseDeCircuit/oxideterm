@@ -816,6 +816,14 @@ impl SftpBrowserView {
     ) -> AnyElement {
         let ui = self.sftp_ui_metrics();
         let theme = self.tokens.ui;
+        let mut options = ToolbarButtonOptions::compact_text(
+            ButtonVariant::Ghost,
+            ButtonRadius::Sm,
+            ui.size(24.0),
+            8.0,
+            ui.text_xs,
+        );
+        options.button.disabled = self.sftp_view().read(cx).transfer_blocked();
         self.workspace_toolbar_action_button(
             label,
             Some(render_lucide_icon(
@@ -827,13 +835,7 @@ impl SftpBrowserView {
                 icon_gap: Some(4.0),
                 text_color: Some(rgb(theme.text)),
                 hover_background: Some(rgb(theme.bg_hover)),
-                ..ToolbarButtonOptions::compact_text(
-                    ButtonVariant::Ghost,
-                    ButtonRadius::Sm,
-                    ui.size(24.0),
-                    8.0,
-                    ui.text_xs,
-                )
+                ..options
             },
             cx.listener(move |this, _event, _window, cx| {
                 this.send(SftpBrowserRequest::Transfer(pane, direction), None, cx);

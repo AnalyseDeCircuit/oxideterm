@@ -213,6 +213,28 @@ impl SftpWorkspaceEntity {
         }
 
         let pane = self.active_pane;
+        if self.transfer_blocked()
+            && matches!(
+                action,
+                Some(SftpKeyAction::Upload | SftpKeyAction::Download)
+            )
+        {
+            return Handled;
+        }
+        if self.pane_loading(pane)
+            && (matches!(
+                action,
+                Some(
+                    SftpKeyAction::SelectAll
+                        | SftpKeyAction::Open
+                        | SftpKeyAction::Preview
+                        | SftpKeyAction::Delete
+                        | SftpKeyAction::Rename
+                )
+            ) || matches!(key, "up" | "arrowup" | "down" | "arrowdown"))
+        {
+            return Handled;
+        }
         let tree = pane == SftpPane::Remote && tree_mode;
         match action {
             Some(SftpKeyAction::RevealTerminalDirectory) => return RevealTerminalDirectory,

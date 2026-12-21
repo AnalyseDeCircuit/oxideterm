@@ -1,0 +1,193 @@
+// Copyright (C) 2026 AnalyseDeCircuit
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+use std::{sync::Weak, time::Instant};
+
+const MAX_DIRECTORIES: usize = 8;
+const MAX_ENTRIES: usize = 4096;
+const MAX_BYTES: usize = 2 * 1024 * 1024;
+const TTL: Duration = Duration::from_secs(30);
+
+type Owner = Weak<dyn Send + Sync>;
+type Delivery = delivery::ActiveDeliverySender<SftpWorkerResult>;
+
+struct CachedDirectory {
+    listing: RemoteSftpListing,
+    bytes: usize,
+    fetched: Instant,
+}
+
+#[derive(Default)]
+struct DirectoryCache {
+    owner: Option<Owner>,
+    directories: VecDeque<CachedDirectory>,
+}
+
+impl DirectoryCache {
+    fn use_owner(&mut self, owner: &Owner) {
+        // Compare the exact shared subsystem or elevated login, not a host,
+        // username or logical node that might now refer to a new transport.
+        if !self.owner.as_ref().is_some_and(|old| old.ptr_eq(owner)) {
+            self.directories.clear();
+            self.owner = Some(owner.clone());
+        }
+        self.directories
+            .retain(|entry| entry.fetched.elapsed() < TTL);
+    }
+
+    fn save(&mut self, listing: &RemoteSftpListing) {
+        self.directories.retain(|d| d.listing.cwd != listing.cwd);
+        if listing.files.len() > MAX_ENTRIES || !listing.cwd.starts_with('/') {
+            return;
+        }
+        let mut bytes = listing.cwd.len() + std::mem::size_of_val(listing.files.as_slice());
+        for file in &listing.files {
+            bytes += file.name.len()
+                + file.path.len()
+                + [
+                    &file.owner,
+                    &file.group,
+                    &file.permissions,
+                    &file.symlink_target,
+                ]
+                .into_iter()
+                .flatten()
+                .map(String::len)
+                .sum::<usize>();
+        }
+        if bytes > MAX_BYTES {
+            return;
+        }
+        let mut total = bytes;
+        let mut count = listing.files.len();
+        self.directories.truncate(MAX_DIRECTORIES - 1);
+        let keep = self
+            .directories
+            .iter()
+            .take_while(|d| {
+                total += d.bytes;
+                count += d.listing.files.len();
+                total <= MAX_BYTES && count <= MAX_ENTRIES
+            })
+            .count();
+        self.directories.truncate(keep);
+        self.directories.push_front(CachedDirectory {
+            listing: listing.clone(),
+            bytes,
+            fetched: Instant::now(),
+        });
+    }
+}
+
+/// Only the live pane holds a strong ticket. Starting another request revokes
+/// both queued UI updates and the previous worker's next directory RPC.
+#[derive(Default)]
+pub(crate) struct BrowseSlot {
+    active: Option<Arc<()>>,
+    cache: Option<Arc<parking_lot::Mutex<DirectoryCache>>>,
+    pub(crate) delayed: bool,
+    pub(crate) preview: Option<Vec<SftpFileEntry>>,
+}
+
+impl BrowseSlot {
+    pub(crate) fn begin(&mut self, pane: SftpPane) -> BrowseTicket {
+        self.delayed = false;
+        self.preview = None;
+        let active = self.active.insert(Arc::new(()));
+        BrowseTicket {
+            pane,
+            live: Arc::downgrade(active),
+            cache: self.cache.get_or_insert_with(Default::default).clone(),
+        }
+    }
+
+    pub(crate) fn stop(&mut self) -> bool {
+        self.preview = None;
+        self.delayed = false;
+        self.active.take().is_some()
+    }
+}
+
+pub(crate) struct BrowseTicket {
+    pane: SftpPane,
+    live: Weak<()>,
+    cache: Arc<parking_lot::Mutex<DirectoryCache>>,
+}
+
+#[derive(Debug)]
+pub enum BrowseUpdate {
+    Delayed,
+    Preview(Vec<SftpFileEntry>),
+    Finished(Box<SftpWorkerResult>),
+}
+
+impl BrowseTicket {
+    pub(super) fn current(&self) -> bool {
+        self.live.strong_count() != 0
+    }
+
+    fn send(&self, tx: &Delivery, update: BrowseUpdate) {
+        if self.current() {
+            let _ = tx.send(SftpWorkerResult::Browse {
+                pane: self.pane,
+                ticket: self.live.clone(),
+                update,
+            });
+        }
+    }
+
+    pub(super) fn finish(&self, tx: &Delivery, result: SftpWorkerResult) {
+        self.send(tx, BrowseUpdate::Finished(Box::new(result)));
+    }
+
+    pub(super) async fn run<T>(
+        &self,
+        tx: &Delivery,
+        future: impl std::future::Future<Output = T>,
+    ) -> T {
+        tokio::pin!(future);
+        tokio::select! {
+            biased;
+            result = &mut future => result,
+            _ = tokio::time::sleep(Duration::from_millis(150)) => {
+                self.send(tx, BrowseUpdate::Delayed);
+                future.await
+            }
+        }
+    }
+
+    pub(super) fn preview(&self, tx: &Delivery, owner: &Owner, path: &str) {
+        let mut cache = self.cache.lock();
+        if !self.current() {
+            return;
+        }
+        cache.use_owner(owner);
+        let preview = cache
+            .directories
+            .iter()
+            .find(|d| d.listing.cwd == path)
+            .map(|d| d.listing.files.clone());
+        drop(cache);
+        if let Some(files) = preview {
+            self.send(tx, BrowseUpdate::Preview(files));
+        }
+    }
+
+    pub(super) fn remember(
+        &self,
+        owner: &Owner,
+        path: &str,
+        result: &Result<RemoteSftpListing, SftpError>,
+    ) {
+        let mut cache = self.cache.lock();
+        if !self.current() {
+            return;
+        }
+        cache.use_owner(owner);
+        cache.directories.retain(|d| d.listing.cwd != path);
+        if let Ok(listing) = result {
+            cache.save(listing);
+        }
+    }
+}

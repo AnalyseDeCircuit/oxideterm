@@ -214,6 +214,18 @@ impl SftpBrowserView {
     }
 
     fn send(&self, request: SftpBrowserRequest, window: Option<&mut Window>, cx: &mut App) {
+        if matches!(
+            request,
+            SftpBrowserRequest::Transfer(..)
+                | SftpBrowserRequest::TransferFiles(..)
+                | SftpBrowserRequest::TreeDownload(_)
+                | SftpBrowserRequest::QuickDownload
+                | SftpBrowserRequest::BrowseUploads
+                | SftpBrowserRequest::ExternalDrop(_)
+        ) && self.sftp_view().read(cx).transfer_blocked()
+        {
+            return;
+        }
         (self.dispatch)(request, window, cx);
     }
 
@@ -665,7 +677,9 @@ impl SftpBrowserView {
         let browser = cx.weak_entity();
         let dispatch = move |request: &SftpFileListRequest, window: &mut Window, cx: &mut App| {
             let _ = browser.update(cx, |view, cx| {
-                view.handle_sftp_file_list_request(request, window, cx)
+                if !view.sftp_view().read(cx).pane_loading(pane) {
+                    view.handle_sftp_file_list_request(request, window, cx)
+                }
             });
         };
         let view = cx.new(|cx| {
@@ -1020,6 +1034,7 @@ mod tests {
             reveal_terminal_key: None,
             can_sync_terminal: false,
             sftp_console_enabled: false,
+            external_editors: Vec::new(),
             tree_enabled: false,
             bookmarks,
             bookmark_remote_key: None,
@@ -1078,6 +1093,9 @@ mod tests {
             ime: test_ime(99, None),
             bookmark_local_ime: test_ime(100, None),
             bookmark_remote_ime: test_ime(101, None),
+            elevate_user_ime: test_ime(102, None),
+            elevate_password_ime: test_ime(103, None),
+            elevate_server_path_ime: test_ime(104, None),
             has_background: false,
             selectable: Rc::new(|_, text, _| div().child(text).into_any_element()),
             dispatch: Rc::new(|_, _, _| {}),
