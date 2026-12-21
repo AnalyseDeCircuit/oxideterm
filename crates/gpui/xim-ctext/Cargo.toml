@@ -16,3 +16,7 @@ encoding_rs = "0.8.28"
 [features]
 default = ["std"]
 std = []
+
+# Vendored third-party crate; explicitly opt out of workspace lints to silence
+# Cargo's missing_lints_inheritance warning without enforcing workspace rules on 2018-edition code.
+[lints]

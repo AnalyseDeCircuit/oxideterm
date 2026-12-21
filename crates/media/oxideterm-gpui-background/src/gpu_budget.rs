@@ -18,7 +18,7 @@ impl GpuBudget {
     pub fn reserve(&self, bytes: usize) -> Result<GpuLease, MediaError> {
         let reserve = |counter: &AtomicUsize, limit| {
             counter
-                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+                .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
                     current.checked_add(bytes).filter(|next| *next <= limit)
                 })
                 .is_ok()

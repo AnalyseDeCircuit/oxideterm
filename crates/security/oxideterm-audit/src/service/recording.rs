@@ -587,7 +587,7 @@ impl SinkState {
 
     fn reserve_slot(&self) -> bool {
         self.output_queued
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
                 (current < MAX_RECORDING_QUEUE_SLOTS).then_some(current + 1)
             })
             .is_ok()

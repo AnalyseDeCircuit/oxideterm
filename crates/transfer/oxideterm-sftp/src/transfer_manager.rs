@@ -38,7 +38,7 @@ impl Drop for SftpTransferPermit {
     fn drop(&mut self) {
         let _ = self
             .active_count
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
                 Some(count.saturating_sub(1))
             });
         self.availability_notify.notify_waiters();

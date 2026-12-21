@@ -8,7 +8,7 @@ pub use oxideterm_image_decoder::{release_image_bytes, try_reserve_image_bytes};
 
 fn reserve(counter: &AtomicUsize, bytes: usize, limit: usize) -> bool {
     counter
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
             current.checked_add(bytes).filter(|next| *next <= limit)
         })
         .is_ok()

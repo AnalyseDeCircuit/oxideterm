@@ -28,6 +28,7 @@ concurrency:
 
 jobs:
   rust:
+    # The main branch ruleset requires this exact status check name.
     name: Rust workspace (check + fmt + test)
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-22.04
@@ -63,10 +64,6 @@ jobs:
       - name: Install Linux system dependencies
         if: steps.scope.outputs.rust == 'true'
         uses: ./.github/actions/install-linux-deps
-
-      - name: cargo check
-        if: steps.scope.outputs.rust == 'true'
-        run: cargo check --workspace --all-targets
 
       - name: cargo test
         if: steps.scope.outputs.rust == 'true'

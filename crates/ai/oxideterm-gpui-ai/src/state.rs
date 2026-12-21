@@ -403,7 +403,7 @@ fn next_history_timestamp() -> i64 {
         static PREVIOUS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
         let now = ai_now_ms();
         let previous = PREVIOUS
-            .fetch_update(
+            .try_update(
                 std::sync::atomic::Ordering::AcqRel,
                 std::sync::atomic::Ordering::Acquire,
                 |old| Some(now.max(old.saturating_add(1))),
