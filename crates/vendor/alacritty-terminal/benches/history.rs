@@ -103,7 +103,66 @@ fn unicode_modes() {
     }
 }
 
+// Keep the same stream across read sizes. The uneven record lengths shift the
+// exceptions relative to both the transport boundaries and the bottom row.
+fn batch_lines() {
+    let ascii = "INFO request complete status=200 elapsed_ms=12\r\n";
+    let run = ascii.repeat(96);
+    let wide = format!("{run}{{\"data\":\"{}\"}}\r\n{run}", "x".repeat(600));
+    let mixed = format!("{run}{}key\tvalue\r\n{run}", UNICODE_LINE.repeat(64));
+    let chinese = "服务已启动正在加载配置等待客户端连接请稍后再次检查运行状态\r\n";
+    let localized = "10:23:07 INFO [worker-3] 成功加载服务配置文件，开始连接数据库 35ms 等待上游服务器响应\r\n";
+    let alternating = "ID=42 状态：好 A中B文C字D符 かな 한국어 naïve e\u{301} 🌐\r\n";
+    for (name, pattern) in [
+        ("plain", ascii),
+        ("chinese", chinese),
+        ("localized", localized),
+        ("alternating", alternating),
+        ("unicode", UNICODE_LINE),
+        ("ansi", "\x1b[32mINFO\x1b[0m request complete\r\n"),
+        ("wide", wide.as_str()),
+        ("mixed", mixed.as_str()),
+    ] {
+        let input = pattern.as_bytes().repeat(4 * 1024 * 1024 / pattern.len());
+        let records = input.iter().filter(|&&b| b == b'\n').count();
+        for chunk in [4096, 16384] {
+            let mut rates = [0.; 5];
+            for sample in 0..=rates.len() {
+                let before = LIVE.load(Relaxed);
+                PEAK.store(before, Relaxed);
+                let config = Config { scrolling_history: 20_000, ..Config::default() };
+                let mut term = Term::new(config, &Size(120), VoidListener);
+                let mut parser: Processor = Processor::new();
+                let start = Instant::now();
+                for bytes in input.chunks(chunk) {
+                    parser.advance(&mut term, black_box(bytes));
+                }
+                let elapsed = start.elapsed().as_secs_f64();
+                let retained = LIVE.load(Relaxed) - before;
+                let peak = PEAK.load(Relaxed) - before;
+                assert_eq!(term.history_size(), 20_000);
+                if sample == 0 {
+                    continue;
+                }
+                rates[sample - 1] = input.len() as f64 / 1048576. / elapsed;
+                if sample == rates.len() {
+                    rates.sort_unstable_by(f64::total_cmp);
+                    let stats = &term.batch_stats;
+                    println!(
+                        "{name} {chunk}: {:.2} MiB/s records={records} ascii={} utf8={} bulk={} direct={} retained={retained} peak={peak}",
+                        rates[rates.len() / 2], stats.ascii_lines, stats.utf8_lines,
+                        stats.batch_scroll_rows, stats.direct_history_rows,
+                    );
+                }
+            }
+        }
+    }
+}
+
 fn main() {
+    if std::env::args().any(|arg| arg == "--batch-lines") {
+        return batch_lines();
+    }
     if std::env::args().any(|arg| arg == "--unicode-modes") {
         return unicode_modes();
     }

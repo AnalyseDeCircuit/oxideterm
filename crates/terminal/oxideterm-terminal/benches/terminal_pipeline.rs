@@ -42,28 +42,34 @@ impl Dimensions for BenchmarkSize {
 }
 
 #[derive(Default)]
-struct ParserActionCount {
-    actions: usize,
+struct ParserProgress {
+    printable_bytes: usize,
+    controls: usize,
 }
 
-impl ParserActionCount {
+impl ParserProgress {
     fn record(&mut self) {
-        self.actions += 1;
+        self.controls += 1;
     }
 }
 
-impl Perform for ParserActionCount {
-    fn print(&mut self, _character: char) {
-        self.record();
+impl Perform for ParserProgress {
+    fn print(&mut self, character: char) {
+        self.printable_bytes += character.len_utf8();
     }
 
     fn print_text(&mut self, text: &str) {
-        // Byte progress keeps batch callbacks observable without reintroducing scalar decoding.
-        self.actions += text.len();
+        self.printable_bytes += text.len();
     }
 
-    fn print_text_lines(&mut self, text: &str, _line_count: usize, _max_line_length: usize) {
-        self.actions += text.len();
+    fn print_text_lines(&mut self, text: &str, line_count: usize, _max_line_length: usize) {
+        self.print_utf8_lines(text, line_count);
+    }
+
+    fn print_utf8_lines(&mut self, text: &str, line_count: usize) {
+        // Count CR and LF as controls just as in the unbatched callbacks.
+        self.printable_bytes += text.len() - 2 * line_count;
+        self.controls += 2 * line_count;
     }
 
     fn execute(&mut self, _byte: u8) {
@@ -363,9 +369,9 @@ fn benchmark_terminal_input_breakdown(criterion: &mut Criterion) {
                 bencher.iter_batched(
                     Parser::new,
                     |mut parser| {
-                        let mut performer = ParserActionCount::default();
+                        let mut performer = ParserProgress::default();
                         parser.advance(&mut performer, black_box(corpus));
-                        black_box(performer.actions)
+                        black_box((performer.printable_bytes, performer.controls))
                     },
                     BatchSize::SmallInput,
                 );

@@ -73,9 +73,9 @@ jobs:
         if: steps.scope.outputs.rust == 'true'
         run: cargo test -p oxideterm-ai --lib windows_acp_batch_entry_round_trips_stdio
 
-      - name: Test Windows terminal pipe readiness and EOF
+      - name: Test Windows terminal pipes and wide text batches
         if: steps.scope.outputs.rust == 'true'
-        run: cargo test -p alacritty_terminal --lib tty::windows::blocking::tests
+        run: cargo test -p alacritty_terminal --lib -- tty::windows::blocking::tests term::wide::tests batch_utf8_lines_match_scalar
 
       - name: Test negotiated Windows key encoding
         if: steps.scope.outputs.rust == 'true'
