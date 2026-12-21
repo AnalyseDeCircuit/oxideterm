@@ -1789,7 +1789,8 @@ def write_linux_desktop_file(path: Path, identity: ReleaseIdentity, exec_value: 
                     ]
                 )
                 + ";",
-                "StartupNotify=true",
+                # On X11, Ubuntu Dock can miss focus while waiting for startup notification.
+                "StartupNotify=false",
                 "Actions=safe-render;",
                 "",
                 "[Desktop Action safe-render]",

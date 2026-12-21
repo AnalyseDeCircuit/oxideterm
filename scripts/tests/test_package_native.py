@@ -723,6 +723,7 @@ class LinuxDesktopEntryTests(unittest.TestCase):
                 self.assertIn(f"x-scheme-handler/{scheme}", desktop_entry)
             main_entry, safe_render_action = desktop_entry.split("\n\n")
             self.assertIn("Icon=com.oxideterm.app", main_entry.splitlines())
+            self.assertIn("StartupNotify=false", main_entry.splitlines())
             self.assertIn("Actions=safe-render;", main_entry.splitlines())
             self.assertEqual(
                 safe_render_action.splitlines(),
