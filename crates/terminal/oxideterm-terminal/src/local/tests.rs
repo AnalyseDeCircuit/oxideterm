@@ -2090,6 +2090,33 @@ wait"#;
                     recorded.extend(bytes);
                 }
                 assert_eq!(recorded, b"beforeafter\x1b]0;title\x07", "split {split}");
+                // Exercise the framed path too: graphics can lend a complete
+                // OSC, assemble a split one or normalize its terminator.
+                let mut engine = TerminalEngine::new(GraphicsOptions::default());
+                let mut shell = crate::shell_integration::TerminalShellIntegration::default();
+                let mut framed = Vec::new();
+                let mut routed = 0;
+                let mut screen = Term::new(Config::default(), &size, VoidListener);
+                for part in [&input.as_bytes()[..split], &input.as_bytes()[split..]] {
+                    engine.dispatch(
+                        &mut screen, size, Input::Bytes(part), GraphicsTarget::Deferred(&mut Vec::new()),
+                        |segment| {
+                            let Dispatch::Text { parser, term, bytes, proof } = segment else {
+                                panic!("OSC routing produced a graphics reply");
+                            };
+                            let (_, wire) = shell.advance_with_recording(
+                                parser, term, ShellInput::new(bytes, None, proof), |event| {
+                                    if matches!(event, TerminalEvent::EditorClipboard(_)) {
+                                        routed += 1;
+                                    }
+                                },
+                            );
+                            framed.extend(wire);
+                        },
+                    );
+                }
+                assert_eq!(framed, b"beforeafter\x1b]0;title\x07", "framed split {split}");
+                assert_eq!(routed, 1, "framed split {split}");
                 assert_eq!(
                     events
                         .iter()

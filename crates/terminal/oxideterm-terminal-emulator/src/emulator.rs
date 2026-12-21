@@ -153,9 +153,12 @@ impl TerminalEmulator {
                     parser,
                     term,
                     bytes,
-                    ..
+                    proof,
                 } => {
-                    parser.advance(term, bytes);
+                    parser.advance_framed(
+                        term,
+                        oxideterm_terminal_engine::ShellInput::new(bytes, None, proof),
+                    );
                     self.listener.drain(term, self.size, &self.palette, out);
                 }
                 Dispatch::Reply(bytes) => {

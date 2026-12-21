@@ -259,9 +259,9 @@ impl GraphicsIngress {
         events
     }
 
-    fn emit_grid_changes<'a>(&mut self, emit: &mut dyn FnMut(TerminalGraphicsSegment<'a>)) {
+    fn emit_grid_changes(&mut self, emit: &mut OrderedEmit<'_>) {
         for event in self.synchronize_grid() {
-            emit(TerminalGraphicsSegment::Event(event));
+            emit(TerminalGraphicsSegment::Event(event), None);
         }
     }
 }

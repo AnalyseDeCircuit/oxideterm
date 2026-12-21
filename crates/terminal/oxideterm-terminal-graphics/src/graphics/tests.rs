@@ -171,6 +171,17 @@ mod tests {
             );
         }
 
+        let mixed = b"head\x1b]2;title\x07\x1b[1;32mgreen\x1b[0m\x1bP$qm\x1b\\tail";
+        let mut pos = 0;
+        ingress.advance_ordered(mixed, |segment| {
+            let TerminalGraphicsSegment::Terminal(std::borrow::Cow::Borrowed(slice)) = segment else {
+                panic!("pass-through text and controls should borrow the original slice");
+            };
+            assert!(std::ptr::eq(slice, &mixed[pos..pos + slice.len()]));
+            pos += slice.len();
+        }, cursor);
+        assert_eq!(pos, mixed.len());
+
         assert!(
             ingress
                 .advance_segments(b"\x1b_Ga=q,i=7,f=24,s=1,v=1;", cursor)
@@ -295,8 +306,9 @@ mod tests {
     #[test]
     fn osc_payload_batch_keeps_the_encoded_limit_and_recovers_after_discard() {
         let limit = encoded_storage_limit();
-        let mut data = Vec::with_capacity(limit);
-        data.resize(limit - 3, b'x');
+        let mut data = Zeroizing::new(Vec::with_capacity(limit + 2));
+        data.extend_from_slice(b"\x1b]");
+        data.resize(2 + limit - 3, b'x');
         let mut ingress = GraphicsIngress::new(GraphicsOptions::default());
         ingress.state = ParserState::Osc(data);
         let result = ingress.advance(b"XXY\x07after", cursor());
@@ -793,6 +805,21 @@ mod tests {
             b"new shell"
         );
         assert_eq!(ingress.sync_deadline(), None);
+
+        let frame = b"\x1b[?2026hA\x1b[?2026hB\x1b[?2026X\x1b[?2026ltail";
+        for split in 0..=frame.len() {
+            let mut seen = Vec::new();
+            for part in [&frame[..split], &frame[split..]] {
+                ingress.advance_ordered(part, |segment| match segment {
+                    TerminalGraphicsSegment::Terminal(std::borrow::Cow::Borrowed(bytes)) => {
+                        seen.extend_from_slice(bytes);
+                    }
+                    _ => panic!("expected borrowed text during replay"),
+                }, cursor);
+            }
+            assert_eq!(seen, b"AB\x1b[?2026Xtail", "split {split}");
+            assert_eq!(ingress.sync_deadline(), None);
+        }
     }
 
     #[test]

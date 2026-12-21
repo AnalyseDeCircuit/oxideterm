@@ -421,9 +421,9 @@ pub enum GraphicsError {
 enum ParserState {
     Ground,
     Esc,
-    SyncStart(Vec<u8>),
-    Osc(Vec<u8>),
-    OscEsc(Vec<u8>),
+    SyncStart(usize),
+    Osc(Zeroizing<Vec<u8>>),
+    OscEsc(Zeroizing<Vec<u8>>),
     Dcs(Vec<u8>),
     DcsEsc(Vec<u8>),
     Apc(Vec<u8>),

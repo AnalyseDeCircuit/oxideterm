@@ -1,9 +1,9 @@
 fn parser_state_len(state: &ParserState) -> usize {
     match state {
-        ParserState::SyncStart(data)
-        | ParserState::Osc(data)
-        | ParserState::OscEsc(data)
-        | ParserState::Dcs(data)
+        ParserState::SyncStart(matched) => *matched,
+        // The wire prefix is retained for forwarding, not charged to the payload limit.
+        ParserState::Osc(data) | ParserState::OscEsc(data) => data.len().saturating_sub(2),
+        ParserState::Dcs(data)
         | ParserState::DcsEsc(data)
         | ParserState::Apc(data)
         | ParserState::ApcEsc(data) => data.len(),

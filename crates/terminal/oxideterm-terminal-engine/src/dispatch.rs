@@ -164,10 +164,6 @@ impl TerminalEngine {
             Input::Bytes(bytes) => self.prepare_input(bytes),
             other => other,
         };
-        let proof = match &input {
-            Input::Prepared(PreparedText(scan)) => Some(*scan),
-            _ => None,
-        };
         self.attach_grid(term);
         let cursor = Cell::new(graphics_cursor_from_term(term, size));
         let mut local;
@@ -177,14 +173,14 @@ impl TerminalEngine {
         } else {
             &mut self.parser
         };
-        let mut advance = |segment: TerminalGraphicsSegment<'_>| {
+        let mut advance = |segment: TerminalGraphicsSegment<'_>, framing: Option<Verbatim<'_>>| {
             match segment {
                 TerminalGraphicsSegment::Terminal(bytes) => {
                     emit(Dispatch::Text {
                         parser,
                         term,
                         bytes: &bytes,
-                        proof,
+                        proof: framing,
                     });
                 }
                 TerminalGraphicsSegment::Event(event) => {
@@ -200,7 +196,7 @@ impl TerminalEngine {
             Input::Bytes(_) => unreachable!("input was preflighted"),
             Input::Ordered(bytes) => self
                 .ingress
-                .advance_after_probe(bytes, advance, || cursor.get()),
+                .advance_after_probe(bytes, &mut advance, || cursor.get()),
             Input::Local(bytes) => {
                 self.ingress
                     .advance_local(bytes, &mut advance, || cursor.get());
@@ -216,11 +212,14 @@ impl TerminalEngine {
             }
             Input::Prepared(PreparedText(scan)) => {
                 for event in self.ingress.synchronize_grid() {
-                    advance(TerminalGraphicsSegment::Event(event));
+                    advance(TerminalGraphicsSegment::Event(event), None);
                 }
-                advance(TerminalGraphicsSegment::Terminal(scan.bytes().into()));
+                advance(
+                    TerminalGraphicsSegment::Terminal(scan.bytes().into()),
+                    Some(scan),
+                );
                 for event in self.ingress.synchronize_grid() {
-                    advance(TerminalGraphicsSegment::Event(event));
+                    advance(TerminalGraphicsSegment::Event(event), None);
                 }
             }
             Input::Flush => {
