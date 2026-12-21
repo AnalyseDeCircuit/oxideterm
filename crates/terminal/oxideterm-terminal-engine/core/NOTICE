@@ -6,3 +6,11 @@ The Apache license and existing per-file notices are retained. OxideTerm's
 original additions are distributed under the project GPL-3.0-only license.
 See crates/vendor/alacritty-terminal/OXIDETERM_PATCHES.md for the relocation
 and modification inventory.
+
+The ANSI interpreter and its fixtures in src/ansi/ are adapted from
+alacritty/vte 0.15.0, src/ansi.rs (originally part of alacritty_terminal).
+Upstream: https://github.com/alacritty/vte
+Source revision: 3b3da71c34cc1256c7e20981cf03f8eb95e08ffc.
+This file in the upstream distribution carries its own Apache-2.0 notice,
+retained in each derived module. See LICENSE-APACHE and
+crates/vendor/vte/OXIDETERM_PATCHES.md for the split and local modifications.

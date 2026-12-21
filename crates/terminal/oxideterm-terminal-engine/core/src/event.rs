@@ -5,7 +5,7 @@ use std::process::ExitStatus;
 use std::sync::Arc;
 
 use crate::screen::ClipboardType;
-use crate::vte::ansi::Rgb;
+use crate::attributes::Rgb;
 
 /// Terminal event.
 ///

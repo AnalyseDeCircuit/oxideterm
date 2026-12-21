@@ -9,6 +9,5 @@
 pub use oxideterm_terminal_engine_core::{Grid, Term, event, grid, index, screen as term, selection, vi_mode, sync};
 #[cfg(not(target_family = "wasm"))]
 pub mod event_loop;
-pub use vte;
 #[cfg(not(target_family = "wasm"))]
 pub use oxideterm_pty::{thread, tty};

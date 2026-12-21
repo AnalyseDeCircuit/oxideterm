@@ -1,5 +1,7 @@
+pub(crate) use vte::LINE_BATCH_LIMIT;
+
 use crate::stream::Verbatim;
-use crate::{event::EventListener, screen::Term, vte::ansi::Processor};
+use crate::{ansi::Processor, event::EventListener, screen::Term};
 use web_time::Instant;
 use zeroize::Zeroizing;
 

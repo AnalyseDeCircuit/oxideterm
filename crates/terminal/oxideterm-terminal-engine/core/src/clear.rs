@@ -1,9 +1,9 @@
 use crate::{
+    ansi::{self, Handler},
     event::EventListener,
     grid::{Dimensions, Row},
     index::{Column, Line, Point},
     screen::{Term, TermMode, cell::Flags},
-    vte::ansi::{self, Handler},
 };
 struct KeptCursorLine {
     rows: Vec<Row<crate::screen::cell::Cell>>,

@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use crate::index::{Column, Line, Point};
 use crate::screen::cell::{Flags, ResetDiscriminant};
-use crate::vte::ansi::{CharsetIndex, StandardCharset};
+use crate::attributes::{CharsetIndex, StandardCharset};
 
 pub mod resize;
 mod archive;

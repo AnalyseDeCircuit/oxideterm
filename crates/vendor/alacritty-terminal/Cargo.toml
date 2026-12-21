@@ -55,10 +55,6 @@ required-features = ["bench"]
 [dependencies.oxideterm-terminal-engine-core]
 workspace = true
 
-[dependencies.vte]
-workspace = true
-features = ["ansi"]
-
 [dependencies.log]
 version = "0.4"
 

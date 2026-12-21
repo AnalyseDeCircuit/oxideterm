@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::grid::{self, GridCell};
 use crate::index::Column;
-use crate::vte::ansi::{Color, Hyperlink as VteHyperlink, NamedColor};
+use crate::ansi::{Color, Hyperlink as AnsiHyperlink, NamedColor};
 
 pub(crate) use crate::history::CellCore;
 pub use crate::history::{CellRef, PackedHistory};
@@ -68,15 +68,15 @@ impl Hyperlink {
     }
 }
 
-impl From<VteHyperlink> for Hyperlink {
-    fn from(value: VteHyperlink) -> Self {
+impl From<AnsiHyperlink> for Hyperlink {
+    fn from(value: AnsiHyperlink) -> Self {
         Self::new(value.id, value.uri)
     }
 }
 
-impl From<Hyperlink> for VteHyperlink {
+impl From<Hyperlink> for AnsiHyperlink {
     fn from(val: Hyperlink) -> Self {
-        VteHyperlink { id: Some(val.id().to_owned()), uri: val.uri().to_owned() }
+        AnsiHyperlink { id: Some(val.id().to_owned()), uri: val.uri().to_owned() }
     }
 }
 

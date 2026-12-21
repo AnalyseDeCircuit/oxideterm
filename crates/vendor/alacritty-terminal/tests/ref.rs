@@ -12,7 +12,7 @@ use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::cell::Cell;
 use alacritty_terminal::term::test::TermSize;
 use alacritty_terminal::term::{Config, Term};
-use alacritty_terminal::vte::ansi;
+use oxideterm_terminal_engine_core::ansi;
 
 macro_rules! ref_tests {
     ($($name:ident)*) => {

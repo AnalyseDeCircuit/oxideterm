@@ -45,15 +45,8 @@ license = "Apache-2.0 OR MIT"
 repository = "https://github.com/alacritty/vte"
 
 [features]
-ansi = [
-    "dep:oxideterm-terminal-attributes",
-    "log",
-    "cursor-icon",
-    "bitflags",
-]
 default = ["std"]
-serde = ["oxideterm-terminal-attributes?/serde"]
-std = ["oxideterm-terminal-attributes?/std", "memchr/std", "dep:web-time"]
+std = ["memchr/std"]
 
 [lib]
 name = "vte"
@@ -67,27 +60,6 @@ path = "examples/parselog.rs"
 version = "0.7.2"
 default-features = false
 
-[dependencies.bitflags]
-version = "2.3.3"
-optional = true
-default-features = false
-
-[dependencies.cursor-icon]
-version = "1.0.0"
-optional = true
-default-features = false
-
-[dependencies.log]
-version = "0.4.17"
-optional = true
-
 [dependencies.memchr]
 version = "2.7.4"
 default-features = false
-
-[dependencies.oxideterm-terminal-attributes]
-workspace = true
-optional = true
-
-[target.'cfg(target_family = "wasm")'.dependencies]
-web-time = { version = "1.1.0", optional = true }

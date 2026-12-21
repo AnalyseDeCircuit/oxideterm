@@ -18,7 +18,7 @@ use crate::event::{self, Event, EventListener, WindowSize};
 use crate::sync::FairMutex;
 use crate::term::Term;
 use crate::{thread, tty};
-use crate::vte::ansi;
+use oxideterm_terminal_engine_core::ansi;
 
 use oxideterm_pty::READ_BUFFER_SIZE;
 

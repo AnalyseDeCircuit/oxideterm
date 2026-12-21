@@ -10,7 +10,7 @@ use alacritty_terminal::index::{Column, Direction, Line, Point, Side};
 use alacritty_terminal::term::cell::PackedHistory;
 use alacritty_terminal::term::search::RegexSearch;
 use alacritty_terminal::term::{Config, Term, UnicodeWidthPolicy};
-use alacritty_terminal::vte::ansi::Processor;
+use oxideterm_terminal_engine_core::ansi::Processor;
 
 struct TrackedAllocator;
 static LIVE: AtomicUsize = AtomicUsize::new(0);

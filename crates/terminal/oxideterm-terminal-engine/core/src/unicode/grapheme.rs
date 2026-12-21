@@ -265,7 +265,7 @@ mod tests {
     use crate::index::{Column, Direction, Line, Point};
     use crate::screen::cell::{Flags, MAX_ZEROWIDTH_CHARS};
     use crate::screen::{Config, Term, TermMode};
-    use crate::vte::ansi::{Color, Handler, NamedColor, NamedPrivateMode, Processor};
+    use crate::ansi::{Color, Handler, NamedColor, NamedPrivateMode, Processor};
 
     struct Size(usize, usize);
     impl Dimensions for Size {

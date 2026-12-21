@@ -9,7 +9,7 @@ use crate::index::{Column, Point, Side};
 use crate::selection::{Selection, SelectionType};
 use crate::screen::cell::{Cell, Flags};
 use crate::screen::test::TermSize;
-use crate::vte::ansi::{self, CharsetIndex, Handler, StandardCharset};
+use crate::ansi::{self, CharsetIndex, Handler, StandardCharset};
 
 #[test]
 fn win32_input_mode_negotiates_reports_and_resets() {

@@ -36,8 +36,6 @@ use arrayvec::ArrayVec;
 
 mod params;
 
-#[cfg(feature = "ansi")]
-pub mod ansi;
 pub use params::{Params, ParamsIter};
 
 const MAX_INTERMEDIATES: usize = 2;

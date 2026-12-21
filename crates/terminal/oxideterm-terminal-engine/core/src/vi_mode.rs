@@ -418,7 +418,7 @@ mod tests {
     use crate::index::{Column, Line};
     use crate::screen::test::TermSize;
     use crate::screen::{Config, Term};
-    use crate::vte::ansi::Handler;
+    use crate::ansi::Handler;
 
     fn term() -> Term<VoidListener> {
         let size = TermSize::new(20, 20);

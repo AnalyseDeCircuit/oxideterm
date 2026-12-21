@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use vte::ansi::{Color, NamedColor};
+use crate::attributes::{Color, NamedColor};
 
 mod placeholder;
 pub use placeholder::PlaceholderRun;

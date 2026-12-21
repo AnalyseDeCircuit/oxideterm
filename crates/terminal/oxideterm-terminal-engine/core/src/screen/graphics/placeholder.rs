@@ -4,7 +4,7 @@
 
 use crate::grid::Row;
 use crate::screen::cell::Cell;
-use crate::vte::ansi::{Color, NamedColor};
+use crate::attributes::{Color, NamedColor};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlaceholderRun {
@@ -101,7 +101,7 @@ mod tests {
             row.cell_mut(Column(0)).push_zerowidth(mark);
         }
         row.cell_mut(Column(2)).push_zerowidth('\u{30d}');
-        row.cell_mut(Column(5)).fg = Color::Spec(crate::vte::ansi::Rgb { r: 0, g: 0, b: 42 });
+        row.cell_mut(Column(5)).fg = Color::Spec(crate::attributes::Rgb { r: 0, g: 0, b: 42 });
         row.cell_mut(Column(6)).push_zerowidth('\u{305}');
         row.cell_mut(Column(6)).push_zerowidth('\u{310}');
         for mark in ['\u{305}', '\u{312}'] {

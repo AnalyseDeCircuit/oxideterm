@@ -21,7 +21,7 @@ use crate::selection::{Selection, SelectionRange, SelectionType};
 use crate::screen::cell::{Cell, CellCore, Flags, LineLength};
 use crate::screen::color::Colors;
 use crate::vi_mode::{ViModeCursor, ViMotion};
-use crate::vte::ansi::{
+use crate::ansi::{
     self, Attr, CharsetIndex, Color, CursorShape, CursorStyle, Handler, Hyperlink, KeyboardModes,
     KeyboardModesApplyBehavior, NamedColor, NamedMode, NamedPrivateMode, PrivateMode, Rgb,
     StandardCharset,

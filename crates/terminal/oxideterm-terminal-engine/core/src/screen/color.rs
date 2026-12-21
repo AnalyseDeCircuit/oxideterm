@@ -1,7 +1,7 @@
 // Adapted by OxideTerm from alacritty_terminal 0.26.0; see NOTICE.
 use std::ops::{Index, IndexMut};
 
-use crate::vte::ansi::{NamedColor, Rgb};
+use crate::attributes::{NamedColor, Rgb};
 
 /// Number of terminal colors.
 pub const COUNT: usize = 269;

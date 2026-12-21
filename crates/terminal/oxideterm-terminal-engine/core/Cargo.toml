@@ -14,12 +14,13 @@ bench = []
 serde = [
     "dep:serde",
     "bitflags/serde",
-    "vte/serde",
     "oxideterm-terminal-attributes/serde",
 ]
 
 [dependencies]
 arrayvec = "0.7"
+cursor-icon = { version = "1.0.0", default-features = false }
+vte.workspace = true
 oxideterm-terminal-attributes = { workspace = true, features = ["std"] }
 memchr.workspace = true
 web-time.workspace = true
@@ -53,14 +54,6 @@ version = "1.12"
 
 [dependencies.unicode-width]
 version = "0.2.0"
-
-[dependencies.vte]
-version = "0.15.0"
-features = [
-    "std",
-    "ansi",
-]
-default-features = false
 
 [dev-dependencies.serde_json]
 version = "1.0.0"

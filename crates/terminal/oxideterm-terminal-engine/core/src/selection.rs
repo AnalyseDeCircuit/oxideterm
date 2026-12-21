@@ -14,7 +14,7 @@ use crate::grid::{Dimensions, Indexed};
 use crate::index::{Boundary, Column, Line, Point, Side};
 use crate::screen::Term;
 use crate::screen::cell::Flags;
-use crate::vte::ansi::CursorShape;
+use crate::attributes::CursorShape;
 
 /// A Point and side within that point.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]

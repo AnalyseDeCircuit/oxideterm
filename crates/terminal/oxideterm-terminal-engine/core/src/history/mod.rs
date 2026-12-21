@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crate::grid::GridCell;
 use crate::screen::cell::{Cell, CellExtra, Flags, Hyperlink};
-use crate::vte::ansi::{Color, NamedColor};
+use crate::attributes::{Color, NamedColor};
 
 pub(crate) mod storage;
 pub use storage::{CellView, HistoryCursor, HistoryStorage};
@@ -142,7 +142,7 @@ impl ColorStride {
     }
 
     fn cell(self, bytes: &[u8], index: usize, flags: Flags) -> CellRef<'static> {
-        use crate::vte::ansi::Rgb;
+        use crate::attributes::Rgb;
         let bytes = &bytes[index * self as usize..];
         let rgb = |i: usize| Color::Spec(Rgb { r: bytes[i], g: bytes[i + 1], b: bytes[i + 2] });
         CellRef {
@@ -956,7 +956,7 @@ impl ExactSizeIterator for HistoryIter<'_> {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vte::ansi::Rgb;
+    use crate::attributes::Rgb;
 
     #[test]
     fn packed_full_line_preserves_character_flags_and_sparse_metadata() {

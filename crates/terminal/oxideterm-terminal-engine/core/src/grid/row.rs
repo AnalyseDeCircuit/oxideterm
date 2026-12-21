@@ -113,7 +113,7 @@ impl Row<Cell> {
         }
     }
 
-    pub(crate) fn clear_cells(&mut self, range: std::ops::Range<usize>, bg: crate::vte::ansi::Color) {
+    pub(crate) fn clear_cells(&mut self, range: std::ops::Range<usize>, bg: crate::attributes::Color) {
         let blank = Cell::from(bg);
         if let Some(cells) = self.core_cells_mut(range.clone()) {
             cells.fill(CellCore::plain(&blank));
@@ -893,7 +893,7 @@ mod tests {
     use crate::grid::{Dimensions, Grid};
     use crate::index::Line;
     use crate::screen::cell::{Cell, Flags, Hyperlink};
-    use crate::vte::ansi::{Color, NamedColor};
+    use crate::attributes::{Color, NamedColor};
 
     #[test]
     fn writable_access_and_reflow_invalidate_row_content_stamps() {

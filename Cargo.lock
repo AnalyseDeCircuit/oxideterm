@@ -264,7 +264,6 @@ dependencies = [
  "polling",
  "serde",
  "serde_json",
- "vte",
 ]
 
 [[package]]
@@ -9404,6 +9403,7 @@ dependencies = [
  "arrayvec",
  "base64 0.22.1",
  "bitflags 2.13.2",
+ "cursor-icon",
  "log",
  "memchr",
  "oxideterm-terminal-attributes",
@@ -14186,12 +14186,7 @@ name = "vte"
 version = "0.15.0"
 dependencies = [
  "arrayvec",
- "bitflags 2.13.2",
- "cursor-icon",
- "log",
  "memchr",
- "oxideterm-terminal-attributes",
- "web-time",
 ]
 
 [[package]]

@@ -580,7 +580,7 @@ impl<T: EventListener> Term<T> {
     // Direct Handler users have no parser index. Production batches arrive
     // through input_indexed_lines and never rebuild these offsets.
     pub(super) fn unindexed_lines(&mut self, text: &str, max: Option<usize>) {
-        let mut ends = arrayvec::ArrayVec::<usize, { crate::vte::LINE_BATCH_LIMIT }>::new();
+        let mut ends = arrayvec::ArrayVec::<usize, { crate::parser::LINE_BATCH_LIMIT }>::new();
         let mut base = 0;
         for (offset, _) in text.match_indices("\r\n") {
             ends.push(offset + 2 - base);
@@ -604,7 +604,7 @@ impl<T: EventListener> Term<T> {
     // Keep the bounded scratch space off the ASCII and single-record paths.
     #[inline(never)]
     pub(super) fn measured_records(&mut self, lines: Lines<'_>, start: usize) {
-        let mut measured = arrayvec::ArrayVec::<MeasuredLine<'_>, { crate::vte::LINE_BATCH_LIMIT }>::new();
+        let mut measured = arrayvec::ArrayVec::<MeasuredLine<'_>, { crate::parser::LINE_BATCH_LIMIT }>::new();
         let columns = self.columns();
         let grapheme = self.mode.contains(TermMode::GRAPHEME_CLUSTER);
         for i in start..lines.ends.len() {
