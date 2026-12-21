@@ -80,6 +80,16 @@ pub(crate) fn render_sftp_button_variant(
     variant: SftpButtonVariant,
     listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    render_sftp_button_variant_with_disabled(tokens, label, variant, false, listener)
+}
+
+pub(crate) fn render_sftp_button_variant_with_disabled(
+    tokens: &ThemeTokens,
+    label: String,
+    variant: SftpButtonVariant,
+    disabled: bool,
+    listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
     let ui = SftpUiMetrics::from_tokens(tokens);
     let theme = tokens.ui;
     // Mirrors the Tauri Button variants used by SFTP dialogs and keeps
@@ -114,25 +124,20 @@ pub(crate) fn render_sftp_button_variant(
             None,
         ),
     };
-    toolbar_action_button(
-        tokens,
-        label,
-        None,
-        ToolbarButtonOptions {
-            background: Some(bg),
-            border: Some(border),
-            text_color: Some(text),
-            hover_background: Some(hover_bg),
-            hover_opacity,
-            ..ToolbarButtonOptions::compact_text(
-                ButtonVariant::Ghost,
-                ButtonRadius::Md,
-                ui.size(32.0),
-                12.0,
-                ui.text_xs,
-            )
-        },
-        listener,
-    )
-    .into_any_element()
+    let mut options = ToolbarButtonOptions {
+        background: Some(bg),
+        border: Some(border),
+        text_color: Some(text),
+        hover_background: Some(hover_bg),
+        hover_opacity,
+        ..ToolbarButtonOptions::compact_text(
+            ButtonVariant::Ghost,
+            ButtonRadius::Md,
+            ui.size(32.0),
+            12.0,
+            ui.text_xs,
+        )
+    };
+    options.button.disabled = disabled;
+    toolbar_action_button(tokens, label, None, options, listener).into_any_element()
 }

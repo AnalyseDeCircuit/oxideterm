@@ -27,6 +27,7 @@ mod ftp_runtime;
 #[cfg(not(target_family = "wasm"))]
 mod owned_directory_transfer;
 mod path_utils;
+pub mod permissions;
 #[cfg(not(target_family = "wasm"))]
 mod progress;
 // Use the wire codec for labels without linking the native transport on the web.
@@ -93,6 +94,7 @@ pub use path_utils::{
     is_absolute_remote_path, join_remote_path, normalize_remote_path, remote_directory_prefixes,
     remote_parent_path, unique_conflict_name, validate_remote_entry_name,
 };
+pub use permissions::*;
 #[cfg(not(target_family = "wasm"))]
 pub use progress::{
     DummyProgressStore, LazyProgressStore, ProgressStore, RedbProgressStore,

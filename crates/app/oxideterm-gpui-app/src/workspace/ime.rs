@@ -3549,6 +3549,7 @@ impl WorkspaceApp {
                 if self.sftp_view().read(cx).focused_input() == Some(input) {
                     self.sftp_view().update(cx, |sftp, cx| {
                         replace_utf16(sftp.input_value_mut(input), replacement_range, text);
+                        sftp.sync_dialog_input_changed(input);
                         cx.notify();
                     });
                     if matches!(input, SftpInput::LocalPath | SftpInput::RemotePath) {

@@ -46,7 +46,11 @@ fn remote_line(info: &FileInfo, long: bool, human: bool) -> String {
         .unwrap_or_default();
     line(&format!(
         "{kind}{} {:>5} {:>5} {:>10} {} {}{link}",
-        info.permissions,
+        if info.permissions.is_empty() {
+            "----"
+        } else {
+            &info.permissions
+        },
         info.owner.as_deref().unwrap_or("-"),
         info.group.as_deref().unwrap_or("-"),
         size(info.size, human),

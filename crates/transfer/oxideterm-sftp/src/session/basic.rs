@@ -185,10 +185,8 @@ impl SftpSession {
                 file_type,
                 size: metadata.size.unwrap_or(0),
                 modified: metadata.mtime.map(|mtime| mtime as i64).unwrap_or(0),
-                permissions: metadata
-                    .permissions
-                    .map(|permissions| format!("{:o}", permissions & 0o777))
-                    .unwrap_or_else(|| "000".to_string()),
+                permissions: crate::format_octal_permissions(metadata.permissions)
+                    .unwrap_or_default(),
                 owner: metadata.uid.map(|uid| uid.to_string()),
                 group: metadata.gid.map(|gid| gid.to_string()),
                 is_symlink: entry_file_type == FileType::Symlink,
@@ -273,10 +271,7 @@ impl SftpSession {
             file_type,
             size: metadata.size.unwrap_or(0),
             modified: metadata.mtime.map(|mtime| mtime as i64).unwrap_or(0),
-            permissions: metadata
-                .permissions
-                .map(|permissions| format!("{:o}", permissions & 0o777))
-                .unwrap_or_else(|| "000".to_string()),
+            permissions: crate::format_octal_permissions(metadata.permissions).unwrap_or_default(),
             owner: metadata.uid.map(|uid| uid.to_string()),
             group: metadata.gid.map(|gid| gid.to_string()),
             is_symlink: file_type == FileType::Symlink,

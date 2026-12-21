@@ -410,6 +410,9 @@ impl Browser {
                         }
                         Ok(None)
                     }
+                    SftpFileOperation::Chmod { .. } => {
+                        Err(IdeFileError::new(IdeFileErrorKind::Unsupported, ""))
+                    }
                 }
             }
             .await

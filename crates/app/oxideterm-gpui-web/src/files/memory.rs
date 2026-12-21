@@ -140,6 +140,9 @@ impl SftpLocalHost for MemoryFs {
             SftpFileOperation::NewFolder(path) => self.create(&path, true),
             SftpFileOperation::Rename { from, to } => self.duplicate(&from, &to, true),
             SftpFileOperation::Delete(paths) => paths.iter().try_for_each(|p| self.remove(p, true)),
+            SftpFileOperation::Chmod { .. } => {
+                Err("Changing permissions is only supported on SFTP connections.".to_string())
+            }
         }
         .map_err(io::Error::other)
     }

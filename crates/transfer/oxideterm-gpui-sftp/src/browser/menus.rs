@@ -24,6 +24,7 @@ impl SftpBrowserView {
                 self.i18n.t("sftp.context.preview"),
                 self.i18n.t("sftp.context.extract"),
                 self.i18n.t("sftp.context.rename"),
+                self.i18n.t("sftp.context.permissions"),
                 self.i18n.t("sftp.context.copy_path"),
                 self.i18n.t("sftp.context.delete"),
                 self.i18n.t("sftp.context.new_folder"),
@@ -60,9 +61,21 @@ impl SftpBrowserView {
         } else {
             None
         };
-        let (remote_loading, pair_primary_loading) = {
+        let (remote_loading, pair_primary_loading, can_chmod) = {
             let sftp = self.sftp_view().read(cx);
-            (sftp.remote_loading, sftp.pair_primary_loading)
+            let target_remote = match menu.pane {
+                SftpPane::Local => sftp.pair_primary_remote_id.as_ref(),
+                SftpPane::Remote => sftp.current_remote_id.as_ref(),
+            };
+            let is_sftp_remote = matches!(
+                target_remote,
+                Some(SftpRemoteId::Node(_) | SftpRemoteId::Standalone(_))
+            );
+            (
+                sftp.remote_loading,
+                sftp.pair_primary_loading,
+                is_sftp_remote && selected_count > 0 && menu.file.is_some(),
+            )
         };
         let pane_loading = match menu.pane {
             SftpPane::Local => pair_primary_loading,
@@ -188,6 +201,58 @@ impl SftpBrowserView {
                             });
                         }
                     }
+                },
+                cx,
+            ))
+        })
+        .when(can_chmod, |menu_el| {
+            let tree_chmod_file = if tree_mode { menu.file.clone() } else { None };
+            menu_el.child(self.render_sftp_context_menu_guarded_item(
+                LucideIcon::Shield,
+                self.i18n.t("sftp.context.permissions"),
+                false,
+                false,
+                pane_loading,
+                has_background,
+                move |this, _event, _window, cx| {
+                    let targets = if tree_mode {
+                        tree_chmod_file
+                            .clone()
+                            .map(|file| {
+                                vec![oxideterm_sftp::ChmodTarget {
+                                    current_mode: file
+                                        .permissions
+                                        .as_deref()
+                                        .and_then(oxideterm_sftp::parse_octal_permissions),
+                                    path: file.path,
+                                }]
+                            })
+                            .unwrap_or_default()
+                    } else {
+                        let selected = this.sftp_selected_names(menu.pane, cx);
+                        let sftp = this.sftp_view().read(cx);
+                        let files = match menu.pane {
+                            SftpPane::Local => &sftp.local_files,
+                            SftpPane::Remote => &sftp.remote_files,
+                        };
+                        selected
+                            .into_iter()
+                            .filter_map(|name| {
+                                files.iter().find(|file| file.name == name).map(|file| {
+                                    oxideterm_sftp::ChmodTarget {
+                                        current_mode: file
+                                            .permissions
+                                            .as_deref()
+                                            .and_then(oxideterm_sftp::parse_octal_permissions),
+                                        path: file.path.clone(),
+                                    }
+                                })
+                            })
+                            .collect()
+                    };
+                    this.sftp_view().update(cx, |sftp, cx| {
+                        sftp.open_permissions_dialog(menu.pane, targets, cx);
+                    });
                 },
                 cx,
             ))

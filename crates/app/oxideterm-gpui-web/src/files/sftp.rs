@@ -816,6 +816,10 @@ impl Browser {
                         SftpFileOperation::Delete(v) => v.iter().try_fold(0, |count, p| {
                             fs.remove_counted(p, true).map(|removed| count + removed)
                         }),
+                        SftpFileOperation::Chmod { .. } => Err(
+                            "Changing permissions is only supported on SFTP connections."
+                                .to_string(),
+                        ),
                     };
                     if result.is_ok() {
                         if m.clear_selection {

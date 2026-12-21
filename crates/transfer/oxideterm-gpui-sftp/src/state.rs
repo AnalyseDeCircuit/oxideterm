@@ -434,6 +434,16 @@ pub enum SftpDialog {
         /// Absolute tree paths; empty for flat panes that resolve by name.
         paths: Vec<String>,
     },
+    Permissions {
+        pane: SftpPane,
+        targets: Vec<oxideterm_sftp::ChmodTarget>,
+        /// Display path for single-target edits; empty when multiple items are selected.
+        display_path: String,
+        initial_draft: oxideterm_sftp::PermissionModeDraft,
+        draft: oxideterm_sftp::PermissionModeDraft,
+        special_expanded: bool,
+        octal_invalid: bool,
+    },
     Conflict,
     Diff {
         view: Entity<SftpDiffView>,

@@ -53,7 +53,7 @@ pub fn remote_listing_from_file_infos(cwd: String, entries: Vec<FileInfo>) -> Re
             size_known: true,
             size: entry.size,
             modified: Some(entry.modified),
-            permissions: Some(entry.permissions),
+            permissions: (!entry.permissions.is_empty()).then_some(entry.permissions),
             owner: entry.owner,
             group: entry.group,
             is_symlink: entry.is_symlink,

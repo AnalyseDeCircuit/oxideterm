@@ -40,6 +40,7 @@ mod content;
 mod editor;
 mod markdown_font;
 mod media;
+mod permissions;
 mod shell;
 
 const SFTP_ICON_SM: f32 = 12.0; // Tauri h-3 w-3
@@ -61,6 +62,7 @@ const SFTP_CONFLICT_NEWER_BG_ALPHA: u32 = 0x4d; // Tauri bg-green-950/30
 const SFTP_READONLY_BADGE_BG_ALPHA: u32 = 0x26; // Tauri warning badge translucent fill
 const SFTP_DIALOG_WIDTH_XS: f32 = 320.0; // Tauri max-w-xs
 const SFTP_DIALOG_WIDTH_SM: f32 = 384.0; // Tauri max-w-sm
+const SFTP_DIALOG_WIDTH_PERMISSIONS: f32 = 408.0;
 const SFTP_DIALOG_WIDTH_LG: f32 = 512.0; // Tauri max-w-lg
 const SFTP_DIALOG_WIDTH_4XL: f32 = 896.0; // Tauri max-w-4xl
 const SFTP_DIALOG_WIDTH_5XL: f32 = 1024.0; // Tauri max-w-5xl
@@ -438,12 +440,28 @@ impl SftpDialogView {
         primary: bool,
         listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> AnyElement {
+        self.render_sftp_text_button_disabled(label, primary, false, listener)
+    }
+
+    fn render_sftp_text_button_disabled(
+        &self,
+        label: String,
+        primary: bool,
+        disabled: bool,
+        listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> AnyElement {
         let variant = if primary {
             SftpButtonVariant::Default
         } else {
             SftpButtonVariant::Secondary
         };
-        self.render_sftp_button_variant(label, variant, listener)
+        crate::style::render_sftp_button_variant_with_disabled(
+            &self.tokens,
+            label,
+            variant,
+            disabled,
+            listener,
+        )
     }
 
     fn render_sftp_button_variant(

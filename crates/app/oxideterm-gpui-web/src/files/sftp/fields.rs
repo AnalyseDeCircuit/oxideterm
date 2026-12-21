@@ -66,6 +66,7 @@ impl Browser {
                         FieldEvent::Changed => {
                             let load = b.state.update(cx, |s, cx| {
                                 field.read(cx).text().clone_into(s.input_value_mut(input));
+                                s.sync_dialog_input_changed(input);
                                 cx.notify();
                                 s.refresh_path_completion(input, cx)
                             });

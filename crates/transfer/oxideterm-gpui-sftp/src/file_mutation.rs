@@ -30,9 +30,16 @@ pub struct SftpRemoteMutation {
 }
 
 pub enum SftpFileOperation {
-    Rename { from: String, to: String },
+    Rename {
+        from: String,
+        to: String,
+    },
     NewFolder(String),
     Delete(Vec<String>),
+    Chmod {
+        targets: Vec<oxideterm_sftp::ChmodTarget>,
+        draft: oxideterm_sftp::PermissionModeDraft,
+    },
 }
 
 enum MutationDetail {
@@ -81,6 +88,10 @@ impl SftpRemoteMutation {
                         count = count.saturating_add(session.delete_recursive(path).await?);
                     }
                     Ok(count)
+                }
+                SftpFileOperation::Chmod { targets, draft } => {
+                    let count = session.chmod_batch(targets, *draft).await?;
+                    Ok(count as u64)
                 }
             }
         }
@@ -211,6 +222,44 @@ impl SftpWorkspaceEntity {
                 let clear = pane == SftpPane::Remote || !dir.remote;
                 (pane, SftpFileOperation::Delete(targets), notice, clear)
             }
+            SftpDialog::Permissions {
+                pane,
+                targets,
+                display_path,
+                draft,
+                ..
+            } => {
+                if !self.can_submit_permissions() {
+                    return Wait;
+                }
+                let detail = if targets.len() == 1 {
+                    let target_label = display_path
+                        .rsplit('/')
+                        .find(|segment| !segment.is_empty())
+                        .unwrap_or(&display_path);
+                    let text = match draft.format_exact_octal() {
+                        Some(mode) => format!("{target_label} ({mode})"),
+                        None => target_label.to_owned(),
+                    };
+                    MutationDetail::Text(text)
+                } else {
+                    MutationDetail::Text(sftp_i18n_count(
+                        i18n.t("sftp.toast.permissions_updated_count"),
+                        targets.len(),
+                    ))
+                };
+                let notice = MutationNotice {
+                    title: i18n.t("sftp.toast.permissions_updated"),
+                    detail,
+                    error: i18n.t("sftp.toast.permissions_failed"),
+                };
+                (
+                    pane,
+                    SftpFileOperation::Chmod { targets, draft },
+                    notice,
+                    false,
+                )
+            }
             SftpDialog::BookmarkEdit { bookmark_id, .. } => {
                 let local_path = self
                     .input_value(SftpInput::BookmarkLocalPath)
@@ -324,6 +373,10 @@ impl SftpFileOperation {
                 result
             }
             Self::Delete(files) => delete_local_files(local_path, files, context),
+            Self::Chmod { .. } => Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "Changing permissions is only supported on SFTP connections.",
+            )),
         }
     }
 }

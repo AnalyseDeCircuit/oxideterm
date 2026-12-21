@@ -115,6 +115,126 @@ impl SftpWorkspaceEntity {
         cx.notify();
     }
 
+    pub fn open_permissions_dialog(
+        &mut self,
+        pane: SftpPane,
+        targets: Vec<oxideterm_sftp::ChmodTarget>,
+        cx: &mut Context<Self>,
+    ) {
+        if targets.is_empty() {
+            return;
+        }
+        let modes = targets
+            .iter()
+            .map(|target| target.current_mode)
+            .collect::<Vec<_>>();
+        let initial_draft = oxideterm_sftp::PermissionModeDraft::from_modes(&modes);
+        let special_expanded = initial_draft.has_special_bits_active_or_mixed(&modes);
+        let display_path = if targets.len() == 1 {
+            oxideterm_sftp::display_remote_path(&targets[0].path).into_owned()
+        } else {
+            String::new()
+        };
+        self.dialog_value = initial_draft.format_exact_octal().unwrap_or_default();
+        self.set_dialog(SftpDialog::Permissions {
+            pane,
+            targets,
+            display_path,
+            initial_draft,
+            draft: initial_draft,
+            special_expanded,
+            octal_invalid: false,
+        });
+        self.set_input_focus(None, cx);
+        cx.notify();
+    }
+
+    pub fn toggle_permissions_bit(&mut self, bit: u32, cx: &mut Context<Self>) {
+        let Some(SftpDialog::Permissions {
+            draft,
+            octal_invalid,
+            ..
+        }) = self.dialog.as_mut()
+        else {
+            return;
+        };
+        draft.toggle_bit(bit);
+        let next_octal = draft.format_exact_octal().unwrap_or_default();
+        *octal_invalid = false;
+        self.dialog_value = next_octal;
+        if self.focused_input == Some(SftpInput::DialogValue) {
+            self.set_input_focus(None, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_permissions_special_expanded(&mut self, cx: &mut Context<Self>) {
+        let Some(SftpDialog::Permissions {
+            special_expanded, ..
+        }) = self.dialog.as_mut()
+        else {
+            return;
+        };
+        *special_expanded = !*special_expanded;
+        cx.notify();
+    }
+
+    /// Keep permissions checkboxes synchronized whenever the octal text field is edited.
+    pub fn sync_dialog_input_changed(&mut self, input: SftpInput) {
+        if input != SftpInput::DialogValue {
+            return;
+        }
+        let raw = self.dialog_value.trim().to_owned();
+        let Some(SftpDialog::Permissions {
+            initial_draft,
+            draft,
+            special_expanded,
+            octal_invalid,
+            ..
+        }) = self.dialog.as_mut()
+        else {
+            return;
+        };
+        if raw.is_empty() {
+            // Clearing a mixed-mode field restores the original per-file tri-state draft.
+            if initial_draft.exact_mode().is_none() {
+                *draft = *initial_draft;
+            }
+            *octal_invalid = false;
+            return;
+        }
+        if let Some(mode) = oxideterm_sftp::parse_octal_permissions(&raw) {
+            draft.apply_octal(mode);
+            *octal_invalid = false;
+            if mode & oxideterm_sftp::SPECIAL_MASK != 0 {
+                *special_expanded = true;
+            }
+        } else {
+            *octal_invalid = true;
+        }
+    }
+
+    pub fn can_submit_permissions(&self) -> bool {
+        let Some(SftpDialog::Permissions {
+            targets,
+            draft,
+            octal_invalid,
+            ..
+        }) = self.dialog.as_ref()
+        else {
+            return false;
+        };
+        if targets.is_empty() || *octal_invalid {
+            return false;
+        }
+        // Do not submit a stale exact mode if the user cleared the octal field.
+        if self.dialog_value.trim().is_empty() && draft.exact_mode().is_some() {
+            return false;
+        }
+        let has_unknown = targets.iter().any(|target| target.current_mode.is_none());
+        draft.can_apply(has_unknown)
+    }
+
     pub fn selected_transfer_names(&self, pane: SftpPane) -> Vec<String> {
         match pane {
             SftpPane::Local => self.local_selected.iter().cloned().collect(),

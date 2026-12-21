@@ -3,9 +3,10 @@
 
 use crate::{
     BackgroundTransferDirection, BackgroundTransferKind, BackgroundTransferSnapshot,
-    BackgroundTransferState, BrowserTransferEvent, LocalDownloadDisposition, PreviewContent,
-    RemoteSftpListing, SftpFileEntry, SftpFileType, SftpPreviewSaveResult, SftpSession,
-    SftpTransferManager, TransferDirection, TransferProtocol, TransferStrategy,
+    BackgroundTransferState, BrowserTransferEvent, ChmodTarget, LocalDownloadDisposition,
+    PermissionModeDraft, PreviewContent, RemoteSftpListing, SftpFileEntry, SftpFileType,
+    SftpPreviewSaveResult, SftpSession, SftpTransferManager, TransferDirection, TransferProtocol,
+    TransferStrategy, parse_octal_permissions,
 };
 use oxideterm_ftp::{ConnectOptions, FtpSession};
 use std::{
@@ -225,6 +226,61 @@ pub enum MutationSession {
 }
 
 impl MutationSession {
+    fn chmod_session(&self) -> Result<&SftpSession, String> {
+        match self {
+            Self::Sftp(session) => Ok(session),
+            Self::Ftp { .. } | Self::Container { .. } => {
+                Err("Changing permissions is only supported on SFTP connections.".to_string())
+            }
+        }
+    }
+
+    pub async fn chmod(&self, path: &str, mode: u32) -> Result<(), String> {
+        self.chmod_session()?
+            .chmod(path, mode)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    pub async fn chmod_batch(
+        &self,
+        targets: &[ChmodTarget],
+        draft: PermissionModeDraft,
+    ) -> Result<usize, String> {
+        let session = self.chmod_session()?;
+        let mut succeeded = 0;
+        let mut failures = Vec::new();
+        for target in targets {
+            let path = &target.path;
+            let result = async {
+                let mode = match draft.resolve_for_file(target.current_mode) {
+                    Ok(mode) => mode,
+                    Err(_) => {
+                        let info = session.stat(path).await.map_err(|e| e.to_string())?;
+                        draft.resolve_for_file(parse_octal_permissions(&info.permissions))?
+                    }
+                };
+                session.chmod(path, mode).await.map_err(|e| e.to_string())
+            }
+            .await;
+            match result {
+                Ok(()) => succeeded += 1,
+                Err(error) => {
+                    failures.push(format!("{}: {error}", crate::display_remote_path(path)))
+                }
+            }
+        }
+        if failures.is_empty() {
+            Ok(succeeded)
+        } else {
+            Err(format!(
+                "chmod: {succeeded} succeeded, {} failed:\n{}",
+                failures.len(),
+                failures.join("\n")
+            ))
+        }
+    }
+
     pub async fn mkdir(&self, path: &str) -> Result<(), String> {
         match self {
             Self::Sftp(session) => session.mkdir(path).await.map_err(|e| e.to_string()),

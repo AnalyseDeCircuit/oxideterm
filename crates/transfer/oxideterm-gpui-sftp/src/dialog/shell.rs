@@ -52,6 +52,35 @@ impl SftpDialogView {
                 self.render_sftp_delete_dialog_body(files, has_background, cx),
                 Some(self.i18n.t("sftp.dialogs.delete")),
             ),
+            SftpDialog::Permissions {
+                targets,
+                display_path,
+                draft,
+                special_expanded,
+                octal_invalid,
+                ..
+            } => {
+                let description = if targets.len() == 1 {
+                    display_path
+                } else {
+                    self.i18n
+                        .t("sftp.permissions.selected_items")
+                        .replace("{{count}}", &targets.len().to_string())
+                };
+                let has_unknown_target = targets.iter().any(|target| target.current_mode.is_none());
+                (
+                    self.i18n.t("sftp.permissions.title"),
+                    description,
+                    self.render_sftp_permissions_body(
+                        draft,
+                        special_expanded,
+                        octal_invalid,
+                        has_unknown_target,
+                        cx,
+                    ),
+                    Some(self.i18n.t("sftp.permissions.apply")),
+                )
+            }
             SftpDialog::Conflict => (
                 self.i18n.t("sftp.conflict.title"),
                 self.sftp_conflict_description(),
@@ -83,6 +112,7 @@ impl SftpDialogView {
             SftpDialog::Rename { .. }
             | SftpDialog::NewFolder { .. }
             | SftpDialog::Delete { .. } => SFTP_DIALOG_WIDTH_SM,
+            SftpDialog::Permissions { .. } => SFTP_DIALOG_WIDTH_PERMISSIONS,
             SftpDialog::BookmarkEdit { .. } | SftpDialog::Conflict => SFTP_DIALOG_WIDTH_LG,
             SftpDialog::Diff { .. } => SFTP_DIALOG_WIDTH_5XL,
             SftpDialog::Preview { .. } => SFTP_DIALOG_WIDTH_4XL,
@@ -192,28 +222,57 @@ impl SftpDialogView {
                                             rgb(theme.accent),
                                         ))
                                     })
+                                    .when(matches!(&dialog, SftpDialog::Permissions { .. }), |row| {
+                                        row.child(render_lucide_icon(
+                                            LucideIcon::Shield,
+                                            16.0,
+                                            rgb(theme.accent),
+                                        ))
+                                    })
                                     .when(matches!(&dialog, SftpDialog::Preview { .. }), |row| {
                                         row.font_family(self.mono_font.clone())
                                     })
-                                    .child(self.render_selectable_text_scoped(
-                                        "sftp-dialog-title",
-                                        &title,
-                                        title.clone(),
-                                        theme.text_heading,
-                                        cx,
-                                    )),
+                                    .child(div().flex_1().min_w_0().child(
+                                        self.render_selectable_text_scoped(
+                                            "sftp-dialog-title",
+                                            &title,
+                                            title.clone(),
+                                            theme.text_heading,
+                                            cx,
+                                        ),
+                                    ))
+                                    .when(matches!(&dialog, SftpDialog::Permissions { .. }), |row| {
+                                        row.child(self.workspace_icon_action_button(
+                                            LucideIcon::X,
+                                            ui.size(SFTP_ICON_MD),
+                                            rgb(theme.text_muted),
+                                            IconButtonOptions::compact(ui.size(24.0)),
+                                            |this, _event, window, cx| {
+                                                this.send(SftpDialogRequest::Close, window, cx);
+                                                cx.stop_propagation();
+                                                cx.notify();
+                                            },
+                                            cx,
+                                        ))
+                                    }),
                             )
                             .when(show_description, |header| {
                                 header.child(
                                     div()
                                         .mt(px(6.0))
-                                        .text_size(px(
-                                            if matches!(&dialog, SftpDialog::Diff { .. }) {
-                                                ui.text_xs
-                                            } else {
-                                                ui.text_sm
-                                            },
-                                        ))
+                                        .text_size(px(if matches!(
+                                            &dialog,
+                                            SftpDialog::Diff { .. }
+                                                | SftpDialog::Permissions { .. }
+                                        ) {
+                                            ui.text_xs
+                                        } else {
+                                            ui.text_sm
+                                        }))
+                                        .when(
+                                            matches!(&dialog, SftpDialog::Permissions { targets, .. } if targets.len() == 1),
+                                            |desc| desc.font_family(self.mono_font.clone()),
+                                        )
                                         .text_color(rgb(theme.text_muted))
                                         .when(matches!(&dialog, SftpDialog::Conflict), |desc| {
                                             let remaining = self.sftp_conflict_remaining_count(cx);
@@ -648,6 +707,9 @@ impl SftpDialogView {
                 .into_any_element();
         }
 
+        let primary_disabled = matches!(&dialog, SftpDialog::Permissions { .. })
+            && !self.sftp_view().read(cx).can_submit_permissions();
+
         footer
             .child(self.render_sftp_text_button(
                 self.i18n.t("sftp.dialogs.cancel"),
@@ -659,9 +721,10 @@ impl SftpDialogView {
                 }),
             ))
             .when_some(primary, |footer, label| {
-                footer.child(self.render_sftp_text_button(
+                footer.child(self.render_sftp_text_button_disabled(
                     label,
                     true,
+                    primary_disabled,
                     cx.listener(|this, _event, _window, cx| {
                         this.send(SftpDialogRequest::Accept, _window, cx);
                         cx.stop_propagation();
