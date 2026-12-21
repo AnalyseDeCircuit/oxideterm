@@ -24,13 +24,18 @@ manifest, and source files are retained from the published package.
   printable ground-state spans through it while preserving control ordering and
   the existing partial UTF-8 state machine. A single ASCII byte keeps a direct
   scalar path so control-heavy streams do not pay the batch classification cost.
-- `src/lib.rs` also forwards complete printable ASCII lines terminated by CRLF
-  through `Perform::print_text_lines`, with a default implementation that
-  retains the original print and execute ordering.
-- `src/ansi.rs` adds `Handler::input_text` with a scalar default. The ANSI
-  performer forwards text spans and complete ASCII line batches, retaining the
-  final printable character as `preceding_char` for REP sequences.
+- `src/lib.rs` reuses printable ASCII prefixes and validates the remaining
+  UTF-8 before dispatch. Complete CRLF groups use `print_text_lines` or
+  `print_utf8_lines`; interrupted groups resume after the exceptional record.
+  Invalid input reuses the known escape boundary.
+- `src/ansi.rs` forwards spans and both line types, retaining the last printable
+  character for REP. `print_ascii` and `input_ascii` default to the text callbacks.
+  Stopping consumers retain scalar stop points unless they explicitly rule out
+  termination in Ground, as the ANSI synchronized-update handler does.
+- Complete SGR sequences with zero to three digits can bypass parameter
+  assembly, but still use the existing CSI dispatcher. Split and compound
+  sequences retain the normal state machine.
 - Focused tests cover batch dispatch boundaries and scalar compatibility.
 
-Do not add parsing behavior or terminal semantics to this fork. Its only local
-responsibility is carrying printable spans across the existing parser boundary.
+Keep terminal semantics outside this fork. Optimized dispatch must preserve
+the parser's event order, parameter shapes and input consumption boundaries.

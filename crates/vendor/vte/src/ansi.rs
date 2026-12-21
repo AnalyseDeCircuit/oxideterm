@@ -523,6 +523,11 @@ pub trait Handler {
         }
     }
 
+    /// A printable ASCII span already classified by the parser.
+    fn input_ascii(&mut self, text: &str) {
+        self.input_text(text);
+    }
+
     /// Complete printable ASCII lines terminated by carriage return and line feed.
     ///
     /// `line_count` and `max_line_length` describe the parser-validated `text`.
@@ -1362,6 +1367,14 @@ where
     }
 
     #[inline]
+    fn print_ascii(&mut self, text: &str) {
+        self.handler.input_ascii(text);
+        if let Some(&last) = text.as_bytes().last() {
+            self.state.preceding_char = Some(char::from(last));
+        }
+    }
+
+    #[inline]
     fn print_text_lines(&mut self, text: &str, line_count: usize, max_line_length: usize) {
         self.handler.input_text_lines(text, line_count, max_line_length);
         if let Some(byte) = text.bytes().rev().find(|byte| (b' '..=b'~').contains(byte)) {
@@ -1914,6 +1927,12 @@ where
     }
 
     #[inline]
+    fn can_terminate_in_ground(&self) -> bool {
+        // Only the synchronized-update CSI can terminate the ANSI performer.
+        false
+    }
+
+    #[inline]
     fn terminated(&self) -> bool {
         self.terminated
     }
@@ -2203,6 +2222,10 @@ mod tests {
         fn input_text_lines(&mut self, text: &str, _line_count: usize, _max_line_length: usize) {
             self.line_batches.push(text.to_owned());
         }
+
+        fn input_utf8_lines(&mut self, text: &str, _line_count: usize) {
+            self.line_batches.push(text.to_owned());
+        }
     }
 
     #[test]
@@ -2231,6 +2254,11 @@ mod tests {
 
         assert_eq!(handler.line_batches, [lines]);
         assert_eq!(handler.scalar, "bb");
+
+        let resumed = "终端\r\n\r\n".repeat(16);
+        parser.advance(&mut handler, format!("status\tdata\r\n{resumed}\x1b[2b").as_bytes());
+        assert_eq!(handler.line_batches[1], resumed);
+        assert_eq!(handler.scalar, "bb端端");
     }
 
     #[test]
