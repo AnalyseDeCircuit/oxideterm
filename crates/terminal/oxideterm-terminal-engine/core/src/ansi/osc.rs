@@ -32,9 +32,9 @@ pub(super) fn xparse_color(color: &[u8]) -> Option<Rgb> {
 
 /// Parse colors in `rgb:r(rrr)/g(ggg)/b(bbb)` format.
 fn parse_rgb_color(color: &[u8]) -> Option<Rgb> {
-    let colors = str::from_utf8(color).ok()?.split('/').collect::<Vec<_>>();
-
-    if colors.len() != 3 {
+    let mut colors = str::from_utf8(color).ok()?.split('/');
+    let (r, g, b) = (colors.next()?, colors.next()?, colors.next()?);
+    if colors.next().is_some() {
         return None;
     }
 
@@ -49,7 +49,7 @@ fn parse_rgb_color(color: &[u8]) -> Option<Rgb> {
         }
     };
 
-    Some(Rgb { r: scale(colors[0])?, g: scale(colors[1])?, b: scale(colors[2])? })
+    Some(Rgb { r: scale(r)?, g: scale(g)?, b: scale(b)? })
 }
 
 /// Parse colors in `#r(rrr)g(ggg)b(bbb)` format.
@@ -99,13 +99,22 @@ pub(super) fn dispatch(handler: &mut impl Handler, params: &[&[u8]], bell_termin
         // Set window title.
         b"0" | b"2" => {
             if params.len() >= 2 {
-                let title = params[1..]
-                    .iter()
-                    .flat_map(|x| str::from_utf8(x))
-                    .collect::<Vec<&str>>()
-                    .join(";")
-                    .trim()
-                    .to_owned();
+                let mut fields = params[1..].iter().filter_map(|field| str::from_utf8(field).ok());
+                let first = fields.next().unwrap_or_default();
+                let title = if params.len() == 2 {
+                    first.trim().to_owned()
+                } else {
+                    let mut title = String::with_capacity(params[1..].iter().map(|f| f.len() + 1).sum());
+                    title.push_str(first);
+                    for field in fields {
+                        title.push(';');
+                        title.push_str(field);
+                    }
+                    let start = title.len() - title.trim_start().len();
+                    title.drain(..start);
+                    title.truncate(title.trim_end().len());
+                    title
+                };
                 handler.set_title(Some(title));
                 return;
             }

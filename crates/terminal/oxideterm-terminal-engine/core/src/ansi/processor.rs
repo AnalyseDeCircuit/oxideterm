@@ -42,6 +42,18 @@ impl<T: Timeout> Processor<T> {
         self.advance_inner(handler, bytes, None);
     }
 
+    /// A frame captured by shell integration can bypass byte assembly only
+    /// between controls. Never apply it ahead of a pending synchronized update.
+    pub(crate) fn advance_osc<H: Handler>(&mut self, handler: &mut H, raw: &[u8], payload: &[u8]) {
+        if !self.state.sync_state.timeout.pending_timeout() {
+            let mut performer = Performer::new(&mut self.state, handler);
+            if self.parser.try_dispatch_osc(&mut performer, payload, raw.ends_with(b"\x07")) {
+                return;
+            }
+        }
+        self.advance(handler, raw);
+    }
+
     /// A buffered sync frame owns different bytes and never inherits this proof.
     #[inline]
     pub fn advance_utf8<H: Handler>(&mut self, handler: &mut H, text: &str) {

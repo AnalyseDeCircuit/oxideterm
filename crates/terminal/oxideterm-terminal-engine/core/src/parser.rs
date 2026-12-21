@@ -24,55 +24,37 @@ pub enum ShellEvent<'a> {
 
 #[derive(Default)]
 struct OscCapture {
-    // Private editor clipboard payloads may contain selected text, so both
-    // encoded copies are cleared when the streaming capture leaves scope.
+    // Keep one zeroized wire buffer. A private frame is never recorded, so
+    // its tail beyond the shell payload limit can be discarded immediately.
     raw: Zeroizing<Vec<u8>>,
-    payload: Zeroizing<Vec<u8>>,
     pending_escape: bool,
     private: bool,
-    complete: bool,
+    terminator_len: usize,
 }
 
 impl OscCapture {
     fn new(introducer: &[u8]) -> Self {
-        Self {
-            raw: Zeroizing::new(introducer.to_vec()),
-            ..Self::default()
-        }
-    }
-
-    fn push_payload_byte(&mut self, byte: u8) {
-        if !self.private {
-            self.raw.push(byte);
-        }
-        if self.payload.len() < EDITOR_PROTOCOL_PAYLOAD_LIMIT {
-            self.payload.push(byte);
-            self.private = is_private_oxideterm_osc(&self.payload);
-        }
+        Self { raw: Zeroizing::new(introducer.to_vec()), ..Self::default() }
     }
 
     fn push_payload(&mut self, mut bytes: &[u8]) {
-        // Identify the private prefix before copying a run into recordable bytes.
-        while self.payload.len() <= OXIDETERM_REMOTE_METADATA_OSC.len() && !bytes.is_empty() {
-            self.push_payload_byte(bytes[0]);
-            bytes = &bytes[1..];
+        let prefix_len = 2 + OXIDETERM_REMOTE_METADATA_OSC.len() + 1;
+        if self.raw.len() < prefix_len {
+            let n = (prefix_len - self.raw.len()).min(bytes.len());
+            self.raw.extend_from_slice(&bytes[..n]);
+            self.private = is_private_oxideterm_osc(&self.raw[2..]);
+            bytes = &bytes[n..];
         }
-        if !self.private {
-            self.raw.extend_from_slice(bytes);
+        if self.private {
+            let remaining = (2 + EDITOR_PROTOCOL_PAYLOAD_LIMIT).saturating_sub(self.raw.len());
+            bytes = &bytes[..bytes.len().min(remaining)];
         }
-        let retained = bytes
-            .len()
-            .min(EDITOR_PROTOCOL_PAYLOAD_LIMIT - self.payload.len());
-        self.payload.extend_from_slice(&bytes[..retained]);
+        self.raw.extend_from_slice(bytes);
     }
 
     fn finish(&mut self, terminator: &[u8]) {
-        // Once OSC 7719 is identified, retain only its bounded payload and
-        // discard the remaining private bytes until the real terminator.
-        if !self.private {
-            self.raw.extend_from_slice(terminator);
-        }
-        self.complete = true;
+        self.raw.extend_from_slice(terminator);
+        self.terminator_len = terminator.len();
     }
 }
 
@@ -137,6 +119,18 @@ impl TerminalParser {
         self.ansi.advance(term, bytes);
     }
 
+    /// Display-only hosts consume the same frame boundaries without running
+    /// shell hooks or creating a recording buffer.
+    pub fn advance_framed<T: EventListener>(&mut self, term: &mut Term<T>, input: ShellInput<'_>) {
+        if let Some(payload) = input.verbatim.and_then(Verbatim::osc_payload) {
+            self.ansi.advance_osc(term, input.bytes, payload);
+        } else if let Some(text) = input.valid {
+            self.ansi.advance_utf8(term, text);
+        } else {
+            self.advance(term, input.bytes);
+        }
+    }
+
     /// Return whether the stream contained a complete or partial OSC boundary.
     /// Only the optional recording sink receives the non-private wire bytes.
     pub fn advance_shell<T: EventListener>(
@@ -155,7 +149,13 @@ impl TerminalParser {
         }
         // A host-side clear outside this stream is not a peer command.
         term.saved_history_clears = 0;
-        if !self.pending_escape && self.pending_osc.is_none() && input.verbatim.is_some() {
+        if !self.pending_escape && self.pending_osc.is_none()
+            && let Some(scan) = input.verbatim
+        {
+            if let Some(payload) = scan.osc_payload() {
+                self.dispatch_osc(term, bytes, payload, recordable, emit);
+                return true;
+            }
             self.advance_terminal_bytes(term, input, recordable, emit);
             return false;
         }
@@ -214,8 +214,15 @@ impl TerminalParser {
                         );
                     }
                     // OSC payload bytes are opaque metadata, not terminal CSI.
-                    self.pending_osc = Some(OscCapture::new(&[0x1b, b']']));
-                    index += 2;
+                    if let Some(frame) = Verbatim::scan_osc(&bytes[index..])
+                        && let Some(payload) = frame.osc_payload()
+                    {
+                        self.dispatch_osc(term, frame.bytes(), payload, recordable.as_deref_mut(), emit);
+                        index += frame.bytes().len();
+                    } else {
+                        self.pending_osc = Some(OscCapture::new(&[0x1b, b']']));
+                        index += 2;
+                    }
                     normal_start = index;
                     changed = true;
                     continue;
@@ -258,11 +265,7 @@ impl TerminalParser {
             recordable.extend_from_slice(input.bytes);
         }
         let scrolled_out_before = term.primary_scrolled_out_lines();
-        if let Some(text) = input.valid {
-            self.ansi.advance_utf8(term, text);
-        } else {
-            self.advance(term, input.bytes);
-        }
+        self.advance_framed(term, input);
         let trimmed = term
             .primary_scrolled_out_lines()
             .wrapping_sub(scrolled_out_before);
@@ -274,11 +277,33 @@ impl TerminalParser {
         }
     }
 
+    fn dispatch_osc<T: EventListener>(
+        &mut self,
+        term: &mut Term<T>,
+        raw: &[u8],
+        payload: &[u8],
+        recordable: Option<&mut Vec<u8>>,
+        emit: &mut impl FnMut(&Term<T>, ShellEvent<'_>),
+    ) {
+        let private = is_private_oxideterm_osc(payload);
+        if !private && let Some(recordable) = recordable {
+            recordable.extend_from_slice(raw);
+        }
+        let mut handled = false;
+        emit(term, ShellEvent::Osc {
+            payload: &payload[..payload.len().min(EDITOR_PROTOCOL_PAYLOAD_LIMIT)],
+            handled: &mut handled,
+        });
+        if !private && !handled {
+            self.ansi.advance_osc(term, raw, payload);
+        }
+    }
+
     fn continue_osc_capture<T: EventListener>(
         &mut self,
         term: &mut Term<T>,
         bytes: &[u8],
-        mut recordable: Option<&mut Vec<u8>>,
+        recordable: Option<&mut Vec<u8>>,
         emit: &mut impl FnMut(&Term<T>, ShellEvent<'_>),
     ) -> usize {
         let Some(capture) = self.pending_osc.as_mut() else {
@@ -294,7 +319,7 @@ impl TerminalParser {
                 index = 1;
                 terminated = true;
             } else {
-                capture.push_payload_byte(0x1b);
+                capture.push_payload(&[0x1b]);
             }
         }
         while index < bytes.len() && !terminated {
@@ -322,32 +347,14 @@ impl TerminalParser {
                 break;
             }
 
-            capture.push_payload_byte(byte);
+            capture.push_payload(&[byte]);
             index += 1;
         }
 
-        let complete = self
-            .pending_osc
-            .as_ref()
-            .is_some_and(|capture| capture.complete);
-        if complete {
+        if capture.terminator_len != 0 {
             if let Some(capture) = self.pending_osc.take() {
-                if !capture.private
-                    && let Some(recordable) = recordable.as_deref_mut()
-                {
-                    recordable.extend_from_slice(&capture.raw);
-                }
-                let mut handled = false;
-                emit(
-                    term,
-                    ShellEvent::Osc {
-                        payload: &capture.payload,
-                        handled: &mut handled,
-                    },
-                );
-                if !capture.private && !handled {
-                    self.advance(term, &capture.raw);
-                }
+                let payload = &capture.raw[2..capture.raw.len() - capture.terminator_len];
+                self.dispatch_osc(term, &capture.raw, payload, recordable, emit);
             }
         } else if self.pending_osc.as_ref().is_some_and(|capture| {
             !capture.private && capture.raw.len() > EDITOR_PROTOCOL_PAYLOAD_LIMIT + 8

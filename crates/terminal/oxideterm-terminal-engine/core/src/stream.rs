@@ -5,6 +5,7 @@
 #[derive(Clone, Copy)]
 pub struct Verbatim<'a> {
     bytes: &'a [u8],
+    osc: bool,
 }
 
 impl<'a> Verbatim<'a> {
@@ -19,13 +20,32 @@ impl<'a> Verbatim<'a> {
                 return None;
             }
         }
-        Some(Self { bytes })
+        Some(Self { bytes, osc: false })
+    }
+
+    /// Borrow exactly one complete OSC. Embedded ESC and partial terminators
+    /// stay with the stateful parser; neither may certify the following bytes.
+    pub fn scan_osc(bytes: &'a [u8]) -> Option<Self> {
+        let body = bytes.strip_prefix(b"\x1b]")?;
+        let end = memchr::memchr2(7, 0x1b, body)?;
+        let len = match body[end] {
+            7 => end + 3,
+            _ if body.get(end + 1) == Some(&b'\\') => end + 4,
+            _ => return None,
+        };
+        Some(Self { bytes: &bytes[..len], osc: true })
+    }
+
+    pub fn osc_payload(self) -> Option<&'a [u8]> {
+        self.osc.then(|| {
+            let suffix = if self.bytes.ends_with(b"\x07") { 1 } else { 2 };
+            &self.bytes[2..self.bytes.len() - suffix]
+        })
     }
 
     pub fn bytes(self) -> &'a [u8] {
         self.bytes
     }
-
 }
 
 /// Tracks incomplete controls and UTF-8 across transport fragments without
