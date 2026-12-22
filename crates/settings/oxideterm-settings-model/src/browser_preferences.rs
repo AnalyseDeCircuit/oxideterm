@@ -108,6 +108,10 @@ pub struct BrowserPreferences {
     custom_themes: Map<String, Value>,
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     keybindings: Map<String, Value>,
+    #[serde(default)]
+    shortcut_priority: ShortcutPriority,
+    #[serde(default)]
+    terminal_actions: std::collections::BTreeSet<String>,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -305,6 +309,8 @@ impl BrowserPreferences {
             custom_themes: display_palettes(&settings.custom_themes),
             sftp: FileBrowser::from(&settings.sftp),
             keybindings,
+            shortcut_priority: settings.keybindings.priority,
+            terminal_actions: settings.keybindings.terminal_actions.clone(),
         }
     }
 
@@ -398,6 +404,8 @@ impl BrowserPreferences {
         }
         settings.custom_themes = display_palettes(&self.custom_themes);
         settings.keybindings.overrides = self.keybindings;
+        settings.keybindings.priority = self.shortcut_priority;
+        settings.keybindings.terminal_actions = self.terminal_actions;
         settings.sftp.presentation = self.sftp.presentation;
         settings.sftp.conflict_action = self.sftp.conflict_action;
         settings.sftp.sidebar_view_mode = self.sftp.view_mode;

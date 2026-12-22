@@ -432,6 +432,7 @@ fn keybindings(
         catalog: &state.catalog,
         search: &search,
         label: &label,
+        edit: c.dispatch.clone(),
         dispatch: Rc::new(move |req: KeybindingRequest, cx| {
             let _ = weak.update(cx, |s, cx| s.shortcut(req, cx));
         }),

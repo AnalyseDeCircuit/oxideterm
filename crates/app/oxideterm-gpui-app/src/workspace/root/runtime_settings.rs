@@ -41,7 +41,7 @@ impl WorkspaceApp {
             });
         }
         if previous_settings.keybindings != settings.keybindings {
-            crate::keybindings::install_context_keybindings(&settings.keybindings.overrides, cx);
+            crate::keybindings::install_keybinding_settings(&settings.keybindings, cx);
             #[cfg(target_os = "macos")]
             {
                 let menus = crate::platform::app_menus(settings);

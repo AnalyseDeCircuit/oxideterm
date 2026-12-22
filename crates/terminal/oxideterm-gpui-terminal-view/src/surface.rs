@@ -57,6 +57,7 @@ impl TerminalSurface<'_> {
             .font_family(self.font_family)
             .text_size(self.metrics.font_size)
             .line_height(self.metrics.line_height)
+            .key_context("TerminalInput")
             .track_focus(focus);
         for button in [MouseButton::Left, MouseButton::Right] {
             pane = pane.on_mouse_up_out(

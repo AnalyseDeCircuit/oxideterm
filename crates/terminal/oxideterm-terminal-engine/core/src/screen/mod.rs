@@ -99,6 +99,8 @@ bitflags! {
         const REPORT_COLOR_SCHEME     = 1 << 23;
         const WIN32_INPUT             = 1 << 24;
         const GRAPHEME_CLUSTER        = 1 << 25;
+        const MODIFY_OTHER_KEYS       = 1 << 26;
+        const MODIFY_OTHER_KEYS_ALL   = 1 << 27;
         const MOUSE_MODE              = Self::MOUSE_REPORT_CLICK.bits() | Self::MOUSE_MOTION.bits() | Self::MOUSE_DRAG.bits();
         const KITTY_KEYBOARD_PROTOCOL = Self::DISAMBIGUATE_ESC_CODES.bits()
                                       | Self::REPORT_EVENT_TYPES.bits()

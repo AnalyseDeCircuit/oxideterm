@@ -1034,6 +1034,9 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
             "settings_view.keybindings.title",
             &[
                 "settings_view.keybindings.description",
+                "settings_view.keybindings.priority",
+                "settings_view.keybindings.priority_terminal",
+                "settings_view.keybindings.priority_hint",
                 "settings_view.keybindings.search_placeholder",
             ],
         ),

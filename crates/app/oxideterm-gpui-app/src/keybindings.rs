@@ -21,8 +21,9 @@ const WINDOW_ACTION_CONTEXT: &str = "!KeybindingRecording";
 #[cfg(test)]
 use oxideterm_gpui_settings_view::keybindings::conflicts_in_definitions;
 pub(crate) use oxideterm_gpui_settings_view::keybindings::{
-    ActionDefinition, ActionScope, KeyCombo, KeybindingSide, TerminalBehavior, WINDOWS_PASTE,
-    combo_from_keystroke, effective_combo, effective_combos, format_combo, reset_override,
+    ActionDefinition, ActionScope, KeyCombo, KeybindingSide, TerminalBehavior, TerminalCtrlKeys,
+    WINDOWS_PASTE, combo_from_keystroke, effective_combo, effective_combos, format_combo,
+    reset_override,
 };
 use oxideterm_gpui_settings_view::keybindings::{normalize_combo, override_binding};
 
@@ -434,6 +435,12 @@ fn push_action_binding(bindings: &mut Vec<KeyBinding>, action_id: &str, combo: &
         "palette.broadcast" => push_binding!(PaletteBroadcast),
         "app.navBack" | "app.navForward" => {}
         _ => {}
+    }
+    // Install after the action on both startup and rebind: global bindings can tie on depth.
+    if let Some(mask) =
+        action_definition(action_id).and_then(|action| TerminalCtrlKeys::mask(action, combo))
+    {
+        bindings.push(mask);
     }
 }
 
@@ -1225,6 +1232,14 @@ mod tests {
             None
         );
     }
+}
+
+pub(crate) fn install_keybinding_settings(
+    settings: &oxideterm_settings::KeybindingSettings,
+    cx: &mut gpui::App,
+) {
+    install_context_keybindings(&settings.overrides, cx);
+    TerminalCtrlKeys::resolve(&ACTION_DEFINITIONS, settings, KeybindingSide::current()).install(cx);
 }
 
 pub(crate) fn install_context_keybindings(overrides: &Map<String, Value>, cx: &mut gpui::App) {

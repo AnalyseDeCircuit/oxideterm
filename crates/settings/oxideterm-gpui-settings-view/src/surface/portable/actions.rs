@@ -478,6 +478,8 @@ impl PageState {
             KeybindingRequest::CloseReset { apply } => {
                 self.reset_open = false;
                 if apply {
+                    self.settings.keybindings.priority = Default::default();
+                    self.settings.keybindings.terminal_actions.clear();
                     for action in &self.catalog {
                         self.settings
                             .keybindings

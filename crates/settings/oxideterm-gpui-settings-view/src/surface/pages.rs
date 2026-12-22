@@ -515,6 +515,7 @@ impl SettingsPageFrame<'_> {
                     catalog: &catalog,
                     search: &search,
                     label: &*text,
+                    edit: controls.dispatch.clone(),
                     dispatch: Rc::new(move |request, cx| {
                         action(SettingsPageAction::Keybindings(request), cx)
                     }),

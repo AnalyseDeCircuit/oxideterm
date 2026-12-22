@@ -1,3 +1,4 @@
+use oxideterm_gpui_settings_view::keybindings::TerminalCtrlKeys;
 mod chrome;
 mod notices;
 pub(crate) use notices::NoticeTarget;
@@ -207,6 +208,7 @@ impl Workspace {
         let (display_storage, preferences) = crate::preferences::DisplayStorage::load(catalog);
         let (terminal, editor) = crate::preferences::context_keys(&actions, &preferences, side);
         cx.set_global(terminal);
+        TerminalCtrlKeys::resolve(&actions, &preferences.keybindings, side).install(cx);
         cx.set_global(editor);
         let ui_font = browser_ui_font(&preferences.appearance.ui_font_family, cx);
         let sidebar = preferences.sidebar_ui.clone();
@@ -586,7 +588,9 @@ impl Workspace {
         let settings = self.settings.read(cx).settings(cx);
         let (terminal, editor) =
             crate::preferences::context_keys(&self.actions, settings, self.side);
+        let ctrl_keys = TerminalCtrlKeys::resolve(&self.actions, &settings.keybindings, self.side);
         cx.set_global(terminal);
+        ctrl_keys.install(cx);
         cx.set_global(editor);
         let prefs = self.settings.read(cx).settings(cx).terminal.clone();
         self.sender.update(cx, |s, cx| {
@@ -1594,6 +1598,8 @@ impl Workspace {
                     || v.handle_file_manager_key(e, file, preview, cx)
             })
         }) {
+        } else if TerminalCtrlKeys::forwards(&e.keystroke, w, cx) {
+            return;
         } else {
             let Some((def, _)) = shortcuts::matched_action_for_keystroke(
                 &self.actions,

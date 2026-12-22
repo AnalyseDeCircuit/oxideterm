@@ -330,6 +330,46 @@ fn kitty_keyboard_protocol_encodes_modes_modifiers_and_event_types() {
 }
 
 #[test]
+fn modify_other_keys_respects_negotiation_and_keyboard_protocol_precedence() {
+    let level1 = TermMode::MODIFY_OTHER_KEYS;
+    let level2 = TermMode::MODIFY_OTHER_KEYS_ALL;
+    for (chord, mode, expected) in [
+        ("shift-enter", TermMode::default(), Some("\n")),
+        ("shift-enter", level1, Some("\x1b[27;2;13~")),
+        ("shift-enter", level2, Some("\x1b[27;2;13~")),
+        (
+            "shift-enter",
+            level2 | TermMode::DISAMBIGUATE_ESC_CODES,
+            Some("\x1b[13;2u"),
+        ),
+        (
+            "shift-enter",
+            level2 | TermMode::WIN32_INPUT,
+            Some("\x1b[13;0;13;1;16;1_"),
+        ),
+        ("enter", level2, Some("\r")),
+        ("alt-tab", level1, Some("\x1b[27;3;9~")),
+        ("shift-tab", level1, Some("\x1b[Z")),
+        ("shift-tab", level2, Some("\x1b[27;2;9~")),
+        ("ctrl-w", level1, Some("\x17")),
+        ("ctrl-w", level2, Some("\x1b[27;5;119~")),
+        ("shift-a", level2, None),
+    ] {
+        let mut key = Keystroke::parse(chord).unwrap();
+        if chord == "shift-enter" {
+            key.key_char = Some("\n".into());
+        }
+        let encoded = oxideterm_key_escape_sequence(&key, &mode, false, KittyKeyEventType::Press);
+        assert_eq!(encoded.as_deref(), expected, "{chord}: {mode:?}");
+    }
+    let key = Keystroke::parse("shift-enter").unwrap();
+    assert_eq!(
+        oxideterm_key_escape_sequence(&key, &level2, false, KittyKeyEventType::Release),
+        None
+    );
+}
+
+#[test]
 fn ctrl_keys_emit_terminal_control_codes() {
     for byte in b'a'..=b'z' {
         let sequence = oxideterm_key_escape_sequence(

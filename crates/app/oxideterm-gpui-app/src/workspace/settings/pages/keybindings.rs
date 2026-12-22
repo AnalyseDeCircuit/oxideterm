@@ -129,6 +129,7 @@ impl WorkspaceApp {
                 catalog: &catalog,
                 search: &search,
                 label: &label,
+                edit: input_dispatch.clone(),
                 dispatch,
             },
             cx,

@@ -189,6 +189,9 @@ impl<H: Handler, T: Timeout> Performer<'_, H, T> {
                     unhandled!()
                 }
             },
+            ('n', [b'>']) if params.len() == 1 && params.iter().next() == Some(&[4]) => {
+                handler.set_modify_other_keys(ModifyOtherKeys::Reset);
+            },
             ('n', []) => handler.device_status(next_param_or(0) as usize),
             ('n', [b'?']) => handler.private_device_status(next_param_or(0) as usize),
             ('P', []) => handler.delete_chars(next_param_or(1) as usize),

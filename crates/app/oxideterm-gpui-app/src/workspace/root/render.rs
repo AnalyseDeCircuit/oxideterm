@@ -524,6 +524,9 @@ impl WorkspaceApp {
 
         let mut key_context = gpui::KeyContext::new_with_defaults(cx.platform_info().os);
         key_context.add(oxideterm_gpui_shell::shortcuts::WORKSPACE_CONTEXT);
+        if let Some(keys) = cx.try_global::<crate::keybindings::TerminalCtrlKeys>() {
+            keys.extend_context(&mut key_context);
+        }
         #[cfg(target_os = "macos")]
         if self
             .settings_views
@@ -743,6 +746,9 @@ impl WorkspaceApp {
             } else if this.handle_cloud_sync_select_key(event, cx) {
                 window.prevent_default();
                 cx.stop_propagation();
+            } else if crate::keybindings::TerminalCtrlKeys::forwards(&event.keystroke, window, cx) {
+                // Let the original event bubble to the focused pane, including repeat and IME flags.
+                return;
             } else if !this.command_palette.read(cx).is_open()
                 && this
                     .settings_workspace

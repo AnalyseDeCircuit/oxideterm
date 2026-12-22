@@ -447,6 +447,17 @@ pub(crate) fn key_escape_sequence(
         return None;
     }
 
+    if mode.intersects(TermMode::MODIFY_OTHER_KEYS | TermMode::MODIFY_OTHER_KEYS_ALL)
+        && !mode.intersects(TermMode::KITTY_KEYBOARD_PROTOCOL | TermMode::WIN32_INPUT)
+        && let Some(sequence) = modify_other_keys_sequence(
+            keystroke,
+            modifiers,
+            mode.contains(TermMode::MODIFY_OTHER_KEYS_ALL),
+        )
+    {
+        return Some(sequence);
+    }
+
     if let Some(sequence) =
         basic_key_sequence(keystroke.key.as_str(), modifiers, backspace_sequence)
     {
@@ -553,6 +564,66 @@ fn win32_key_sequence(
     Some(Cow::Owned(format!(
         "\x1b[{virtual_key};0;{unicode_char};{down};{control_state};1_"
     )))
+}
+
+fn modify_other_keys_sequence(
+    key: &gpui::Keystroke,
+    modifiers: TerminalKeyModifiers,
+    all: bool,
+) -> Option<Cow<'static, str>> {
+    if modifiers.is_none() || modifiers.platform {
+        return None;
+    }
+
+    let code = match key.key.as_str() {
+        "enter" => 13,
+        "tab" if !all && modifiers.is_shift_only() => return None,
+        "tab" => 9,
+        "escape" if all || modifiers.alt => 27,
+        "backspace" | "back" if all && !modifiers.is_ctrl_only() => 127,
+        "space" | " " if all || modifiers.alt => 32,
+        // Shift alone produces text through the keyboard layout / IME, not a shortcut.
+        name if name.len() == 1
+            && name.as_bytes()[0].is_ascii_graphic()
+            && !modifiers.is_shift_only() =>
+        {
+            let byte = name.as_bytes()[0];
+            if !all && !modifiers.alt {
+                // Level 1 preserves the traditional C0 combinations and their aliases.
+                if byte >= b'@' || byte == b'?' {
+                    return None;
+                }
+                if let b'2'..=b'8' = byte {
+                    return Some(Cow::Borrowed(match byte {
+                        b'2' => "\0",
+                        b'3' => "\x1b",
+                        b'4' => "\x1c",
+                        b'5' => "\x1d",
+                        b'6' => "\x1e",
+                        b'7' => "\x1f",
+                        _ => "\x7f",
+                    }));
+                }
+            }
+            let printable = key
+                .key_char
+                .as_deref()
+                .and_then(|text| match text.as_bytes() {
+                    [ch] if ch.is_ascii_graphic() => Some(*ch),
+                    _ => None,
+                });
+            printable.unwrap_or_else(|| {
+                if modifiers.shift {
+                    byte.to_ascii_uppercase()
+                } else {
+                    byte
+                }
+            })
+        }
+        _ => return None,
+    };
+    let modifier = xterm_modifier_parameter(modifiers);
+    Some(Cow::Owned(format!("\x1b[27;{modifier};{code}~")))
 }
 
 fn basic_key_sequence(
@@ -846,6 +917,10 @@ pub enum KittyKeyEventType {
 }
 
 pub fn kitty_keyboard_codepoint(keystroke: &gpui::Keystroke) -> Option<u32> {
+    // Some backends attach LF to Shift+Enter; Kitty identifies the key, not the resulting text.
+    if keystroke.key == "enter" {
+        return Some(13);
+    }
     if let Some(text) = keystroke.key_char.as_deref()
         && text.chars().count() == 1
     {
@@ -853,7 +928,6 @@ pub fn kitty_keyboard_codepoint(keystroke: &gpui::Keystroke) -> Option<u32> {
     }
 
     match keystroke.key.as_str() {
-        "enter" => Some(13),
         "tab" => Some(9),
         "backspace" | "back" => Some(127),
         "escape" => Some(27),

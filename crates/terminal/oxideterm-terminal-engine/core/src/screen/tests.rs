@@ -12,7 +12,7 @@ use crate::screen::test::TermSize;
 use crate::ansi::{self, CharsetIndex, Handler, StandardCharset};
 
 #[test]
-fn win32_input_mode_negotiates_reports_and_resets() {
+fn keyboard_input_modes_negotiate_report_and_reset() {
     struct Replies(std::cell::RefCell<Vec<String>>);
     impl EventListener for Replies {
         fn send_event(&self, event: Event) {
@@ -30,6 +30,16 @@ fn win32_input_mode_negotiates_reports_and_resets() {
     parser.advance(&mut term, b"\x1b[?9001h\x1bc\x1b[?9001$p");
     assert!(!term.mode().contains(TermMode::WIN32_INPUT));
     assert_eq!(*term.event_proxy.0.borrow(), ["\x1b[?9001;2$y", "\x1b[?9001;1$y", "\x1b[?9001;2$y", "\x1b[?9001;2$y"]);
+    term.event_proxy.0.borrow_mut().clear();
+    parser.advance(&mut term, b"\x1b[?4m\x1b[>4;1m\x1b[?4m\x1b[>4;");
+    assert!(term.mode().contains(TermMode::MODIFY_OTHER_KEYS));
+    parser.advance(&mut term, b"2m\x1b[?4m");
+    assert!(term.mode().contains(TermMode::MODIFY_OTHER_KEYS_ALL));
+    parser.advance(&mut term, b"\x1b[>4n\x1b[?4m\x1b[>4;2m\x1b[>4m\x1b[?4m\x1b[>4;1m\x1bc\x1b[?4m");
+    assert!(!term.mode().intersects(TermMode::MODIFY_OTHER_KEYS | TermMode::MODIFY_OTHER_KEYS_ALL));
+    assert_eq!(*term.event_proxy.0.borrow(), [
+        "\x1b[>4;0m", "\x1b[>4;1m", "\x1b[>4;2m", "\x1b[>4;0m", "\x1b[>4;0m", "\x1b[>4;0m",
+    ]);
 }
 
 fn assert_batch_input_matches_scalar(

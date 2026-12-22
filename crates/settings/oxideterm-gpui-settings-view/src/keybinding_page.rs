@@ -3,6 +3,7 @@ use std::{
     rc::Rc,
 };
 
+use crate::components::SettingsWindowRequest;
 use gpui::{
     AnyElement, App, Div, Entity, MouseButton, MouseDownEvent, Window, div, prelude::*, px, rgb,
     rgba,
@@ -16,6 +17,7 @@ use oxideterm_gpui_ui::{
     modal::rounded_shell_child_radius,
     text_input::TextInputContentAlign,
 };
+use oxideterm_settings::ShortcutPriority;
 use oxideterm_settings_model::SettingsSectionId;
 
 use crate::{
@@ -78,6 +80,7 @@ pub struct KeybindingPageView<'a, S: KeybindingOwner> {
     pub search: &'a dyn Fn(&App) -> AnyElement,
     pub label: &'a dyn Fn(KeybindingTextRole, u64, String, u32) -> AnyElement,
     pub dispatch: Rc<dyn Fn(KeybindingRequest, &mut App)>,
+    pub edit: SettingsWindowDispatch,
 }
 
 impl<'a, S: KeybindingOwner> std::ops::Deref for KeybindingPageView<'a, S> {
@@ -415,13 +418,120 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
         div().into_any_element()
     }
 
+    fn shortcut_priority(&self) -> AnyElement {
+        let selected = self.settings.keybindings.priority;
+        let mut options = div()
+            .flex()
+            .flex_wrap()
+            .max_w_full()
+            .items_center()
+            .gap(px(4.0));
+        for (priority, label) in [
+            (
+                ShortcutPriority::Application,
+                "settings_view.keybindings.priority_app",
+            ),
+            (
+                ShortcutPriority::Terminal,
+                "settings_view.keybindings.priority_terminal",
+            ),
+            (
+                ShortcutPriority::Custom,
+                "settings_view.keybindings.priority_custom",
+            ),
+        ] {
+            let edit = self.edit.clone();
+            options = options.child(
+                oxideterm_gpui_ui::segmented_control_item(
+                    self.tokens,
+                    self.i18n.t(label),
+                    priority == selected,
+                )
+                .flex_none()
+                .when(priority == selected, |item| {
+                    item.bg(self.keybinding_hover_background())
+                })
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    if selected != priority {
+                        edit(
+                            SettingsWindowRequest::Edit(Box::new(move |settings| {
+                                settings.keybindings.priority = priority;
+                            })),
+                            window,
+                            cx,
+                        );
+                    }
+                    cx.stop_propagation();
+                }),
+            );
+        }
+        self.plain_settings_card(vec![
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.0))
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w(px(180.0))
+                        .gap(px(4.0))
+                        .text_color(rgb(self.tokens.ui.text))
+                        .child(self.i18n.t("settings_view.keybindings.priority"))
+                        .child(
+                            div()
+                                .text_size(px(self.tokens.metrics.ui_text_sm))
+                                .text_color(rgb(self.tokens.ui.text_muted))
+                                .child(self.i18n.t("settings_view.keybindings.priority_hint")),
+                        ),
+                )
+                .child(options)
+                .into_any_element(),
+        ])
+    }
+
+    fn terminal_priority_switch(&self, definition: &ActionDefinition) -> Div {
+        let id = definition.id.to_string();
+        let checked = self.settings.keybindings.terminal_actions.contains(&id);
+        let edit = self.edit.clone();
+        oxideterm_gpui_ui::switch::switch(
+            self.tokens,
+            format!("terminal-priority-{id}"),
+            self.i18n.t("settings_view.keybindings.priority_terminal"),
+            checked,
+        )
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            let id = id.clone();
+            edit(
+                SettingsWindowRequest::Edit(Box::new(move |settings| {
+                    let actions = &mut settings.keybindings.terminal_actions;
+                    if checked {
+                        actions.remove(&id);
+                    } else {
+                        actions.insert(id);
+                    }
+                })),
+                window,
+                cx,
+            );
+            cx.stop_propagation();
+        })
+    }
+
     fn keybinding_toolbar(&self, modified: usize, cx: &App) -> AnyElement {
+        let can_reset = modified > 0
+            || self.settings.keybindings.priority != ShortcutPriority::Application
+            || !self.settings.keybindings.terminal_actions.is_empty();
         div()
             .w_full()
             .min_w(px(0.0))
             .flex()
             .flex_col()
             .gap(px(12.0))
+            .child(self.shortcut_priority())
             .child(
                 div()
                     .w_full()
@@ -449,11 +559,13 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
                                 ),
                             )
                     })
-                    .when(modified > 0, |toolbar| {
-                        toolbar.child(self.keybinding_toolbar_button(
-                            KeybindingToolbarAction::ResetAll,
-                            modified == 0,
-                        ))
+                    .when(can_reset, |toolbar| {
+                        toolbar.child(
+                            self.keybinding_toolbar_button(
+                                KeybindingToolbarAction::ResetAll,
+                                false,
+                            ),
+                        )
                     }),
             )
             .into_any_element()
@@ -724,6 +836,17 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
                     .flex()
                     .items_center()
                     .gap(px(8.0))
+                    .when(
+                        !recording
+                            && settings.keybindings.priority == ShortcutPriority::Custom
+                            && current
+                                .as_ref()
+                                .and_then(|combo| {
+                                    crate::keybindings::terminal_ctrl_letter(definition, combo)
+                                })
+                                .is_some(),
+                        |controls| controls.child(self.terminal_priority_switch(definition)),
+                    )
                     .when(recording, |controls| {
                         controls.child(self.keybinding_recording_cell(&conflicts, side, cx))
                     })

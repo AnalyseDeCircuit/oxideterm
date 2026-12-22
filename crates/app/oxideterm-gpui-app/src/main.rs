@@ -255,7 +255,7 @@ fn main() {
         #[cfg(target_os = "macos")]
         platform::install_window_actions(cx);
         cx.bind_keys(platform::app_key_bindings(&startup_settings));
-        keybindings::install_context_keybindings(&startup_settings.keybindings.overrides, cx);
+        keybindings::install_keybinding_settings(&startup_settings.keybindings, cx);
         cx.set_menus(platform::app_menus(&startup_settings));
         drop(startup_settings);
 

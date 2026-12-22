@@ -451,6 +451,19 @@ impl Default for ExperimentalSettings {
 #[serde(rename_all = "camelCase")]
 pub struct KeybindingSettings {
     pub overrides: Map<String, Value>,
+    #[serde(default)]
+    pub priority: ShortcutPriority,
+    #[serde(default)]
+    pub terminal_actions: std::collections::BTreeSet<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ShortcutPriority {
+    #[default]
+    Application,
+    Terminal,
+    Custom,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]

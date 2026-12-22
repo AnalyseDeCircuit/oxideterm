@@ -312,6 +312,21 @@ impl<T: EventListener> Handler for Term<T> {
         }
     }
 
+    fn set_modify_other_keys(&mut self, mode: ansi::ModifyOtherKeys) {
+        use ansi::ModifyOtherKeys::*;
+        self.mode.set(TermMode::MODIFY_OTHER_KEYS, mode == EnableExceptWellDefined);
+        self.mode.set(TermMode::MODIFY_OTHER_KEYS_ALL, mode == EnableAll);
+    }
+
+    fn report_modify_other_keys(&mut self) {
+        let level = if self.mode.contains(TermMode::MODIFY_OTHER_KEYS_ALL) {
+            2
+        } else {
+            u8::from(self.mode.contains(TermMode::MODIFY_OTHER_KEYS))
+        };
+        self.event_proxy.send_event(Event::PtyWrite(format!("\x1b[>4;{level}m")));
+    }
+
     #[inline]
     fn report_keyboard_mode(&mut self) {
         if !self.config.kitty_keyboard {

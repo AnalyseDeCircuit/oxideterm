@@ -2838,7 +2838,7 @@ impl WorkspaceApp {
                 })
                 .collect::<Vec<_>>()
         };
-        self.edit_settings(|settings| settings.keybindings.overrides.clear(), cx);
+        self.edit_settings(|settings| settings.keybindings = Default::default(), cx);
         self.cancel_keybinding_recording(cx);
         Self::apply_runtime_key_bindings(runtime_bindings, cx);
     }

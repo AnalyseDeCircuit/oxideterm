@@ -79,7 +79,9 @@ oxideterm-terminal (会话)       oxideterm-terminal-emulator (快照 / Web)
 | [OSC](core/src/ansi/osc.rs) | 标题 0/2、调色板 4/104、超链接 8、动态颜色 10–12/110–112、光标形状 50、受原有权限限制的剪贴板 52 |
 | 专用协议 | 图形入口按顺序处理受支持的 DCS、APC 和图像 OSC；Shell 路径在通用 OSC 解释前截取私有 7719 帧。 |
 
-以下五个回调沿用空实现：`CSI > 4 ; Ps m` 和 `CSI ? 4 m`（设置和查询 modifyOtherKeys）、`OSC 22`（鼠标指针）、`CSI Ps ; Ps SP k`（字符显示方向）、`CSI ? 5 W`（重设制表位）。识别这些序列不会启用对应功能。
+xterm `modifyOtherKeys` 支持设置（`CSI > 4 ; Ps m`，级别 0、1、2）、查询（`CSI ? 4 m`）和关闭（`CSI > 4 m` 或 `CSI > 4 n`）。终端视图按会话模式编码，Win32 输入和 Kitty 键盘协议优先。未协商时保留传统按键序列。
+
+以下三个回调沿用空实现：`OSC 22`（鼠标指针）、`CSI Ps ; Ps SP k`（字符显示方向）、`CSI ? 5 W`（重设制表位）。识别这些序列不会启用对应功能。
 
 - 已验证的输入通过 `advance_utf8_until_terminated` 直接消费原切片。遇到同步开始序列时按精确字节数停下；跨字符边界或重放自有缓冲时用字节路径。短 SGR 仍走同一 CSI 解释器。
 - 行尾偏移从 VTE 借给 Handler，屏幕按偏移取行；REP 从同一组偏移反向跳过空行，保留最后一个可打印字符。只有未提供行索引的直接调用需要重新定位行尾。
