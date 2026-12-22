@@ -38,6 +38,7 @@ oxideterm-et = { workspace = true, default-features = true }
 oxideterm-docker.workspace = true
 oxideterm-forwarding = { workspace = true, default-features = true }
 oxideterm-ftp.workspace = true
+oxideterm-gpui-terminal.workspace = true
 oxideterm-local-files.workspace = true
 oxideterm-mosh.workspace = true
 oxideterm-portable-runtime.workspace = true

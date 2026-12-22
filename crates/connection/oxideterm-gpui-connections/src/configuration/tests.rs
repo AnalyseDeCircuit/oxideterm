@@ -256,6 +256,12 @@ fn edit_properties_preserves_transport_policy_and_terminal_overrides() {
     saved_connection.options.open_sftp_on_connect = true;
 
     saved_connection.options.terminal = ConnectionTerminalOptions {
+        idle_keepalive: Some(oxideterm_settings::TerminalIdleKeepalive {
+            enabled: true,
+            interval_minutes: 20,
+            method: oxideterm_settings::IdleKeepaliveMethod::Custom,
+            command: "date".into(),
+        }),
         encoding: Some(oxideterm_connections::ConnectionTerminalEncoding::Gb18030),
         backspace_sequence: Some(
             oxideterm_connections::ConnectionTerminalBackspaceSequence::ControlH,

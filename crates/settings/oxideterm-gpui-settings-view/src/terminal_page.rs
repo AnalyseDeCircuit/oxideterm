@@ -914,6 +914,34 @@ impl SettingsControls<'_> {
                         self.tokens.metrics.settings_select_width,
                         cx,
                     ),
+                    #[cfg(not(target_family = "wasm"))]
+                    {
+                        use oxideterm_gpui_terminal::idle_keepalive_prompt::{Scope, button};
+                        let dispatch = self.dispatch.clone();
+                        let control = button(
+                            self.tokens,
+                            self.i18n,
+                            Scope::Global,
+                            Some(&settings.terminal.idle_keepalive),
+                            move |options, window, cx| {
+                                if let Some(options) = options {
+                                    dispatch(
+                                        SettingsWindowRequest::Edit(Box::new(move |settings| {
+                                            settings.terminal.idle_keepalive = options;
+                                        })),
+                                        window,
+                                        cx,
+                                    );
+                                }
+                            },
+                        );
+                        self.setting_row(
+                            "ssh.form.idle_keepalive",
+                            "ssh.form.idle_keepalive_global_hint",
+                            control,
+                            cx,
+                        )
+                    },
                 ];
                 self.settings_card(
                     "settings_view.terminal.input_keyboard",

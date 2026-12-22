@@ -452,6 +452,122 @@ fn ssh_search_refreshes_during_output(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn idle_keepalive_respects_session_activity_and_writes_exact_ssh_input(cx: &mut TestAppContext) {
+    use oxideterm_settings::{IdleKeepaliveMethod, TerminalIdleKeepalive};
+
+    let mut peer = ssh_peer::SshPeer::new();
+    let config = SshSessionConfig::from(peer.config.take().unwrap())
+        .with_runtime(peer.runtime.clone())
+        .with_registry(
+            peer.registry.clone(),
+            oxideterm_ssh::ConnectionConsumer::Terminal("idle-keepalive".into()),
+        );
+    let (pane, cx) = cx.add_window_view(move |window, cx| {
+        let mut pane = TerminalPane::new_ssh_with_preferences(
+            config,
+            TerminalUiPreferences::default(),
+            window,
+            cx,
+        )
+        .unwrap();
+        assert_eq!(pane.idle_keepalive_remaining(Instant::now()), None);
+        pane.preferences.idle_keepalive = TerminalIdleKeepalive {
+            enabled: true,
+            interval_minutes: 1,
+            method: IdleKeepaliveMethod::Enter,
+            command: String::new(),
+        };
+        pane
+    });
+    let timeout = Duration::from_secs(5);
+    let (sender, channel) = peer.ready.recv_timeout(timeout).unwrap();
+    peer.runtime
+        .block_on(sender.data(channel, b"prompt> ".to_vec()))
+        .unwrap();
+    let deadline = Instant::now() + timeout;
+    while !pane.read_with(cx, |pane, _| {
+        pane.terminal.lock().buffer_text().contains("prompt>")
+    }) {
+        assert!(Instant::now() < deadline, "SSH prompt missing");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let interval = Duration::from_secs(60);
+    pane.update(cx, |pane, cx| {
+        // Age the clocks, leaving real output queued for the same tick as the deadline.
+        let old = Instant::now() - interval;
+        pane.last_terminal_input = old;
+        pane.idle_keepalive_since = old;
+        pane.tick(cx);
+        assert!(pane.idle_keepalive_remaining(Instant::now()).unwrap() > Duration::from_secs(59));
+        pane.commit_text("pending", cx);
+        let now = pane.last_terminal_input;
+        pane.idle_keepalive_since = old;
+        let mode = pane.terminal.lock().mode();
+        assert_eq!(
+            pane.idle_keepalive_remaining(now + Duration::from_secs(59)),
+            Some(Duration::from_secs(1))
+        );
+        pane.send_idle_keepalive_if_due(now + interval, mode);
+        pane.send_user_protocol_bytes(b"\x03", cx);
+    });
+    // A premature or extra Enter would arrive before the cancellation or the next payload.
+    assert_eq!(peer.input.recv_timeout(timeout).unwrap().0, b"pending");
+    assert_eq!(peer.input.recv_timeout(timeout).unwrap().0, b"\x03");
+    for (method, expected) in [
+        (IdleKeepaliveMethod::Null, b"\0".as_slice()),
+        (IdleKeepaliveMethod::Enter, b"\r"),
+        (IdleKeepaliveMethod::Uptime, b" uptime\r"),
+        (IdleKeepaliveMethod::Custom, b" date +%s\r"),
+    ] {
+        pane.update(cx, |pane, cx| {
+            let application = pane.preferences.clone();
+            match method {
+                IdleKeepaliveMethod::Null => {
+                    let mut options = application.idle_keepalive.clone();
+                    options.method = method;
+                    pane.set_session_idle_keepalive(Some(options));
+                    let mut disabled = TerminalUiPreferenceOverrides::default();
+                    disabled.idle_keepalive = Some(Default::default());
+                    pane.set_preference_overrides(disabled, application, cx);
+                }
+                IdleKeepaliveMethod::Enter => {
+                    pane.set_session_idle_keepalive(None);
+                    assert_eq!(pane.idle_keepalive_remaining(Instant::now()), None);
+                    let mut global = application;
+                    global.idle_keepalive.enabled = true;
+                    global.idle_keepalive.interval_minutes = 1;
+                    pane.set_preference_overrides(Default::default(), global, cx);
+                }
+                IdleKeepaliveMethod::Uptime => {
+                    let mut connection = TerminalUiPreferenceOverrides::default();
+                    let mut options = application.idle_keepalive.clone();
+                    options.method = method;
+                    connection.idle_keepalive = Some(options);
+                    pane.set_preference_overrides(connection, application, cx);
+                }
+                IdleKeepaliveMethod::Custom => {
+                    let mut options = application.idle_keepalive.clone();
+                    options.method = method;
+                    options.command = " date +%s".into();
+                    pane.set_session_idle_keepalive(Some(options));
+                }
+            }
+            let old = Instant::now() - interval * 3;
+            pane.last_terminal_input = old;
+            pane.idle_keepalive_since = old;
+            pane.tick(cx);
+            pane.tick(cx);
+        });
+        assert_eq!(peer.input.recv_timeout(timeout).unwrap().0, expected);
+    }
+    pane.update(cx, |pane, _| {
+        pane.shutdown();
+        assert_eq!(pane.idle_keepalive_remaining(Instant::now()), None);
+    });
+    peer.stop();
+}
+
+#[gpui::test]
 fn exited_ssh_pane_requests_reconnect_only_for_enter_and_resumes_in_place(cx: &mut TestAppContext) {
     let mut peer = ssh_peer::SshPeer::new();
     let config = SshSessionConfig::from(peer.config.take().unwrap())

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 mod background_images;
+mod idle_keepalive;
 mod model;
 mod normalize;
 mod oxide_snapshot;
@@ -14,6 +15,7 @@ pub use background_images::{
     import_background_images, import_background_pack, is_managed_background_image,
     is_supported_background_image, list_background_images, remove_background_image,
 };
+pub use idle_keepalive::{IdleKeepaliveMethod, TerminalIdleKeepalive};
 pub use model::*;
 pub use normalize::{SanitizedSettings, sanitize_settings_value};
 pub use oxide_snapshot::{

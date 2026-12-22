@@ -631,6 +631,8 @@ impl Default for CursorTrailSettings {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalSettings {
+    #[serde(default)]
+    pub idle_keepalive: crate::TerminalIdleKeepalive,
     pub theme: String,
     #[serde(default)]
     pub system_themes: SystemThemeSettings,
@@ -889,6 +891,7 @@ impl TerminalSettings {
 impl Default for TerminalSettings {
     fn default() -> Self {
         Self {
+            idle_keepalive: crate::TerminalIdleKeepalive::default(),
             theme: DEFAULT_COLOR_THEME.to_string(),
             system_themes: SystemThemeSettings::default(),
             font_family: FontFamily::Jetbrains,

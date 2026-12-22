@@ -118,6 +118,8 @@ impl TerminalSemanticSchemeSource {
 
 #[derive(Clone)]
 pub struct TerminalUiPreferences {
+    pub idle_keepalive: oxideterm_settings::TerminalIdleKeepalive,
+    pub i18n: oxideterm_i18n::I18n,
     pub font_family: String,
     pub cjk_font_family: Option<String>,
     pub font_ligatures: bool,
@@ -202,6 +204,7 @@ pub struct TerminalUiPreferences {
 
 #[derive(Clone, Default)]
 pub struct TerminalUiPreferenceOverrides {
+    pub idle_keepalive: Option<oxideterm_settings::TerminalIdleKeepalive>,
     pub terminal_encoding: Option<TerminalEncoding>,
     pub backspace_sequence: Option<TerminalBackspaceSequence>,
     pub delete_sequence: Option<TerminalDeleteSequence>,
@@ -223,6 +226,9 @@ impl TerminalUiPreferenceOverrides {
         // These protocol-facing values belong to the terminal session. Apply
         // them after application defaults so later settings refreshes cannot
         // erase a saved host's explicit behavior.
+        if let Some(options) = &self.idle_keepalive {
+            preferences.idle_keepalive = options.clone();
+        }
         if let Some(terminal_encoding) = self.terminal_encoding {
             preferences.terminal_encoding = terminal_encoding;
         }
@@ -276,6 +282,8 @@ impl TerminalUiPreferences {
 impl Default for TerminalUiPreferences {
     fn default() -> Self {
         Self {
+            idle_keepalive: Default::default(),
+            i18n: Default::default(),
             font_family: TERMINAL_FONT.to_string(),
             cjk_font_family: None,
             font_ligatures: TERMINAL_FONT_LIGATURES,

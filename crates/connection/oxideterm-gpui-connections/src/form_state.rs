@@ -1864,6 +1864,16 @@ pub(crate) fn is_container_transport(transport: NewConnectionTransport) -> bool 
 }
 
 impl NewConnectionForm {
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn supports_idle_keepalive(&self) -> bool {
+        matches!(
+            self.transport,
+            NewConnectionTransport::Ssh
+                | NewConnectionTransport::Telnet
+                | NewConnectionTransport::Serial
+        )
+    }
+
     pub(crate) fn normalized_project_directory(&self) -> Option<String> {
         let path = self.default_project_directory.trim();
         (!path.is_empty()).then(|| path.to_owned())

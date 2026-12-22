@@ -2,6 +2,7 @@ mod app;
 mod background_cache;
 mod command_facts;
 mod cursor_trail;
+pub mod idle_keepalive_prompt;
 mod image_budget;
 mod modem_worker;
 mod privilege_prompt;

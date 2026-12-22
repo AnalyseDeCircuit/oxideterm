@@ -266,6 +266,8 @@ impl ConnectionTerminalBellPolicy {
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionTerminalOptions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_keepalive: Option<oxideterm_settings::TerminalIdleKeepalive>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encoding: Option<ConnectionTerminalEncoding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backspace_sequence: Option<ConnectionTerminalBackspaceSequence>,
@@ -289,7 +291,8 @@ pub struct ConnectionTerminalOptions {
 
 impl ConnectionTerminalOptions {
     pub fn inherits_application_defaults(&self) -> bool {
-        self.encoding.is_none()
+        self.idle_keepalive.is_none()
+            && self.encoding.is_none()
             && self.backspace_sequence.is_none()
             && self.delete_sequence.is_none()
             && self.semantic_scheme.is_none()

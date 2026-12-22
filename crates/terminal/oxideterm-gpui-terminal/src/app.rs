@@ -57,6 +57,7 @@ use oxideterm_terminal_recording::{
 };
 
 mod command_folding;
+mod idle_keepalive;
 mod image_animation;
 mod image_cache;
 mod ime;
@@ -668,6 +669,9 @@ pub struct TerminalPane {
     cursor_blink_terminal_enabled: bool,
     last_cursor_blink: Instant,
     last_terminal_input: Instant,
+    session_idle_keepalive: Option<oxideterm_settings::TerminalIdleKeepalive>,
+    idle_keepalive_since: Instant,
+    idle_keepalive_untracked_input: bool,
     last_terminal_activity: Instant,
     terminal_output_generation: u64,
     /// Paths dropped from the OS onto an SSH pane. The workspace drains this
@@ -1622,6 +1626,9 @@ impl TerminalPane {
             cursor_blink_terminal_enabled: false,
             last_cursor_blink: Instant::now(),
             last_terminal_input: initialized,
+            session_idle_keepalive: None,
+            idle_keepalive_since: initialized,
+            idle_keepalive_untracked_input: false,
             last_terminal_activity: Instant::now(),
             terminal_output_generation: 0,
             dropped_external_paths: Vec::new(),
@@ -2468,6 +2475,12 @@ impl TerminalPane {
         self.clear_terminal_hover(cx);
         let mut preferences = preferences;
         self.preference_overrides.apply_to(&mut preferences);
+        if self.session_idle_keepalive.is_none()
+            && self.preferences.idle_keepalive != preferences.idle_keepalive
+        {
+            self.idle_keepalive_since = Instant::now();
+            self.wake_terminal_scheduler();
+        }
         let fallback_changed = self.session_kind == TerminalSessionKind::SshPty
             && !self.shell_integration_status.detected
             && self.preferences.ssh_client_side_history_fallback
@@ -2800,6 +2813,7 @@ impl TerminalPane {
     }
 
     pub fn shutdown(&mut self) {
+        self.session_idle_keepalive = Some(Default::default());
         self.stop_line_paste();
         let mut terminal = self.terminal.lock();
         // A shell IDE owns this exact PTY until its agent has restored the shell.
@@ -3522,6 +3536,7 @@ impl TerminalPane {
                 self.observe_autosuggest_input_bytes(text.as_bytes(), cx);
             } else {
                 // Multi-line and binary pastes do not have one reliable shell submission boundary.
+                self.idle_keepalive_untracked_input = !submit_line_ending;
                 self.input_tracker.reset();
             }
             self.last_terminal_input = Instant::now();
@@ -4052,6 +4067,7 @@ impl TerminalPane {
             self.stop_line_paste();
         }
         self.input_locked = locked;
+        self.idle_keepalive_since = Instant::now();
         cx.notify();
     }
 
@@ -4205,8 +4221,11 @@ impl TerminalPane {
             self.mark_terminal_content_changed(cx);
         }
         // Focus, resize, and cursor changes invalidate rendering without receiving output.
-        if report.drained_bytes > 0 && !report.output_presented {
-            cx.emit(TerminalPaneEvent::OutputActivity);
+        if report.drained_bytes > 0 {
+            self.idle_keepalive_since = now;
+            if !report.output_presented {
+                cx.emit(TerminalPaneEvent::OutputActivity);
+            }
         }
     }
 
@@ -4285,6 +4304,7 @@ impl TerminalPane {
         if self.expire_editor_integration(mode, now) {
             cx.notify();
         }
+        self.send_idle_keepalive_if_due(now, mode);
     }
 
     fn next_maintenance_interval(&self) -> Option<Duration> {
@@ -4355,10 +4375,14 @@ impl TerminalPane {
                             .max(Duration::from_millis(50))
                     })
             });
-        match (base_interval, memory_refresh_remaining) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        [
+            base_interval,
+            memory_refresh_remaining,
+            self.idle_keepalive_remaining(now),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     pub(super) fn wake_terminal_scheduler(&self) {
@@ -4796,6 +4820,9 @@ impl TerminalPane {
                 self.kitty_file_transmission_prompt = None;
                 self.invalidate_drop_fallback_state();
                 self.terminal_exited = false;
+                self.idle_keepalive_since = Instant::now();
+                self.idle_keepalive_untracked_input = false;
+                self.input_tracker.reset();
                 self.ssh_reconnect_state = SshReconnectState::Idle;
                 self.win32_pressed_keys.clear();
                 self.tmux_prompt = None;
@@ -4981,6 +5008,7 @@ impl TerminalPane {
                 if self.ssh_client_side_history_fallback_active()
                     || event.kind == oxideterm_terminal::ShellIntegrationEventKind::PromptStart
                 {
+                    self.idle_keepalive_untracked_input = false;
                     self.input_tracker.reset();
                     self.autosuggest_selected_index = None;
                     self.autosuggest_dismissed_query = None;
@@ -5445,13 +5473,21 @@ impl TerminalPane {
         bytes: &[u8],
         _cx: &mut Context<Self>,
     ) -> Option<Zeroizing<String>> {
-        if !self.history_input_available(self.terminal.lock().mode()) {
+        let mode = self.terminal.lock().mode();
+        if !self.history_input_available(mode) {
+            // Even with history disabled, never submit a partially typed line.
+            // Keep only a flag, since the text may be private.
+            if self.supports_idle_keepalive() && shell_history_input_mode(mode) {
+                self.idle_keepalive_untracked_input =
+                    !matches!(bytes.last(), Some(b'\r' | b'\n' | 0x03 | 0x15));
+            }
             self.input_tracker.reset();
             self.autosuggest_prompt_active = false;
             self.autosuggest_selected_index = None;
             self.autosuggest_dismissed_query = None;
             return None;
         }
+        self.idle_keepalive_untracked_input = false;
         let previous_value = Zeroizing::new(self.input_tracker.value.clone());
         let previous_cursor = self.input_tracker.cursor_index;
         let command = self.input_tracker.apply_bytes(bytes);

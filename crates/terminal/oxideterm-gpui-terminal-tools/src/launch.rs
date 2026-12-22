@@ -48,6 +48,7 @@ pub fn terminal_preference_overrides(
     let highlight_rules =
         highlight_rule_set.map(|rule_set| terminal_highlight_rules(&rule_set.rules));
     TerminalUiPreferenceOverrides {
+        idle_keepalive: options.idle_keepalive,
         terminal_encoding: options.encoding.map(terminal_encoding_from_connection),
         backspace_sequence: options
             .backspace_sequence

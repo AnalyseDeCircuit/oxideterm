@@ -62,6 +62,8 @@ impl TerminalUiPreferences {
             });
         let session_log_settings = &terminal.session_log;
         TerminalUiPreferences {
+            idle_keepalive: terminal.idle_keepalive.clone(),
+            i18n: i18n.clone(),
             processing_failed_message: i18n.t("terminal.processing_failed"),
             reconnect_label: i18n.t("sessions.actions.reconnect"),
             reconnect_hint: i18n.t("terminal.reconnect_hint"),

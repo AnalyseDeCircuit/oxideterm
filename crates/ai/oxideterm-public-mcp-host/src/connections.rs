@@ -907,6 +907,7 @@ fn terminal_options(options: &PublicTerminalOptions) -> ConnectionTerminalOption
             }
         },
         bell_policy: Default::default(),
+        idle_keepalive: Default::default(),
     }
 }
 

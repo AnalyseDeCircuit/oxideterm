@@ -3095,6 +3095,13 @@ impl TerminalPane {
                         ];
                         let mut row_count = 2usize;
                         let mut sep_count = 0usize;
+                        let keepalive_label = self.supports_idle_keepalive().then(|| {
+                            self.preferences.i18n.t("ssh.form.idle_keepalive")
+                        });
+                        if let Some(label) = &keepalive_label {
+                            sub_labels.push(label.clone());
+                            row_count += 1;
+                        }
                         if can_open_shell_ide {
                             sub_labels
                                 .push(self.preferences.command_selection_labels.shell_ide.clone());
@@ -3168,6 +3175,32 @@ impl TerminalPane {
                                 },
                                 cx,
                             ))
+                            .when_some(keepalive_label, |sub_el, label| {
+                                sub_el.child(self.render_terminal_context_menu_item(
+                                    "lucide/clock.svg",
+                                    label,
+                                    self.terminal_exited,
+                                    |this, _, window, cx| {
+                                        this.dismiss_terminal_context_menu(cx);
+                                        let owner = cx.weak_entity();
+                                        crate::idle_keepalive_prompt::show(
+                                            this.theme.tokens,
+                                            &this.preferences.i18n,
+                                            crate::idle_keepalive_prompt::Scope::Session,
+                                            this.session_idle_keepalive.clone(),
+                                            Rc::new(move |options, _, cx| {
+                                                let _ = owner.update(cx, |pane, cx| {
+                                                    pane.set_session_idle_keepalive(options);
+                                                    cx.notify();
+                                                });
+                                            }),
+                                            window,
+                                            cx,
+                                        );
+                                    },
+                                    cx,
+                                ))
+                            })
                             .when(can_open_shell_ide, |sub_el| {
                                 sub_el.child(self.render_terminal_context_menu_item(
                                     "lucide/code-2.svg",

@@ -317,6 +317,10 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
                 "settings_view.terminal.backspace_sequence_hint",
                 "settings_view.terminal.delete_sequence",
                 "settings_view.terminal.delete_sequence_hint",
+                #[cfg(not(target_family = "wasm"))]
+                "ssh.form.idle_keepalive",
+                #[cfg(not(target_family = "wasm"))]
+                "ssh.form.idle_keepalive_global_hint",
             ],
         ),
         terminal_search_entry(

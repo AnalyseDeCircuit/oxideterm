@@ -1226,6 +1226,12 @@ mod tests {
             dedicated_new_terminal_connection: true,
             ssh_channel_strategy: SshChannelStrategy::DedicatedPerConsumer,
             terminal: ConnectionTerminalOptions {
+                idle_keepalive: Some(oxideterm_settings::TerminalIdleKeepalive {
+                    enabled: true,
+                    interval_minutes: 10,
+                    method: oxideterm_settings::IdleKeepaliveMethod::Uptime,
+                    command: String::new(),
+                }),
                 encoding: Some(ConnectionTerminalEncoding::Utf8),
                 backspace_sequence: Some(ConnectionTerminalBackspaceSequence::ControlH),
                 delete_sequence: Some(ConnectionTerminalDeleteSequence::Delete),
@@ -1238,6 +1244,10 @@ mod tests {
         };
         let serialized = serde_json::to_value(&options).unwrap();
         assert_eq!(serialized["terminal"]["encoding"], "utf-8");
+        assert_eq!(
+            serialized["terminal"]["idleKeepalive"],
+            serde_json::json!({"enabled": true, "intervalMinutes": 10, "method": "uptime"})
+        );
         assert_eq!(serialized["terminal"]["backspaceSequence"], "controlH");
         assert_eq!(serialized["terminal"]["deleteSequence"], "delete");
         assert_eq!(serialized["terminal"]["semanticScheme"], "conservative");
@@ -1271,6 +1281,14 @@ mod tests {
             DEFAULT_SSH_CONNECT_TIMEOUT_SECONDS
         );
         assert!(legacy.terminal.inherits_application_defaults());
+        let disabled: ConnectionOptions = serde_json::from_value(serde_json::json!({
+            "terminal": {"idleKeepalive": {"enabled": false}}
+        }))
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(disabled).unwrap()["terminal"]["idleKeepalive"]["enabled"],
+            false
+        );
         assert!(!legacy.dedicated_new_terminal_connection);
         assert_eq!(legacy.ssh_channel_strategy, SshChannelStrategy::Multiplexed);
         assert_eq!(

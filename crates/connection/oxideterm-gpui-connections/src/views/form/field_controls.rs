@@ -8854,6 +8854,43 @@ impl ConnectionFormView {
         if let Some(row) = ble_local_echo_row {
             grid = grid.child(self.form_hairline()).child(row);
         }
+        #[cfg(not(target_family = "wasm"))]
+        if self
+            .connection_form_state(cx)
+            .form
+            .as_ref()
+            .is_some_and(NewConnectionForm::supports_idle_keepalive)
+        {
+            use oxideterm_gpui_terminal::idle_keepalive_prompt::{Scope, button};
+            let owner = cx.weak_entity();
+            let control = button(
+                &self.tokens,
+                &self.i18n,
+                Scope::Connection,
+                terminal.idle_keepalive.as_ref(),
+                move |options, _, cx| {
+                    let _ = owner.update(cx, |this, cx| {
+                        this.update_connection_form_state(cx, |state| {
+                            if let Some(form) = state.form.as_mut() {
+                                form.terminal.idle_keepalive = options;
+                                form.error = None;
+                            }
+                        });
+                        cx.notify();
+                    });
+                },
+            );
+            grid = grid.child(self.form_hairline()).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .text_size(px(self.tokens.metrics.ui_text_sm))
+                    .child(self.i18n.t("ssh.form.idle_keepalive"))
+                    .child(control),
+            );
+        }
         grid.into_any_element()
     }
 

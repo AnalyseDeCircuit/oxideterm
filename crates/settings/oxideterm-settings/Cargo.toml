@@ -18,12 +18,12 @@ sys-locale.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 web-time.workspace = true
+zeroize.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 oxideterm-audit.workspace = true
 oxideterm-atomic-file.workspace = true
 oxideterm-portable-runtime.workspace = true
-zeroize.workspace = true
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 uuid = { workspace = true, features = ["js"] }
