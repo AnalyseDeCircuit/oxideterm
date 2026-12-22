@@ -1,21 +1,14 @@
-//! A group begins with a primary value and includes all its colon subparameters.
-//! The wire limit counts values, not groups; empty fields occupy a slot too.
+//! Each slot holds one value, including empty fields. A set bit joins that
+//! slot to the next one. Plain semicolon lists need no per-group metadata.
 
-pub(super) const MAX_PARAMS: usize = 32;
+pub(super) const MAX_PARAMS: usize = u32::BITS as usize;
 
 pub struct Params<'a> {
     values: &'a [u16],
-    widths: &'a [u8],
+    joins: u32,
 }
 
 impl<'a> Params<'a> {
-    #[inline]
-    pub(super) fn new((values, widths): (&'a [u16], &'a [u8])) -> Self {
-        debug_assert_eq!(values.len(), widths.len());
-        debug_assert!(values.len() <= MAX_PARAMS);
-        Self { values, widths }
-    }
-
     #[inline]
     pub fn len(&self) -> usize {
         self.values.len()
@@ -27,14 +20,14 @@ impl<'a> Params<'a> {
     }
 
     #[inline]
-    pub fn iter(&self) -> ParamsIter<'_> {
-        ParamsIter { params: self, index: 0 }
+    pub fn iter(&self) -> ParamsIter<'a> {
+        ParamsIter { rest: self.values, joins: self.joins }
     }
 }
 
 pub struct ParamsIter<'a> {
-    params: &'a Params<'a>,
-    index: usize,
+    rest: &'a [u16],
+    joins: u32,
 }
 
 impl<'a> Iterator for ParamsIter<'a> {
@@ -42,28 +35,35 @@ impl<'a> Iterator for ParamsIter<'a> {
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        let start = self.index;
-        let width = *self.params.widths.get(start)? as usize;
-        debug_assert_ne!(width, 0);
-        self.index += width;
-        Some(&self.params.values[start..self.index])
+        if self.rest.is_empty() {
+            return None;
+        }
+        let width = if self.joins == 0 {
+            1
+        } else {
+            let width = self.joins.trailing_ones() + 1;
+            // A colon group can fill all 32 slots.
+            self.joins = self.joins.checked_shr(width).unwrap_or(0);
+            width as usize
+        };
+        let (group, rest) = self.rest.split_at(width);
+        self.rest = rest;
+        Some(group)
     }
 }
 
-/// Reused across speculative records. Widths inside a group need no clearing:
-/// only the start of a completed group is ever read.
+/// Reused by the stream parser and by the speculative record cursor.
 #[derive(Default)]
 pub struct ParamBuffer {
     values: [u16; MAX_PARAMS],
-    widths: [u8; MAX_PARAMS],
-    start: usize,
+    joins: u32,
     len: usize,
 }
 
 impl ParamBuffer {
     #[inline]
     pub(super) fn clear(&mut self) {
-        self.start = 0;
+        self.joins = 0;
         self.len = 0;
     }
 
@@ -75,17 +75,16 @@ impl ParamBuffer {
     #[inline]
     pub(super) fn push(&mut self, value: u16, continues: bool) {
         self.values[self.len] = value;
-        self.len += 1;
-        // Only finished groups can be observed by the speculative reader.
-        if !continues {
-            self.widths[self.start] = (self.len - self.start) as u8;
-            self.start = self.len;
+        if continues {
+            self.joins |= 1 << self.len;
         }
+        self.len += 1;
     }
 
     #[inline]
     pub(super) fn completed(&self) -> Params<'_> {
-        debug_assert_eq!(self.start, self.len);
-        Params::new((&self.values[..self.len], &self.widths[..self.len]))
+        // An overflow after a trailing colon still reports the truncated
+        // group to observers, with the ignore flag set by the parser.
+        Params { values: &self.values[..self.len], joins: self.joins & (u32::MAX >> 1) }
     }
 }

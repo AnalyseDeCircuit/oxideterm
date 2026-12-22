@@ -68,6 +68,8 @@ impl StreamBoundary {
     pub fn advance(&mut self, bytes: &[u8]) {
         struct Ignore;
         impl EventSink for Ignore {
+            const CAPTURE_OSC: bool = false;
+
             fn print(&mut self, _: char) {}
             fn print_text(&mut self, _: &str) {}
             fn print_indexed_lines(&mut self, _: &str, _: &[usize], _: Option<usize>) {}
@@ -101,6 +103,8 @@ struct PrintableTextCollector<'a> {
 }
 
 impl EventSink for PrintableTextCollector<'_> {
+    const CAPTURE_OSC: bool = false;
+
     fn print(&mut self, character: char) {
         self.output.push(character);
     }

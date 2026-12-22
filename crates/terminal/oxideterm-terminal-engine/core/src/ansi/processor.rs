@@ -156,6 +156,11 @@ where
     }
 
     #[inline]
+    fn apc(&mut self, event: crate::parser::Apc<'_>) {
+        self.handler.apc(event);
+    }
+
+    #[inline]
     fn csi_dispatch(
         &mut self, params: &Params<'_>, intermediates: &[u8], ignore: bool, action: char,
     ) {

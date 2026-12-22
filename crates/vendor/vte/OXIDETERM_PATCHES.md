@@ -17,6 +17,15 @@ The original licenses, Cargo.toml.orig and upstream metadata remain here.
 
 ## Local Patch Inventory
 
+- P2–P4: Engine Core uses this fork as a development-only reference.
+  The [engine scanner](../../terminal/oxideterm-terminal-engine/core/src/parser/backend.rs)
+  retains the Ground and vector optimizations from OxideTerm revision
+  `fe40ce349` and owns its parameter storage, control transitions and string
+  recovery. Keep the fork independent for differential testing and vt100.
+  The [contract](../../terminal/oxideterm-terminal-engine/PARSER_CONTRACT.md)
+  records a reference over-consumption bug after split two-byte scalars.
+  The entries below describe the fork, not the current engine dependency graph.
+
 - E6–E10 moved the interpreter, Handler contract, modes, REP state, sync
   buffering and all 25 ANSI tests from `src/ansi.rs` to the engine core's
   [ANSI modules](../../terminal/oxideterm-terminal-engine/core/src/ansi/).
@@ -25,8 +34,8 @@ The original licenses, Cargo.toml.orig and upstream metadata remain here.
   uses [terminal attributes](../../terminal/oxideterm-terminal-engine/attributes/)
   directly. Do not restore a second interpreter when refreshing this fork.
 - The active manifest no longer offers the ANSI and serde features or pulls in
-  display types, mode flags, logging, cursor icons or clocks. Only arrayvec and
-  memchr remain as normal dependencies.
+  display types, mode flags, logging, cursor icons or clocks. The remaining
+  normal dependencies are arrayvec, memchr and simdutf8.
 - `Parser::at_boundary` checks Ground and the partial UTF-8 length without
   advancing the input. The engine uses it for Mosh screen diff boundaries.
 

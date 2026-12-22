@@ -37,7 +37,7 @@ and credit Alacritty as adapted source, independently of Cargo dependency discov
 - The [ANSI interpreter](core/src/ansi/mod.rs) was adapted separately from
   `alacritty/vte` 0.15.0, revision `3b3da71c34cc1256c7e20981cf03f8eb95e08ffc`.
   Its source file carries an Apache-2.0 notice. See the [VTE patch inventory](../../vendor/vte/OXIDETERM_PATCHES.md)
-  for the remaining byte parser and the [display attributes](attributes/).
+  for the reference scanner and the [display attributes](attributes/).
 
 ## Reference data and measurements (E19)
 
@@ -60,8 +60,16 @@ Paths below are relative to [Engine Core](core/).
 
 - P0–P1: [the parser contract](PARSER_CONTRACT.md) separates the streaming
   backend from engine-owned parameter groups, event callbacks and shell
-  continuation. Only `src/parser/backend.rs` talks directly to VTE. Normal
-  CSI and DCS borrow its tables; speculative SGR writes into engine scratch.
+  continuation. In P1 the adapter borrowed VTE parameter tables.
+- P2–P4: `src/parser/backend/ground.rs` and `scan.rs` adapt the printable
+  probes, indexed batches and SIMD kernels from the OxideTerm VTE fork
+  at `fe40ce349` (src/lib.rs and src/scan.rs). The engine now owns UTF-8
+  continuation, ESC and shared CSI/DCS headers, the colon mask, borrowed
+  SGR cursor, OSC slices and opaque string recovery. The core depends on
+  VTE only for differential tests, not for its production scanner.
+  P4 streams unclaimed APC payloads as borrowed runs, preserves split ST
+  through shell replay and drops oversized OSC without dispatching a prefix.
+  Only the graphics ingress interprets Kitty images.
 
 - `src/screen/handler.rs` reports saved-history clears at semantic dispatch,
   not via an independent raw CSI search. Indexed CRLF batches feed one scroll
@@ -78,7 +86,7 @@ Paths below are relative to [Engine Core](core/).
   padding without materializing it or dropping colored blanks.
 - E40–E44: uniform colored backgrounds reuse text runs, with an independent
   default trailing cell and no extra inline header. Wide-pair validation produces
-  the text run layout. The ANSI performer borrows SGR records from VTE,
+  the text run layout. The ANSI performer borrows SGR records from the byte scanner,
   applies the same attributes as scalar CSI dispatch, and shares the existing
   scroll and damage path. Hyperlinks, independent underline colors, wrapping
   and non-record controls retain normal dispatch.
@@ -88,7 +96,7 @@ Paths below are relative to [Engine Core](core/).
 - `src/screen/handler.rs` implements `Handler::input_text` and `Handler::input_ascii`.
 - The fast path is restricted to the ASCII charset, line-wrap mode, overwrite
   mode, single-column printable ASCII, and destinations without wide-cell
-  metadata. The ASCII callback reuses VTE's classification. Unsupported terminal
+  metadata. The ASCII callback reuses the byte scanner's classification. Unsupported terminal
   state resumes the scalar `input` path.
 - Batched cells clone the current cursor template, preserve hyperlink and style
   state, and keep cursor wrapping, scrolling, and damage behavior equivalent to

@@ -11,7 +11,7 @@ oxideterm-terminal (会话)       oxideterm-terminal-emulator (快照 / Web)
                     ↓                 ↓
                     ↓       oxideterm-terminal-graphics
                     ↓                 ↓
-                  oxideterm-terminal-engine-core → VTE（内部解析实现）
+                  oxideterm-terminal-engine-core → 内置字节解析器
                     ↑
         oxideterm-pty（仅原生进程与 PTY）
 ```
@@ -65,13 +65,13 @@ oxideterm-terminal (会话)       oxideterm-terminal-emulator (快照 / Web)
 
 屏幕、历史、事件、选区和锁来自引擎；[显示属性](attributes/src/lib.rs)由解析器、图形和快照共同引用，不在单元格热路径做转换。[流观察器](core/src/stream.rs)只向日志提供可打印文本，向 Mosh 状态同步提供控制序列与 UTF-8 边界。解析器对象和回调协议留在引擎内部。
 
-[原生 PTY](../oxideterm-pty/src/lib.rs)保留 Unix、ConPTY、子进程退出和轮询令牌。桌面会话负责调度它，Web 不依赖它。VTE 仍是引擎内部使用的解析器，变更见[清单](../../vendor/vte/OXIDETERM_PATCHES.md)。
+[原生 PTY](../oxideterm-pty/src/lib.rs)保留 Unix、ConPTY、子进程退出和轮询令牌。桌面会话负责调度它，Web 不依赖它。Engine Core 仅在差分测试中使用 VTE，来源与变更见[清单](../../vendor/vte/OXIDETERM_PATCHES.md)。
 
 ## ANSI 控制语义（E6–E10）
 
-`TerminalParser` 持有 [ANSI Processor](core/src/ansi/processor.rs)。[字节解析器](core/src/parser/backend.rs)暂用 VTE 做流式扫描，通过引擎的借用式事件和参数接口分派。Processor 将事件解释为 [Handler](core/src/ansi/handler.rs) 操作，由[屏幕](core/src/screen/handler.rs)执行。本地终端、参考用例和历史基准使用同一套控制语义。修改控制语义时从 [ansi](core/src/ansi/mod.rs) 入手，不需要修改 VTE。
+`TerminalParser` 持有 [ANSI Processor](core/src/ansi/processor.rs)。[字节解析器](core/src/parser/backend.rs)负责流式扫描、跨片恢复与批量分派，通过引擎的借用式事件和参数接口分派。Processor 将事件解释为 [Handler](core/src/ansi/handler.rs) 操作，由[屏幕](core/src/screen/handler.rs)执行。本地终端、参考用例和历史基准使用同一套控制语义。修改控制语义时从 [ansi](core/src/ansi/mod.rs) 入手，不需要修改 VTE。
 
-[字节解析器兼容合同](PARSER_CONTRACT.md)列出 P0–P1 的状态归属、快路径、语料覆盖与差分验收方法。
+[字节解析器兼容合同](PARSER_CONTRACT.md)列出 P0–P4 的状态归属、快路径、语料覆盖与差分验收方法。
 
 | 控制序列 | 处理范围 |
 | --- | --- |
@@ -86,7 +86,7 @@ xterm `modifyOtherKeys` 支持设置（`CSI > 4 ; Ps m`，级别 0、1、2）、
 以下三个回调沿用空实现：`OSC 22`（鼠标指针）、`CSI Ps ; Ps SP k`（字符显示方向）、`CSI ? 5 W`（重设制表位）。识别这些序列不会启用对应功能。
 
 - 已验证的输入通过 `advance_utf8_until_terminated` 直接消费原切片。遇到同步开始序列时按精确字节数停下；跨字符边界或重放自有缓冲时用字节路径。短 SGR 仍走同一 CSI 解释器。
-- 行尾偏移从 VTE 借给 Handler，屏幕按偏移取行；REP 从同一组偏移反向跳过空行，保留最后一个可打印字符。只有未提供行索引的直接调用需要重新定位行尾。
+- 行尾偏移从解析器借给 Handler，屏幕按偏移取行；REP 从同一组偏移反向跳过空行，保留最后一个可打印字符。只有未提供行索引的直接调用需要重新定位行尾。
 - [ANSI 同步](core/src/ansi/synchronized.rs)和[图文同步](../oxideterm-terminal-graphics/src/graphics/ingress.rs)共用 DEC 2026 起止标记、150 ms 超时和 2 MiB 上限，各自拥有缓冲和截止时间。引擎按较早的截止时间唤醒；ANSI 结束同步后最多保留 64 KiB 缓冲容量。
 
 ## 控制序列与图文混排（E11–E16）
@@ -96,7 +96,7 @@ xterm `modifyOtherKeys` 支持设置（`CSI > 4 ; Ps m`，级别 0、1、2）、
 - **E13 · OSC**：完整帧借用原文，图形入口先识别 iTerm2 图片。普通帧经解码后仍是同一切片时，[Shell](core/src/parser.rs) 和显示宿主复用帧边界；跨包才暂存，编码转换后重新识别。Shell 保留 7719 隔离和录制过滤，未消费的帧交给 ANSI。图形入口按原约定把 ST 转为 BEL；直接进入 Shell 的流保留原终止符。含 C0、未完成的字节状态或待提交的 ANSI 帧仍走流式解析。
 - **E14 · 复合 SGR**：短数字参数与冒号子参数直接填入原参数表。分片、长数字、溢出与其他控制指令从未消费的位置继续；颜色和属性仍只由 [SGR 解释器](core/src/ansi/sgr.rs) 决定。
 - **E15 · 回调生命周期**：普通文本、完整的七位 DCS/APC 和同步回放可以直接借用。回调返回前先应用光标和图形事件；跨包重组、改写终止符和需要延长临时缓冲生命周期的收集接口仍保留必要的复制。
-- **E16 · 缓冲回收**：VTE 在完成 OSC 分派后释放容量超过 64 KiB 的动态缓冲，不截断消息。固定容量的 no_std 路径不变。
+- **E16 · 缓冲回收**：解析器在完成 OSC 分派后释放容量超过 64 KiB 的动态缓冲，这是回收阈值。P4 对普通 OSC 元数据设 1 MiB 输入上限，OSC 52 为 128 MiB，超限整帧丢弃。
 
 ## 批次内复用（R0–R6）
 
@@ -115,7 +115,7 @@ xterm `modifyOtherKeys` 支持设置（`CSI > 4 ; Ps m`，级别 0、1、2）、
 
 ## 带样式的行批处理（E39–E46）
 
-- 屏幕底部从第零列开始的 ASCII 日志可以跨 SGR 批写。VTE 只提供完整参数、文本和 CRLF，属性由同一套 ANSI 解释器处理。每批最多借用 256 段文本，每行预读至多 16 条 SGR。换行时清屏背景色变化、折行、超链接、独立下划线颜色或其他控制序列会结束批次，未提交的行交回普通解析。
+- 屏幕底部从第零列开始的 ASCII 日志可以跨 SGR 批写。字节解析器只提供完整参数、文本和 CRLF，属性由同一套 ANSI 解释器处理。每批最多借用 256 段文本，每行预读至多 16 条 SGR。换行时清屏背景色变化、折行、超链接、独立下划线颜色或其他控制序列会结束批次，未提交的行交回普通解析。
 - 首行沿用光标覆盖和宽字符修复；后续行复用批量滚动、损伤与选区处理。屏外行可直接编码为带前景色、背景色的 ASCII 或分段历史，末尾默认空格不会继承正文颜色。复杂样式保留原有的按成本选择存储格式的路径。
 - 用历史基准的 `--batch-lines` 比较 4 KiB 和 16 KiB 分片的批滚、直写、堆占用和吞吐；`--plain`、`--ansi`、`--unicode`、`--long-csi` 测量内核而非应用 PTY。应用侧仍用 `benchmark/benchmark.sh` 做独立对比。
 
@@ -132,8 +132,8 @@ cargo bench --locked -p oxideterm-terminal-engine-core --features bench --bench 
 
 ## 文本扫描与图形负载（E20–E25）
 
-- **E20 / E23**：原始输入先找可打印 ASCII 和 CRLF 行边界，遇到 ESC 直接分派。非 ASCII 或其他控制字符只在未分类的余段寻找 ESC，非法字节不会触发对整个余段的重复搜索。已验证文本沿用直接分派入口。向量路径和回退条件见 [VTE 补丁记录](../../vendor/vte/OXIDETERM_PATCHES.md)。
-- **E21 / E22**：跨片 APC、DCS 和 OSC 各自按协议边界批量追加。APC 遇 ESC 停止，DCS 还处理 CAN、SUB 和 C1 ST，图形入口的 OSC 遇 BEL 或 ESC 停止。VTE 解释 OSC 时另行处理 C0 和参数分隔符。容量边界、取消、光标与图文事件顺序仍由原状态机处理。
+- **E20 / E23**：原始输入先找可打印 ASCII 和 CRLF 行边界，遇到 ESC 直接分派。非 ASCII 或其他控制字符只在未分类的余段寻找 ESC，非法字节不会触发对整个余段的重复搜索。已验证文本沿用直接分派入口。向量路径和回退条件见 [扫描实现](core/src/parser/backend/scan.rs)。
+- **E21 / E22**：跨片 APC、DCS 和 OSC 各自按协议边界批量追加。APC 和 DCS 在 CAN、SUB 或 ESC 处停止，DCS 还处理 C1 ST，图形入口的 OSC 遇 BEL 或 ESC 停止。字节解析器解释 OSC 时另行处理 C0 和参数分隔符。容量边界、取消、光标与图文事件顺序仍由原状态机处理。
 - **E24**：编码探测和原始输入使用能报告错误位置的 UTF-8 校验。测宽时在混排行的双宽区间起点也尝试向量测量，沿用行描述符中的区间，不分配 UTF-32 整行缓冲。
 - **E25**：OSC 52、Kitty、iTerm2 共用严格填充的标准 Base64 引擎。Kitty 多包传输按完整四元组增量解码，保留不足四字节的尾部。只在最终包发布图像或报告编码错误。重置、关闭和删除将释放会话内的解码缓冲；本地文件读取仍须先授权。单个跨 PTY 读取的 APC 仍由图形入口组帧。
 

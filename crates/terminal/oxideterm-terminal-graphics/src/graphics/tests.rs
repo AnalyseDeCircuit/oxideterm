@@ -192,6 +192,22 @@ mod tests {
         assert!(
             matches!(&segments[..], [TerminalGraphicsSegment::Event(TerminalGraphicsEvent::Respond(_)), TerminalGraphicsSegment::Terminal(bytes)] if bytes.as_ref() == b"tail")
         );
+
+        // The complete-frame probe and the streaming route must both stop
+        // at cancellation or a new ESC, without issuing a Kitty response.
+        for cancel in [&b"\x18"[..], b"\x1a", b"\x1b[0m"] {
+            let wire = [b"\x1b_Ga=q,i=7,f=24,s=1,v=1;AAAA".as_slice(), cancel, b"tail"].concat();
+            let expected = if cancel.len() == 1 { &b"tail"[..] } else { b"\x1b[0mtail" };
+            for cut in 0..=wire.len() {
+                let mut output = Vec::new();
+                for chunk in [&wire[..cut], &wire[cut..]] {
+                    let result = ingress.advance(chunk, cursor());
+                    assert!(result.events.is_empty(), "cut {cut}");
+                    output.extend(result.terminal_bytes);
+                }
+                assert_eq!(output, expected, "cut {cut}");
+            }
+        }
     }
 
     #[test]

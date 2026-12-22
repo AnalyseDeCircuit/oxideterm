@@ -1,8 +1,20 @@
 use super::{Params, SgrLines};
 
+/// Opaque application commands not consumed by graphics ingress. Data is
+/// borrowed from each input fragment; only End commits the command.
+pub enum Apc<'a> {
+    Begin,
+    Data(&'a [u8]),
+    End,
+    Cancel,
+}
+
 /// Events borrow this call's input or parser scratch space. Default observers
 /// discard controls and opaque payloads rather than rendering them as text.
 pub(crate) trait EventSink {
+    /// Stream observers can track boundaries without buffering titles or clipboard data.
+    const CAPTURE_OSC: bool = true;
+
     fn print(&mut self, c: char);
     fn print_text(&mut self, text: &str);
 
@@ -21,6 +33,7 @@ pub(crate) trait EventSink {
     fn esc_dispatch(&mut self, _intermediates: &[u8], _ignore: bool, _byte: u8) {}
     fn csi_dispatch(&mut self, _params: &Params<'_>, _intermediates: &[u8], _ignore: bool, _action: char) {}
     fn osc_dispatch(&mut self, _fields: &[&[u8]], _bell_terminated: bool) {}
+    fn apc(&mut self, _event: Apc<'_>) {}
     fn hook(&mut self, _params: &Params<'_>, _intermediates: &[u8], _ignore: bool, _action: char) {}
     fn put(&mut self, _byte: u8) {}
     fn unhook(&mut self) {}

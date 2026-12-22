@@ -36,7 +36,9 @@ graphics event loop and compatibility fixtures derived from alacritty_terminal
 Source: https://github.com/alacritty/alacritty/tree/94e7c8874e526b1e67b349d9ba30ddf81669119e/alacritty_terminal
 Licensed under the Apache License, Version 2.0. The license text is shipped
 as ALACRITTY-LICENSE-APACHE. See crates/terminal/oxideterm-terminal-engine/UPSTREAM.md
-for the modification history and the separately maintained VTE parser.
+for the modification history. Engine Core also includes the ANSI interpreter
+and adapted scanning code from alacritty/vte 0.15.0 (Apache-2.0).
+Source: https://github.com/alacritty/vte/tree/3b3da71c34cc1256c7e20981cf03f8eb95e08ffc
 
 Lucide
 Copyright (c) 2020, Lucide Contributors.

@@ -7,6 +7,7 @@ mod tests;
 
 pub use backend::SgrLines;
 pub(crate) use backend::ByteParser;
+pub use events::Apc;
 pub(crate) use events::EventSink;
 pub use params::{ParamBuffer, Params, ParamsIter};
 use state::{CapturedOsc, OscCapture, ShellState, is_private_oxideterm_osc};

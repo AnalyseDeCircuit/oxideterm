@@ -9399,6 +9399,7 @@ dependencies = [
  "regex-automata",
  "serde",
  "serde_json",
+ "simdutf8",
  "unicode-segmentation",
  "unicode-width",
  "vte",

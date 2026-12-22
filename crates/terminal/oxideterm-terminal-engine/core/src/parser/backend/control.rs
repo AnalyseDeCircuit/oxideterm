@@ -1,0 +1,250 @@
+//! Shared ESC, CSI and DCS entry handling. The screen, not the scanner,
+//! interprets parameter groups and owns the effects of committed SGR rows.
+
+use super::ground::MIN_BATCH_LINES_BYTES;
+use super::scan::printable_ascii_prefix;
+use super::{Apc, ByteParser, EventSink, ParamBuffer, Phase, State};
+use crate::parser::Params;
+
+/// Leave the final value pending until the caller knows whether the next
+/// byte is a final, a fourth digit, an intermediate or an embedded C0.
+/// Most SGR runs spend their time here: consume a field and its separator
+/// together, without a state dispatch or saturating arithmetic per digit.
+#[inline]
+fn short_fields(params: &mut ParamBuffer, bytes: &[u8]) -> (usize, u16) {
+    let mut i = 0;
+    loop {
+        let tail = &bytes[i..];
+        let mut value = 0;
+        if let Some(&first) = tail.first() && first.is_ascii_digit() {
+            value = (first - b'0') as u16;
+            i += 1;
+            if let Some(&second) = tail.get(1) && second.is_ascii_digit() {
+                value = value * 10 + (second - b'0') as u16;
+                i += 1;
+                if let Some(&third) = tail.get(2) && third.is_ascii_digit() {
+                    value = value * 10 + (third - b'0') as u16;
+                    i += 1;
+                }
+            }
+        }
+        let Some(&sep @ (b';' | b':')) = bytes.get(i) else { return (i, value) };
+        params.push(value, sep == b':');
+        i += 1;
+        if params.is_full() {
+            return (i, 0);
+        }
+    }
+}
+
+/// A copy is a checkpoint. The consumer commits only whole records.
+#[derive(Clone, Copy)]
+pub struct SgrLines<'a> {
+    bytes: &'a [u8],
+    prefix: usize,
+}
+
+impl<'a> SgrLines<'a> {
+    #[inline]
+    pub(super) fn dispatch(sink: &mut impl EventSink, bytes: &'a [u8], prefix: usize) -> usize {
+        let mut cursor = Self { bytes, prefix };
+        sink.print_sgr_lines(&mut cursor);
+        bytes.len() - cursor.bytes.len()
+    }
+
+    #[inline]
+    pub fn take_ascii(&mut self) -> &'a str {
+        let n = match std::mem::take(&mut self.prefix) {
+            0 => printable_ascii_prefix(self.bytes),
+            n => n,
+        };
+        let (text, tail) = self.bytes.split_at(n);
+        self.bytes = tail;
+        // SAFETY: the cursor and its initial prefix both use printable_ascii_prefix.
+        unsafe { std::str::from_utf8_unchecked(text) }
+    }
+
+    #[inline]
+    pub fn take_sgr<'p>(&mut self, params: &'p mut ParamBuffer) -> Option<Params<'p>> {
+        let body = self.bytes.strip_prefix(b"\x1b[")?;
+        params.clear();
+        let (n, value) = short_fields(params, body);
+        if body.get(n) != Some(&b'm') || params.is_full() {
+            return None;
+        }
+        params.push(value, false);
+        self.bytes = &body[n + 1..];
+        Some(params.completed())
+    }
+
+    #[inline]
+    pub fn take_crlf(&mut self) -> bool {
+        let Some(rest) = self.bytes.strip_prefix(b"\r\n") else { return false };
+        self.bytes = rest;
+        true
+    }
+}
+
+impl ByteParser {
+    #[inline]
+    pub(super) fn start_escape(&mut self) {
+        self.intermediates.clear();
+        self.ignored = false;
+        self.state = State::Escape;
+    }
+
+    #[inline]
+    pub(super) fn enter_escape_from_ground(
+        &mut self, sink: &mut impl EventSink, bytes: &[u8], pos: usize,
+    ) -> usize {
+        self.start_escape();
+        if bytes.get(pos + 1) == Some(&b'[') {
+            let body = &bytes[pos + 2..];
+            self.params.clear();
+            let (used, value) = short_fields(&mut self.params, body);
+            let end = pos + 2 + used;
+            if let Some(&action @ 0x40..=0x7e) = bytes.get(end) && !self.params.is_full() {
+                self.params.push(value, false);
+                self.state = State::Ground;
+                sink.csi_dispatch(&self.params.completed(), &[], false, action as char);
+                let rest = &bytes[end + 1..];
+                if action == b'm' && rest.len() >= MIN_BATCH_LINES_BYTES && !sink.terminated() {
+                    return end + 1 + SgrLines::dispatch(sink, rest, 0);
+                }
+                return end + 1;
+            }
+            self.value = value;
+            self.state = State::Csi(if used == 0 { Phase::Entry } else { Phase::Parameters });
+            end
+        } else {
+            pos + 1
+        }
+    }
+
+    #[inline]
+    pub(super) fn cancel_or_escape(&mut self, sink: &mut impl EventSink, byte: u8) {
+        if byte == 0x1b {
+            self.start_escape();
+        } else {
+            debug_assert!(matches!(byte, 0x18 | 0x1a));
+            self.state = State::Ground;
+            sink.execute(byte);
+        }
+    }
+
+    fn collect(&mut self, byte: u8) {
+        self.ignored |= self.intermediates.try_push(byte).is_err();
+    }
+
+    pub(super) fn escape<S: EventSink>(&mut self, sink: &mut S, bytes: &[u8]) -> usize {
+        let byte = bytes[0];
+        if self.state == State::ApcEscape {
+            // A split ST must commit exactly once. A different final starts
+            // another escape sequence; keep the ordinary ESC dispatch below.
+            sink.apc(if byte == b'\\' { Apc::End } else { Apc::Cancel });
+            self.state = State::Escape;
+        }
+        match byte {
+            0x18 | 0x1a | 0x1b => self.cancel_or_escape(sink, byte),
+            0..=0x1f => sink.execute(byte),
+            0x20..=0x2f => self.collect(byte),
+            b'[' | b'P' if self.intermediates.is_empty() => {
+                self.params.clear();
+                self.value = 0;
+                self.state = if byte == b'[' { State::Csi(Phase::Entry) } else { State::Dcs(Phase::Entry) };
+            },
+            b']' if self.intermediates.is_empty() => {
+                self.state = if S::CAPTURE_OSC { State::Osc } else { State::DiscardOsc };
+            },
+            b'_' if self.intermediates.is_empty() => {
+                sink.apc(Apc::Begin);
+                self.state = State::Apc;
+            },
+            b'X' | b'^' if self.intermediates.is_empty() => self.state = State::IgnoreString,
+            0x30..=0x7e => {
+                sink.esc_dispatch(&self.intermediates, self.ignored, byte);
+                self.state = State::Ground;
+            },
+            _ => (),
+        }
+        1
+    }
+
+    /// CSI and DCS share a header grammar. CSI executes embedded controls;
+    /// DCS ignores them and waits for a string boundary after invalid headers.
+    pub(super) fn header<const DCS: bool>(
+        &mut self, sink: &mut impl EventSink, mut phase: Phase, bytes: &[u8],
+    ) -> usize {
+        let mut value = self.value;
+        for (i, &byte) in bytes.iter().enumerate() {
+            match byte {
+                0x18 | 0x1a | 0x1b => {
+                    self.cancel_or_escape(sink, byte);
+                    return i + 1;
+                },
+                0..=0x1f => {
+                    if !DCS {
+                        sink.execute(byte);
+                    }
+                },
+                0x40..=0x7e => {
+                    if phase == Phase::Ignore {
+                        self.state = State::Ground;
+                    } else {
+                        if self.params.is_full() {
+                            self.ignored = true;
+                        } else {
+                            self.params.push(value, false);
+                        }
+                        let params = self.params.completed();
+                        if DCS {
+                            sink.hook(&params, &self.intermediates, self.ignored, byte as char);
+                            self.state = State::DcsData;
+                        } else {
+                            sink.csi_dispatch(&params, &self.intermediates, self.ignored, byte as char);
+                            self.state = State::Ground;
+                        }
+                    }
+                    return i + 1;
+                },
+                0x20..=0x2f if phase != Phase::Ignore => {
+                    self.collect(byte);
+                    phase = Phase::Intermediate;
+                },
+                0x30..=0x3f if matches!(phase, Phase::Intermediate | Phase::Ignore) => {
+                    if DCS {
+                        self.state = State::IgnoreString;
+                        return i + 1;
+                    }
+                    phase = Phase::Ignore;
+                },
+                0x3c..=0x3f if phase == Phase::Entry => {
+                    self.collect(byte);
+                    phase = Phase::Parameters;
+                },
+                0x3c..=0x3f => {
+                    if DCS {
+                        self.state = State::IgnoreString;
+                        return i + 1;
+                    }
+                    phase = Phase::Ignore;
+                },
+                b'0'..=b';' => {
+                    phase = Phase::Parameters;
+                    if self.params.is_full() {
+                        self.ignored = true;
+                    } else if byte.is_ascii_digit() {
+                        value = value.saturating_mul(10).saturating_add((byte - b'0') as u16);
+                    } else {
+                        self.params.push(value, byte == b':');
+                        value = 0;
+                    }
+                },
+                _ => (),
+            }
+        }
+        self.value = value;
+        self.state = if DCS { State::Dcs(phase) } else { State::Csi(phase) };
+        bytes.len()
+    }
+}

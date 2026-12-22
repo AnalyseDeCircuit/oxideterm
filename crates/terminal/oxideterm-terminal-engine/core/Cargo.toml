@@ -29,7 +29,7 @@ required-features = ["bench"]
 [dependencies]
 arrayvec = "0.7"
 cursor-icon = { version = "1.0.0", default-features = false }
-vte.workspace = true
+simdutf8 = "0.1.5"
 oxideterm-terminal-attributes = { workspace = true, features = ["std"] }
 memchr.workspace = true
 web-time.workspace = true
@@ -64,5 +64,6 @@ version = "1.12"
 [dependencies.unicode-width]
 version = "0.2.0"
 
-[dev-dependencies.serde_json]
-version = "1.0.0"
+[dev-dependencies]
+serde_json = "1.0.0"
+vte.workspace = true

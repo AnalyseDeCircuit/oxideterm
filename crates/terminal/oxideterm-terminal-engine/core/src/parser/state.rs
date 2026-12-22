@@ -45,6 +45,14 @@ impl OscCapture {
     /// Leave a possible split ST out of the payload until the next byte
     /// disambiguates it. The caller borrows the original wire representation.
     pub(super) fn consume(&mut self, bytes: &[u8]) -> (usize, Option<CapturedOsc>) {
+        // Hand off ordinary strings as soon as they outgrow shell capture.
+        // A single large transport read must not first be copied in full.
+        const REPLAY_AFTER: usize = EDITOR_PROTOCOL_PAYLOAD_LIMIT + 8;
+        let bytes = if self.private {
+            bytes
+        } else {
+            &bytes[..bytes.len().min(REPLAY_AFTER + 1 - self.raw.len())]
+        };
         let mut index = 0;
         if self.pending_escape && !bytes.is_empty() {
             self.pending_escape = false;
@@ -74,8 +82,15 @@ impl OscCapture {
         }
 
         // Only ordinary oversized OSC may fall back to streaming ANSI.
-        let replay = !self.private && self.raw.len() > EDITOR_PROTOCOL_PAYLOAD_LIMIT + 8;
-        (index, replay.then(|| CapturedOsc::Replay(std::mem::take(&mut self.raw))))
+        if !self.private && self.raw.len() > REPLAY_AFTER {
+            // Replay owns every consumed byte, including the possible first
+            // half of ST. The next read continues in the ANSI parser.
+            if self.pending_escape {
+                self.raw.push(0x1b);
+            }
+            return (index, Some(CapturedOsc::Replay(std::mem::take(&mut self.raw))));
+        }
+        (index, None)
     }
 
     fn finish(&mut self, terminator: &[u8]) -> CapturedOsc {

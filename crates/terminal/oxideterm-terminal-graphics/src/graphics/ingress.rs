@@ -69,7 +69,7 @@ fn terminal_span(bytes: &[u8], pending: u8) -> usize {
     bytes.len()
 }
 
-// C1 ST and cancellation have DCS-specific semantics. Only the canonical
+// C1 ST has DCS-specific semantics. Only the canonical
 // seven-bit form can be passed through or decoded from the original slice.
 fn complete_graphics_string(bytes: &[u8]) -> Option<&[u8]> {
     let body = match bytes {
@@ -77,11 +77,11 @@ fn complete_graphics_string(bytes: &[u8]) -> Option<&[u8]> {
         _ => return None,
     };
     let limit = encoded_storage_limit();
-    let end = memchr::memchr(0x1b, &body[..body.len().min(limit)])?;
-    if end > limit.saturating_sub(2) || body.get(end + 1) != Some(&b'\\') {
+    let end = memchr::memchr3(0x18, 0x1a, 0x1b, &body[..body.len().min(limit)])?;
+    if end > limit.saturating_sub(2) || !body[end..].starts_with(b"\x1b\\") {
         return None;
     }
-    if bytes[1] == b'P' && memchr::memchr3(0x18, 0x1a, 0x9c, &body[..end]).is_some() {
+    if bytes[1] == b'P' && memchr::memchr(0x9c, &body[..end]).is_some() {
         return None;
     }
     Some(&bytes[..end + 4])
@@ -379,7 +379,7 @@ impl GraphicsIngress {
                 let run = &bytes[index..index + remaining.min(bytes.len() - index)];
                 let (data, stop): (&mut Vec<u8>, _) = match &mut self.state {
                     ParserState::Osc(data) => (data, memchr::memchr2(7, 0x1b, run)),
-                    ParserState::Apc(data) => (data, memchr::memchr(0x1b, run)),
+                    ParserState::Apc(data) => (data, memchr::memchr3(0x18, 0x1a, 0x1b, run)),
                     ParserState::Dcs(data) => {
                         let esc = memchr::memchr(0x1b, run);
                         let before = &run[..esc.unwrap_or(run.len())];
@@ -716,18 +716,20 @@ impl GraphicsIngress {
                 }
             },
             ParserState::Apc(mut data) => match byte {
+                0x18 | 0x1a => {}
                 0x1b => self.state = ParserState::ApcEsc(data),
                 _ => {
                     data.push(byte);
                     self.state = self.parser_state_or_size_error(ParserState::Apc(data), result);
                 }
             },
-            ParserState::ApcEsc(mut data) => match byte {
+            ParserState::ApcEsc(data) => match byte {
                 b'\\' => self.dispatch_apc(data, cursor(), result),
                 _ => {
-                    data.push(0x1b);
-                    data.push(byte);
-                    self.state = self.parser_state_or_size_error(ParserState::Apc(data), result);
+                    // A new escape cancels the partial command, just as in
+                    // the byte parser. Never feed its suffix to Kitty.
+                    self.state = ParserState::Esc;
+                    self.advance_byte(byte, cursor, result, emit);
                 }
             },
             ParserState::DiscardString { osc, escape } => {

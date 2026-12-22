@@ -14,6 +14,9 @@ use super::{
 /// Screen operations emitted by the ANSI interpreter. A handler can ignore
 /// unsupported controls without changing how the byte stream is consumed.
 pub trait Handler {
+    /// Do not reinterpret opaque APC bytes as terminal text or Kitty images.
+    fn apc(&mut self, _event: crate::parser::Apc<'_>) {}
+
     /// Commit only complete styled records and return the last glyph for REP.
     fn input_sgr_lines(&mut self, _lines: &mut crate::parser::SgrLines<'_>) -> Option<char> {
         None
