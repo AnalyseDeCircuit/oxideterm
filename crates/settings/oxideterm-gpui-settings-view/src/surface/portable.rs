@@ -176,6 +176,7 @@ fn supported(tab: SettingsTab, section: SettingsSectionId) -> bool {
                 | TerminalTransferInBand
                 | TerminalTransferXmodem
                 | TerminalTransferKermit
+                | TerminalCommandHistory
                 | TerminalCommandBarControls
                 | TerminalCommandBarFocusHandoff
                 | TerminalCommandBarQuickCommands

@@ -729,7 +729,7 @@ impl GeneralPage<'_> {
         section: SettingsSectionId,
         cx: &App,
     ) -> AnyElement {
-        let clear_history = (section == SettingsSectionId::TerminalCommandBarControls).then(|| {
+        let clear_history = (section == SettingsSectionId::TerminalCommandHistory).then(|| {
             self.workspace_toolbar_action_button(
                 self.i18n.t("terminal.history.clear_all"),
                 None,

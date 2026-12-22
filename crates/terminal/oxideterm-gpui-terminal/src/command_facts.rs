@@ -85,6 +85,7 @@ pub(crate) struct TerminalAutosuggestCandidate {
 }
 
 const MAX_AUTOSUGGEST_RECORDS: usize = 10_000;
+const SHELL_HISTORY_PREFIX: &str = "shell-history-";
 
 #[derive(Clone, Default)]
 pub struct SharedTerminalCommandHistory {
@@ -126,9 +127,18 @@ impl SharedTerminalCommandHistory {
     }
 
     pub fn from_commands(commands: Vec<String>) -> Self {
+        let history = Self::default();
+        history.set_local_shell_history(true, || commands);
+        history
+    }
+
+    /// The terminal, command bar and detached sessions share this handle. Replace only
+    /// the file-backed seed; a live command can have exactly the same text as a seed.
+    pub fn set_local_shell_history(&self, enabled: bool, load: impl FnOnce() -> Vec<String>) {
+        let commands = if enabled { load() } else { Vec::new() };
         let now = now_millis();
         let command_count = commands.len();
-        let records = commands
+        let mut records = commands
             .into_iter()
             .enumerate()
             .filter(|(_, command)| !command.trim().is_empty())
@@ -136,19 +146,23 @@ impl SharedTerminalCommandHistory {
                 // Shell history is oldest-first, so retain that ordering when timestamps are absent.
                 let used_at = now.saturating_sub(command_count.saturating_sub(index) as u64);
                 TerminalAutosuggestCommandRecord {
-                    command_id: format!("shell-history-{used_at}-{index}"),
+                    command_id: format!("{SHELL_HISTORY_PREFIX}{used_at}-{index}"),
                     command,
                     started_at: used_at,
                     finished_at: used_at,
                 }
             })
             .collect::<Vec<_>>();
-        let mut state = TerminalCommandHistoryState::default();
-        state.records = records;
-        trim_autosuggest_records(&mut state.records);
-        Self {
-            state: Arc::new(Mutex::new(state)),
+        let mut state = self.state.lock();
+        for mut record in state.records.drain(..) {
+            if record.command_id.starts_with(SHELL_HISTORY_PREFIX) {
+                record.command.zeroize();
+            } else {
+                records.push(record);
+            }
         }
+        trim_autosuggest_records(&mut records);
+        state.records = records;
     }
 
     pub fn records(&self) -> Vec<TerminalAutosuggestCommandRecord> {
@@ -1313,6 +1327,28 @@ mod tests {
             ["docker images", "docker ps"]
         );
         assert_eq!(history.ghost_text(&state), Some("images".to_string()));
+
+        let other_view = history.clone();
+        history.record("docker ps");
+        history.set_local_shell_history(false, || panic!("disabled history read the shell file"));
+        assert_eq!(
+            other_view
+                .records()
+                .into_iter()
+                .map(|r| r.command)
+                .collect::<Vec<_>>(),
+            ["docker ps"]
+        );
+        assert_eq!(other_view.ghost_text(&state).as_deref(), Some("ps"));
+        history.set_local_shell_history(true, || vec!["docker logs".into()]);
+        assert_eq!(
+            other_view
+                .records()
+                .into_iter()
+                .map(|r| r.command)
+                .collect::<Vec<_>>(),
+            ["docker logs", "docker ps"]
+        );
     }
 
     #[test]

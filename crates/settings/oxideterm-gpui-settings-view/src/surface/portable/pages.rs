@@ -345,7 +345,8 @@ pub(super) fn render_section(
                     .into_any_element(),
             ],
         ),
-        TerminalCommandBarControls
+        TerminalCommandHistory
+        | TerminalCommandBarControls
         | TerminalCommandBarFocusHandoff
         | TerminalCommandBarQuickCommands
         | TerminalAwarenessControls => c.command_bar_section(

@@ -360,7 +360,8 @@ impl SettingsPageFrame<'_> {
                 };
                 if matches!(
                     section,
-                    TerminalCommandBarControls
+                    TerminalCommandHistory
+                        | TerminalCommandBarControls
                         | TerminalCommandBarFocusHandoff
                         | TerminalCommandBarQuickCommands
                         | TerminalAwarenessControls

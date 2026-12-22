@@ -65,7 +65,7 @@ pub enum TerminalSettingsSection {
 }
 
 impl SettingsControls<'_> {
-    fn web_unavailable_terminal_row(&self, title: &str, cx: &App) -> AnyElement {
+    pub(crate) fn web_unavailable_terminal_row(&self, title: &str, cx: &App) -> AnyElement {
         self.setting_row(
             title,
             "settings_view.web_limits.terminal",
@@ -879,20 +879,6 @@ impl SettingsControls<'_> {
                             "settings_view.terminal.free_type_mode_hint",
                             settings.terminal.free_type_mode,
                             set_free_type_mode,
-                            cx,
-                        )
-                    },
-                    if cfg!(target_family = "wasm") {
-                        self.web_unavailable_terminal_row(
-                            "settings_view.terminal.autosuggest_enabled",
-                            cx,
-                        )
-                    } else {
-                        self.bool_row(
-                            "settings_view.terminal.autosuggest_enabled",
-                            "settings_view.terminal.autosuggest_enabled_hint",
-                            settings.terminal.autosuggest.enabled,
-                            set_terminal_autosuggest_enabled,
                             cx,
                         )
                     },

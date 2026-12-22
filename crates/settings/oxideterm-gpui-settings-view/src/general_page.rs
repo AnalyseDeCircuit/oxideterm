@@ -94,8 +94,27 @@ impl SettingsControls<'_> {
                     set_command_bar_show_current_directory,
                     cx,
                 ));
-                if !extras.browser {
-                    rows.extend([
+                self.settings_card(
+                    "settings_view.terminal.command_bar",
+                    "",
+                    self.separated_settings_rows(rows),
+                )
+            }
+            SettingsSectionId::TerminalCommandHistory => {
+                let mut rows = if extras.browser {
+                    vec![self.web_unavailable_terminal_row(
+                        "settings_view.terminal.autosuggest_enabled",
+                        cx,
+                    )]
+                } else {
+                    vec![
+                        self.bool_row(
+                            "settings_view.terminal.autosuggest_enabled",
+                            "settings_view.terminal.autosuggest_enabled_hint",
+                            settings.terminal.autosuggest.enabled,
+                            set_terminal_autosuggest_enabled,
+                            cx,
+                        ),
                         self.bool_row(
                             "settings_view.terminal.autosuggest_local_history",
                             "settings_view.terminal.autosuggest_local_history_hint",
@@ -127,8 +146,8 @@ impl SettingsControls<'_> {
                             i64::from(settings.terminal.autosuggest.history_retention_days),
                             cx,
                         ),
-                    ]);
-                }
+                    ]
+                };
                 rows.extend(extras.clear_history);
                 if extras.history_failed {
                     rows.push(
@@ -142,7 +161,7 @@ impl SettingsControls<'_> {
                     );
                 }
                 self.settings_card(
-                    "settings_view.terminal.command_bar",
+                    "settings_view.terminal.command_history",
                     "",
                     self.separated_settings_rows(rows),
                 )

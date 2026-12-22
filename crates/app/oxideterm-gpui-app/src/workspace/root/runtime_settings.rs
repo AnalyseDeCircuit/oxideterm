@@ -141,7 +141,28 @@ impl WorkspaceApp {
         }
         self.i18n
             .set_locale(locale_from_settings(settings.general.language));
-        if previous_settings.terminal.autosuggest != settings.terminal.autosuggest {
+        let local_history = settings.terminal.autosuggest.local_shell_history;
+        if previous_settings.terminal.autosuggest.local_shell_history != local_history {
+            for (file, history) in &self.local_terminal_histories {
+                history.set_local_shell_history(local_history, || file.commands());
+            }
+            if self.active_terminal_kind(cx)
+                == Some(oxideterm_terminal::TerminalSessionKind::LocalPty)
+            {
+                self.terminal_command_sender.update(cx, |sender, cx| {
+                    sender.dismiss_compact_suggestions();
+                    cx.notify();
+                });
+            }
+        }
+        if previous_settings.terminal.autosuggest.save_history
+            != settings.terminal.autosuggest.save_history
+            || previous_settings
+                .terminal
+                .autosuggest
+                .history_retention_days
+                != settings.terminal.autosuggest.history_retention_days
+        {
             self.terminal_history_store.configure(
                 settings.terminal.autosuggest.save_history,
                 settings.terminal.autosuggest.history_retention_days,

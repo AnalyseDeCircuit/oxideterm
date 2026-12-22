@@ -311,8 +311,6 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
             &[
                 "settings_view.terminal.free_type_mode",
                 "settings_view.terminal.free_type_mode_hint",
-                "settings_view.terminal.autosuggest_enabled",
-                "settings_view.terminal.autosuggest_enabled_hint",
                 "settings_view.terminal.backspace_sequence",
                 "settings_view.terminal.backspace_sequence_hint",
                 "settings_view.terminal.delete_sequence",
@@ -344,6 +342,28 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
         ),
         terminal_search_entry(
             TerminalSettingsPage::Input,
+            SettingsSectionId::TerminalCommandHistory,
+            "settings_view.terminal.command_history",
+            if host == SettingsHost::Browser {
+                &["settings_view.terminal.autosuggest_enabled"]
+            } else {
+                &[
+                    "settings_view.terminal.autosuggest_enabled",
+                    "settings_view.terminal.autosuggest_enabled_hint",
+                    "settings_view.terminal.autosuggest_local_history",
+                    "settings_view.terminal.autosuggest_local_history_hint",
+                    "settings_view.terminal.autosuggest_ssh_fallback",
+                    "settings_view.terminal.autosuggest_ssh_fallback_hint",
+                    "terminal.history.save",
+                    "terminal.history.save_hint",
+                    "terminal.history.retention",
+                    "terminal.history.retention_hint",
+                    "terminal.history.clear_all",
+                ]
+            },
+        ),
+        terminal_search_entry(
+            TerminalSettingsPage::Input,
             SettingsSectionId::TerminalCommandBarControls,
             "settings_view.terminal.command_bar",
             if host == SettingsHost::Browser {
@@ -363,13 +383,6 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
                     "settings_view.terminal.ssh_latency_interval",
                     "settings_view.terminal.ssh_latency_interval_hint",
                     "settings_view.terminal.command_bar_current_directory_awareness",
-                    "settings_view.terminal.autosuggest_local_history",
-                    "settings_view.terminal.autosuggest_local_history_hint",
-                    "settings_view.terminal.autosuggest_ssh_fallback",
-                    "settings_view.terminal.autosuggest_ssh_fallback_hint",
-                    "terminal.history.save",
-                    "terminal.history.save_hint",
-                    "terminal.history.retention",
                 ]
             },
         ),
@@ -1363,7 +1376,15 @@ mod settings_search_tests {
                 None,
                 Some(TerminalSettingsPage::Input),
                 None,
-                SettingsSectionId::TerminalCommandBarControls,
+                SettingsSectionId::TerminalCommandHistory,
+            ),
+            (
+                "Local Shell History",
+                SettingsTab::Terminal,
+                None,
+                Some(TerminalSettingsPage::Input),
+                None,
+                SettingsSectionId::TerminalCommandHistory,
             ),
             (
                 "OSC 52 Clipboard Read Access",
