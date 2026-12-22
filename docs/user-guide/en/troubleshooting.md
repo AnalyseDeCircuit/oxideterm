@@ -65,6 +65,8 @@ For Kerberos, check the current OS credentials, the service identity for aliases
 
 ### SFTP, SCP, and interrupted transfers
 
+**Why does the server log SFTP requests when I only opened an SSH terminal?** OxideTerm may be checking the remote Shell integration in the background. Review the [SFTP panel and remote Shell integration settings](desktop.md#sftp-access-when-opening-an-ssh-terminal).
+
 1. **The terminal works but SFTP cannot list files:** check that the selected SSH node in **Connection Monitor** is still live, that the server allows the SFTP subsystem, and that the account can list the requested directory. For standalone or server-to-server transfer profiles, check each endpoint separately. Try an accessible directory and refresh before concluding the channel cannot open.
 2. **The server has no SFTP subsystem:** **Settings → File Transfer → Default Transfer Protocol → Auto (prefer SFTP)** falls back to legacy SCP only when that subsystem is unavailable and the host supports SCP. It does not switch protocols to recover from directory permissions or a broken connection. If browsing cannot supply a selection but you know the file path, enter its full remote path in the address bar and use **Download path with SCP**, when offered. SCP does not provide SFTP browsing, previews, or IDE features.
 3. **A copy fails or only some files arrive:** open **Transfer Queue**, read the failing row, and check read access at the source and write access and free space at the destination. Test one small file in the same destination. If large or parallel transfers fail on a weak link, pause the queue and lower **Max Concurrent Transfers** or **Directory Transfer Parallelism** in **Settings → File Transfer** before retrying.
