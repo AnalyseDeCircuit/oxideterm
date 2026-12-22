@@ -2395,6 +2395,7 @@ mod tests {
                 text,
                 px(16.),
                 &[FontRun {
+                    letter_spacing: None,
                     font_id,
                     len: text.len(),
                 }],
