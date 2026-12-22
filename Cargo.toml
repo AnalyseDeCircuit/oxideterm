@@ -570,6 +570,8 @@ regex-automata = { opt-level = 3 }
 memchr = { opt-level = 3 }
 aho-corasick = { opt-level = 3 }
 unicode-width = { opt-level = 3 }
+unicode-segmentation = { opt-level = 3 }
+simdutf8 = { opt-level = 3 }
 icy_sixel = { opt-level = 3 }
 
 # GPUI rendering, layout solver, text shaping, and vector rasterization

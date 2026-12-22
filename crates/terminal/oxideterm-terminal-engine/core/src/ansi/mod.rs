@@ -32,4 +32,5 @@ pub use modes::{
 pub use osc::Hyperlink;
 pub use processor::Processor;
 pub use sgr::Attr;
+pub(crate) use sgr::attrs_from_sgr_parameters;
 pub use synchronized::{StdSyncHandler, Timeout};

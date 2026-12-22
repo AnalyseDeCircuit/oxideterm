@@ -78,6 +78,88 @@ fn printable_ascii_prefix(bytes: &[u8]) -> usize {
         + words.remainder().iter().copied().take_while(|&byte| matches!(byte, b' '..=b'~')).count()
 }
 
+// Keep the last field pending: a split sequence, fourth digit, non-SGR or
+// overflow must resume with exactly the normal CSI parameter state.
+#[inline]
+fn short_fields(bytes: &[u8], params: &mut Params) -> (usize, u16) {
+    let mut param = 0;
+    let mut digits = 0;
+    for (i, &byte) in bytes.iter().enumerate() {
+        match byte {
+            b'0'..=b'9' if digits < 3 => {
+                param = param * 10 + u16::from(byte - b'0');
+                digits += 1;
+            },
+            b';' | b':' => {
+                if byte == b';' {
+                    params.push(param);
+                } else {
+                    params.extend(param);
+                }
+                param = 0;
+                digits = 0;
+                if params.is_full() {
+                    return (i + 1, 0);
+                }
+            },
+            _ => return (i, param),
+        }
+    }
+    (bytes.len(), param)
+}
+
+/// Speculative cursor over printable ASCII, SGR parameters and CRLF only.
+/// Commit a copy only at a record boundary; the parser retains all other bytes.
+#[derive(Clone, Copy)]
+pub struct SgrLines<'a> {
+    bytes: &'a [u8],
+    prefix: usize,
+}
+
+impl<'a> SgrLines<'a> {
+    #[inline]
+    fn dispatch<P: Perform>(performer: &mut P, bytes: &'a [u8], prefix: usize) -> usize {
+        let mut lines = Self { bytes, prefix };
+        performer.print_sgr_lines(&mut lines);
+        bytes.len() - lines.bytes.len()
+    }
+
+    /// Borrow a printable span, reusing a previously scanned prefix.
+    #[inline]
+    pub fn take_ascii(&mut self) -> &'a str {
+        let n = if self.prefix == 0 {
+            printable_ascii_prefix(self.bytes)
+        } else {
+            core::mem::take(&mut self.prefix)
+        };
+        let (text, rest) = self.bytes.split_at(n);
+        self.bytes = rest;
+        // SAFETY: Both lengths come from printable_ascii_prefix.
+        unsafe { str::from_utf8_unchecked(text) }
+    }
+
+    /// Reject partial controls and leave extended parameter handling to the parser.
+    #[inline]
+    pub fn take_sgr(&mut self, params: &mut Params) -> bool {
+        let Some(bytes) = self.bytes.strip_prefix(b"\x1b[") else { return false };
+        params.clear();
+        let (used, last) = short_fields(bytes, params);
+        if params.is_full() || bytes.get(used) != Some(&b'm') {
+            return false;
+        }
+        params.push(last);
+        self.bytes = &bytes[used + 1..];
+        true
+    }
+
+    #[inline]
+    pub fn take_crlf(&mut self) -> bool {
+        let Some(rest) = self.bytes.strip_prefix(b"\r\n") else { return false };
+        self.bytes = rest;
+        true
+    }
+}
+
 enum GroundProbe {
     Consumed(usize),
     PrintablePrefix(usize),
@@ -884,42 +966,18 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
     ) -> usize {
         self.reset_params();
         if bytes.get(esc_pos + 1) == Some(&b'[') {
-            // Keep short fields in registers. Commit each separator directly to
-            // Params, so a split sequence, long field or non-SGR resumes at the
-            // first unconsumed byte, with the subparameter shape intact.
-            let mut pos = esc_pos + 2;
-            let mut param = 0;
-            let mut digits = 0;
-            while let Some(&byte) = bytes.get(pos) {
-                match byte {
-                    b'm' => {
-                        self.param = param;
-                        self.action_csi_dispatch(performer, byte);
-                        return pos + 1;
-                    },
-                    b'0'..=b'9' if digits < 3 => {
-                        param = param * 10 + u16::from(byte - b'0');
-                        digits += 1;
-                    },
-                    b';' | b':' => {
-                        if byte == b';' {
-                            self.params.push(param);
-                        } else {
-                            self.params.extend(param);
-                        }
-                        param = 0;
-                        digits = 0;
-                        if self.params.is_full() {
-                            pos += 1;
-                            break;
-                        }
-                    },
-                    _ => break,
-                }
-                pos += 1;
-            }
+            let (used, param) = short_fields(&bytes[esc_pos + 2..], &mut self.params);
+            let pos = esc_pos + 2 + used;
             self.param = param;
-            self.state = if pos == esc_pos + 2 { State::CsiEntry } else { State::CsiParam };
+            if bytes.get(pos) == Some(&b'm') && !self.params.is_full() {
+                self.action_csi_dispatch(performer, b'm');
+                let rest = &bytes[pos + 1..];
+                if rest.len() >= MIN_BATCH_LINES_BYTES && !performer.terminated() {
+                    return pos + 1 + SgrLines::dispatch(performer, rest, 0);
+                }
+                return pos + 1;
+            }
+            self.state = if used == 0 { State::CsiEntry } else { State::CsiParam };
             pos
         } else {
             self.state = State::Escape;
@@ -936,6 +994,12 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
         let used = if bytes[n..].starts_with(b"\r\n") { n + 2 } else { n };
         if !matches!(bytes.get(used), None | Some(0x1b)) {
             return GroundProbe::PrintablePrefix(n);
+        }
+        if n != 0 && n == used && bytes[n..].starts_with(b"\x1b[") {
+            let consumed = SgrLines::dispatch(performer, bytes, n);
+            if consumed != 0 {
+                return GroundProbe::Consumed(consumed);
+            }
         }
         if n != 0 {
             // SAFETY: the printable scanner accepts only bytes in 0x20..=0x7e.
@@ -1316,6 +1380,10 @@ enum State {
 /// referenced if something isn't clear. If the site disappears at some point in
 /// the future, consider checking archive.org.
 pub trait Perform {
+    /// Optional record batching. Default consumers retain one callback per token.
+    #[inline]
+    fn print_sgr_lines(&mut self, _lines: &mut SgrLines<'_>) {}
+
     /// Ends include CRLF and are relative to this borrowed batch.
     fn print_indexed_lines(&mut self, text: &str, ends: &[usize], ascii_max: Option<usize>) {
         match ascii_max {

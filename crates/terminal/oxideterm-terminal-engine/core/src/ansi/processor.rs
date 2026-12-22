@@ -123,6 +123,13 @@ where
     }
 
     #[inline]
+    fn print_sgr_lines(&mut self, lines: &mut vte::SgrLines<'_>) {
+        if let Some(c) = self.handler.input_sgr_lines(lines) {
+            self.state.preceding_char = Some(c);
+        }
+    }
+
+    #[inline]
     fn print_indexed_lines(&mut self, text: &str, ends: &[usize], ascii_max: Option<usize>) {
         self.handler.input_indexed_lines(text, ends, ascii_max);
         // REP repeats the final printable scalar, skipping any empty records.

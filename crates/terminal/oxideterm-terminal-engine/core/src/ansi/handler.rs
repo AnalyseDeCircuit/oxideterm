@@ -14,6 +14,11 @@ use super::{
 /// Screen operations emitted by the ANSI interpreter. A handler can ignore
 /// unsupported controls without changing how the byte stream is consumed.
 pub trait Handler {
+    /// Commit only complete styled records and return the last glyph for REP.
+    fn input_sgr_lines(&mut self, _lines: &mut vte::SgrLines<'_>) -> Option<char> {
+        None
+    }
+
     /// Offsets point just past each CRLF, relative to this text slice.
     fn input_indexed_lines(&mut self, text: &str, ends: &[usize], ascii_max: Option<usize>) {
         let mut start = 0;

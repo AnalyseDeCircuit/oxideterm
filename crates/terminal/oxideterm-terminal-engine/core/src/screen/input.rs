@@ -620,17 +620,17 @@ impl<T: EventListener> Term<T> {
                 if !measured.is_full() {
                     continue;
                 }
-                self.scroll_records::<false>(measured.len(), |j| measured[j]);
+                self.scroll_measured(&measured);
             } else {
                 // Commit older rows before applying an exception at the cursor.
                 // The suffix still owns the wrapping glyph or cluster continuation.
-                self.scroll_records::<false>(measured.len(), |j| measured[j]);
+                self.scroll_measured(&measured);
                 let consumed = if self.write_measured_prefix(line) { line.text().len() } else { 0 };
                 self.input_record(&text[consumed..], false);
             }
             measured.clear();
         }
-        self.scroll_records::<false>(measured.len(), |j| measured[j]);
+        self.scroll_measured(&measured);
     }
 
     /// Only the first row of a deferred scroll, or an interrupted record,
@@ -662,24 +662,133 @@ impl<T: EventListener> Term<T> {
         true
     }
 
-    pub(super) fn scroll_records<'a, const ASCII: bool>(
-        &mut self, count: usize, line_at: impl Fn(usize) -> MeasuredLine<'a>,
-    ) {
+    /// Build records only for this parser slice. The first row may overwrite
+    /// existing cells; subsequent rows are exposed by the grouped scroll.
+    #[inline(never)]
+    pub(super) fn styled_records(&mut self, lines: &mut vte::SgrLines<'_>) -> Option<char> {
+        use crate::grid::StyledLine;
+        use crate::parser::LINE_BATCH_LIMIT;
+        use arrayvec::ArrayVec;
+
+        let columns = self.columns();
+        let mut spans = ArrayVec::<_, LINE_BATCH_LIMIT>::new();
+        let mut records = ArrayVec::<_, LINE_BATCH_LIMIT>::new();
+        let mut params = vte::Params::default();
+        let mut template = self.grid.cursor.template.clone();
+        let mut max_cols = 0;
+        'record: while !spans.is_full() {
+            let mut trial = *lines;
+            let mut style = template.clone();
+            let start = spans.len();
+            let mut cols = 0;
+            let mut controls = 0;
+            loop {
+                let text = trial.take_ascii();
+                if !text.is_empty() {
+                    cols += text.len();
+                    if cols > columns || spans.try_push((text, style.clone())).is_err() {
+                        break 'record;
+                    }
+                }
+                if trial.take_crlf() {
+                    break;
+                }
+                // Bound speculative work on TUI streams without line breaks.
+                if controls == 16 || !trial.take_sgr(&mut params) {
+                    break 'record;
+                }
+                controls += 1;
+                ansi::attrs_from_sgr_parameters(&mut params.iter(), |attr| style.apply_attr(attr));
+                if style.extra.is_some() {
+                    break 'record;
+                }
+            }
+            // Every recycled row in a scroll shares one erase color. Changing
+            // it, or returning to plain records, resumes normal dispatch.
+            if cols == 0 || (!records.is_empty() && (controls == 0 || style.bg != template.bg)) {
+                break;
+            }
+            records.push((start..spans.len(), cols));
+            max_cols = max_cols.max(cols);
+            template = style;
+            *lines = trial;
+        }
+        let (range, _) = records.last()?;
+        let last = spans[range.end - 1].0.as_bytes().last().copied().map(char::from);
+        let at = |i: usize| StyledLine { spans: &spans[records[i].0.clone()], cols: records[i].1 };
+        for (text, style) in at(0).spans {
+            self.grid.cursor.template.clone_from(style);
+            self.input_ascii(text);
+        }
+        self.grid.cursor.template = template;
+        self.carriage_return();
+        self.damage.damage_line(self.bottommost_line().0 as usize, 0, max_cols.min(columns - 1));
+        self.scroll_batches(
+            records.len(),
+            |grid, region, batch, original, previous| {
+                grid.scroll_up_styled(region, batch, |i| (i >= original).then(|| at(previous + i)));
+            },
+            |i| (records[i].1, at(i)),
+            |row, line| row.write_styled(line),
+        );
+        last
+    }
+
+    // Plain records need neither width descriptors nor per-span style storage.
+    pub(super) fn scroll_ascii(&mut self, lines: Lines<'_>, start: usize, count: usize) {
         if count == 0 { return; }
+        self.input_ascii(lines.get(start));
+        self.carriage_return();
+        let template = self.grid.cursor.template.clone();
+        self.scroll_batches(
+            count,
+            |grid, region, batch, original, previous| {
+                grid.scroll_up_ascii(region, batch, &template, |i| {
+                    (i >= original).then(|| lines.get(start + previous + i))
+                });
+            },
+            |i| {
+                let text = lines.get(start + i);
+                (text.len(), text)
+            },
+            |row, text| row.write_fresh_ascii(0, text, &template),
+        );
+    }
+
+    fn scroll_measured(&mut self, lines: &[MeasuredLine<'_>]) {
+        let Some(&first) = lines.first() else { return };
         // Only the existing cursor row can have a suffix or wide cell to repair.
-        let first = line_at(0);
-        if ASCII || first.wide_count == 0 && first.text().len() == first.cols {
+        if first.wide_count == 0 && first.text().len() == first.cols {
             self.input_ascii(first.text());
         } else if !self.write_measured_prefix(first) {
             self.input_mixed_text(first.text());
         }
         self.carriage_return();
 
+        let template = self.grid.cursor.template.clone();
+        self.scroll_batches(
+            lines.len(),
+            |grid, region, batch, original, previous| {
+                grid.scroll_up_utf8(region, batch, &template, |i| {
+                    (i >= original).then(|| lines[previous + i])
+                });
+            },
+            |i| (lines[i].cols, lines[i]),
+            |row, line| write_fresh_line(row, line, &template),
+        );
+    }
+
+    #[inline]
+    fn scroll_batches<R>(
+        &mut self, count: usize,
+        pack: impl Fn(&mut Grid<Cell>, &Range<Line>, usize, usize, usize),
+        record: impl Fn(usize) -> (usize, R),
+        write: impl Fn(&mut crate::grid::Row<Cell>, R),
+    ) {
         let height = self.screen_lines();
         let capacity = height - 1;
         let region = Line(0)..Line(height as i32);
         let bottom = self.bottommost_line();
-        let template = self.grid.cursor.template.clone();
         let mut base = 0;
         while base < count {
             let remaining = count - base;
@@ -691,15 +800,7 @@ impl<T: EventListener> Term<T> {
                 // The row evicted by this scroll was deferred exactly one
                 // window earlier. It still borrows the original input slice.
                 let previous = base - capacity;
-                if ASCII {
-                    self.grid.scroll_up_ascii(&region, batch, &template, |i| {
-                        (i >= original).then(|| line_at(previous + i).text())
-                    });
-                } else {
-                    self.grid.scroll_up_utf8(&region, batch, &template, |i| {
-                        (i >= original).then(|| line_at(previous + i))
-                    });
-                }
+                pack(&mut self.grid, &region, batch, original, previous);
                 self.finish_scroll_up(region.clone(), batch);
             }
             #[cfg(feature = "bench")]
@@ -709,18 +810,20 @@ impl<T: EventListener> Term<T> {
             }
             let hidden = remaining.saturating_sub(capacity).min(batch);
             let prewritten = usize::from(base == 0);
-            let start = if self.graphics_events.is_some() || self.damage.graphics.is_some() {
+            let start = if self.damage.graphics.is_some() || self.graphics_events.as_ref()
+                .is_some_and(|events| events.has_sixel(self.mode.contains(TermMode::ALT_SCREEN)))
+            {
                 prewritten
             } else {
                 prewritten.max(hidden)
             };
             for i in start..batch {
-                let line = line_at(base + i);
+                let (cols, line) = record(base + i);
                 let index = bottom - (batch - i) as i32;
-                self.erase_sixel(index.0, index.0 + 1, 0, line.cols);
+                self.erase_sixel(index.0, index.0 + 1, 0, cols);
                 if let Some(events) = &self.damage.graphics { events.dirty_row(index.0); }
                 if i >= hidden {
-                    write_fresh_line(&mut self.grid[index], line, &template);
+                    write(&mut self.grid[index], line);
                 }
             }
             base += batch;

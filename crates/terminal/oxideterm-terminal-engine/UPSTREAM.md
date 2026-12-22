@@ -62,14 +62,21 @@ Paths below are relative to [Engine Core](core/).
   not via an independent raw CSI search. Indexed CRLF batches feed one scroll
   writer for ASCII and Unicode. E17 shares the measured prefix with fresh
   cursor rows, including rows interrupted by wrapping or a combining mark.
-  `src/unicode/mod.rs` fits three wide ranges on 64-bit targets (two on
-  32-bit) into the existing descriptor. Direct history and screen writes
+  `src/unicode/mod.rs` fits six wide ranges for short lines on 64-bit targets
+  (four on 32-bit), or half as many with 16-bit byte offsets, into the same
+  descriptor. Direct history and screen writes
   retain indexed runs even when the suffix needs scalar classification.
 - `src/history/mod.rs` shares ASCII prefix work and color transition counts
   across encoding candidates. E17 carries validated ASCII bytes into text
   history, reuses evicted text buffers and counts the encoded suffix while
   validating wide pairs. `Row::display_cells` removes implicit default
   padding without materializing it or dropping colored blanks.
+- E40–E44: uniform colored backgrounds reuse text runs, with an independent
+  default trailing cell and no extra inline header. Wide-pair validation produces
+  the text run layout. The ANSI performer borrows SGR records from VTE,
+  applies the same attributes as scalar CSI dispatch, and shares the existing
+  scroll and damage path. Hyperlinks, independent underline colors, wrapping
+  and non-record controls retain normal dispatch.
 
 - `rustfmt.toml` prevents workspace formatting from rewriting the imported
   source.

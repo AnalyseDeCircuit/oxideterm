@@ -47,15 +47,10 @@ pub(super) fn write_glyph<C: SpanCell>(cells: &mut [C], template: &C, c: char, w
 pub(super) fn write_fresh_line(
     row: &mut crate::grid::Row<Cell>, line: MeasuredLine<'_>, template: &Cell,
 ) {
+    if line.wide_count == 0 && line.text().len() == line.cols {
+        return row.write_fresh_ascii(0, line.text(), template);
+    }
     fn fill<C: SpanCell>(cells: &mut [C], line: MeasuredLine<'_>, template: &C) {
-        if line.wide_count == 0 && line.text().len() == cells.len() {
-            for (dst, byte) in cells.iter_mut().zip(line.text().bytes()) {
-                let mut cell = template.clone();
-                cell.set_glyph(char::from(byte), template.flags());
-                *dst = cell;
-            }
-            return;
-        }
         let mut col = 0;
         line.glyphs(|c, width| {
             write_glyph(&mut cells[col..], template, c, width);

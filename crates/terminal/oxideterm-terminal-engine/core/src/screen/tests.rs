@@ -265,6 +265,57 @@ fn batch_ascii_lines_match_scalar_scrolling_history_and_style() {
 }
 
 #[test]
+fn batch_sgr_records_preserve_erase_colors_boundaries_and_rep() {
+    // A byte at a time forces the incremental CSI path instead of record lookahead.
+    let block = concat!(
+        "\x1b[48;2;7;8;9mcolored  \x1b[0m\r\n",
+        "prefix \x1b[38:2::12:34:56mcolored\x1b[m tail\r\n",
+        "\x1b[1;32mfinalZ\x1b[0m\r\n",
+    );
+    let stream = format!(
+        "{}\x1b[44mblue\r\n\x1b[0mclear\r\n\x1b[58;5;7m界\x1b[0m\r\n{}\x1b[3b",
+        block.repeat(5), block.repeat(8),
+    );
+    let make = || {
+        let mut term = Term::new(
+            Config { scrolling_history: 14, ..Config::default() }, &TermSize::new(32, 3), VoidListener,
+        );
+        term.goto(2, 0);
+        term.input_text("old界 remainder");
+        term.carriage_return();
+        term
+    };
+    let mut scalar = make();
+    let mut parser = ansi::Processor::<ansi::StdSyncHandler>::new();
+    for byte in stream.as_bytes() {
+        parser.advance(&mut scalar, std::slice::from_ref(byte));
+    }
+    for chunk in [stream.len(), 257, 131] {
+        let mut batch = make();
+        let mut parser = ansi::Processor::<ansi::StdSyncHandler>::new();
+        if chunk == stream.len() {
+            parser.advance_utf8(&mut batch, &stream);
+        } else {
+            for bytes in stream.as_bytes().chunks(chunk) {
+                parser.advance(&mut batch, bytes);
+            }
+        }
+        assert_eq!(batch.grid.cursor, scalar.grid.cursor);
+        assert_eq!(batch.grid.scrolled_out_lines(), scalar.grid.scrolled_out_lines());
+        assert_eq!(batch.history_size(), scalar.history_size());
+        for i in -(scalar.history_size() as i32)..3 {
+            let row = &batch.grid[Line(i)];
+            let expected = &scalar.grid[Line(i)];
+            assert_eq!(row, expected, "chunk={chunk} line={i}");
+            assert_eq!(row.occupied_len(), expected.occupied_len());
+        }
+        assert_eq!(batch.grid[Line(-4)].cell(Column(8)).bg, Color::Spec(Rgb { r: 7, g: 8, b: 9 }));
+        assert_eq!(batch.grid[Line(-4)].cell(Column(9)), Cell::default());
+        assert_eq!(batch.grid[Line(2)].cell(Column(2)).c, 'Z');
+    }
+}
+
+#[test]
 fn batch_ascii_lines_match_scalar_without_scrollback() {
     let size = TermSize::new(6, 2);
     let config = Config { scrolling_history: 0, ..Config::default() };
@@ -379,14 +430,17 @@ fn batch_utf8_lines_match_scalar_scrolling_history_and_style() {
     // Combining marks follow a wide glyph at and before the right margin.
     let fragmented = concat!(
         "0\r\n1\r\na中b文c字d🚀界  \r\nA一B二C三D四E五\r\n2\r\n3\r\n",
+        "一a二b三c四d五e六f七g\r\n中a文b語c🚀d界e字\r\n",
         "12345678901234界\u{301}尾\r\n123456789012345界x\r\n",
         "12345678界\u{301}end\r\na中b文c字d🚀終e界\r\n",
     );
     // Independent glyphs outside the cheap ranges must remain batchable.
     let independent = measure_utf8_prefix("ЖΩ 🌿中", 7, true);
     assert_eq!((independent.text(), independent.cols, independent.wide_count), ("ЖΩ 🌿中", 7, 2));
+    let long = format!("first\r\n{}界a中b字c語d🚀\r\ntail\r\n", "p".repeat(251)).repeat(4);
     for (history, text, columns) in [0, 1, 5, 30].into_iter().flat_map(|h| {
-        [(h, text, 16), (h, windowed, 16), (h, wide_rows, 16), (h, log_rows, 48), (h, fragmented, 16)]
+        [(h, text, 16), (h, windowed, 16), (h, wide_rows, 16), (h, log_rows, 48),
+         (h, fragmented, 24), (h, fragmented, 16), (h, long.as_str(), 280)]
     }) {
         let size = TermSize::new(columns, 3);
         for (styled, unicode_width_policy) in [

@@ -53,10 +53,13 @@ fn decode_wide_char_flags(
     (c, run_flags)
 }
 
-// Validate wide pairs and count the exact encoded suffix in the same pass.
-fn wide_payload_bytes(source: &[impl SourceCell]) -> Option<usize> {
+// The ASCII probe has already copied a uniform prefix. Record attribute
+// boundaries while validating the remaining pairs instead of scanning again.
+fn wide_layout(source: &[impl SourceCell], prefix: usize) -> Option<(usize, RunLayout)> {
     let mut bytes = 0;
-    let mut i = 0;
+    let mut i = prefix;
+    let mut first = source.first()?.read();
+    let mut layout = RunLayout { ends: [0; MAX_TEXT_RUNS], count: 1 };
     let mut has_wide = false;
     while i < source.len() {
         let cell = source[i].read();
@@ -66,6 +69,14 @@ fn wide_payload_bytes(source: &[impl SourceCell]) -> Option<usize> {
         }
         if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
             return None;
+        }
+        if (cell.flags ^ first.flags).bits() & WIDE_PAIR_FLAGS_MASK != 0
+            || cell.fg != first.fg || cell.bg != first.bg || cell.extra != first.extra
+        {
+            if layout.count == MAX_TEXT_RUNS { return None; }
+            layout.ends[layout.count - 1] = i;
+            layout.count += 1;
+            first = cell;
         }
         if cell.flags.contains(Flags::WIDE_CHAR) {
             let next = source.get(i + 1)?.read();
@@ -85,7 +96,8 @@ fn wide_payload_bytes(source: &[impl SourceCell]) -> Option<usize> {
             i += 1;
         }
     }
-    has_wide.then_some(bytes)
+    layout.ends[layout.count - 1] = i;
+    has_wide.then_some((bytes, layout))
 }
 
 fn plain_cell(cell: &Cell) -> bool {
@@ -107,12 +119,18 @@ impl TextHistory {
     }
 
     pub(super) fn set_ascii(&mut self, text: &str, style: &Cell, tail: Option<&Cell>) {
-        self.text.clear();
-        self.text.reserve_exact(text.len() + usize::from(tail.is_some()));
-        self.text.push_str(text);
+        let mut buffer = self.take_buffer(text.len() + usize::from(tail.is_some()));
+        buffer.push_str(text);
+        self.set_uniform(buffer, style, tail);
+    }
+
+    pub(super) fn set_uniform(&mut self, text: String, style: &Cell, tail: Option<&Cell>) {
+        self.text = text;
+        let end = self.text.len();
         self.runs.clear();
         let last = tail.unwrap_or(style);
-        let separate_tail = style.fg != last.fg || style.flags != last.flags || style.extra != last.extra;
+        let separate_tail = style.fg != last.fg || style.bg != last.bg
+            || style.flags != last.flags || style.extra != last.extra;
         self.runs.reserve_exact(1 + usize::from(separate_tail));
         if tail.is_some() {
             self.text.push(' ');
@@ -123,7 +141,7 @@ impl TextHistory {
             flags: cell.flags,
         };
         if separate_tail {
-            self.runs.push(run(text.len(), style));
+            self.runs.push(run(end, style));
         }
         self.len = self.text.len();
         self.runs.push(run(self.len, last));
@@ -234,7 +252,8 @@ impl TextHistory {
             back_run: self.runs.len() - 1,
         }
     }
-    fn plan_runs<const FLAGS_MASK: u16>(source: &[impl SourceCell], budget: usize) -> Option<RunLayout> {
+
+    fn plan_runs(source: &[impl SourceCell], budget: usize) -> Option<RunLayout> {
         // Compare against even the smallest indexed table before allocating a text candidate.
         // Many alternating styles therefore keep their compact random-access representation.
         let mut layout = RunLayout {
@@ -252,7 +271,7 @@ impl TextHistory {
             {
                 return None;
             }
-            let end = start + attribute_run_len::<FLAGS_MASK>(&source[start..]);
+            let end = start + attribute_run_len::<{ u16::MAX }>(&source[start..]);
             layout.ends[layout.count - 1] = end;
             start = end;
         }
@@ -273,20 +292,19 @@ impl TextHistory {
             + std::mem::size_of::<Attributes>()
             + std::mem::size_of::<IndexedHistory>())
         .min(storage_budget(source.len()));
-        // The ASCII probe has already ruled out NULs and wide flags in its
-        // prefix. Attribute runs still cover the full row, including style changes.
+        // The prefix ends before the first wide flag, NUL or style change.
         let suffix = &source[prefix.len()..];
         let checked = reuse.as_ref().is_some_and(|row| row.wide_spacers)
             || suffix.first().is_some_and(|cell| cell.read().flags.contains(Flags::WIDE_CHAR));
         if checked {
-            let wide_bytes = wide_payload_bytes(suffix);
-            return Self::encode_inner(source, reuse, budget, wide_bytes, &mut prefix).ok();
+            let wide = wide_layout(source, prefix.len());
+            return Self::encode_inner(source, reuse, budget, wide, &mut prefix).ok();
         }
         match Self::encode_inner(source, reuse, budget, None, &mut prefix) {
             Ok(stored) => Some(stored),
             Err(retry_reuse) => {
-                let wide_bytes = wide_payload_bytes(&source[prefix.len()..])?;
-                Self::encode_inner(source, retry_reuse, budget, Some(wide_bytes), &mut prefix).ok()
+                let wide = wide_layout(source, prefix.len())?;
+                Self::encode_inner(source, retry_reuse, budget, Some(wide), &mut prefix).ok()
             },
         }
     }
@@ -295,19 +313,18 @@ impl TextHistory {
         source: &[impl SourceCell],
         reuse: Option<Box<Self>>,
         budget: usize,
-        wide_bytes: Option<usize>,
+        wide: Option<(usize, RunLayout)>,
         prefix: &mut String,
     ) -> Result<Box<Self>, Option<Box<Self>>> {
-        let wide_spacers = wide_bytes.is_some();
+        let wide_spacers = wide.is_some();
+        let wide_bytes = wide.as_ref().map(|(bytes, _)| *bytes);
         // Recycled text rows already have run storage. Build it in one scan; without reusable
         // storage, reject expensive candidates before allocating or cloning their attributes.
-        let layout = if reuse.is_none() {
-            let planned = if wide_spacers {
-                Self::plan_runs::<WIDE_PAIR_FLAGS_MASK>(source, budget)
-            } else {
-                Self::plan_runs::<{ u16::MAX }>(source, budget)
-            };
-            match planned {
+        let layout = if let Some((_, layout)) = wide {
+            if !Self::cheaper_than(source.len(), layout.count, budget) { return Err(reuse); }
+            Some(layout)
+        } else if reuse.is_none() {
+            match Self::plan_runs(source, budget) {
                 Some(layout) => Some(layout),
                 None => return Err(None),
             }
@@ -334,8 +351,6 @@ impl TextHistory {
             }
             let end = if let Some(layout) = &layout {
                 layout.ends[stored.runs.len()]
-            } else if wide_spacers {
-                start + attribute_run_len::<WIDE_PAIR_FLAGS_MASK>(&source[start..])
             } else {
                 start + attribute_run_len::<{ u16::MAX }>(&source[start..])
             };

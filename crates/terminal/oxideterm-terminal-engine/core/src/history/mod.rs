@@ -84,7 +84,11 @@ impl SourceCell for Cell {
 
 impl SourceCell for CellCore {
     #[inline]
-    fn read(&self) -> CellRef<'_> { self.resolve(&[]) }
+    fn read(&self) -> CellRef<'_> {
+        // Only History::Core is a source. Rich rows require their owning slot table.
+        debug_assert_eq!(self.extra_slot, 0);
+        CellRef { c: self.c, fg: self.fg, bg: self.bg, flags: self.flags, extra: None }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -166,6 +170,14 @@ fn storage_budget(columns: usize) -> usize {
 pub struct PackedHistory(History);
 
 impl PackedHistory {
+    fn color_limit(first: CellRef<'_>, cols: usize) -> usize {
+        ColorStride::layout(first).map_or(cols * 8, |s| cols * s as usize)
+    }
+
+    pub(crate) fn prefer_text(first: CellRef<'_>, cols: usize, padded: bool) -> bool {
+        TextHistory::cheaper_than(cols, 1 + usize::from(padded), Self::color_limit(first, cols))
+    }
+
     fn ascii_buffer(reuse: Option<Self>, len: usize) -> String {
         let mut text = match reuse {
             Some(Self(History::Ascii { text, .. })) => String::from(text),
@@ -214,12 +226,14 @@ impl PackedHistory {
     ) -> Option<Self> {
         let last = source.last()?.read();
         let padded = source.len() > 1 && last == Cell::default()
-            && (first.fg != last.fg || first.flags != last.flags);
+            && (first.fg != last.fg || first.bg != last.bg || first.flags != last.flags);
         let end = source.len() - usize::from(padded);
         let base = first.flags - Flags::WRAPLINE;
         let wrap = last.flags & Flags::WRAPLINE;
         let default_bg = Color::Named(NamedColor::Background);
-        if first.bg == default_bg && (end < 2 || source[1].read().fg == first.fg) {
+        // Uniform spans need no per-cell color table. Preserve the copied
+        // prefix when a style change or a wide glyph interrupts the scan.
+        if end < 2 || (source[1].read().fg == first.fg && source[1].read().bg == first.bg) {
             // A non-ASCII cell rejects the layout, not the bytes already copied.
             // Reuse the evicted text buffer when a stream alternates formats.
             *text = if let Some(Self(History::Text(row))) = reuse {
@@ -228,20 +242,56 @@ impl PackedHistory {
                 let old = if matches!(reuse, Some(Self(History::Ascii { .. }))) { reuse.take() } else { None };
                 Self::ascii_buffer(old, source.len())
             };
-            for (i, cell) in source[..end].iter().enumerate() {
-                let cell = cell.read();
-                if !cell.c.is_ascii() || cell.c == '\0' || cell.extra.is_some() || !plain_flags(cell.flags) {
-                    return None;
+            // Select the common named-color layout once, not twice per cell.
+            // Matching the base flags also proves there are no wide spacers.
+            let body = end - usize::from(!wrap.is_empty());
+            #[inline]
+            fn copy_prefix(
+                cells: &[impl SourceCell], text: &mut String, base: Flags,
+                same_colors: impl Fn(CellRef<'_>) -> bool,
+            ) {
+                for cell in cells {
+                    let cell = cell.read();
+                    if cell.flags != base || cell.extra.is_some() || !same_colors(cell)
+                        || !cell.c.is_ascii() || cell.c == '\0'
+                    {
+                        break;
+                    }
+                    text.push(cell.c);
                 }
-                let expected = if i + 1 == source.len() { base | wrap } else { base };
-                if cell.fg != first.fg || cell.bg != first.bg || cell.flags != expected { break; }
-                text.push(cell.c);
+            }
+            if let (Color::Named(fg), Color::Named(bg)) = (first.fg, first.bg) {
+                copy_prefix(&source[..body], text, base, |cell| {
+                    cell.fg == Color::Named(fg) && cell.bg == Color::Named(bg)
+                });
+            } else {
+                copy_prefix(&source[..body], text, base, |cell| cell.fg == first.fg && cell.bg == first.bg);
+            }
+            if body < end && text.len() == body && last.flags == (base | wrap)
+                && last.extra.is_none() && last.fg == first.fg && last.bg == first.bg
+                && last.c.is_ascii() && last.c != '\0'
+            {
+                text.push(last.c);
             }
             if text.len() == end {
-                if padded { text.push(' '); }
-                return Some(Self(History::Ascii {
-                    text: std::mem::take(text).into_boxed_str(), fg: first.fg, flags: base | wrap, padded,
-                }));
+                if first.bg != default_bg {
+                    // Keep the inline header small. A non-default background
+                    // uses the same run table as direct styled records.
+                    if wrap.is_empty() && Self::prefer_text(first, end, padded) {
+                        let mut row = match reuse.take() {
+                            Some(Self(History::Text(row))) => row,
+                            _ => Box::default(),
+                        };
+                        row.set_uniform(std::mem::take(text), &first.into_owned(), padded.then_some(&Cell::default()));
+                        return Some(Self(History::Text(row)));
+                    }
+                    // A cheaper direct-color encoding may still fit below.
+                } else {
+                    if padded { text.push(' '); }
+                    return Some(Self(History::Ascii {
+                        text: std::mem::take(text).into_boxed_str(), fg: first.fg, flags: base | wrap, padded,
+                    }));
+                }
             }
         }
 
@@ -283,7 +333,6 @@ impl PackedHistory {
                 } else {
                     bands.push(AsciiRun { end: (i + 1) as u16, fg: cell.fg, flags: cell.flags });
                 }
-                if banded && prefix != 0 { text.push(cell.c); }
             }
             if !banded {
                 if !colors { return None; }
@@ -293,10 +342,9 @@ impl PackedHistory {
         }
         if banded {
             // Highly fragmented colors were rejected before allocating a string.
-            if prefix == 0 {
-                text.reserve_exact(source.len());
-                text.extend(source.iter().map(|cell| cell.read().c));
-            }
+            // Until bands win, the copied prefix is known to have one style.
+            text.reserve_exact(source.len() - prefix);
+            text.extend(source[prefix..].iter().map(|cell| cell.read().c));
             return Some(Self(History::Bands(Box::new(BandedAscii {
                 text: std::mem::take(text).into_boxed_str(), runs: bands.as_slice().into(),
             }))));
@@ -336,6 +384,56 @@ impl PackedHistory {
         Some(Self(History::Colors { bytes: bytes.into_boxed_slice(), stride, flags: flags | last_flags, padded }))
     }
 
+    pub(crate) fn from_bands(
+        line: crate::grid::StyledLine<'_>, columns: usize, reuse: &mut Option<Self>,
+    ) -> Option<Self> {
+        let padded = line.cols < columns;
+        let len = line.cols + usize::from(padded);
+        if len > u16::MAX as usize { return None; }
+        let mut runs = arrayvec::ArrayVec::<AsciiRun, 16>::new();
+        let mut end = 0;
+        let blank = Cell::default();
+        for (text, style) in line.spans.iter().map(|(s, c)| (*s, c))
+            .chain(padded.then_some((" ", &blank)))
+        {
+            if style.bg != blank.bg { return None; }
+            end += text.len() as u16;
+            if let Some(run) = runs.last_mut()
+                && (run.fg, run.flags) == (style.fg, style.flags)
+            {
+                run.end = end;
+            } else {
+                runs.try_push(AsciiRun { end, fg: style.fg, flags: style.flags }).ok()?;
+            }
+        }
+        // Redundant SGRs can split a single style. The ordinary encoder can
+        // store that style inline and trim repeated suffixes without a table.
+        if usize::from(runs[0].end) >= line.cols {
+            return None;
+        }
+        let limit = Self::color_limit(line.spans[0].1.view(), line.cols);
+        if len + std::mem::size_of::<BandedAscii>() + std::mem::size_of_val(runs.as_slice()) >= limit {
+            return None;
+        }
+        let mut band = match reuse.take() {
+            Some(Self(History::Bands(band))) => band,
+            _ => Box::new(BandedAscii { text: Box::default(), runs: Box::default() }),
+        };
+        let mut text = String::from(std::mem::take(&mut band.text));
+        text.clear();
+        text.reserve_exact(len);
+        for (span, _) in line.spans { text.push_str(span); }
+        if padded { text.push(' '); }
+        band.text = text.into_boxed_str();
+        if band.runs.len() == runs.len() {
+            band.runs.copy_from_slice(&runs);
+        } else {
+            band.runs = runs.as_slice().into();
+        }
+        Some(Self(History::Bands(band)))
+    }
+
+    #[inline]
     pub(crate) fn from_ascii(text: &str, style: &Cell, tail: Option<&Cell>, reuse: Option<Self>) -> Self {
         if style.extra.is_none() && plain_flags(style.flags) && !style.flags.contains(Flags::WRAPLINE)
             && style.bg == Color::Named(NamedColor::Background)

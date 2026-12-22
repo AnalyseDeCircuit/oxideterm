@@ -67,7 +67,63 @@ fn next_row_identity() -> usize {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
+/// Complete ASCII record. Spans borrow the current input batch, never the grid.
+#[derive(Clone, Copy)]
+pub(crate) struct StyledLine<'a> {
+    pub spans: &'a [(&'a str, Cell)],
+    pub cols: usize,
+}
+
 impl Row<Cell> {
+    pub(crate) fn write_styled(&mut self, line: StyledLine<'_>) {
+        debug_assert_eq!(self.occ, 0);
+        let mut start = 0;
+        for (text, style) in line.spans {
+            self.write_fresh_ascii(start, text, style);
+            start += text.len();
+        }
+    }
+
+    #[inline]
+    pub(crate) fn write_fresh_ascii(&mut self, start: usize, text: &str, style: &Cell) {
+        debug_assert_eq!(self.occupied_len(), start);
+        let range = start..start + text.len();
+        if style.extra.is_none() && let Some(cells) = self.core_cells_mut(range.clone()) {
+            let mut cell = CellCore::plain(style);
+            for (dst, byte) in cells.iter_mut().zip(text.bytes()) {
+                cell.c = char::from(byte);
+                *dst = cell;
+            }
+        } else {
+            for (dst, byte) in self.cells_mut(range).iter_mut().zip(text.bytes()) {
+                *dst = Cell { c: char::from(byte), ..style.clone() };
+            }
+        }
+    }
+
+    pub(super) fn pack_styled(
+        &mut self, line: StyledLine<'_>, blank: &Cell, mut reuse: Option<PackedHistory>,
+    ) -> Option<(RowData<Cell>, usize)> {
+        // The exposed row inherits the previous line's erase color, not the
+        // background in effect when its printable span was emitted.
+        if let [(text, style)] = line.spans
+            && blank == &Cell::default()
+            && (style.bg == blank.bg || PackedHistory::prefer_text(style.view(), line.cols, line.cols < self.len()))
+        {
+            return Some(self.pack_ascii_with_blank(text, style, blank, reuse));
+        }
+        if line.spans.len() > 1 && blank == &Cell::default()
+            && let Some(data) = PackedHistory::from_bands(line, self.len(), &mut reuse)
+        {
+            self.invalidate_content();
+            self.occ = columns32(line.cols);
+            return Some((std::mem::replace(&mut self.data, RowData::Packed(data)), 0));
+        }
+        // Preserve the regular storage budget for short or complex style runs.
+        self.write_styled(line);
+        self.compact_reusing(reuse)
+    }
+
     /// Keep the iterator that located the last painted cell. An implicit
     /// default tail can be discarded at once, but styled blanks and wrap
     /// spacers are real content even outside the last edited column.
@@ -155,17 +211,26 @@ impl Row<Cell> {
 
     /// The row was exposed blank during this batch. Its dense allocation can go
     /// straight back to the screen without clearing the text stored in history.
+    #[inline]
     pub(super) fn pack_ascii(
         &mut self, line: &str, style: &Cell, reuse: Option<PackedHistory>,
     ) -> (RowData<Cell>, usize) {
+        self.pack_ascii_with_blank(line, style, &Cell::from(style.bg), reuse)
+    }
+
+    #[inline]
+    fn pack_ascii_with_blank(
+        &mut self, line: &str, style: &Cell, blank: &Cell, reuse: Option<PackedHistory>,
+    ) -> (RowData<Cell>, usize) {
         debug_assert_eq!(self.occ, 0);
-        let blank = Cell::from(style.bg);
         let (prefix, tail) = if line.len() == self.len() {
             let last = char::from(line.as_bytes()[line.len() - 1]);
             (&line[..line.trim_end_matches(last).len() + 1], None)
         } else {
-            let same_style = style.fg == blank.fg && style.flags == blank.flags && style.extra == blank.extra;
-            (if same_style { line.trim_end_matches(' ') } else { line }, Some(&blank))
+            let same_style = style.fg == blank.fg && style.bg == blank.bg
+                && style.flags == blank.flags && style.extra == blank.extra;
+            let trim = same_style && line.ends_with(' ');
+            (if trim { line.trim_end_matches(' ') } else { line }, Some(blank))
         };
         self.invalidate_content();
         self.occ = columns32(line.len());

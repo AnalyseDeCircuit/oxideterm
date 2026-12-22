@@ -56,10 +56,15 @@ The original licenses, Cargo.toml.orig and upstream metadata remain here.
   ANSI sync frame require normal byte processing. The engine owns routing,
   recording, clipboard policy and private metadata, not this parser.
 - E14: the Ground CSI scanner now accepts short decimal fields separated
-  by semicolons and colons. It writes into the existing Params table; SGR
-  still goes through `action_csi_dispatch`. Long fields, splits, full tables,
+  by semicolons and colons. Ordinary SGR uses `action_csi_dispatch`.
+  Long fields, splits, full tables,
   intermediates and other final bytes resume at the first unconsumed byte.
   Preserve saturating arithmetic, empty subparameters and stop boundaries.
+- E41–E42: `Perform::print_sgr_lines` offers an optional borrowed cursor
+  over printable ASCII, short SGRs and CRLF. Both routes use `short_fields`.
+  Only the consumer commits complete records; the first rejected record
+  stays with normal parsing. The default consumes nothing. Style, wrap,
+  display state and REP remain owned by Engine Core.
 - E16: the std streaming OSC buffer keeps at most 64 KiB of capacity after
   dispatch. This is not an input limit. The fixed-size no_std path is unchanged.
 - E11, E12 and E15 belong to [graphics ingress](../../terminal/oxideterm-terminal-graphics/src/graphics/ingress.rs),

@@ -42,19 +42,20 @@ pub(crate) fn is_simple_wide_lead(byte: u8) -> bool {
     matches!(byte, 0xe5..=0xe9 | 0xeb..=0xec)
 }
 
-/// Keep the measured prefix even when the remaining text is fragmented.
-/// Three ranges fit the existing 64-bit descriptor; keep two on 32-bit.
-const WIDE_RANGES: usize = if usize::BITS >= 64 { 3 } else { 2 };
+// Short records fit both byte offsets in one word. Longer records use two
+// words per span, without increasing the scratch space for either layout.
+const RANGE_WORDS: usize = if usize::BITS >= 64 { 6 } else { 4 };
 
 #[derive(Clone, Copy)]
 pub(crate) struct MeasuredLine<'a> {
     text: &'a str,
     pub(crate) cols: usize,
     pub(crate) wide_count: usize,
-    spans: [(u16, u16); WIDE_RANGES],
+    spans: [u16; RANGE_WORDS],
     // Number of wide scalars before an unindexed suffix. Zero for complete maps.
     covered_wide: u16,
     triples: bool,
+    short: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -70,7 +71,9 @@ impl WideRun<'_> {
             all(target_arch = "aarch64", target_feature = "neon"),
             all(target_arch = "x86_64", target_feature = "sse2"),
         ))]
-        let used = wide::decode_blocks(self, &mut emit);
+        let used = if self.text.len() >= 3 * wide::LANES {
+            wide::decode_blocks(self, &mut emit)
+        } else { 0 };
         #[cfg(not(any(
             all(target_arch = "aarch64", target_feature = "neon"),
             all(target_arch = "x86_64", target_feature = "sse2"),
@@ -79,20 +82,29 @@ impl WideRun<'_> {
         self.text[used..].chars().for_each(emit);
     }
 
+    #[inline]
     pub fn append(self, out: &mut String) {
         #[cfg(any(
             all(target_arch = "aarch64", target_feature = "neon"),
             all(target_arch = "x86_64", target_feature = "sse2"),
         ))]
-        let used = wide::append_blocks(self, out);
+        let used = if self.text.len() >= 3 * wide::LANES {
+            wide::append_blocks(self, out)
+        } else { 0 };
         #[cfg(not(any(
             all(target_arch = "aarch64", target_feature = "neon"),
             all(target_arch = "x86_64", target_feature = "sse2"),
         )))]
         let used = 0;
-        for c in self.text[used..].chars() {
-            out.push(c);
+        // Reuse the original UTF-8 bytes instead of decoding and re-encoding
+        // short runs. A width-two scalar needs at least three bytes.
+        let mut rest = &self.text[used..];
+        while let Some(&lead) = rest.as_bytes().first() {
+            let n = if self.triples || lead < 0xf0 { 3 } else { 4 };
+            let (glyph, suffix) = rest.split_at(n);
+            out.push_str(glyph);
             out.push('\0');
+            rest = suffix;
         }
     }
 }
@@ -104,10 +116,6 @@ pub(crate) enum Run<'a> {
 }
 
 impl<'a> MeasuredLine<'a> {
-    pub fn ascii(text: &'a str) -> Self {
-        Self { text, cols: text.len(), wide_count: 0, spans: [(0, 0); WIDE_RANGES], covered_wide: 0, triples: true }
-    }
-
     pub fn text(self) -> &'a str { self.text }
 
     pub fn trim_spaces(mut self) -> Self {
@@ -127,7 +135,12 @@ impl<'a> MeasuredLine<'a> {
             return emit(wide(self.text));
         }
         let mut offset = 0;
-        for (start, end) in self.spans {
+        for words in self.spans.chunks_exact(if self.short { 1 } else { 2 }) {
+            let (start, end) = if self.short {
+                (words[0] & 0xff, words[0] >> 8)
+            } else {
+                (words[0], words[1])
+            };
             if end == 0 { break; }
             let (start, end) = (usize::from(start), usize::from(end));
             if start > offset { emit(Run::Narrow(&self.text[offset..start])); }
@@ -184,26 +197,32 @@ fn ascii_chunk(bytes: &[u8], remaining: usize) -> usize {
     1
 }
 
-// Probe once at each transition into a wide run, including after a log
-// prefix. The vector reader checks both lead and continuation for U+4E00.
+// Valid UTF-8 lets us accept complete ideographs and precomposed Hangul
+// without decoding each scalar. Boundary syllables use normal width lookup.
 #[inline]
-fn simple_wide_span(text: &str, remaining: usize, in_wide: bool) -> Option<usize> {
+fn simple_wide_span(text: &str, remaining: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    if !matches!(bytes[0], 0xe4..=0xed) || remaining < 2 {
+        return None;
+    }
+    let mut n = 0;
     #[cfg(any(
         all(target_arch = "aarch64", target_feature = "neon"),
         all(target_arch = "x86_64", target_feature = "sse2"),
     ))]
-    if !in_wide && remaining >= 2 * wide::LANES {
-        let bytes = wide::measure_prefix(text, remaining);
-        if bytes != 0 {
-            return Some(bytes / 3);
-        }
+    if remaining >= 2 * wide::LANES && bytes.len() >= 3 * wide::LANES
+        && matches!(bytes[3 * (wide::LANES - 1)], 0xe4..=0xed)
+    {
+        n = wide::measure_prefix(text, remaining) / 3;
     }
-    #[cfg(not(any(
-        all(target_arch = "aarch64", target_feature = "neon"),
-        all(target_arch = "x86_64", target_feature = "sse2"),
-    )))]
-    let _ = (remaining, in_wide);
-    is_simple_wide_lead(text.as_bytes()[0]).then_some(1)
+    while n < remaining / 2 {
+        let Some(&[lead, second, _]) = bytes[n * 3..].first_chunk::<3>() else { break };
+        if !matches!(u16::from_be_bytes([lead, second]), 0xe4b8..=0xe9bf | 0xeab0..=0xed9d) {
+            break;
+        }
+        n += 1;
+    }
+    (n != 0).then_some(n)
 }
 
 /// Measure the longest independent prefix fitting this row. The first
@@ -219,7 +238,9 @@ pub(crate) fn measure_utf8_prefix(
     let mut i = 0;
     let mut wide_count = 0;
     let mut cols = 0;
-    let mut spans = [(0, 0); WIDE_RANGES];
+    let short = bytes.len() <= u8::MAX as usize;
+    let mut spans = [0; RANGE_WORDS];
+    let mut wide_start = 0;
     let mut covered_wide = 0;
     let mut count = 0;
     let mut in_wide = false;
@@ -239,7 +260,7 @@ pub(crate) fn measure_utf8_prefix(
             // U+00C0..=U+00FF: Latin-1 Supplement letters, all width 1.
             cols += 1;
             i += 2;
-        } else if let Some(n) = simple_wide_span(&line[i..], columns - cols, in_wide) {
+        } else if let Some(n) = simple_wide_span(&line[i..], columns - cols) {
             cols += 2 * n;
             wide_count += n;
             i += 3 * n;
@@ -268,23 +289,31 @@ pub(crate) fn measure_utf8_prefix(
             break;
         }
         if wide != in_wide {
-            if count < spans.len() && bytes.len() <= u16::MAX as usize {
-                if wide {
-                    spans[count].0 = start as u16;
-                } else {
-                    spans[count].1 = start as u16;
-                    count += 1;
+            if wide {
+                wide_start = start;
+                if count == spans.len() && covered_wide == 0 {
+                    covered_wide = before as u16;
                 }
-            } else if wide && covered_wide == 0 && count != 0 {
-                // Each indexed wide char consumes at least three bytes, so
-                // its count fits whenever the byte offsets fit.
-                covered_wide = before as u16;
+            } else if count < spans.len() && bytes.len() <= u16::MAX as usize {
+                if short {
+                    spans[count] = wide_start as u16 | (start as u16) << 8;
+                    count += 1;
+                } else {
+                    spans[count] = wide_start as u16;
+                    spans[count + 1] = start as u16;
+                    count += 2;
+                }
             }
             in_wide = wide;
         }
     }
     if in_wide && count < spans.len() && bytes.len() <= u16::MAX as usize {
-        spans[count].1 = i as u16;
+        if short {
+            spans[count] = wide_start as u16 | (i as u16) << 8;
+        } else {
+            spans[count] = wide_start as u16;
+            spans[count + 1] = i as u16;
+        }
     }
-    MeasuredLine { text: &line[..i], cols, wide_count, spans, covered_wide, triples }
+    MeasuredLine { text: &line[..i], cols, wide_count, spans, covered_wide, triples, short }
 }

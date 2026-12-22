@@ -1,7 +1,94 @@
 // Adapted by OxideTerm from alacritty_terminal 0.26.0; see NOTICE.
 use super::*;
 
+impl Cell {
+    // Speculative SGR spans and ordinary CSI dispatch must apply identical attributes.
+    #[inline]
+    pub(super) fn apply_attr(&mut self, attr: Attr) {
+        trace!("Setting attribute: {attr:?}");
+        match attr {
+            Attr::Foreground(color) => self.fg = color,
+            Attr::Background(color) => self.bg = color,
+            Attr::UnderlineColor(color) => self.set_underline_color(color),
+            Attr::Reset => {
+                self.fg = Color::Named(NamedColor::Foreground);
+                self.bg = Color::Named(NamedColor::Background);
+                self.flags = Flags::empty();
+                self.set_underline_color(None);
+            },
+            Attr::Reverse => self.flags.insert(Flags::INVERSE),
+            Attr::CancelReverse => self.flags.remove(Flags::INVERSE),
+            Attr::Bold => self.flags.insert(Flags::BOLD),
+            Attr::CancelBold => self.flags.remove(Flags::BOLD),
+            Attr::Dim => self.flags.insert(Flags::DIM),
+            Attr::CancelBoldDim => self.flags.remove(Flags::BOLD | Flags::DIM),
+            Attr::Italic => self.flags.insert(Flags::ITALIC),
+            Attr::CancelItalic => self.flags.remove(Flags::ITALIC),
+            Attr::Underline => {
+                self.flags.remove(Flags::ALL_UNDERLINES);
+                self.flags.insert(Flags::UNDERLINE);
+            },
+            Attr::DoubleUnderline => {
+                self.flags.remove(Flags::ALL_UNDERLINES);
+                self.flags.insert(Flags::DOUBLE_UNDERLINE);
+            },
+            Attr::Undercurl => {
+                self.flags.remove(Flags::ALL_UNDERLINES);
+                self.flags.insert(Flags::UNDERCURL);
+            },
+            Attr::DottedUnderline => {
+                self.flags.remove(Flags::ALL_UNDERLINES);
+                self.flags.insert(Flags::DOTTED_UNDERLINE);
+            },
+            Attr::DashedUnderline => {
+                self.flags.remove(Flags::ALL_UNDERLINES);
+                self.flags.insert(Flags::DASHED_UNDERLINE);
+            },
+            Attr::CancelUnderline => self.flags.remove(Flags::ALL_UNDERLINES),
+            Attr::Hidden => self.flags.insert(Flags::HIDDEN),
+            Attr::CancelHidden => self.flags.remove(Flags::HIDDEN),
+            Attr::Strike => self.flags.insert(Flags::STRIKEOUT),
+            Attr::CancelStrike => self.flags.remove(Flags::STRIKEOUT),
+            _ => {
+                debug!("Term got unhandled attr: {attr:?}");
+            },
+        }
+    }
+}
+
+impl<T: EventListener> Term<T> {
+    #[inline]
+    fn can_scroll_records(&self, ascii: bool) -> bool {
+        self.grid.cursor.charsets[self.active_charset] == StandardCharset::Ascii
+            && self.pending_grapheme_prepend.is_empty()
+            && (ascii || self.damage.graphics.is_none())
+            && !self.graphics_events.as_ref().is_some_and(|e| {
+                e.has_fixed_sixel(self.mode.contains(TermMode::ALT_SCREEN))
+            })
+            && self.mode.contains(TermMode::LINE_WRAP)
+            && !self.mode.contains(TermMode::INSERT)
+            && self.scroll_region == (Line(0)..Line(self.screen_lines() as i32))
+            && self.screen_lines() > 1
+            && !self.grid.cursor.template.flags.intersects(
+                Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER,
+            )
+    }
+}
+
 impl<T: EventListener> Handler for Term<T> {
+    #[inline]
+    fn input_sgr_lines(&mut self, lines: &mut vte::SgrLines<'_>) -> Option<char> {
+        if self.grid.cursor.point.column != Column(0)
+            || self.grid.cursor.point.line != self.bottommost_line()
+            || self.grid.cursor.input_needs_wrap
+            || self.grid.cursor.template.extra.is_some()
+            || !self.can_scroll_records(true)
+        {
+            return None;
+        }
+        self.styled_records(lines)
+    }
+
     #[inline]
     fn input(&mut self, c: char) {
         if c == '\u{10eeee}' || self.damage.graphics.is_some() {
@@ -125,20 +212,7 @@ impl<T: EventListener> Handler for Term<T> {
         }
         let lines = Lines { text, ends };
         let ascii = ascii_max.is_some();
-        let can_scroll = self.grid.cursor.charsets[self.active_charset] == StandardCharset::Ascii
-            && self.pending_grapheme_prepend.is_empty()
-            && (ascii || self.damage.graphics.is_none())
-            && !self.graphics_events.as_ref().is_some_and(|e| {
-                e.has_fixed_sixel(self.mode.contains(TermMode::ALT_SCREEN))
-            })
-            && self.mode.contains(TermMode::LINE_WRAP)
-            && !self.mode.contains(TermMode::INSERT)
-            && self.scroll_region == (Line(0)..Line(self.screen_lines() as i32))
-            && self.screen_lines() > 1
-            && ends.len() >= 2
-            && !self.grid.cursor.template.flags.intersects(
-                Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER,
-            );
+        let can_scroll = ends.len() >= 2 && self.can_scroll_records(ascii);
         let mut start = 0;
         if !can_scroll {
             for i in 0..ends.len() {
@@ -163,13 +237,13 @@ impl<T: EventListener> Handler for Term<T> {
                 for i in start..ends.len() {
                     let line = lines.get(i);
                     if line.len() > columns {
-                        self.scroll_records::<true>(i - start, |j| MeasuredLine::ascii(lines.get(start + j)));
+                        self.scroll_ascii(lines, start, i - start);
                         self.input_record(line, true);
                         start = i + 1;
                     }
                 }
             }
-            self.scroll_records::<true>(ends.len() - start, |j| MeasuredLine::ascii(lines.get(start + j)));
+            self.scroll_ascii(lines, start, ends.len() - start);
         } else {
             self.measured_records(lines, start);
         }
@@ -958,55 +1032,7 @@ impl<T: EventListener> Handler for Term<T> {
     /// Set a terminal attribute.
     #[inline]
     fn terminal_attribute(&mut self, attr: Attr) {
-        trace!("Setting attribute: {attr:?}");
-        let cursor = &mut self.grid.cursor;
-        match attr {
-            Attr::Foreground(color) => cursor.template.fg = color,
-            Attr::Background(color) => cursor.template.bg = color,
-            Attr::UnderlineColor(color) => cursor.template.set_underline_color(color),
-            Attr::Reset => {
-                cursor.template.fg = Color::Named(NamedColor::Foreground);
-                cursor.template.bg = Color::Named(NamedColor::Background);
-                cursor.template.flags = Flags::empty();
-                cursor.template.set_underline_color(None);
-            },
-            Attr::Reverse => cursor.template.flags.insert(Flags::INVERSE),
-            Attr::CancelReverse => cursor.template.flags.remove(Flags::INVERSE),
-            Attr::Bold => cursor.template.flags.insert(Flags::BOLD),
-            Attr::CancelBold => cursor.template.flags.remove(Flags::BOLD),
-            Attr::Dim => cursor.template.flags.insert(Flags::DIM),
-            Attr::CancelBoldDim => cursor.template.flags.remove(Flags::BOLD | Flags::DIM),
-            Attr::Italic => cursor.template.flags.insert(Flags::ITALIC),
-            Attr::CancelItalic => cursor.template.flags.remove(Flags::ITALIC),
-            Attr::Underline => {
-                cursor.template.flags.remove(Flags::ALL_UNDERLINES);
-                cursor.template.flags.insert(Flags::UNDERLINE);
-            },
-            Attr::DoubleUnderline => {
-                cursor.template.flags.remove(Flags::ALL_UNDERLINES);
-                cursor.template.flags.insert(Flags::DOUBLE_UNDERLINE);
-            },
-            Attr::Undercurl => {
-                cursor.template.flags.remove(Flags::ALL_UNDERLINES);
-                cursor.template.flags.insert(Flags::UNDERCURL);
-            },
-            Attr::DottedUnderline => {
-                cursor.template.flags.remove(Flags::ALL_UNDERLINES);
-                cursor.template.flags.insert(Flags::DOTTED_UNDERLINE);
-            },
-            Attr::DashedUnderline => {
-                cursor.template.flags.remove(Flags::ALL_UNDERLINES);
-                cursor.template.flags.insert(Flags::DASHED_UNDERLINE);
-            },
-            Attr::CancelUnderline => cursor.template.flags.remove(Flags::ALL_UNDERLINES),
-            Attr::Hidden => cursor.template.flags.insert(Flags::HIDDEN),
-            Attr::CancelHidden => cursor.template.flags.remove(Flags::HIDDEN),
-            Attr::Strike => cursor.template.flags.insert(Flags::STRIKEOUT),
-            Attr::CancelStrike => cursor.template.flags.remove(Flags::STRIKEOUT),
-            _ => {
-                debug!("Term got unhandled attr: {attr:?}");
-            },
-        }
+        self.grid.cursor.template.apply_attr(attr);
     }
 
     #[inline]

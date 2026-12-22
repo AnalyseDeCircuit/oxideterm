@@ -170,7 +170,7 @@ impl<H: Handler, T: Timeout> Performer<'_, H, T> {
                 if params.is_empty() {
                     handler.terminal_attribute(Attr::Reset);
                 } else {
-                    attrs_from_sgr_parameters(*handler, &mut params_iter);
+                    attrs_from_sgr_parameters(&mut params_iter, |attr| handler.terminal_attribute(attr));
                 }
             },
             ('m', [b'>']) => {

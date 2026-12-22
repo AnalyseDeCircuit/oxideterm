@@ -19,6 +19,7 @@ mod storage;
 mod tests;
 
 pub use self::row::Row;
+pub(crate) use self::row::StyledLine;
 pub use crate::history::{CellView, HistoryCursor, HistoryStorage};
 use self::storage::Storage;
 
@@ -476,6 +477,18 @@ impl<T: GridCell + Default> Grid<T> {
 }
 
 impl Grid<crate::screen::cell::Cell> {
+    pub(crate) fn scroll_up_styled<'a>(
+        &mut self, region: &Range<Line>, positions: usize,
+        line_at: impl Fn(usize) -> Option<StyledLine<'a>>,
+    ) {
+        let blank = crate::screen::cell::Cell::from(self.cursor.template.bg);
+        self.prepare_scroll_up(region, positions);
+        self.scroll_up_packing(region, positions, |row, reuse, index| match line_at(index) {
+            Some(line) => row.pack_styled(line, &blank, reuse),
+            None => row.compact_reusing(reuse),
+        });
+    }
+
     pub(crate) fn scroll_up_ascii<'a>(
         &mut self, region: &Range<Line>, positions: usize, style: &crate::screen::cell::Cell,
         text_at: impl Fn(usize) -> Option<&'a str>,

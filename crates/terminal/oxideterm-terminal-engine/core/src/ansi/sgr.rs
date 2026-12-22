@@ -9,7 +9,7 @@ use std::iter;
 
 use vte::ParamsIter;
 
-use super::{Color, Handler, NamedColor, Rgb};
+use super::{Color, NamedColor, Rgb};
 
 /// Terminal character attributes.
 #[derive(Debug, Eq, PartialEq)]
@@ -67,7 +67,7 @@ pub enum Attr {
 }
 
 #[inline]
-pub(super) fn attrs_from_sgr_parameters<H: Handler>(handler: &mut H, params: &mut ParamsIter<'_>) {
+pub(crate) fn attrs_from_sgr_parameters(params: &mut ParamsIter<'_>, mut apply: impl FnMut(Attr)) {
     while let Some(param) = params.next() {
         let attr = match param {
             [0] => Some(Attr::Reset),
@@ -149,7 +149,7 @@ pub(super) fn attrs_from_sgr_parameters<H: Handler>(handler: &mut H, params: &mu
         };
 
         match attr {
-            Some(attr) => handler.terminal_attribute(attr),
+            Some(attr) => apply(attr),
             None => continue,
         }
     }
