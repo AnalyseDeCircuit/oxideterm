@@ -37,7 +37,7 @@ use arrayvec::ArrayVec;
 mod params;
 mod scan;
 
-pub use params::{Params, ParamsIter};
+pub use params::{Params, ParamsIter, SgrParams, MAX_PARAMS};
 
 const MAX_INTERMEDIATES: usize = 2;
 const MAX_OSC_PARAMS: usize = 16;
@@ -81,7 +81,7 @@ fn printable_ascii_prefix(bytes: &[u8]) -> usize {
 // Keep the last field pending: a split sequence, fourth digit, non-SGR or
 // overflow must resume with exactly the normal CSI parameter state.
 #[inline]
-fn short_fields(bytes: &[u8], params: &mut Params) -> (usize, u16) {
+fn short_fields(bytes: &[u8], params: &mut impl SgrParams) -> (usize, u16) {
     let mut param = 0;
     let mut digits = 0;
     for (i, &byte) in bytes.iter().enumerate() {
@@ -91,14 +91,10 @@ fn short_fields(bytes: &[u8], params: &mut Params) -> (usize, u16) {
                 digits += 1;
             },
             b';' | b':' => {
-                if byte == b';' {
-                    params.push(param);
-                } else {
-                    params.extend(param);
-                }
+                params.field(param, byte == b':');
                 param = 0;
                 digits = 0;
-                if params.is_full() {
+                if params.full() {
                     return (i + 1, 0);
                 }
             },
@@ -140,14 +136,14 @@ impl<'a> SgrLines<'a> {
 
     /// Reject partial controls and leave extended parameter handling to the parser.
     #[inline]
-    pub fn take_sgr(&mut self, params: &mut Params) -> bool {
+    pub fn take_sgr(&mut self, params: &mut impl SgrParams) -> bool {
         let Some(bytes) = self.bytes.strip_prefix(b"\x1b[") else { return false };
-        params.clear();
+        params.reset();
         let (used, last) = short_fields(bytes, params);
-        if params.is_full() || bytes.get(used) != Some(&b'm') {
+        if params.full() || bytes.get(used) != Some(&b'm') {
             return false;
         }
-        params.push(last);
+        params.field(last, false);
         self.bytes = &bytes[used + 1..];
         true
     }

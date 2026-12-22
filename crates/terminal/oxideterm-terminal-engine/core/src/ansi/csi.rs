@@ -6,7 +6,7 @@
 // Adapted by OxideTerm from vte 0.15.0, src/ansi.rs. See ../../NOTICE.
 
 use log::debug;
-use vte::Params;
+use crate::parser::Params;
 
 use super::processor::Performer;
 use super::sgr::attrs_from_sgr_parameters;
@@ -22,7 +22,7 @@ impl<H: Handler, T: Timeout> Performer<'_, H, T> {
     #[inline]
     pub(super) fn interpret_csi(
         &mut self,
-        params: &Params,
+        params: &Params<'_>,
         intermediates: &[u8],
         has_ignored_intermediates: bool,
         action: char,

@@ -1,5 +1,7 @@
 //! Streaming observers for consumers that do not own a screen.
 
+use crate::parser::{ByteParser, EventSink};
+
 /// Shared, strict padded standard alphabet for terminal protocols. Detect
 /// AVX2 or NEON once per process, not once per Kitty continuation packet.
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
@@ -60,12 +62,14 @@ impl<'a> Verbatim<'a> {
 /// Tracks incomplete controls and UTF-8 across transport fragments without
 /// injecting sentinel bytes into the stream or retaining any screen cells.
 #[derive(Default)]
-pub struct StreamBoundary(vte::Parser);
+pub struct StreamBoundary(ByteParser);
 
 impl StreamBoundary {
     pub fn advance(&mut self, bytes: &[u8]) {
         struct Ignore;
-        impl vte::Perform for Ignore {
+        impl EventSink for Ignore {
+            fn print(&mut self, _: char) {}
+            fn print_text(&mut self, _: &str) {}
             fn print_indexed_lines(&mut self, _: &str, _: &[usize], _: Option<usize>) {}
         }
         self.0.advance(&mut Ignore, bytes);
@@ -78,7 +82,7 @@ impl StreamBoundary {
 
 #[derive(Default)]
 pub struct PrintableTextFilter {
-    parser: vte::Parser,
+    parser: ByteParser,
     output: String,
 }
 
@@ -96,7 +100,7 @@ struct PrintableTextCollector<'a> {
     output: &'a mut String,
 }
 
-impl vte::Perform for PrintableTextCollector<'_> {
+impl EventSink for PrintableTextCollector<'_> {
     fn print(&mut self, character: char) {
         self.output.push(character);
     }

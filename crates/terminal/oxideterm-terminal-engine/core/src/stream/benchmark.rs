@@ -1,7 +1,7 @@
-use vte::{Params, Perform};
+use crate::parser::{ByteParser, EventSink, Params};
 
 #[derive(Default)]
-pub struct ParserCounter(vte::Parser);
+pub struct ParserCounter(ByteParser);
 
 impl ParserCounter {
     pub fn count(&mut self, bytes: &[u8]) -> (usize, usize) {
@@ -23,7 +23,7 @@ impl ParserProgress {
     }
 }
 
-impl Perform for ParserProgress {
+impl EventSink for ParserProgress {
     fn print(&mut self, character: char) {
         self.printable_bytes += character.len_utf8();
     }
@@ -32,11 +32,8 @@ impl Perform for ParserProgress {
         self.printable_bytes += text.len();
     }
 
-    fn print_text_lines(&mut self, text: &str, line_count: usize, _max_line_length: usize) {
-        self.print_utf8_lines(text, line_count);
-    }
-
-    fn print_utf8_lines(&mut self, text: &str, line_count: usize) {
+    fn print_indexed_lines(&mut self, text: &str, ends: &[usize], _: Option<usize>) {
+        let line_count = ends.len();
         // Count CR and LF as controls just as in the unbatched callbacks.
         self.printable_bytes += text.len() - 2 * line_count;
         self.controls += 2 * line_count;
@@ -46,7 +43,7 @@ impl Perform for ParserProgress {
         self.record();
     }
 
-    fn hook(&mut self, _params: &Params, _intermediates: &[u8], _ignore: bool, _action: char) {
+    fn hook(&mut self, _params: &Params<'_>, _intermediates: &[u8], _ignore: bool, _action: char) {
         self.record();
     }
 
@@ -64,7 +61,7 @@ impl Perform for ParserProgress {
 
     fn csi_dispatch(
         &mut self,
-        _params: &Params,
+        _params: &Params<'_>,
         _intermediates: &[u8],
         _ignore: bool,
         _action: char,

@@ -77,7 +77,7 @@ impl<T: EventListener> Term<T> {
 
 impl<T: EventListener> Handler for Term<T> {
     #[inline]
-    fn input_sgr_lines(&mut self, lines: &mut vte::SgrLines<'_>) -> Option<char> {
+    fn input_sgr_lines(&mut self, lines: &mut crate::parser::SgrLines<'_>) -> Option<char> {
         if self.grid.cursor.point.column != Column(0)
             || self.grid.cursor.point.line != self.bottommost_line()
             || self.grid.cursor.input_needs_wrap

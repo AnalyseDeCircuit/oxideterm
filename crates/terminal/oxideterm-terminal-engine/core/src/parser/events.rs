@@ -1,0 +1,33 @@
+use super::{Params, SgrLines};
+
+/// Events borrow this call's input or parser scratch space. Default observers
+/// discard controls and opaque payloads rather than rendering them as text.
+pub(crate) trait EventSink {
+    fn print(&mut self, c: char);
+    fn print_text(&mut self, text: &str);
+
+    #[inline]
+    fn print_ascii(&mut self, text: &str) {
+        self.print_text(text);
+    }
+
+    /// Offsets include CRLF. Only an entirely ASCII batch has a maximum width.
+    fn print_indexed_lines(&mut self, text: &str, ends: &[usize], ascii_max: Option<usize>);
+
+    /// Taking nothing leaves the entire input with the ordinary scanner.
+    fn print_sgr_lines(&mut self, _lines: &mut SgrLines<'_>) {}
+
+    fn execute(&mut self, _byte: u8) {}
+    fn esc_dispatch(&mut self, _intermediates: &[u8], _ignore: bool, _byte: u8) {}
+    fn csi_dispatch(&mut self, _params: &Params<'_>, _intermediates: &[u8], _ignore: bool, _action: char) {}
+    fn osc_dispatch(&mut self, _fields: &[&[u8]], _bell_terminated: bool) {}
+    fn hook(&mut self, _params: &Params<'_>, _intermediates: &[u8], _ignore: bool, _action: char) {}
+    fn put(&mut self, _byte: u8) {}
+    fn unhook(&mut self) {}
+
+    /// Only CSI can transfer ownership of the remaining bytes to sync mode.
+    #[inline]
+    fn terminated(&self) -> bool {
+        false
+    }
+}

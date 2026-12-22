@@ -7,7 +7,7 @@
 
 use std::iter;
 
-use vte::ParamsIter;
+use crate::parser::ParamsIter;
 
 use super::{Color, NamedColor, Rgb};
 

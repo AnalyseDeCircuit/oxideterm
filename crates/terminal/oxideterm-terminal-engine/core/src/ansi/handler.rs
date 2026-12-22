@@ -15,7 +15,7 @@ use super::{
 /// unsupported controls without changing how the byte stream is consumed.
 pub trait Handler {
     /// Commit only complete styled records and return the last glyph for REP.
-    fn input_sgr_lines(&mut self, _lines: &mut vte::SgrLines<'_>) -> Option<char> {
+    fn input_sgr_lines(&mut self, _lines: &mut crate::parser::SgrLines<'_>) -> Option<char> {
         None
     }
 

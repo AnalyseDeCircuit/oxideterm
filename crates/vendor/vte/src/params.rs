@@ -2,7 +2,16 @@
 
 use core::fmt::{self, Debug, Formatter};
 
-pub(crate) const MAX_PARAMS: usize = 32;
+pub const MAX_PARAMS: usize = 32;
+
+/// Scratch space for the speculative SGR scanner. A colon continues the
+/// current group. A rejected record may leave an incomplete group behind.
+pub trait SgrParams {
+    fn reset(&mut self);
+    /// The scanner calls this only with space for at least one field.
+    fn field(&mut self, value: u16, continues: bool);
+    fn full(&self) -> bool;
+}
 
 #[derive(Default)]
 pub struct Params {
@@ -26,6 +35,13 @@ pub struct Params {
 }
 
 impl Params {
+    /// Lend the initialized prefix without repacking subparameters. Only
+    /// the length at the first slot of each group is meaningful.
+    #[inline]
+    pub fn as_parts(&self) -> (&[u16], &[u8]) {
+        (&self.params[..self.len], &self.subparams[..self.len])
+    }
+
     /// Returns the number of parameters.
     #[inline]
     pub fn len(&self) -> usize {
@@ -73,6 +89,27 @@ impl Params {
         self.params[self.len] = item;
         self.current_subparams += 1;
         self.len += 1;
+    }
+}
+
+impl SgrParams for Params {
+    #[inline]
+    fn reset(&mut self) {
+        self.clear();
+    }
+
+    #[inline]
+    fn field(&mut self, value: u16, continues: bool) {
+        if continues {
+            self.extend(value);
+        } else {
+            self.push(value);
+        }
+    }
+
+    #[inline]
+    fn full(&self) -> bool {
+        self.is_full()
     }
 }
 

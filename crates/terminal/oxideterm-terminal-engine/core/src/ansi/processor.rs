@@ -5,7 +5,7 @@
 // project (https://github.com/alacritty/alacritty).
 // Adapted by OxideTerm from vte 0.15.0, src/ansi.rs. See ../../NOTICE.
 
-use vte::{Params, Parser, Perform};
+use crate::parser::{ByteParser, EventSink, Params, SgrLines};
 
 use super::synchronized::SyncState;
 use super::{Handler, StdSyncHandler, Timeout, control, esc, osc};
@@ -24,7 +24,7 @@ pub(super) struct ProcessorState<T: Timeout> {
 #[derive(Default)]
 pub struct Processor<T: Timeout = StdSyncHandler> {
     pub(super) state: ProcessorState<T>,
-    pub(super) parser: Parser,
+    pub(super) parser: ByteParser,
 }
 
 impl<T: Timeout> Processor<T> {
@@ -95,7 +95,7 @@ impl<'a, H: Handler, T: Timeout> Performer<'a, H, T> {
     }
 }
 
-impl<'a, H, T> Perform for Performer<'a, H, T>
+impl<'a, H, T> EventSink for Performer<'a, H, T>
 where
     H: Handler + 'a,
     T: Timeout,
@@ -123,7 +123,7 @@ where
     }
 
     #[inline]
-    fn print_sgr_lines(&mut self, lines: &mut vte::SgrLines<'_>) {
+    fn print_sgr_lines(&mut self, lines: &mut SgrLines<'_>) {
         if let Some(c) = self.handler.input_sgr_lines(lines) {
             self.state.preceding_char = Some(c);
         }
@@ -148,7 +148,7 @@ where
         control::execute(self.handler, byte);
     }
 
-    // Graphics ingress owns supported DCS payloads. The default Perform
+    // Graphics ingress owns supported DCS payloads. The default EventSink
     // hooks discard unsupported DCS without logging private terminal bytes.
     #[inline]
     fn osc_dispatch(&mut self, params: &[&[u8]], bell_terminated: bool) {
@@ -157,7 +157,7 @@ where
 
     #[inline]
     fn csi_dispatch(
-        &mut self, params: &Params, intermediates: &[u8], ignore: bool, action: char,
+        &mut self, params: &Params<'_>, intermediates: &[u8], ignore: bool, action: char,
     ) {
         self.interpret_csi(params, intermediates, ignore, action);
     }
@@ -165,17 +165,6 @@ where
     #[inline]
     fn esc_dispatch(&mut self, intermediates: &[u8], _ignore: bool, byte: u8) {
         esc::dispatch(self.handler, intermediates, byte);
-    }
-
-    #[inline]
-    fn can_terminate_in_ground(&self) -> bool {
-        // Only the synchronized-update CSI can terminate the ANSI performer.
-        false
-    }
-
-    #[inline]
-    fn can_terminate_in_osc(&self) -> bool {
-        false
     }
 
     #[inline]

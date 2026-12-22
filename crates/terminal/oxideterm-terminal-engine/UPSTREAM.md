@@ -58,6 +58,11 @@ baseline before attributing a throughput difference to implementation changes.
 
 Paths below are relative to [Engine Core](core/).
 
+- P0–P1: [the parser contract](PARSER_CONTRACT.md) separates the streaming
+  backend from engine-owned parameter groups, event callbacks and shell
+  continuation. Only `src/parser/backend.rs` talks directly to VTE. Normal
+  CSI and DCS borrow its tables; speculative SGR writes into engine scratch.
+
 - `src/screen/handler.rs` reports saved-history clears at semantic dispatch,
   not via an independent raw CSI search. Indexed CRLF batches feed one scroll
   writer for ASCII and Unicode. E17 shares the measured prefix with fresh

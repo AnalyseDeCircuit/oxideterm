@@ -665,7 +665,7 @@ impl<T: EventListener> Term<T> {
     /// Build records only for this parser slice. The first row may overwrite
     /// existing cells; subsequent rows are exposed by the grouped scroll.
     #[inline(never)]
-    pub(super) fn styled_records(&mut self, lines: &mut vte::SgrLines<'_>) -> Option<char> {
+    pub(super) fn styled_records(&mut self, lines: &mut crate::parser::SgrLines<'_>) -> Option<char> {
         use crate::grid::StyledLine;
         use crate::parser::LINE_BATCH_LIMIT;
         use arrayvec::ArrayVec;
@@ -673,7 +673,7 @@ impl<T: EventListener> Term<T> {
         let columns = self.columns();
         let mut spans = ArrayVec::<_, LINE_BATCH_LIMIT>::new();
         let mut records = ArrayVec::<_, LINE_BATCH_LIMIT>::new();
-        let mut params = vte::Params::default();
+        let mut scratch = crate::parser::ParamBuffer::default();
         let mut template = self.grid.cursor.template.clone();
         let mut max_cols = 0;
         'record: while !spans.is_full() {
@@ -694,9 +694,10 @@ impl<T: EventListener> Term<T> {
                     break;
                 }
                 // Bound speculative work on TUI streams without line breaks.
-                if controls == 16 || !trial.take_sgr(&mut params) {
+                if controls == 16 {
                     break 'record;
                 }
+                let Some(params) = trial.take_sgr(&mut scratch) else { break 'record };
                 controls += 1;
                 ansi::attrs_from_sgr_parameters(&mut params.iter(), |attr| style.apply_attr(attr));
                 if style.extra.is_some() {

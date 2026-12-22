@@ -67,6 +67,12 @@ The original licenses, Cargo.toml.orig and upstream metadata remain here.
   display state and REP remain owned by Engine Core.
 - E16: the std streaming OSC buffer keeps at most 64 KiB of capacity after
   dispatch. This is not an input limit. The fixed-size no_std path is unchanged.
+- P1: `Params::as_parts` lends the initialized values and group widths to
+  [Engine Core](../../terminal/oxideterm-terminal-engine/PARSER_CONTRACT.md).
+  Only group starts carry meaningful widths. Export `MAX_PARAMS` to check the
+  shared wire limit. `SgrParams` lets the same short-field scanner fill either
+  the parser table or caller-owned speculative scratch without copying groups.
+  Keep `Params` usable by existing `SgrLines::take_sgr` callers.
 - E11, E12 and E15 belong to [graphics ingress](../../terminal/oxideterm-terminal-graphics/src/graphics/ingress.rs),
   not the VTE fork. See the [engine contract](../../terminal/oxideterm-terminal-engine/README.md)
   for sync, borrowed dispatch and packet-boundary behavior.

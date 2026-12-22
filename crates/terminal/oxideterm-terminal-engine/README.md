@@ -69,7 +69,9 @@ oxideterm-terminal (会话)       oxideterm-terminal-emulator (快照 / Web)
 
 ## ANSI 控制语义（E6–E10）
 
-`TerminalParser` 持有 [ANSI Processor](core/src/ansi/processor.rs)。VTE 负责字节状态机、跨片 UTF-8、参数和批量扫描；Processor 将回调解释为 [Handler](core/src/ansi/handler.rs) 操作，由[屏幕](core/src/screen/handler.rs)执行。本地终端、参考用例和历史基准使用同一套控制语义。修改控制语义时从 [ansi](core/src/ansi/mod.rs) 入手，不需要修改 VTE。
+`TerminalParser` 持有 [ANSI Processor](core/src/ansi/processor.rs)。[字节解析器](core/src/parser/backend.rs)暂用 VTE 做流式扫描，通过引擎的借用式事件和参数接口分派。Processor 将事件解释为 [Handler](core/src/ansi/handler.rs) 操作，由[屏幕](core/src/screen/handler.rs)执行。本地终端、参考用例和历史基准使用同一套控制语义。修改控制语义时从 [ansi](core/src/ansi/mod.rs) 入手，不需要修改 VTE。
+
+[字节解析器兼容合同](PARSER_CONTRACT.md)列出 P0–P1 的状态归属、快路径、语料覆盖与差分验收方法。
 
 | 控制序列 | 处理范围 |
 | --- | --- |
