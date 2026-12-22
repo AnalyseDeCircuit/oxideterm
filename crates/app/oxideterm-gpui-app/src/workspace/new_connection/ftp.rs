@@ -3,7 +3,7 @@
 
 use gpui::{Context, Window};
 use oxideterm_connections::FtpProfile;
-use oxideterm_gpui_connections::views::ConnectedFtp;
+use oxideterm_gpui_connections::views::{ConnectedFtp, ftp_connection_error};
 use std::sync::Arc;
 
 use super::form_state::NewConnectionSubmitAction;
@@ -33,9 +33,14 @@ impl WorkspaceApp {
                 .connection_store
                 .mark_ftp_profile_used(&result.profile.id);
         }
+        let i18n = self.i18n.clone();
         self.ftp_sessions.insert(
             result.profile.id.clone(),
-            Arc::new(FtpRuntime::adopt(result.options, result.session)),
+            Arc::new(FtpRuntime::adopt(
+                result.options,
+                result.session,
+                move |error| ftp_connection_error(&i18n, error),
+            )),
         );
         self.open_ftp_tab(&result.profile, cx);
     }

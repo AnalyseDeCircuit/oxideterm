@@ -425,6 +425,54 @@ fn save_request_moves_all_visible_password_allocations_and_redacts_debug() {
 }
 
 #[test]
+fn ftp_missing_saved_password_stops_submission_but_allows_explicit_empty_login() {
+    use crate::{form_state::NewConnectionSubmitAction, submission::prepare_ftp_form};
+    use oxideterm_i18n::I18n;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = ConnectionStore::load(dir.path().join("connections.json")).unwrap();
+    let i18n = I18n::default();
+    let mut form = base_form();
+    form.transport = NewConnectionTransport::Ftp;
+    let profile = store
+        .upsert_ftp_profile(oxideterm_connections::SaveFtpProfileRequest {
+            profile: oxideterm_connections::FtpProfile::new(
+                form.name.clone(),
+                form.host.clone(),
+                form.username.clone(),
+                oxideterm_connections::FtpSecurity::ExplicitTls,
+            ),
+            password: None,
+            clear_password: false,
+        })
+        .unwrap();
+    form.ftp_profile_id = Some(profile.id);
+    form.save_password = false;
+    form.port = "21".into();
+    form.saved_password_keychain_id = Some("removed-reference".into());
+    let mut connect = |form: &mut NewConnectionForm| {
+        prepare_ftp_form(
+            form,
+            &mut store,
+            &i18n,
+            NewConnectionSubmitAction::Connect,
+            &PersistedSettings::default(),
+        )
+    };
+    assert!(connect(&mut form).is_none());
+    assert_eq!(
+        form.error,
+        Some(i18n.t("modals.new_connection.ftp_password_unavailable"))
+    );
+    assert!(!form.pending);
+
+    form.ftp_profile_id = None;
+    form.saved_password_keychain_id = None;
+    let (_, options, _) = connect(&mut form).expect("FTP allows empty passwords");
+    assert!(options.password.is_empty());
+}
+
+#[test]
 fn upstream_proxy_test_handoff_preserves_visible_password() {
     let store = ConnectionStore::load_read_only(std::path::PathBuf::new()).unwrap();
     let mut form = base_form();

@@ -6,7 +6,7 @@ mod session;
 mod transfer;
 
 pub use listing::{Entry, EntryKind};
-pub use session::{ConnectOptions, FtpSession, Security};
+pub use session::{ConnectOptions, ConnectStage, FtpSession, Security};
 pub use transfer::TransferProgress;
 
 #[derive(Debug, thiserror::Error)]
@@ -19,6 +19,12 @@ pub enum Error {
     Disconnected,
     #[error("Invalid FTP connection or path")]
     InvalidInput,
+    #[error("FTP {stage}: {source}")]
+    Connection {
+        stage: ConnectStage,
+        #[source]
+        source: Box<Error>,
+    },
     #[error("FTP server rejected the operation ({0})")]
     Server(u32),
     #[error("FTP transport or protocol failure")]

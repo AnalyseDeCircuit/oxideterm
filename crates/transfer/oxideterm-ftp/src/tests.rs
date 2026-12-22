@@ -38,6 +38,10 @@ impl Server {
     }
 
     async fn with_legacy_listing(legacy: bool) -> Self {
+        Self::configured(legacy, None).await
+    }
+
+    async fn configured(legacy: bool, reject: Option<&'static str>) -> Self {
         let certified = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
         let certificate = certified.cert.der().clone();
         let key =
@@ -75,7 +79,7 @@ impl Server {
                 tokio::select! {
                     connection = listener.accept() => {
                         let (socket, _) = connection.unwrap();
-                        clients.spawn(serve(socket, tls.clone(), shared_files.clone(), shared_requests.clone(), directories.clone(), legacy));
+                        clients.spawn(serve(socket, tls.clone(), shared_files.clone(), shared_requests.clone(), directories.clone(), legacy, reject));
                     }
                     _ = clients.join_next(), if !clients.is_empty() => {}
                 }
@@ -110,11 +114,13 @@ async fn serve(
     requests: Arc<Mutex<Vec<String>>>,
     directories: Arc<Mutex<HashSet<String>>>,
     legacy: bool,
+    reject: Option<&str>,
 ) -> std::io::Result<()> {
     let mut socket: BufReader<Box<dyn Socket>> = BufReader::new(Box::new(socket));
     socket.write_all(b"220 test server\r\n").await?;
     let mut passive = None;
     let mut secured_data = false;
+    let mut logged_in = false;
     let mut rename_from = None;
     loop {
         let mut line = String::new();
@@ -127,13 +133,20 @@ async fn serve(
             .unwrap_or((line.trim(), ""));
         // Record only command names, never credentials or arbitrary command text.
         requests.lock().unwrap().push(command.to_string());
+        if reject == Some(command) && !(logged_in && matches!(command, "PBSZ" | "PROT")) {
+            socket.write_all(b"530 private-reply-marker\r\n").await?;
+            continue;
+        }
         match command {
             "AUTH" => {
                 socket.write_all(b"234 begin TLS\r\n").await?;
                 socket = BufReader::new(Box::new(tls.accept(socket.into_inner()).await?));
             }
             "USER" => socket.write_all(b"331 password required\r\n").await?,
-            "PASS" => socket.write_all(b"230 authenticated\r\n").await?,
+            "PASS" => {
+                logged_in = true;
+                socket.write_all(b"230 authenticated\r\n").await?;
+            }
             "PBSZ" | "TYPE" => socket.write_all(b"200 OK\r\n").await?,
             "PROT" => {
                 secured_data = argument == "P";
@@ -424,6 +437,43 @@ async fn cancelled_download_preserves_destination_and_discards_connection() {
             .collect::<Vec<_>>(),
         ["keep.txt"]
     );
+}
+
+#[tokio::test]
+async fn ftp_530_distinguishes_protection_login_and_post_login_failures() {
+    use crate::ConnectStage;
+    for (command, stage, expected) in [
+        ("PBSZ", ConnectStage::ExplicitTls, &["AUTH", "PBSZ"][..]),
+        ("PROT", ConnectStage::ExplicitTls, &["AUTH", "PBSZ", "PROT"]),
+        ("PASS", ConnectStage::Login, &["USER", "PASS"]),
+        ("TYPE", ConnectStage::Binary, &["USER", "PASS", "TYPE"]),
+    ] {
+        let server = Server::configured(false, Some(command)).await;
+        let security = if stage == ConnectStage::ExplicitTls {
+            Security::ExplicitTls
+        } else {
+            Security::Plain
+        };
+        let error = FtpSession::connect_with_tls(
+            &server.options(security),
+            &CancellationToken::new(),
+            Some(server.trust.clone()),
+        )
+        .await
+        .err()
+        .expect("server should reject the command");
+        assert!(!format!("{error:?} {error}").contains("private-reply-marker"));
+        assert!(
+            matches!(error, Error::Connection { stage: actual, source }
+            if actual == stage && matches!(*source, Error::Server(530))),
+            "{command}"
+        );
+        assert_eq!(
+            server.requests.lock().unwrap().as_slice(),
+            expected,
+            "{command}"
+        );
+    }
 }
 
 #[tokio::test]

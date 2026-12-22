@@ -2280,19 +2280,18 @@ pub fn prepare_ftp_form(
         } else {
             FtpSecurity::Plain
         };
-        let mut profile = form
-            .ftp_profile_id
-            .as_deref()
-            .and_then(|id| store.get_ftp_profile(id))
-            .cloned()
-            .unwrap_or_else(|| {
-                FtpProfile::new(
-                    form.name.clone(),
-                    form.host.clone(),
-                    form.username.clone(),
-                    security,
-                )
-            });
+        let mut profile = match form.ftp_profile_id.as_deref() {
+            Some(id) => store
+                .get_ftp_profile(id)
+                .cloned()
+                .ok_or_else(|| i18n.t("modals.new_connection.ftp_profile_missing"))?,
+            None => FtpProfile::new(
+                form.name.clone(),
+                form.host.clone(),
+                form.username.clone(),
+                security,
+            ),
+        };
         profile.name = form.name.clone();
         profile.host = form.host.trim().into();
         profile.username = form.username.trim().into();
@@ -2324,51 +2323,54 @@ pub fn prepare_ftp_form(
         if form.password.contains(['\r', '\n', '\0']) {
             return Err(i18n.t("modals.new_connection.ftp_invalid"));
         }
-        profile.upstream_proxy =
-            saved_upstream_proxy_policy_from_form(form).map_err(|e| e.to_string())?;
-        let password = if form.password.is_empty() && profile.password_keychain_id.is_some() {
-            store
-                .get_ftp_password(&profile.id)
-                .map_err(|e| e.to_string())?
-                .unwrap_or_default()
-        } else {
-            SecretString::from(std::mem::take(&mut form.password))
-        };
+        let connecting = action != NewConnectionSubmitAction::Save;
         let should_save =
             action != NewConnectionSubmitAction::Connect || form.ftp_profile_id.is_some();
-        let password = if should_save && form.save_password {
+        let unavailable = || i18n.t("modals.new_connection.ftp_password_unavailable");
+        let read_password = |store: &ConnectionStore, profile: &FtpProfile| {
+            store
+                .get_ftp_password(&profile.id)
+                .map_err(|_| unavailable())?
+                .ok_or_else(unavailable)
+        };
+        // An intentionally empty password is valid. A missing or replaced reference
+        // from an open editor must not turn into either an empty login or a new secret.
+        if form.password.is_empty()
+            && form.saved_password_keychain_id != profile.password_keychain_id
+            && (connecting || form.save_password)
+        {
+            return Err(unavailable());
+        }
+        let reuse = form.password.is_empty() && profile.password_keychain_id.is_some();
+        let saved = (reuse && connecting)
+            .then(|| read_password(store, &profile))
+            .transpose()?;
+        // Do not consume a typed proxy password until the saved FTP secret is available.
+        profile.upstream_proxy = saved_upstream_proxy_policy_from_form(form)
+            .map_err(|_| i18n.t("modals.new_connection.ftp_proxy_failed"))?;
+        let mut password =
+            saved.unwrap_or_else(|| SecretString::from(std::mem::take(&mut form.password)));
+        if should_save {
+            let replace = form.save_password && !reuse;
             profile = store
                 .upsert_ftp_profile(SaveFtpProfileRequest {
                     profile,
-                    password: Some(password),
-                    clear_password: false,
+                    password: replace.then(|| std::mem::take(&mut password)),
+                    clear_password: !form.save_password,
                 })
-                .map_err(|e| e.to_string())?;
-            store
-                .get_ftp_password(&profile.id)
-                .map_err(|e| e.to_string())?
-                .unwrap_or_default()
-        } else {
-            if should_save {
-                profile = store
-                    .upsert_ftp_profile(SaveFtpProfileRequest {
-                        profile,
-                        password: None,
-                        clear_password: true,
-                    })
-                    .map_err(|e| e.to_string())?;
+                .map_err(|_| i18n.t("modals.new_connection.ftp_save_failed"))?;
+            form.ftp_profile_id = Some(profile.id.clone());
+            form.saved_password_keychain_id = profile.password_keychain_id.clone();
+            if replace && connecting {
+                password = read_password(store, &profile)?;
             }
-            password
-        };
+        }
         let proxy = oxideterm_session_adapter::upstream_proxy_config_from_saved_policy(
             store,
             settings,
             &profile.upstream_proxy,
-        )?;
-        if should_save {
-            form.ftp_profile_id = Some(profile.id.clone());
-            form.saved_password_keychain_id = profile.password_keychain_id.clone();
-        }
+        )
+        .map_err(|_| i18n.t("modals.new_connection.ftp_proxy_failed"))?;
         let options = oxideterm_ftp::ConnectOptions {
             host: profile.host.clone(),
             port: profile.port,

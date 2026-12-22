@@ -20,6 +20,7 @@ pub struct FtpRuntime {
     pub options: Arc<ConnectOptions>,
     pub cancel: CancellationToken,
     browse: tokio::sync::Mutex<Option<FtpSession>>,
+    connection_error: Box<dyn Fn(&oxideterm_ftp::Error) -> String + Send + Sync>,
 }
 
 impl FtpRuntime {
@@ -131,8 +132,13 @@ impl FtpRuntime {
             atomic_write: false,
         })
     }
-    pub fn adopt(options: ConnectOptions, session: FtpSession) -> Self {
+    pub fn adopt(
+        options: ConnectOptions,
+        session: FtpSession,
+        connection_error: impl Fn(&oxideterm_ftp::Error) -> String + Send + Sync + 'static,
+    ) -> Self {
         Self {
+            connection_error: Box::new(connection_error),
             options: Arc::new(options),
             cancel: CancellationToken::new(),
             browse: tokio::sync::Mutex::new(Some(session)),
@@ -145,7 +151,7 @@ impl FtpRuntime {
             *slot = Some(
                 FtpSession::connect(&self.options, &self.cancel)
                     .await
-                    .map_err(|error| error.to_string())?,
+                    .map_err(|error| (self.connection_error)(&error))?,
             );
         }
         Ok(tokio::sync::MutexGuard::map(slot, |slot| {
@@ -156,7 +162,7 @@ impl FtpRuntime {
     pub async fn transfer(&self) -> Result<FtpSession, String> {
         FtpSession::connect(&self.options, &self.cancel)
             .await
-            .map_err(|error| error.to_string())
+            .map_err(|error| (self.connection_error)(&error))
     }
 
     async fn cleanup_upload(&self, session: &mut FtpSession) {
@@ -512,6 +518,8 @@ pub async fn run_ftp_transfer(
     {
         runtime.cleanup_upload(session).await;
     }
+    // Preserve cancellation and file-operation errors; only a new control connection
+    // uses the same diagnostic as the connection dialog.
     let (state, error) = match &result {
         Ok(bytes) => {
             manager.update_background_transfer_progress(transfer_id, *bytes, *bytes, 0);
@@ -523,8 +531,14 @@ pub async fn run_ftp_transfer(
             (BackgroundTransferState::Completed, None)
         }
         Err(oxideterm_ftp::Error::Cancelled) => (BackgroundTransferState::Cancelled, None),
+        Err(error @ (oxideterm_ftp::Error::Connection { .. } | oxideterm_ftp::Error::Tls)) => (
+            BackgroundTransferState::Error,
+            Some((runtime.connection_error)(error)),
+        ),
         Err(error) => (BackgroundTransferState::Error, Some(error.to_string())),
     };
-    manager.finish_background_transfer(transfer_id, state, error, None);
-    result.map(|_| ()).map_err(|error| error.to_string())
+    manager.finish_background_transfer(transfer_id, state, error.clone(), None);
+    result
+        .map(|_| ())
+        .map_err(|cause| error.unwrap_or_else(|| cause.to_string()))
 }

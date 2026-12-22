@@ -20,6 +20,34 @@ pub enum Security {
     ExplicitTls,
 }
 
+/// A phase identifies a group of commands when the transport executes them atomically.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConnectStage {
+    Network,
+    Greeting,
+    ExplicitTls,
+    Login,
+    Binary,
+    Passive,
+    Features,
+    Directory,
+}
+
+impl std::fmt::Display for ConnectStage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Network => "TCP",
+            Self::Greeting => "FTP",
+            Self::ExplicitTls => "AUTH TLS / PBSZ / PROT",
+            Self::Login => "USER / PASS",
+            Self::Binary => "TYPE I",
+            Self::Passive => "EPSV",
+            Self::Features => "FEAT",
+            Self::Directory => "PWD",
+        })
+    }
+}
+
 pub struct ConnectOptions {
     pub host: String,
     pub port: u16,
@@ -99,6 +127,7 @@ impl FtpSession {
         {
             return Err(Error::InvalidInput);
         }
+        let mut stage = ConnectStage::Network;
         let establish = async {
             let tcp = dial_initial_tcp(
                 &options.host,
@@ -107,31 +136,13 @@ impl FtpSession {
                 options.proxy.as_ref(),
             )
             .await
-            .map_err(|error| {
-                tracing::warn!(
-                    host = %options.host,
-                    port = options.port,
-                    stage = "tcp_dial",
-                    via_proxy = options.proxy.is_some(),
-                    error = %error,
-                    "FTP TCP dial failed"
-                );
-                Error::Protocol
-            })?;
+            .map_err(|_| Error::Protocol)?;
             let target_host = options.host.clone();
             let proxy = options.proxy.clone();
             let seconds = options.timeout.as_secs().max(1);
+            stage = ConnectStage::Greeting;
             let mut stream = Stream::connect_with_stream(tcp)
-                .await
-                .map_err(|error| {
-                    log_suppaftp_stage_error(
-                        &options.host,
-                        options.port,
-                        "control_greeting",
-                        &error,
-                    );
-                    Error::from(error)
-                })?
+                .await?
                 .passive_stream_builder(move |address| {
                     let host = target_host.clone();
                     let proxy = proxy.clone();
@@ -156,48 +167,27 @@ impl FtpSession {
                     })
                 });
             if options.security == Security::ExplicitTls {
+                // suppaftp negotiates AUTH TLS, PBSZ and PROT before handing back the
+                // protected stream. A rejection here is not a rejected password.
+                stage = ConnectStage::ExplicitTls;
                 let tls = match tls {
                     Some(config) => config,
-                    None => system_tls().inspect_err(|error| {
-                        tracing::warn!(
-                            host = %options.host,
-                            port = options.port,
-                            stage = "tls_config",
-                            error = %error,
-                            "FTPS TLS configuration failed"
-                        );
-                    })?,
+                    None => system_tls()?,
                 };
                 stream = stream
                     .into_secure(
                         AsyncRustlsConnector::from(tokio_rustls::TlsConnector::from(tls)),
                         &options.host,
                     )
-                    .await
-                    .map_err(|error| {
-                        log_suppaftp_stage_error(
-                            &options.host,
-                            options.port,
-                            "explicit_tls",
-                            &error,
-                        );
-                        Error::from(error)
-                    })?;
+                    .await?;
             }
+            stage = ConnectStage::Login;
             stream
                 .login(options.username.as_str(), options.password.as_str())
-                .await
-                .map_err(|error| {
-                    log_suppaftp_stage_error(&options.host, options.port, "login", &error);
-                    Error::from(error)
-                })?;
-            stream
-                .transfer_type(FileType::Binary)
-                .await
-                .map_err(|error| {
-                    log_suppaftp_stage_error(&options.host, options.port, "transfer_type", &error);
-                    Error::from(error)
-                })?;
+                .await?;
+            stage = ConnectStage::Binary;
+            stream.transfer_type(FileType::Binary).await?;
+            stage = ConnectStage::Passive;
             // Probe EPSV before data commands so an unsupported command can be
             // retried safely without replaying RETR or STOR.
             match stream
@@ -216,11 +206,9 @@ impl FtpSession {
                     );
                     stream.set_mode(Mode::Passive)
                 }
-                Err(error) => {
-                    log_suppaftp_stage_error(&options.host, options.port, "epsv_probe", &error);
-                    return Err(error.into());
-                }
+                Err(error) => return Err(Error::from(error)),
             }
+            stage = ConnectStage::Features;
             let machine_listing = match stream.feat().await {
                 Ok(features) => features.keys().any(|name| {
                     name.eq_ignore_ascii_case("MLST") || name.eq_ignore_ascii_case("MLSD")
@@ -230,15 +218,10 @@ impl FtpSession {
                 {
                     false
                 }
-                Err(error) => {
-                    log_suppaftp_stage_error(&options.host, options.port, "feat", &error);
-                    return Err(error.into());
-                }
+                Err(error) => return Err(Error::from(error)),
             };
-            let home = stream.pwd().await.map_err(|error| {
-                log_suppaftp_stage_error(&options.host, options.port, "pwd", &error);
-                Error::from(error)
-            })?;
+            stage = ConnectStage::Directory;
+            let home = stream.pwd().await?;
             Ok(Self {
                 audit_context,
                 stream: Some(stream),
@@ -250,8 +233,17 @@ impl FtpSession {
         let outcome = tokio::select! {
             biased;
             _ = cancel.cancelled() => Err(Error::Cancelled),
-            result = tokio::time::timeout(options.timeout, establish) => result.map_err(|_| Error::Timeout)?,
+            result = tokio::time::timeout(options.timeout, establish) => result.unwrap_or(Err(Error::Timeout)),
         };
+        // Only sanitized protocol errors cross the connection boundary. The single
+        // deadline still covers all phases, including the original TCP dial.
+        let outcome = outcome.map_err(|error| match error {
+            Error::Cancelled | Error::Tls => error,
+            source => Error::Connection {
+                stage,
+                source: Box::new(source),
+            },
+        });
         match &outcome {
             Ok(session) => tracing::info!(
                 host = %options.host,
@@ -264,6 +256,8 @@ impl FtpSession {
                 host = %options.host,
                 port = options.port,
                 security = ?options.security,
+                via_proxy = options.proxy.is_some(),
+                stage = ?stage,
                 error = %error,
                 "FTP session connection failed"
             ),
@@ -410,53 +404,6 @@ pub(crate) fn validate_path(path: &str) -> Result<()> {
         Err(Error::InvalidInput)
     } else {
         Ok(())
-    }
-}
-
-fn log_suppaftp_stage_error(host: &str, port: u16, stage: &'static str, error: &FtpError) {
-    // Server replies can echo commands or credentials, so log only status codes
-    // and non-credential transport/TLS diagnostics.
-    match error {
-        FtpError::UnexpectedResponse(response) => {
-            tracing::warn!(
-                host,
-                port,
-                stage,
-                status = response.status as u32,
-                "FTP server rejected stage"
-            );
-        }
-        FtpError::ConnectionError(io_error) => {
-            tracing::warn!(
-                host,
-                port,
-                stage,
-                io_kind = ?io_error.kind(),
-                error = %io_error,
-                "FTP transport error during stage"
-            );
-        }
-        FtpError::SecureError(tls_error) => {
-            tracing::warn!(
-                host,
-                port,
-                stage,
-                error = %tls_error,
-                "FTPS TLS error during stage"
-            );
-        }
-        FtpError::InvalidAddress(address_error) => {
-            tracing::warn!(
-                host,
-                port,
-                stage,
-                error = %address_error,
-                "FTP invalid address during stage"
-            );
-        }
-        _ => {
-            tracing::warn!(host, port, stage, "FTP protocol error during stage");
-        }
     }
 }
 
