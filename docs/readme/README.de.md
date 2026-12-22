@@ -85,11 +85,11 @@ Ein SSH-Terminal, ein lokales Terminal, Markdown-Notizen und SFTP gemeinsam in e
 
 ![Arbeitsbereich mit vier Bereichen für SSH, ein lokales Terminal, Notizen und SFTP](../../docs/screenshots/mixed-workspace.png)
 
-### Sitzungsverwaltung
+### Verbindungsmanager
 
 Gespeicherte Verbindungen in Gruppen organisieren und aus der SSH-Konfiguration oder anderen Clients importieren.
 
-![Sitzungsverwaltung mit gruppierten Beispielverbindungen](../../docs/screenshots/session-manager.png)
+![Verbindungsmanager mit gruppierten Beispielverbindungen](../../docs/screenshots/session-manager.png)
 
 ### Terminal
 
@@ -148,7 +148,7 @@ Mit *(Plugin)* markierte Funktionen werden über den Plugin-Marktplatz der App i
 
 ### Arbeitsbereich
 
-- Sitzungsmanager mit Suche, Sortierung, Gruppen, Import/Export, verschachtelten Gruppen, Tags, Farben, Symbolen und Notizen
+- Verbindungsmanager mit Suche, Sortierung, Gruppen, Import/Export, verschachtelten Gruppen, Tags, Farben, Symbolen und Notizen
 - Import aus `~/.ssh/config` mit `Match`-Blöcken, `ProxyJump`-Ketten und `RemoteCommand`; importierte Hosts bleiben aktuell
 - Import aus SecureCRT, Xshell, Termius, MobaXterm, WindTerm, Electerm, FinalShell und XTerminal (SSH) mit Vorschau vor dem Speichern
 - Tab-Bereiche für alle Tabs, globale Seiten, lokale Terminals oder einen Server; ausgeblendete Sitzungen laufen weiter
@@ -379,7 +379,7 @@ Setzen Sie `OXIDETERM_RENDER_PROFILE=compatibility` in der Umgebung und starten 
 
 ### Erste Schritte
 
-1. Öffnen Sie den **Sitzungsmanager** und fügen Sie einen Server hinzu oder importieren Sie Hosts aus `~/.ssh/config`.
+1. Öffnen Sie den **Verbindungsmanager** und fügen Sie einen Server hinzu oder importieren Sie Hosts aus `~/.ssh/config`.
 2. Verbinden Sie sich, um ein Terminal zu öffnen.
 3. Öffnen Sie vom selben Server aus SFTP, Weiterleitungen oder die IDE.
 4. Für OxideSens fügen Sie in den **Einstellungen** einen KI-Anbieter hinzu.

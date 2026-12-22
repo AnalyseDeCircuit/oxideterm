@@ -111,7 +111,7 @@
       "get_started": "開始與管理",
       "import_connections": "匯入連線",
       "import_connections_hint": "匯入 SSH 設定與支援應用程式的資料",
-      "open_session_manager": "工作階段管理器",
+      "open_session_manager": "連線管理器",
       "open_session_manager_hint": "瀏覽、編輯與匯入已儲存連線",
       "cloud_sync_hint": "將加密的工作區資料備份到本機或自建服務"
     },

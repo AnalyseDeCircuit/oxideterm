@@ -85,11 +85,11 @@ OxideTerm 是一款免費開源的原生 SSH 用戶端，支援 macOS、Windows 
 
 ![組合 SSH、本機終端機、筆記和 SFTP 的四窗格工作區](../../docs/screenshots/mixed-workspace.png)
 
-### 工作階段管理員
+### 連線管理器
 
 依群組整理已儲存的連線，也可以從 SSH 設定或其他用戶端匯入。
 
-![依群組顯示示範連線的工作階段管理員](../../docs/screenshots/session-manager.png)
+![連線管理器中的示範主機群組](../../docs/screenshots/session-manager.png)
 
 ### 終端機
 
@@ -148,7 +148,7 @@ OxideTerm 會列出伺服器上正在監聽的連接埠。點一下就能轉發�
 
 ### 工作區
 
-- 工作階段管理器：搜尋、排序、分組、匯入和匯出已儲存的連線，支援巢狀群組、標籤、顏色、圖示和備註
+- 連線管理器：搜尋、排序、分組、匯入和匯出已儲存的連線，支援巢狀群組、標籤、顏色、圖示和備註
 - 從 `~/.ssh/config` 匯入，支援 `Match` 區塊、`ProxyJump` 鏈和 `RemoteCommand`，匯入的主機會隨設定檔保持更新
 - 從 SecureCRT、Xshell、Termius、MobaXterm、WindTerm、Electerm、FinalShell 和 XTerminal（SSH）匯入，儲存前可預覽
 - 分頁範圍：只顯示全部分頁、全域頁面、本機終端機或某一台伺服器，隱藏的工作階段照常執行
@@ -379,7 +379,7 @@ nix run github:AnalyseDeCircuit/oxideterm
 
 ### 快速入門
 
-1. 開啟 **工作階段管理器** 新增伺服器，或從 `~/.ssh/config` 匯入主機。
+1. 開啟 **連線管理器** 新增伺服器，或從 `~/.ssh/config` 匯入主機。
 2. 連線到伺服器，開啟終端機。
 3. 在同一台伺服器上開啟 SFTP、連接埠轉發或 IDE。
 4. 如需使用 OxideSens，請在 **設定** 中新增 AI 服務供應商。

@@ -111,7 +111,7 @@
       "get_started": "Iniciar e gerenciar",
       "import_connections": "Importar conexões",
       "import_connections_hint": "Importe a configuração SSH e dados de aplicativos compatíveis",
-      "open_session_manager": "Gerenciador de sessões",
+      "open_session_manager": "Gerenciador de conexões",
       "open_session_manager_hint": "Navegue, edite e importe conexões salvas",
       "cloud_sync_hint": "Faça backup dos dados criptografados localmente ou no seu próprio serviço"
     },

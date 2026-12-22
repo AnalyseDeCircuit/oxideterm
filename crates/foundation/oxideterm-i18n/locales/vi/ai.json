@@ -353,7 +353,7 @@
         "get_resource_metrics": "Số liệu",
         "list_saved_connections": "Kết nối đã lưu",
         "search_saved_connections": "Tìm kết nối",
-        "connect_saved_session": "Kết nối phiên đã lưu",
+        "connect_saved_session": "Mở kết nối đã lưu",
         "connect_saved_connection_by_query": "Kết nối cấu hình đã lưu",
         "get_session_tree": "Cây phiên",
         "list_plugins": "Liệt kê tiện ích",
@@ -469,7 +469,7 @@
       },
       "surfaces": {
         "settings": "Cài đặt",
-        "connection_manager": "Quản lý phiên",
+        "connection_manager": "Trình quản lý kết nối",
         "connection_pool": "Nhóm kết nối",
         "connection_monitor": "Giám sát kết nối",
         "sftp": "SFTP",

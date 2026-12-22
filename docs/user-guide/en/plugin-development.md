@@ -948,7 +948,7 @@ A registration must use the same plugin id as the plugin that emitted it. Dispos
 ## Connection providers
 
 Process plugins can declare connection types in `contributes.connections`. They appear in
-the existing New Connection dialog and Session Manager, including search, editing,
+the existing New Connection dialog and Connection Manager, including search, editing,
 deletion, batch selection and groups. Each opening creates an independent instance even
 when it uses the same saved profile. This API requires OxideTerm 2.2.5 or later; exclude
 older hosts in `engines.oxideterm` and request `ui.write`.
@@ -982,7 +982,7 @@ its secret store, with references in the connection profile. Blank password edit
 saved values; “Clear saved credentials” removes them before applying newly entered ones.
 Drafts are not sent to the plugin. Saved profiles remain available when a provider is
 disabled or removed; their metadata can still be edited and deleted. Profiles are stored
-in the connection manager and included in the connections scope of cloud sync and in
+in Connection Manager and included in the connections scope of cloud sync and in
 `.oxide` selection, previews and conflict handling. Sync identifies a provider by
 `plugin_id` and `type_id`; importing metadata does not require the provider to be installed.
 Unknown configuration fields remain in storage and subsequent exports, but `connection.open`

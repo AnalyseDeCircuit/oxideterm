@@ -111,7 +111,7 @@
       "get_started": "Starten und verwalten",
       "import_connections": "Verbindungen importieren",
       "import_connections_hint": "SSH-Konfiguration und unterstützte App-Daten übernehmen",
-      "open_session_manager": "Sitzungsverwaltung",
+      "open_session_manager": "Verbindungsmanager",
       "open_session_manager_hint": "Gespeicherte Verbindungen durchsuchen, bearbeiten und importieren",
       "cloud_sync_hint": "Verschlüsselte Arbeitsbereichsdaten lokal oder im eigenen Dienst sichern"
     },

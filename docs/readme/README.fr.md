@@ -85,11 +85,11 @@ Un terminal SSH, un terminal local, des notes Markdown et SFTP réunis dans un m
 
 ![Espace de travail à quatre volets réunissant SSH, un terminal local, des notes et SFTP](../../docs/screenshots/mixed-workspace.png)
 
-### Gestionnaire de sessions
+### Gestionnaire de connexions
 
 Organisez les connexions enregistrées en groupes et importez-les depuis la configuration SSH ou d’autres clients.
 
-![Gestionnaire de sessions avec des connexions de démonstration regroupées](../../docs/screenshots/session-manager.png)
+![Gestionnaire de connexions avec des connexions de démonstration regroupées](../../docs/screenshots/session-manager.png)
 
 ### Terminal
 
@@ -148,7 +148,7 @@ Les éléments marqués *(plugin)* s’installent depuis le catalogue de plugins
 
 ### Espace de travail
 
-- Gestionnaire de sessions : recherche, tri, groupes, import et export des connexions, groupes imbriqués, étiquettes, couleurs, icônes et notes
+- Gestionnaire de connexions : recherche, tri, groupes, import et export des connexions, groupes imbriqués, étiquettes, couleurs, icônes et notes
 - Import de `~/.ssh/config`, avec blocs `Match`, chaînes `ProxyJump` et `RemoteCommand` ; les hôtes importés restent synchronisés
 - Import depuis SecureCRT, Xshell, Termius, MobaXterm, WindTerm, Electerm, FinalShell et XTerminal (SSH), avec aperçu avant enregistrement
 - Filtrage des onglets : tous, pages globales, terminaux locaux ou un serveur ; les sessions masquées continuent de fonctionner
@@ -379,7 +379,7 @@ Définissez `OXIDETERM_RENDER_PROFILE=compatibility` dans l’environnement puis
 
 ### Premiers pas
 
-1. Ouvrez le **gestionnaire de sessions** et ajoutez un serveur, ou importez les hôtes de `~/.ssh/config`.
+1. Ouvrez le **gestionnaire de connexions** et ajoutez un serveur, ou importez les hôtes de `~/.ssh/config`.
 2. Connectez-vous pour ouvrir un terminal.
 3. Depuis le même serveur, ouvrez SFTP, les redirections ou l’IDE.
 4. Pour utiliser OxideSens, ajoutez un fournisseur IA dans les **paramètres**.

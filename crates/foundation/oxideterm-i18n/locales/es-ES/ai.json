@@ -353,7 +353,7 @@
         "get_resource_metrics": "Métricas",
         "list_saved_connections": "Conexiones guardadas",
         "search_saved_connections": "Buscar conexiones",
-        "connect_saved_session": "Conectar sesión guardada",
+        "connect_saved_session": "Abrir conexión guardada",
         "connect_saved_connection_by_query": "Conectar conexión guardada",
         "get_session_tree": "Árbol de sesiones",
         "list_plugins": "Listar complementos",
@@ -469,7 +469,7 @@
       },
       "surfaces": {
         "settings": "Ajustes",
-        "connection_manager": "Gestor de sesiones",
+        "connection_manager": "Gestor de conexiones",
         "connection_pool": "Pool de conexiones",
         "connection_monitor": "Monitor de conexiones",
         "sftp": "SFTP",

@@ -353,7 +353,7 @@
         "get_resource_metrics": "资源指标",
         "list_saved_connections": "已保存连接",
         "search_saved_connections": "搜索连接",
-        "connect_saved_session": "连接已保存会话",
+        "connect_saved_session": "打开已保存的连接",
         "connect_saved_connection_by_query": "连接已保存连接",
         "get_session_tree": "会话树",
         "list_plugins": "列出插件",
@@ -469,7 +469,7 @@
       },
       "surfaces": {
         "settings": "设置",
-        "connection_manager": "会话管理器",
+        "connection_manager": "连接管理器",
         "connection_pool": "连接池",
         "connection_monitor": "连接监控",
         "sftp": "SFTP",

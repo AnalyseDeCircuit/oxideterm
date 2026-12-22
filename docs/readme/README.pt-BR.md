@@ -85,11 +85,11 @@ Um terminal SSH, um terminal local, notas Markdown e SFTP na mesma aba. Combine 
 
 ![Espaço de trabalho com quatro painéis reunindo SSH, um terminal local, notas e SFTP](../../docs/screenshots/mixed-workspace.png)
 
-### Gerenciador de sessões
+### Gerenciador de conexões
 
 Organize as conexões salvas em grupos e importe-as da configuração SSH ou de outros clientes.
 
-![Gerenciador de sessões com conexões de demonstração agrupadas](../../docs/screenshots/session-manager.png)
+![Gerenciador de conexões com conexões de demonstração agrupadas](../../docs/screenshots/session-manager.png)
 
 ### Terminal
 
@@ -148,7 +148,7 @@ Os itens marcados como *(plugin)* são instalados pelo marketplace de plugins de
 
 ### Espaço de trabalho
 
-- Gerenciador de sessões com busca, ordenação, grupos, importação/exportação, grupos aninhados, etiquetas, cores, ícones e notas
+- Gerenciador de conexões com busca, ordenação, grupos, importação/exportação, grupos aninhados, etiquetas, cores, ícones e notas
 - Importação de `~/.ssh/config` com blocos `Match`, cadeias `ProxyJump` e `RemoteCommand`; hosts importados mantidos atualizados
 - Importação de SecureCRT, Xshell, Termius, MobaXterm, WindTerm, Electerm, FinalShell e XTerminal (SSH), com prévia antes de salvar
 - Filtros de abas: todas, páginas globais, terminais locais ou um servidor; sessões ocultas continuam funcionando
@@ -379,7 +379,7 @@ Defina `OXIDETERM_RENDER_PROFILE=compatibility` no ambiente e reinicie OxideTerm
 
 ### Primeiros passos
 
-1. Abra o **gerenciador de sessões** e adicione um servidor ou importe hosts de `~/.ssh/config`.
+1. Abra o **gerenciador de conexões** e adicione um servidor ou importe hosts de `~/.ssh/config`.
 2. Conecte-se para abrir um terminal.
 3. No mesmo servidor, abra SFTP, encaminhamentos ou IDE.
 4. Para OxideSens, adicione um provedor IA em **Configurações**.

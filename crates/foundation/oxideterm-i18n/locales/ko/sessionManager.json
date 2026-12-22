@@ -3,7 +3,7 @@
     "browser_load_failed": "저장된 연결을 불러오지 못했습니다. 변경 사항은 이 탭에만 유지됩니다.",
     "browser_not_saved": "연결 변경 사항이 이 탭에만 있습니다. 사이트 데이터 저장을 허용한 뒤 다시 저장하세요.",
     "browser_conflict": "다른 탭에서 연결을 변경하여 이 탭의 수정 사항은 저장되지 않았습니다. 저장된 내용을 보려면 새로고침하세요.",
-    "title": "세션 관리자",
+    "title": "연결 관리자",
     "toolbar": {
       "search_placeholder": "연결 검색...",
       "new_connection": "새 연결",
@@ -30,7 +30,7 @@
       "delete_group": "그룹 삭제",
       "new_subgroup": "하위 그룹 만들기",
       "connect_group": "그룹 연결",
-      "confirm_delete_group": "그룹 \"{{name}}\"을(를) 삭제하시겠습니까? 이 그룹과 하위 그룹의 저장된 세션은 미분류로 이동됩니다."
+      "confirm_delete_group": "그룹 \"{{name}}\"을(를) 삭제하시겠습니까? 이 그룹과 하위 그룹의 저장된 연결은 미분류로 이동됩니다."
     },
     "table": {
       "name": "이름",
@@ -236,7 +236,7 @@
       "groups": "그룹",
       "hosts": "호스트",
       "group_count": "호스트 {{count}}개",
-      "list_header": "저장된 세션",
+      "list_header": "저장된 연결",
       "expand_all": "모두 펼치기",
       "collapse_all": "모두 접기"
     },

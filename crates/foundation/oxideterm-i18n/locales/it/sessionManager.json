@@ -3,7 +3,7 @@
     "browser_load_failed": "Impossibile caricare le connessioni salvate. Le modifiche rimarranno in questa scheda.",
     "browser_not_saved": "Le modifiche sono disponibili solo in questa scheda. Consenti al sito di memorizzare dati e riprova a salvare.",
     "browser_conflict": "Un’altra scheda ha modificato le connessioni. Le tue modifiche non sono state salvate. Ricarica per vedere le versioni salvate.",
-    "title": "Gestore sessioni",
+    "title": "Gestore connessioni",
     "toolbar": {
       "search_placeholder": "Cerca connessioni...",
       "new_connection": "Nuova connessione",
@@ -30,7 +30,7 @@
       "delete_group": "Elimina gruppo",
       "new_subgroup": "Nuovo sottogruppo",
       "connect_group": "Connetti gruppo",
-      "confirm_delete_group": "Eliminare il gruppo \"{{name}}\"? Le sessioni salvate in questo gruppo e nei sottogruppi verranno spostate in Senza gruppo."
+      "confirm_delete_group": "Eliminare il gruppo \"{{name}}\"? Le connessioni salvate in questo gruppo e nei sottogruppi verranno spostate in Senza gruppo."
     },
     "table": {
       "name": "Nome",
@@ -236,7 +236,7 @@
       "groups": "Gruppi",
       "hosts": "Host",
       "group_count": "{{count}} host",
-      "list_header": "Sessioni salvate",
+      "list_header": "Connessioni salvate",
       "expand_all": "Espandi tutto",
       "collapse_all": "Comprimi tutto"
     },

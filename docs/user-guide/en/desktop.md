@@ -16,7 +16,8 @@ For installation and the first login, see [Getting started](getting-started.md).
 
 Use the activity bars and connection entries to reach app surfaces:
 
-- Sessions: create, open, group, and monitor SSH work.
+- **Connection Manager**: create, group, and open saved connections.
+- **Active Sessions**: switch between running terminals and manage SSH nodes.
 - File manager and SFTP: browse files and manage transfers.
 - Connection pool, monitor, and Host Tools: inspect connection runtime state, resource snapshots, processes, containers, services, tmux, logs, ports, and metrics.
 - [Remote desktop](#remote-desktop): open an RDP, VNC, or SPICE session. For WSL Graphics on Windows, use **New Connection → WSL Graphics**.
@@ -25,7 +26,7 @@ Use the activity bars and connection entries to reach app surfaces:
 - Notifications & Audit: review notifications, recorded operations, session history, and terminal-output recordings.
 - Settings: change app behavior and provider configuration.
 
-When a workflow becomes confusing, return to Sessions or Connection Monitor first. Those views show whether a host is saved, connecting, connected, stale, or unavailable.
+When a workflow becomes confusing, return to Connection Manager or Connection Monitor first. Those views show whether a host is saved, connecting, connected, stale, or unavailable.
 
 ## Terminal Panes
 
@@ -233,7 +234,7 @@ Use saved connections for hosts you expect to reuse. Set the host, user, port, g
 
 Groups are for navigation and bulk organization. They should not encode secrets or environment-specific passwords.
 
-After saving a connection, open it from the Sessions view. If it fails, edit the saved connection instead of creating duplicates with nearly identical hostnames or labels.
+After saving a connection, open it from **Connection Manager**. If it fails, edit the saved connection instead of creating duplicates with nearly identical hostnames or labels.
 
 ## Connection Runtime Views
 
@@ -254,7 +255,7 @@ Use Host Tools for read-oriented host inspection. Keep destructive host actions 
 
 1. In **Plugin Manager → Plugin Marketplace → Remote connections**, install and enable the plugin for **RDP**, **VNC**, or **SPICE**. Install it on each device where you use the connection, even if the profile is synced.
 2. In **New Connection**, select the protocol and enter the server address and port. Enter the credentials required by the server. If it expects an empty password, select **Use an empty password**; when editing a saved profile, leaving the password field blank can keep the stored value.
-3. Click **Save & Connect** to keep the profile in **Session Manager**, or use the arrow beside it and pick **Connect** for a one-off session. Reopen a saved profile from **Session Manager**. If the form reports a missing or disabled plugin, use **Manage plugin**.
+3. Click **Save & Connect** to keep the profile in **Connection Manager**, or use the arrow beside it and pick **Connect** for a one-off session. Reopen a saved profile from **Connection Manager**. If the form reports a missing or disabled plugin, use **Manage plugin**.
 
 For RDP, VNC, or SPICE behind a bastion, open **SSH gateway** and select a saved SSH connection that can reach the desktop server. The gateway uses its own proxy settings. Without a gateway, the same panel offers global and custom SOCKS5 options for RDP and VNC. For a SPICE console proxy, use **SPICE Proxy** under **Session features** instead.
 
@@ -438,7 +439,7 @@ Terminal font stacks are tried in order. Unavailable fonts produce a notice and 
 
 Use tabs and the activity bar for normal navigation. Use the command palette when you know the action name but do not want to leave the keyboard.
 
-If a surface opens the wrong context, switch back to the Sessions view, select the intended connection or tab, and reopen the surface from there.
+If a surface opens the wrong context, switch back to **Active Sessions**, select the intended connection or tab, and reopen the surface from there.
 
 For context-sensitive helpers such as privilege prompts or modem transfers, make the intended terminal pane active first. The helper should act on the active pane/session rather than on a prompt string, tab title, or saved host label.
 

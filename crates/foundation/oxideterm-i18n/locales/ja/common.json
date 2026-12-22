@@ -111,7 +111,7 @@
       "get_started": "開始と管理",
       "import_connections": "接続をインポート",
       "import_connections_hint": "SSH 設定と対応アプリのデータを取り込みます",
-      "open_session_manager": "セッションマネージャー",
+      "open_session_manager": "接続マネージャー",
       "open_session_manager_hint": "保存済み接続の閲覧、編集、インポート",
       "cloud_sync_hint": "暗号化したワークスペースデータをローカルまたは独自サービスにバックアップ"
     },

@@ -85,11 +85,11 @@ Un terminale SSH, un terminale locale, note Markdown e SFTP nella stessa scheda.
 
 ![Area di lavoro a quattro pannelli con SSH, un terminale locale, note e SFTP](../../docs/screenshots/mixed-workspace.png)
 
-### Gestore delle sessioni
+### Gestore connessioni
 
 Organizza le connessioni salvate in gruppi e importale dalla configurazione SSH o da altri client.
 
-![Gestore delle sessioni con connessioni dimostrative raggruppate](../../docs/screenshots/session-manager.png)
+![Gruppi di host di esempio nel gestore connessioni](../../docs/screenshots/session-manager.png)
 
 ### Terminale
 
@@ -148,7 +148,7 @@ Le voci segnate *(plugin)* si installano dal marketplace dei plugin nell’app.
 
 ### Spazio di lavoro
 
-- Gestore sessioni con ricerca, ordinamento, gruppi, importazione/esportazione, gruppi annidati, etichette, colori, icone e note
+- Gestore connessioni con ricerca, ordinamento, gruppi, importazione/esportazione, gruppi annidati, etichette, colori, icone e note
 - Importazione da `~/.ssh/config` con blocchi `Match`, catene `ProxyJump` e `RemoteCommand`; host importati mantenuti aggiornati
 - Importazione da SecureCRT, Xshell, Termius, MobaXterm, WindTerm, Electerm, FinalShell e XTerminal (SSH), con anteprima prima del salvataggio
 - Filtri delle schede: tutte, pagine globali, terminali locali o un server; le sessioni nascoste restano attive
@@ -379,7 +379,7 @@ Imposta `OXIDETERM_RENDER_PROFILE=compatibility` nell’ambiente e riavvia Oxide
 
 ### Primi passi
 
-1. Apri il **gestore sessioni** e aggiungi un server, o importa host da `~/.ssh/config`.
+1. Apri il **gestore connessioni** e aggiungi un server, o importa host da `~/.ssh/config`.
 2. Connettiti per aprire un terminale.
 3. Dallo stesso server, apri SFTP, inoltri o IDE.
 4. Per OxideSens, aggiungi un fornitore IA nelle **Impostazioni**.

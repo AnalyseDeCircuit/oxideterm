@@ -3,7 +3,7 @@
     "browser_load_failed": "Não foi possível carregar as conexões salvas. As alterações ficarão apenas nesta aba.",
     "browser_not_saved": "As alterações estão apenas nesta aba. Permita o armazenamento de dados do site e tente salvar novamente.",
     "browser_conflict": "Outra aba alterou as conexões. Suas alterações não foram salvas. Recarregue a página para ver as versões salvas.",
-    "title": "Gerenciador de sessões",
+    "title": "Gerenciador de conexões",
     "toolbar": {
       "search_placeholder": "Pesquisar conexões...",
       "new_connection": "Nova conexão",
@@ -30,7 +30,7 @@
       "delete_group": "Excluir grupo",
       "new_subgroup": "Novo subgrupo",
       "connect_group": "Conectar grupo",
-      "confirm_delete_group": "Excluir o grupo \"{{name}}\"? As sessões salvas deste grupo e de seus subgrupos serão movidas para Sem grupo."
+      "confirm_delete_group": "Excluir o grupo \"{{name}}\"? As conexões salvas deste grupo e de seus subgrupos serão movidas para Sem grupo."
     },
     "table": {
       "name": "Nome",
@@ -236,7 +236,7 @@
       "groups": "Grupos",
       "hosts": "Servidores",
       "group_count": "{{count}} host(s)",
-      "list_header": "Sessões salvas",
+      "list_header": "Conexões salvas",
       "expand_all": "Expandir tudo",
       "collapse_all": "Recolher tudo"
     },

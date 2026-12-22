@@ -3,7 +3,7 @@
     "browser_load_failed": "No se pudieron cargar las conexiones guardadas. Los cambios se conservarán solo en esta pestaña.",
     "browser_not_saved": "Los cambios solo están en esta pestaña. Permite el almacenamiento del sitio y vuelve a guardar.",
     "browser_conflict": "Otra pestaña modificó las conexiones. Tus cambios no se guardaron. Recarga la página para ver las versiones guardadas.",
-    "title": "Gestor de sesiones",
+    "title": "Gestor de conexiones",
     "toolbar": {
       "search_placeholder": "Buscar conexiones...",
       "new_connection": "Nueva conexión",
@@ -30,7 +30,7 @@
       "delete_group": "Eliminar grupo",
       "new_subgroup": "Nuevo subgrupo",
       "connect_group": "Conectar grupo",
-      "confirm_delete_group": "¿Eliminar el grupo \"{{name}}\"? Las sesiones guardadas de este grupo y sus subgrupos se moverán a Sin grupo."
+      "confirm_delete_group": "¿Eliminar el grupo \"{{name}}\"? Las conexiones guardadas de este grupo y sus subgrupos se moverán a Sin grupo."
     },
     "table": {
       "name": "Nombre",
@@ -236,7 +236,7 @@
       "groups": "Grupos",
       "hosts": "Servidores",
       "group_count": "{{count}} host(s)",
-      "list_header": "Sesiones guardadas",
+      "list_header": "Conexiones guardadas",
       "expand_all": "Expandir todo",
       "collapse_all": "Contraer todo"
     },

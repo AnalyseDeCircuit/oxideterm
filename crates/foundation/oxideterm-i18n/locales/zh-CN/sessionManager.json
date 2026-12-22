@@ -3,7 +3,7 @@
     "browser_load_failed": "无法读取已保存的连接。更改将只保留在当前标签页。",
     "browser_not_saved": "连接更改只保留在当前标签页。请允许网站存储后重新保存。",
     "browser_conflict": "其他标签页已修改连接，本次更改未保存。刷新可查看已保存的版本。",
-    "title": "会话管理器",
+    "title": "连接管理器",
     "toolbar": {
       "search_placeholder": "搜索连接...",
       "new_connection": "新建连接",
@@ -30,7 +30,7 @@
       "delete_group": "删除分组",
       "new_subgroup": "新建子分组",
       "connect_group": "连接分组",
-      "confirm_delete_group": "删除分组 \"{{name}}\"？此分组及其嵌套分组中的已保存会话将移至未分组。"
+      "confirm_delete_group": "删除分组 \"{{name}}\"？此分组及其嵌套分组中的已保存连接将移至未分组。"
     },
     "table": {
       "name": "名称",
@@ -236,7 +236,7 @@
       "groups": "分组",
       "hosts": "主机",
       "group_count": "{{count}} 台主机",
-      "list_header": "已保存会话",
+      "list_header": "已保存连接",
       "expand_all": "展开全部",
       "collapse_all": "折叠全部"
     },

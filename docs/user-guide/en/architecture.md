@@ -197,7 +197,7 @@ flowchart TB
     PluginRuntime -.->|"Verified desktop provider metadata"| DesktopSession
     PluginRuntime -.->|"Verified ACP adapter package"| AcpSessions
     PluginRuntime -.->|"Discovery providers"| Discovery
-    Discovery -.->|"Session tree and command palette"| Views
+    Discovery -.->|"Connection tree and command palette"| Views
     Discovery -->|"Resolved SSH target"| Runtime
     AcpSessions ==> AgentProcesses
     AcpSessions -->|"Publish tools for the active turn"| AcpTools
@@ -698,7 +698,7 @@ See the [pane model](../../../crates/foundation/oxideterm-workspace/src/lib.rs) 
 
 ### Activity Bar
 
-The left activity bar opens connection management and global pages. The right bar opens OxideSens and individual Host Tools, with overflow only when height is insufficient. The top bar owns scope selection, command-palette access, Zen mode, theme switching, and background-task summary. It remains visible in full screen and hides in Zen mode.
+The left activity bar opens Connection Manager and global pages. The right bar opens OxideSens and individual Host Tools, with overflow only when height is insufficient. The top bar owns scope selection, command-palette access, Zen mode, theme switching, and background-task summary. It remains visible in full screen and hides in Zen mode.
 
 ### Knowledge Workspace
 
@@ -2072,14 +2072,14 @@ Implementation: [host API snapshot](../../../crates/app/oxideterm-gpui-app/src/w
 
 ### Dynamic Plugin Discovery Data Flow
 
-Enabled discovery sources ask their plugin providers to list targets. `oxideterm-discovery` keeps a catalog snapshot per source in memory. The workspace publishes those entries to the session tree, which groups them by source and any provider-defined subgroups, and to the command palette, which shows them in a Discovery section with each entry's source name.
+Enabled discovery sources ask their plugin providers to list targets. `oxideterm-discovery` keeps a catalog snapshot per source in memory. The workspace publishes those entries to the connection tree, which groups them by source and any provider-defined subgroups, and to the command palette, which shows them in a Discovery section with each entry's source name.
 
 ```mermaid
 %%{init: {"layout": "dagre", "flowchart": {"nodeSpacing": 45, "rankSpacing": 75, "curve": "basis"}}}%%
 flowchart TB
     Provider["Discovery plugin provider"]
     Catalog["oxideterm-discovery in-memory catalog"]
-    Tree["Session tree: grouped by source"]
+    Tree["Connection tree: grouped by source"]
     Palette["Command palette: discovery results with source names"]
     Existing["Reconnect an existing discovery session"]
     Target["Check the current source and target"]
@@ -2104,7 +2104,7 @@ Both views open targets by source and target ID. The workspace can reuse an elig
 
 Source settings can persist, but discovered targets and their session origins live only in memory. Refreshing or removing a source changes its catalog independently of saved connections; opening or reconnecting a target does not write a profile to the persistent connection store.
 
-Implementation: [in-memory catalog](../../../crates/connection/oxideterm-discovery/src/catalog.rs), [workspace publication](../../../crates/app/oxideterm-gpui-app/src/workspace/discovery.rs), [session tree catalog](../../../crates/connection/oxideterm-gpui-connections/src/session_manager/catalog.rs), [command palette](../../../crates/app/oxideterm-gpui-app/src/workspace/command_palette.rs), [open and reconnect](../../../crates/app/oxideterm-gpui-app/src/workspace/discovery/open.rs), [plugin launch and PTY replacement](../../../crates/app/oxideterm-gpui-app/src/workspace/plugin_discovery.rs).
+Implementation: [in-memory catalog](../../../crates/connection/oxideterm-discovery/src/catalog.rs), [workspace publication](../../../crates/app/oxideterm-gpui-app/src/workspace/discovery.rs), [connection tree catalog](../../../crates/connection/oxideterm-gpui-connections/src/session_manager/catalog.rs), [command palette](../../../crates/app/oxideterm-gpui-app/src/workspace/command_palette.rs), [open and reconnect](../../../crates/app/oxideterm-gpui-app/src/workspace/discovery/open.rs), [plugin launch and PTY replacement](../../../crates/app/oxideterm-gpui-app/src/workspace/plugin_discovery.rs).
 
 ---
 
@@ -2561,7 +2561,7 @@ The local terminal path is intentionally short. It should not wait for cloud syn
 ### Saved SSH Connection Open
 
 ```text
-Sessions
+Connection Manager
   -> select saved connection
   -> load the profile, then reuse a compatible node or open a new one
   -> on a new connection, resolve authentication and verify the host key
@@ -3198,7 +3198,7 @@ flowchart TB
 
 | User Concept | Runtime Owner | Persisted Owner | Secret Owner | Survives App Close | Survives Reconnect | User Recovery |
 |---|---|---|---|---|---|---|
-| Saved connection | Session manager / connection store | Connection record | Keychain or secret-aware store | Yes | Yes | Edit, delete, import, export |
+| Saved connection | Connection Manager / connection store | Connection record | Keychain or secret-aware store | Yes | Yes | Edit, delete, import, export |
 | SSH node | SSH router / registry | None as a live handle | SSH auth layer | No | Not as the same socket | Reconnect or open again |
 | Terminal session | Terminal pane/runtime | Optional history/settings only | None by default | Usually no | Only if backing node recovers and channel is recreated | Reopen terminal |
 | Terminal image placement | Terminal graphics state | None | None | No | Depends on session reset; placements follow their screen and grid lifecycle | Re-render from application output |
@@ -3237,7 +3237,7 @@ flowchart TB
     HostUi["Host Tools page and action results"]
     Discovery["DiscoveryService change notification"]
     DiscoveryBridge["Workspace reads current catalog and status"]
-    DiscoveryUi["Discovery settings, session tree and open command palette"]
+    DiscoveryUi["Discovery settings, connection tree and open command palette"]
     Mcp["PublicMcpBackground delivery"]
     McpUi["Workspace bridge"]
     McpRequest["Handle requests that need a window"]
@@ -3399,7 +3399,7 @@ flowchart TB
 | Wrong privilege password is submitted | Terminal tab and Privilege settings | Secret scope resolution | Credential was scoped to the wrong local/SSH owner | Stop the command, edit the credential scope, and retry after prompt returns |
 | Modem transfer opens unexpectedly | Terminal tab | Modem protocol detector | Output looked like a protocol prelude without enough context | Cancel helper, continue terminal output, and report the trigger sample |
 | Modem transfer stalls | Transfer prompt or notification | Modem transfer engine | Peer stopped responding, path prompt was canceled, or protocol negotiation failed | Cancel or retry with an explicit `rz`/`sz` command and a stable local path |
-| SSH connection fails before password prompt | New Connection or Sessions | SSH transport | Host, port, proxy, or DNS is incorrect | Edit connection settings and test again |
+| SSH connection fails before password prompt | New Connection or Connection Manager | SSH transport | Host, port, proxy, or DNS is incorrect | Edit connection settings and test again |
 | Host-key prompt appears unexpectedly | Host-key dialog | SSH trust boundary | Remote host key changed or first connection is untrusted | Verify the fingerprint before accepting |
 | Keyboard-interactive auth repeats | New Connection dialog | SSH auth | Server requested additional answers or rejected credentials | Re-enter answers, update saved credentials, or check server auth policy |
 | Node shows reconnecting for a long time | Connection Monitor | Reconnect orchestrator | Network is unavailable or retry policy is still active | Wait, cancel reconnect, or edit connection details |
@@ -3418,7 +3418,7 @@ flowchart TB
 | IDE workspace opens but tree is missing files | IDE workspace | IDE FS | Root path is wrong, permissions block listing, or cache is stale | Refresh tree or open another root |
 | IDE save fails | IDE workspace and Connection Monitor | IDE write path | Node disconnected, permission denied, conflict, or remote file changed | Reconnect, resolve conflict, or save to another path |
 | Unsaved editor changes remain after reconnect | IDE workspace | Editor buffer | Reconnect restores node access, not implicit file writes | Save explicitly after reconnect |
-| AI wants to run on a saved host | AI approval and Sessions | AI target selection | Saved profile is not a live shell target | Connect the host first or choose another active target |
+| AI wants to run on a saved host | AI approval and Active Sessions | AI target selection | Saved profile is not a live shell target | Connect the host first or choose another active target |
 | AI tool is rejected | AI sidebar | AI policy | Tool is dangerous, missing approval, or target is not allowed | Approve when prompted, narrow target, or use a safer request |
 | AI context omits recent terminal output | AI sidebar | Context window | Token budget or redaction removed data | Attach the needed context explicitly or ask for a narrower task |
 | AI provider call fails | AI settings and AI sidebar | Provider transport | Missing key, invalid model, quota, or network failure | Update provider settings and retry |

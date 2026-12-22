@@ -85,11 +85,11 @@ Mở lại một kết nối đã lưu, mở terminal cục bộ hoặc nhập k
 
 ![Không gian làm việc bốn ngăn kết hợp SSH, terminal cục bộ, ghi chú và SFTP](../../docs/screenshots/mixed-workspace.png)
 
-### Quản lý phiên
+### Trình quản lý kết nối
 
 Sắp xếp các kết nối đã lưu theo nhóm và nhập từ cấu hình SSH hoặc các ứng dụng khách khác.
 
-![Trình quản lý phiên với các kết nối minh họa được chia nhóm](../../docs/screenshots/session-manager.png)
+![Các nhóm máy chủ mẫu trong Trình quản lý kết nối](../../docs/screenshots/session-manager.png)
 
 ### Terminal
 
@@ -148,7 +148,7 @@ Các mục đánh dấu *(plugin)* được cài từ chợ plugin trong ứng d
 
 ### Không gian làm việc
 
-- Quản lý phiên: tìm, sắp xếp, nhóm, nhập/xuất kết nối đã lưu, nhóm lồng nhau, thẻ, màu, biểu tượng và ghi chú
+- Trình quản lý kết nối: tìm, sắp xếp, nhóm, nhập/xuất kết nối đã lưu, nhóm lồng nhau, thẻ, màu, biểu tượng và ghi chú
 - Nhập `~/.ssh/config` gồm khối `Match`, chuỗi `ProxyJump` và `RemoteCommand`; cập nhật các máy đã nhập theo cấu hình
 - Nhập từ SecureCRT, Xshell, Termius, MobaXterm, WindTerm, Electerm, FinalShell và XTerminal (SSH), có thể xem trước khi lưu
 - Lọc thẻ: tất cả, trang toàn cục, terminal cục bộ hoặc một máy chủ; phiên ẩn vẫn chạy
@@ -379,7 +379,7 @@ nix run github:AnalyseDeCircuit/oxideterm
 
 ### Bước đầu
 
-1. Mở **quản lý phiên**, thêm máy chủ hoặc nhập từ `~/.ssh/config`.
+1. Mở **Trình quản lý kết nối**, thêm máy chủ hoặc nhập từ `~/.ssh/config`.
 2. Kết nối để mở terminal.
 3. Từ cùng máy chủ, mở SFTP, chuyển tiếp cổng hoặc IDE.
 4. Để dùng OxideSens, thêm nhà cung cấp AI trong **Cài đặt**.

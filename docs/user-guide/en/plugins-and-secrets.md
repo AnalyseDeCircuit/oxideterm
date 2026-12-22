@@ -62,7 +62,7 @@ Use the power button to stop using a plugin while keeping it installed. The tras
 
 1. Install and enable the discovery provider. Open **Settings → Dynamic discovery → Add source**, select the provider, and name the source for the inventory it represents, such as `Production`.
 2. Fill in the provider's service address, account, and credential fields where supplied. If the provider opens SSH sessions, set SSH authentication and, if needed, the **TOTP credential** for this source. Keep **Confirm connection form before connecting** on until you have verified the proposed account and target.
-3. Save and enable the source, then click **Refresh list**. Check the target count, expand the source group under **Sessions**, and open a known target. Once a manual refresh succeeds, turn on **Scheduled refresh** and set the **Refresh interval (minutes)** if you need automatic updates.
+3. Save and enable the source, then click **Refresh list**. Check the target count, expand the source group under **Connection Manager**, and open a known target. Once a manual refresh succeeds, turn on **Scheduled refresh** and set the **Refresh interval (minutes)** if you need automatic updates.
 
 If the provider is absent from **Add source**, check that its plugin is installed, enabled, and compatible in this profile. If refresh fails, check the source's endpoint and credential and retry; if the target changed, refresh before choosing it again. See [Dynamic discovery](connections-and-forwards.md#dynamic-discovery) for finding and reconnecting to discovered targets.
 

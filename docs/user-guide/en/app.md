@@ -18,11 +18,12 @@ For the complete first login, including checking the host key and reopening the 
 
 ## App Layout
 
-The top bar selects the visible tab scope. The left activity bar opens connection management and global pages; the right activity bar opens OxideSens and individual Host Tools. See [Workspace Navigation](workspace.md) for filtering, shortcuts, background tasks, and quick-command groups.
+The top bar selects the visible tab scope. The left activity bar opens Connection Manager and global pages; the right activity bar opens OxideSens and individual Host Tools. See [Workspace Navigation](workspace.md) for filtering, shortcuts, background tasks, and quick-command groups.
 
 Primary areas:
 
-- Sessions: saved connections, discovered hosts, active SSH nodes, and terminal sessions.
+- **Connection Manager**: saved connections and discovered hosts.
+- **Active Sessions**: active SSH nodes and terminal sessions.
 - Connection pool: reusable connection/runtime state.
 - Connection monitor and Host Tools: connection health, processes, containers, Redis, services, terminal multiplexers, packages, logs, ports, filesystems, and metrics.
 - Connection matrix: a broader connection overview.
@@ -76,11 +77,11 @@ Use groups and tags for navigation. Do not store passwords or token values in na
 
 ## Connecting to Hosts
 
-From the Sessions area, select a saved connection and open it. The app creates runtime state for the SSH node and opens a terminal when the connection succeeds.
+Open a saved connection in **Connection Manager**. The app creates runtime state for the SSH node and opens a terminal when the connection succeeds.
 
 If a host disconnects, use the connection pool or monitor to understand whether the runtime is reconnecting, stale, or unavailable. Reconnect from the app state instead of recreating the saved profile.
 
-If your hosts come from a plugin-managed inventory, set up [Dynamic discovery](connections-and-forwards.md#dynamic-discovery). Open the host from its source group in the session tree or search for it in the Command Palette.
+If your hosts come from a plugin-managed inventory, set up [Dynamic discovery](connections-and-forwards.md#dynamic-discovery). Open the host from its source group in the connection tree or search for it in the Command Palette.
 
 ## SFTP and Remote Files
 
@@ -120,7 +121,7 @@ Use the forwarding UI for local, remote, and dynamic forwards:
 
 Use auto-start only for forwards that should start whenever the owning connection opens. Keep the connection monitor visible when testing a new forward.
 
-For forwarding without a terminal, use [Standalone SSH Tunnels](connections-and-forwards.md#standalone-ssh-tunnels). These profiles have their own application-startup policy and can be managed in Session Manager.
+For forwarding without a terminal, use [Standalone SSH Tunnels](connections-and-forwards.md#standalone-ssh-tunnels). These profiles have their own application-startup policy and can be managed in Connection Manager.
 
 ## Host Tools and Remote Desktop
 
@@ -128,7 +129,7 @@ Open a tool from the right activity bar and select the local machine or a connec
 
 Under **Terminal multiplexers**, select the host and switch between tmux, Zellij, and Herdr. Expanding a running session loads its tree: Zellij shows tabs and panes, Herdr shows workspaces, tabs and panes. A pane row shows the label you or the program set, otherwise its terminal title, and only then the agent running inside it; a separate chip names the agent state when the server reports a known one. Use the controls beside an object to focus, create, split, rename, run a command in a pane, read a pane's recent output, or close it where supported. Closing an object, stopping a session and deleting a stopped session each ask for confirmation. Attach opens a terminal on the selected host, and **Attach to session** reopens an exited or stopped one. Herdr also offers **Attach to agent**, on a pane the server reports as an unlinked agent.
 
-For a [remote desktop](desktop.md#remote-desktop), install and enable **RDP**, **VNC**, or **SPICE** in **Plugin Manager → Plugin Marketplace**, then select the protocol in **New Connection** or reopen a saved profile in **Session Manager**. Windows WSL Graphics has its own built-in viewer.
+For a [remote desktop](desktop.md#remote-desktop), install and enable **RDP**, **VNC**, or **SPICE** in **Plugin Manager → Plugin Marketplace**, then select the protocol in **New Connection** or reopen a saved profile in **Connection Manager**. Windows WSL Graphics has its own built-in viewer.
 
 ## AI Sidebar
 

@@ -353,7 +353,7 @@
         "get_resource_metrics": "メトリクス",
         "list_saved_connections": "保存済み接続",
         "search_saved_connections": "接続検索",
-        "connect_saved_session": "保存済みセッション接続",
+        "connect_saved_session": "保存済みの接続を開く",
         "connect_saved_connection_by_query": "保存済み接続へ接続",
         "get_session_tree": "セッションツリー",
         "list_plugins": "プラグインを一覧表示",
@@ -469,7 +469,7 @@
       },
       "surfaces": {
         "settings": "設定",
-        "connection_manager": "セッション管理",
+        "connection_manager": "接続マネージャー",
         "connection_pool": "接続プール",
         "connection_monitor": "接続監視",
         "sftp": "SFTP",

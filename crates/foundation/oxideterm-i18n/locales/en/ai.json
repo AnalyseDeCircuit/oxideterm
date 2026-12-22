@@ -353,7 +353,7 @@
         "get_resource_metrics": "Metrics",
         "list_saved_connections": "Saved Connections",
         "search_saved_connections": "Search Connections",
-        "connect_saved_session": "Connect Saved Session",
+        "connect_saved_session": "Open Saved Connection",
         "connect_saved_connection_by_query": "Connect Saved Connection",
         "get_session_tree": "Session Tree",
         "list_plugins": "List Plugins",

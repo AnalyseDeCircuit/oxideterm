@@ -85,11 +85,11 @@ Un terminal SSH, un terminal local, notas Markdown y SFTP en una sola pestaña. 
 
 ![Espacio de trabajo de cuatro paneles con SSH, un terminal local, notas y SFTP](../../docs/screenshots/mixed-workspace.png)
 
-### Gestor de sesiones
+### Gestor de conexiones
 
 Organiza las conexiones guardadas en grupos e impórtalas desde la configuración SSH u otros clientes.
 
-![Gestor de sesiones con conexiones de ejemplo agrupadas](../../docs/screenshots/session-manager.png)
+![Gestor de conexiones con conexiones de ejemplo agrupadas](../../docs/screenshots/session-manager.png)
 
 ### Terminal
 
@@ -148,7 +148,7 @@ Las funciones marcadas como *(plugin)* se instalan desde el mercado de plugins d
 
 ### Espacio de trabajo
 
-- Gestor de sesiones: buscar, ordenar, agrupar, importar y exportar conexiones guardadas, con grupos anidados, etiquetas, colores, iconos y notas
+- Gestor de conexiones: buscar, ordenar, agrupar, importar y exportar conexiones guardadas, con grupos anidados, etiquetas, colores, iconos y notas
 - Importación de `~/.ssh/config`, incluidos bloques `Match`, cadenas `ProxyJump` y `RemoteCommand`; los equipos importados se mantienen actualizados
 - Importación de SecureCRT, Xshell, Termius, MobaXterm, WindTerm, Electerm, FinalShell y XTerminal (SSH), con vista previa antes de guardar
 - Filtros de pestañas: todas, páginas globales, terminales locales o un servidor; las sesiones ocultas siguen ejecutándose
@@ -379,7 +379,7 @@ Define `OXIDETERM_RENDER_PROFILE=compatibility` en el entorno y reinicia OxideTe
 
 ### Primeros pasos
 
-1. Abre el **gestor de sesiones** y añade un servidor, o importa equipos desde `~/.ssh/config`.
+1. Abre el **gestor de conexiones** y añade un servidor, o importa equipos desde `~/.ssh/config`.
 2. Conéctate para abrir un terminal.
 3. Desde el mismo servidor, abre SFTP, reenvíos o el IDE.
 4. Para usar OxideSens, añade un proveedor IA en **Ajustes**.

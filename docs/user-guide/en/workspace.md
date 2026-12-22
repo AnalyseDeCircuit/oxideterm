@@ -6,7 +6,7 @@ This guide describes the native desktop app, the main OxideTerm product. The sep
 
 A tab scope filters what you see. It does not choose the server that receives your keystrokes. In a mixed tab, click the intended terminal pane before typing; for Host Tools, check the target in the tool itself.
 
-The session sidebar supports multi-selection and bulk node removal. Read the confirmation against the selected nodes. Cleaning up inactive nodes preserves live subtrees; removing a saved profile in Session Manager is a different operation.
+The **Active Sessions** sidebar supports multi-selection and bulk node removal. Read the confirmation against the selected nodes. Cleaning up inactive nodes preserves live subtrees; removing a saved profile in Connection Manager is a different operation.
 
 ## Choose a Tab Scope
 
@@ -15,7 +15,7 @@ The searchable selector in the center of the top bar offers:
 | Scope | Tabs shown |
 | --- | --- |
 | All tabs | Every tab in this window; the default view. |
-| Global pages | Settings, Session Manager, plugins, cloud sync, and other pages without a connection. |
+| Global pages | Settings, Connection Manager, plugins, cloud sync, and other pages without a connection. |
 | Local terminals | Local shell tabs. |
 | A connection | That connection's terminal, SFTP, IDE, forwarding, and connection-bound plugin pages. |
 | A standalone file-transfer endpoint | Tabs that use that endpoint. A dual-endpoint tab appears in both scopes. |

@@ -353,7 +353,7 @@
         "get_resource_metrics": "Metriken",
         "list_saved_connections": "Verbindungen",
         "search_saved_connections": "Verb. suchen",
-        "connect_saved_session": "Gespeicherte Sitzung verbinden",
+        "connect_saved_session": "Gespeicherte Verbindung öffnen",
         "connect_saved_connection_by_query": "Gespeicherte Verbindung verbinden",
         "get_session_tree": "Sitzungsbaum",
         "list_plugins": "Plugins auflisten",
@@ -469,7 +469,7 @@
       },
       "surfaces": {
         "settings": "Einstellungen",
-        "connection_manager": "Sitzungsmanager",
+        "connection_manager": "Verbindungsmanager",
         "connection_pool": "Verbindungspool",
         "connection_monitor": "Verbindungsmonitor",
         "sftp": "SFTP",

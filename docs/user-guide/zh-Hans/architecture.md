@@ -197,7 +197,7 @@ flowchart TB
     PluginRuntime -.->|"已校验的远程桌面提供方元数据"| DesktopSession
     PluginRuntime -.->|"已校验的 ACP 适配器包"| AcpSessions
     PluginRuntime -.->|"动态发现提供方"| Discovery
-    Discovery -.->|"会话树和命令面板"| Views
+    Discovery -.->|"连接树和命令面板"| Views
     Discovery -->|"解析后的 SSH 目标"| Runtime
     AcpSessions ==> AgentProcesses
     AcpSessions -->|"公布当前对话轮次的工具"| AcpTools
@@ -693,7 +693,7 @@ flowchart TB
 
 ### 活动栏
 
-左侧活动栏打开连接管理和全局页面，右侧打开 OxideSens 与各个主机工具，仅在高度不足时显示溢出入口。顶栏负责范围选择、命令面板、禅模式、主题切换和后台任务摘要；全屏保留，禅模式隐藏。
+左侧活动栏打开连接管理器和全局页面，右侧打开 OxideSens 与各个主机工具，仅在高度不足时显示溢出入口。顶栏负责范围选择、命令面板、禅模式、主题切换和后台任务摘要；全屏保留，禅模式隐藏。
 
 ### 知识库工作区
 
@@ -2058,14 +2058,14 @@ flowchart TB
 
 ### 插件动态发现数据流
 
-启用的发现来源由相应的插件提供方列出目标。`oxideterm-discovery` 在内存中为每个来源维护目录快照。工作区将条目提供给会话树和命令面板：会话树按来源及插件指定的子组组织条目，命令面板则在「发现」分类中显示条目及其来源名称。
+启用的发现来源由相应的插件提供方列出目标。`oxideterm-discovery` 在内存中为每个来源维护目录快照。工作区将条目提供给连接树和命令面板：连接树按来源及插件指定的子组组织条目，命令面板则在「发现」分类中显示条目及其来源名称。
 
 ```mermaid
 %%{init: {"layout": "dagre", "flowchart": {"nodeSpacing": 45, "rankSpacing": 75, "curve": "basis"}}}%%
 flowchart TB
     Provider["发现插件提供方"]
     Catalog["oxideterm-discovery 内存目录"]
-    Tree["会话树：按来源分组"]
+    Tree["连接树：按来源分组"]
     Palette["命令面板：发现结果及来源名称"]
     Existing["重连现有的发现会话"]
     Target["核对当前的来源和目标"]
@@ -2090,7 +2090,7 @@ flowchart TB
 
 发现来源的设置可以保存，但发现目标及其会话来源信息仅驻留内存。刷新或移除来源会更新其目录，与已保存连接的生命周期分离；打开或重连发现目标都不会向持久化连接库写入连接配置。
 
-实现参考：[内存目录](../../../crates/connection/oxideterm-discovery/src/catalog.rs)、[工作区目录发布](../../../crates/app/oxideterm-gpui-app/src/workspace/discovery.rs)、[会话树目录](../../../crates/connection/oxideterm-gpui-connections/src/session_manager/catalog.rs)、[命令面板](../../../crates/app/oxideterm-gpui-app/src/workspace/command_palette.rs)、[打开与重连](../../../crates/app/oxideterm-gpui-app/src/workspace/discovery/open.rs)、[插件启动与 PTY 替换](../../../crates/app/oxideterm-gpui-app/src/workspace/plugin_discovery.rs)。
+实现参考：[内存目录](../../../crates/connection/oxideterm-discovery/src/catalog.rs)、[工作区目录发布](../../../crates/app/oxideterm-gpui-app/src/workspace/discovery.rs)、[连接树目录](../../../crates/connection/oxideterm-gpui-connections/src/session_manager/catalog.rs)、[命令面板](../../../crates/app/oxideterm-gpui-app/src/workspace/command_palette.rs)、[打开与重连](../../../crates/app/oxideterm-gpui-app/src/workspace/discovery/open.rs)、[插件启动与 PTY 替换](../../../crates/app/oxideterm-gpui-app/src/workspace/plugin_discovery.rs)。
 
 ---
 
@@ -2547,7 +2547,7 @@ flowchart TB
 ### 打开保存的 SSH 连接
 
 ```text
-会话页
+连接管理器
   -> 选择保存连接
   -> 加载配置，复用匹配的节点或建立新连接
   -> 新连接需要准备认证信息并校验主机密钥
@@ -3184,7 +3184,7 @@ flowchart TB
 
 | 用户概念 | 运行时所有者 | 持久化所有者 | 凭据所有者 | 应用关闭后保留 | 重连后保留 | 用户恢复方式 |
 |---|---|---|---|---|---|---|
-| 保存连接 | 会话管理器 / 连接存储 | 连接记录 | Keychain 或凭据感知存储 | 是 | 是 | 编辑、删除、导入、导出 |
+| 保存连接 | 连接管理器 / 连接存储 | 连接记录 | Keychain 或凭据感知存储 | 是 | 是 | 编辑、删除、导入、导出 |
 | SSH 节点 | SSH 路由器 / 注册表 | 在线句柄不持久化 | SSH 认证层 | 否 | 不保留同一个 socket | 重连或重新打开 |
 | 终端会话 | 终端面板 / 运行时 | 通常只保留历史或设置 | 默认无 | 通常否 | 只有后端节点恢复并重建通道时才可能恢复 | 重新打开终端 |
 | 终端图像放置 | 终端图像状态 | 无 | 无 | 否 | 取决于会话重置；放置记录遵循所属屏幕和网格的生命周期 | 由应用输出重新渲染 |
@@ -3223,7 +3223,7 @@ flowchart TB
     HostUi["主机工具页面与操作结果"]
     Discovery["DiscoveryService 变更通知"]
     DiscoveryBridge["工作区读取当前发现目录和状态"]
-    DiscoveryUi["动态发现设置、会话树和已打开的命令面板"]
+    DiscoveryUi["动态发现设置、连接树和已打开的命令面板"]
     Mcp["PublicMcpBackground 消息投递"]
     McpUi["工作区桥接"]
     McpRequest["处理需要窗口的请求"]
@@ -3385,7 +3385,7 @@ flowchart TB
 | 提交了错误的提权密码 | 终端标签页和提权设置 | 凭据作用域解析 | 凭据被绑定到错误的本地或 SSH owner | 停止命令、修改凭据作用域，并在提示重新出现后重试 |
 | Modem 传输意外弹出 | 终端标签页 | Modem 协议检测器 | 输出片段像协议前导，但上下文不足 | 取消辅助、继续终端输出，并报告触发样本 |
 | Modem 传输卡住 | 传输提示或通知 | Modem 传输引擎 | 对端停止响应、路径选择被取消，或协议协商失败 | 取消或用明确的 `rz`/`sz` 命令和稳定本地路径重试 |
-| SSH 连接在密码提示前失败 | 新建连接或会话页 | SSH 传输 | 主机、端口、代理或 DNS 配置错误 | 修改连接设置并重新测试 |
+| SSH 连接在密码提示前失败 | 新建连接或连接管理器 | SSH 传输 | 主机、端口、代理或 DNS 配置错误 | 修改连接设置并重新测试 |
 | 主机密钥提示异常出现 | 主机密钥对话框 | SSH 信任边界 | 远端主机密钥变化，或首次连接尚未信任 | 接受前先校验指纹 |
 | 键盘交互认证反复出现 | 新建连接对话框 | SSH 认证 | 服务端请求更多答案，或凭据被拒绝 | 重新输入答案、更新保存凭据，或检查服务端认证策略 |
 | 节点长时间显示重连中 | 连接监控 | 重连编排器 | 网络不可用，或重试策略仍在运行 | 等待、取消重连，或修改连接详情 |
@@ -3404,7 +3404,7 @@ flowchart TB
 | IDE 工作区打开但文件树缺失 | IDE 工作区 | IDE 文件系统 | 根路径错误、权限阻止列表，或缓存已失效 | 刷新文件树，或打开其他根路径 |
 | IDE 保存失败 | IDE 工作区和连接监控 | IDE 写入路径 | 节点断开、权限不足、冲突，或远端文件已变化 | 重连、解决冲突，或另存为其他路径 |
 | 重连后仍有未保存编辑 | IDE 工作区 | 编辑器缓冲区 | 重连只恢复节点访问，不会自动写入文件 | 重连后显式保存 |
-| AI 想在保存主机上运行命令 | AI 审批和会话页 | AI 目标选择 | 保存配置不是在线 shell 目标 | 先连接主机，或选择其他活跃目标 |
+| AI 想在保存主机上运行命令 | AI 审批和活动会话 | AI 目标选择 | 保存配置不是在线 shell 目标 | 先连接主机，或选择其他活跃目标 |
 | AI 工具被拒绝 | AI 侧边栏 | AI 策略 | 工具危险、缺少批准，或目标不允许 | 按提示批准、缩小目标，或提出更安全请求 |
 | AI 上下文缺少最近终端输出 | AI 侧边栏 | 上下文窗口 | token 预算或脱敏移除了内容 | 显式附加所需上下文，或缩小任务 |
 | AI 供应商调用失败 | AI 设置和 AI 侧边栏 | 供应商传输 | 密钥缺失、模型无效、额度不足或网络失败 | 更新供应商设置并重试 |

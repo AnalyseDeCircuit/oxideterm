@@ -353,7 +353,7 @@
         "get_resource_metrics": "메트릭",
         "list_saved_connections": "저장된 연결",
         "search_saved_connections": "연결 검색",
-        "connect_saved_session": "저장된 세션 연결",
+        "connect_saved_session": "저장된 연결 열기",
         "connect_saved_connection_by_query": "저장된 연결 접속",
         "get_session_tree": "세션 트리",
         "list_plugins": "플러그인 목록",
@@ -469,7 +469,7 @@
       },
       "surfaces": {
         "settings": "설정",
-        "connection_manager": "세션 관리자",
+        "connection_manager": "연결 관리자",
         "connection_pool": "연결 풀",
         "connection_monitor": "연결 모니터",
         "sftp": "SFTP",

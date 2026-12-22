@@ -3,7 +3,7 @@
     "browser_load_failed": "Couldn’t load saved connections. Changes will stay in this tab.",
     "browser_not_saved": "Connection changes are only in this tab. Allow site storage and try saving again.",
     "browser_conflict": "Another tab changed these connections. Your edits weren’t saved. Reload to see the saved versions.",
-    "title": "Session Manager",
+    "title": "Connection Manager",
     "toolbar": {
       "search_placeholder": "Search connections...",
       "new_connection": "New Connection",
@@ -30,7 +30,7 @@
       "delete_group": "Delete Group",
       "new_subgroup": "New Subgroup",
       "connect_group": "Connect Group",
-      "confirm_delete_group": "Delete group \"{{name}}\"? Saved sessions in this group and its nested groups will be moved to Ungrouped."
+      "confirm_delete_group": "Delete group \"{{name}}\"? Saved connections in this group and its nested groups will be moved to Ungrouped."
     },
     "table": {
       "name": "Name",
@@ -236,7 +236,7 @@
       "groups": "Groups",
       "hosts": "Hosts",
       "group_count": "{{count}} host(s)",
-      "list_header": "Saved sessions",
+      "list_header": "Saved connections",
       "expand_all": "Expand all",
       "collapse_all": "Collapse all"
     },

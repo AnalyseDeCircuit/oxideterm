@@ -3,7 +3,7 @@
     "browser_load_failed": "Gespeicherte Verbindungen konnten nicht geladen werden. Änderungen bleiben in diesem Tab.",
     "browser_not_saved": "Die Änderungen sind nur in diesem Tab verfügbar. Erlaube die Speicherung von Websitedaten und speichere erneut.",
     "browser_conflict": "Ein anderer Tab hat die Verbindungen geändert. Deine Änderungen wurden nicht gespeichert. Lade die Seite neu, um die gespeicherten Versionen zu sehen.",
-    "title": "Sitzungsmanager",
+    "title": "Verbindungsmanager",
     "toolbar": {
       "search_placeholder": "Verbindungen suchen...",
       "new_connection": "Neue Verbindung",
@@ -30,7 +30,7 @@
       "delete_group": "Gruppe löschen",
       "new_subgroup": "Neue Untergruppe",
       "connect_group": "Gruppe verbinden",
-      "confirm_delete_group": "Gruppe \"{{name}}\" löschen? Gespeicherte Sitzungen dieser Gruppe und ihrer Untergruppen werden in Nicht gruppiert verschoben."
+      "confirm_delete_group": "Gruppe \"{{name}}\" löschen? Gespeicherte Verbindungen dieser Gruppe und ihrer Untergruppen werden in Nicht gruppiert verschoben."
     },
     "table": {
       "name": "Name",
@@ -236,7 +236,7 @@
       "groups": "Gruppen",
       "hosts": "Server",
       "group_count": "{{count}} Host(s)",
-      "list_header": "Gespeicherte Sitzungen",
+      "list_header": "Gespeicherte Verbindungen",
       "expand_all": "Alle erweitern",
       "collapse_all": "Alle einklappen"
     },

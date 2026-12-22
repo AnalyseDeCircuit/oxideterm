@@ -3,7 +3,7 @@
     "browser_load_failed": "Không thể tải các kết nối đã lưu. Thay đổi sẽ chỉ được giữ trong thẻ này.",
     "browser_not_saved": "Các thay đổi kết nối chỉ có trong thẻ này. Hãy cho phép trang web lưu dữ liệu rồi lưu lại.",
     "browser_conflict": "Một thẻ khác đã thay đổi các kết nối. Các chỉnh sửa của bạn chưa được lưu. Hãy tải lại để xem phiên bản đã lưu.",
-    "title": "Quản lý phiên",
+    "title": "Trình quản lý kết nối",
     "toolbar": {
       "search_placeholder": "Tìm kiếm kết nối...",
       "new_connection": "Kết nối mới",
@@ -30,7 +30,7 @@
       "delete_group": "Xóa nhóm",
       "new_subgroup": "Nhóm con mới",
       "connect_group": "Kết nối nhóm",
-      "confirm_delete_group": "Xóa nhóm \"{{name}}\"? Các phiên đã lưu trong nhóm này và các nhóm con sẽ được chuyển sang Chưa phân nhóm."
+      "confirm_delete_group": "Xóa nhóm \"{{name}}\"? Các kết nối đã lưu trong nhóm này và các nhóm con sẽ được chuyển sang Chưa phân nhóm."
     },
     "table": {
       "name": "Tên",
@@ -236,7 +236,7 @@
       "groups": "Nhóm",
       "hosts": "Máy chủ",
       "group_count": "{{count}} máy chủ",
-      "list_header": "Phiên đã lưu",
+      "list_header": "Kết nối đã lưu",
       "expand_all": "Mở rộng tất cả",
       "collapse_all": "Thu gọn tất cả"
     },

@@ -3,7 +3,7 @@
     "browser_load_failed": "無法讀取已儲存的連線。變更只會保留在目前分頁。",
     "browser_not_saved": "連線變更只保留在目前分頁。請允許網站儲存資料後再儲存。",
     "browser_conflict": "其他分頁已修改連線，這次變更未儲存。重新整理可查看已儲存的版本。",
-    "title": "工作階段管理器",
+    "title": "連線管理器",
     "toolbar": {
       "search_placeholder": "搜尋連線...",
       "new_connection": "新建連線",
@@ -30,7 +30,7 @@
       "delete_group": "刪除群組",
       "new_subgroup": "新建子群組",
       "connect_group": "連線分組",
-      "confirm_delete_group": "刪除群組 \"{{name}}\"？此群組及其巢狀群組中的已儲存工作階段將移至未分組。"
+      "confirm_delete_group": "刪除群組 \"{{name}}\"？此群組及其巢狀群組中的已儲存連線將移至未分組。"
     },
     "table": {
       "name": "名稱",
@@ -236,7 +236,7 @@
       "groups": "群組",
       "hosts": "主機",
       "group_count": "{{count}} 台主機",
-      "list_header": "已儲存會話",
+      "list_header": "已儲存連線",
       "expand_all": "展開全部",
       "collapse_all": "摺疊全部"
     },

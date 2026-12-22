@@ -1,6 +1,6 @@
 # Connections and Forwards
 
-Use Sessions to open a saved host, or run `oxideterm connections open <name>` to open it in the desktop app. Use Connection Monitor to inspect its live SSH node.
+Use **Connection Manager** to open a saved host, or run `oxideterm connections open <name>` to open it in the desktop app. Use Connection Monitor to inspect its live SSH node.
 
 Start with the address you want to reach, then describe the route separately. A saved profile can be edited while no session is running. An active SSH node, by contrast, may already serve several terminal, SFTP, IDE and forwarding consumers.
 
@@ -14,7 +14,7 @@ Saved SSH profiles hold the host, account, port, authentication method, and your
 
 To prepare the local machine first, for example by starting a VPN, use **Run before connect (this device only)**. OxideTerm waits for the local command to finish before starting the connection. A nonzero exit or a 60-second timeout stops the attempt. Cloud Sync and encrypted `.oxide` exports omit this command; configure it separately on each device. Use **Run after connect** for a command that should run in the remote terminal after login instead.
 
-Create and edit saved connections from **Session Manager** or the **Sessions** sidebar. For a new host, fill in the profile, choose an authentication method, then save and open the connection.
+Open **Connection Manager** in the sidebar or in a tab to create and edit saved connections. For a new host, fill in the profile, choose an authentication method, then save and open the connection.
 
 Use groups, colors, and tags for navigation. Do not put passwords, tokens, or environment secrets in names, groups, tags, notes, or post-connect labels.
 
@@ -34,11 +34,11 @@ Use a discovery plugin when a service already maintains your host list. Set up o
 2. Open **Settings → Dynamic discovery → Add source**, then choose the provider. Give the source a recognizable name, such as `Production`, and fill in the fields supplied by the plugin. For a provider that opens SSH connections, you can select a shared **SSH login credential** for targets opened from this source and a separate **TOTP credential**. This selection stays on this device. The plugin does not receive the login secret. Leave **Confirm connection form before connecting** enabled to review the SSH form each time; turn it off to connect directly when the provider supplies a username.
 3. Click **Save**, turn on the source if it is disabled, then click **Refresh list**. The source shows the last refresh time and number of targets. Enable **Scheduled refresh** and set **Refresh interval (minutes)** if you want to keep the list up to date automatically.
 
-From the **Sessions** tree, right-click a source group and choose **Refresh** (or **Retry** if a refresh failed) or **Edit source**. Expanding the group also loads its list if needed.
+In the **Connection Manager** tree, right-click a source group and choose **Refresh** (or **Retry** if a refresh failed) or **Edit source**. Expanding the group also loads its list if needed.
 
 ### Find and open a target
 
-- In the **Sessions** sidebar or the **Session Manager** tree, expand the source and double-click a target. Each source has its own top-level group, separate from saved connection groups. The provider can put a target in several subgroups; those entries open the same target.
+- In the **Connection Manager** tree, expand the source and double-click a target. Each source has its own top-level group, separate from saved connection groups. The provider can put a target in several subgroups; those entries open the same target.
 - In the **Command Palette** (search icon on the top bar), type the target name, source name, or a provider group name. Select the entry under **Dynamic discovery**. The source and group details help distinguish targets with the same name.
 
 If the provider asks you to choose an account or access option, make that selection first. Depending on the provider, OxideTerm opens an SSH connection or a terminal supplied by the plugin. Discovered targets stay in the source group as temporary connections rather than being added to your saved profiles.
@@ -148,7 +148,7 @@ To copy private keys, select the original key files alongside the export. When t
 
 ### Batch adding
 
-The Session Manager toolbar's **Batch Add** creates many connections at once from an SSH config-style template plus one data line per host.
+The Connection Manager toolbar's **Batch Add** creates many connections at once from an SSH config-style template plus one data line per host.
 
 Saved templates, including any credentials in ProxyCommand, are kept in the system credential store or the encrypted portable vault. The AWS preset invokes `aws` directly. ProxyCommand placeholders preserve argument boundaries; executable names and inline scripts must remain fixed. Pass changing values to a POSIX shell as separate positional arguments, or use a direct executable. Windows command hosts and `env -S` do not accept dynamic values in batch templates.
 
@@ -175,7 +175,7 @@ Use **Connection Pool** and **Connection Monitor** to check the SSH node when th
 
 Typical flow:
 
-1. Open Sessions.
+1. Open **Connection Manager**.
 2. Select a saved connection or create one.
 3. Open the connection.
 4. Wait for the SSH node and terminal tab to become live.
@@ -191,7 +191,7 @@ Open a tool from the right-side activity bar and choose its host in the panel. A
 
 ## Remote Desktop
 
-In **Plugin Manager → Plugin Marketplace**, install and enable the **RDP**, **VNC**, or **SPICE** plugin. Open **New Connection** and choose that protocol to set up a connection. Use **Session Manager** to open a saved profile. Install the corresponding plugin on each device where you use that profile, including profiles received through cloud sync.
+In **Plugin Manager → Plugin Marketplace**, install and enable the **RDP**, **VNC**, or **SPICE** plugin. Open **New Connection** and choose that protocol to set up a connection. Use **Connection Manager** to open a saved profile. Install the corresponding plugin on each device where you use that profile, including profiles received through cloud sync.
 
 See [Remote Desktop](desktop.md#remote-desktop) for protocol setup, `.rdp` and `.vv` import, file and device sharing, audio, and viewer controls. Windows WSL Graphics uses a separate built-in viewer.
 
@@ -215,7 +215,7 @@ Common port names:
 | Linux | `/dev/ttyUSB0`, `/dev/ttyACM0` |
 | Windows | `COM3`, `COM10` |
 
-Use **Save serial profile** and **Profile name** to reuse the device settings from Session Manager. Serial devices open in a single terminal pane.
+Use **Save serial profile** and **Profile name** to reuse the device settings from Connection Manager. Serial devices open in a single terminal pane.
 
 ## Privilege Credentials
 
@@ -253,7 +253,7 @@ Use a standalone tunnel when you need a forwarded port without opening a termina
 4. Choose **Save** for later use, or **Save and Start** to connect now.
 5. Enable **Connect on application startup** only if this tunnel should connect whenever OxideTerm starts. Authentication may still require your input.
 
-To start a single saved tunnel, click its ▶ button in **Session Manager**. To start several, select their rows and click **Start selected tunnels**. You stay on the same tab. Tunnels using the same saved SSH host share one connection and start in sequence; a failure notice names the affected tunnel. **Port Forwarding** lists saved tunnel names alongside their addresses and status.
+To start a single saved tunnel, click its ▶ button in **Connection Manager**. To start several, select their rows and click **Start selected tunnels**. You stay on the same tab. Tunnels using the same saved SSH host share one connection and start in sequence; a failure notice names the affected tunnel. **Port Forwarding** lists saved tunnel names alongside their addresses and status.
 
 A tunnel retains its own SSH connection usage, so closing an unrelated terminal does not stop it. Stop the tunnel explicitly when it is no longer needed. Exiting OxideTerm stops its tunnels; they do not run as an independent background service.
 

@@ -37,6 +37,7 @@ corresponding GitHub Release.
 #### 🔐 SSH, FTP, and FTPS
 
 - **Batch SSH logins**: Connections that share a TOTP credential now queue before authentication. Waiting for a fresh code no longer counts against the interactive prompt timeout. **Prevent code reuse** is on by default and can be changed per credential. (PR [#1000](https://github.com/AnalyseDeCircuit/oxideterm/pull/1000))
+- **Connection Manager**: Renamed Session Manager to Connection Manager. Manage saved connections under **Connections** in the sidebar and see running sessions under **Active Sessions**.
 - **SSH system icons**: With automatic detection enabled, saved connections and active sessions now show the same OS icon once OxideTerm identifies the remote system. OxideTerm remembers the result locally and leaves manually selected icons unchanged.
 - **FTPS login compatibility**: Fixed `530` errors on servers that require login before data channel protection is negotiated. Explicit FTPS still verifies the certificate and hostname before sending credentials and stops if the server refuses encrypted data transfers.
 - **FTP connection diagnostics**: Initial connections, directory reconnects, and new transfer connections now distinguish negotiation failures before login, login failures, and setup failures after login, even when the server returns `530` for all three.

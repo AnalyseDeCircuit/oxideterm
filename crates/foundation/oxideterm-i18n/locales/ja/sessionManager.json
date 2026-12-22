@@ -3,7 +3,7 @@
     "browser_load_failed": "保存済みの接続を読み込めませんでした。変更はこのタブにのみ保持されます。",
     "browser_not_saved": "接続の変更はこのタブにのみ保持されています。サイトのデータ保存を許可して、もう一度保存してください。",
     "browser_conflict": "別のタブで接続が変更されたため、今回の変更は保存されませんでした。再読み込みすると保存済みの内容を確認できます。",
-    "title": "セッションマネージャー",
+    "title": "接続マネージャー",
     "toolbar": {
       "search_placeholder": "接続を検索...",
       "new_connection": "新規接続",
@@ -30,7 +30,7 @@
       "delete_group": "グループを削除",
       "new_subgroup": "サブグループを作成",
       "connect_group": "グループに接続",
-      "confirm_delete_group": "グループ \"{{name}}\" を削除しますか？このグループと配下の保存済みセッションは未分類に移動されます。"
+      "confirm_delete_group": "グループ \"{{name}}\" を削除しますか？このグループと配下の保存済み接続は未分類に移動されます。"
     },
     "table": {
       "name": "名前",
@@ -236,7 +236,7 @@
       "groups": "グループ",
       "hosts": "ホスト",
       "group_count": "{{count}} 台のホスト",
-      "list_header": "保存済みセッション",
+      "list_header": "保存済み接続",
       "expand_all": "すべて展開",
       "collapse_all": "すべて折りたたむ"
     },

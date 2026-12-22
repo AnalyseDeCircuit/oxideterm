@@ -353,7 +353,7 @@
         "get_resource_metrics": "資源指標",
         "list_saved_connections": "已儲存連線",
         "search_saved_connections": "搜尋連線",
-        "connect_saved_session": "連接已儲存會話",
+        "connect_saved_session": "開啟已儲存的連線",
         "connect_saved_connection_by_query": "連接已儲存連線",
         "get_session_tree": "工作階段樹",
         "list_plugins": "列出外掛程式",
@@ -469,7 +469,7 @@
       },
       "surfaces": {
         "settings": "設定",
-        "connection_manager": "會話管理器",
+        "connection_manager": "連線管理器",
         "connection_pool": "連線池",
         "connection_monitor": "連線監控",
         "sftp": "SFTP",

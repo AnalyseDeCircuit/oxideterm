@@ -933,7 +933,7 @@ WebAssembly 解析器、高亮查询、各自的 SHA-256 校验值、宿主版�
 
 ## 插件连接类型
 
-进程插件通过 `contributes.connections` 声明连接类型，直接进入现有的新建连接窗口和连接管理，
+进程插件通过 `contributes.connections` 声明连接类型，直接进入现有的新建连接窗口和连接管理器，
 支持搜索、编辑、删除、批量选择和分组。同一配置每次打开都会创建独立实例。
 此接口需要 OxideTerm 2.2.5 或更高版本；在 `engines.oxideterm` 中排除旧版本，并声明 `ui.write` 权限。
 
