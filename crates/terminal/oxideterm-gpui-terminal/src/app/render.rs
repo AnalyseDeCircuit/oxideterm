@@ -559,7 +559,13 @@ impl Render for TerminalPane {
         let row_timestamps = self
             .terminal_timestamps_enabled
             .then(|| Arc::new(self.row_timestamps.for_rows(&snapshot.lines)));
-        let search_matches = self.current_search_matches();
+        let search_matches = self.displayed_search_matches(self.current_search_matches());
+        let display_hits = if self.long_line_view_active() {
+            self.long_line_view
+                .display_hits(&search_matches, self.selected_search_match)
+        } else {
+            None
+        };
         let selection_highlight_query = self.selection_highlight_query();
 
         let background = self.preferences.background.clone().filter(|_background| {
@@ -685,7 +691,7 @@ impl Render for TerminalPane {
                 .lines
                 .get(snapshot.cursor_row)
                 .map(|row| {
-                    oxideterm_gpui_terminal_view::terminal_visual_cursor_cell(
+                    self.layout_cache.borrow_mut().visual_cursor_cell(
                         row,
                         snapshot.cursor_col,
                         self.settings.bidi_enabled,
@@ -840,17 +846,6 @@ impl Render for TerminalPane {
                 .clone()
         });
         let logical = self.logical_viewport();
-        let display_hits = logical.map(|view| {
-            let hits = view.clipped_search_matches(&search_matches);
-            // Clipping drops whole matches, so the selected index can change.
-            let selected = self.selected_search_match.and_then(|index| {
-                let hit = search_matches.get(index)?;
-                let clipped = view.clipped_search_matches(std::slice::from_ref(hit));
-                let first = clipped.first()?;
-                hits.iter().position(|candidate| candidate == first)
-            });
-            (hits, selected)
-        });
         let terminal_element = TerminalElement::new_with_images_and_bidi(
             snapshot,
             rendered_images,
@@ -860,7 +855,7 @@ impl Render for TerminalPane {
             self.cursor_visible || cursor_layer.is_none(),
             self.marked_text.clone(),
             self.search_query.clone(),
-            self.displayed_search_matches(search_matches),
+            search_matches,
             self.selected_search_match,
             self.hovered_link.clone(),
             self.settings.bidi_enabled,

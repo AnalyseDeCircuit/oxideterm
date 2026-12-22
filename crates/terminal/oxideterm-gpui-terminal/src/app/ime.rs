@@ -3,7 +3,6 @@ use std::ops::Range;
 use gpui::{App, Bounds, Context, Entity, InputHandler, Pixels, UTF16Selection, Window, point, px};
 
 use super::TerminalPane;
-use crate::terminal_view::ime_cursor_bounds_with_bidi;
 
 impl TerminalPane {
     fn text_for_range(
@@ -63,7 +62,7 @@ impl TerminalPane {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let mut bounds = ime_cursor_bounds_with_bidi(
+        let mut bounds = self.layout_cache.borrow_mut().ime_bounds(
             self.displayed_snapshot(),
             &self.metrics,
             self.settings.bidi_enabled,

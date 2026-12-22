@@ -1783,9 +1783,11 @@ impl TerminalPane {
     fn suspend_render_caches(&mut self) -> Vec<Arc<gpui::RenderImage>> {
         // Protocol pixels and animation clocks survive; display resources can be rebuilt.
         self.layout_cache.borrow_mut().clear();
+        self.cursor_layer = None;
         self.snapshot_deferred_since = None;
         self.smooth_scroll_snapshot_cache = None;
         self.command_folding.release_snapshot();
+        self.long_line_view.release_search();
         self.selection_highlight_cache = None;
         self.memory_stats_dirty = true;
         let mut images = self.image_cache.suspend();
@@ -5919,7 +5921,7 @@ impl TerminalPane {
 
     pub fn cursor_anchor(&self) -> Option<TerminalCursorAnchor> {
         let bounds = self.bounds?;
-        let cursor_bounds = ime_cursor_bounds_with_bidi(
+        let cursor_bounds = self.layout_cache.borrow_mut().ime_bounds(
             self.displayed_snapshot(),
             &self.metrics,
             self.settings.bidi_enabled,

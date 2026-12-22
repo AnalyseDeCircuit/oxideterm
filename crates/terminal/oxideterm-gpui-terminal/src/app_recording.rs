@@ -267,6 +267,13 @@ impl TerminalPane {
 
     #[cfg(feature = "bench")]
     #[doc(hidden)]
+    pub fn benchmark_layer_counts(&self) -> (u64,u64,u64,u64) {
+        let metrics = self.layout_cache.borrow().performance();
+        (metrics.text_frames_reused,metrics.text_frames_built,metrics.text_rows_replayed,metrics.text_rows_painted)
+    }
+
+    #[cfg(feature = "bench")]
+    #[doc(hidden)]
     pub fn benchmark_layout_cache_hit_percent(&self) -> u8 {
         self.layout_cache.borrow().performance().cache_hit_percent
     }

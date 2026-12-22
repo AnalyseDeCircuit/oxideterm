@@ -3,8 +3,15 @@ use oxideterm_terminal::{
     LogicalRowKind, LogicalViewport, LogicalViewportAnchor, LogicalViewportRequest,
 };
 
+struct ClippedMatches {
+    source: std::sync::Weak<[TerminalSearchMatch]>,
+    hits: Arc<[TerminalSearchMatch]>,
+    indices: Vec<usize>,
+}
+
 #[derive(Default)]
 pub(super) struct LongLineViewState {
+    clipped: Option<Box<ClippedMatches>>,
     enabled: bool,
     pub(super) anchor: LogicalViewportAnchor,
     preferred_output_col: usize,
@@ -43,6 +50,52 @@ impl LongLineScrollbarDrag {
             height,
             top: (track - height) * self.top.min(travel) as f32 / travel as f32,
         })
+    }
+}
+
+impl LongLineViewState {
+    pub(super) fn release_search(&mut self) {
+        self.clipped = None;
+    }
+
+    pub(super) fn display_hits(
+        &mut self,
+        matches: &Arc<[TerminalSearchMatch]>,
+        selected: Option<usize>,
+    ) -> Option<(Arc<[TerminalSearchMatch]>, Option<usize>)> {
+        let viewport = self.viewport.as_ref()?;
+        if matches.is_empty() {
+            self.clipped = None;
+            return Some((matches.clone(), None));
+        }
+        if self
+            .clipped
+            .as_ref()
+            .is_some_and(|cache| !std::ptr::eq(cache.source.as_ptr(), Arc::as_ptr(matches)))
+        {
+            self.clipped = None;
+        }
+        let cache = self.clipped.get_or_insert_with(|| {
+            let mut indices = Vec::new();
+            let hits = matches
+                .iter()
+                .enumerate()
+                .filter_map(|(index, hit)| {
+                    let clipped = viewport.clipped_search_match(hit)?;
+                    indices.push(index);
+                    Some(clipped)
+                })
+                .collect();
+            Box::new(ClippedMatches {
+                source: Arc::downgrade(matches),
+                hits,
+                indices,
+            })
+        });
+        Some((
+            cache.hits.clone(),
+            selected.and_then(|index| cache.indices.binary_search(&index).ok()),
+        ))
     }
 }
 
@@ -136,6 +189,7 @@ impl TerminalPane {
         }
         if !self.long_line_view_active() {
             if self.long_line_view.viewport.take().is_some() {
+                self.long_line_view.release_search();
                 self.long_line_view.snapshot = None;
                 self.horizontal_scroll_offset_px = self.pinned_horizontal_offset();
                 self.horizontal_scrollbar_drag = None;
@@ -173,6 +227,7 @@ impl TerminalPane {
         };
         let mut terminal = self.terminal.lock();
         let Some(mut view) = terminal.capture_logical_viewport(request) else {
+            self.long_line_view.release_search();
             self.long_line_view.viewport = None;
             self.long_line_view.snapshot = None;
             self.horizontal_scroll_offset_px = self.pinned_horizontal_offset();
@@ -223,6 +278,22 @@ impl TerminalPane {
         }
         self.long_line_view.anchor = view.anchor;
         self.long_line_view.snapshot = Some(view.to_terminal_snapshot(self.snapshot.generation));
+        // Selection-only captures keep the same physical-to-logical mapping.
+        if self.long_line_view.clipped.is_some()
+            && self.long_line_view.viewport.as_ref().is_none_or(|old| {
+                old.physical_cols != view.physical_cols
+                    || old.segments != view.segments
+                    || old.rows.len() != view.rows.len()
+                    || old.rows.iter().zip(&view.rows).any(|(a, b)| {
+                        a.segments != b.segments
+                            || a.kind != b.kind
+                            || a.visible_col_start != b.visible_col_start
+                            || a.cells.len() != b.cells.len()
+                    })
+            })
+        {
+            self.long_line_view.release_search();
+        }
         self.long_line_view.viewport = Some(view);
     }
 

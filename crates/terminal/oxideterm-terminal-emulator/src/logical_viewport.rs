@@ -551,32 +551,36 @@ impl LogicalViewport {
         &self,
         matches: &[TerminalSearchMatch],
     ) -> Vec<TerminalSearchMatch> {
-        let mut result = Vec::new();
-        for hit in matches {
-            let mut ranges = smallvec::SmallVec::<[TerminalSearchRange; 1]>::new();
-            for range in &hit.ranges {
-                let Some(span) = self.clip(range.line, range.start_col..range.end_col) else {
-                    continue;
-                };
-                if let Some(prev) = ranges.last_mut()
-                    && prev.line == span.line
-                    && prev.end_col >= span.start_col
-                {
-                    prev.end_col = prev.end_col.max(span.end_col);
-                } else {
-                    ranges.push(span);
-                }
-            }
-            if let Some(first) = ranges.first() {
-                result.push(TerminalSearchMatch {
-                    line: first.line,
-                    start_col: first.start_col,
-                    end_col: first.end_col,
-                    ranges,
-                });
+        matches
+            .iter()
+            .filter_map(|hit| self.clipped_search_match(hit))
+            .collect()
+    }
+
+    /// Keep the source index outside the clipped hit: distinct physical matches
+    /// can have identical visible spans after clipping.
+    pub fn clipped_search_match(&self, hit: &TerminalSearchMatch) -> Option<TerminalSearchMatch> {
+        let mut ranges = smallvec::SmallVec::<[TerminalSearchRange; 1]>::new();
+        for range in &hit.ranges {
+            let Some(span) = self.clip(range.line, range.start_col..range.end_col) else {
+                continue;
+            };
+            if let Some(prev) = ranges.last_mut()
+                && prev.line == span.line
+                && prev.end_col >= span.start_col
+            {
+                prev.end_col = prev.end_col.max(span.end_col);
+            } else {
+                ranges.push(span);
             }
         }
-        result
+        let first = ranges.first()?;
+        Some(TerminalSearchMatch {
+            line: first.line,
+            start_col: first.start_col,
+            end_col: first.end_col,
+            ranges,
+        })
     }
 
     /// Inclusive, slice-relative spans. A physical block can become several

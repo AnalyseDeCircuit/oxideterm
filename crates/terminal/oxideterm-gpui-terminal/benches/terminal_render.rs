@@ -177,6 +177,7 @@ fn benchmark_semantic_history(
     let mut highlights = Vec::with_capacity(PROFILE_SAMPLE_CAPACITY);
     let mut command_lines = 0usize;
     let mut previous_frame = false;
+    let mut counts = (0, 0, 0, 0);
     cx.bench_renderer(terminal, |terminal, _window, cx| {
         if previous_frame {
             let (snapshot_us, _, _, layout_us, scene_us) = terminal.benchmark_render_stage_micros();
@@ -186,6 +187,7 @@ fn benchmark_semantic_history(
             layout.push(Duration::from_micros(layout_us));
             scene.push(Duration::from_micros(scene_us));
             cache_hits.push(terminal.benchmark_layout_cache_hit_percent());
+            counts = terminal.benchmark_layer_counts();
             let (roles_us, highlights_us, commands) = terminal.benchmark_semantic_stage_micros();
             command_lines += commands;
             roles.push(Duration::from_micros(roles_us));
@@ -203,6 +205,10 @@ fn benchmark_semantic_history(
     eprintln!(
         "command-role rows per frame: {:.1}",
         command_lines as f64 / cache_hits.len().max(1) as f64
+    );
+    let (reused, built, replayed, painted) = counts;
+    eprintln!(
+        "text layout: {reused} reused, {built} built; rows: {replayed} replayed, {painted} painted"
     );
     cx.record_stage_samples("snapshot", snapshot);
     cx.record_stage_samples("semantic role lookup", roles);
