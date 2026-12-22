@@ -265,8 +265,38 @@ impl WorkspaceApp {
         let previous_settings = self.settings_store.settings().clone();
         edit(self.settings_store.settings_mut());
         let settings = self.settings_store.settings().clone();
+        let providers_changed = previous_settings.ai.providers != settings.ai.providers;
+        if providers_changed {
+            let Ok(saved) = self.settings_store.save() else {
+                *self.settings_store.settings_mut() = previous_settings;
+                self.push_ai_settings_toast(
+                    self.i18n.t("settings_view.ai.provider_save_failed"),
+                    TerminalNoticeVariant::Error,
+                    cx,
+                );
+                return;
+            };
+            let retired = oxideterm_ai::provider_proxy::retired_passwords(
+                &previous_settings,
+                &saved.settings,
+            );
+            if !retired.is_empty() {
+                cx.background_executor()
+                    .spawn(async move {
+                        for (id, config) in retired {
+                            if oxideterm_ai::provider_proxy::delete_password(&id, &config).is_err()
+                            {
+                                tracing::warn!("failed to remove retired AI proxy credential");
+                            }
+                        }
+                    })
+                    .detach();
+            }
+        }
         self.apply_loaded_settings_to_runtime(&previous_settings, &settings, cx);
-        let _ = self.settings_store.save();
+        if !providers_changed {
+            let _ = self.settings_store.save();
+        }
         self.settings_workspace
             .update(cx, |state, _| state.acknowledge_external_store_state());
         self.refresh_ai_settings_views(&previous_settings, &settings, cx);
@@ -333,6 +363,14 @@ impl WorkspaceApp {
         // External sync mutates persisted stores outside the GPUI controls.
         // Re-apply the same runtime side effects used by edit_settings instead
         // of relying on stale in-memory settings or browser-style stores.
+        if change.connections && previous_settings.network == settings.network {
+            // A peer may have rotated a shared password in the same keychain slot.
+            oxideterm_network_proxy::install_application_proxy_policy_from_settings(
+                &settings,
+                &self.connection_store,
+            );
+            oxideterm_ai::provider_proxy::configure(&settings, &self.connection_store);
+        }
         self.apply_loaded_settings_to_runtime(&previous_settings, &settings, cx);
         self.refresh_ai_settings_views(&previous_settings, &settings, cx);
         self.refresh_ai_skill_registry(cx);
@@ -359,6 +397,10 @@ impl WorkspaceApp {
         settings: &PersistedSettings,
         cx: &mut Context<Self>,
     ) {
+        if previous.ai.providers != settings.ai.providers {
+            // The provider card can be the origin of this edit and is already borrowed.
+            App::notify(cx, self.settings_views.ai_providers.entity_id());
+        }
         if settings.ai != previous.ai {
             self.settings_workspace.update(cx, |_, cx| cx.notify());
             self.settings_views.ai_mcp.update(cx, |_, cx| cx.notify());

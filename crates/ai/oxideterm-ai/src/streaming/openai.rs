@@ -21,9 +21,10 @@ pub(crate) async fn stream_openai_completion(
     messages: Vec<AiChatMessage>,
     events: tokio::sync::mpsc::UnboundedSender<AiStreamEvent>,
 ) -> Result<()> {
-    // Reuse the application pool across tool rounds; provider keys remain request-scoped below.
-    let client = oxideterm_network_proxy::application_http_client()
-        .context("failed to acquire application AI chat client")?;
+    // Reuse the provider pool across tool rounds; provider keys remain request-scoped below.
+    let client = crate::provider_proxy::client(config.provider_id.as_deref())
+        .await
+        .context("failed to acquire AI chat client")?;
     let body = openai_chat_body(&config, &messages);
     let urls = openai_compatible_candidates(&config.base_url, "/chat/completions");
 
@@ -199,9 +200,10 @@ pub(crate) async fn stream_ollama_completion(
 ) -> Result<()> {
     config.base_url = config.base_url.trim_end_matches('/').to_string();
     let url = format!("{}/v1/chat/completions", config.base_url);
-    // Reuse the same application pool for every model round in this conversation.
-    let client = oxideterm_network_proxy::application_http_client()
-        .context("failed to acquire application Ollama chat client")?;
+    // Reuse the same provider pool for every model round in this conversation.
+    let client = crate::provider_proxy::client(config.provider_id.as_deref())
+        .await
+        .context("failed to acquire Ollama chat client")?;
     let body = openai_chat_body(&config, &messages);
     let mut response = openai_stream_request(&client, &url, &config, &body)
         .await

@@ -46,6 +46,7 @@ mod persistence;
 mod policy;
 mod profiles;
 mod provider_embeddings;
+pub mod provider_proxy;
 mod providers;
 #[cfg(not(target_family = "wasm"))]
 mod rag;

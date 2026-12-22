@@ -108,20 +108,22 @@ pub fn model_selector_visible_provider_groups(
 }
 
 #[cfg(not(target_family = "wasm"))]
-pub async fn check_model_selector_provider_online(base_url: &str, endpoint: &str) -> bool {
+pub async fn check_model_selector_provider_online(
+    provider_id: &str,
+    base_url: &str,
+    endpoint: &str,
+) -> bool {
     let base = base_url.trim().trim_end_matches('/');
     if base.is_empty() || endpoint.trim().is_empty() {
         return false;
     }
 
-    let Ok(builder) = oxideterm_network_proxy::application_http_client_builder() else {
-        return false;
-    };
-    let Ok(client) = builder.timeout(MODEL_SELECTOR_ONLINE_TIMEOUT).build() else {
+    let Ok(client) = crate::provider_proxy::client(Some(provider_id)).await else {
         return false;
     };
     client
         .get(format!("{base}{endpoint}"))
+        .timeout(MODEL_SELECTOR_ONLINE_TIMEOUT)
         .send()
         .await
         .map(|response| response.status().is_success())
@@ -130,19 +132,18 @@ pub async fn check_model_selector_provider_online(base_url: &str, endpoint: &str
 
 #[cfg(not(target_family = "wasm"))]
 pub async fn check_openai_compatible_model_selector_provider_online(
+    provider_id: &str,
     base_url: &str,
     api_key: Option<Zeroizing<String>>,
 ) -> bool {
-    let Ok(builder) = oxideterm_network_proxy::application_http_client_builder() else {
-        return false;
-    };
-    let Ok(client) = builder.timeout(MODEL_SELECTOR_ONLINE_TIMEOUT).build() else {
+    let Ok(client) = crate::provider_proxy::client(Some(provider_id)).await else {
         return false;
     };
     // Keep selector readiness aligned with model discovery: both use the same optional
     // authorization header, version fallback, and JSON response validation.
     fetch_openai_compatible_json(
         &client,
+        MODEL_SELECTOR_ONLINE_TIMEOUT,
         base_url,
         "/models",
         api_key.as_ref(),
@@ -199,12 +200,20 @@ mod tests {
 
         assert!(
             check_openai_compatible_model_selector_provider_online(
+                "selector-test",
                 &base_url,
                 Some(Zeroizing::new("selector-test-key".to_string())),
             )
             .await
         );
-        assert!(!check_openai_compatible_model_selector_provider_online(&base_url, None).await);
+        assert!(
+            !check_openai_compatible_model_selector_provider_online(
+                "selector-test",
+                &base_url,
+                None
+            )
+            .await
+        );
         server.await.unwrap();
         assert_eq!(
             request_lines.lock().unwrap().as_slice(),

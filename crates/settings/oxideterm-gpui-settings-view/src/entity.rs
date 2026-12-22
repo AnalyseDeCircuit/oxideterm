@@ -2580,7 +2580,9 @@ impl SettingsWorkspaceEntity {
             SettingsInput::KeybindingSearch => true,
             SettingsInput::SkillSearch => true,
             SettingsInput::AiContextWindowSearch => true,
-            SettingsInput::AiProviderApiKey(_) | SettingsInput::AiProviderNewModel(_) => true,
+            SettingsInput::AiProviderApiKey(_)
+            | SettingsInput::AiProxyPassword(_)
+            | SettingsInput::AiProviderNewModel(_) => true,
             SettingsInput::PortableCurrentPassword
             | SettingsInput::PortableNewPassword
             | SettingsInput::PortableConfirmPassword => portable_open,
@@ -2694,15 +2696,21 @@ impl SettingsWorkspaceEntity {
         input: SettingsInput,
         cx: &mut Context<Self>,
     ) -> Option<Zeroizing<String>> {
-        if !matches!(input, SettingsInput::AiProviderApiKey(_))
-            || self.settings_focused_input != Some(input)
+        if !matches!(
+            input,
+            SettingsInput::AiProviderApiKey(_) | SettingsInput::AiProxyPassword(_)
+        ) || self.settings_focused_input != Some(input)
         {
             return None;
         }
         self.settings_focused_input = None;
         let secret = std::mem::take(&mut self.provider_input_draft);
         cx.notify();
-        (!secret.trim().is_empty()).then_some(secret)
+        if matches!(input, SettingsInput::AiProxyPassword(_)) {
+            (!secret.is_empty()).then_some(secret)
+        } else {
+            (!secret.trim().is_empty()).then_some(secret)
+        }
     }
 
     pub fn clear_provider_model_draft(&mut self, input: SettingsInput, cx: &mut Context<Self>) {

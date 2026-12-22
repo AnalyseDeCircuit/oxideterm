@@ -240,6 +240,7 @@ pub enum SelectAnchorId {
     SettingsNetworkProxyProtocol,
     SettingsNetworkProxyAuth,
     SettingsAiProviderTemplate,
+    SettingsAiProviderProxy(usize),
     SettingsAiEmbeddingProvider,
     SettingsAiWebSearchProvider,
     SettingsAiSubagentModel,
@@ -416,6 +417,7 @@ impl SelectAnchorId {
                 | Self::SettingsNetworkProxyProtocol
                 | Self::SettingsNetworkProxyAuth
                 | Self::SettingsAiProviderTemplate
+                | Self::SettingsAiProviderProxy(_)
                 | Self::SettingsAiEmbeddingProvider
                 | Self::SettingsAiWebSearchProvider
                 | Self::SettingsAiSubagentModel

@@ -87,6 +87,38 @@ impl SettingsSelectMenu<'_> {
                     )
                 }),
             )),
+            SettingsSelect::AiProviderProxy(index) => {
+                use oxideterm_ai::provider_proxy::ProviderProxy;
+                let provider = settings.ai.providers.get(index)?;
+                let id = oxideterm_ai::provider_id(provider)?;
+                let current = ProviderProxy::read(provider).mode;
+                let mut popup = select_overlay_popup(self.tokens, width.max(224.0));
+                for (mode, key) in crate::ai::providers::PROXY_MODES {
+                    let id = id.clone();
+                    popup = popup.child(select_option_action(
+                        select_option(self.tokens, self.i18n.t(key), current == mode),
+                        false,
+                        false,
+                        self.action(move |actions, _, window, cx| {
+                            actions.send(SelectMenuRequest::Close, window, cx);
+                            let id = id.clone();
+                            actions.send(
+                                SelectMenuRequest::Edit(Box::new(move |settings| {
+                                    if let Some(p) = settings.ai.providers.get_mut(index)
+                                        && oxideterm_ai::provider_id(p).as_ref() == Some(&id)
+                                    {
+                                        ProviderProxy::edit(p, |config| config.mode = mode);
+                                    }
+                                })),
+                                window,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }),
+                    ));
+                }
+                Some(popup)
+            }
             SettingsSelect::AiWebSearchProvider => {
                 let current = settings.ai.web_search.provider_id.as_deref();
                 let mut popup = select_panel_overlay_popup_with_max_height(

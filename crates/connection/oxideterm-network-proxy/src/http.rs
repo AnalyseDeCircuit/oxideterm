@@ -22,7 +22,7 @@ pub fn ensure_rustls_crypto_provider() {
     });
 }
 
-pub(crate) fn configure_http_client_builder(
+pub fn configure_http_client_builder(
     mut builder: ClientBuilder,
     policy: &ApplicationProxyPolicy,
 ) -> Result<ClientBuilder, ApplicationProxyError> {

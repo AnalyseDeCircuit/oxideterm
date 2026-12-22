@@ -110,7 +110,12 @@ impl SettingsViews {
             self.ai_mcp_dialog.update(cx, |_, cx| cx.notify());
         } else if matches!(
             input,
-            SettingsInput::AiProviderApiKey(_)
+            SettingsInput::AiProxyHost(_)
+                | SettingsInput::AiProxyPort(_)
+                | SettingsInput::AiProxyUsername(_)
+                | SettingsInput::AiProxyNoProxy(_)
+                | SettingsInput::AiProxyPassword(_)
+                | SettingsInput::AiProviderApiKey(_)
                 | SettingsInput::AiProviderName(_)
                 | SettingsInput::AiProviderBaseUrl(_)
                 | SettingsInput::AiProviderNewModel(_)

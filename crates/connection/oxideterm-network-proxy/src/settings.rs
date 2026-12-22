@@ -23,6 +23,13 @@ pub fn application_proxy_policy_from_settings(
         SettingsApplicationProxyMode::Direct => return ApplicationProxyPolicy::Direct,
         SettingsApplicationProxyMode::Shared => {}
     }
+    shared_proxy_policy_from_settings(settings, credentials)
+}
+
+pub fn shared_proxy_policy_from_settings(
+    settings: &PersistedSettings,
+    credentials: &impl ApplicationProxyCredentialProvider,
+) -> ApplicationProxyPolicy {
     let Some(proxy) = settings.network.upstream_proxy.as_ref() else {
         return ApplicationProxyPolicy::Unavailable {
             reason: "the shared application proxy is selected but no shared proxy is configured"

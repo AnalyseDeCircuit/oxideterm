@@ -25,9 +25,10 @@ pub(crate) async fn stream_gemini_completion(
         config.api_key.as_ref().map(|api_key| api_key.as_str()),
     )?;
     let url = gemini_stream_url(&config.base_url, &config.model)?;
-    // Reuse the application pool while keeping the query-string API key request-scoped.
-    let client = oxideterm_network_proxy::application_http_client()
-        .context("failed to acquire application Gemini chat client")?;
+    // Reuse the provider pool while keeping the query-string API key request-scoped.
+    let client = crate::provider_proxy::client(config.provider_id.as_deref())
+        .await
+        .context("failed to acquire Gemini chat client")?;
     let body = gemini_chat_body(&config, &messages);
     let response = client
         .post(&url)

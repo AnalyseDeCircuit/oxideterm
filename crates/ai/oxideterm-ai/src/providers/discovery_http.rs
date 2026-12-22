@@ -6,6 +6,8 @@ use crate::AiProviderView;
 
 pub(crate) const ANTHROPIC_VERSION: &str = "2023-06-01";
 
+pub(super) const MODEL_REFRESH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
 pub(crate) async fn fetch_provider_models_payload(
     client: &reqwest::Client,
     provider: &AiProviderView,
@@ -17,6 +19,7 @@ pub(crate) async fn fetch_provider_models_payload(
             api_key_required_ref(provider_type, api_key.map(|key| key.as_str()))?;
             fetch_openai_compatible_json(
                 client,
+                MODEL_REFRESH_TIMEOUT,
                 &provider.base_url,
                 "/language-models",
                 api_key,
@@ -66,6 +69,7 @@ pub(crate) async fn fetch_provider_models_payload(
         _ => {
             fetch_openai_compatible_json(
                 client,
+                MODEL_REFRESH_TIMEOUT,
                 &provider.base_url,
                 "/models",
                 api_key,
@@ -81,9 +85,13 @@ pub(crate) async fn fetch_provider_models_payload(
 }
 
 async fn send_text(request: reqwest::RequestBuilder) -> Result<String> {
-    let response = request.send().await.map_err(|error| {
-        anyhow::Error::new(error.without_url()).context("model refresh request failed")
-    })?;
+    let response = request
+        .timeout(MODEL_REFRESH_TIMEOUT)
+        .send()
+        .await
+        .map_err(|error| {
+            anyhow::Error::new(error.without_url()).context("model refresh request failed")
+        })?;
     let status = response.status();
     let body = response.text().await.unwrap_or_default();
     if !status.is_success() {
@@ -129,6 +137,7 @@ fn provider_http_error_message(url: &str, status: reqwest::StatusCode) -> String
 
 pub(crate) async fn fetch_openai_compatible_json(
     client: &reqwest::Client,
+    timeout: std::time::Duration,
     base_url: &str,
     path: &str,
     api_key: Option<&Zeroizing<String>>,
@@ -137,7 +146,7 @@ pub(crate) async fn fetch_openai_compatible_json(
     let candidates = openai_compatible_candidates(base_url, path);
     let mut errors = Vec::new();
     for (index, url) in candidates.iter().enumerate() {
-        let mut request = client.get(url);
+        let mut request = client.get(url).timeout(timeout);
         if let Some(api_key) = api_key.filter(|key| !key.trim().is_empty()) {
             request = request.bearer_auth(api_key.as_str());
         }
@@ -335,6 +344,7 @@ mod tests {
         for _ in bodies {
             let error = fetch_openai_compatible_json(
                 &client,
+                MODEL_REFRESH_TIMEOUT,
                 &base_url,
                 "/models",
                 Some(&key),

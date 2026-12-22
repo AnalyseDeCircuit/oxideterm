@@ -81,6 +81,9 @@ pub trait ProviderSettingsHost: SettingsSurfaceHost {
                             app.refresh_models(index, provider, cx);
                         }
                     }
+                    AiProviderRequest::SaveProxyPassword { index, provider_id } => {
+                        app.save_proxy_password(index, provider_id, cx);
+                    }
                     AiProviderRequest::SaveKey { index, provider_id } => {
                         if app
                             .preferences()
@@ -126,6 +129,79 @@ pub trait ProviderSettingsHost: SettingsSurfaceHost {
         self.ai_state().update(cx, |ai, _cx| {
             ai.request_provider_key_statuses(provider_jobs);
         });
+    }
+
+    fn save_proxy_password(&mut self, index: usize, id: String, cx: &mut Context<Self>) {
+        use oxideterm_ai::provider_proxy::{self, ProviderProxy};
+        let Some(provider) = self
+            .preferences()
+            .ai
+            .providers
+            .get(index)
+            .filter(|p| ai_provider_id(p).as_ref() == Some(&id))
+        else {
+            return;
+        };
+        let config = ProviderProxy::read(provider);
+        let input = SettingsInput::AiProxyPassword(index);
+        let Some(secret) = self
+            .settings_state()
+            .update(cx, |state, cx| state.take_provider_key(input, cx))
+        else {
+            return;
+        };
+        self.clear_model_selection();
+        let task = cx.background_executor().spawn({
+            let id = id.clone();
+            let config = config.clone();
+            async move { provider_proxy::save_password(&id, &config, secret) }
+        });
+        cx.spawn(async move |owner, cx| {
+            let Ok(reference) = task.await else {
+                let _ = owner.update(cx, |app, cx| {
+                    app.provider_notice(
+                        app.locale().t("settings_view.ai.proxy_save_failed"),
+                        TerminalNoticeVariant::Error,
+                        cx,
+                    )
+                });
+                return;
+            };
+            let saved = owner
+                .update(cx, |app, cx| {
+                    if !app.preferences().ai.providers.get(index).is_some_and(|p| {
+                        ai_provider_id(p).as_ref() == Some(&id) && ProviderProxy::read(p) == config
+                    }) {
+                        return false;
+                    }
+                    app.edit_preferences(
+                        |settings| {
+                            ProviderProxy::edit(&mut settings.ai.providers[index], |p| {
+                                p.password_ref = Some(reference)
+                            });
+                        },
+                        cx,
+                    );
+                    app.preferences().ai.providers.get(index).is_some_and(|p| {
+                        ai_provider_id(p).as_ref() == Some(&id)
+                            && ProviderProxy::read(p).password_ref == Some(reference)
+                    })
+                })
+                .unwrap_or(false);
+            // A concurrent edit, closed window or failed settings write must not leave an orphan.
+            if !saved {
+                let mut stale = config;
+                stale.password_ref = Some(reference);
+                cx.background_executor()
+                    .spawn(async move {
+                        if provider_proxy::delete_password(&id, &stale).is_err() {
+                            tracing::warn!("failed to remove unused AI proxy credential");
+                        }
+                    })
+                    .detach();
+            }
+        })
+        .detach();
     }
 
     fn save_ai_provider_api_key(&mut self, index: usize, cx: &mut Context<Self>) {

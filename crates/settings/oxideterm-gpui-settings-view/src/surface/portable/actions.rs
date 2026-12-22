@@ -113,7 +113,8 @@ pub(super) fn ai_providers_view(
                             s.changed(cx);
                         }
                     },
-                    AiProviderRequest::RefreshModels(_)
+                    AiProviderRequest::SaveProxyPassword { .. }
+                    | AiProviderRequest::RefreshModels(_)
                     | AiProviderRequest::LoadKeyStatus(_)
                     | AiProviderRequest::ClearModelDraft(_) => {}
                 });

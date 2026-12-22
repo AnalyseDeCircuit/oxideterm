@@ -167,6 +167,7 @@ impl WorkspaceApp {
             settings,
             &connection_store,
         );
+        oxideterm_ai::provider_proxy::configure(settings, &connection_store);
         // Native plugin discovery intentionally stops at manifest parsing.
         // Legacy Tauri ESM plugins remain visible in Plugin Manager, but
         // the native path never evaluates JS or creates a WebView runtime.

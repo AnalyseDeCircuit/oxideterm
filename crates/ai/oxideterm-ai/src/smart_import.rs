@@ -294,7 +294,7 @@ async fn fetch_public(mut url: url::Url) -> Result<String, Error> {
 
 async fn documentation(
     input: &AiSmartImportDocInput,
-    web_key: Option<&str>,
+    web_key: Option<(&str, &str)>,
 ) -> Result<String, Error> {
     use tokio::io::AsyncReadExt;
     let mut docs = String::new();
@@ -333,10 +333,15 @@ async fn documentation(
     }
     if let Some(s) = &input.doc_url {
         let url = validate_url(s)?;
-        let text = if let Some(key) = web_key {
-            let result = web::execute("read_web_page", &json!({"url":url.as_str()}), key)
-                .await
-                .map_err(|_| fetch_error())?;
+        let text = if let Some((provider_id, key)) = web_key {
+            let result = web::execute(
+                provider_id,
+                "read_web_page",
+                &json!({"url":url.as_str()}),
+                key,
+            )
+            .await
+            .map_err(|_| fetch_error())?;
             redact_untrusted_text(&result.output, 16000)
         } else {
             tokio::time::timeout(Duration::from_secs(15), fetch_public(url))
@@ -545,16 +550,22 @@ async fn search(
     queries: Vec<String>,
     reason: String,
     extension: Option<&str>,
-    key: Option<&str>,
+    key: Option<(&str, &str)>,
     docs: &mut String,
 ) -> Result<(), Outcome> {
     let queries = search_queries(queries, extension);
-    let Some(key) = key.filter(|_| !queries.is_empty()) else {
+    let Some((provider_id, key)) = key.filter(|_| !queries.is_empty()) else {
         return Err(unavailable(reason, false));
     };
     let mut found = false;
     for query in queries {
-        if let Ok(result) = web::execute("search_web", &json!({"query":query,"count":3}), key).await
+        if let Ok(result) = web::execute(
+            provider_id,
+            "search_web",
+            &json!({"query":query,"count":3}),
+            key,
+        )
+        .await
         {
             docs.push('\n');
             docs.push_str(&crate::sanitize_for_ai(&redact_untrusted_text(
@@ -612,15 +623,18 @@ pub async fn run_ai_smart_import(
     let web_secret = if (allow_web_doc_lookup || docs.doc_url.is_some())
         && let Ok(id) = web::configured_provider_id(ai_settings)
     {
-        if config.provider_id.as_ref() == Some(&id) {
+        let secret = if config.provider_id.as_ref() == Some(&id) {
             config.api_key.clone()
         } else {
-            key(&store, id).await?.map(SharedAiProviderKey::new)
-        }
+            key(&store, id.clone()).await?.map(SharedAiProviderKey::new)
+        };
+        secret.map(|secret| (id, secret))
     } else {
         None
     };
-    let web_key = web_secret.as_ref().map(SharedAiProviderKey::as_str);
+    let web_key = web_secret
+        .as_ref()
+        .map(|(id, key)| (id.as_str(), key.as_str()));
     let mut documentation = documentation(&docs, web_key).await?;
     drop(docs);
     let mut passphrase = passphrase.filter(|p| !p.is_empty());

@@ -14,7 +14,6 @@ pub(crate) use super::discovery_http::{
 };
 pub(crate) use super::discovery_models::{parse_provider_context_windows, parse_provider_models};
 
-const MODEL_REFRESH_TIMEOUT: Duration = Duration::from_secs(20);
 const OLLAMA_SHOW_TIMEOUT: Duration = Duration::from_secs(2);
 const OLLAMA_MAX_WILD_MODELS_QUERY: usize = 20;
 
@@ -22,11 +21,7 @@ pub async fn fetch_provider_models(
     provider: AiProviderView,
     api_key: Option<Zeroizing<String>>,
 ) -> Result<ProviderModelRefresh> {
-    let client = oxideterm_network_proxy::application_http_client_builder()
-        .context("failed to apply application proxy to model discovery client")?
-        .timeout(MODEL_REFRESH_TIMEOUT)
-        .build()
-        .context("failed to create AI model refresh client")?;
+    let client = crate::provider_proxy::client(Some(&provider.id)).await?;
     let provider_type = provider.provider_type.as_str();
     let (payload, ()) = tokio::join!(
         fetch_provider_models_payload(&client, &provider, api_key.as_ref()),
@@ -105,6 +100,7 @@ async fn fetch_ollama_show_context_window(
     // lookups must not fail model refresh.
     let request = client
         .post(show_url)
+        .timeout(super::discovery_http::MODEL_REFRESH_TIMEOUT)
         .json(&serde_json::json!({ "name": model }));
     let response = tokio::time::timeout(OLLAMA_SHOW_TIMEOUT, request.send())
         .await

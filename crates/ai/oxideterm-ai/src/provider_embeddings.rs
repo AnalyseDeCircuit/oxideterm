@@ -237,9 +237,9 @@ async fn dispatch_sanitized_embeddings(
 ) -> Result<Vec<Vec<f32>>> {
     match provider.provider_type.as_str() {
         "openai" | "openai_compatible" => {
-            embed_openai_compatible(&provider.base_url, api_key, model, texts).await
+            embed_openai_compatible(provider, api_key, model, texts).await
         }
-        "ollama" => embed_ollama(&provider.base_url, api_key, model, texts).await,
+        "ollama" => embed_ollama(provider, api_key, model, texts).await,
         provider_type => Err(anyhow!(
             "unsupported embedding provider type: {provider_type}"
         )),
@@ -297,12 +297,13 @@ fn ai_embedding_reason(
 
 #[cfg(not(target_family = "wasm"))]
 async fn embed_openai_compatible(
-    base_url: &str,
+    provider: &AiProviderView,
     api_key: Option<&SharedAiProviderKey>,
     model: &str,
     texts: Vec<String>,
 ) -> Result<Vec<Vec<f32>>> {
-    let client = embedding_client()?;
+    let client = crate::provider_proxy::client(Some(&provider.id)).await?;
+    let base_url = &provider.base_url;
     let url = format!("{}/embeddings", base_url.trim_end_matches('/'));
     let mut request = client
         .post(&url)
@@ -332,12 +333,13 @@ async fn embed_openai_compatible(
 
 #[cfg(not(target_family = "wasm"))]
 async fn embed_ollama(
-    base_url: &str,
+    provider: &AiProviderView,
     api_key: Option<&SharedAiProviderKey>,
     model: &str,
     texts: Vec<String>,
 ) -> Result<Vec<Vec<f32>>> {
-    let client = embedding_client()?;
+    let client = crate::provider_proxy::client(Some(&provider.id)).await?;
+    let base_url = &provider.base_url;
     let url = format!("{}/api/embed", base_url.trim_end_matches('/'));
     let mut request = client
         .post(&url)
@@ -364,13 +366,6 @@ async fn embed_ollama(
     let parsed: OllamaEmbeddingResponse =
         serde_json::from_str(&body).context("Invalid Ollama embedding response")?;
     Ok(parsed.embeddings)
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn embedding_client() -> Result<reqwest::Client> {
-    // Embeddings share transport state, but their API keys remain scoped to each request.
-    oxideterm_network_proxy::application_http_client()
-        .context("failed to acquire application embedding client")
 }
 
 #[cfg(not(target_family = "wasm"))]

@@ -215,6 +215,7 @@ impl AiProviderHost for DesktopProvider {
     fn probe(&self, provider: AiProviderView, endpoint: &'static str, reply: HostReply<bool>) {
         let keys = self.keys.clone();
         self.runtime.spawn(async move {
+            let provider_id = provider.id.clone();
             let online = if provider.provider_type == "openai_compatible" {
                 let key = tokio::task::spawn_blocking(move || keys.get_provider_key(&provider.id))
                     .await
@@ -222,13 +223,18 @@ impl AiProviderHost for DesktopProvider {
                     .and_then(Result::ok)
                     .flatten();
                 oxideterm_ai::check_openai_compatible_model_selector_provider_online(
+                    &provider_id,
                     &provider.base_url,
                     key,
                 )
                 .await
             } else {
-                oxideterm_ai::check_model_selector_provider_online(&provider.base_url, endpoint)
-                    .await
+                oxideterm_ai::check_model_selector_provider_online(
+                    &provider_id,
+                    &provider.base_url,
+                    endpoint,
+                )
+                .await
             };
             reply(online);
         });

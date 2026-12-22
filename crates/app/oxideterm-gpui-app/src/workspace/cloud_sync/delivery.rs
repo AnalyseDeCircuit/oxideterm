@@ -362,6 +362,10 @@ impl WorkspaceApp {
                 &self.connection_store,
             );
         }
+        oxideterm_ai::provider_proxy::configure(
+            self.settings_store.settings(),
+            &self.connection_store,
+        );
         match ui_outcome.outcome {
             CloudSyncApplyOutcome::Structured(mut outcome) => {
                 self.terminal.update(cx, |terminal, _| {

@@ -173,6 +173,7 @@ impl<'a> SettingsSelectMenu<'a> {
                 SettingsTab::Ai,
                 SettingsSelect::IdeAgentMode
                 | SettingsSelect::AiProviderTemplate
+                | SettingsSelect::AiProviderProxy(_)
                 | SettingsSelect::AiWebSearchProvider
                 | SettingsSelect::AiSubagentModel
                 | SettingsSelect::AiMcpTransport

@@ -42,6 +42,14 @@ impl AiProviderKeyStore {
         }
     }
 
+    // Proxy credentials are local to this installation and are never API key sync accounts.
+    pub(crate) fn proxy_store() -> Self {
+        Self {
+            service: "com.oxideterm.ai.proxy".into(),
+            ..Self::new()
+        }
+    }
+
     pub fn store_provider_key(&self, provider_id: &str, api_key: Zeroizing<String>) -> Result<()> {
         Self::validate_sync_account(provider_id)?;
         if api_key.is_empty() {
@@ -210,6 +218,12 @@ impl AiProviderKeyStore {
 
     pub fn delete_provider_key(&self, provider_id: &str) -> Result<()> {
         Self::validate_sync_account(provider_id)?;
+        self.delete_from_os(provider_id)?;
+        self.cache.write().remove(provider_id);
+        self.record_sync_account(provider_id, true)
+    }
+
+    pub(crate) fn delete_from_os(&self, provider_id: &str) -> Result<()> {
         if portable_keychain_enabled()? {
             portable_keystore::delete_secret(&self.service, &self.account(provider_id))
                 .with_context(|| {
@@ -222,11 +236,10 @@ impl AiProviderKeyStore {
                 .delete(&self.account(provider_id))
                 .with_context(|| format!("failed to delete AI provider key for {provider_id}"))?;
         }
-        self.cache.write().remove(provider_id);
-        self.record_sync_account(provider_id, true)
+        Ok(())
     }
 
-    fn load_provider_key_from_os(
+    pub(crate) fn load_provider_key_from_os(
         &self,
         provider_id: &str,
         _on_waiting: &dyn Fn(bool),
@@ -273,7 +286,7 @@ impl AiProviderKeyStore {
         }
     }
 
-    fn store_provider_key_to_os(&self, provider_id: &str, api_key: &str) -> Result<()> {
+    pub(crate) fn store_provider_key_to_os(&self, provider_id: &str, api_key: &str) -> Result<()> {
         if portable_keychain_enabled()? {
             return portable_keystore::store_secret(
                 &self.service,
@@ -327,6 +340,7 @@ impl AiProviderKeyStore {
 
     pub fn clear_cache(&self) {
         self.cache.write().clear();
+        crate::provider_proxy::clear_pools();
     }
 
     fn remember_key(&self, id: &str, value: impl FnOnce() -> Zeroizing<String>) {

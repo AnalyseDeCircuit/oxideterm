@@ -191,7 +191,12 @@ pub(crate) fn tool_definitions() -> Vec<AiToolDefinition> {
 
 /// Credentials are read by the caller from the existing provider key store.
 #[cfg(not(target_family = "wasm"))]
-pub async fn execute(name: &str, args: &Value, key: &str) -> Result<WebResult, WebError> {
+pub async fn execute(
+    provider_id: &str,
+    name: &str,
+    args: &Value,
+    key: &str,
+) -> Result<WebResult, WebError> {
     validate_arguments(name, args)?;
     if key.trim().is_empty() {
         return Err(WebError::Authentication);
@@ -204,11 +209,8 @@ pub async fn execute(name: &str, args: &Value, key: &str) -> Result<WebResult, W
     } else {
         (FETCH_URL, json!({"url":args["url"]}))
     };
-    // Keep application proxy settings, but never redirect a credential-bearing search request.
-    let client = oxideterm_network_proxy::application_http_client_builder()
-        .map_err(|_| WebError::Request)?
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
+    let client = crate::provider_proxy::web_client(provider_id)
+        .await
         .map_err(|_| WebError::Request)?;
     let request = client.post(endpoint).bearer_auth(key).json(&body);
     let payload = read_response(request).await?;
@@ -354,12 +356,13 @@ pub async fn complete_authorized_request(
     let started = std::time::Instant::now();
     let operation = async {
         validate_arguments(&tool_name, &args)?;
-        let key = tokio::task::spawn_blocking(move || key_store.get_provider_key(&provider_id))
+        let id = provider_id.clone();
+        let key = tokio::task::spawn_blocking(move || key_store.get_provider_key(&id))
             .await
             .map_err(|_| WebError::Authentication)?
             .map_err(|_| WebError::Authentication)?
             .ok_or(WebError::Authentication)?;
-        execute(&tool_name, &args, &key).await
+        execute(&provider_id, &tool_name, &args, &key).await
     };
     let result = tokio::select! {
         _ = sender.closed() => return,

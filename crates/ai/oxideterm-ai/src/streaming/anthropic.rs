@@ -23,9 +23,10 @@ pub(crate) async fn stream_anthropic_completion(
         "{}/v1/messages",
         config.base_url.trim().trim_end_matches('/')
     );
-    // Reuse the application pool while keeping the API key on this request only.
-    let client = oxideterm_network_proxy::application_http_client()
-        .context("failed to acquire application Anthropic chat client")?;
+    // Reuse the provider pool while keeping the API key on this request only.
+    let client = crate::provider_proxy::client(config.provider_id.as_deref())
+        .await
+        .context("failed to acquire Anthropic chat client")?;
     let body = anthropic_chat_body(&config, &messages);
     let response = client
         .post(&url)

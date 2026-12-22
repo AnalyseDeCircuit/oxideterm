@@ -13,7 +13,9 @@ pub(super) async fn stream_responses(
     messages: Vec<AiChatMessage>,
     events: tokio::sync::mpsc::UnboundedSender<AiStreamEvent>,
 ) -> Result<()> {
-    let client = oxideterm_network_proxy::application_http_client().context("responses_network")?;
+    let client = crate::provider_proxy::client(config.provider_id.as_deref())
+        .await
+        .context("responses_network")?;
     // The serialized request is scoped to this cancellable future and cleared on drop.
     let body = bytes::Bytes::from_owner(zeroize::Zeroizing::new(serde_json::to_vec(
         &responses_body(&config, &messages),

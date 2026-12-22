@@ -177,7 +177,12 @@ impl WorkspaceApp {
     }
 
     pub(super) fn handle_proxy_request(&mut self, request: ProxyRequest, cx: &mut Context<Self>) {
+        let password_change = matches!(
+            request,
+            ProxyRequest::SavePassword | ProxyRequest::RemovePassword
+        );
         let persisted = self.settings_store.settings();
+        let previous = password_change.then(|| persisted.network.clone());
         let edit = self.settings_workspace.update(cx, |settings, cx| {
             settings.apply_proxy_request(
                 request,
@@ -191,6 +196,15 @@ impl WorkspaceApp {
         });
         if let Some(edit) = edit {
             self.edit_settings(edit, cx);
+            let settings = self.settings_store.settings();
+            // Password rotation can reuse the same keychain reference.
+            if previous.as_ref() == Some(&settings.network) {
+                oxideterm_network_proxy::install_application_proxy_policy_from_settings(
+                    settings,
+                    &self.connection_store,
+                );
+                oxideterm_ai::provider_proxy::configure(settings, &self.connection_store);
+            }
         }
     }
 }
