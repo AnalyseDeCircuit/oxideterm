@@ -32,17 +32,38 @@ corresponding GitHub Release.
 - **Large files and batches**: Subsequent files on the same SSH connection can reuse recent transfer windows, tracked separately for uploads and downloads. Out-of-order data now counts toward the download buffer budget. Upload buffers respect negotiated write limits, and directory downloads no longer calculate latency percentiles for every chunk.
 - **Timeouts and cancellation**: Timeouts now cover waits for data, queue capacity, and final write acknowledgments. Cancellation interrupts transfer and rate-limit waits without disconnecting the shared SSH connection.
 - **Download conflicts**: Conflict checks now inspect the local filesystem instead of relying on the visible list. **Keep Both** rechecks the new filename. If another program creates the target before the download starts, SFTP and SCP prompt again. ([#994](https://github.com/AnalyseDeCircuit/oxideterm/issues/994))
+- **SFTP access guide**: The user guide explains how to control the panel globally or per connection, and why remote shell integration may still use SFTP in the background when the panel stays closed. (PR [#998](https://github.com/AnalyseDeCircuit/oxideterm/pull/998))
+
+#### 🔐 SSH, FTP, and FTPS
+
+- **Batch SSH logins**: Connections that share a TOTP credential now queue before authentication. Waiting for a fresh code no longer counts against the interactive prompt timeout. **Prevent code reuse** is on by default and can be changed per credential. (PR [#1000](https://github.com/AnalyseDeCircuit/oxideterm/pull/1000))
+- **SSH system icons**: With automatic detection enabled, saved connections and active sessions now show the same OS icon once OxideTerm identifies the remote system. OxideTerm remembers the result locally and leaves manually selected icons unchanged.
+- **FTPS login compatibility**: Fixed `530` errors on servers that require login before data channel protection is negotiated. Explicit FTPS still verifies the certificate and hostname before sending credentials and stops if the server refuses encrypted data transfers.
+- **FTP connection diagnostics**: Initial connections, directory reconnects, and new transfer connections now distinguish negotiation failures before login, login failures, and setup failures after login, even when the server returns `530` for all three.
+- **Saved FTP passwords**: If OxideTerm cannot read a saved credential or its reference has changed, it asks you to re-enter the password before connecting instead of trying a blank password. Intentionally empty passwords still work.
 
 #### 🖥️ Terminal engine and performance
 
 - **One terminal engine**: Local PTYs, SSH, serial, Telnet, Mosh, ET, and tmux now share `oxideterm-terminal-engine`. OxideTerm maintains the Alacritty-derived screen and history code and handles ANSI commands in the engine. VTE still parses the byte stream.
 - **Screen and history updates**: Parsing, screen writes, and history storage reuse validated UTF-8, line boundaries, and column widths. Mixed-width lines reuse runs of double-width characters, with SIMD acceleration on supported ARM64 and x86-64 processors.
 - **Colored logs and inline graphics**: Batched common color and style sequences and reduced duplicate OSC parsing between shell integration and the terminal. Synchronized updates preserve text and graphics order with fewer temporary copies. Large OSC buffers are released after use.
+- **Terminal images**: Kitty images are decoded as chunks arrive and displayed after the final chunk, reducing temporary copies for large images.
+- **Cursor movement and blinking**: The cursor now draws independently of text layout. Blinking alone no longer rebuilds the terminal view, and moving the cursor reuses the layout of unchanged rows.
+- **Selection, search, and link hover**: Dragging a selection, stepping through matches, or hovering over a link updates the affected highlights and reuses drawing commands for unchanged rows. Search also reuses position mappings for long lines and folded regions.
 - **Busy and idle sessions**: During sustained output, the focused pane gets priority when retrying screen updates. Idle sessions release unused reader resources. Fixed a missing final frame at the end of recording playback.
+
+#### ⌨️ Terminal input and shortcuts
+
+- **Shortcut priority**: Choose **Terminal first** in **Settings → Keybindings** to use `Ctrl+W` in Bash to delete the previous word instead of closing the tab. **App first** remains the default. Choose **Custom** to decide which `Ctrl + letter` shortcuts go to the terminal when it has focus. ([#991](https://github.com/AnalyseDeCircuit/oxideterm/issues/991))
+- **Shift+Enter**: Added xterm `modifyOtherKeys` support and corrected the Kitty keyboard encoding so applications using these protocols can distinguish `Shift+Enter` from Enter. Legacy input stays unchanged when neither protocol is enabled. ([#991](https://github.com/AnalyseDeCircuit/oxideterm/issues/991))
+- **Windows paste**: **Paste with Ctrl+V** now shares its binding with the shortcut settings, including conflict detection and support for `Win+V` clipboard history. Free Type Mode respects custom bindings. Turning off the option leaves `Ctrl+Shift+V` and `Shift+Insert` available by default. ([#1001](https://github.com/AnalyseDeCircuit/oxideterm/issues/1001))
+- **Command suggestions and history**: Turning off **Read Local Shell History** now excludes local shell history from both terminal suggestions and the bottom command bar. Commands entered in the current session remain available.
 - **Command sender**: Hide the input row without hiding the bottom command bar. The toolbar toggle and **Show Command Sender** setting stay in sync across restarts. ([#926](https://github.com/AnalyseDeCircuit/oxideterm/issues/926))
 
 #### 🛡️ Host Tools, AI, and MCP
 
+- **Per-provider AI proxies**: Each provider can follow the app’s network settings, connect directly, or use a system, shared, or custom proxy. Custom proxies support HTTP, HTTPS, SOCKS5, and authentication. Passwords stay in the credential store, and matching configurations reuse connections without changing how other requests are routed.
+- **Background MCP connections**: Set `background: true` on `nodes_connect` and use the returned `operation_ref` to check progress or cancel a pending connection. Cancellation leaves shared connections in use by terminals, SFTP, or port forwarding intact. (PR [#1000](https://github.com/AnalyseDeCircuit/oxideterm/pull/1000))
 - **Per-connection Host Tools**: The new **Enable Host Tools** switch defaults to on. Turning it off disables host monitoring, snapshots, and management tools for that connection, including Host Tools requests from AI, MCP, and plugins. Hidden monitoring panels stop their page-specific sampling, and repeated failures trigger longer retry intervals.
 - **Approval previews**: Built-in AI tool cards show pending commands even when arguments are collapsed. **View Details** expands the current external MCP request. Terminal previews distinguish control keys and an appended Enter. Fixed mouse-wheel scrolling in floating approvals so you can read long commands without dragging the scrollbar. ([#996](https://github.com/AnalyseDeCircuit/oxideterm/issues/996))
 - **Tool limits and continuation**: Separate messages explain when a run hits the round limit or requests too many calls in one round. Completed tool calls and their matching results carry over after a round limit, transient streaming error, or cancellation. The maximum round setting can now exceed 30; the default remains 25. ([#995](https://github.com/AnalyseDeCircuit/oxideterm/issues/995))
@@ -52,6 +73,14 @@ corresponding GitHub Release.
 
 - **Windows**: Fixed a taskbar icon that could stay unchanged after the system tray icon had already switched.
 - **Ubuntu**: Fixed missing Dock highlighting for the focused window on first launch under X11 and XWayland.
+- **Nix**: Fixed a build failure caused by a source hash that did not match the locked `russh` revision. (PR [#1000](https://github.com/AnalyseDeCircuit/oxideterm/pull/1000))
+
+#### 👥 Contributors
+
+Special thanks to:
+
+- @TrustAsia: Documented SFTP panel settings and background access when opening SSH connections (PR [#998](https://github.com/AnalyseDeCircuit/oxideterm/pull/998)).
+- @BilityLeu: Improved batch SSH logins with shared TOTP credentials and added cancellable background connections for MCP (PR [#1000](https://github.com/AnalyseDeCircuit/oxideterm/pull/1000)).
 
 ## 2.5.6
 
