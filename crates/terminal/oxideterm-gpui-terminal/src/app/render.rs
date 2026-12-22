@@ -680,6 +680,19 @@ impl Render for TerminalPane {
             }
             _ => None,
         });
+        let cursor_cell = std::cell::LazyCell::new(|| {
+            snapshot
+                .lines
+                .get(snapshot.cursor_row)
+                .map(|row| {
+                    oxideterm_gpui_terminal_view::terminal_visual_cursor_cell(
+                        row,
+                        snapshot.cursor_col,
+                        self.settings.bidi_enabled,
+                    )
+                })
+                .unwrap_or((snapshot.cursor_col, 1))
+        });
         let cursor_bell_layer = bell_progress.and_then(|progress| {
             (bell_style == TerminalBellStyle::CursorPulse).then(|| {
                 let ease_out = 1.0 - (1.0 - progress).powi(3);
@@ -693,12 +706,13 @@ impl Render for TerminalPane {
                     && snapshot.cursor_row < viewport_rows
                     && snapshot.cursor_shape != TerminalCursorShape::Hidden
                 {
+                    let (visual_col, cell_span) = *cursor_cell;
                     let cell_w = f32::from(self.metrics.cell_width);
                     let line_h = self.metrics.line_height_f32();
                     let text_left =
                         self.timestamp_gutter_width() + self.command_mark_gutter_width();
                     (
-                        text_left + (snapshot.cursor_col as f32 + 0.5) * cell_w
+                        text_left + (visual_col as f32 + cell_span as f32 * 0.5) * cell_w
                             - f32::from(self.pinned_horizontal_offset()),
                         (snapshot.cursor_row as f32 + 0.5) * line_h
                             + f32::from(smooth_scroll_y_offset),
@@ -794,17 +808,7 @@ impl Render for TerminalPane {
             && self.marked_text.is_none()
             && smooth_scroll_y_offset == px(0.0))
         .then(|| {
-            let (visual_col, cell_span) = snapshot
-                .lines
-                .get(snapshot.cursor_row)
-                .map(|row| {
-                    oxideterm_gpui_terminal_view::terminal_visual_cursor_cell(
-                        row,
-                        snapshot.cursor_col,
-                        self.settings.bidi_enabled,
-                    )
-                })
-                .unwrap_or((snapshot.cursor_col, 1));
+            let (visual_col, cell_span) = *cursor_cell;
             let cell_width = self.metrics.cell_width_f32();
             let line_height = self.metrics.line_height_f32();
             crate::cursor_trail::CursorTrailFrameInput {
@@ -830,6 +834,11 @@ impl Render for TerminalPane {
             self.theme.header_foreground,
             now,
         );
+        let cursor_layer = self.should_blink_cursor(terminal_mode).then(|| {
+            self.cursor_layer
+                .get_or_insert_with(|| gpui::PaintVisibility::new(window, self.cursor_visible))
+                .clone()
+        });
         let logical = self.logical_viewport();
         let display_hits = logical.map(|view| {
             let hits = view.clipped_search_matches(&search_matches);
@@ -848,7 +857,7 @@ impl Render for TerminalPane {
             self.displayed_selection().filter(|s| !s.is_empty()),
             self.metrics.clone(),
             self.theme.clone(),
-            self.cursor_visible,
+            self.cursor_visible || cursor_layer.is_none(),
             self.marked_text.clone(),
             self.search_query.clone(),
             self.displayed_search_matches(search_matches),
@@ -862,6 +871,7 @@ impl Render for TerminalPane {
                 last_viewport_scale_factor_bits: self.viewport_scale_factor_bits,
             }),
         )
+        .cursor_layer(cursor_layer)
         .marked_text_caret(self.marked_text_caret_utf16)
         .theme_transition_colors(theme_transition_colors)
         .dilation_settle_row(dilation_settle_row)

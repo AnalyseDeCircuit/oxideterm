@@ -983,7 +983,7 @@ impl TerminalPane {
         let now = Instant::now();
         self.observe_privilege_input("mcp", input, now, cx);
         self.last_terminal_input = now;
-        self.reset_cursor_blink();
+        self.reset_cursor_blink(cx);
         self.restore_live_output_after_user_input();
         cx.notify();
     }

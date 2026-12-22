@@ -36,7 +36,6 @@ pub struct TerminalPaint {
     pub style_origin: TerminalStyleOrigin,
     pub attrs: TerminalAttrs,
     pub wide: bool,
-    pub cursor: bool,
 }
 
 const _: () = assert!(std::mem::size_of::<TerminalCell>() == 16);
@@ -84,7 +83,6 @@ impl TerminalCell {
             attrs,
             style_origin,
             wide: false,
-            cursor: false,
         }))
     }
 
@@ -392,9 +390,16 @@ impl TerminalRow {
     pub fn compute_signature(&self) -> u64 {
         let mut hasher = ROW_SIGNATURE_HASHER.build_hasher();
         self.wrapped.hash(&mut hasher);
-        self.active_input.hash(&mut hasher);
         self.cells.hash(&mut hasher);
-        hasher.finish()
+        hasher.finish() ^ u64::from(self.active_input)
+    }
+
+    /// Active-input semantics can change with no change to the cell buffer.
+    pub fn set_active_input(&mut self, active: bool) {
+        if self.active_input != active {
+            self.active_input = active;
+            self.signature ^= 1;
+        }
     }
 
     pub fn reuse_cells_from_if_equal(&mut self, previous: &Self) -> bool {
@@ -493,7 +498,7 @@ mod tests {
         );
         let mut changed = original.clone();
 
-        changed.cursor = true;
+        changed.wide = true;
         changed.ch = 'f';
         changed.set_zerowidth(String::new());
         changed.set_hyperlink(None);
@@ -506,8 +511,8 @@ mod tests {
         assert_eq!(original.hyperlink(), Some("https://example.com"));
         assert_eq!(original.underline_color(), Some(red));
         assert!(changed.extra().is_none());
-        assert_eq!((original.ch, original.cursor), ('e', false));
-        assert_eq!((changed.ch, changed.cursor), ('f', true));
+        assert_eq!((original.ch, original.wide), ('e', false));
+        assert_eq!((changed.ch, changed.wide), ('f', true));
     }
 
     #[test]

@@ -14,3 +14,7 @@ web-time.workspace = true
 regex.workspace = true
 smallvec.workspace = true
 zeroize.workspace = true
+
+[[bench]]
+name = "cursor"
+harness = false

@@ -665,6 +665,7 @@ pub struct TerminalPane {
     window_active: bool,
     window_visible: bool,
     cursor_visible: bool,
+    cursor_layer: Option<gpui::PaintVisibility>,
     cursor_blink_terminal_enabled: bool,
     last_cursor_blink: Instant,
     last_terminal_input: Instant,
@@ -1619,6 +1620,7 @@ impl TerminalPane {
             window_active: initial_window_active,
             window_visible: initial_window_visible,
             cursor_visible: true,
+            cursor_layer: None,
             cursor_blink_terminal_enabled: false,
             last_cursor_blink: Instant::now(),
             last_terminal_input: initialized,
@@ -2597,7 +2599,7 @@ impl TerminalPane {
             self.pty_resize_task = None;
             self.viewport_scale_factor_bits = None;
         }
-        self.reset_cursor_blink();
+        self.reset_cursor_blink(cx);
         self.wake_terminal_scheduler();
         cx.notify();
     }
@@ -3525,7 +3527,7 @@ impl TerminalPane {
                 self.input_tracker.reset();
             }
             self.last_terminal_input = Instant::now();
-            self.reset_cursor_blink();
+            self.reset_cursor_blink(cx);
             cx.notify();
             return true;
         }
@@ -3652,7 +3654,7 @@ impl TerminalPane {
         }
 
         self.last_terminal_input = Instant::now();
-        self.reset_cursor_blink();
+        self.reset_cursor_blink(cx);
         self.restore_live_output_after_user_input();
         cx.notify();
         true
@@ -3711,7 +3713,7 @@ impl TerminalPane {
             self.audit_terminal_data_send("binary", bytes.len(), true);
         }
         self.last_terminal_input = Instant::now();
-        self.reset_cursor_blink();
+        self.reset_cursor_blink(cx);
         self.restore_live_output_after_user_input();
         cx.notify();
         true
@@ -3820,7 +3822,7 @@ impl TerminalPane {
             );
         }
         self.last_terminal_input = Instant::now();
-        self.reset_cursor_blink();
+        self.reset_cursor_blink(cx);
         self.restore_live_output_after_user_input();
         cx.notify();
         true
@@ -3862,7 +3864,7 @@ impl TerminalPane {
         // context, even though the shell may still echo the bytes visibly.
         if self.terminal.lock().write_text(&input).is_ok() {
             self.last_terminal_input = Instant::now();
-            self.reset_cursor_blink();
+            self.reset_cursor_blink(cx);
             cx.notify();
             return true;
         }
@@ -3902,7 +3904,7 @@ impl TerminalPane {
             self.finish_privilege_prompt_tracker_update(previous_state_generation, cx);
             self.clear_privilege_prompt_inline_hint();
             self.last_terminal_input = Instant::now();
-            self.reset_cursor_blink();
+            self.reset_cursor_blink(cx);
             cx.notify();
             return true;
         }
@@ -3947,7 +3949,7 @@ impl TerminalPane {
         self.clear_smooth_scroll_remainder();
         self.snapshot = self.stamp_snapshot(snapshot);
         self.last_terminal_input = Instant::now();
-        self.reset_cursor_blink();
+        self.reset_cursor_blink(cx);
         cx.notify();
         true
     }
@@ -4280,7 +4282,7 @@ impl TerminalPane {
             cx.notify();
         }
 
-        self.update_cursor_blink(cx);
+        self.update_cursor_blink(mode, cx);
         self.request_active_process_info_refresh(cx);
         if self.expire_editor_integration(mode, now) {
             cx.notify();
@@ -4289,10 +4291,6 @@ impl TerminalPane {
 
     fn next_maintenance_interval(&self) -> Option<Duration> {
         let now = Instant::now();
-        let cursor_blink_remaining = self.should_blink_cursor().then(|| {
-            CURSOR_BLINK_INTERVAL
-                .saturating_sub(now.saturating_duration_since(self.last_cursor_blink))
-        });
         let (mode, ssh_still_connecting, process_refresh_supported, pending_output_flush_delay) = {
             let terminal = self.terminal.lock();
             (
@@ -4302,6 +4300,10 @@ impl TerminalPane {
                 terminal.pending_output_flush_delay(),
             )
         };
+        let cursor_blink_remaining = self.should_blink_cursor(mode).then(|| {
+            CURSOR_BLINK_INTERVAL
+                .saturating_sub(now.saturating_duration_since(self.last_cursor_blink))
+        });
         let needs_process_refresh = (self.settings.free_type_mode
             && mode.contains(TermMode::ALT_SCREEN))
             || (self.settings.current_directory_awareness_enabled
@@ -4778,7 +4780,7 @@ impl TerminalPane {
             },
             TerminalEvent::BlinkChanged(blinking) => {
                 self.cursor_blink_terminal_enabled = blinking;
-                self.reset_cursor_blink();
+                self.reset_cursor_blink(cx);
                 TerminalEventEffect::notify()
             }
             TerminalEvent::TmuxPaneSelected { selected } => {
@@ -5178,7 +5180,7 @@ impl TerminalPane {
             self.context_menu_presence.reopen();
         }
         let _ = self.terminal.lock().set_focused(focused);
-        self.reset_cursor_blink();
+        self.reset_cursor_blink(cx);
         // Focus changes must consume already queued output instead of waiting for an old deadline.
         self.tick(cx);
         self.wake_terminal_scheduler();
@@ -5213,7 +5215,7 @@ impl TerminalPane {
                 recorder.record_input(&String::from_utf8_lossy(bytes));
             }
             self.last_terminal_input = Instant::now();
-            self.reset_cursor_blink();
+            self.reset_cursor_blink(cx);
             cx.notify();
             return true;
         }
@@ -5295,7 +5297,7 @@ impl TerminalPane {
                 recorder.record_input(text);
             }
             self.last_terminal_input = Instant::now();
-            self.reset_cursor_blink();
+            self.reset_cursor_blink(cx);
             cx.notify();
             return true;
         }
@@ -5578,7 +5580,7 @@ impl TerminalPane {
         cx.emit(TerminalPaneEvent::InputActivity);
         self.marked_text_caret_utf16 = selected_range_utf16.map(|range| range.end);
         // Composition edits are typing; keep the caret solid like other key input.
-        self.reset_cursor_blink();
+        self.reset_cursor_blink(cx);
         cx.notify();
     }
 
@@ -5628,6 +5630,7 @@ impl TerminalPane {
         }
         // A detached pane keeps its entity, but its old window no longer controls pacing.
         self.observed_window = id;
+        self.cursor_layer = None;
         self.window_subscriptions = Self::observe_host_window(&self.focus_handle, window, cx);
         self.sync_window_state(window.is_window_active(), window.is_visible(), cx);
         let focused = self.focus_handle.is_focused(window);
@@ -5652,7 +5655,7 @@ impl TerminalPane {
         let was_presented = self.is_presented();
         self.window_active = active;
         self.window_visible = visible;
-        self.reset_cursor_blink();
+        self.reset_cursor_blink(cx);
         if was_presented != self.is_presented() {
             self.presentation_changed(cx);
         } else if self.is_presented() {
@@ -5661,39 +5664,51 @@ impl TerminalPane {
         }
     }
 
-    fn should_blink_cursor(&self) -> bool {
-        if !self.window_active || !self.is_presented() {
+    fn should_blink_cursor(&self, mode: TermMode) -> bool {
+        if !self.window_active || !self.is_presented() || !self.focused || self.terminal_exited {
             return false;
         }
-        let alt_screen = self.terminal.lock().mode().contains(TermMode::ALT_SCREEN);
+        // A pending snapshot can make an offscreen cursor visible again.
+        if !self.snapshot_dirty {
+            let snapshot = self.displayed_snapshot();
+            if snapshot.cursor_row >= snapshot.rows
+                || snapshot.cursor_col >= snapshot.cols
+                || (snapshot.cursor_shape == oxideterm_terminal::TerminalCursorShape::Hidden
+                    && self.marked_text.is_none())
+            {
+                return false;
+            }
+        }
         should_blink_cursor_for_mode(
             self.settings.blink_mode,
             self.focused,
             self.cursor_blink_terminal_enabled,
-            alt_screen,
+            mode.contains(TermMode::ALT_SCREEN),
             self.preferences.cursor_shape,
         )
     }
 
-    fn reset_cursor_blink(&mut self) {
-        self.cursor_visible = true;
+    fn set_cursor_phase(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.cursor_visible == visible {
+            return;
+        }
+        self.cursor_visible = visible;
+        if let Some(layer) = &self.cursor_layer {
+            layer.set_visible(visible, cx);
+        }
+    }
+
+    fn reset_cursor_blink(&mut self, cx: &mut Context<Self>) {
+        self.set_cursor_phase(true, cx);
         self.last_cursor_blink = Instant::now();
     }
 
-    fn update_cursor_blink(&mut self, cx: &mut Context<Self>) {
-        if !self.should_blink_cursor() {
-            if !self.cursor_visible {
-                self.cursor_visible = true;
-                cx.notify();
-            }
+    fn update_cursor_blink(&mut self, mode: TermMode, cx: &mut Context<Self>) {
+        if !self.should_blink_cursor(mode) {
+            self.reset_cursor_blink(cx);
+        } else if self.last_cursor_blink.elapsed() >= CURSOR_BLINK_INTERVAL {
+            self.set_cursor_phase(!self.cursor_visible, cx);
             self.last_cursor_blink = Instant::now();
-            return;
-        }
-
-        if self.last_cursor_blink.elapsed() >= CURSOR_BLINK_INTERVAL {
-            self.cursor_visible = !self.cursor_visible;
-            self.last_cursor_blink = Instant::now();
-            cx.notify();
         }
     }
 
@@ -5904,8 +5919,11 @@ impl TerminalPane {
 
     pub fn cursor_anchor(&self) -> Option<TerminalCursorAnchor> {
         let bounds = self.bounds?;
-        let cursor_bounds =
-            ime_cursor_bounds_for_snapshot(self.displayed_snapshot(), &self.metrics)?;
+        let cursor_bounds = ime_cursor_bounds_with_bidi(
+            self.displayed_snapshot(),
+            &self.metrics,
+            self.settings.bidi_enabled,
+        )?;
         // The app layer owns overlays such as inline AI chat, but only the
         // terminal pane knows the bidi-aware cursor visual column and measured
         // cell metrics. Expose pane-local facts rather than making workspace
@@ -7873,23 +7891,17 @@ mod tests {
     }
 
     fn timestamp_test_row(absolute_line: i64, text: &str) -> TerminalRow {
-        timestamp_test_row_with_cursor(absolute_line, text, None, false)
+        timestamp_test_row_with_input(absolute_line, text, false)
     }
 
-    fn timestamp_test_row_with_cursor(
+    fn timestamp_test_row_with_input(
         absolute_line: i64,
         text: &str,
-        cursor_col: Option<usize>,
         active_input: bool,
     ) -> TerminalRow {
         let mut cells = text.chars().map(timestamp_test_cell).collect::<Vec<_>>();
         if cells.is_empty() {
             cells.push(timestamp_test_cell(' '));
-        }
-        if let Some(cursor_col) = cursor_col
-            && let Some(cell) = cells.get_mut(cursor_col)
-        {
-            cell.cursor = true;
         }
         let mut row = TerminalRow {
             line_id: absolute_line.max(0) as u64,
@@ -7983,8 +7995,9 @@ mod tests {
             Some(36_001_000)
         );
 
-        let unchanged_snapshot =
-            timestamp_test_snapshot(timestamp_test_row_with_cursor(42, "ls", Some(1), true));
+        let mut unchanged_snapshot =
+            timestamp_test_snapshot(timestamp_test_row_with_input(42, "ls", true));
+        unchanged_snapshot.cursor_col = 1;
         record_timestampable_snapshot_rows(&mut store, &unchanged_snapshot, 36_002_000);
         let unchanged_timestamp = store.get(42).expect("timestamped row");
         assert_eq!(unchanged_timestamp.millis, 36_001_000);

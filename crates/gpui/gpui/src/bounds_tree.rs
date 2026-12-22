@@ -749,6 +749,10 @@ impl BoundsTree {
     }
 
     // OxideTerm: a filter group separates even non-intersecting batches.
+    pub(crate) fn order_floor(&self) -> u32 {
+        self.order_floor
+    }
+
     pub(crate) fn raise_floor(&mut self) {
         self.order_floor = self
             .max_leaf

@@ -20,7 +20,69 @@ impl<H: 'static> TerminalElement<H> {
         rows
     }
 
+    pub(super) fn cursor_overlay(&self, visible_rows: Range<usize>) -> CursorOverlay {
+        let row = self.snapshot.cursor_row;
+        let logical = self.snapshot.cursor_col;
+        if !visible_rows.contains(&row) || logical >= self.snapshot.cols {
+            return CursorOverlay::default();
+        }
+        let Some(line) = self.snapshot.lines.get(row) else {
+            return CursorOverlay::default();
+        };
+        let (col, cells) = terminal_visual_cursor_cell(line, logical, self.bidi_enabled);
+        let marked_text = self.marked_text_run(col);
+        let cursor = if let Some(marked) = &marked_text {
+            self.composition_caret(marked)
+        } else if self.snapshot.cursor_shape != TerminalCursorShape::Hidden
+            && logical < line.cells.len()
+        {
+            Some(TerminalCursor {
+                row,
+                col,
+                shape: self.snapshot.cursor_shape,
+            })
+        } else {
+            None
+        };
+        CursorOverlay {
+            cursor,
+            cells,
+            marked_text,
+            ghost_text: self.ghost_text_run(col),
+            ime_cursor_bounds: Some(layout::cursor_bounds(row, col, cells, &self.metrics)),
+        }
+    }
+
+    // Inspection callers receive a composed layout. GPUI shares the immutable
+    // base and resolves the live overlay at paint time instead.
     pub(super) fn layout_for_rows(
+        &self,
+        visible_rows: Range<usize>,
+        cache: Option<&mut TerminalLayoutCache>,
+    ) -> TerminalElementLayout {
+        let overlay = self.cursor_overlay(visible_rows.clone());
+        let mut layout = self.base_layout_for_rows(visible_rows, cache);
+        layout.ime_cursor_bounds = overlay.ime_cursor_bounds;
+        layout.ghost_text = overlay.ghost_text;
+        layout.marked_text = overlay.marked_text;
+        if self.cursor_visible
+            && let Some(cursor) = overlay.cursor
+        {
+            layout.cursor = Some(cursor);
+            if cursor.shape == TerminalCursorShape::Block {
+                layout.backgrounds.push(TerminalRect {
+                    row: cursor.row,
+                    col: cursor.col,
+                    cells: overlay.cells,
+                    color: self.cursor_background(),
+                    powerline_cutout: None,
+                });
+            }
+        }
+        layout
+    }
+
+    fn base_layout_for_rows(
         &self,
         visible_rows: Range<usize>,
         mut cache: Option<&mut TerminalLayoutCache>,
@@ -147,7 +209,6 @@ impl<H: 'static> TerminalElement<H> {
         let mut text_runs = Vec::new();
         let mut timestamp_runs = Vec::new();
         let mut cached_rows = Vec::new();
-        let mut cursor = None;
         let scrollbar = self.scrollbar_override.or_else(|| {
             terminal_scrollbar_for_viewport_display_offset(
                 &self.snapshot,
@@ -157,11 +218,6 @@ impl<H: 'static> TerminalElement<H> {
             )
         });
         let terminal_background = terminal_background(&self.theme);
-        let cursor_row_visible = visible_rows.contains(&self.snapshot.cursor_row);
-        let ime_cursor_bounds = cursor_row_visible
-            .then(|| ime_cursor_bounds_for_snapshot(&self.snapshot, &self.metrics))
-            .flatten();
-        let marked_text = self.marked_text_run(ime_cursor_bounds.is_some());
         #[cfg(feature = "bench")]
         let links_started = Instant::now();
         let mut link_ranges = if let Some(cache) = cache.as_deref_mut() {
@@ -242,13 +298,6 @@ impl<H: 'static> TerminalElement<H> {
                         )
                     },
                 );
-                if let Some(row_cursor) = row_layout.cursor {
-                    cursor = Some(TerminalCursor {
-                        row: row_index,
-                        col: row_cursor.col,
-                        shape: row_cursor.shape,
-                    });
-                }
                 // Keep cached row data shared through paint instead of rebuilding flattened
                 // vectors after every cache hit.
                 cached_rows.push(CachedTerminalRowLayout {
@@ -272,7 +321,6 @@ impl<H: 'static> TerminalElement<H> {
                     &mut backgrounds,
                     &mut selections,
                     &mut text_runs,
-                    &mut cursor,
                 );
             }
             if let Some(style_signature) = timestamp_style_signature
@@ -298,9 +346,6 @@ impl<H: 'static> TerminalElement<H> {
                 })
                 .collect();
             selections = map_rects_to_visual(&self.snapshot, self.bidi_enabled, rects);
-        }
-        if let Some(marked_text) = &marked_text {
-            cursor = self.composition_caret(marked_text);
         }
 
         TerminalElementLayout {
@@ -347,10 +392,10 @@ impl<H: 'static> TerminalElement<H> {
             images,
             text_runs,
             timestamp_runs,
-            marked_text,
-            ghost_text: self.ghost_text_run(cursor_row_visible),
-            ime_cursor_bounds,
-            cursor,
+            marked_text: None,
+            ghost_text: None,
+            ime_cursor_bounds: None,
+            cursor: None,
             scrollbar,
             cached_rows,
         }
@@ -422,13 +467,18 @@ impl<H: 'static> TerminalElement<H> {
             .hash(&mut hasher);
         self.highlight_ui_colors().hash(&mut hasher);
 
-        self.snapshot.generation.hash(&mut hasher);
+        // Generation also advances for cursor-only output. Hash the actual
+        // dependencies, including wrapped context and unfinished command spans.
+        for context in &self.snapshot.logical_context {
+            context.signature.hash(&mut hasher);
+            context.active_input.hash(&mut hasher);
+        }
+        if !self.command_marks.is_empty() {
+            self.snapshot.cursor_row.hash(&mut hasher);
+        }
         self.snapshot.display_offset.hash(&mut hasher);
         self.snapshot.scrollback_lines.hash(&mut hasher);
         self.snapshot.rows.hash(&mut hasher);
-        self.snapshot.cursor_row.hash(&mut hasher);
-        self.snapshot.cursor_col.hash(&mut hasher);
-        self.snapshot.cursor_shape.hash(&mut hasher);
         self.snapshot.lines.len().hash(&mut hasher);
 
         // Include wrapped neighbors outside `visible_rows` so clipped logical-line edits
@@ -452,15 +502,6 @@ impl<H: 'static> TerminalElement<H> {
             row.active_input.hash(&mut hasher);
         }
 
-        self.cursor_visible.hash(&mut hasher);
-        self.marked_text.hash(&mut hasher);
-        self.marked_text_caret_utf16.hash(&mut hasher);
-        self.ghost_text.hash(&mut hasher);
-        if self.marked_text.is_some() || self.ghost_text.is_some() {
-            self.theme.foreground.hash(&mut hasher);
-            self.theme.background.hash(&mut hasher);
-        }
-
         self.selection
             .map(|selection| {
                 (
@@ -476,11 +517,12 @@ impl<H: 'static> TerminalElement<H> {
         self.search_query.hash(&mut hasher);
         self.search_matches_precomputed.hash(&mut hasher);
         self.selected_search_match.hash(&mut hasher);
-        (
-            Arc::as_ptr(&self.search_matches) as *const () as usize,
-            self.search_matches.len(),
-        )
-            .hash(&mut hasher);
+        // Hosts may allocate fresh empty slices while building each element.
+        // Their allocation identity must not defeat cursor-only frame reuse.
+        self.search_matches.len().hash(&mut hasher);
+        if !self.search_matches.is_empty() {
+            self.search_matches.as_ptr().hash(&mut hasher);
+        }
         self.search_matches
             .first()
             .map(|m| (m.line, m.start_col, m.end_col))
@@ -497,11 +539,10 @@ impl<H: 'static> TerminalElement<H> {
             self.theme.tokens.ui.warning.hash(&mut hasher);
         }
 
-        (
-            Arc::as_ptr(&self.command_marks) as *const () as usize,
-            self.command_marks.len(),
-        )
-            .hash(&mut hasher);
+        self.command_marks.len().hash(&mut hasher);
+        if !self.command_marks.is_empty() {
+            self.command_marks.as_ptr().hash(&mut hasher);
+        }
         self.command_marks
             .first()
             .map(|mark| {
@@ -640,7 +681,7 @@ impl<H: 'static> TerminalElement<H> {
         bounds: Bounds<Pixels>,
     ) -> Arc<TerminalElementLayout> {
         let Some(cache) = &self.layout_cache else {
-            return Arc::new(self.layout_for_bounds(bounds));
+            return Arc::new(self.base_layout_for_rows(self.visible_rows_for_bounds(bounds), None));
         };
         let visible_rows = self.visible_rows_for_bounds(bounds);
         // Display spans and frozen drag geometry can change independently of grid damage.
@@ -649,7 +690,9 @@ impl<H: 'static> TerminalElement<H> {
             || self.scrollbar_override.is_some()
             || self.scrollbar_search_matches.is_some()
         {
-            return Arc::new(self.layout_for_rows(visible_rows, Some(&mut cache.borrow_mut())));
+            return Arc::new(
+                self.base_layout_for_rows(visible_rows, Some(&mut cache.borrow_mut())),
+            );
         }
         let frame_key = self.frame_layout_cache_key(&visible_rows);
         let mut cache = cache.borrow_mut();
@@ -669,7 +712,7 @@ impl<H: 'static> TerminalElement<H> {
             );
             return layout;
         }
-        let layout = Arc::new(self.layout_for_rows(visible_rows, Some(&mut cache)));
+        let layout = Arc::new(self.base_layout_for_rows(visible_rows, Some(&mut cache)));
         cache.last_frame = Some((frame_key, Arc::clone(&layout)));
         layout
     }

@@ -1152,6 +1152,7 @@ wait"#;
                     if complete { '*' } else { ' ' }
                 );
                 assert_eq!(snapshot.cursor_shape, TerminalCursorShape::Block);
+                let frame = &snapshot;
                 let painted_cursors = snapshot
                     .lines
                     .iter()
@@ -1160,7 +1161,7 @@ wait"#;
                         line.cells
                             .iter()
                             .enumerate()
-                            .filter_map(move |(col, cell)| cell.cursor.then_some((row, col)))
+                            .filter_map(move |(col, _)| frame.cursor_at(row, col).then_some((row, col)))
                     })
                     .collect::<Vec<_>>();
                 assert_eq!(painted_cursors, [if complete { (3, 4) } else { (3, 2) }]);
@@ -1330,8 +1331,8 @@ wait"#;
         assert_eq!(snapshot.cursor_row, 0);
         assert_eq!(snapshot.cursor_col, 2);
         assert_eq!(snapshot.cursor_shape, TerminalCursorShape::Block);
-        assert_eq!(first_row.cells.iter().filter(|cell| cell.cursor).count(), 1);
-        assert!(first_row.cells[2].cursor);
+        assert_eq!((0..first_row.cells.len()).filter(|&col| snapshot.cursor_at(0, col)).count(), 1);
+        assert!(snapshot.cursor_at(0, 2));
     }
 
     #[test]

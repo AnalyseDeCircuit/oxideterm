@@ -18,19 +18,11 @@ fn row_with_text_and_cursor(absolute_line: i64, text: &str, cursor_col: usize) -
     let bg = terminal_color_from_hex(theme.background);
     let mut cells = text
         .chars()
-        .enumerate()
-        .map(|(col, ch)| {
-            let mut cell = TerminalCell::new(ch, fg, bg, Default::default(), Default::default());
-            cell.cursor = col == cursor_col;
-            cell
-        })
+        .map(|ch| TerminalCell::new(ch, fg, bg, Default::default(), Default::default()))
         .collect::<Vec<_>>();
     cells.resize_with(cursor_col.saturating_add(1), || {
         TerminalCell::new(' ', fg, bg, Default::default(), Default::default())
     });
-    if let Some(cursor_cell) = cells.get_mut(cursor_col) {
-        cursor_cell.cursor = true;
-    }
     let mut row = TerminalRow {
         line_id: absolute_line.max(0) as u64,
         source_id: 0,
@@ -790,22 +782,21 @@ fn powerline_background_toggle_refreshes_cached_shapes_and_preserves_selection_a
             );
         }
 
-        view.snapshot.lines[0].cells_mut()[2].cursor = false;
-        view.snapshot.lines[0].cells_mut()[0].cursor = true;
-        view.snapshot.lines[0].refresh_signature();
         view.snapshot.cursor_col = 0;
         let layout = view.layout_for_rows(0..1, Some(&mut cache));
         let row = &layout.cached_rows[0].layout;
         assert!(
             row.backgrounds
                 .iter()
-                .all(|rect| rect.powerline_cutout.is_none())
+                .any(|rect| rect.powerline_cutout == Some('\u{e0b0}'))
         );
-        let cursor = row.cursor.expect("block cursor");
+        let cursor = layout.cursor.expect("block cursor");
+        assert_eq!(cursor.col, 0);
         assert_eq!(
-            row.backgrounds
+            layout
+                .backgrounds
                 .iter()
-                .find(|rect| rect.col == cursor.col)
+                .find(|rect| rect.col == cursor.col && rect.powerline_cutout.is_none())
                 .unwrap()
                 .color,
             to_hsla(terminal_color_from_hex(view.theme.header_foreground))
@@ -842,10 +833,10 @@ fn frame_layout_cache_reuses_unchanged_frames_and_invalidates_on_layout_changes(
     row0.source_id = 101;
     let mut row1 = row_with_text_and_cursor(12, "beta", 0);
     row1.source_id = 102;
-    row1.cells_mut()[0].cursor = false;
     row1.refresh_signature();
     let mut snap = snapshot(0, vec![row0, row1]);
     snap.cursor_row = 0;
+    snap.cols = 5;
     snap.cursor_col = 4;
     snap.cursor_shape = TerminalCursorShape::Block;
 
@@ -872,11 +863,23 @@ fn frame_layout_cache_reuses_unchanged_frames_and_invalidates_on_layout_changes(
     assert!(Arc::ptr_eq(&first, &second));
     assert!(cache.borrow_mut().performance().cache_hit_percent > 0);
 
-    // Cursor blink toggles layout cursor presence and must invalidate the frame cache.
+    // Neither phase nor position changes the cached text, even across generations.
     view.cursor_visible = false;
     let blinked = view.cached_layout_for_bounds(bounds);
-    assert!(!Arc::ptr_eq(&second, &blinked));
-    assert_eq!(blinked.cursor, None);
+    assert!(Arc::ptr_eq(&second, &blinked));
+    assert_eq!(view.layout_for_bounds(bounds).cursor, None);
+    view.cursor_visible = true;
+    view.snapshot.generation += 1;
+    view.command_marks = Arc::from([]);
+    view.search_matches = Arc::from([]);
+    view.snapshot.cursor_col = 1;
+    view.snapshot.cursor_shape = TerminalCursorShape::Bar;
+    assert!(Arc::ptr_eq(
+        &blinked,
+        &view.cached_layout_for_bounds(bounds)
+    ));
+    let moved = view.layout_for_bounds(bounds).cursor.expect("moved cursor");
+    assert_eq!((moved.col, moved.shape), (1, TerminalCursorShape::Bar));
 
     // Selection change must invalidate the frame cache and emit the new selection rect.
     view.selection = Some(TerminalSelection {
@@ -926,15 +929,12 @@ fn frame_layout_cache_reuses_unchanged_frames_and_invalidates_on_layout_changes(
 fn timestamp_runs_share_text_run_cache_across_matching_labels_and_frames() {
     let mut row0 = row_with_text_and_cursor(21, "line0", 0);
     row0.source_id = 201;
-    row0.cells_mut()[0].cursor = false;
     row0.refresh_signature();
     let mut row1 = row_with_text_and_cursor(22, "line1", 0);
     row1.source_id = 202;
-    row1.cells_mut()[0].cursor = false;
     row1.refresh_signature();
     let mut row2 = row_with_text_and_cursor(23, "line2", 0);
     row2.source_id = 203;
-    row2.cells_mut()[0].cursor = false;
     row2.refresh_signature();
 
     let mut timestamps = TerminalRowTimestampStore::default();

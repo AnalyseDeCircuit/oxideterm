@@ -21,7 +21,7 @@ mod benchmarks;
 use crate::{ScaledFilter, point};
 use std::sync::{
     Arc,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 #[expect(missing_docs)]
@@ -136,6 +136,7 @@ pub struct Scene {
     pub(crate) paint_operations: Vec<PaintOperation>,
     pub(crate) animated_paths: Vec<AnimatedPathSlot>,
     retained_path_scene_id: Option<u64>,
+    visibility_groups: Vec<VisibilityGroup>,
     primitive_bounds: BoundsTree,
     layer_stack: Vec<usize>,
     layers: VecDeque<Layer>,
@@ -160,6 +161,7 @@ impl Scene {
     pub fn clear(&mut self) {
         self.paint_operations.clear();
         self.animated_paths.clear();
+        self.visibility_groups.clear();
         self.retained_path_scene_id = None;
         self.primitive_bounds.clear();
         self.layer_stack.clear();
@@ -249,6 +251,93 @@ impl Scene {
     pub fn raise_order_floor(&mut self) {
         self.flush_layers();
         self.primitive_bounds.raise_floor();
+    }
+
+    // Isolate the group's orders, including cached glyphs and paths, without
+    // allocating a texture. Replay must assign new orders in the new scene.
+    pub(crate) fn begin_visibility(&mut self, hidden: Arc<AtomicBool>) {
+        self.raise_order_floor();
+        self.visibility_groups.push(VisibilityGroup {
+            orders: self.primitive_bounds.order_floor()..u32::MAX,
+            hidden: hidden.clone(),
+            masks: SmallVec::new(),
+        });
+        self.paint_operations
+            .push(PaintOperation::BeginVisibility(hidden));
+    }
+
+    pub(crate) fn end_visibility(&mut self) {
+        self.raise_order_floor();
+        if let Some(group) = self
+            .visibility_groups
+            .iter_mut()
+            .rev()
+            .find(|group| group.orders.end == u32::MAX)
+        {
+            group.orders.end = self.primitive_bounds.order_floor();
+        }
+        self.paint_operations.push(PaintOperation::EndVisibility);
+    }
+
+    pub(crate) fn visibility_changed(&mut self, hidden: &Arc<AtomicBool>) -> bool {
+        if !self
+            .visibility_groups
+            .iter()
+            .any(|g| Arc::ptr_eq(&g.hidden, hidden))
+        {
+            return false;
+        }
+        self.sync_visibility();
+        // Retained instance buffers contain the old clip masks.
+        self.retained_path_scene_id = None;
+        true
+    }
+
+    // Opaque quads are also drawn outside the batch iterator, and path tile
+    // offsets depend on every preceding path. Preserve both streams verbatim
+    // and clip only the overlay, including its prepared glyphs. Replay uses
+    // the original, unmasked operations. Restore nested masks inside out.
+    fn sync_visibility(&mut self) {
+        for index in (0..self.visibility_groups.len()).rev() {
+            if !self.visibility_groups[index].masks.is_empty() {
+                self.clip_overlay(index, false);
+            }
+        }
+        for index in 0..self.visibility_groups.len() {
+            if self.visibility_groups[index].hidden.load(Ordering::Relaxed) {
+                self.clip_overlay(index, true);
+            }
+        }
+    }
+
+    fn clip_overlay(&mut self, index: usize, hide: bool) {
+        let group = &mut self.visibility_groups[index];
+        // Finalized primitive arrays are sorted by draw order. Avoid scanning
+        // the viewport on a blink; the common case has one quad and one glyph.
+        macro_rules! clip {
+            ($items:expr, $($field:ident).+) => {{
+                let items = &mut $items;
+                let start = items.partition_point(|item| item.order < group.orders.start);
+                for item in items[start..].iter_mut().take_while(|item| item.order < group.orders.end) {
+                    let bounds = &mut item.$($field).+.bounds;
+                    if hide {
+                        group.masks.push(std::mem::take(bounds));
+                    } else if let Some(original) = group.masks.pop() {
+                        *bounds = original;
+                    }
+                }
+            }};
+        }
+        clip!(self.quads, content_mask);
+        clip!(self.paths, paint.content_mask);
+        clip!(self.underlines, content_mask);
+        clip!(self.shadows, content_mask);
+        clip!(self.monochrome_sprites, content_mask);
+        clip!(self.subpixel_sprites, content_mask);
+        clip!(self.polychrome_sprites, content_mask);
+        if hide {
+            group.masks.reverse();
+        }
     }
 
     pub fn push_layer(&mut self) {
@@ -736,6 +825,8 @@ impl Scene {
                     *enhance_glyph_edges,
                     *color_override,
                 ),
+                PaintOperation::BeginVisibility(hidden) => self.begin_visibility(hidden.clone()),
+                PaintOperation::EndVisibility => self.end_visibility(),
                 PaintOperation::StartLayer => self.push_layer(),
                 PaintOperation::EndLayer => self.pop_layer(),
             }
@@ -765,6 +856,7 @@ impl Scene {
         self.native_views
             .sort_by_key(|native_view| native_view.order);
         self.keep_first_painted_native_views();
+        self.sync_visibility();
 
         // Sorting moved the sprites, so animations learn where theirs ended up.
         if !self.animations.is_empty() {
@@ -936,6 +1028,8 @@ impl PrimitiveKind {
 }
 
 pub(crate) enum PaintOperation {
+    BeginVisibility(Arc<AtomicBool>),
+    EndVisibility,
     Primitive(Primitive),
     AnimatedPath {
         animation: crate::AnimatedPathId,
@@ -1233,6 +1327,12 @@ impl Primitive {
             Primitive::NativeView(native_view) => &native_view.content_mask,
         }
     }
+}
+
+struct VisibilityGroup {
+    orders: Range<DrawOrder>,
+    hidden: Arc<AtomicBool>,
+    masks: SmallVec<[Bounds<ScaledPixels>; 2]>,
 }
 
 #[cfg_attr(
@@ -2585,6 +2685,32 @@ mod tests {
         scene.insert_primitive(quad());
 
         assert_eq!(batch_kinds(&mut scene), vec!["quad", "backdrop", "quad"]);
+    }
+
+    #[test]
+    fn retained_visibility_clips_only_the_overlay_after_replay() {
+        let hidden = Arc::new(AtomicBool::new(false));
+        let mut scene = Scene::default();
+        scene.insert_primitive(quad());
+        scene.begin_visibility(hidden.clone());
+        scene.insert_primitive(quad());
+        scene.end_visibility();
+        scene.insert_primitive(detached_quad());
+        scene.finish();
+
+        let mut replayed = Scene::default();
+        replayed.replay(0..scene.len(), &scene);
+        replayed.finish();
+        for frame in [&mut scene, &mut replayed] {
+            hidden.store(true, Ordering::Relaxed);
+            assert!(frame.visibility_changed(&hidden));
+            assert_eq!(frame.quads[0].content_mask.bounds, full_bounds());
+            assert_eq!(frame.quads[1].content_mask.bounds, Bounds::default());
+            assert_eq!(frame.quads[2].content_mask.bounds, detached_quad().bounds);
+            hidden.store(false, Ordering::Relaxed);
+            assert!(frame.visibility_changed(&hidden));
+            assert_eq!(frame.quads[1].content_mask.bounds, full_bounds());
+        }
     }
 
     #[test]

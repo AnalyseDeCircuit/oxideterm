@@ -1424,8 +1424,110 @@ pub(crate) fn paint_cursor_trail(
     }
 }
 
+pub(super) fn paint_block_cursor(
+    cursor: TerminalCursor,
+    cells: usize,
+    layout: &super::TerminalElementLayout,
+    cell: Option<&super::TerminalCell>,
+    origin: Point<Pixels>,
+    metrics: &TerminalMetrics,
+    background: Hsla,
+    foreground: Hsla,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let bounds = grid_span_bounds(origin, metrics, cursor.row, cursor.col, cells, window);
+    window.paint_quad(fill(bounds, background));
+    let Some(cell) = cell else { return };
+    if cell.ch == ' ' && cell.zerowidth().is_empty() {
+        return;
+    }
+    // Clip the full run, not a separately shaped character. This preserves
+    // ligature positioning, combining marks, fallback fonts and double cells.
+    let covers = |col: usize, width: usize| col <= cursor.col && cursor.col < col + width;
+    let cached = layout
+        .cached_rows
+        .iter()
+        .find(|line| line.row == cursor.row)
+        .and_then(|line| {
+            line.layout
+                .text_runs
+                .iter()
+                .find(|r| covers(r.col, r.cells))
+        });
+    let fallback_text;
+    let fallback_style;
+    let (col, width, text, style, underline, cache) = if let Some(run) = cached {
+        (
+            run.col,
+            run.cells,
+            &run.text,
+            &run.style,
+            run.custom_underline,
+            Some(run.cache.as_ref()),
+        )
+    } else if let Some(run) = layout
+        .text_runs
+        .iter()
+        .find(|r| r.row == cursor.row && covers(r.col, r.cells))
+    {
+        (
+            run.col,
+            run.cells,
+            &run.text,
+            &run.style,
+            run.custom_underline,
+            run.cache.as_deref(),
+        )
+    } else if super::powerline_separator(cell.ch).is_some() {
+        // Transparent Powerline cutouts have no base glyph to replay.
+        fallback_text = SharedString::from(cell.ch.to_string());
+        fallback_style = super::text_run_for_cell(cell, foreground, false, metrics);
+        (
+            cursor.col,
+            cells,
+            &fallback_text,
+            &fallback_style,
+            None,
+            None,
+        )
+    } else {
+        return;
+    };
+    let run = TerminalPaintRun {
+        row: cursor.row,
+        col,
+        text,
+        cells: width,
+        style,
+        custom_underline: underline.map(|mut ul| {
+            if !ul.explicit_color {
+                ul.color = foreground;
+            }
+            ul
+        }),
+        color: foreground,
+        dilation_color_hint: Some(style.color),
+        cache,
+    };
+    window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+        window.paint_layer(|window| {
+            paint_grid_run(
+                run,
+                origin,
+                metrics,
+                gpui::GlyphEdgeEnhancement::None,
+                None,
+                window,
+                cx,
+            );
+        });
+    });
+}
+
 pub(crate) fn paint_cursor(
     cursor: TerminalCursor,
+    cells: usize,
     origin: gpui::Point<Pixels>,
     metrics: &TerminalMetrics,
     cursor_color: u32,
@@ -1433,7 +1535,7 @@ pub(crate) fn paint_cursor(
 ) {
     let scale = window.scale_factor();
     let color: gpui::Hsla = rgb(cursor_color).into();
-    let cell_bounds = grid_span_bounds(origin, metrics, cursor.row, cursor.col, 1, window);
+    let cell_bounds = grid_span_bounds(origin, metrics, cursor.row, cursor.col, cells, window);
     match cursor.shape {
         TerminalCursorShape::Block | TerminalCursorShape::Hidden => {}
         TerminalCursorShape::Underline => {

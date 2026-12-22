@@ -7,7 +7,7 @@ use gpui::{
 use zeroize::Zeroizing;
 
 use super::TerminalView;
-use crate::element::{ime_cursor_bounds_for_snapshot, marked_text_cells_before_utf16};
+use crate::element::{ime_cursor_bounds_with_bidi, marked_text_cells_before_utf16};
 
 /// Only preedit is editable by the platform. Committed text belongs to the peer,
 /// and neither the scrollback nor an echoed password is an IME document.
@@ -141,7 +141,8 @@ impl EntityInputHandler for TerminalView {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let mut bounds = ime_cursor_bounds_for_snapshot(&self.snapshot, &self.metrics)?;
+        let mut bounds =
+            ime_cursor_bounds_with_bidi(&self.snapshot, &self.metrics, self.options.bidi)?;
         let cells = marked_text_cells_before_utf16(&self.composition.text, range.start);
         bounds.origin +=
             content.origin + point(px(cells as f32 * self.metrics.cell_width_f32()), px(0.0));

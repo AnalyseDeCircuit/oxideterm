@@ -105,6 +105,7 @@ pub struct TerminalElement<H> {
     transition_colors: Option<TerminalTransitionColors>,
     dilation_settle_row: Option<usize>,
     cursor_visible: bool,
+    cursor_layer: Option<gpui::PaintVisibility>,
     cursor_trail: Option<(TerminalCursorTrail, CursorTrailUpdate)>,
     marked_text: Option<String>,
     marked_text_caret_utf16: Option<usize>,
@@ -324,7 +325,6 @@ struct TerminalRowLayout {
     backgrounds: Vec<TerminalRowRect>,
     selections: Vec<TerminalRowRect>,
     text_runs: Vec<TerminalRowTextRun>,
-    cursor: Option<TerminalRowCursor>,
 }
 
 #[derive(Clone)]
@@ -400,10 +400,13 @@ impl PendingTerminalRowTextRun {
     }
 }
 
-#[derive(Clone, Copy)]
-struct TerminalRowCursor {
-    col: usize,
-    shape: TerminalCursorShape,
+#[derive(Default)]
+struct CursorOverlay {
+    cursor: Option<TerminalCursor>,
+    cells: usize,
+    marked_text: Option<BatchedTextRun>,
+    ghost_text: Option<BatchedTextRun>,
+    ime_cursor_bounds: Option<Bounds<Pixels>>,
 }
 
 struct TerminalLogicalHighlightLayout {
@@ -823,6 +826,7 @@ impl<H: 'static> TerminalElement<H> {
             transition_colors: None,
             dilation_settle_row: None,
             cursor_visible,
+            cursor_layer: None,
             cursor_trail: None,
             marked_text,
             marked_text_caret_utf16: None,
@@ -1059,6 +1063,19 @@ impl<H: 'static> TerminalElement<H> {
         self
     }
 
+    pub fn cursor_layer(mut self, layer: Option<gpui::PaintVisibility>) -> Self {
+        self.cursor_layer = layer;
+        self
+    }
+
+    fn paint_cursor_layer(&self, window: &mut Window, paint: impl FnOnce(&mut Window)) {
+        if let Some(layer) = &self.cursor_layer {
+            layer.paint(window, paint);
+        } else if self.cursor_visible {
+            paint(window);
+        }
+    }
+
     pub fn cursor_trail(
         mut self,
         trail: TerminalCursorTrail,
@@ -1121,6 +1138,17 @@ impl<H: 'static> TerminalElement<H> {
     }
 
     #[allow(dead_code)]
+    fn cursor_background(&self) -> Hsla {
+        let color = to_hsla(terminal_color_from_hex(self.theme.header_foreground));
+        self.transition_colors.as_ref().map_or(color, |transition| {
+            transition.resolve_row_color(
+                TerminalTransitionColorKey::CursorBackground,
+                color,
+                terminal_background(&self.theme),
+            )
+        })
+    }
+
     pub fn layout(&self) -> TerminalElementLayout {
         self.layout_for_rows(0..self.painted_row_limit(), None)
     }
@@ -1183,6 +1211,7 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
         cx: &mut App,
     ) {
         let paint_started = self.performance_metrics_enabled.then(Instant::now);
+        let overlay = self.cursor_overlay(self.visible_rows_for_bounds(bounds));
         if let Some(input) = &self.input {
             input.sync_viewport(bounds, window);
         }
@@ -1209,6 +1238,7 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
         let pinned_origin = horizontal.map_or(origin, |hs| {
             viewport_origin - point(hs.pinned_offset_px, px(0.0))
         });
+        let cursor_trail = self.cursor_trail.take();
         let row_origin = |row: usize| {
             if horizontal.is_some() && self.snapshot.lines.get(row).is_some_and(|r| r.active_input)
             {
@@ -1342,7 +1372,7 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                         );
                     }
                 }
-                if let Some((trail, update)) = self.cursor_trail.take() {
+                if let Some((trail, update)) = cursor_trail {
                     paint_cursor_trail(trail, pinned_origin, window, update);
                 }
                 let glyph_edge_mode = if cfg!(target_os = "macos")
@@ -1408,10 +1438,33 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                         }
                     });
                 }
-                if let Some(ghost_text) = &layout.ghost_text {
+                // A block inverts the existing glyph before IME, suggestions
+                // and foreground images. It never splits the underlying text.
+                if let Some(cursor) = overlay
+                    .cursor
+                    .filter(|c| c.shape == TerminalCursorShape::Block)
+                {
+                    self.paint_cursor_layer(window, |window| {
+                        paint_block_cursor(
+                            cursor,
+                            overlay.cells,
+                            layout,
+                            self.snapshot.lines[cursor.row]
+                                .cells
+                                .get(self.snapshot.cursor_col),
+                            pinned_origin,
+                            &self.metrics,
+                            self.cursor_background(),
+                            live_terminal_background,
+                            window,
+                            cx,
+                        );
+                    });
+                }
+                if let Some(ghost_text) = &overlay.ghost_text {
                     paint_grid_text_run(ghost_text, pinned_origin, &self.metrics, window, cx);
                 }
-                if let Some(marked_text) = &layout.marked_text {
+                if let Some(marked_text) = &overlay.marked_text {
                     paint_grid_text_run(marked_text, pinned_origin, &self.metrics, window, cx);
                 }
                 for image in layout
@@ -1464,19 +1517,25 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
             );
             input.register_input(content_bounds, window, cx);
         }
-        if let Some(cursor) = layout.cursor {
+        if let Some(cursor) = overlay
+            .cursor
+            .filter(|c| c.shape != TerminalCursorShape::Block)
+        {
             window.with_content_mask(
                 Some(ContentMask {
                     bounds: grid_mask_bounds,
                 }),
                 |window| {
-                    paint_cursor(
-                        cursor,
-                        pinned_origin,
-                        &self.metrics,
-                        self.theme.header_foreground,
-                        window,
-                    );
+                    self.paint_cursor_layer(window, |window| {
+                        paint_cursor(
+                            cursor,
+                            overlay.cells,
+                            pinned_origin,
+                            &self.metrics,
+                            self.theme.header_foreground,
+                            window,
+                        );
+                    });
                 },
             );
         }

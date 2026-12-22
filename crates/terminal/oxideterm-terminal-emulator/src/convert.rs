@@ -89,9 +89,32 @@ fn update_snapshot<T: EventListener>(
         display_offset: previous.display_offset,
         scrollback_lines: previous.scrollback_lines,
     };
-    let update = damage::take_update(term, size, basis, request, |term, damage| {
-        crate::selection::selection_overwritten(term, previous, damage)
+    let reuse = previous.row_reuse.as_deref().filter(|source| {
+        source.palette == *palette
+            && source
+                .overrides
+                .iter()
+                .enumerate()
+                .all(|(i, color)| *color == term.colors()[i])
     });
+    let update = damage::take_update(
+        term,
+        size,
+        basis,
+        request,
+        |term, index| {
+            let row = &previous.lines[index];
+            let Some(source) = reuse else { return true };
+            let line = index as i32 - previous.display_offset as i32;
+            if row.source_id == 0 || row.absolute_line != i64::from(line) {
+                return true;
+            }
+            let current = &term.grid()[Line(line)];
+            row.source_id != current.identity()
+                || source.revisions.get(index) != Some(&current.revision())
+        },
+        |term, damage| crate::selection::selection_overwritten(term, previous, damage),
+    );
     let scrollback_lines = term.grid().history_size();
     let display_offset = term.grid().display_offset().min(scrollback_lines);
     let dirty_rows = match update {
@@ -124,6 +147,9 @@ fn update_snapshot<T: EventListener>(
         FrameUpdate::Rows(rows) => rows,
     };
     let mut snapshot = previous.clone();
+    if !dirty_rows.is_empty() || reuse.is_none() {
+        snapshot.row_reuse = None;
+    }
     let mut blank_cells = None;
     for &row in &dirty_rows {
         let line_id = snapshot.lines[row].line_id;
@@ -155,10 +181,7 @@ fn snapshot_from_term_after_scroll_up<T: EventListener>(
     previous: &TerminalSnapshot,
 ) -> TerminalSnapshot {
     let mut snapshot = previous.clone();
-    snapshot.cursor_row = previous
-        .cursor_row
-        .checked_sub(scroll_up)
-        .unwrap_or(usize::MAX);
+    snapshot.row_reuse = None;
     snapshot.display_offset = 0;
     snapshot.scrollback_lines = scrollback_lines;
     let mut dirty_rows = Vec::new();
@@ -214,8 +237,6 @@ fn viewport_snapshot<T: EventListener>(
         })
         .collect::<Vec<_>>();
 
-    // Only overlapping rows without pending damage retain their shared cell buffers.
-    let mapped_cursor_row = shift.map_cursor(previous.cursor_row).unwrap_or(usize::MAX);
     let mut snapshot = TerminalSnapshot {
         row_reuse: None,
         logical_context: previous.logical_context.clone(),
@@ -223,7 +244,7 @@ fn viewport_snapshot<T: EventListener>(
         cols: size.cols,
         rows: size.rows,
         cursor_col: previous.cursor_col,
-        cursor_row: mapped_cursor_row,
+        cursor_row: previous.cursor_row,
         cursor_shape: previous.cursor_shape,
         display_offset,
         scrollback_lines,
@@ -265,7 +286,6 @@ pub fn snapshot_from_term_with_display_offset<T: EventListener>(
                     .enumerate()
                     .all(|(index, color)| *color == term.colors()[index])
         });
-    let mut previous_cursor = None;
     let mut rebuilt_rows = Vec::new();
     let mut blank_cells = None;
     let lines = (0..requested_rows)
@@ -286,9 +306,6 @@ pub fn snapshot_from_term_with_display_offset<T: EventListener>(
                 if row.source_id == current.identity()
                     && source.revisions.get(previous_index) == Some(&current.revision())
                 {
-                    if previous_index == previous.cursor_row {
-                        previous_cursor = Some((index, previous.cursor_col));
-                    }
                     return row.clone();
                 }
             }
@@ -304,8 +321,8 @@ pub fn snapshot_from_term_with_display_offset<T: EventListener>(
         generation: 0,
         cols: size.cols,
         rows: size.rows,
-        cursor_col: previous_cursor.map_or(0, |(_, col)| col),
-        cursor_row: previous_cursor.map_or(usize::MAX, |(row, _)| row),
+        cursor_col: 0,
+        cursor_row: usize::MAX,
         cursor_shape: TerminalCursorShape::Hidden,
         display_offset,
         scrollback_lines,
@@ -324,7 +341,7 @@ pub fn snapshot_from_term_with_display_offset<T: EventListener>(
     snapshot
 }
 
-/// Builds cells whose signature is finalized after cursor and input metadata are applied.
+/// Builds cells whose signature is finalized after input metadata is applied.
 fn snapshot_row_from_term<T: EventListener>(
     term: &Term<T>,
     size: TerminalSize,
@@ -495,42 +512,19 @@ fn refresh_snapshot_metadata<T: EventListener>(
     graphics: &TerminalGraphicsState,
     palette: &TerminalPalette,
     display_offset: usize,
-    mut metadata_rows: Vec<usize>,
+    metadata_rows: Vec<usize>,
 ) {
     crate::logical_context::capture(term, snapshot);
     let content = term.renderable_content();
     let cursor_row = (content.cursor.point.line.0 + display_offset as i32).max(0) as usize;
     let cursor_col = content.cursor.point.column.0;
-    let cursor_position_changed =
-        snapshot.cursor_row != cursor_row || snapshot.cursor_col != cursor_col;
-    if cursor_position_changed
-        && snapshot.cursor_row < snapshot.lines.len()
-        && snapshot.cursor_col < size.cols
-    {
-        let previous_cursor_row = snapshot.cursor_row;
-        if snapshot.lines[previous_cursor_row].cells[snapshot.cursor_col].cursor {
-            snapshot.lines[previous_cursor_row].cells_mut()[snapshot.cursor_col].cursor = false;
-            metadata_rows.push(previous_cursor_row);
-        }
-    }
     let active_input_rows = if cursor_row < snapshot.lines.len() && cursor_col < size.cols {
         active_input_row_range(&snapshot.lines, cursor_row)
     } else {
         0..0
     };
     for (row_index, row) in snapshot.lines.iter_mut().enumerate() {
-        let active_input = active_input_rows.contains(&row_index);
-        if row.active_input != active_input {
-            row.active_input = active_input;
-            metadata_rows.push(row_index);
-        }
-    }
-    if cursor_row < snapshot.lines.len()
-        && cursor_col < size.cols
-        && !snapshot.lines[cursor_row].cells[cursor_col].cursor
-    {
-        snapshot.lines[cursor_row].cells_mut()[cursor_col].cursor = true;
-        metadata_rows.push(cursor_row);
+        row.set_active_input(active_input_rows.contains(&row_index));
     }
     snapshot.cursor_col = cursor_col;
     snapshot.cursor_row = cursor_row;
@@ -539,10 +533,10 @@ fn refresh_snapshot_metadata<T: EventListener>(
         .view()
         .visible_images(display_offset, snapshot.lines.len());
     resolve_sixel_backgrounds(&mut snapshot.images, palette, term.colors());
-    // New rows and metadata changes share a single hash pass after cursor/input flags are final.
-    // Shared, unchanged rows retain their signatures without visiting their cells.
-    metadata_rows.sort_unstable();
-    metadata_rows.dedup();
+    // Cursor-only frames share the original cells and their revision table.
+    if metadata_rows.is_empty() && snapshot.row_reuse.is_some() {
+        return;
+    }
     for row_index in metadata_rows {
         snapshot.lines[row_index].refresh_signature();
     }

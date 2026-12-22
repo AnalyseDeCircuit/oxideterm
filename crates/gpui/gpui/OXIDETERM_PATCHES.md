@@ -515,6 +515,23 @@ generations protect both bundles; flushed texture content versions also invalida
 cached backdrop pixels. Resizing, a new paint, path removal or resource replacement
 invalidates retention. Other native renderers use their existing path implementations.
 
+### Window-local paint visibility
+
+`PaintVisibility` (window/paint_visibility.rs) retains a small, static paint
+group in its original draw order. A phase change requests one presentation
+only if the visible window still owns that group. The caller owns the clock;
+the handle does not subscribe to VSync or invalidate the view. Use it for
+quads, static paths, glyphs, shadows and underlines, not hitboxes, filters,
+native views, surfaces or animated primitives.
+
+Keep the draw-order floors around the group, including on cached replay.
+After sorting, the scene clips hidden primitives with empty masks and restores
+their original masks when shown. Do not just skip batches: opaque quad passes
+read the complete instance array, and path tile offsets span batches. Changing
+masks invalidates retained WGPU path commands. The scene test
+`retained_visibility_clips_only_the_overlay_after_replay` covers neighboring
+quads and restoring the original clip on both fresh and replayed scenes.
+
 ### Metal intermediate texture lifetime
 
 `crates/gpui/gpui_apple/src/metal_renderer.rs` allocates its full-window intermediate

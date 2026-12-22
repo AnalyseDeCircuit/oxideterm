@@ -249,7 +249,7 @@ fn content_span(row: &TerminalRow) -> Option<Range<usize>> {
 }
 
 fn is_content_cell(cell: &TerminalCell) -> bool {
-    cell.ch != ' ' || !cell.zerowidth().is_empty() || cell.cursor || cell.hyperlink().is_some()
+    cell.ch != ' ' || !cell.zerowidth().is_empty() || cell.hyperlink().is_some()
 }
 
 fn row_clusters(row: &TerminalRow, span: Range<usize>) -> Vec<SourceCluster> {

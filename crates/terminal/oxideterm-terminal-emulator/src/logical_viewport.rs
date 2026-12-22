@@ -421,9 +421,6 @@ pub fn capture_logical_viewport_from_term<T: EventListener>(
         }
         if first == cursor.line.0 {
             view.cursor_display_row = Some(view.rows.len());
-            if let Some(cell) = cells.get_mut(cursor.column.0) {
-                cell.cursor = true;
-            }
         }
         view.max_logical_cols = view.max_logical_cols.max(width);
         view.rows.push(LogicalDisplayRow {
@@ -720,7 +717,7 @@ mod tests {
         }
         let snapshot = view.to_terminal_snapshot(42);
         assert_eq!((snapshot.cursor_row, snapshot.cursor_col), (2, 3));
-        assert!(snapshot.lines[2].cells[3].cursor);
+        assert!(snapshot.cursor_at(2, 3));
         assert!(snapshot.lines[1].wrapped);
         assert!(!snapshot.lines[0].wrapped);
     }

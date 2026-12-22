@@ -2,7 +2,6 @@ use std::ops::Range;
 
 use gpui::{Bounds, Pixels, point, px, rgba, size};
 use oxideterm_terminal_emulator::{TerminalSearchMatch, TerminalSnapshot};
-use oxideterm_terminal_unicode::visual_line_for_row_if_bidi;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -263,43 +262,36 @@ pub fn ime_cursor_bounds_for_snapshot(
     snapshot: &TerminalSnapshot,
     metrics: &TerminalMetrics,
 ) -> Option<Bounds<Pixels>> {
+    ime_cursor_bounds_with_bidi(snapshot, metrics, true)
+}
+
+pub fn ime_cursor_bounds_with_bidi(
+    snapshot: &TerminalSnapshot,
+    metrics: &TerminalMetrics,
+    bidi: bool,
+) -> Option<Bounds<Pixels>> {
     if snapshot.cursor_row >= snapshot.rows || snapshot.cursor_col >= snapshot.cols {
         return None;
     }
-
-    let cell_width = snapshot
-        .lines
-        .get(snapshot.cursor_row)
-        .and_then(|row| row.cells.get(snapshot.cursor_col))
-        .map(|cell| {
-            if cell.ch.is_whitespace() {
-                1
-            } else if cell.wide {
-                2
-            } else {
-                1
-            }
-        })
-        .unwrap_or(1);
-
-    Some(Bounds::new(
-        point(
-            px(cursor_visual_col(snapshot) as f32 * metrics.cell_width_f32()),
-            px(snapshot.cursor_row as f32 * metrics.line_height_f32()),
-        ),
-        size(
-            px(cell_width as f32 * metrics.cell_width_f32()),
-            metrics.line_height,
-        ),
-    ))
+    let row = snapshot.lines.get(snapshot.cursor_row)?;
+    let (col, cells) = super::terminal_visual_cursor_cell(row, snapshot.cursor_col, bidi);
+    Some(cursor_bounds(snapshot.cursor_row, col, cells, metrics))
 }
 
-fn cursor_visual_col(snapshot: &TerminalSnapshot) -> usize {
-    snapshot
-        .lines
-        .get(snapshot.cursor_row)
-        // Ordinary cursor rows do not need an allocated visual mapping.
-        .and_then(visual_line_for_row_if_bidi)
-        .map(|line| line.visual_col_for_logical_col(snapshot.cursor_col))
-        .unwrap_or(snapshot.cursor_col)
+pub(super) fn cursor_bounds(
+    row: usize,
+    col: usize,
+    cells: usize,
+    metrics: &TerminalMetrics,
+) -> Bounds<Pixels> {
+    Bounds::new(
+        point(
+            px(col as f32 * metrics.cell_width_f32()),
+            px(row as f32 * metrics.line_height_f32()),
+        ),
+        size(
+            px(cells as f32 * metrics.cell_width_f32()),
+            metrics.line_height,
+        ),
+    )
 }

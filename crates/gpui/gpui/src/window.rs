@@ -54,8 +54,10 @@ use raw_window_handle::{HandleError, HasDisplayHandle, HasWindowHandle};
 use refineable::Refineable;
 use slotmap::SlotMap;
 mod animated_path;
+mod paint_visibility;
 use animated_path::AnimatedPath;
 pub(crate) use animated_path::AnimatedPathId;
+pub use paint_visibility::PaintVisibility;
 use smallvec::SmallVec;
 use std::{
     any::{Any, TypeId},

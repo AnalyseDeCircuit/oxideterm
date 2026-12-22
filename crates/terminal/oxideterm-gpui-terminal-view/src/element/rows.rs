@@ -19,7 +19,6 @@ impl<H: 'static> TerminalElement<H> {
         let mut backgrounds = Vec::new();
         let mut selections = Vec::new();
         let mut text_runs = Vec::new();
-        let mut cursor = None;
         let mut current_background: Option<TerminalRowRect> = None;
         let mut current_selection: Option<TerminalRowRect> = None;
         let mut current_run: Option<PendingTerminalRowTextRun> = None;
@@ -33,35 +32,16 @@ impl<H: 'static> TerminalElement<H> {
                 .as_ref()
                 .map(|line| line.visual_col_for_logical_col(col_index))
                 .unwrap_or(col_index);
-            if self.grid_cursor_visible()
-                && cell.cursor
-                && self.snapshot.cursor_shape != TerminalCursorShape::Hidden
-            {
-                cursor = Some(TerminalRowCursor {
-                    col: paint_col,
-                    shape: self.snapshot.cursor_shape,
-                });
-            }
-
-            let block_cursor = self.grid_cursor_visible()
-                && cell.cursor
-                && self.snapshot.cursor_shape == TerminalCursorShape::Block;
-            let (bg, bg_key) = resolve_cell_background(
-                cell,
-                block_cursor,
-                &self.theme,
-                terminal_background,
-                transition_colors,
-            );
+            let (bg, bg_key) =
+                resolve_cell_background(cell, &self.theme, terminal_background, transition_colors);
             let cell_width = if cell.wide { 2 } else { 1 };
 
             let cutout = powerline_background_cutout(
                 cell,
                 self.transparent_background,
-                block_cursor
-                    || highlight_layout
-                        .foreground_for_cell(row_index, col_index)
-                        .is_some(),
+                highlight_layout
+                    .foreground_for_cell(row_index, col_index)
+                    .is_some(),
             );
             let emits_background_rect = bg_key != TerminalTransitionColorKey::TerminalBackground
                 && (bg != terminal_background
@@ -125,10 +105,9 @@ impl<H: 'static> TerminalElement<H> {
                 continue;
             }
 
-            // The trailing cell still contributes its background and cursor above.
+            // The trailing cell still contributes its background above.
             if cell.ch == ' '
                 && cell.zerowidth().is_empty()
-                && !cell.cursor
                 && current_run
                     .as_ref()
                     .is_some_and(|run| run.simple_han && run.col + run.cells == col_index + 1)
@@ -142,19 +121,13 @@ impl<H: 'static> TerminalElement<H> {
                 }
                 continue;
             }
-            if cell.ch != ' '
-                || !cell.zerowidth().is_empty()
-                || (self.grid_cursor_visible() && cell.cursor)
-            {
+            if cell.ch != ' ' || !cell.zerowidth().is_empty() {
                 let (fg, fg_key) = resolve_cell_foreground(
                     cell,
-                    block_cursor,
                     highlight_layout.foreground_for_cell(row_index, col_index),
-                    terminal_background,
                     transition_colors,
                 );
-                let link = !block_cursor
-                    && (cell.hyperlink().is_some() || is_link_stylable_cell(cell))
+                let link = (cell.hyperlink().is_some() || is_link_stylable_cell(cell))
                     && link_should_be_styled(
                         link_ranges,
                         self.hovered_link.as_ref(),
@@ -232,9 +205,6 @@ impl<H: 'static> TerminalElement<H> {
                 link_ranges,
                 self.hovered_link.as_ref(),
                 &self.metrics,
-                self.grid_cursor_visible(),
-                self.snapshot.cursor_shape,
-                terminal_background,
                 transition_colors,
                 self.transparent_background,
                 highlight_layout,
@@ -276,7 +246,6 @@ impl<H: 'static> TerminalElement<H> {
             backgrounds,
             selections,
             text_runs,
-            cursor,
         }
     }
 
@@ -324,12 +293,6 @@ impl<H: 'static> TerminalElement<H> {
         let mut hasher = style_hasher.clone();
         if let Some(row) = self.snapshot.lines.get(row_index) {
             hash_row_content(row, &mut hasher);
-            let has_cursor = row.cells.iter().any(|cell| cell.cursor);
-            has_cursor.hash(&mut hasher);
-            if has_cursor {
-                self.snapshot.cursor_shape.hash(&mut hasher);
-                self.grid_cursor_visible().hash(&mut hasher);
-            }
         }
         logical_line.signature.hash(&mut hasher);
         self.hash_semantic_layout(logical_line.range.clone(), semantic_role, &mut hasher);
@@ -352,18 +315,8 @@ impl<H: 'static> TerminalElement<H> {
         }
     }
 
-    pub(super) fn marked_text_run(&self, cursor_cell_visible: bool) -> Option<BatchedTextRun> {
-        if !cursor_cell_visible {
-            return None;
-        }
+    pub(super) fn marked_text_run(&self, marked_col: usize) -> Option<BatchedTextRun> {
         let text = self.marked_text.as_ref()?;
-        let marked_col = self
-            .snapshot
-            .lines
-            .get(self.snapshot.cursor_row)
-            .and_then(|row| visual_line_for_row_with_bidi(row, self.bidi_enabled))
-            .map(|line| line.visual_col_for_logical_col(self.snapshot.cursor_col))
-            .unwrap_or(self.snapshot.cursor_col);
         Some(BatchedTextRun {
             row: self.snapshot.cursor_row,
             col: marked_col,
@@ -376,9 +329,6 @@ impl<H: 'static> TerminalElement<H> {
     }
 
     pub(super) fn composition_caret(&self, marked_text: &BatchedTextRun) -> Option<TerminalCursor> {
-        if !self.cursor_visible {
-            return None;
-        }
         let caret_cells = self
             .marked_text_caret_utf16
             .map(|caret| marked_text_cells_before_utf16(&marked_text.text, caret))
@@ -392,27 +342,11 @@ impl<H: 'static> TerminalElement<H> {
         })
     }
 
-    fn grid_cursor_visible(&self) -> bool {
-        // The IME preedit is painted over the terminal cursor cell, so the
-        // composition caret replaces the grid cursor until text is committed.
-        self.cursor_visible && self.marked_text.is_none()
-    }
-
-    pub(super) fn ghost_text_run(&self, cursor_row_visible: bool) -> Option<BatchedTextRun> {
-        if self.marked_text.is_some()
-            || !cursor_row_visible
-            || self.snapshot.cursor_shape == TerminalCursorShape::Hidden
-        {
+    pub(super) fn ghost_text_run(&self, col: usize) -> Option<BatchedTextRun> {
+        if self.marked_text.is_some() || self.snapshot.cursor_shape == TerminalCursorShape::Hidden {
             return None;
         }
-
         let text = self.ghost_text.as_deref().filter(|text| !text.is_empty())?;
-        let row = self.snapshot.lines.get(self.snapshot.cursor_row)?;
-        let visual_line = visual_line_for_row_with_bidi(row, self.bidi_enabled);
-        let col = visual_line
-            .as_ref()
-            .map(|line| line.visual_col_for_logical_col(self.snapshot.cursor_col))
-            .unwrap_or(self.snapshot.cursor_col);
         let remaining_cells = self.snapshot.cols.saturating_sub(col);
         if remaining_cells == 0 {
             return None;
@@ -472,7 +406,6 @@ pub(super) fn append_cached_row_layout(
     backgrounds: &mut Vec<TerminalRect>,
     selections: &mut Vec<TerminalRect>,
     text_runs: &mut Vec<BatchedTextRun>,
-    cursor: &mut Option<TerminalCursor>,
 ) {
     backgrounds.extend(row_layout.backgrounds.iter().map(|rect| TerminalRect {
         row: row_index,
@@ -517,13 +450,6 @@ pub(super) fn append_cached_row_layout(
             cache: Some(run.cache.clone()),
         }
     }));
-    if let Some(row_cursor) = row_layout.cursor {
-        *cursor = Some(TerminalCursor {
-            row: row_index,
-            col: row_cursor.col,
-            shape: row_cursor.shape,
-        });
-    }
 }
 
 fn extend_or_push_row_rect(
@@ -630,23 +556,10 @@ fn hash_selection_for_row(
 
 fn resolve_cell_background(
     cell: &TerminalCell,
-    block_cursor: bool,
     theme: &TerminalUiTheme,
     terminal_background: Hsla,
     transition_colors: Option<&TerminalTransitionColors>,
 ) -> (Hsla, TerminalTransitionColorKey) {
-    if block_cursor {
-        return match transition_colors {
-            Some(transition) => (
-                transition.target_header_foreground,
-                TerminalTransitionColorKey::CursorBackground,
-            ),
-            None => (
-                to_hsla(terminal_color_from_hex(theme.header_foreground)),
-                TerminalTransitionColorKey::Static,
-            ),
-        };
-    }
     if let Some(transition) = transition_colors {
         if !cell.style_origin.background_explicit() && cell.bg == transition.target_background {
             return (
@@ -679,21 +592,9 @@ fn resolve_cell_background(
 
 fn resolve_cell_foreground(
     cell: &TerminalCell,
-    block_cursor: bool,
     highlight_fg: Option<TerminalHighlightForeground>,
-    terminal_background: Hsla,
     transition_colors: Option<&TerminalTransitionColors>,
 ) -> (Hsla, TerminalTransitionColorKey) {
-    if block_cursor {
-        return (
-            terminal_background,
-            if transition_colors.is_some() {
-                TerminalTransitionColorKey::TerminalBackground
-            } else {
-                TerminalTransitionColorKey::Static
-            },
-        );
-    }
     if let Some(highlight_fg) = highlight_fg {
         if let Some(transition) = transition_colors
             && let Some(ansi) = highlight_fg.ansi_color
@@ -749,9 +650,6 @@ fn push_visual_text_runs(
     link_ranges: &[TerminalLinkRange],
     hovered_link: Option<&TerminalLinkRange>,
     metrics: &TerminalMetrics,
-    cursor_visible: bool,
-    cursor_shape: TerminalCursorShape,
-    terminal_background: Hsla,
     transition_colors: Option<&TerminalTransitionColors>,
     transparent_background: bool,
     highlight_layout: &TerminalHighlightLayout,
@@ -771,15 +669,12 @@ fn push_visual_text_runs(
             continue;
         }
 
-        let block_cursor =
-            cursor_visible && cell.cursor && cursor_shape == TerminalCursorShape::Block;
         if powerline_background_cutout(
             cell,
             transparent_background,
-            block_cursor
-                || highlight_layout
-                    .foreground_for_cell(source_row_index, cluster.logical_col)
-                    .is_some(),
+            highlight_layout
+                .foreground_for_cell(source_row_index, cluster.logical_col)
+                .is_some(),
         )
         .is_some()
         {
@@ -790,13 +685,10 @@ fn push_visual_text_runs(
         }
         let (fg, fg_key) = resolve_cell_foreground(
             cell,
-            block_cursor,
             highlight_layout.foreground_for_cell(source_row_index, cluster.logical_col),
-            terminal_background,
             transition_colors,
         );
-        let link = !block_cursor
-            && (cell.hyperlink().is_some() || is_link_stylable_cell(cell))
+        let link = (cell.hyperlink().is_some() || is_link_stylable_cell(cell))
             && link_should_be_styled(
                 link_ranges,
                 hovered_link,

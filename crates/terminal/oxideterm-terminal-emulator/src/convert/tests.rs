@@ -324,9 +324,8 @@ fn snapshot_style_runs_preserve_contrast_attributes_and_link_boundaries() {
         Some("https://changed.example")
     );
     assert_eq!(linked[0].hyperlink(), Some("https://one.example"));
-    let mut expected = linked[1].clone();
-    expected.cursor = true;
-    assert_eq!(next.lines[1].cells[1], expected);
+    assert!(next.cursor_at(1, 1));
+    assert_eq!(next.lines[1].cells[1], linked[1]);
 
     parser.advance(
         &mut term,
@@ -580,12 +579,16 @@ fn incremental_snapshot_clears_the_previous_cursor_cell() {
         &previous,
     );
 
-    assert!(!next.lines[0].cells[0].cursor);
-    assert!(next.lines[1].cells[0].cursor);
-    assert!(!next.lines[2].cells[0].cursor);
+    assert!(!next.cursor_at(0, 0));
+    assert!(next.cursor_at(1, 0));
+    assert!(!next.cursor_at(2, 0));
     // Publishing the cursor move must neither alter the old frame nor leave a stale cache key.
-    assert!(previous.lines[0].cells[0].cursor);
-    assert!(!previous.lines[1].cells[0].cursor);
+    assert!(previous.cursor_at(0, 0));
+    assert!(!previous.cursor_at(1, 0));
+    // Moving the active input range changes semantics, not any painted cells.
+    for (old, new) in previous.lines.iter().zip(&next.lines) {
+        assert!(std::sync::Arc::ptr_eq(&old.cells, &new.cells));
+    }
     assert_ne!(next.lines[0].signature, previous.lines[0].signature);
     assert_ne!(next.lines[1].signature, previous.lines[1].signature);
     assert_snapshot_content_eq(

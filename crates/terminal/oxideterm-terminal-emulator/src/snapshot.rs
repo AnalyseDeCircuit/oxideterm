@@ -75,6 +75,16 @@ impl std::fmt::Debug for TerminalLogicalContext {
 }
 
 impl TerminalSnapshot {
+    /// The grid position is independent of blink phase and cursor shape.
+    pub fn cursor_at(&self, row: usize, col: usize) -> bool {
+        self.cursor_row == row
+            && self.cursor_col == col
+            && self
+                .lines
+                .get(row)
+                .is_some_and(|line| col < line.cells.len())
+    }
+
     pub fn logical_context_for_row(&self, row: usize) -> Option<&TerminalLogicalContext> {
         let source = self.lines.get(row)?.source_id;
         if source == 0 {

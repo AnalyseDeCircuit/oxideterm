@@ -573,7 +573,7 @@ impl TmuxDisplay {
             .collect::<Vec<_>>();
         let mut cursor_col = 0;
         let mut cursor_row = 0;
-        let mut cursor_shape = crate::TerminalCursorShape::Block;
+        let mut cursor_shape = crate::TerminalCursorShape::Hidden;
         let mut display_offset = 0;
         let mut scrollback_lines = 0;
         let mut images = Vec::new();
@@ -621,9 +621,6 @@ impl TmuxDisplay {
                     .zip(source.cells.iter())
                 {
                     *target = source.clone();
-                    if !active {
-                        target.cursor = false;
-                    }
                 }
             }
             if active {
@@ -2135,7 +2132,6 @@ fn set_border_cell(
         ('│', '─') | ('─', '│') | ('┼', _) => '┼',
         _ => border,
     };
-    cell.cursor = false;
 }
 
 fn namespaced_image_id(pane: PaneId, image: TerminalImageId) -> TerminalImageId {

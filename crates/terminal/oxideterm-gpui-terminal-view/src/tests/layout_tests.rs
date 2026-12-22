@@ -44,7 +44,6 @@ fn terminal_ghost_text_respects_cursor_width_and_ime_composition() {
         snapshot.lines[0].cells_mut().truncate(cols);
         snapshot.cursor_row = 0;
         snapshot.cursor_col = cursor_col;
-        snapshot.lines[0].cells_mut()[cursor_col].cursor = true;
         snapshot.lines[0].refresh_signature();
         let layout = TerminalElement::new(
             snapshot,
@@ -121,7 +120,6 @@ fn terminal_element_moves_cursor_to_ime_caret_during_composition() {
     snapshot.cursor_row = 0;
     snapshot.cursor_col = 3;
     snapshot.cursor_shape = TerminalCursorShape::Block;
-    snapshot.lines[0].cells_mut()[3].cursor = true;
     snapshot.lines[0].refresh_signature();
     let element = |marked_text: Option<&str>, caret_utf16: Option<usize>| {
         TerminalElement::new(
@@ -268,7 +266,6 @@ fn terminal_element_maps_rtl_cursor_and_search_to_visual_columns() {
     let mut snapshot = selection_snapshot("abc שלום def");
     snapshot.cursor_row = 0;
     snapshot.cursor_col = 4;
-    snapshot.lines[0].cells_mut()[4].cursor = true;
     snapshot.lines[0].refresh_signature();
     let layout = TerminalElement::new(
         snapshot,
@@ -335,6 +332,7 @@ fn terminal_element_keeps_powerline_separators_as_cell_painted_runs() {
 fn transparent_powerline_default_background_is_not_painted_as_a_solid_glyph() {
     let mut snapshot = selection_snapshot("\u{e0b0}\u{e0b2}\u{e0b4}\u{e0b6}");
     snapshot.cols = 4;
+    snapshot.cursor_shape = TerminalCursorShape::Hidden;
     snapshot.lines[0].cells_mut().truncate(4);
     for cell in snapshot.lines[0].cells_mut().iter_mut().take(4) {
         cell.fg = terminal_color_from_hex(TerminalUiTheme::default().background);
@@ -388,7 +386,6 @@ fn terminal_element_prepaint_clips_layout_to_visible_rows() {
     snapshot.lines[3].cells_mut()[0].bg = TerminalColor::rgb(0xff, 0, 0);
     snapshot.cursor_row = 3;
     snapshot.cursor_col = 0;
-    snapshot.lines[3].cells_mut()[0].cursor = true;
     snapshot.lines[3].refresh_signature();
 
     let layout = TerminalElement::new(
@@ -734,17 +731,13 @@ fn cursor_snapshot() -> TerminalSnapshot {
         active_input: false,
         signature: 0,
         cells: Arc::new(vec![
-            {
-                let mut cell = TerminalCell::new(
-                    ' ',
-                    TerminalColor::rgb(0xe6, 0xe8, 0xeb),
-                    TerminalColor::rgb(0x0d, 0x0f, 0x12),
-                    Default::default(),
-                    Default::default(),
-                );
-                cell.cursor = true;
-                cell
-            },
+            TerminalCell::new(
+                ' ',
+                TerminalColor::rgb(0xe6, 0xe8, 0xeb),
+                TerminalColor::rgb(0x0d, 0x0f, 0x12),
+                Default::default(),
+                Default::default(),
+            ),
             TerminalCell::new(
                 'x',
                 TerminalColor::rgb(0xe6, 0xe8, 0xeb),
@@ -776,8 +769,14 @@ fn terminal_element_hides_cursor_when_blink_cycle_is_invisible() {
     )
     .layout();
     assert!(visible.cursor.is_some());
-    assert_eq!(visible.text_runs.first().unwrap().text, " ");
-    assert_eq!(visible.text_runs.get(1).unwrap().text, "x");
+    assert!(
+        visible
+            .backgrounds
+            .iter()
+            .any(|r| r.col == 0 && r.cells == 1)
+    );
+    assert_eq!(visible.text_runs.first().unwrap().text, "x");
+    assert_eq!(visible.text_runs.first().unwrap().col, 1);
 
     let hidden = TerminalElement::new(
         cursor_snapshot(),
@@ -793,6 +792,12 @@ fn terminal_element_hides_cursor_when_blink_cycle_is_invisible() {
     )
     .layout();
     assert!(hidden.cursor.is_none());
+    assert!(
+        !hidden
+            .backgrounds
+            .iter()
+            .any(|r| r.col == 0 && r.cells == 1)
+    );
     assert_eq!(hidden.text_runs.first().unwrap().text, "x");
     assert_eq!(hidden.text_runs.first().unwrap().col, 1);
 

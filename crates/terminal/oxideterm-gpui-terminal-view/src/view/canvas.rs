@@ -131,11 +131,18 @@ impl TerminalView {
     pub(super) fn reset_blink(&mut self, cx: &mut Context<Self>) {
         self.blink_task = None;
         self.cursor_visible = true;
+        if let Some(layer) = &self.cursor_layer {
+            layer.set_visible(true, cx);
+        }
         self.update_blink(cx);
     }
 
     pub(super) fn update_blink(&mut self, cx: &mut Context<Self>) {
         let blink = self.composition.text.is_empty()
+            && self.snapshot.cursor_row < self.snapshot.rows
+            && self.snapshot.cursor_col < self.snapshot.cols
+            && self.options.cursor
+                != Some(oxideterm_terminal_emulator::TerminalCursorShape::Hidden)
             && should_blink_cursor_for_mode(
                 self.options.blink,
                 self.focused,
@@ -146,6 +153,7 @@ impl TerminalView {
         if !blink {
             self.blink_task = None;
             self.cursor_visible = true;
+            self.cursor_layer = None;
         } else if self.blink_task.is_none() {
             // Holding the task (and only a weak view in its future) cancels it on blur or drop.
             self.blink_task = Some(cx.spawn(async |view, cx| {
@@ -156,7 +164,9 @@ impl TerminalView {
                     if view
                         .update(cx, |view, cx| {
                             view.cursor_visible = !view.cursor_visible;
-                            cx.notify();
+                            if let Some(layer) = &view.cursor_layer {
+                                layer.set_visible(view.cursor_visible, cx);
+                            }
                         })
                         .is_err()
                     {
@@ -213,6 +223,11 @@ impl Render for TerminalView {
         {
             snapshot.cursor_shape = shape;
         }
+        let cursor_layer = self.blink_task.as_ref().map(|_| {
+            self.cursor_layer
+                .get_or_insert_with(|| gpui::PaintVisibility::new(window, self.cursor_visible))
+                .clone()
+        });
         let element = TerminalElement::new_with_images_and_bidi(
             snapshot,
             Vec::new(),
@@ -236,6 +251,7 @@ impl Render for TerminalView {
                 last_viewport_scale_factor_bits: self.viewport.map(|(_, scale)| scale.to_bits()),
             }),
         )
+        .cursor_layer(cursor_layer)
         .transparent_background(self.background_alpha.is_some())
         .highlight_rules(self.highlights.rules.clone())
         .selection_highlight_query(self.selection_highlight())
