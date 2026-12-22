@@ -1258,6 +1258,7 @@ mod semantic_context_tests {
 
             let before = pane.displayed_snapshot().lines.iter().map(|line| line.text()).collect::<Vec<_>>();
             pane.set_render_cache_visible(false, cx);
+            assert_eq!(pane.smooth_scroll_offset_px, gpui::px(0.0));
             assert!(pane.smooth_scroll_snapshot_cache.is_none());
             assert!(pane.command_folding.snapshot().is_none());
             pane.set_render_cache_visible(true, cx);
@@ -1267,8 +1268,21 @@ mod semantic_context_tests {
                 before
             );
 
-            let _ = pane.render_snapshot_for_smooth_scroll();
+            // Hiding ends interpolation. A new fractional gesture needs overscan again.
+            pane.handle_scroll(
+                &gpui::ScrollEvent {
+                    delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(4.0))),
+                    touch_phase: gpui::TouchPhase::Started,
+                    ..Default::default()
+                },
+                cx,
+            );
+            let (restored, _, _) = pane.render_snapshot_for_smooth_scroll();
             assert!(pane.smooth_scroll_snapshot_cache.is_some());
+            assert_eq!(
+                restored.lines.iter().map(|line| line.text()).collect::<Vec<_>>(),
+                first_overscan.lines.iter().map(|line| line.text()).collect::<Vec<_>>()
+            );
             pane.toggle_command_fold("cmd-fold", cx);
             assert!(pane.smooth_scroll_snapshot_cache.is_none());
         });

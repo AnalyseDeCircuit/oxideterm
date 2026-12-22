@@ -602,6 +602,7 @@ class ReleaseDocumentTests(unittest.TestCase):
                     "LICENSE",
                     "MATERIAL-ICON-THEME-LICENSE-MIT",
                     "MICROSOFT-TERMINAL-LICENSE-MIT",
+                    "SUPPAFTP-LICENSE-MIT",
                     "NOTICE",
                     "DISTRO-ICONS-NOTICE.md",
                     "CC-BY-SA-3.0.txt",
@@ -617,6 +618,10 @@ class ReleaseDocumentTests(unittest.TestCase):
             self.assertIn(
                 "Copyright 2020 The Alacritty Project",
                 (destination / "ALACRITTY-LICENSE-APACHE").read_text(encoding="utf-8"),
+            )
+            self.assertIn(
+                "Copyright (c) 2015 The rust-ftp Developers",
+                (destination / "SUPPAFTP-LICENSE-MIT").read_text(encoding="utf-8"),
             )
             background_license = (
                 destination / "BACKGROUND-ASSETS-LICENSE.md"
