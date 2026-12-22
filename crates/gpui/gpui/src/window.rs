@@ -54,9 +54,11 @@ use raw_window_handle::{HandleError, HasDisplayHandle, HasWindowHandle};
 use refineable::Refineable;
 use slotmap::SlotMap;
 mod animated_path;
+mod paint_segments;
 mod paint_visibility;
 use animated_path::AnimatedPath;
 pub(crate) use animated_path::AnimatedPathId;
+pub use paint_segments::PaintSegments;
 pub use paint_visibility::PaintVisibility;
 use smallvec::SmallVec;
 use std::{
@@ -1614,6 +1616,7 @@ pub struct Window {
     path_animation_frame_pending: bool,
     // Cached scenes may only reference atlas tiles from this resource generation.
     rendered_resource_generation: u64,
+    paint_epoch: u64,
     image_atlas_cache: WindowImageAtlasCache,
     last_atlas_scale_factor: f32,
     text_system: Rc<WindowTextSystem>,
@@ -2904,6 +2907,7 @@ impl Window {
             animated_paths: SlotMap::with_key(),
             path_animation_frame_pending: false,
             rendered_resource_generation,
+            paint_epoch: 0,
             image_atlas_cache: WindowImageAtlasCache::new(MAX_INACTIVE_IMAGE_ATLAS_BYTES),
             last_atlas_scale_factor: scale_factor,
             text_system,
@@ -4568,6 +4572,7 @@ impl Window {
         let previous_focus_path = self.rendered_frame.focus_path();
         let previous_window_active = self.rendered_frame.window_active;
         mem::swap(&mut self.rendered_frame, &mut self.next_frame);
+        self.paint_epoch = self.paint_epoch.wrapping_add(1);
         self.scene_animation_interval
             .set(self.rendered_frame.scene.animation_frame_interval());
         self.next_frame.clear();
