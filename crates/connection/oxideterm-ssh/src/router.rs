@@ -226,6 +226,9 @@ struct NodeConnectionRuntime {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum NodeStateEvent {
+    RemoteEnvironmentReady {
+        connection_id: String,
+    },
     ConnectionStatusChanged {
         connection_id: String,
         status: String,
@@ -264,6 +267,10 @@ pub enum NodeStateEvent {
 impl fmt::Debug for NodeStateEvent {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::RemoteEnvironmentReady { connection_id } => formatter
+                .debug_struct("RemoteEnvironmentReady")
+                .field("connection_id", connection_id)
+                .finish(),
             Self::ConnectionStatusChanged {
                 connection_id,
                 status,

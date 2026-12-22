@@ -334,6 +334,7 @@ impl WorkspaceApp {
                 tokens,
                 i18n: i18n.clone(),
             },
+            &connection_store,
             forwarding_runtime.handle().clone(),
             cx,
         );

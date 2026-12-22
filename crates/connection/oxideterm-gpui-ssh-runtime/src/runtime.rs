@@ -195,6 +195,9 @@ pub enum ReconnectFailureAction {
 
 #[derive(Debug)]
 pub enum NodeRuntimeEffect {
+    RemoteEnvironmentReady {
+        connection_id: String,
+    },
     ConnectionStatusChanged {
         node_id: NodeId,
         connection_id: String,
@@ -891,6 +894,7 @@ fn node_event_generation(event: &NodeStateEvent) -> Option<(NodeId, u64)> {
             retired_connection_id: Some(_),
             ..
         }
+        | NodeStateEvent::RemoteEnvironmentReady { .. }
         | NodeStateEvent::ConnectionStatusChanged { .. } => None,
         NodeStateEvent::ConnectionStateChanged {
             node_id,

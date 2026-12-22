@@ -2064,6 +2064,7 @@ impl WorkspaceApp {
         });
         if let Some(saved_connection_id) = saved_connection_id.as_deref() {
             self.associate_existing_node_with_saved_connection(&node_id, saved_connection_id);
+            self.remember_node_icon(&node_id, cx);
             self.sync_saved_ssh_tools(cx);
         }
         // An explicit "new terminal" on a saved node still needs a fresh shell.

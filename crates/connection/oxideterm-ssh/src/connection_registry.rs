@@ -274,6 +274,7 @@ enum ConsumerRelease<'a> {
 
 #[derive(Debug)]
 struct ConnectionEntry {
+    registry: Weak<ConnectionRegistryState>,
     audit: Option<oxideterm_audit::AuditContext>,
     connection_id: String,
     key: String,
@@ -310,6 +311,7 @@ struct ConnectionEntry {
 
 impl ConnectionEntry {
     fn new_with_key(
+        registry: &Arc<ConnectionRegistryState>,
         config: SshConfig,
         key: String,
         pool_config: Arc<RwLock<ConnectionPoolConfig>>,
@@ -331,6 +333,7 @@ impl ConnectionEntry {
             context
         });
         Self {
+            registry: Arc::downgrade(registry),
             audit,
             connection_id,
             key,
@@ -498,6 +501,16 @@ impl ConnectionEntry {
             return false;
         }
         *cached = Some(env);
+        drop(cached);
+        // Publish only the transport identity. Consumers recheck the current binding
+        // and read the cached probe result, including when a command won the race.
+        if let Some(registry) = self.registry.upgrade()
+            && let Some(emitter) = registry.node_event_emitter.read().clone()
+        {
+            emitter.emit(crate::router::NodeStateEvent::RemoteEnvironmentReady {
+                connection_id: self.connection_id.clone(),
+            });
+        }
         true
     }
 
@@ -1129,6 +1142,7 @@ impl SshConnectionRegistry {
             }
         }
         let entry = Arc::new(ConnectionEntry::new_with_key(
+            &self.inner,
             config,
             key,
             self.inner.config.clone(),
@@ -1165,6 +1179,7 @@ impl SshConnectionRegistry {
         // Dedicated consumers remain registry-owned without joining the shared
         // node pool. Their transport retires when the explicit owner releases it.
         let entry = Arc::new(ConnectionEntry::new_with_key(
+            &self.inner,
             config,
             pool_key,
             self.inner.config.clone(),
@@ -3100,6 +3115,9 @@ mod tests {
     #[test]
     fn remote_env_is_stored_once_on_connection_entry() {
         let registry = SshConnectionRegistry::default();
+        let emitter = NodeEventEmitter::new();
+        let (_subscription, events) = emitter.subscribe_bounded(4);
+        registry.set_node_event_emitter(emitter);
         let handle = registry.acquire(
             SshConfig::password("host", 22, "me", "pw"),
             ConnectionConsumer::Terminal("a".into()),
@@ -3132,6 +3150,16 @@ mod tests {
 
         assert_eq!(handle.remote_env(), Some(first.clone()));
         assert_eq!(handle.info().remote_env, Some(first));
+        assert_eq!(
+            events.try_recv().unwrap(),
+            crate::router::NodeStateEvent::RemoteEnvironmentReady {
+                connection_id: handle.connection_id().to_owned(),
+            }
+        );
+        assert!(matches!(
+            events.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        ));
     }
 
     #[test]

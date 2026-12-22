@@ -142,7 +142,7 @@
       "default_icon": "Ícone padrão",
       "auto_icon": "Detectar automaticamente",
       "custom_icon": "Escolher ícone",
-      "auto_icon_hint": "Após a conexão, as sessões ativas exibem o ícone do sistema detectado. Se não houver um ícone correspondente, será usado um ícone de servidor genérico.",
+      "auto_icon_hint": "As sessões ativas e as conexões salvas exibem o ícone do sistema remoto. Este dispositivo guarda o último ícone reconhecido. Até o primeiro reconhecimento, é exibido um ícone genérico de servidor.",
       "color": "Cor",
       "icon_color": "Cor do ícone",
       "icon_background_color": "Cor de fundo do ícone",

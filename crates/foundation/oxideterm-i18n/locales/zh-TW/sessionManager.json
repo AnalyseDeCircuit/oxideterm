@@ -142,7 +142,7 @@
       "default_icon": "預設圖示",
       "auto_icon": "自動辨識",
       "custom_icon": "指定圖示",
-      "auto_icon_hint": "連線後，活動工作階段會根據偵測到的系統顯示圖示；無法匹配時使用通用伺服器圖示。",
+      "auto_icon_hint": "活動工作階段和已儲存的連線都會顯示遠端系統圖示。本機會記住最近一次辨識到的圖示；首次辨識前顯示通用伺服器圖示。",
       "color": "顏色",
       "icon_color": "圖示顏色",
       "icon_background_color": "圖示背景顏色",

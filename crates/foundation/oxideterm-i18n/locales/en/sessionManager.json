@@ -142,7 +142,7 @@
       "default_icon": "Default icon",
       "auto_icon": "Auto-detect",
       "custom_icon": "Choose icon",
-      "auto_icon_hint": "After connecting, active sessions use the detected system icon. If no matching icon is available, a generic server icon is used.",
+      "auto_icon_hint": "Active sessions and saved connections show the remote system icon. This device remembers the last match and shows a generic server icon until the first match.",
       "color": "Color",
       "icon_color": "Icon color",
       "icon_background_color": "Icon background color",

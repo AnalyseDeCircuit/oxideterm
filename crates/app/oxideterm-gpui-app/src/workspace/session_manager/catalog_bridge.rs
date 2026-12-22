@@ -15,12 +15,17 @@ impl WorkspaceApp {
             .filter(|rule| self.ssh_tunnel_policy_disabled(rule))
             .map(|rule| rule.id.clone())
             .collect();
-        let catalog = CatalogEnvironment::from_store(
+        let mut catalog = CatalogEnvironment::from_store(
             self.connections.session_manager.read(cx),
             &self.connection_store,
             saved_tunnels,
             include_items,
         );
+        for item in &mut catalog.items {
+            if let SessionManagerDisplayItem::Connection(row) = item {
+                self.connections.session_icons.apply_catalog_icon(row);
+            }
+        }
         let tunnel_status = catalog
             .items
             .iter()

@@ -142,7 +142,7 @@
       "default_icon": "默认图标",
       "auto_icon": "自动识别",
       "custom_icon": "指定图标",
-      "auto_icon_hint": "连接后，活动会话根据探测到的系统显示图标；无法匹配时使用通用服务器图标。",
+      "auto_icon_hint": "活动会话和已保存连接都显示远程系统图标。本机会记住最近一次识别到的图标；首次识别前显示通用服务器图标。",
       "color": "颜色",
       "icon_color": "图标颜色",
       "icon_background_color": "图标背景颜色",

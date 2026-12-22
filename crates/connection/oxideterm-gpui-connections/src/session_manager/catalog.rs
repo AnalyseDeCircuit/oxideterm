@@ -231,6 +231,11 @@ impl CatalogEntry for CatalogRow {
     }
     fn hash_appearance(&self, hasher: &mut DefaultHasher) {
         std::mem::discriminant(&self.target).hash(hasher);
+        match self.icon {
+            SessionIcon::Lucide(icon) => icon.path(),
+            SessionIcon::Distro(icon) => icon.path,
+        }
+        .hash(hasher);
         if self.active || self.protocol_badge.is_some() {
             self.active.hash(hasher);
             self.protocol_badge.hash(hasher);

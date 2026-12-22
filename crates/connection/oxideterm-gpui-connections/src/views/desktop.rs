@@ -1,3 +1,5 @@
+mod detected_icons;
+pub use detected_icons::SessionIcons;
 use std::{cell::RefCell, rc::Rc};
 
 use super::{ConnectedFtp, SftpConnected, TunnelKind};
@@ -231,6 +233,7 @@ pub struct ConnectionsViewBindings {
 }
 
 pub struct ConnectionsViews {
+    pub session_icons: SessionIcons,
     pub flow: Entity<ConnectionFlowEntity>,
     pub session_manager: Entity<SessionManagerState>,
     oxide_dialogs: Entity<OxideDialogs>,
@@ -252,11 +255,13 @@ impl ConnectionsViews {
     pub fn new(
         bindings: ConnectionsViewBindings,
         environment: ConnectionsEnvironment,
+        store: &oxideterm_connections::ConnectionStore,
         runtime: tokio::runtime::Handle,
         cx: &mut App,
     ) -> Self {
         let flow = cx.new(ConnectionFlowEntity::new);
         let session_manager = cx.new(SessionManagerState::new);
+        let session_icons = SessionIcons::bind(store, &session_manager, cx);
         let dispatch = bindings.dispatch.clone();
         let form_body = cx.new(|cx| {
             ConnectionFormView::new(
@@ -323,6 +328,7 @@ impl ConnectionsViews {
         let batch_menus = new_overlay(ManagerOverlay::BatchMenus);
         Self {
             flow,
+            session_icons,
             session_manager,
             oxide_dialogs,
             batch_dialog,

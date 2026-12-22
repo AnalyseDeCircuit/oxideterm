@@ -468,6 +468,9 @@ impl WorkspaceRuntimeEntity {
             self.node_event_generations.insert(node_id, generation);
         }
         match event {
+            NodeStateEvent::RemoteEnvironmentReady { connection_id } => {
+                Some(NodeRuntimeEffect::RemoteEnvironmentReady { connection_id })
+            }
             NodeStateEvent::ConnectionStatusChanged {
                 connection_id,
                 status,

@@ -142,7 +142,7 @@
       "default_icon": "Standardsymbol",
       "auto_icon": "Automatisch erkennen",
       "custom_icon": "Symbol auswählen",
-      "auto_icon_hint": "Nach dem Verbinden zeigen aktive Sitzungen das Symbol des erkannten Systems. Ist kein passendes Symbol verfügbar, wird ein allgemeines Serversymbol verwendet.",
+      "auto_icon_hint": "Aktive Sitzungen und gespeicherte Verbindungen zeigen das Symbol des Remotesystems. Dieses Gerät merkt sich das zuletzt erkannte Symbol. Bis zur ersten Erkennung erscheint ein allgemeines Serversymbol.",
       "color": "Farbe",
       "icon_color": "Symbolfarbe",
       "icon_background_color": "Symbolhintergrundfarbe",

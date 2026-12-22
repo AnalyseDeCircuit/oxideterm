@@ -142,7 +142,7 @@
       "default_icon": "Icona predefinita",
       "auto_icon": "Rileva automaticamente",
       "custom_icon": "Scegli icona",
-      "auto_icon_hint": "Dopo la connessione, le sessioni attive mostrano l’icona del sistema rilevato. Se non è disponibile un’icona corrispondente, viene usata un’icona server generica.",
+      "auto_icon_hint": "Le sessioni attive e le connessioni salvate mostrano l’icona del sistema remoto. Questo dispositivo ricorda l’ultima icona riconosciuta. Fino al primo riconoscimento viene mostrata un’icona server generica.",
       "color": "Colore",
       "icon_color": "Colore dell’icona",
       "icon_background_color": "Colore di sfondo dell’icona",

@@ -603,6 +603,7 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
                 self.sync_ai_runtime_node_owner(&node_id, &state, cx);
                 self.resume_forward_starts(&node_id, &state, cx);
                 if node_readiness_became_ready(previous.as_ref(), &state) {
+                    self.remember_node_icon(&node_id, cx);
                     // Registry readiness, not shell lifetime, restores shared
                     // forwards and completes the connection trace.
                     self.restore_forwarding_session_for_node(&node_id, cx);
@@ -737,6 +738,7 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
                 self.sync_ai_runtime_node_owner(&node_id, &state, cx);
                 self.resume_forward_starts(&node_id, &state, cx);
                 if node_readiness_became_ready(previous.as_ref(), &state) {
+                    self.remember_node_icon(&node_id, cx);
                     self.restore_forwarding_session_for_node(&node_id, cx);
                     self.workspace_runtime.update(cx, |runtime, cx| {
                         runtime.finish_connection_trace_success(&node_id, cx);
@@ -843,6 +845,10 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
                     cx,
                 );
                 true
+            }
+            runtime_entity::NodeRuntimeEffect::RemoteEnvironmentReady { connection_id } => {
+                self.remote_environment_ready(&connection_id, cx);
+                false
             }
             runtime_entity::NodeRuntimeEffect::TerminalEndpointChanged => {
                 cx.notify();
