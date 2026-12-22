@@ -199,7 +199,11 @@ CC Switch 等直接接受 `command`、`args`、`env` 的客户端，只需要使
 
 ### 查询或取消后台操作
 
-保留后台命令或 SFTP 传输返回的 `operation_ref`。只有发起操作的客户端可用它，且操作所属的工具组仍须启用。
+批量连接已保存的 SSH 主机时，为每次 `nodes_connect` 调用指定 `background: true`。已就绪的节点直接返回 `node_ref`。若返回 `operation_ref`，用它查询进度，等到 `stage` 为 `ready` 后取出 `node_ref`。后台连接最多等待 5 分钟，同步连接最多等待 30 秒。
+
+**设置 → 凭据 → 动态验证码凭据** 中默认开启**避免重复使用验证码**。同时登录的 SSH 连接会按凭据排队，每个周期只自动填写一次。确认服务端允许重复使用同一验证码后，可为该凭据关闭此选项。
+
+保留后台连接、命令或 SFTP 传输返回的 `operation_ref`。只有发起操作的客户端可用它，且操作所属的工具组仍须启用。
 
 1. 用 `{"operation_ref":"<operation_ref>"}` 调用 `mcp_operation`。查看 `stage` 和 `cancellable`；传输还会报告已知的字节数和速度。要分段读取标准输出和标准错误，另用 `command_ref` 调用 `commands_output`。
 2. `cancellable` 为真时，可用相同参数调用 `mcp_cancel_operation`。读取 `cancel_requested`，再查一次操作最终状态。取消不会回滚；`side_effects_may_remain` 为真时检查实际结果，并留意传输返回的 `remote_residue`。

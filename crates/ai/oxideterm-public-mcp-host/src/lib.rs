@@ -10,6 +10,7 @@ pub use profile_requests::{ConsoleProfile, StoreEffect};
 mod history;
 mod host_tools;
 mod model;
+mod node_connect;
 mod recordings;
 pub mod sync_protocol;
 mod terminal_directory;

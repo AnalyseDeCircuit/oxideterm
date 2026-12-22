@@ -173,10 +173,11 @@ impl PublicMcpHost {
                 background.revoke_public_mcp_client_forwards(client);
                 background.revoke_public_mcp_client_file_sessions(client);
                 self.revoke_client_commands(client);
-                self.runtime_handles
-                    .lock()
-                    .nodes
-                    .retain(|_, node| &node.client_ref != client);
+                {
+                    let mut handles = self.runtime_handles.lock();
+                    handles.remove_node_operations(|owner, _| owner == client);
+                    handles.nodes.retain(|_, node| &node.client_ref != client);
+                }
                 let ids = self
                     .terminals
                     .lock()

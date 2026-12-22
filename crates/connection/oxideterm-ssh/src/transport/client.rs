@@ -1298,6 +1298,7 @@ impl SshTransportClient {
                 ));
             }
 
+            let _turn = self.totp_turn(self.config.totp.as_ref()).await?;
             self.report_connection_progress(ConnectionTraceStage::OpeningTransport);
             let stream = open_proxy_tunnel(
                 &parent_pooled.target,
@@ -1634,6 +1635,7 @@ impl SshTransportClient {
             legacy_ssh_compatibility = config.legacy_ssh_compatibility,
             "SSH direct connection starting"
         );
+        let _turn = self.totp_turn(config.totp.as_ref()).await?;
         self.report_connection_progress(ConnectionTraceStage::OpeningTransport);
         let stream: BoxedSshForwardStream = if let Some(proxy_command) = &config.proxy_command {
             if config.upstream_proxy.is_some() {
@@ -1801,12 +1803,14 @@ impl SshTransportClient {
                 via_existing_stream = current_stream.is_some(),
                 "SSH proxy hop connection starting"
             );
+            let turn = self.totp_turn(hop.totp.as_ref()).await?;
             let handle = if let Some(stream) = current_stream.take() {
                 self.connect_proxy_hop_via_stream(hop, stream, audit)
                     .await?
             } else {
                 self.connect_proxy_hop_direct(hop, audit).await?
             };
+            drop(turn);
 
             let (next_host, next_port) = if let Some(next_hop) = chain.get(index + 1) {
                 (next_hop.host.as_str(), next_hop.port)
@@ -1993,6 +1997,7 @@ impl SshTransportClient {
             legacy_ssh_compatibility = self.config.legacy_ssh_compatibility,
             "SSH target connection over proxy stream starting"
         );
+        let _turn = self.totp_turn(self.config.totp.as_ref()).await?;
         let mut handler = NativeClientHandler::new(
             self.config.host.clone(),
             self.config.port,

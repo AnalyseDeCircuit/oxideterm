@@ -93,6 +93,8 @@
       "algorithm": "알고리즘",
       "digits": "자릿수",
       "period": "갱신 주기 (초)",
+      "prevent_reuse": "코드 재사용 방지",
+      "prevent_reuse_hint": "주기마다 코드를 한 번만 사용합니다. 동시에 SSH 로그인을 시도하면 다음 코드를 기다립니다.",
       "enabled": "사용",
       "disabled": "사용 안 함",
       "invalid_secret": "유효한 Base32 비밀 키 또는 TOTP URI를 입력하세요.",

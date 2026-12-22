@@ -70,6 +70,7 @@ pub(crate) struct PublicMcpRuntimeHandles {
 #[derive(Clone)]
 /// Maps a generic operation handle to a typed domain handle without exposing internal IDs.
 pub(crate) enum PublicMcpOperationTarget {
+    NodeConnect(crate::node_connect::NodeConnect),
     Discovery(crate::DiscoveryTerminalOpen),
     Command(CommandRef),
     Transfer(TransferRef),
@@ -302,7 +303,9 @@ impl PublicMcpHost {
         *self.admission.lock() = suspended;
         if suspended {
             self.discovery_directories.lock().clear();
-            self.runtime_handles.lock().operations.retain(|_, record| {
+            let mut handles = self.runtime_handles.lock();
+            handles.remove_node_operations(|_, _| true);
+            handles.operations.retain(|_, record| {
                 if let PublicMcpOperationTarget::Discovery(open) = &record.target {
                     open.cancel();
                     return false;
@@ -324,11 +327,13 @@ impl PublicMcpHost {
         if self.handle_cleanup.is_none() {
             let history = self.history.clone();
             let sync_handles = self.sync_handles.clone();
+            let handles = self.runtime_handles.clone();
             self.handle_cleanup = Some(runtime.spawn(async move {
                 loop {
                     tokio::time::sleep(Duration::from_secs(15)).await;
                     history.lock().expire(Instant::now());
                     sync_handles.lock().expire_sync_handles();
+                    handles.lock().expire_node_operations();
                 }
             }));
         }
@@ -385,6 +390,7 @@ impl PublicMcpHost {
         self.state.artifacts.revoke_client(client_ref);
         let (leases, cancellations) = {
             let mut handles = self.runtime_handles.lock();
+            handles.remove_node_operations(|client, _| client == client_ref);
             let node_refs = handles
                 .nodes
                 .iter()

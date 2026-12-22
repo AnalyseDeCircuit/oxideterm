@@ -92,6 +92,8 @@
 
 `nodes_connect` 为客户端取得受 NodeRouter 管理的 SSH 节点租约。终端、SFTP 和端口转发分别管理自己的通道。Host Tools 使用客户端已有的节点租约。
 
+批量连接或需要等待动态验证码时，可指定 `background: true`。若返回 `operation_ref`，用 `mcp_operation` 查询 `kind: "node_connect"` 的操作。进行中的阶段为 `queued`、`connecting` 或 `authenticating`。只有 `ready` 返回 `node_ref`，其他终态为 `failed` 和 `cancelled`。查询不会延长 5 分钟等待期限。取消只撤销本次等待，其他消费者仍可使用共享连接。终态保留 15 分钟，过期时释放未领取的租约。
+
 | 资源 | 每客户端上限 | 全局上限 |
 |---|---:|---:|
 | SSH 节点租约，含等待连接的节点 | 32 | 128 |
@@ -119,7 +121,7 @@
 | `mcp_request_access` | 基础 / W / 新授权须确认 | `groups` | 按需模式下经用户确认后启用额外工具组。免审模式只报告已授权或要求在设置中启用，不会弹出审批。 |
 | `mcp_access_state` | 基础 / D / 否 | 无 | 当前客户端的模式、已授予组、全部可选组，以及自己的授权请求状态。 |
 | `mcp_revoke_access` | 基础 / W / 否 | `groups` | 客户端主动关闭自己的工具组，立即收回该组对应的待批准动作、操作和运行时句柄。基础组不可撤销。 |
-| `mcp_operation` | 基础 / D / 否 | `operation_ref` | 查询后台命令、SFTP 传输或发现终端打开操作的阶段、可取消性、脱敏错误与产出句柄。仍会重新检查创建该操作的原工具组。 |
+| `mcp_operation` | 基础 / D / 否 | `operation_ref` | 查询后台节点连接、命令、SFTP 传输或发现终端打开操作的阶段、可取消性、脱敏错误与产出句柄。仍会重新检查创建该操作的原工具组。 |
 | `mcp_cancel_operation` | 基础 / W / 否 | `operation_ref` | 返回 `operation_ref`、`cancel_requested` 和 `undo_ref: null`。命令和 SFTP 传输另返回 `side_effects_may_remain`。取消发现终端打开操作只对尚未交付的终端有效。 |
 | `mcp_revert` | 基础 + 原工具组 / X / 必须 | `undo_ref` | 接受云同步本地 apply 返回的 `undo_ref`，同时要求云同步组。本地状态已变更时返回冲突。 |
 | `mcp_audit_search` | 审计读取 / R / 否 | `after_ms?`、`before_ms?`、`tool?`、`target_ref?`、`cursor?`、`limit?` | 返回本客户端的 `records` 和可选的 `next_cursor`。记录含审计引用、工具名、目标摘要哈希、授权方式、结果状态和时间。每页默认 50 条，范围 1–200 条。 |
@@ -135,7 +137,7 @@
 | `credentials_status` | 凭据管理 / D / 否 | `connection_ref` | 返回 `connection_ref`、配置 `revision` 和 `slots`。每个槽含种类、是否可写、是否已配置和来源，不返回秘密值或存储键。 |
 | `credentials_store` | 凭据管理 / X / 必须 | `connection_ref`、`slot`、`new_secret` | 将新值写入指定受保护槽，返回 `connection_ref`、`slot`、`stored` 和 `revision`。 |
 | `credentials_forget` | 凭据管理 / X / 必须 | `connection_ref`、`slot` | 删除指定受保护槽中的凭据，返回 `connection_ref`、`slot`、`forgotten` 和 `revision`。 |
-| `nodes_connect` | 节点会话 / X / 必须 | `connection_ref` | 仅从已保存的 SSH 配置经 NodeRouter 建立或复用物理 node，等待节点就绪最多 30 秒。成功返回 `node_ref` 和 `state: "ready"`。 |
+| `nodes_connect` | 节点会话 / X / 必须 | `connection_ref`、`background?` | 从已保存的 SSH 配置经 NodeRouter 建立或复用节点。默认同步等待最多 30 秒。就绪时返回 `node_ref` 和 `state: "ready"`。指定 `background: true` 且尚未就绪时返回 `operation_ref`，后台等待最多 5 分钟。 |
 | `nodes_inspect` | 节点会话 / R / 否 | `node_ref` | 返回 readiness 与当前主机、端口、用户名投影。不返回 NodeId、pool key、transport 或内部拓扑身份。 |
 | `nodes_release` | 节点会话 / W / 否 | `node_ref` | 释放该客户端的节点租约。其他消费者仍可保留节点。 |
 | `nodes_disconnect` | 节点会话 / X / 必须 | `node_ref` | 显式断开指定节点及其子节点，撤销依赖句柄、关闭对应标签并停止转发和后台任务。级联范围由 NodeRouter 的真实父子关系决定，不接受客户端自定义内部节点范围。 |

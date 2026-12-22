@@ -40,11 +40,17 @@ pub struct TotpCredential {
     pub name: String,
     pub parameters: TotpParameters,
     pub prompt_pattern: String,
+    #[serde(default = "default_prevent_reuse")]
+    pub prevent_reuse: bool,
     pub enabled: bool,
     pub updated_at: chrono::DateTime<chrono::Utc>,
     pub secret_revision: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(crate) secret_reference: String,
+}
+
+fn default_prevent_reuse() -> bool {
+    true
 }
 
 impl TotpCredential {
@@ -183,6 +189,20 @@ pub struct TotpReplayTracker {
 }
 
 impl TotpReplayTracker {
+    /// Admission must not consume a period before the server actually requests a code.
+    pub fn remaining_wait(
+        &self,
+        credential_id: &str,
+        period_secs: u64,
+        now: Duration,
+    ) -> Option<Duration> {
+        let last = *self.last_consumed_steps.lock().get(credential_id)?;
+        let next = last.saturating_add(1).saturating_mul(period_secs.max(1));
+        Duration::from_secs(next)
+            .checked_sub(now)
+            .filter(|d| !d.is_zero())
+    }
+
     pub fn try_claim_step(
         &self,
         credential_id: &str,

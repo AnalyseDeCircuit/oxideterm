@@ -93,6 +93,8 @@
       "algorithm": "Algorithm",
       "digits": "Digits",
       "period": "Period (seconds)",
+      "prevent_reuse": "Prevent code reuse",
+      "prevent_reuse_hint": "Use each code once. Concurrent SSH logins wait for the next code.",
       "enabled": "Enabled",
       "disabled": "Disabled",
       "invalid_secret": "Enter a valid Base32 secret or TOTP URI.",

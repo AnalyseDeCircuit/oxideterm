@@ -277,6 +277,8 @@ pub struct NodeTransportAttemptId(u64);
 
 #[derive(Debug)]
 struct NodeTransportAttempt {
+    progress: Option<tokio::sync::watch::Sender<oxideterm_ssh::ConnectionChainProgress>>,
+    observer_cleanup: Option<Task<()>>,
     discovery_restore: Option<ReconnectSnapshot>,
     id: NodeTransportAttemptId,
     connection_id: String,
@@ -325,6 +327,7 @@ pub enum ConnectionChainAdvance {
 
 #[derive(Debug)]
 struct ConnectionChainRun {
+    observer_cleanup: Option<Task<()>>,
     next_index: usize,
     parent_handoff: Option<ConnectionConsumerLease>,
     trace_plan: Arc<ConnectionTracePlan>,

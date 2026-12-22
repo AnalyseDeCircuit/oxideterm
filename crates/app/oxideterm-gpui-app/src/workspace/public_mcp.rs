@@ -427,6 +427,11 @@ impl WorkspaceApp {
                         )));
                         return;
                     }
+                    if step.status == oxideterm_ssh::ConnectionTraceStatus::Running {
+                        self.workspace_runtime.update(cx, |runtime, cx| {
+                            runtime.cancel_chain_when_unobserved(cx);
+                        });
+                    }
                     chain = Some(rx);
                     expansion.target_node_id
                 }
@@ -440,11 +445,17 @@ impl WorkspaceApp {
         } else {
             self.materialize_ssh_root_node(config, title, Some(connection_id.clone()))
         };
-        if chain.is_none() && !self.ensure_node_connection_started(&node_id, cx) {
-            request.finish(ToolEnvelope::failed(
-                "The SSH node could not start connecting",
-            ));
-            return;
+        if chain.is_none() {
+            let started_here = !self.node_connection_is_active_or_connecting(&node_id);
+            if !self.ensure_node_connection_started(&node_id, cx) {
+                request.finish(ToolEnvelope::failed(
+                    "The SSH node could not start connecting",
+                ));
+                return;
+            }
+            chain = self.workspace_runtime.update(cx, |runtime, cx| {
+                runtime.observe_node_attempt(&node_id, started_here, cx)
+            });
         }
 
         self.public_mcp

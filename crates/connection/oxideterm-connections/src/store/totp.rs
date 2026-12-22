@@ -17,14 +17,20 @@ mod tests {
     const SEED: &str = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
 
     fn credential(store: &mut ConnectionStore) -> String {
+        credential_with_policy(store, true)
+    }
+
+    fn credential_with_policy(store: &mut ConnectionStore, prevent_reuse: bool) -> String {
         store
-            .save_totp_credential(
+            .save_totp_credential_with_connections(
                 None,
                 "JumpServer",
                 Some(&SecretString::from(SEED)),
                 TotpParameters::default(),
                 DEFAULT_TOTP_PROMPT,
                 true,
+                prevent_reuse,
+                None,
             )
             .unwrap()
     }
@@ -104,6 +110,14 @@ mod tests {
         let path = directory.path().join("connections.json");
         let mut store = ConnectionStore::load(&path).unwrap();
         let id = credential(&mut store);
+        let revision = store.totp_credentials()[0].secret_revision.clone();
+        let mut legacy = serde_json::to_value(&store.totp_credentials()[0]).unwrap();
+        legacy.as_object_mut().unwrap().remove("prevent_reuse");
+        assert!(
+            serde_json::from_value::<TotpCredential>(legacy)
+                .unwrap()
+                .prevent_reuse
+        );
         let other = credential(&mut store);
         let keep = connection(&mut store, &id, "Keep");
         let remove = connection(&mut store, &id, "Remove");
@@ -118,10 +132,22 @@ mod tests {
                 TotpParameters::default(),
                 DEFAULT_TOTP_PROMPT,
                 true,
+                false,
                 Some(&selection),
             )
             .unwrap();
         let saved = ConnectionStore::load(&path).unwrap();
+        let edited = saved.totp_binding(Some(&id)).unwrap().metadata().unwrap();
+        assert!(!edited.prevent_reuse);
+        assert_eq!(edited.secret_revision, revision);
+        assert!(
+            saved
+                .totp_binding(Some(&other))
+                .unwrap()
+                .metadata()
+                .unwrap()
+                .prevent_reuse
+        );
         for (connection_id, expected) in [
             (&keep, Some(id.as_str())),
             (&remove, None),
@@ -146,6 +172,7 @@ mod tests {
                 None,
                 TotpParameters::default(),
                 DEFAULT_TOTP_PROMPT,
+                true,
                 true,
                 Some(&missing),
             ),
@@ -181,6 +208,7 @@ mod tests {
                 TotpParameters::default(),
                 DEFAULT_TOTP_PROMPT,
                 true,
+                false,
                 Some(&HashSet::new()),
             ),
             Err(TotpError::SaveFailed)
@@ -213,7 +241,7 @@ mod tests {
     fn totp_shared_credential_sync_preserves_selection_and_seed_revision() {
         let directory = tempfile::tempdir().unwrap();
         let mut source = ConnectionStore::load(directory.path().join("source.json")).unwrap();
-        let id = credential(&mut source);
+        let id = credential_with_policy(&mut source, false);
         let owner = connection(&mut source, &id, "One");
         connection(&mut source, &id, "Two");
         let selection = CredentialSyncSelection {
@@ -239,6 +267,7 @@ mod tests {
             .apply_saved_connections_snapshot(snapshot, SavedConnectionsConflictStrategy::Replace)
             .unwrap();
         let binding = target.totp_binding(Some(&id)).unwrap();
+        assert!(!binding.metadata().unwrap().prevent_reuse);
         assert!(matches!(binding.resolve(), Err(TotpError::Unavailable)));
         let mut skipped = target
             .prepare_profile_credentials(&secrets, &Default::default(), &mut None)
@@ -291,7 +320,7 @@ mod tests {
         use crate::oxide_file::*;
         let directory = tempfile::tempdir().unwrap();
         let mut source = ConnectionStore::load(directory.path().join("source.json")).unwrap();
-        let id = credential(&mut source);
+        let id = credential_with_policy(&mut source, false);
         let owners = vec![
             connection(&mut source, &id, "One"),
             connection(&mut source, &id, "Two"),
@@ -340,6 +369,7 @@ mod tests {
                 [Some(id.as_str()), Some(id.as_str())]
             );
             let resolved = target.totp_resolver().resolve(&id);
+            assert!(!target.totp_credentials()[0].prevent_reuse);
             if import_secrets {
                 assert_eq!(resolved.unwrap().1.generate(59).as_str(), "287082");
             } else {
@@ -475,6 +505,11 @@ impl ConnectionStore {
         prompt_pattern: &str,
         enabled: bool,
     ) -> Result<String, TotpError> {
+        let prevent_reuse = self
+            .totp_credentials()
+            .iter()
+            .find(|entry| Some(entry.id.as_str()) == id)
+            .is_none_or(|entry| entry.prevent_reuse);
         self.save_totp_credential_with_connections(
             id,
             name,
@@ -482,6 +517,7 @@ impl ConnectionStore {
             parameters,
             prompt_pattern,
             enabled,
+            prevent_reuse,
             None,
         )
     }
@@ -496,6 +532,7 @@ impl ConnectionStore {
         parameters: TotpParameters,
         prompt_pattern: &str,
         enabled: bool,
+        prevent_reuse: bool,
         connection_ids: Option<&HashSet<String>>,
     ) -> Result<String, TotpError> {
         let audit = oxideterm_audit::AuditOperation::begin(
@@ -551,6 +588,7 @@ impl ConnectionStore {
                     .as_ref()
                     .map_or(parameters, TotpGenerator::parameters),
                 prompt_pattern: prompt_pattern.into(),
+                prevent_reuse,
                 enabled,
                 updated_at: Utc::now(),
                 secret_revision,

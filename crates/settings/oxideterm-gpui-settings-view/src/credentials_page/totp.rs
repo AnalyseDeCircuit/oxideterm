@@ -439,6 +439,24 @@ impl CredentialPage<'_> {
             ));
             rows.push(
                 self.setting_row(
+                    "settings_view.totp.prevent_reuse",
+                    "settings_view.totp.prevent_reuse_hint",
+                    switch(tokens, "totp-prevent-reuse", "", draft.prevent_reuse)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            self.select(|settings, cx| {
+                                if let Some(draft) = &mut settings.totp_draft {
+                                    draft.prevent_reuse = !draft.prevent_reuse;
+                                    cx.notify();
+                                }
+                            }),
+                        )
+                        .into_any_element(),
+                    cx,
+                ),
+            );
+            rows.push(
+                self.setting_row(
                     "settings_view.totp.enabled",
                     "",
                     switch(tokens, "totp-enabled", "", enabled)

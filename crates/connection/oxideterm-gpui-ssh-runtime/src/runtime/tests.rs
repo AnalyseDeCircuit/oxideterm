@@ -151,6 +151,8 @@ fn register_test_node_transport_attempt(
     entity.node_transport_attempts.insert(
         node_id.clone(),
         NodeTransportAttempt {
+            progress: None,
+            observer_cleanup: None,
             discovery_restore: None,
             id: attempt_id,
             connection_id: connection_id.to_string(),
@@ -376,12 +378,53 @@ fn runtime_effect_delivery_is_exact_once_across_a_bounded_backlog(cx: &mut TestA
 }
 
 #[gpui::test]
+fn node_connect_observers_share_progress_and_only_cancel_their_own_attempt(
+    cx: &mut TestAppContext,
+) {
+    let entity = test_runtime_entity(cx);
+    let node = NodeId::new("direct");
+    let (owner, joined) = entity.update(cx, |entity, cx| {
+        entity
+            .node_router
+            .upsert_node(node.clone(), SshConfig::default());
+        assert!(entity.try_lock_connecting_node(&node));
+        let attempt_id = register_test_node_transport_attempt(entity, &node, "unbound");
+        let owner = entity.observe_node_attempt(&node, true, cx).unwrap();
+        let joined = entity.observe_node_attempt(&node, false, cx).unwrap();
+        entity.reduce_reconnect_worker_result(
+            ReconnectWorkerResult::NodeConnectionProgress {
+                node_id: node.clone(),
+                stage: ConnectionTraceStage::Authentication,
+                attempt_id,
+            },
+            cx,
+        );
+        (owner, joined)
+    });
+    assert_eq!(joined.borrow().stage, ConnectionTraceStage::Authentication);
+    drop(owner);
+    cx.run_until_parked();
+    assert!(entity.read_with(cx, |runtime, _| runtime.node_has_in_flight_transport(&node)));
+    drop(joined);
+    cx.run_until_parked();
+    let observer = entity.update(cx, |runtime, cx| {
+        assert!(!runtime.has_session_connection_work(&node));
+        register_test_node_transport_attempt(runtime, &node, "manual");
+        runtime.observe_node_attempt(&node, false, cx).unwrap()
+    });
+    drop(observer);
+    cx.run_until_parked();
+    assert!(entity.read_with(cx, |runtime, _| runtime.node_has_in_flight_transport(&node)));
+}
+
+#[gpui::test]
 fn reconnect_failure_is_redacted_before_it_becomes_a_typed_effect(cx: &mut TestAppContext) {
     let entity = test_runtime_entity(cx);
     entity.update(cx, |entity, cx| {
         let node_id = NodeId::new("node-a");
         let connection_id = "connection-a";
         let attempt_id = register_test_node_transport_attempt(entity, &node_id, connection_id);
+        let progress = entity.observe_node_attempt(&node_id, false, cx).unwrap();
         let effect = entity
             .reduce_reconnect_worker_result(
                 ReconnectWorkerResult::NodeConnectFailed {
@@ -395,6 +438,7 @@ fn reconnect_failure_is_redacted_before_it_becomes_a_typed_effect(cx: &mut TestA
                 cx,
             )
             .expect("current worker result");
+        assert_eq!(progress.borrow().status, ConnectionTraceStatus::Failed);
 
         assert!(matches!(
             effect,

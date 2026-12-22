@@ -93,6 +93,8 @@
       "algorithm": "Algoritmo",
       "digits": "Dígitos",
       "period": "Período (segundos)",
+      "prevent_reuse": "Evitar reutilizar códigos",
+      "prevent_reuse_hint": "Cada código é usado uma única vez. Acessos SSH simultâneos aguardam o próximo código.",
       "enabled": "Ativada",
       "disabled": "Desativada",
       "invalid_secret": "Insira uma chave Base32 ou um URI TOTP válido.",

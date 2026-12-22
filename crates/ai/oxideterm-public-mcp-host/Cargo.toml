@@ -44,6 +44,7 @@ oxideterm-terminal.workspace = true
 image.workspace = true
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 oxideterm-x11-forwarding.workspace = true
 rand10.workspace = true
 russh.workspace = true

@@ -1922,7 +1922,7 @@ fn tool_definitions() -> Vec<ToolDefinition> {
         ),
         define_tool::<ConnectNodeArgs>(
             "nodes_connect",
-            "Connect or acquire a physical SSH node through OxideTerm's NodeRouter.",
+            "Connect or acquire an SSH node. Use background=true for batches or MFA. Returns node_ref when ready, otherwise poll the returned operation_ref with mcp_operation. Omit background to wait up to 30 seconds.",
             ToolGroup::NodeSession,
             false,
             true,
@@ -3333,6 +3333,15 @@ mod tests {
                 definition.tool.name
             );
         }
+
+        let connect = schema_object::<ConnectNodeArgs>();
+        assert_eq!(connect["properties"]["background"]["type"], "boolean");
+        assert_eq!(connect["required"], json!(["connection_ref"]));
+        let legacy: ConnectNodeArgs = serde_json::from_value(json!({
+            "connection_ref": crate::ConnectionRef::new()
+        }))
+        .unwrap();
+        assert!(!legacy.background);
 
         for schema in [
             schema_object::<RecordingsControlArgs>(),
