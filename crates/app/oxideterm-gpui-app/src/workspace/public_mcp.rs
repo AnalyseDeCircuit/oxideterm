@@ -9,7 +9,7 @@ use oxideterm_public_mcp_host::{
     PublicMcpWindowRequest, finish_serialized,
 };
 
-use super::WorkspaceApp;
+use super::{NodeId, WorkspaceApp};
 
 mod addons;
 mod cloud_sync;
@@ -387,6 +387,19 @@ impl WorkspaceApp {
         );
     }
 
+    fn workspace_needs_node_connection(&self, node: &NodeId) -> bool {
+        self.ssh_tunnels.has_pending_start(node)
+            || self.sftp_tab_nodes.values().any(|bound| bound == node)
+            || self.embedded_sftp_node_id.as_ref() == Some(node)
+            || self
+                .sftp_transfer_manager
+                .has_unfinished_transfer_for_node(&node.0)
+            || self
+                .forwarding_service
+                .manager_for_node(node)
+                .is_some_and(|m| m.active_forward_count() > 0)
+    }
+
     fn handle_public_mcp_connect_node(&mut self, request: DomainRequest, cx: &mut Context<Self>) {
         let (connection_id, title, config) = match self.public_mcp.prepare_node_connection(
             &request,
@@ -429,7 +442,15 @@ impl WorkspaceApp {
                     }
                     if step.status == oxideterm_ssh::ConnectionTraceStatus::Running {
                         self.workspace_runtime.update(cx, |runtime, cx| {
-                            runtime.cancel_chain_when_unobserved(cx);
+                            if runtime.connection_chain_next_step().is_some_and(|step| {
+                                !step
+                                    .trace_plan
+                                    .node_ids
+                                    .iter()
+                                    .any(|id| self.workspace_needs_node_connection(id))
+                            }) {
+                                runtime.cancel_chain_when_unobserved(cx);
+                            }
                         });
                     }
                     chain = Some(rx);
@@ -447,14 +468,16 @@ impl WorkspaceApp {
         };
         if chain.is_none() {
             let started_here = !self.node_connection_is_active_or_connecting(&node_id);
-            if !self.ensure_node_connection_started(&node_id, cx) {
+            // MCP observes its own request rather than claiming a workspace start.
+            if !self.ensure_node_connection_started_for_open(&node_id, None, cx) {
                 request.finish(ToolEnvelope::failed(
                     "The SSH node could not start connecting",
                 ));
                 return;
             }
+            let exclusive = started_here && !self.workspace_needs_node_connection(&node_id);
             chain = self.workspace_runtime.update(cx, |runtime, cx| {
-                runtime.observe_node_attempt(&node_id, started_here, cx)
+                runtime.observe_node_attempt(&node_id, exclusive, cx)
             });
         }
 

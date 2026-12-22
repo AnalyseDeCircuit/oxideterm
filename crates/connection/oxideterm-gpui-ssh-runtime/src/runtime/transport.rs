@@ -253,6 +253,19 @@ impl WorkspaceRuntimeEntity {
         Ok(())
     }
 
+    /// Once a workspace action joins a pending MCP login, the runtime owns it
+    /// through completion. That action may not acquire its channel until Ready.
+    pub fn retain_node_attempt_for_workspace(&mut self, node_id: &NodeId) {
+        if let Some(attempt) = self.node_transport_attempts.get_mut(node_id) {
+            attempt.observer_cleanup = None;
+        }
+        if let Some(chain) = &mut self.active_connection_chain
+            && chain.trace_plan.node_ids.contains(node_id)
+        {
+            chain.observer_cleanup = None;
+        }
+    }
+
     /// Observe direct attempts without putting independent nodes behind the multi-hop lock.
     pub fn observe_node_attempt(
         &mut self,
@@ -265,7 +278,8 @@ impl WorkspaceRuntimeEntity {
             tokio::sync::watch::channel(oxideterm_ssh::ConnectionChainProgress::queued(1)).0
         });
         let rx = tx.subscribe();
-        if started_here {
+        // Re-arm a closing observer if another MCP waiter joined before cleanup ran.
+        if started_here || attempt.observer_cleanup.is_some() {
             let node_id = node_id.clone();
             let tx = tx.clone();
             attempt.observer_cleanup = Some(cx.spawn(async move |runtime, cx| {
@@ -275,6 +289,7 @@ impl WorkspaceRuntimeEntity {
                         && runtime
                             .node_transport_attempts
                             .get(&node_id)
+                            .filter(|attempt| attempt.observer_cleanup.is_some())
                             .and_then(|attempt| attempt.progress.as_ref())
                             .is_some_and(|current| current.same_channel(&tx))
                         && !runtime.has_other_connection_work(&node_id)
@@ -301,7 +316,8 @@ impl WorkspaceRuntimeEntity {
                 let Some(chain) = runtime.active_connection_chain.as_ref() else {
                     return;
                 };
-                if !tx.is_closed()
+                if chain.observer_cleanup.is_none()
+                    || !tx.is_closed()
                     || !chain
                         .progress
                         .as_ref()

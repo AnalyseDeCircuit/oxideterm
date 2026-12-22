@@ -415,6 +415,35 @@ fn node_connect_observers_share_progress_and_only_cancel_their_own_attempt(
     drop(observer);
     cx.run_until_parked();
     assert!(entity.read_with(cx, |runtime, _| runtime.node_has_in_flight_transport(&node)));
+
+    // A deferred workspace consumer can join after MCP starts and before a lease exists.
+    let adopted = NodeId::new("adopted");
+    let owner = entity.update(cx, |runtime, cx| {
+        register_test_node_transport_attempt(runtime, &adopted, "shared");
+        let owner = runtime.observe_node_attempt(&adopted, true, cx).unwrap();
+        runtime.retain_node_attempt_for_workspace(&adopted);
+        owner
+    });
+    drop(owner);
+    cx.run_until_parked();
+    assert!(entity.read_with(cx, |runtime, _| {
+        runtime.node_has_in_flight_transport(&adopted)
+    }));
+
+    let target = NodeId::new("forward-target");
+    let (tx, rx) = tokio::sync::watch::channel(oxideterm_ssh::ConnectionChainProgress::queued(1));
+    entity.update(cx, |runtime, cx| {
+        let plan = runtime.new_connection_trace_plan(
+            ConnectionTraceMode::Connect,
+            vec![NodeId::new("jump"), target.clone()],
+        );
+        assert!(runtime.try_begin_connection_chain(plan, Some(tx)));
+        runtime.cancel_chain_when_unobserved(cx);
+        runtime.retain_node_attempt_for_workspace(&target);
+    });
+    drop(rx);
+    cx.run_until_parked();
+    assert!(entity.read_with(cx, |runtime, _| runtime.connection_chain_contains(&target)));
 }
 
 #[gpui::test]

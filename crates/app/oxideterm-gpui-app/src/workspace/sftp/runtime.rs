@@ -570,6 +570,9 @@ impl WorkspaceApp {
         if !self.node_allows_sftp(&node_id) {
             return;
         }
+        self.workspace_runtime.update(cx, |runtime, _| {
+            runtime.retain_node_attempt_for_workspace(&node_id)
+        });
         let _scope = self.enter_sftp_surface(SftpSurfaceId::Sidebar);
         // An explicit request for another server stays visible until the user enables following.
         self.embedded_sftp_pinned = self.active_ssh_terminal_node_id(cx).as_ref() != Some(&node_id);
@@ -729,6 +732,9 @@ impl WorkspaceApp {
         if !self.node_allows_sftp(node_id) {
             return;
         }
+        self.workspace_runtime.update(cx, |runtime, _| {
+            runtime.retain_node_attempt_for_workspace(node_id)
+        });
         self.bind_sftp_surface_lease(SftpSurfaceId::Tab(tab_id), node_id);
         self.ensure_sftp_page(tab_id, cx);
         let _scope = self.enter_sftp_surface(SftpSurfaceId::Tab(tab_id));
