@@ -105,13 +105,13 @@ Shell integration marks where a prompt begins, where you enter a command, and wh
 
 #### Enable Shell Integration
 
-In **Settings → Terminal → Shell Integration & Triggers**, turn on **Working Directory Awareness**. OxideTerm prepares hooks for supported local shells when you open a new terminal. If your shell already emits supported markers, OxideTerm can read them without another set of hooks.
+In **Settings → Terminal → Highlight & Triggers → Terminal Awareness**, turn on **Working Directory Awareness**. OxideTerm prepares hooks for supported local shells when you open a new terminal. If your shell already emits supported markers, OxideTerm can read them without another set of hooks.
 
 #### Install or Update SSH Shell Integration
 
 1. Open the target SSH terminal.
-2. Go to **Settings → Terminal → Shell Integration & Triggers → Remote Shell Integration**, then click **Check status**.
-3. Install, update, or repair the integration as indicated. The deployment policy can ask when needed, install automatically, or leave installation to you.
+2. Go to **Settings → Terminal → Highlight & Triggers → Remote Shell Integration**, then click **Check status**.
+3. Install, update, or repair the integration as indicated. Under **Terminal Awareness** on the same page, set **Deployment policy** to **Ask when needed**, **Always enable**, or **Do not install**.
 4. **Open a new SSH terminal afterward.** Existing shells keep their current hooks; updating files does not reload them.
 5. Run a command that produces several lines and finishes, then try its folding control.
 
@@ -140,7 +140,7 @@ Folding needs reliable command-start, output-start, and completion boundaries an
 
 ### Terminal Triggers
 
-Use a trigger to react to new terminal output or make matching text interactive. Open **Settings → Terminal → Shell Integration & Triggers → Terminal Triggers → Add rule**.
+Use a trigger to react to new terminal output or make matching text interactive. Open **Settings → Terminal → Highlight & Triggers → Terminal Triggers → Add rule**.
 
 #### Create a Rule
 
@@ -317,6 +317,20 @@ For remote browsing, uploads, downloads, and previews, open SFTP for the intende
 When a connection is unstable, pause large transfers and reconnect before retrying. Saved connection state and transfer state are separate; a failed transfer should not require deleting the connection.
 
 To jump to your terminal's working directory, use **Go to terminal directory** beside the remote SFTP refresh button. The default shortcut is **Command+Shift+G** on macOS or **Ctrl+Shift+G** on Windows and Linux; you can change it in **Settings → Keybindings**. The action uses the active terminal on the same server, or that server's most recently used terminal when the SFTP page is active. It is also available in detached SFTP windows. The button is disabled until a terminal directory is known. Changing directories in the terminal does not change the folder shown in SFTP.
+
+### SFTP access when opening an SSH terminal
+
+By default, opening an SSH terminal leaves the SFTP panel closed. Remote Shell integration can still use SFTP in the background.
+
+| Goal | Action |
+| --- | --- |
+| Keep the SFTP panel closed by default | In **Settings → SFTP Transfer → Opening & Transfer Method**, turn off **Auto-open SFTP on SSH connect**. This applies only to connections set to **Follow global setting**. |
+| Set a preference for one host | Edit the connection. Under **SSH Options → Open SFTP panel with the connection**, select **Never** or **Always** and save. Both override the global setting. |
+| Open both for this session only | Leave **Enable SFTP file browser** on and Ctrl-click **Connect** or **New Terminal**. You can also open SFTP manually after connecting. |
+
+**Why does the server still log SFTP requests?** With **Working Directory Awareness** on, the default **Ask when needed** policy checks the remote Shell integration over SFTP before deciding whether to prompt you to install or update it.
+
+To skip this background check, go to **Settings → Terminal → Highlight & Triggers → Terminal Awareness** and set **Deployment policy** to **Do not install**. This applies to new SSH terminals on all hosts. Existing shell hooks stay in place, and actions such as opening the file browser can still use SFTP.
 
 ### Transfer files through a terminal
 

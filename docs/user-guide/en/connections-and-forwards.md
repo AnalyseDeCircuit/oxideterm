@@ -181,6 +181,8 @@ Typical flow:
 4. Wait for the SSH node and terminal tab to become live.
 5. If needed, open SFTP, IDE, Host Tools, or forwarding from the same connected node.
 
+To control whether the SFTP panel opens with the terminal or to skip the background check for remote Shell integration, see [SFTP access when opening an SSH terminal](desktop.md#sftp-access-when-opening-an-ssh-terminal).
+
 For unstable hosts, keep Connection Monitor open while testing. It shows whether a node is connected, connecting, stale, or unavailable.
 
 ## Host Tools
