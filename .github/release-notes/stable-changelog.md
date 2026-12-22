@@ -53,6 +53,16 @@ corresponding GitHub Release.
 - **Selection, search, and link hover**: Dragging a selection, stepping through matches, or hovering over a link updates the affected highlights and reuses drawing commands for unchanged rows. Search also reuses position mappings for long lines and folded regions.
 - **Busy and idle sessions**: During sustained output, the focused pane gets priority when retrying screen updates. Idle sessions release unused reader resources. Fixed a missing final frame at the end of recording playback.
 
+**OxideTerm 2.5.7 plain-text benchmark:** the `plain` workload processes **16 MiB**, with **1 warm-up and 3 measured runs**. The table reports the median elapsed time and median throughput. Run time: **2026-12-22 15:55:05 UTC**.
+
+| Workload | Median elapsed time (ms) | Median throughput (MiB/s) |
+| --- | ---: | ---: |
+| Plain text (`plain`) | 53.740 | 297.729 |
+
+The chart places this `plain` result alongside the previously recorded benchmarks, with 2.5.7 highlighted in deep blue. These measurements cover process-to-PTY throughput, not frame rate or GPU presentation.
+
+![OxideTerm plain text terminal throughput comparison through 2.5.7](https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm/main/.github/release-notes/assets/terminal-performance-2.5.7-comparison.png)
+
 #### ⌨️ Terminal input and shortcuts
 
 - **Shortcut priority**: Choose **Terminal first** in **Settings → Keybindings** to use `Ctrl+W` in Bash to delete the previous word instead of closing the tab. **App first** remains the default. Choose **Custom** to decide which `Ctrl + letter` shortcuts go to the terminal when it has focus. ([#991](https://github.com/AnalyseDeCircuit/oxideterm/issues/991))

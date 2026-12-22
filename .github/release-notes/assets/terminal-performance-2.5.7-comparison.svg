@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="560" viewBox="0 0 1120 560">
+  <title>OxideTerm 2.5.7 plain text terminal throughput comparison</title>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "DejaVu Sans", sans-serif; }
+  </style>
+  <rect x="0" y="0" width="1120" height="560" fill="#f8fafc"/>
+  <text x="84" y="46" font-size="24" font-weight="700" fill="#1e293b">OxideTerm 2.5.7 terminal throughput (plain text)</text>
+  <text x="84" y="72" font-size="13" fill="#64748b">16 MiB plain fixture · 1 warm-up · median of 3 measured runs · higher is better</text>
+
+  <line x1="84" y1="446.00" x2="1092" y2="446.00" stroke="#94a3b8" stroke-width="1"/>
+  <text x="74" y="450.00" font-size="12" text-anchor="end" fill="#475569">0</text>
+  <line x1="84" y1="395.39" x2="1092" y2="395.39" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="74" y="399.39" font-size="12" text-anchor="end" fill="#475569">50</text>
+  <line x1="84" y1="344.79" x2="1092" y2="344.79" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="74" y="348.79" font-size="12" text-anchor="end" fill="#475569">100</text>
+  <line x1="84" y1="294.18" x2="1092" y2="294.18" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="74" y="298.18" font-size="12" text-anchor="end" fill="#475569">150</text>
+  <line x1="84" y1="243.58" x2="1092" y2="243.58" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="74" y="247.58" font-size="12" text-anchor="end" fill="#475569">200</text>
+  <line x1="84" y1="192.97" x2="1092" y2="192.97" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="74" y="196.97" font-size="12" text-anchor="end" fill="#475569">250</text>
+  <line x1="84" y1="142.36" x2="1092" y2="142.36" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="74" y="146.36" font-size="12" text-anchor="end" fill="#475569">300</text>
+  <rect x="84" y="112" width="1008" height="334" fill="none" stroke="#94a3b8" stroke-width="1"/>
+  <text x="26" y="279.0" font-size="12.5" fill="#1e293b" text-anchor="middle" transform="rotate(-90 26 279.0)">Median throughput (MiB/s)</text>
+  <rect x="113.00" y="442.82" width="68.00" height="3.18" rx="2" fill="#cbd5e1"/>
+  <text x="147.00" y="434.82" font-size="11.5" font-weight="500" text-anchor="middle" fill="#475569">3.1</text>
+  <text x="147.00" y="472" font-size="12.5" font-weight="500" text-anchor="middle" fill="#334155">Before opt.</text>
+  <rect x="239.00" y="376.13" width="68.00" height="69.87" rx="2" fill="#dbeafe"/>
+  <text x="273.00" y="368.13" font-size="11.5" font-weight="500" text-anchor="middle" fill="#475569">69.0</text>
+  <text x="273.00" y="472" font-size="12.5" font-weight="500" text-anchor="middle" fill="#334155">2.0.23</text>
+  <rect x="365.00" y="324.79" width="68.00" height="121.21" rx="2" fill="#c5defe"/>
+  <text x="399.00" y="316.79" font-size="11.5" font-weight="500" text-anchor="middle" fill="#475569">119.8</text>
+  <text x="399.00" y="472" font-size="12.5" font-weight="500" text-anchor="middle" fill="#334155">2.0.28</text>
+  <rect x="491.00" y="300.25" width="68.00" height="145.75" rx="2" fill="#a6cbfd"/>
+  <text x="525.00" y="292.25" font-size="11.5" font-weight="500" text-anchor="middle" fill="#475569">144.0</text>
+  <text x="525.00" y="472" font-size="12.5" font-weight="500" text-anchor="middle" fill="#334155">2.1.0</text>
+  <rect x="617.00" y="282.04" width="68.00" height="163.96" rx="2" fill="#82b5fc"/>
+  <text x="651.00" y="274.04" font-size="11.5" font-weight="500" text-anchor="middle" fill="#475569">162.0</text>
+  <text x="651.00" y="472" font-size="12.5" font-weight="500" text-anchor="middle" fill="#334155">2.3.0</text>
+  <rect x="743.00" y="256.73" width="68.00" height="189.27" rx="2" fill="#5d9cf9"/>
+  <text x="777.00" y="248.73" font-size="11.5" font-weight="500" text-anchor="middle" fill="#475569">187.0</text>
+  <text x="777.00" y="472" font-size="12.5" font-weight="500" text-anchor="middle" fill="#334155">2.4.0</text>
+  <rect x="869.00" y="210.81" width="68.00" height="235.19" rx="2" fill="#3b82f6"/>
+  <text x="903.00" y="202.81" font-size="11.5" font-weight="500" text-anchor="middle" fill="#475569">232.4</text>
+  <text x="903.00" y="472" font-size="12.5" font-weight="500" text-anchor="middle" fill="#334155">2.5.0</text>
+  <rect x="995.00" y="144.66" width="68.00" height="301.34" rx="2" fill="#1d4ed8"/>
+  <text x="1029.00" y="135.66" font-size="13" font-weight="700" text-anchor="middle" fill="#1e293b">297.729</text>
+  <text x="1029.00" y="472" font-size="13" font-weight="700" text-anchor="middle" fill="#1e293b">2.5.7</text>
+  <text x="84" y="508" font-size="12" fill="#64748b">Measures process-to-PTY throughput; it does not measure completed rendering or input latency.</text>
+  <text x="84" y="532" font-size="12" fill="#64748b">Historical values: recorded 2.0.23–2.5.0 plain benchmarks · Latest run: 2026-12-22 15:55:05 UTC (OxideTerm 2.5.7)</text>
+</svg>
