@@ -564,12 +564,11 @@ impl LocalPtySession {
     }
 
     pub fn set_output_events_enabled(&mut self, enabled: bool) {
-        // Output events are only needed while recording. Let the reader thread
-        // skip allocating TerminalEvent::Output on the normal render path.
-        let _ = self
-            .notifier
-            .0
-            .send(LocalGraphicsMsg::SetOutputEventsEnabled(enabled));
+        self.set_output_capture(enabled.into());
+    }
+
+    pub(crate) fn set_output_capture(&mut self, capture: crate::OutputCapture) {
+        let _ = self.notifier.0.send(LocalGraphicsMsg::SetOutputCapture(capture));
     }
 
     pub fn set_palette(&mut self, palette: TerminalPalette) {

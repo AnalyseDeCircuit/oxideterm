@@ -316,8 +316,8 @@ impl TerminalSessionBackend for InProcessTerminalSession {
         self.parser_state.set_output_processor(processor)
     }
 
-    fn set_output_events_enabled(&mut self, enabled: bool) {
-        self.parser_state.set_output_events_enabled(enabled)
+    fn set_output_capture(&mut self, capture: crate::OutputCapture) {
+        self.parser_state.set_output_capture(capture)
     }
 
     fn set_trigger_rules(

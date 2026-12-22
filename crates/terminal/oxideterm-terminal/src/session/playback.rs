@@ -106,6 +106,12 @@ impl PlaybackTerminalSession {
                             self.pending_events.push(event)
                         });
                 }
+                Dispatch::Flush { parser, term } => {
+                    self.shell_integration.advance_observed(
+                        parser, term, oxideterm_terminal_engine::ShellInput::sync_flush(), false,
+                        |event| self.pending_events.push(event),
+                    );
+                }
                 // Replay has no peer and must never send live protocol replies.
                 Dispatch::Reply(_) => {}
             },

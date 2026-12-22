@@ -14,7 +14,7 @@ use state::{CapturedOsc, OscCapture, ShellState, is_private_oxideterm_osc};
 
 pub(crate) const LINE_BATCH_LIMIT: usize = 256;
 
-use crate::stream::Verbatim;
+use crate::stream::{TextObserver, Verbatim};
 use crate::{ansi::Processor, event::EventListener, screen::Term};
 use web_time::Instant;
 
@@ -41,15 +41,21 @@ pub struct ShellInput<'a> {
     bytes: &'a [u8],
     valid: Option<&'a str>,
     verbatim: Option<Verbatim<'a>>,
+    flush: bool,
 }
 
 impl<'a> ShellInput<'a> {
     pub fn new(bytes: &'a [u8], valid: Option<&'a str>, proof: Option<Verbatim<'a>>) -> Self {
         Self {
             bytes,
+            flush: false,
             valid: valid.filter(|s| std::ptr::eq(s.as_bytes(), bytes)),
             verbatim: proof.filter(|scan| std::ptr::eq(scan.bytes(), bytes)),
         }
+    }
+
+    pub fn sync_flush() -> Self {
+        Self { bytes: &[], valid: None, verbatim: None, flush: true }
     }
 
     pub fn bytes(self) -> &'a [u8] {
@@ -60,6 +66,7 @@ impl<'a> ShellInput<'a> {
 #[derive(Default)]
 pub struct TerminalParser {
     ansi: Processor,
+    visibility: crate::stream::Visibility,
     shell: ShellState,
 }
 
@@ -92,12 +99,25 @@ impl TerminalParser {
     /// Display-only hosts consume the same frame boundaries without running
     /// shell hooks or creating a recording buffer.
     pub fn advance_framed<T: EventListener>(&mut self, term: &mut Term<T>, input: ShellInput<'_>) {
-        if let Some(payload) = input.verbatim.and_then(Verbatim::osc_payload) {
-            self.ansi.advance_osc(term, input.bytes, payload);
-        } else if let Some(text) = input.valid {
-            self.ansi.advance_utf8(term, text);
+        if input.flush {
+            self.ansi.stop_sync(term);
+        } else if let Some(payload) = input.verbatim.and_then(Verbatim::osc_payload) {
+            self.ansi.advance_osc(term, input.bytes, payload, &mut ());
         } else {
-            self.advance(term, input.bytes);
+            self.ansi.advance_inner(term, input.bytes, input.valid, &mut ());
+        }
+    }
+
+    fn advance_observed<T: EventListener>(
+        &mut self, term: &mut Term<T>, input: ShellInput<'_>, observer: &mut dyn TextObserver,
+    ) {
+        let observer = &mut crate::stream::Visible { state: &mut self.visibility, sink: observer };
+        if input.flush {
+            self.ansi.stop_sync_observed(term, observer);
+        } else if let Some(payload) = input.verbatim.and_then(Verbatim::osc_payload) {
+            self.ansi.advance_osc(term, input.bytes, payload, observer);
+        } else {
+            self.ansi.advance_inner(term, input.bytes, input.valid, observer);
         }
     }
 
@@ -107,9 +127,24 @@ impl TerminalParser {
         &mut self,
         term: &mut Term<T>,
         input: ShellInput<'_>,
-        mut recordable: Option<&mut Vec<u8>>,
+        recordable: Option<&mut Vec<u8>>,
         emit: &mut impl FnMut(&Term<T>, ShellEvent<'_>),
     ) -> bool {
+        self.advance_shell_observed(term, input, recordable, &mut (), emit)
+    }
+
+    pub fn advance_shell_observed<T: EventListener>(
+        &mut self,
+        term: &mut Term<T>,
+        input: ShellInput<'_>,
+        mut recordable: Option<&mut Vec<u8>>,
+        observer: &mut dyn TextObserver,
+        emit: &mut impl FnMut(&Term<T>, ShellEvent<'_>),
+    ) -> bool {
+        if input.flush {
+            self.advance_terminal_bytes(term, input, None, observer, emit);
+            return true;
+        }
         let bytes = input.bytes;
         if bytes.is_empty() {
             for _ in 0..std::mem::take(&mut term.saved_history_clears) {
@@ -123,10 +158,10 @@ impl TerminalParser {
             && let Some(scan) = input.verbatim
         {
             if let Some(payload) = scan.osc_payload() {
-                self.dispatch_osc(term, bytes, payload, recordable, emit);
+                self.dispatch_osc(term, bytes, payload, recordable, observer, emit);
                 return true;
             }
-            self.advance_terminal_bytes(term, input, recordable, emit);
+            self.advance_terminal_bytes(term, input, recordable, observer, emit);
             return false;
         }
         let mut changed = false;
@@ -143,7 +178,7 @@ impl TerminalParser {
                 normal_start = 1;
                 changed = true;
             } else {
-                self.advance_terminal_bytes(term, ShellInput::new(&[0x1b], None, None), recordable.as_deref_mut(), emit);
+                self.advance_terminal_bytes(term, ShellInput::new(&[0x1b], None, None), recordable.as_deref_mut(), observer, emit);
             }
         }
 
@@ -155,13 +190,13 @@ impl TerminalParser {
                     self.shell = ShellState::Idle;
                     match frame {
                         CapturedOsc::Complete { raw, payload_end } => {
-                            self.dispatch_osc(term, &raw, &raw[2..payload_end], recordable.as_deref_mut(), emit);
+                            self.dispatch_osc(term, &raw, &raw[2..payload_end], recordable.as_deref_mut(), observer, emit);
                         },
                         CapturedOsc::Replay(raw) => {
                             if let Some(buffer) = recordable.as_deref_mut() {
                                 buffer.extend_from_slice(&raw);
                             }
-                            self.advance(term, &raw);
+                            self.advance_observed(term, ShellInput::new(&raw, None, None), observer);
                         },
                     }
                 }
@@ -182,6 +217,7 @@ impl TerminalParser {
                             term,
                             ShellInput::new(&bytes[normal_start..index], input.valid.and_then(|s| s.get(normal_start..index)), None),
                             recordable.as_deref_mut(),
+                            observer,
                             emit,
                         );
                     }
@@ -189,7 +225,7 @@ impl TerminalParser {
                     if let Some(frame) = Verbatim::scan_osc(&bytes[index..])
                         && let Some(payload) = frame.osc_payload()
                     {
-                        self.dispatch_osc(term, frame.bytes(), payload, recordable.as_deref_mut(), emit);
+                        self.dispatch_osc(term, frame.bytes(), payload, recordable.as_deref_mut(), observer, emit);
                         index += frame.bytes().len();
                     } else {
                         self.shell = ShellState::Osc(OscCapture::new());
@@ -205,6 +241,7 @@ impl TerminalParser {
                             term,
                             ShellInput::new(&bytes[normal_start..index], input.valid.and_then(|s| s.get(normal_start..index)), None),
                             recordable.as_deref_mut(),
+                            observer,
                             emit,
                         );
                     }
@@ -220,7 +257,7 @@ impl TerminalParser {
         }
 
         if normal_start < bytes.len() {
-            self.advance_terminal_bytes(term, ShellInput::new(&bytes[normal_start..], input.valid.and_then(|s| s.get(normal_start..)), None), recordable, emit);
+            self.advance_terminal_bytes(term, ShellInput::new(&bytes[normal_start..], input.valid.and_then(|s| s.get(normal_start..)), None), recordable, observer, emit);
         }
 
         changed
@@ -231,13 +268,14 @@ impl TerminalParser {
         term: &mut Term<T>,
         input: ShellInput<'_>,
         recordable: Option<&mut Vec<u8>>,
+        observer: &mut dyn TextObserver,
         emit: &mut impl FnMut(&Term<T>, ShellEvent<'_>),
     ) {
         if let Some(recordable) = recordable {
             recordable.extend_from_slice(input.bytes);
         }
         let scrolled_out_before = term.primary_scrolled_out_lines();
-        self.advance_framed(term, input);
+        self.advance_observed(term, input, observer);
         let trimmed = term
             .primary_scrolled_out_lines()
             .wrapping_sub(scrolled_out_before);
@@ -255,6 +293,7 @@ impl TerminalParser {
         raw: &[u8],
         payload: &[u8],
         recordable: Option<&mut Vec<u8>>,
+        observer: &mut dyn TextObserver,
         emit: &mut impl FnMut(&Term<T>, ShellEvent<'_>),
     ) {
         let private = is_private_oxideterm_osc(payload);
@@ -267,7 +306,8 @@ impl TerminalParser {
             handled: &mut handled,
         });
         if !private && !handled {
-            self.ansi.advance_osc(term, raw, payload);
+            let mut visible = crate::stream::Visible { state: &mut self.visibility, sink: observer };
+            self.ansi.advance_osc(term, raw, payload, &mut visible);
         }
     }
 }

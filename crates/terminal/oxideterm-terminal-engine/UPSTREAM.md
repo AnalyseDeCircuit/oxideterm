@@ -70,6 +70,10 @@ Paths below are relative to [Engine Core](core/).
   P4 streams unclaimed APC payloads as borrowed runs, preserves split ST
   through shell replay and drops oversized OSC without dispatching a prefix.
   Only the graphics ingress interprets Kitty images.
+- P5–P6: ANSI and sync replay lend committed runs, indexed lines and control
+  events to session observers. Styled batches publish accepted ranges only.
+  Wire recording remains outside this dispatch. Standalone filters share
+  the same scanner without carrying a screen or allocating an OSC payload.
 
 - `src/screen/handler.rs` reports saved-history clears at semantic dispatch,
   not via an independent raw CSI search. Indexed CRLF batches feed one scroll

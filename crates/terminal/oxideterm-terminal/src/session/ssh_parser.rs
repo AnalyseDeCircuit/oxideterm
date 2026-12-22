@@ -24,7 +24,7 @@ pub(super) struct SshParser {
     output_decoder: TerminalOutputDecoder,
     output_processor: Option<TerminalOutputProcessor>,
     shell_channel: Option<crate::shell_channel::ShellChannelSink>,
-    output_events_enabled: bool,
+    output_capture: crate::OutputCapture,
     recording_sink: Option<oxideterm_audit::RecordingSink>,
     recording_pending: Option<Arc<std::sync::Mutex<crate::recording_output::RecordingOutput>>>,
     trigger_stream: Option<oxideterm_terminal_triggers::TerminalTriggerStream>,
@@ -130,7 +130,7 @@ impl SshParser {
                 output_decoder: TerminalOutputDecoder::new(encoding),
                 output_processor: None,
                 shell_channel: None,
-                output_events_enabled: false,
+                output_capture: crate::OutputCapture::default(),
                 recording_sink: None,
                 recording_pending: None,
                 trigger_stream: None,
@@ -366,14 +366,6 @@ impl SshParser {
         apply_terminal_output_processor(&self.output_processor, bytes)
     }
 
-    fn push_output_event(&mut self, bytes: &[u8]) {
-        if self.output_events_enabled && !bytes.is_empty() {
-            // File consumers are opt-in, so keep this allocation off the normal rendering path.
-            self.pending_events
-                .push(TerminalEvent::Output(bytes.to_vec()));
-        }
-    }
-
     fn feed_transport_output_to_terminal(&mut self, bytes: &[u8]) {
         let events = self.modem_consumer.process_server_output(bytes);
         self.handle_modem_consumer_events(events);
@@ -403,18 +395,22 @@ impl SshParser {
             .tmux_controller
             .take()
             .expect("SSH tmux controller must remain owned by its terminal session");
-        let record_output = self.output_events_enabled
+        let record_output = self.output_capture.raw
             || self
                 .recording_sink
                 .as_ref()
                 .is_some_and(oxideterm_audit::RecordingSink::is_enabled);
         let recording_pending = self.recording_pending.clone();
-        let output_events_enabled = self.output_events_enabled;
+        let output_events_enabled = self.output_capture.raw;
         let mut tmux_events = Vec::new();
+        let capture = crate::OutputCapture {
+            raw: record_output,
+            ..self.output_capture
+        };
         let result = controller.advance(
             bytes,
             |terminal_bytes| self.feed_normal_transport_output_to_terminal(terminal_bytes),
-            record_output,
+            capture,
             |event| {
                 if let TerminalEvent::Output(bytes) = &event {
                     if let Some(pending) = &recording_pending {
@@ -479,22 +475,29 @@ impl SshParser {
                 .sync_deadline()
                 .is_some_and(|at| eof || at <= Instant::now())
         {
-            let record = self.output_events_enabled
+            let record = self.output_capture.raw
                 || self
                     .recording_sink
                     .as_ref()
                     .is_some_and(oxideterm_audit::RecordingSink::is_enabled);
-            let outcome = controller.flush_synchronized(eof, record, |event| {
-                if let TerminalEvent::Output(bytes) = &event {
-                    if let Some(pending) = &self.recording_pending {
-                        pending.lock().expect("SSH recording output").output(bytes);
+            let outcome = controller.flush_synchronized(
+                eof,
+                crate::OutputCapture {
+                    raw: record,
+                    ..self.output_capture
+                },
+                |event| {
+                    if let TerminalEvent::Output(bytes) = &event {
+                        if let Some(pending) = &self.recording_pending {
+                            pending.lock().expect("SSH recording output").output(bytes);
+                        }
+                        if !self.output_capture.raw {
+                            return;
+                        }
                     }
-                    if !self.output_events_enabled {
-                        return;
-                    }
-                }
-                self.pending_events.push(event);
-            });
+                    self.pending_events.push(event);
+                },
+            );
             changed |= outcome.changed;
             self.queue_internal_tmux_commands(outcome.commands, outcome.replies);
         }
@@ -511,7 +514,7 @@ impl SshParser {
             line_endings: None,
             prompts: Some(&mut self.privilege_prompt),
             recording: self.recording_sink.as_ref(),
-            emit_output: self.output_events_enabled,
+            capture: self.output_capture,
         }
         .dispatch(&mut self.engine, &self.term, self.resize, input, |output| {
             if let Some(pending) = &self.recording_pending {
@@ -672,12 +675,12 @@ impl SshParser {
     }
 
     pub(super) fn feed_utf8_terminal_output(&mut self, bytes: &[u8]) {
-        self.push_output_event(bytes);
         display::display_notice(
             &mut self.shell_integration,
             &self.term,
             &mut self.pending_events,
             bytes,
+            self.output_capture,
         );
     }
 
@@ -988,8 +991,8 @@ impl SshParser {
         self.encoding_detector.set_encoding(self.encoding);
     }
 
-    pub(super) fn set_output_events_enabled(&mut self, enabled: bool) {
-        self.output_events_enabled = enabled;
+    pub(super) fn set_output_capture(&mut self, capture: crate::OutputCapture) {
+        self.output_capture = capture;
     }
 
     pub(super) fn set_trigger_rules(

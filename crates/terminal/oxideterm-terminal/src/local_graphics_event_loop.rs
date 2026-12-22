@@ -71,7 +71,7 @@ pub(crate) enum LocalGraphicsMsg {
     SetEncoding(TerminalEncoding),
     SetPalette(TerminalPalette),
     SetOutputProcessor(Option<TerminalOutputProcessor>),
-    SetOutputEventsEnabled(bool),
+    SetOutputCapture(crate::OutputCapture),
     SetTriggerRules(Option<Arc<oxideterm_terminal_triggers::CompiledTriggerSet>>),
     StartModemTransfer {
         request: crate::TerminalModemTransferRequest,
@@ -213,24 +213,11 @@ where
         let size = self.size;
         let event_tx = &self.event_tx;
         let prompt_changes = Cell::new(0u64);
-        let mut observe_decoded = |decoded: &[u8], valid: Option<&str>| {
-            if let Some(stream) = state.trigger_stream.as_mut() {
-                let matched = |matched| {
-                    let _ = event_tx.send(TerminalEvent::TriggerMatched(matched));
-                };
-                match valid {
-                    Some(text) => stream.observe_validated(text, matched),
-                    None => stream.observe_bytes(decoded, matched),
-                }
-            }
-            let changes = match valid {
-                Some(text) => state.privilege_prompt.observe_validated(text),
-                None => state.privilege_prompt.observe(decoded),
-            };
-            for event in changes {
+        let mut publish = |event| {
+            if matches!(event, TerminalEvent::PrivilegePrompt(_)) {
                 prompt_changes.set(prompt_changes.get().wrapping_add(1));
-                let _ = event_tx.send(TerminalEvent::PrivilegePrompt(event));
             }
+            let _ = event_tx.send(event);
         };
         let output_decoder = &mut state.output_decoder;
         // Only text that graphics ingress can pass through verbatim is decoded here.
@@ -246,7 +233,7 @@ where
                 let _ = event_tx.send(TerminalEvent::EncodingHint(hint));
             }
             let decoded = output_decoder.decode_to_utf8_bytes(bytes);
-            observe_decoded(decoded.as_ref(), valid);
+
             (decoded, valid)
         });
         let lock_started = Instant::now();
@@ -258,7 +245,7 @@ where
         let mut priority_writes = Vec::new();
         {
             let protocol = &state.protocol;
-            let output_events_enabled = state.output_events_enabled;
+            let output_events_enabled = state.output_capture.raw;
             let recording_sink = state.recording_sink.as_ref();
             let recording_pending = state.recording_pending.clone();
             let record_output = output_events_enabled
@@ -287,19 +274,22 @@ where
                                 let _ = event_tx.send(TerminalEvent::EncodingHint(hint));
                             }
                             decoded_late = output_decoder.decode_to_utf8_bytes(terminal_bytes);
-                            observe_decoded(decoded_late.as_ref(), valid);
+
                             (decoded_late.as_ref(), valid)
                         };
                         let input =
                             oxideterm_terminal_engine::ShellInput::new(decoded, valid, proof);
-                        let recordable = shell_integration.advance_observed(
+                        let recordable = shell_integration.advance_display(
                             parser,
                             terminal,
                             input,
                             record_output,
-                            |event| {
-                                let _ = event_tx.send(event);
-                            },
+                            crate::output::Observers::new(
+                                state.trigger_stream.as_mut(),
+                                Some(&mut state.privilege_prompt),
+                                state.output_capture.printable,
+                            ),
+                            &mut publish,
                         );
                         if !recordable.is_empty() {
                             if let Some(pending) = &recording_pending {
@@ -310,6 +300,21 @@ where
                             }
                         }
                         priority_writes.extend(protocol.drain(terminal, size));
+                    }
+                    Dispatch::Flush { parser, term } => {
+                        shell_integration.advance_display(
+                            parser,
+                            term,
+                            oxideterm_terminal_engine::ShellInput::sync_flush(),
+                            false,
+                            crate::output::Observers::new(
+                                state.trigger_stream.as_mut(),
+                                Some(&mut state.privilege_prompt),
+                                state.output_capture.printable,
+                            ),
+                            &mut publish,
+                        );
+                        priority_writes.extend(protocol.drain(term, size));
                     }
                     Dispatch::Reply(bytes) => {
                         priority_writes.push(Cow::Owned(bytes));
@@ -401,13 +406,17 @@ where
                         .tmux_controller
                         .take()
                         .expect("local tmux controller must remain owned by the reader state");
-                    let record_output = state.output_events_enabled
+                    let record_output = state.output_capture.raw
                         || state
                             .recording_sink
                             .as_ref()
                             .is_some_and(oxideterm_audit::RecordingSink::is_enabled);
                     let recording_pending = state.recording_pending.clone();
-                    let output_events_enabled = state.output_events_enabled;
+                    let output_events_enabled = state.output_capture.raw;
+                    let capture = crate::OutputCapture {
+                        raw: record_output,
+                        ..state.output_capture
+                    };
                     let result = controller.advance(
                         &bytes,
                         |terminal_bytes| {
@@ -415,7 +424,7 @@ where
                                 self.advance_plain_output(state, terminal_bytes, lock_wait);
                             graphics_changed |= changed;
                         },
-                        record_output,
+                        capture,
                         |event| {
                             if let TerminalEvent::Output(bytes) = &event {
                                 if let Some(pending) = &recording_pending {
@@ -475,22 +484,29 @@ where
                 .sync_deadline()
                 .is_some_and(|at| eof || at <= Instant::now())
         {
-            let record = state.output_events_enabled
+            let record = state.output_capture.raw
                 || state
                     .recording_sink
                     .as_ref()
                     .is_some_and(oxideterm_audit::RecordingSink::is_enabled);
-            let outcome = controller.flush_synchronized(eof, record, |event| {
-                if let TerminalEvent::Output(bytes) = &event {
-                    if let Some(pending) = &state.recording_pending {
-                        pending.borrow_mut().output(bytes);
+            let outcome = controller.flush_synchronized(
+                eof,
+                crate::OutputCapture {
+                    raw: record,
+                    ..state.output_capture
+                },
+                |event| {
+                    if let TerminalEvent::Output(bytes) = &event {
+                        if let Some(pending) = &state.recording_pending {
+                            pending.borrow_mut().output(bytes);
+                        }
+                        if !state.output_capture.raw {
+                            return;
+                        }
                     }
-                    if !state.output_events_enabled {
-                        return;
-                    }
-                }
-                let _ = self.event_tx.send(event);
-            });
+                    let _ = self.event_tx.send(event);
+                },
+            );
             state.push_tmux_writes(outcome.commands, outcome.replies);
         }
     }
@@ -665,8 +681,8 @@ where
                     state.utf8_guard = Utf8ResidualGuard::default();
                     state.privilege_prompt = TerminalPrivilegePromptStream::default();
                 }
-                LocalGraphicsMsg::SetOutputEventsEnabled(enabled) => {
-                    state.output_events_enabled = enabled;
+                LocalGraphicsMsg::SetOutputCapture(capture) => {
+                    state.output_capture = capture;
                 }
                 LocalGraphicsMsg::SetTriggerRules(rules) => {
                     // The reader thread owns cross-chunk scanner state for this PTY.
@@ -1431,7 +1447,7 @@ struct LocalGraphicsState {
     utf8_guard: Utf8ResidualGuard,
     magic_scan: MagicScanWindow,
     output_processor: Option<TerminalOutputProcessor>,
-    output_events_enabled: bool,
+    output_capture: crate::OutputCapture,
     recording_sink: Option<oxideterm_audit::RecordingSink>,
     recording_pending: Option<Rc<RefCell<RecordingOutput>>>,
     trigger_stream: Option<oxideterm_terminal_triggers::TerminalTriggerStream>,
@@ -1468,7 +1484,7 @@ impl LocalGraphicsState {
             utf8_guard: Utf8ResidualGuard::default(),
             magic_scan: MagicScanWindow::default(),
             output_processor: None,
-            output_events_enabled: false,
+            output_capture: crate::OutputCapture::default(),
             recording_sink,
             recording_pending,
             trigger_stream: None,

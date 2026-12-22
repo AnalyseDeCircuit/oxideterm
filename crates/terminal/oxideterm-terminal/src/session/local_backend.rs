@@ -160,8 +160,8 @@ impl TerminalSessionBackend for LocalPtySession {
         LocalPtySession::set_output_processor(self, processor);
     }
 
-    fn set_output_events_enabled(&mut self, enabled: bool) {
-        LocalPtySession::set_output_events_enabled(self, enabled);
+    fn set_output_capture(&mut self, capture: crate::OutputCapture) {
+        LocalPtySession::set_output_capture(self, capture);
     }
 
     fn set_palette(&mut self, palette: TerminalPalette) {

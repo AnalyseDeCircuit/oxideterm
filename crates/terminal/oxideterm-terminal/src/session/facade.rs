@@ -730,6 +730,10 @@ impl TerminalSession {
         self.backend.set_output_events_enabled(enabled);
     }
 
+    pub fn set_output_capture(&mut self, capture: crate::OutputCapture) {
+        self.backend.set_output_capture(capture);
+    }
+
     pub fn set_trigger_rules(
         &mut self,
         rules: Option<Arc<oxideterm_terminal_triggers::CompiledTriggerSet>>,

@@ -249,7 +249,10 @@ pub trait TerminalSessionBackend: Send {
     /// Updates how Unicode grapheme clustering interacts with DEC Mode 2027.
     fn set_unicode_width_policy(&mut self, policy: crate::UnicodeWidthPolicy);
     fn set_output_processor(&mut self, _processor: Option<TerminalOutputProcessor>) {}
-    fn set_output_events_enabled(&mut self, _enabled: bool) {}
+    fn set_output_events_enabled(&mut self, enabled: bool) {
+        self.set_output_capture(enabled.into());
+    }
+    fn set_output_capture(&mut self, _capture: crate::OutputCapture) {}
     fn set_trigger_rules(
         &mut self,
         _rules: Option<Arc<oxideterm_terminal_triggers::CompiledTriggerSet>>,

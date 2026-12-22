@@ -22,6 +22,13 @@ pub trait Handler {
         None
     }
 
+    /// Handlers without a separate styled batch consumer retain scalar dispatch.
+    fn input_observed_sgr_lines(
+        &mut self, lines: &mut crate::parser::SgrLines<'_>, _observer: &mut dyn crate::stream::TextObserver,
+    ) -> Option<char> {
+        self.input_sgr_lines(lines)
+    }
+
     /// Offsets point just past each CRLF, relative to this text slice.
     fn input_indexed_lines(&mut self, text: &str, ends: &[usize], ascii_max: Option<usize>) {
         let mut start = 0;

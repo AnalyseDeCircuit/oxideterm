@@ -9474,6 +9474,7 @@ version = "0.1.0"
 dependencies = [
  "criterion 0.5.1",
  "oxideterm-atomic-file",
+ "oxideterm-terminal-engine-core",
  "regex",
  "serde",
  "serde_json",

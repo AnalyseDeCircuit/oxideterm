@@ -35,7 +35,7 @@ pub struct MoshTerminalSession {
     palette: TerminalPalette,
     output_queue: VecDeque<crate::backpressure::ByteBoundedItem<MoshTerminalWorkerEvent>>,
     output_processor: Option<TerminalOutputProcessor>,
-    output_events_enabled: bool,
+    output_capture: crate::OutputCapture,
     trigger_stream: Option<oxideterm_terminal_triggers::TerminalTriggerStream>,
     shell_integration: TerminalShellIntegration,
     predictor: PredictionOverlay,
@@ -166,7 +166,7 @@ impl MoshTerminalSession {
             palette: TerminalPalette::default(),
             output_queue: VecDeque::new(),
             output_processor: None,
-            output_events_enabled: false,
+            output_capture: crate::OutputCapture::default(),
             trigger_stream: None,
             shell_integration: TerminalShellIntegration::default(),
             predictor: PredictionOverlay::new(prediction_display, false),
@@ -341,6 +341,7 @@ impl MoshTerminalSession {
                         &self.term,
                         &mut self.pending_events,
                         format!("\r\nMosh connection failed: {error}\r\n").as_bytes(),
+                        crate::OutputCapture::default(),
                     );
                     self.pending_events.push(TerminalEvent::ChildExited(None));
                     report.mark_changed();
@@ -416,7 +417,7 @@ impl MoshTerminalSession {
             line_endings: None,
             prompts: None,
             recording: self.recording_sink.as_ref(),
-            emit_output: self.output_events_enabled,
+            capture: self.output_capture,
         }
         .dispatch(
             &mut self.engine,
@@ -679,8 +680,8 @@ impl TerminalSessionBackend for MoshTerminalSession {
         self.output_processor = processor;
     }
 
-    fn set_output_events_enabled(&mut self, enabled: bool) {
-        self.output_events_enabled = enabled;
+    fn set_output_capture(&mut self, capture: crate::OutputCapture) {
+        self.output_capture = capture;
     }
 
     fn set_trigger_rules(

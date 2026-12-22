@@ -36,6 +36,11 @@ pub enum Dispatch<'a, T: EventListener> {
         bytes: &'a [u8],
         proof: Option<Verbatim<'a>>,
     },
+    /// Replay pending ANSI bytes through the same observers as normal input.
+    Flush {
+        parser: &'a mut TerminalParser,
+        term: &'a mut Term<T>,
+    },
     Reply(Vec<u8>),
 }
 
@@ -200,14 +205,8 @@ impl TerminalEngine {
             Input::Local(bytes) => {
                 self.ingress
                     .advance_local(bytes, &mut advance, || cursor.get());
-                if parser.deadline().is_some() && parser.stop_sync(term) {
-                    // Deliver the committed clear to shell marks even on a quiet EOF.
-                    emit(Dispatch::Text {
-                        parser,
-                        term,
-                        bytes: &[],
-                        proof: None,
-                    });
+                if parser.deadline().is_some() {
+                    emit(Dispatch::Flush { parser, term });
                 }
             }
             Input::Prepared(PreparedText(scan)) => {
@@ -225,14 +224,8 @@ impl TerminalEngine {
             Input::Flush => {
                 self.ingress
                     .commit_synchronized(&mut advance, &mut || cursor.get());
-                if parser.deadline().is_some() && parser.stop_sync(term) {
-                    // Deliver the committed clear to shell marks even on a quiet EOF.
-                    emit(Dispatch::Text {
-                        parser,
-                        term,
-                        bytes: &[],
-                        proof: None,
-                    });
+                if parser.deadline().is_some() {
+                    emit(Dispatch::Flush { parser, term });
                 }
             }
         }

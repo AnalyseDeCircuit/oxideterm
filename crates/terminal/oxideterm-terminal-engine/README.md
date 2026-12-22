@@ -25,7 +25,7 @@ oxideterm-terminal (会话)       oxideterm-terminal-emulator (快照 / Web)
 ## 输入与分派（E1）
 
 - 在持有对应网格时调用 `TerminalEngine::dispatch`。普通输入使用 `Input::Bytes`；本地 PTY 可在锁外调用 `prepare_input`。将返回的 `Prepared` 或 `Ordered` 交给同一引擎一次，后者表示预检已完成，不再重试。图形事件先更新网格光标；引擎分派文字和有序回复。
-- 文本段在回调内完成字符集转换和触发器观察。具有 Shell 集成的流通过 `TerminalParser::advance_shell` 处理元数据、历史坐标与录制，宿主只持久化过滤后的输出。Web 与已分离的内部 ANSI 序列使用 `TerminalParser::advance`。回复由原通道按序发回。
+- 文本段在回调内完成字符集转换。具有 Shell 集成的流通过 `TerminalParser::advance_shell_observed` 处理元数据、历史坐标与录制，宿主只持久化过滤后的输出。Web 与已分离的内部 ANSI 序列使用 `TerminalParser::advance`。回复由原通道按序发回。
 - 宿主用 `sync_deadline` 安排唤醒。正常输入、空唤醒和明确的同步提交不同；到期或 EOF 用 `Input::Flush`，不再次执行传输过滤。短读、失焦、隐藏或线程交接均不重建解析器。SSH 重连重置流，回放重置重建引擎，tmux 每个窗格独立。
 
 ## 新增输入源时接在哪里
@@ -39,7 +39,7 @@ oxideterm-terminal (会话)       oxideterm-terminal-emulator (快照 / Web)
 
 [解析器](core/src/parser.rs)只向宿主借出 OSC 负载。宿主处理后标记 `handled`；普通未处理的 OSC 按原字节送入 ANSI。私有 OSC 7719 无论能否识别或是否跨片，都不进入录制或 ANSI。图形和文本按[分派器](src/dispatch.rs)的同步回调顺序消费，禁止保存借用片段或在回调中等待传输。
 
-验收时核对显示链中只有引擎构造 ANSI 处理器，测试分片、同步末帧、图文光标顺序、私有 OSC 过滤与快照等价。日志文本提取器和基准中的底层参照不属于显示流。
+验收时核对显示链中只有引擎构造 ANSI 处理器，测试分片、同步末帧、图文光标顺序、私有 OSC 过滤与快照等价。单独接收原始字节的日志接口和基准中的底层参照不属于显示流。
 
 ## 屏幕和历史（E2）
 
@@ -63,7 +63,7 @@ oxideterm-terminal (会话)       oxideterm-terminal-emulator (快照 / Web)
 
 ## 外部依赖（E5）
 
-屏幕、历史、事件、选区和锁来自引擎；[显示属性](attributes/src/lib.rs)由解析器、图形和快照共同引用，不在单元格热路径做转换。[流观察器](core/src/stream.rs)只向日志提供可打印文本，向 Mosh 状态同步提供控制序列与 UTF-8 边界。解析器对象和回调协议留在引擎内部。
+屏幕、历史、事件、选区和锁来自引擎；[显示属性](attributes/src/lib.rs)由解析器、图形和快照共同引用，不在单元格热路径做转换。[流观察器](core/src/stream.rs)将 ANSI 已提交的文本和行尾索引借给触发器、提权提示和纯文本日志，向 Mosh 状态同步提供控制序列与 UTF-8 边界。解析器对象和回调协议留在引擎内部。
 
 [原生 PTY](../oxideterm-pty/src/lib.rs)保留 Unix、ConPTY、子进程退出和轮询令牌。桌面会话负责调度它，Web 不依赖它。Engine Core 仅在差分测试中使用 VTE，来源与变更见[清单](../../vendor/vte/OXIDETERM_PATCHES.md)。
 
@@ -71,7 +71,7 @@ oxideterm-terminal (会话)       oxideterm-terminal-emulator (快照 / Web)
 
 `TerminalParser` 持有 [ANSI Processor](core/src/ansi/processor.rs)。[字节解析器](core/src/parser/backend.rs)负责流式扫描、跨片恢复与批量分派，通过引擎的借用式事件和参数接口分派。Processor 将事件解释为 [Handler](core/src/ansi/handler.rs) 操作，由[屏幕](core/src/screen/handler.rs)执行。本地终端、参考用例和历史基准使用同一套控制语义。修改控制语义时从 [ansi](core/src/ansi/mod.rs) 入手，不需要修改 VTE。
 
-[字节解析器兼容合同](PARSER_CONTRACT.md)列出 P0–P4 的状态归属、快路径、语料覆盖与差分验收方法。
+[字节解析器兼容合同](PARSER_CONTRACT.md)列出 P0–P6 的状态归属、快路径、语料覆盖与差分验收方法。
 
 | 控制序列 | 处理范围 |
 | --- | --- |

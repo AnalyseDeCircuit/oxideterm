@@ -58,6 +58,15 @@ impl Cell {
 
 impl<T: EventListener> Term<T> {
     #[inline]
+    fn can_batch_sgr(&self) -> bool {
+        self.grid.cursor.point.column == Column(0)
+            && self.grid.cursor.point.line == self.bottommost_line()
+            && !self.grid.cursor.input_needs_wrap
+            && self.grid.cursor.template.extra.is_none()
+            && self.can_scroll_records(true)
+    }
+
+    #[inline]
     fn can_scroll_records(&self, ascii: bool) -> bool {
         self.grid.cursor.charsets[self.active_charset] == StandardCharset::Ascii
             && self.pending_grapheme_prepend.is_empty()
@@ -78,15 +87,20 @@ impl<T: EventListener> Term<T> {
 impl<T: EventListener> Handler for Term<T> {
     #[inline]
     fn input_sgr_lines(&mut self, lines: &mut crate::parser::SgrLines<'_>) -> Option<char> {
-        if self.grid.cursor.point.column != Column(0)
-            || self.grid.cursor.point.line != self.bottommost_line()
-            || self.grid.cursor.input_needs_wrap
-            || self.grid.cursor.template.extra.is_some()
-            || !self.can_scroll_records(true)
-        {
+        if !self.can_batch_sgr() {
             return None;
         }
-        self.styled_records(lines)
+        self.styled_records(lines, None)
+    }
+
+    #[inline]
+    fn input_observed_sgr_lines(
+        &mut self, lines: &mut crate::parser::SgrLines<'_>, observer: &mut dyn crate::stream::TextObserver,
+    ) -> Option<char> {
+        if !self.can_batch_sgr() {
+            return None;
+        }
+        self.styled_records(lines, Some(observer))
     }
 
     #[inline]

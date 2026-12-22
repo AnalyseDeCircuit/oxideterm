@@ -73,11 +73,13 @@ pub struct TerminalSessionLogContext {
 
 enum SessionLogCommand {
     Output(Vec<u8>),
+    Printable(Vec<u8>),
     Flush(SyncSender<bool>),
     Finish,
 }
 
 pub struct TerminalSessionLog {
+    include_control_sequences: bool,
     state: TerminalSessionLogState,
     path: PathBuf,
     sender: Option<SyncSender<SessionLogCommand>>,
@@ -159,6 +161,7 @@ impl TerminalSessionLog {
 
         Ok(Self {
             state: TerminalSessionLogState::Logging,
+            include_control_sequences: options.include_control_sequences,
             path,
             sender: Some(sender),
             worker: Some(worker),
@@ -208,7 +211,24 @@ impl TerminalSessionLog {
         }
     }
 
+    pub(crate) fn include_control_sequences(&self) -> bool {
+        self.include_control_sequences
+    }
+
+    /// Standalone raw input still uses the incremental filter when requested.
     pub fn write_output(&mut self, bytes: Vec<u8>) -> io::Result<()> {
+        self.enqueue(bytes, SessionLogCommand::Output)
+    }
+
+    pub(crate) fn write_printable(&mut self, bytes: Vec<u8>) -> io::Result<()> {
+        self.enqueue(bytes, SessionLogCommand::Printable)
+    }
+
+    fn enqueue(
+        &mut self,
+        bytes: Vec<u8>,
+        command: fn(Vec<u8>) -> SessionLogCommand,
+    ) -> io::Result<()> {
         if self.state != TerminalSessionLogState::Logging || bytes.is_empty() {
             return Ok(());
         }
@@ -217,10 +237,10 @@ impl TerminalSessionLog {
         }
 
         if bytes.len() <= SESSION_LOG_CHUNK_BYTES {
-            return self.try_send(SessionLogCommand::Output(bytes));
+            return self.try_send(command(bytes));
         }
         for chunk in bytes.chunks(SESSION_LOG_CHUNK_BYTES) {
-            self.try_send(SessionLogCommand::Output(chunk.to_vec()))?;
+            self.try_send(command(chunk.to_vec()))?;
         }
         Ok(())
     }
@@ -302,7 +322,7 @@ fn run_session_log_writer(
     context: TerminalSessionLogContext,
 ) -> io::Result<()> {
     let mut writer = BoundedLogWriter::new(file, max_file_bytes, bytes_written);
-    let mut printable_filter = PrintableTextFilter::default();
+    let mut printable_filter = None;
     let mut line_formatter = SessionLogLineFormatter::new(content_template, context)?;
 
     while let Ok(command) = receiver.recv() {
@@ -315,10 +335,13 @@ fn run_session_log_writer(
                 if include_control_sequences {
                     line_formatter.write(&mut writer, &bytes)?;
                 } else {
-                    let printable = printable_filter.filter(&bytes);
+                    let printable = printable_filter
+                        .get_or_insert_with(PrintableTextFilter::default)
+                        .filter(&bytes);
                     line_formatter.write(&mut writer, printable.as_bytes())?;
                 }
             }
+            SessionLogCommand::Printable(bytes) => line_formatter.write(&mut writer, &bytes)?,
             SessionLogCommand::Flush(acknowledge) => match writer.flush() {
                 Ok(()) => {
                     let _ = acknowledge.send(true);
@@ -837,13 +860,16 @@ mod tests {
             .unwrap();
         log.pause().unwrap();
         log.write_output(b"secret\n".to_vec()).unwrap();
+        log.write_printable(b"hidden\n".to_vec()).unwrap();
         log.resume();
         log.write_output(b"\nafter\n".to_vec()).unwrap();
+        log.write_printable("已分类\r\n".as_bytes().to_vec())
+            .unwrap();
         let path = log.finish().unwrap();
 
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
-            "plain 红色\r\nnext\nafter\n"
+            "plain 红色\r\nnext\nafter\n已分类\r\n"
         );
         #[cfg(unix)]
         {

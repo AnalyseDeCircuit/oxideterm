@@ -11,6 +11,7 @@
 use std::{mem, time::Duration};
 use web_time::Instant;
 
+use crate::stream::TextObserver;
 use super::processor::{Performer, Processor};
 use super::{Handler, NamedPrivateMode};
 
@@ -60,7 +61,11 @@ impl<T: Timeout> Processor<T> {
     where
         H: Handler,
     {
-        self.stop_sync_internal(handler, None);
+        self.stop_sync_observed(handler, &mut ());
+    }
+
+    pub(crate) fn stop_sync_observed<H: Handler>(&mut self, handler: &mut H, observer: &mut impl TextObserver) {
+        self.stop_sync_internal(handler, None, observer);
     }
 
     /// End a synchronized update.
@@ -68,7 +73,7 @@ impl<T: Timeout> Processor<T> {
     /// The `bsu_offset` parameter should be passed if the sync buffer contains
     /// a new BSU escape that is not part of the current synchronized
     /// update.
-    fn stop_sync_internal<H>(&mut self, handler: &mut H, bsu_offset: Option<usize>)
+    fn stop_sync_internal<H>(&mut self, handler: &mut H, bsu_offset: Option<usize>, observer: &mut impl TextObserver)
     where
         H: Handler,
     {
@@ -78,7 +83,7 @@ impl<T: Timeout> Processor<T> {
         // processed automatically during the synchronized update.
         let buffer = mem::take(&mut self.state.sync_state.buffer);
         let offset = bsu_offset.unwrap_or(buffer.len());
-        let mut performer = Performer::new(&mut self.state, handler);
+        let mut performer = Performer::new(&mut self.state, handler, observer);
         self.parser.advance(&mut performer, &buffer[..offset]);
         self.state.sync_state.buffer = buffer;
 
@@ -114,27 +119,27 @@ impl<T: Timeout> Processor<T> {
     ///
     /// Returns the number of bytes processed.
     #[cold]
-    pub(super) fn advance_sync<H>(&mut self, handler: &mut H, bytes: &[u8]) -> usize
+    pub(super) fn advance_sync<H>(&mut self, handler: &mut H, bytes: &[u8], observer: &mut impl TextObserver) -> usize
     where
         H: Handler,
     {
         // Advance sync parser or stop sync if we'd exceed the maximum buffer size.
         if self.state.sync_state.buffer.len() + bytes.len() >= SYNC_BUFFER_SIZE - 1 {
             // Terminate the synchronized update.
-            self.stop_sync_internal(handler, None);
+            self.stop_sync_internal(handler, None, observer);
 
             // Just parse the bytes normally.
-            let mut performer = Performer::new(&mut self.state, handler);
+            let mut performer = Performer::new(&mut self.state, handler, observer);
             self.parser.advance_until_terminated(&mut performer, bytes)
         } else {
             self.state.sync_state.buffer.extend(bytes);
-            self.advance_sync_csi(handler, bytes.len());
+            self.advance_sync_csi(handler, bytes.len(), observer);
             bytes.len()
         }
     }
 
     /// Handle BSU/ESU CSI sequences during synchronized update.
-    fn advance_sync_csi<H>(&mut self, handler: &mut H, new_bytes: usize)
+    fn advance_sync_csi<H>(&mut self, handler: &mut H, new_bytes: usize, observer: &mut impl TextObserver)
     where
         H: Handler,
     {
@@ -158,7 +163,7 @@ impl<T: Timeout> Processor<T> {
                 self.state.sync_state.timeout.set_timeout(SYNC_UPDATE_TIMEOUT);
                 bsu_offset = Some(offset);
             } else if escape == SYNC_END {
-                self.stop_sync_internal(handler, bsu_offset);
+                self.stop_sync_internal(handler, bsu_offset, observer);
                 break;
             }
         }

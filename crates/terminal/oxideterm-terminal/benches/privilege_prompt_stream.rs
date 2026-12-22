@@ -11,7 +11,22 @@ use std::time::Duration;
 #[path = "../src/privilege_prompt.rs"]
 mod privilege_prompt;
 
-use privilege_prompt::TerminalPrivilegePromptStream;
+use privilege_prompt::{PromptBatch, TerminalPrivilegePromptStream};
+
+#[derive(Default)]
+struct PromptReader {
+    parser: oxideterm_terminal_engine::stream::TextStream,
+    prompts: TerminalPrivilegePromptStream,
+}
+
+impl PromptReader {
+    fn observe(&mut self, bytes: &[u8]) -> Vec<privilege_prompt::TerminalPrivilegePromptEvent> {
+        let mut changes = Vec::new();
+        self.parser
+            .advance(bytes, &mut PromptBatch(&mut self.prompts, &mut changes));
+        changes
+    }
+}
 
 const BENCHMARK_CORPUS_BYTES: usize = 1024 * 1024;
 const TERMINAL_OUTPUT_CHUNK_BYTES: usize = 8 * 1024;
@@ -63,7 +78,7 @@ fn benchmark_privilege_prompt_stream(criterion: &mut Criterion) {
             &corpus,
             |bencher, corpus| {
                 bencher.iter_batched(
-                    TerminalPrivilegePromptStream::default,
+                    PromptReader::default,
                     |mut stream| {
                         for chunk in corpus.chunks(TERMINAL_OUTPUT_CHUNK_BYTES) {
                             black_box(stream.observe(black_box(chunk)));
@@ -102,7 +117,7 @@ fn benchmark_privilege_prompt_stream(criterion: &mut Criterion) {
                             (
                                 EncodingMismatchDetector::new(TerminalEncoding::Utf8),
                                 TerminalOutputDecoder::new(TerminalEncoding::Utf8),
-                                TerminalPrivilegePromptStream::default(),
+                                PromptReader::default(),
                             )
                         },
                         |(mut detector, mut decoder, mut prompt)| {

@@ -665,7 +665,9 @@ impl<T: EventListener> Term<T> {
     /// Build records only for this parser slice. The first row may overwrite
     /// existing cells; subsequent rows are exposed by the grouped scroll.
     #[inline(never)]
-    pub(super) fn styled_records(&mut self, lines: &mut crate::parser::SgrLines<'_>) -> Option<char> {
+    pub(super) fn styled_records(
+        &mut self, lines: &mut crate::parser::SgrLines<'_>, observer: Option<&mut dyn crate::stream::TextObserver>,
+    ) -> Option<char> {
         use crate::grid::StyledLine;
         use crate::parser::LINE_BATCH_LIMIT;
         use arrayvec::ArrayVec;
@@ -717,6 +719,17 @@ impl<T: EventListener> Term<T> {
         let (range, _) = records.last()?;
         let last = spans[range.end - 1].0.as_bytes().last().copied().map(char::from);
         let at = |i: usize| StyledLine { spans: &spans[records[i].0.clone()], cols: records[i].1 };
+        // A rejected trial can leave extra spans. Only committed ranges
+        // belong to this batch; ordinary CSI will revisit the remainder.
+        if let Some(observer) = observer {
+            for (range, _) in &records {
+                for (text, _) in &spans[range.clone()] {
+                    observer.text(text, true);
+                }
+                observer.control(b'\r');
+                observer.control(b'\n');
+            }
+        }
         for (text, style) in at(0).spans {
             self.grid.cursor.template.clone_from(style);
             self.input_ascii(text);

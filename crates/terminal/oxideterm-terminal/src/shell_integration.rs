@@ -226,6 +226,7 @@ impl TerminalShellIntegration {
             term,
             ShellInput::new(bytes, None, None),
             None,
+            &mut (),
             &mut emit,
         )
     }
@@ -241,7 +242,14 @@ impl TerminalShellIntegration {
         // Recording retains ordinary terminal protocols but excludes private
         // OSC 7719, whose clipboard payload can contain invisible user text.
         let mut recordable = Vec::with_capacity(input.bytes().len());
-        let changed = self.advance_inner(parser, term, input, Some(&mut recordable), &mut emit);
+        let changed = self.advance_inner(
+            parser,
+            term,
+            input,
+            Some(&mut recordable),
+            &mut (),
+            &mut emit,
+        );
         (changed, recordable)
     }
 
@@ -256,9 +264,35 @@ impl TerminalShellIntegration {
         if capture {
             self.advance_with_recording(parser, term, input, emit).1
         } else {
-            self.advance_inner(parser, term, input, None, &mut emit);
+            self.advance_inner(parser, term, input, None, &mut (), &mut emit);
             Vec::new()
         }
+    }
+
+    pub(crate) fn advance_display<T: EventListener>(
+        &mut self,
+        parser: &mut TerminalParser,
+        term: &mut Term<T>,
+        input: ShellInput<'_>,
+        capture: bool,
+        observers: crate::output::Observers<'_>,
+        mut emit: impl FnMut(crate::TerminalEvent),
+    ) -> Vec<u8> {
+        if !oxideterm_terminal_engine::stream::TextObserver::enabled(&observers) {
+            return self.advance_observed(parser, term, input, capture, emit);
+        }
+        let mut observers = observers;
+        let mut wire = capture.then(|| Vec::with_capacity(input.bytes().len()));
+        self.advance_inner(
+            parser,
+            term,
+            input,
+            wire.as_mut(),
+            &mut observers,
+            &mut emit,
+        );
+        observers.finish(emit);
+        wire.unwrap_or_default()
     }
 
     fn advance_inner<T: EventListener>(
@@ -267,35 +301,40 @@ impl TerminalShellIntegration {
         term: &mut Term<T>,
         bytes: ShellInput<'_>,
         recordable: Option<&mut Vec<u8>>,
+        observer: &mut dyn oxideterm_terminal_engine::stream::TextObserver,
         emit: &mut impl FnMut(crate::TerminalEvent),
     ) -> bool {
         self.reflow_command_marks(term, &mut *emit);
         let changed =
-            parser.advance_shell(term, bytes, recordable, &mut |term, event| match event {
-                ShellEvent::Osc { payload, handled } => {
-                    *handled = self.handle_osc_payload(term, payload, emit);
-                }
-                ShellEvent::HistoryTrimmed(trimmed) => {
-                    self.marks.retain_mut(|mark| mark.trim_history(trimmed));
-                    for position in [&mut self.state.prompt_start, &mut self.state.command_start] {
-                        if let Some(cursor) = position {
-                            if let Some(line) = cursor.line.checked_sub(trimmed) {
-                                cursor.line = line;
-                            } else {
-                                *position = None;
+            parser.advance_shell_observed(term, bytes, recordable, observer, &mut |term, event| {
+                match event {
+                    ShellEvent::Osc { payload, handled } => {
+                        *handled = self.handle_osc_payload(term, payload, emit);
+                    }
+                    ShellEvent::HistoryTrimmed(trimmed) => {
+                        self.marks.retain_mut(|mark| mark.trim_history(trimmed));
+                        for position in
+                            [&mut self.state.prompt_start, &mut self.state.command_start]
+                        {
+                            if let Some(cursor) = position {
+                                if let Some(line) = cursor.line.checked_sub(trimmed) {
+                                    cursor.line = line;
+                                } else {
+                                    *position = None;
+                                }
                             }
                         }
+                        self.state.active_start_line = self
+                            .state
+                            .active_start_line
+                            .map(|line| line.saturating_sub(trimmed));
+                        emit(crate::TerminalEvent::CommandMark(
+                            TerminalCommandMarkEvent::HistoryTrimmed { lines: trimmed },
+                        ));
                     }
-                    self.state.active_start_line = self
-                        .state
-                        .active_start_line
-                        .map(|line| line.saturating_sub(trimmed));
-                    emit(crate::TerminalEvent::CommandMark(
-                        TerminalCommandMarkEvent::HistoryTrimmed { lines: trimmed },
-                    ));
-                }
-                ShellEvent::HistoryCleared => {
-                    self.reset_command_marks_for_saved_history_clear(emit)
+                    ShellEvent::HistoryCleared => {
+                        self.reset_command_marks_for_saved_history_clear(emit)
+                    }
                 }
             });
         self.capture_prompt_anchors(term);

@@ -13,6 +13,7 @@ bench = []
 
 [dependencies]
 oxideterm-atomic-file.workspace = true
+oxideterm-terminal-engine-core.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true

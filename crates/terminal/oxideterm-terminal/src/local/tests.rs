@@ -1131,6 +1131,9 @@ wait"#;
                             shell.advance(parser,term,bytes,|_| {});
                         }
                     }
+                    Dispatch::Flush { parser, term } => {
+                        shell.advance_observed(parser, term, ShellInput::sync_flush(), recording, |_| {});
+                    }
                     Dispatch::Reply(_) => panic!("redraw must stay terminal output"),
                 });
                 assert!(changes.is_empty(), "redraw must not emit graphics");

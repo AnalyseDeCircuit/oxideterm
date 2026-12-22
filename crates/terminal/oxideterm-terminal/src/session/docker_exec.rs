@@ -53,7 +53,7 @@ pub struct DockerExecSession {
     encoding: TerminalEncoding,
     output_decoder: TerminalOutputDecoder,
     output_processor: Option<TerminalOutputProcessor>,
-    output_events_enabled: bool,
+    output_capture: crate::OutputCapture,
     trigger_stream: Option<oxideterm_terminal_triggers::TerminalTriggerStream>,
     input_encoder: TerminalInputEncoder,
     encoding_detector: EncodingMismatchDetector,
@@ -159,7 +159,7 @@ impl DockerExecSession {
             encoding,
             output_decoder: TerminalOutputDecoder::new(encoding),
             output_processor: None,
-            output_events_enabled: false,
+            output_capture: crate::OutputCapture::default(),
             trigger_stream: None,
             input_encoder: TerminalInputEncoder::new(encoding),
             encoding_detector: EncodingMismatchDetector::new(encoding),
@@ -380,7 +380,7 @@ impl DockerExecSession {
             line_endings: None,
             prompts: None,
             recording: self.recording_sink.as_ref(),
-            emit_output: self.output_events_enabled,
+            capture: self.output_capture,
         }
         .dispatch(
             &mut self.engine,
@@ -403,20 +403,13 @@ impl DockerExecSession {
     }
 
     fn feed_utf8_terminal_output(&mut self, bytes: &[u8]) {
-        self.push_output_event(bytes);
         display::display_notice(
             &mut self.shell_integration,
             &self.term,
             &mut self.pending_events,
             bytes,
+            self.output_capture,
         );
-    }
-
-    fn push_output_event(&mut self, bytes: &[u8]) {
-        if self.output_events_enabled && !bytes.is_empty() {
-            // File consumers are opt-in, so keep this allocation off the normal rendering path.
-            self.pending_events.push(TerminalEvent::Output(bytes.to_vec()));
-        }
     }
 
     fn handle_alacritty_event(&mut self, event: AlacEvent) -> bool {
@@ -633,8 +626,8 @@ impl TerminalSessionBackend for DockerExecSession {
         self.encoding_detector.set_encoding(self.encoding);
     }
 
-    fn set_output_events_enabled(&mut self, enabled: bool) {
-        self.output_events_enabled = enabled;
+    fn set_output_capture(&mut self, capture: crate::OutputCapture) {
+        self.output_capture = capture;
     }
 
     fn set_trigger_rules(

@@ -2371,14 +2371,16 @@ impl TerminalPane {
             .recorder
             .as_ref()
             .is_some_and(|recorder| recorder.status().state == TerminalRecordingState::Recording);
-        let session_log_requires_output = self.session_log.as_ref().is_some_and(|log| {
+        let log = self.session_log.as_ref().filter(|log| {
             log.status().state == crate::session_log::TerminalSessionLogState::Logging
         });
-        // Privilege prompts use compact semantic events at the session output
-        // boundary. Full decoded output is duplicated only for active file consumers.
         self.terminal
             .lock()
-            .set_output_events_enabled(recording_requires_output || session_log_requires_output);
+            .set_output_capture(oxideterm_terminal::OutputCapture {
+                raw: recording_requires_output
+                    || log.is_some_and(|log| log.include_control_sequences()),
+                printable: log.is_some_and(|log| !log.include_control_sequences()),
+            });
     }
 
     fn finish_privilege_prompt_tracker_update(
@@ -4675,15 +4677,24 @@ impl TerminalPane {
         event: TerminalEvent,
         cx: &mut Context<Self>,
     ) -> TerminalEventEffect {
+        let raw = matches!(&event, TerminalEvent::Output(_));
         match event {
-            TerminalEvent::Output(bytes) => {
-                if let Some(recorder) = self.recorder.as_mut() {
+            TerminalEvent::Output(bytes) | TerminalEvent::PrintableOutput(bytes) => {
+                if raw && let Some(recorder) = self.recorder.as_mut() {
                     recorder.record_output(&bytes);
                 }
                 let session_log_failed = self
                     .session_log
                     .as_mut()
-                    .is_some_and(|log| log.write_output(bytes).is_err());
+                    .filter(|log| log.include_control_sequences() == raw)
+                    .is_some_and(|log| {
+                        let written = if raw {
+                            log.write_output(bytes)
+                        } else {
+                            log.write_printable(bytes)
+                        };
+                        written.is_err()
+                    });
                 if session_log_failed {
                     tracing::warn!(
                         session_kind = ?self.session_kind,

@@ -63,23 +63,10 @@ impl std::fmt::Debug for TerminalPrivilegePromptEvent {
     }
 }
 
-#[derive(Clone, Copy, Default, Eq, PartialEq)]
-enum ControlSequenceState {
-    #[default]
-    Ground,
-    Escape,
-    Csi,
-    Osc,
-    OscEscape,
-    StringControl,
-    StringControlEscape,
-}
-
 /// Incrementally recognizes password prompts without copying the full output
 /// stream into the UI event queue.
 pub(crate) struct TerminalPrivilegePromptStream {
     current_line: Zeroizing<String>,
-    control_state: ControlSequenceState,
     pending_carriage_return: bool,
     retry_pending: bool,
     prompt_visible: bool,
@@ -90,7 +77,6 @@ impl Default for TerminalPrivilegePromptStream {
     fn default() -> Self {
         Self {
             current_line: Zeroizing::new(String::new()),
-            control_state: ControlSequenceState::Ground,
             pending_carriage_return: false,
             retry_pending: false,
             prompt_visible: false,
@@ -100,84 +86,87 @@ impl Default for TerminalPrivilegePromptStream {
 }
 
 impl TerminalPrivilegePromptStream {
-    pub(crate) fn observe_validated(&mut self, output: &str) -> Vec<TerminalPrivilegePromptEvent> {
-        let mut events = Vec::new();
-        self.observe_chunk::<true>(output.as_bytes(), &mut events);
-        events
-    }
-
-    pub(crate) fn observe(&mut self, output: &[u8]) -> Vec<TerminalPrivilegePromptEvent> {
-        let mut events = Vec::new();
-        let remaining = self.observe_chunk::<false>(output, &mut events);
-        // UTF-8 passthrough can end inside a code point. Preserve the previous lossy
-        // replacement behavior per transport chunk without allocating a decoded copy.
-        for chunk in remaining.utf8_chunks() {
-            self.observe_chunk::<true>(chunk.valid().as_bytes(), &mut events);
-            if !chunk.invalid().is_empty() {
-                self.observe_character('\u{fffd}', &mut events);
-            }
-        }
-        events
-    }
-
-    fn observe_chunk<'a, const VALID_UTF8: bool>(
+    /// Controls and text have already been separated. Only prompt delimiters
+    /// need inspection, and a completed ordinary line needs no retained copy.
+    pub(crate) fn push_printable(
         &mut self,
-        mut bytes: &'a [u8],
+        mut text: &str,
+        ascii: bool,
         events: &mut Vec<TerminalPrivilegePromptEvent>,
-    ) -> &'a [u8] {
-        while let Some(&first) = bytes.first() {
-            match self.control_state {
-                ControlSequenceState::Ground if plain_prompt_byte::<VALID_UTF8>(first) => {
-                    let end = prompt_text_prefix::<VALID_UTF8>(bytes);
-                    let rest = &bytes[end..];
-                    if self.pending_carriage_return {
-                        self.current_line.clear();
-                        self.emitted_line = None;
-                        self.pending_carriage_return = false;
-                    }
-                    // Without a visible prompt, a plain completed line cannot emit a
-                    // dismissal or a retry, and has no trailing prompt delimiter.
-                    if !self.prompt_visible
-                        && (rest.starts_with(b"\n") || rest.starts_with(b"\r\n"))
-                    {
-                        self.current_line.clear();
-                        self.emitted_line = None;
-                    } else {
-                        // SAFETY: the prefix is printable ASCII or part of a
-                        // validated UTF-8 chunk, ending before the next lead byte.
-                        let span = unsafe { std::str::from_utf8_unchecked(&bytes[..end]) };
-                        if VALID_UTF8 {
-                            self.append_printable_text(span);
-                        } else {
-                            self.append_printable_ascii(span);
-                        }
-                    }
-                    bytes = rest;
-                }
-                ControlSequenceState::Csi => {
-                    let Some(end) = bytes.iter().position(|byte| matches!(byte, b'@'..=b'~'))
-                    else {
-                        return &[];
-                    };
-                    // UTF-8 cannot conceal an ASCII CSI final byte.
-                    self.control_state = ControlSequenceState::Ground;
-                    bytes = &bytes[end + 1..];
-                }
-                _ if first.is_ascii() => {
-                    self.observe_character(first as char, events);
-                    bytes = &bytes[1..];
-                }
-                _ if VALID_UTF8 => {
-                    // SAFETY: this mode starts with a validated str and advances at scalar boundaries.
-                    let text = unsafe { std::str::from_utf8_unchecked(bytes) };
-                    let character = text.chars().next().unwrap();
-                    self.observe_character(character, events);
-                    bytes = &bytes[character.len_utf8()..];
-                }
-                _ => break,
-            }
+    ) {
+        if self.pending_carriage_return && !text.is_empty() {
+            self.current_line.clear();
+            self.emitted_line = None;
+            self.pending_carriage_return = false;
         }
-        bytes
+        while !text.is_empty() {
+            let end = if ascii {
+                memchr::memchr(b':', text.as_bytes())
+            } else {
+                text.find([':', '：'])
+            };
+            let Some(end) = end else {
+                if ascii {
+                    self.append_printable_ascii(text);
+                } else {
+                    self.append_printable_text(text);
+                }
+                break;
+            };
+            let through = end
+                + if text.as_bytes()[end] == b':' {
+                    1
+                } else {
+                    '：'.len_utf8()
+                };
+            self.append_printable_text(&text[..through]);
+            self.detect_current_prompt(events);
+            text = &text[through..];
+        }
+    }
+
+    pub(crate) fn push_lines(
+        &mut self,
+        text: &str,
+        ends: &[usize],
+        ascii: bool,
+        events: &mut Vec<TerminalPrivilegePromptEvent>,
+    ) {
+        if !self.prompt_visible && !text.contains(':') && (ascii || !text.contains('：')) {
+            self.current_line.clear();
+            self.pending_carriage_return = false;
+            self.emitted_line = None;
+            return;
+        }
+        let mut start = 0;
+        for &end in ends {
+            self.push_line(&text[start..end - 2], ascii, events);
+            start = end;
+        }
+    }
+
+    fn push_line(
+        &mut self,
+        line: &str,
+        ascii: bool,
+        events: &mut Vec<TerminalPrivilegePromptEvent>,
+    ) {
+        if !self.prompt_visible && !line.contains(':') && (ascii || !line.contains('：')) {
+            self.current_line.clear();
+            self.pending_carriage_return = false;
+            self.emitted_line = None;
+            return;
+        }
+        self.push_printable(line, ascii, events);
+        self.push_control(b'\n', events);
+    }
+
+    pub(crate) fn push_control(
+        &mut self,
+        byte: u8,
+        events: &mut Vec<TerminalPrivilegePromptEvent>,
+    ) {
+        self.apply_character(char::from(byte), events);
     }
 
     fn append_printable_text(&mut self, mut text: &str) {
@@ -212,74 +201,7 @@ impl TerminalPrivilegePromptStream {
         self.current_line.push_str(text);
     }
 
-    fn observe_character(
-        &mut self,
-        character: char,
-        events: &mut Vec<TerminalPrivilegePromptEvent>,
-    ) {
-        match self.control_state {
-            ControlSequenceState::Escape => {
-                self.control_state = match character {
-                    '[' => ControlSequenceState::Csi,
-                    ']' => ControlSequenceState::Osc,
-                    'P' | '_' | '^' => ControlSequenceState::StringControl,
-                    _ => ControlSequenceState::Ground,
-                };
-                return;
-            }
-            ControlSequenceState::Csi => {
-                if ('@'..='~').contains(&character) {
-                    self.control_state = ControlSequenceState::Ground;
-                }
-                return;
-            }
-            ControlSequenceState::Osc => {
-                if matches!(character, '\x07' | '\u{9c}') {
-                    self.control_state = ControlSequenceState::Ground;
-                } else if character == '\x1b' {
-                    self.control_state = ControlSequenceState::OscEscape;
-                }
-                return;
-            }
-            ControlSequenceState::OscEscape => {
-                self.control_state = if character == '\\' {
-                    ControlSequenceState::Ground
-                } else {
-                    ControlSequenceState::Osc
-                };
-                return;
-            }
-            ControlSequenceState::StringControl => {
-                if character == '\u{9c}' {
-                    self.control_state = ControlSequenceState::Ground;
-                } else if character == '\x1b' {
-                    self.control_state = ControlSequenceState::StringControlEscape;
-                }
-                return;
-            }
-            ControlSequenceState::StringControlEscape => {
-                self.control_state = if character == '\\' {
-                    ControlSequenceState::Ground
-                } else {
-                    ControlSequenceState::StringControl
-                };
-                return;
-            }
-            ControlSequenceState::Ground => {}
-        }
-
-        if character == '\x1b' {
-            self.control_state = ControlSequenceState::Escape;
-            return;
-        }
-        if character == '\u{9d}' {
-            self.control_state = ControlSequenceState::Osc;
-            return;
-        }
-        if matches!(character, '\u{90}' | '\u{98}' | '\u{9e}' | '\u{9f}') {
-            self.control_state = ControlSequenceState::StringControl;
-            return;
-        }
+    fn apply_character(&mut self, character: char, events: &mut Vec<TerminalPrivilegePromptEvent>) {
         if character == '\r' {
             self.pending_carriage_return = true;
             return;
@@ -363,51 +285,25 @@ impl TerminalPrivilegePromptStream {
     }
 }
 
-fn plain_prompt_byte<const VALID_UTF8: bool>(byte: u8) -> bool {
-    if VALID_UTF8 {
-        // C2 can start a C1 control; EF can start the fullwidth colon.
-        byte >= b' ' && !matches!(byte, b':' | 0x7f | 0xc2 | 0xef)
-    } else {
-        matches!(byte, b' '..=b'9' | b';'..=b'~')
-    }
-}
+pub(crate) struct PromptBatch<'a>(
+    pub(crate) &'a mut TerminalPrivilegePromptStream,
+    pub(crate) &'a mut Vec<TerminalPrivilegePromptEvent>,
+);
 
-fn prompt_text_prefix<const VALID_UTF8: bool>(bytes: &[u8]) -> usize {
-    const HIGH: u64 = 0x8080_8080_8080_8080;
-    const SPACE_TEST: u64 = 0x6060_6060_6060_6060;
-    const ONE: u64 = 0x0101_0101_0101_0101;
-    const COLON: u64 = 0x3a3a_3a3a_3a3a_3a3a;
-    const DEL: u64 = 0x7f7f_7f7f_7f7f_7f7f;
-    const C2: u64 = 0xc2c2_c2c2_c2c2_c2c2;
-    const EF: u64 = 0xefef_efef_efef_efef;
-
-    let (words, tail) = bytes.as_chunks::<8>();
-    let scalar = |bytes: &[u8]| {
-        bytes
-            .iter()
-            .position(|&byte| !plain_prompt_byte::<VALID_UTF8>(byte))
-            .unwrap_or(bytes.len())
-    };
-    let has_zero_lane = |word: u64| word.wrapping_sub(ONE) & !word & HIGH != 0;
-
-    for (index, word) in words.iter().enumerate() {
-        let word = u64::from_ne_bytes(*word);
-        let special = if VALID_UTF8 {
-            let low = (word & !HIGH).wrapping_add(SPACE_TEST);
-            !(low | word) & HIGH != 0
-                || has_zero_lane(word ^ DEL)
-                || has_zero_lane(word ^ C2)
-                || has_zero_lane(word ^ EF)
-        } else {
-            word & HIGH != 0
-                || word.wrapping_add(SPACE_TEST) & HIGH != HIGH
-                || word.wrapping_add(ONE) & HIGH != 0
-        };
-        if special || has_zero_lane(word ^ COLON) {
-            return index * 8 + scalar(&bytes[index * 8..index * 8 + 8]);
+impl oxideterm_terminal_engine::stream::TextObserver for PromptBatch<'_> {
+    fn text(&mut self, text: &str, ascii: bool) {
+        if text != "\x7f" {
+            self.0.push_printable(text, ascii, self.1);
         }
     }
-    words.len() * 8 + scalar(tail)
+
+    fn control(&mut self, byte: u8) {
+        self.0.push_control(byte, self.1);
+    }
+
+    fn lines(&mut self, text: &str, ends: &[usize], ascii: bool) {
+        self.0.push_lines(text, ends, ascii, self.1);
+    }
 }
 
 /// Classifies a normalized terminal line as a standard password prompt.
@@ -652,6 +548,21 @@ fn looks_like_retry_notice(line: &str) -> bool {
 mod tests {
     use super::*;
 
+    #[derive(Default)]
+    struct Feed {
+        text: oxideterm_terminal_engine::stream::TextStream,
+        prompts: TerminalPrivilegePromptStream,
+    }
+
+    impl Feed {
+        fn observe(&mut self, bytes: &[u8]) -> Vec<TerminalPrivilegePromptEvent> {
+            let mut events = Vec::new();
+            self.text
+                .advance(bytes, &mut PromptBatch(&mut self.prompts, &mut events));
+            events
+        }
+    }
+
     #[test]
     fn chunked_prompt_observation_agrees_with_scalar_dispatch_at_trims_and_invalid_utf8() {
         let padding = "界".repeat(350) + &" ".repeat(MAX_PROMPT_LINE_BYTES * 4);
@@ -660,15 +571,43 @@ mod tests {
         bytes.extend_from_slice("密码：\x1b[0m\r\n".as_bytes());
         bytes.extend_from_slice(b"finished\xff\n");
         for width in [7, 1027, 8192, bytes.len()] {
-            let mut batch = TerminalPrivilegePromptStream::default();
+            let mut batch = Feed::default();
             let mut scalar = TerminalPrivilegePromptStream::default();
+            // Only complete scalars are visible at a read boundary. The fixture
+            // has one known SGR and one invalid byte; neither is a text prefix.
+            let mut processed = 0;
+            let mut offset = 0;
+            let mut sgr = false;
             for chunk in bytes.chunks(width) {
                 let mut expected = Vec::new();
-                for character in String::from_utf8_lossy(chunk).chars() {
-                    scalar.observe_character(character, &mut expected);
+                offset += chunk.len();
+                let tail = &bytes[processed..offset];
+                let ready = tail
+                    .utf8_chunks()
+                    .map(|part| {
+                        let invalid = part.invalid();
+                        part.valid().len()
+                            + if std::str::from_utf8(invalid)
+                                .is_err_and(|e| e.error_len().is_some())
+                            {
+                                invalid.len()
+                            } else {
+                                0
+                            }
+                    })
+                    .sum::<usize>();
+                for c in String::from_utf8_lossy(&tail[..ready]).chars() {
+                    if c == '\x1b' {
+                        sgr = true;
+                    } else if sgr {
+                        sgr = c != 'm';
+                    } else {
+                        scalar.apply_character(c, &mut expected);
+                    }
                 }
+                processed += ready;
                 assert_eq!(batch.observe(chunk), expected);
-                assert!(batch.current_line.as_str() == scalar.current_line.as_str());
+                assert!(batch.prompts.current_line.as_str() == scalar.current_line.as_str());
             }
         }
     }
@@ -686,7 +625,7 @@ mod tests {
             retry,
         };
         for chunk_size in [1, 7, 1024, output.len()] {
-            let mut stream = TerminalPrivilegePromptStream::default();
+            let mut stream = Feed::default();
             let events: Vec<_> = output
                 .as_bytes()
                 .chunks(chunk_size)
@@ -761,7 +700,7 @@ mod tests {
                 sudo,
             ),
         ] {
-            let mut stream = TerminalPrivilegePromptStream::default();
+            let mut stream = Feed::default();
             for (index, chunk) in chunks.iter().enumerate() {
                 let expected = if index == prompt_chunk {
                     vec![TerminalPrivilegePromptEvent::Visible {
@@ -782,7 +721,7 @@ mod tests {
 
     #[test]
     fn stream_ignores_colon_heavy_non_prompt_output() {
-        let mut stream = TerminalPrivilegePromptStream::default();
+        let mut stream = Feed::default();
         assert!(
             stream
                 .observe(b"time:12:34:56 level:info module:terminal message:healthy\n")

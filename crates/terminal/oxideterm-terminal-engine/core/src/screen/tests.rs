@@ -293,13 +293,13 @@ fn batch_sgr_records_preserve_erase_colors_boundaries_and_rep() {
     for chunk in [stream.len(), 257, 131] {
         let mut batch = make();
         let mut parser = ansi::Processor::<ansi::StdSyncHandler>::new();
-        if chunk == stream.len() {
-            parser.advance_utf8(&mut batch, &stream);
-        } else {
-            for bytes in stream.as_bytes().chunks(chunk) {
-                parser.advance(&mut batch, bytes);
-            }
+        let mut printable = String::new();
+        for bytes in stream.as_bytes().chunks(chunk) {
+            let valid = (chunk == stream.len()).then_some(stream.as_str());
+            parser.advance_inner(&mut batch, bytes, valid, &mut printable);
         }
+        let plain = "colored  \r\nprefix colored tail\r\nfinalZ\r\n";
+        assert_eq!(printable, format!("{}blue\r\nclear\r\n界\r\n{}", plain.repeat(5), plain.repeat(8)));
         assert_eq!(batch.grid.cursor, scalar.grid.cursor);
         assert_eq!(batch.grid.scrolled_out_lines(), scalar.grid.scrolled_out_lines());
         assert_eq!(batch.history_size(), scalar.history_size());

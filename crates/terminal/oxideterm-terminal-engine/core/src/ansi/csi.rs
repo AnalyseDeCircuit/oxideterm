@@ -17,7 +17,7 @@ use super::{
     TabulationClearMode, Timeout,
 };
 
-impl<H: Handler, T: Timeout> Performer<'_, H, T> {
+impl<H: Handler, T: Timeout, O: crate::stream::TextObserver> Performer<'_, H, T, O> {
     #[allow(clippy::cognitive_complexity)]
     #[inline]
     pub(super) fn interpret_csi(

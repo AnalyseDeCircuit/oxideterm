@@ -766,7 +766,7 @@ fn publish(shared: &Shared, core: &mut SshPtyCore) -> bool {
 
 fn event_bytes(event: &TerminalEvent) -> usize {
     let bytes = match event {
-        TerminalEvent::Output(bytes) => bytes.capacity(),
+        TerminalEvent::Output(bytes) | TerminalEvent::PrintableOutput(bytes) => bytes.capacity(),
         TerminalEvent::TitleChanged(text) | TerminalEvent::ClipboardStore(text) => text.capacity(),
         TerminalEvent::CwdChanged { cwd, host } => {
             cwd.capacity() + host.as_ref().map_or(0, String::capacity)
@@ -1091,9 +1091,9 @@ impl TerminalSessionBackend for SshPtySession {
         });
     }
 
-    fn set_output_events_enabled(&mut self, enabled: bool) {
+    fn set_output_capture(&mut self, capture: crate::OutputCapture) {
         self.enqueue_control(0, move |core| {
-            core.set_output_events_enabled(enabled);
+            core.set_output_capture(capture);
             Ok(())
         });
     }

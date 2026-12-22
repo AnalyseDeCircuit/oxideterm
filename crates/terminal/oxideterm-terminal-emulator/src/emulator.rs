@@ -161,6 +161,9 @@ impl TerminalEmulator {
                     );
                     self.listener.drain(term, self.size, &self.palette, out);
                 }
+                Dispatch::Flush { parser, term } => {
+                    parser.stop_sync(term);
+                }
                 Dispatch::Reply(bytes) => {
                     out.push(TerminalEmulatorEvent::PtyWrite(Zeroizing::new(bytes)))
                 }

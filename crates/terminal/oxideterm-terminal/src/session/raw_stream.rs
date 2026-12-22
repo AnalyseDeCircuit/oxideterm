@@ -234,8 +234,8 @@ macro_rules! raw_stream_backend_methods {
         Ok(())
     }
 
-    fn set_output_events_enabled(&mut self, enabled: bool) {
-        self.output_events_enabled = enabled;
+    fn set_output_capture(&mut self, capture: crate::OutputCapture) {
+        self.output_capture = capture;
     }
 
     fn set_output_processor(&mut self, processor: Option<TerminalOutputProcessor>) {
@@ -414,7 +414,7 @@ macro_rules! raw_stream_inherent_methods {
             line_endings: None,
             prompts: None,
             recording: self.recording_sink.as_ref(),
-            emit_output: self.output_events_enabled,
+            capture: self.output_capture,
         }
         .dispatch(
             &mut self.engine,
@@ -444,12 +444,12 @@ macro_rules! raw_stream_inherent_methods {
     }
 
     fn feed_utf8_terminal_output(&mut self, bytes: &[u8]) {
-        self.push_output_event(bytes);
         display::display_notice(
             &mut self.shell_integration,
             &self.term,
             &mut self.pending_events,
             bytes,
+            self.output_capture,
         );
     }
 
@@ -487,13 +487,6 @@ macro_rules! raw_stream_inherent_methods {
                 ModemConsumerEvent::TransferDataQueued => {}
                 ModemConsumerEvent::TransferCancelRequested => {}
             }
-        }
-    }
-
-    fn push_output_event(&mut self, bytes: &[u8]) {
-        if self.output_events_enabled && !bytes.is_empty() {
-            // File consumers are opt-in, so keep this allocation off the normal rendering path.
-            self.pending_events.push(TerminalEvent::Output(bytes.to_vec()));
         }
     }
 

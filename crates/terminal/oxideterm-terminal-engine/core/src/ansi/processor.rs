@@ -5,6 +5,7 @@
 // project (https://github.com/alacritty/alacritty).
 // Adapted by OxideTerm from vte 0.15.0, src/ansi.rs. See ../../NOTICE.
 
+use crate::stream::TextObserver;
 use crate::parser::{ByteParser, EventSink, Params, SgrLines};
 
 use super::synchronized::SyncState;
@@ -39,37 +40,37 @@ impl<T: Timeout> Processor<T> {
     where
         H: Handler,
     {
-        self.advance_inner(handler, bytes, None);
+        self.advance_inner(handler, bytes, None, &mut ());
     }
 
     /// A frame captured by shell integration can bypass byte assembly only
     /// between controls. Never apply it ahead of a pending synchronized update.
-    pub(crate) fn advance_osc<H: Handler>(&mut self, handler: &mut H, raw: &[u8], payload: &[u8]) {
+    pub(crate) fn advance_osc<H: Handler>(&mut self, handler: &mut H, raw: &[u8], payload: &[u8], observer: &mut impl TextObserver) {
         if !self.state.sync_state.timeout.pending_timeout() {
-            let mut performer = Performer::new(&mut self.state, handler);
+            let mut performer = Performer::new(&mut self.state, handler, observer);
             if self.parser.try_dispatch_osc(&mut performer, payload, raw.ends_with(b"\x07")) {
                 return;
             }
         }
-        self.advance(handler, raw);
+        self.advance_inner(handler, raw, None, observer);
     }
 
     /// A buffered sync frame owns different bytes and never inherits this proof.
     #[inline]
     pub fn advance_utf8<H: Handler>(&mut self, handler: &mut H, text: &str) {
-        self.advance_inner(handler, text.as_bytes(), Some(text));
+        self.advance_inner(handler, text.as_bytes(), Some(text), &mut ());
     }
 
     #[inline]
-    fn advance_inner<H: Handler>(
-        &mut self, handler: &mut H, bytes: &[u8], valid: Option<&str>,
+    pub(crate) fn advance_inner<H: Handler>(
+        &mut self, handler: &mut H, bytes: &[u8], valid: Option<&str>, observer: &mut impl TextObserver,
     ) {
         let mut processed = 0;
         while processed != bytes.len() {
             if self.state.sync_state.timeout.pending_timeout() {
-                processed += self.advance_sync(handler, &bytes[processed..]);
+                processed += self.advance_sync(handler, &bytes[processed..], observer);
             } else {
-                let mut performer = Performer::new(&mut self.state, handler);
+                let mut performer = Performer::new(&mut self.state, handler, observer);
                 processed += match valid.and_then(|text| text.get(processed..)) {
                     Some(text) => self.parser.advance_utf8_until_terminated(&mut performer, text),
                     None => self.parser.advance_until_terminated(&mut performer, &bytes[processed..]),
@@ -80,34 +81,37 @@ impl<T: Timeout> Processor<T> {
 }
 
 /// Callbacks borrow the screen only until the next synchronized-update boundary.
-pub(super) struct Performer<'a, H: Handler, T: Timeout> {
+pub(super) struct Performer<'a, H: Handler, T: Timeout, O: TextObserver> {
     pub(super) state: &'a mut ProcessorState<T>,
     pub(super) handler: &'a mut H,
+    observer: &'a mut O,
 
     /// Whether the parser should be prematurely terminated.
     pub(super) terminated: bool,
 }
 
-impl<'a, H: Handler, T: Timeout> Performer<'a, H, T> {
+impl<'a, H: Handler, T: Timeout, O: TextObserver> Performer<'a, H, T, O> {
     #[inline]
-    pub(super) fn new(state: &'a mut ProcessorState<T>, handler: &'a mut H) -> Self {
-        Self { state, handler, terminated: false }
+    pub(super) fn new(state: &'a mut ProcessorState<T>, handler: &'a mut H, observer: &'a mut O) -> Self {
+        Self { state, handler, observer, terminated: false }
     }
 }
 
-impl<'a, H, T> EventSink for Performer<'a, H, T>
+impl<'a, H, T, O: TextObserver> EventSink for Performer<'a, H, T, O>
 where
     H: Handler + 'a,
     T: Timeout,
 {
     #[inline]
     fn print(&mut self, c: char) {
+        self.observer.text(c.encode_utf8(&mut [0; 4]), c.is_ascii());
         self.handler.input(c);
         self.state.preceding_char = Some(c);
     }
 
     #[inline]
     fn print_text(&mut self, text: &str) {
+        self.observer.text(text, false);
         self.handler.input_text(text);
         if let Some(character) = text.chars().next_back() {
             self.state.preceding_char = Some(character);
@@ -116,6 +120,7 @@ where
 
     #[inline]
     fn print_ascii(&mut self, text: &str) {
+        self.observer.text(text, true);
         self.handler.input_ascii(text);
         if let Some(&last) = text.as_bytes().last() {
             self.state.preceding_char = Some(char::from(last));
@@ -124,13 +129,19 @@ where
 
     #[inline]
     fn print_sgr_lines(&mut self, lines: &mut SgrLines<'_>) {
-        if let Some(c) = self.handler.input_sgr_lines(lines) {
+        let last = if self.observer.enabled() {
+            self.handler.input_observed_sgr_lines(lines, self.observer)
+        } else {
+            self.handler.input_sgr_lines(lines)
+        };
+        if let Some(c) = last {
             self.state.preceding_char = Some(c);
         }
     }
 
     #[inline]
     fn print_indexed_lines(&mut self, text: &str, ends: &[usize], ascii_max: Option<usize>) {
+        self.observer.lines(text, ends, ascii_max.is_some());
         self.handler.input_indexed_lines(text, ends, ascii_max);
         // REP repeats the final printable scalar, skipping any empty records.
         let mut end = text.len();
@@ -145,6 +156,7 @@ where
 
     #[inline]
     fn execute(&mut self, byte: u8) {
+        self.observer.control(byte);
         control::execute(self.handler, byte);
     }
 
@@ -169,6 +181,9 @@ where
 
     #[inline]
     fn esc_dispatch(&mut self, intermediates: &[u8], _ignore: bool, byte: u8) {
+        if intermediates.is_empty() && byte == b'\\' {
+            self.observer.control(0x9c);
+        }
         esc::dispatch(self.handler, intermediates, byte);
     }
 

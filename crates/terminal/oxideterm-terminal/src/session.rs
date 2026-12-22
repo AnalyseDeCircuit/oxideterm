@@ -524,8 +524,7 @@ mod tests {
         assert_eq!(term.grid().cursor.point, Point::new(Line(0), Column(0)));
     }
 
-    #[test]
-    fn ssh_trigger_matches_do_not_enable_full_output_events() {
+    fn ssh_with_ready_trigger() -> SshPtyCore {
         use oxideterm_terminal_triggers::{
             TERMINAL_TRIGGERS_SCHEMA_VERSION, TerminalTrigger, TerminalTriggerAction,
             TerminalTriggerDispatch, TerminalTriggerMatch, TerminalTriggerMatchMode,
@@ -570,6 +569,12 @@ mod tests {
             1000,
         );
         TerminalSessionBackend::set_trigger_rules(&mut session, rules);
+        session
+    }
+
+    #[test]
+    fn ssh_trigger_matches_do_not_enable_full_output_events() {
+        let mut session = ssh_with_ready_trigger();
 
         session
             .parser_state
@@ -586,6 +591,60 @@ mod tests {
             events
                 .iter()
                 .all(|event| !matches!(event, TerminalEvent::Output(_)))
+        );
+    }
+
+    #[test]
+    fn ssh_committed_output_fans_out_once_and_keeps_private_frames_out() {
+        let mut session = ssh_with_ready_trigger();
+        session.set_output_capture(crate::OutputCapture {
+            raw: true,
+            printable: true,
+        });
+        session.take_events();
+        // A mixed private-mode CSI reaches ANSI sync even with graphics enabled.
+        let wire = b"\x1b[?25;2026hRE\x1b[32mADY\x1b[m\r\nPass\x1b[1mword:";
+        for chunk in [b"\x1b]771".as_slice(), b"9;READY Password:\x07", wire] {
+            session
+                .parser_state
+                .feed_plain_transport_output_to_terminal(chunk);
+        }
+        let mut raw = Vec::new();
+        for event in session.take_events() {
+            match event {
+                TerminalEvent::Output(bytes) => raw.extend(bytes),
+                TerminalEvent::PrivilegePrompt(_)
+                | TerminalEvent::TriggerMatched(_)
+                | TerminalEvent::PrintableOutput(_) => panic!("uncommitted or private output"),
+                _ => (),
+            }
+        }
+        assert_eq!(raw, wire);
+        assert!(session.parser_state.flush_synchronized(true));
+        let mut visible = Vec::new();
+        let mut matches = Vec::new();
+        let mut prompts = Vec::new();
+        for event in session.take_events() {
+            match event {
+                TerminalEvent::PrintableOutput(bytes) => visible.extend(bytes),
+                TerminalEvent::TriggerMatched(m) => {
+                    matches.push(m.capture("match").unwrap().to_owned())
+                }
+                TerminalEvent::PrivilegePrompt(p) => prompts.push(p),
+                TerminalEvent::Output(_) => panic!("sync replay recorded twice"),
+                _ => (),
+            }
+        }
+        assert_eq!(visible, b"READY\r\nPassword:");
+        assert_eq!(matches, ["READY"]);
+        assert_eq!(
+            prompts,
+            [crate::TerminalPrivilegePromptEvent::Visible {
+                prompt: crate::TerminalPrivilegePrompt::GenericPassword {
+                    prompt_text: "Password:".into()
+                },
+                retry: false,
+            }]
         );
     }
 
