@@ -358,6 +358,51 @@ pub fn effective_combos(
     combos
 }
 
+pub const WINDOWS_PASTE: &str = "terminal.pasteWindows";
+
+pub fn windows_paste_action() -> ActionDefinition {
+    super::def(
+        WINDOWS_PASTE,
+        ActionScope::Terminal,
+        KeyCombo::ctrl("v"),
+        KeyCombo::ctrl("v"),
+    )
+}
+
+/// The terminal settings switch is another view of the shortcut, not a second key handler.
+pub fn windows_ctrl_v_paste(overrides: &Map<String, Value>) -> bool {
+    effective_combo(&windows_paste_action(), overrides, KeybindingSide::Other)
+        == Some(KeyCombo::ctrl("v"))
+}
+
+pub fn set_windows_ctrl_v_paste(overrides: &mut Map<String, Value>, enabled: bool) {
+    let side = KeybindingSide::Other;
+    if enabled {
+        reset_override(overrides, WINDOWS_PASTE, side);
+    } else {
+        unbind_override(overrides, WINDOWS_PASTE, side);
+    }
+}
+
+pub fn unbind_override(overrides: &mut Map<String, Value>, action_id: &str, side: KeybindingSide) {
+    let mut entry = overrides
+        .get(action_id)
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    // JSON null explicitly suppresses the default on this platform only.
+    entry.insert(side.json_key().into(), Value::Null);
+    overrides.insert(action_id.into(), Value::Object(entry));
+}
+
+pub fn reset_override(overrides: &mut Map<String, Value>, action_id: &str, side: KeybindingSide) {
+    if let Some(object) = overrides.get_mut(action_id).and_then(Value::as_object_mut) {
+        object.remove(side.json_key());
+        if object.is_empty() {
+            overrides.remove(action_id);
+        }
+    }
+}
+
 pub fn override_binding(
     action_id: &str,
     overrides: &Map<String, Value>,

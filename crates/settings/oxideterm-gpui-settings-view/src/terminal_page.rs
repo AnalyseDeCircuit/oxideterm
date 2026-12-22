@@ -734,6 +734,29 @@ impl SettingsControls<'_> {
                     set_paste_protection,
                     cx,
                 ));
+                if cfg!(target_os = "windows") {
+                    let enabled =
+                        crate::keybindings::windows_ctrl_v_paste(&settings.keybindings.overrides);
+                    let dispatch = self.dispatch.clone();
+                    let label = "settings_view.terminal.windows_ctrl_v_paste";
+                    rows.push(
+                        self.setting_row(
+                            label,
+                            "settings_view.terminal.windows_ctrl_v_paste_hint",
+                            oxideterm_gpui_ui::switch::switch(self.tokens, label, "", enabled)
+                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                    dispatch(
+                                        SettingsWindowRequest::SetWindowsCtrlVPaste(!enabled),
+                                        window,
+                                        cx,
+                                    );
+                                    cx.stop_propagation();
+                                })
+                                .into_any_element(),
+                            cx,
+                        ),
+                    );
+                }
                 rows.push(self.bool_row(
                     "settings_view.terminal.osc52_clipboard",
                     "settings_view.terminal.osc52_clipboard_hint",

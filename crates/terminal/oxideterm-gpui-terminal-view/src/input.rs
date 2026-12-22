@@ -92,6 +92,8 @@ impl TerminalShortcut {
         ("terminal.scrollLineDown", Self::LineDown),
         ("terminal.scrollTop", Self::Top),
         ("terminal.scrollBottom", Self::Bottom),
+        // Prefer existing explicit terminal bindings over the Windows paste default.
+        ("terminal.pasteWindows", Self::Paste),
     ];
 
     pub fn scroll_action(self) -> Option<TerminalScrollAction> {

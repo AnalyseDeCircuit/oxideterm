@@ -317,6 +317,7 @@ pub enum SettingsWindowRequest {
     OpenAiTextEditor(crate::ai::text_editor::AiTextEditorDialog),
     ProbeAcpAgent(String),
     SetAiAgentConcurrency(usize),
+    SetWindowsCtrlVPaste(bool),
     Edit(SettingsEdit),
     OpenSelect(SettingsSelect),
     SelectAnchor(OverlayAnchor),

@@ -57,6 +57,7 @@ impl WorkspaceApp {
                         editor.open(kind, app.settings_store.settings(), style, dispatch, window, cx);
                     });
                 }
+                SettingsWindowRequest::SetWindowsCtrlVPaste(enabled) => app.set_windows_ctrl_v_paste(enabled,cx),
                 SettingsWindowRequest::Edit(edit) => app.edit_settings(edit, cx),
                 SettingsWindowRequest::OpenSelect(select) => {
                     app.open_settings_select_from_pointer(select, window.window_handle().window_id(), cx);

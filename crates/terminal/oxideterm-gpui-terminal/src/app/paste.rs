@@ -291,8 +291,49 @@ mod tests {
 
         let original = "echo one\r\necho two\recho three\n";
         cx.update(|_, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(original.into()));
-            pane.update(cx, |pane, cx| pane.paste_from_clipboard(cx));
+            cx.set_global(TerminalKeybindings {
+                bindings: ["ctrl-shift-v", "shift-insert"]
+                    .into_iter()
+                    .map(|key| {
+                        (
+                            gpui::KeyBinding::new(key, gpui::NoAction {}, None),
+                            TerminalShortcut::Paste,
+                        )
+                    })
+                    .collect(),
+                normalize: |key| Some(key.clone()),
+            });
+            cx.write_to_clipboard(ClipboardItem::new_string("from clipboard".into()));
+            pane.update(cx, |pane, cx| {
+                let key = |chord| KeyDownEvent {
+                    keystroke: gpui::Keystroke::parse(chord).unwrap(),
+                    is_held: false,
+                    prefer_character_input: false,
+                };
+                assert!(pane.handle_key(&key("ctrl-v"), cx));
+                assert_eq!(
+                    &*delivered.borrow(),
+                    &[(TerminalBroadcastInputKind::Protocol, vec![0x16])]
+                );
+                delivered.borrow_mut().clear();
+                for chord in ["shift-insert", "ctrl-shift-v"] {
+                    assert!(pane.handle_key(&key(chord), cx));
+                    assert_eq!(
+                        &*delivered.borrow(),
+                        &[(
+                            TerminalBroadcastInputKind::Paste,
+                            b"from clipboard".to_vec()
+                        )]
+                    );
+                    delivered.borrow_mut().clear();
+                }
+                cx.global_mut::<TerminalKeybindings>().bindings.push((
+                    gpui::KeyBinding::new("ctrl-v", gpui::NoAction {}, None),
+                    TerminalShortcut::Paste,
+                ));
+                cx.write_to_clipboard(ClipboardItem::new_string(original.into()));
+                assert!(pane.handle_key(&key("ctrl-v"), cx));
+            });
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("paste-editor").is_some());

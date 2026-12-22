@@ -1499,6 +1499,19 @@ impl WorkspaceApp {
                 let _ = self.cut(cx);
             }
             "terminal.paste" => self.paste(cx),
+            // Windows may return focus to the workspace instead of the terminal surface.
+            // Resolve the configured alternate binding here without making it a global edit key.
+            "terminal.pasteAlternate" if cfg!(target_os = "windows") => {
+                if self
+                    .active_ime_target_for_window(window.window_handle().window_id(), cx)
+                    .is_some()
+                    || self.active_ide_surface(cx).is_some()
+                    || self.active_pane(cx).is_none()
+                {
+                    return false;
+                }
+                self.paste(cx);
+            }
             "terminal.clearScreen" => {
                 self.clear_active_terminal_screen(cx);
             }
@@ -2696,9 +2709,17 @@ impl WorkspaceApp {
     }
 
     pub(super) fn confirm_keybinding_recording(&mut self, cx: &mut Context<Self>) {
-        let Some(commit) = self.settings_workspace.update(cx, |settings, cx| {
-            settings.take_keybinding_recording_commit(cx)
-        }) else {
+        let Some((commit, replaces_windows_paste)) =
+            self.settings_workspace.update(cx, |settings, cx| {
+                let replaces_windows_paste = settings
+                    .keybinding_conflicts()
+                    .iter()
+                    .any(|id| id == crate::keybindings::WINDOWS_PASTE);
+                settings
+                    .take_keybinding_recording_commit(cx)
+                    .map(|commit| (commit, replaces_windows_paste))
+            })
+        else {
             return;
         };
         let Some(definition) = self.keybinding_definition(&commit.action_id, cx) else {
@@ -2719,6 +2740,14 @@ impl WorkspaceApp {
 
         self.edit_settings(
             move |settings| {
+                // A confirmed override must not leave a second paste fallback behind.
+                if replaces_windows_paste {
+                    crate::keybindings::set_unbound_override(
+                        &mut settings.keybindings.overrides,
+                        crate::keybindings::WINDOWS_PASTE,
+                        side,
+                    );
+                }
                 crate::keybindings::set_definition_override(
                     &mut settings.keybindings.overrides,
                     &definition,

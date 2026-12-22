@@ -47,6 +47,42 @@ impl WorkspaceApp {
             .unwrap_or_else(|| self.i18n.t(&definition.label_key()))
     }
 
+    pub(in crate::workspace::settings) fn set_windows_ctrl_v_paste(
+        &mut self,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        use oxideterm_gpui_settings_view::keybindings::{self, KeybindingSide, WINDOWS_PASTE};
+        if enabled {
+            let definitions = self.keybinding_definitions(cx);
+            let combo = keybindings::KeyCombo::ctrl("v");
+            if let Some(conflict) = keybindings::conflicts_in_definitions(
+                WINDOWS_PASTE,
+                &combo,
+                &self.settings_store.settings().keybindings.overrides,
+                KeybindingSide::Other,
+                &definitions,
+            )
+            .first()
+            {
+                // Only the shortcut recorder can explicitly override another action.
+                let message = self
+                    .i18n
+                    .t("settings_view.keybindings.conflict_warning")
+                    .replace("{{scope}}", &self.i18n.t(conflict.scope.label_key()))
+                    .replace("{{action}}", &self.keybinding_label(conflict));
+                self.send_settings_notice(message, TerminalNoticeVariant::Warning, cx);
+                return;
+            }
+        }
+        self.edit_settings(
+            |settings| {
+                keybindings::set_windows_ctrl_v_paste(&mut settings.keybindings.overrides, enabled)
+            },
+            cx,
+        );
+    }
+
     fn with_keybinding_page<R>(
         &self,
         cx: &Context<Self>,

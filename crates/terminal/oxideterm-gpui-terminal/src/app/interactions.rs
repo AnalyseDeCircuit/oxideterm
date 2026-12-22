@@ -307,10 +307,14 @@ impl TerminalPane {
             self.cancel_active_modem_transfer(cx);
             return true;
         }
-        if self.handle_editor_free_type_clipboard_shortcut(event, mode, cx) {
-            return true;
-        }
-        if self.handle_free_type_clipboard_shortcut(event, mode, cx) {
+        // A configured command owns its chord. For a matching edit action the editor
+        // integration still prepares the paste before the ordinary terminal path.
+        if let Some(shortcut) =
+            free_type_clipboard_shortcut(key, modifiers, cfg!(target_os = "macos"))
+            && shortcut.accepts_binding(configured, cfg!(target_os = "windows"))
+            && (self.handle_editor_free_type_clipboard_shortcut(shortcut, mode, cx)
+                || self.handle_free_type_clipboard_shortcut(shortcut, mode, cx))
+        {
             return true;
         }
         match configured {
@@ -1039,18 +1043,10 @@ impl TerminalPane {
 
     fn handle_free_type_clipboard_shortcut(
         &mut self,
-        event: &KeyDownEvent,
+        shortcut: FreeTypeClipboardShortcut,
         mode: TermMode,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(shortcut) = free_type_clipboard_shortcut(
-            event.keystroke.key.as_str(),
-            event.keystroke.modifiers,
-            cfg!(target_os = "macos"),
-        ) else {
-            return false;
-        };
-
         match shortcut {
             FreeTypeClipboardShortcut::Copy => {
                 self.copy_free_type_selection_to_clipboard_if_active(mode, cx)
@@ -1069,17 +1065,10 @@ impl TerminalPane {
 
     fn handle_editor_free_type_clipboard_shortcut(
         &mut self,
-        event: &KeyDownEvent,
+        shortcut: FreeTypeClipboardShortcut,
         mode: TermMode,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(shortcut) = free_type_clipboard_shortcut(
-            event.keystroke.key.as_str(),
-            event.keystroke.modifiers,
-            cfg!(target_os = "macos"),
-        ) else {
-            return false;
-        };
         let Some(editor) = self.active_editor_integration(mode) else {
             return false;
         };
@@ -3194,6 +3183,18 @@ enum FreeTypeClipboardShortcut {
     Copy,
     Cut,
     Paste,
+}
+
+impl FreeTypeClipboardShortcut {
+    fn accepts_binding(self, configured: Option<TerminalShortcut>, windows: bool) -> bool {
+        match configured {
+            Some(TerminalShortcut::Paste) => self == Self::Paste,
+            Some(TerminalShortcut::Copy) => self == Self::Copy,
+            Some(_) => false,
+            // Unbinding Ctrl+V on Windows must also disable the free-type fallback.
+            None => !(windows && self == Self::Paste),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -6571,6 +6572,11 @@ mod tests {
 
     #[test]
     fn free_type_clipboard_shortcuts_follow_platform_edit_modifiers() {
+        let paste = FreeTypeClipboardShortcut::Paste;
+        assert!(paste.accepts_binding(Some(TerminalShortcut::Paste), true));
+        assert!(!paste.accepts_binding(Some(TerminalShortcut::SelectAll), true));
+        assert!(!paste.accepts_binding(None, true));
+        assert!(paste.accepts_binding(None, false));
         let mac_modifiers = Modifiers {
             platform: true,
             ..Modifiers::default()

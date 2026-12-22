@@ -269,6 +269,10 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
             &[
                 "settings_view.terminal.paste_protection",
                 "settings_view.terminal.paste_protection_hint",
+                #[cfg(target_os = "windows")]
+                "settings_view.terminal.windows_ctrl_v_paste",
+                #[cfg(target_os = "windows")]
+                "settings_view.terminal.windows_ctrl_v_paste_hint",
                 "settings_view.terminal.osc52_clipboard",
                 "settings_view.terminal.osc52_clipboard_hint",
                 "settings_view.terminal.osc52_clipboard_read",
