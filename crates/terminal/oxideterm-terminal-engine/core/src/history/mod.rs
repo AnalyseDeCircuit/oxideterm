@@ -11,7 +11,7 @@ pub(crate) mod storage;
 pub use storage::{CellView, HistoryCursor, HistoryStorage};
 
 mod text;
-use text::TextHistory;
+use text::{TextHistory, TextView};
 
 // Bound table construction even when every terminal cell carries distinct metadata.
 const MAX_ROW_ATTRIBUTES: usize = 16;
@@ -178,9 +178,10 @@ impl PackedHistory {
         TextHistory::cheaper_than(cols, 1 + usize::from(padded), Self::color_limit(first, cols))
     }
 
-    fn ascii_buffer(reuse: Option<Self>, len: usize) -> String {
+    fn text_buffer(reuse: Option<Self>, len: usize) -> String {
         let mut text = match reuse {
-            Some(Self(History::Ascii { text, .. })) => String::from(text),
+            Some(Self(History::Ascii { text, .. } | History::Utf8 { text, .. })) => String::from(text),
+            Some(Self(History::Text(mut row))) => return row.take_buffer(len),
             _ => String::new(),
         };
         text.clear();
@@ -209,6 +210,33 @@ impl PackedHistory {
         {
             return Some(packed);
         }
+        // The ASCII probe leaves only a verified single-style prefix. Continue
+        // directly in its buffer for unstyled text, not for a color transition.
+        if first.fg == Color::Named(NamedColor::Foreground)
+            && first.bg == Color::Named(NamedColor::Background)
+            && first.extra.is_none() && (first.flags - Flags::WIDE_CHAR).is_empty()
+            && source.get(prefix.len()).is_some_and(|cell| !cell.read().c.is_ascii())
+            && let Ok(cols) = u32::try_from(source.len())
+            // Reject combining marks and links before touching the recycled
+            // allocation. This check folds away for the extra-free CellCore.
+            && source[prefix.len()..].iter().all(|cell| cell.read().extra.is_none())
+        {
+            let copied = prefix.len();
+            let capacity = prefix.capacity();
+            if capacity == 0 {
+                if matches!(reuse, Some(Self(History::Utf8 { .. } | History::Ascii { .. }))) {
+                    prefix = Self::text_buffer(reuse.take(), source.len());
+                } else {
+                    prefix.reserve_exact(source.len());
+                }
+            }
+            if Self::append_unstyled(&source[copied..], &mut prefix) {
+                return Some(Self(History::Utf8 { text: prefix.into_boxed_str(), cols }));
+            }
+            prefix.truncate(copied);
+            // A late style transition must not inflate the next run encoder's budget.
+            if copied != 0 && prefix.capacity() > capacity { prefix.shrink_to(capacity); }
+        }
         let (text_reuse, indexed_reuse) = match reuse {
             Some(Self(History::Text(text))) => (Some(text), None),
             Some(Self(History::Indexed(cells))) => (None, Some(cells)),
@@ -218,6 +246,31 @@ impl PackedHistory {
             return Some(Self(History::Text(text)));
         }
         IndexedHistory::encode(source, indexed_reuse).map(|cells| Self(History::Indexed(cells)))
+    }
+
+    // Extras were excluded by the caller. Check both halves before accepting
+    // a spacer: edited pairs, literal NULs and wraps need the full encoder.
+    fn append_unstyled(source: &[impl SourceCell], out: &mut String) -> bool {
+        let mut spacer = false;
+        for cell in source {
+            let cell = cell.read();
+            if cell.fg != Color::Named(NamedColor::Foreground)
+                || cell.bg != Color::Named(NamedColor::Background)
+                || cell.c == '\0'
+            {
+                return false;
+            }
+            if spacer {
+                if cell.flags != Flags::WIDE_CHAR_SPACER || cell.c != ' ' { return false; }
+                out.push('\0');
+                spacer = false;
+            } else {
+                if !(cell.flags - Flags::WIDE_CHAR).is_empty() { return false; }
+                spacer = cell.flags.contains(Flags::WIDE_CHAR);
+                out.push(cell.c);
+            }
+        }
+        !spacer
     }
 
     fn encode_ascii(
@@ -239,8 +292,10 @@ impl PackedHistory {
             *text = if let Some(Self(History::Text(row))) = reuse {
                 row.take_buffer(source.len())
             } else {
-                let old = if matches!(reuse, Some(Self(History::Ascii { .. }))) { reuse.take() } else { None };
-                Self::ascii_buffer(old, source.len())
+                let old = if matches!(reuse, Some(Self(History::Ascii { .. } | History::Utf8 { .. }))) {
+                    reuse.take()
+                } else { None };
+                Self::text_buffer(old, source.len())
             };
             // Select the common named-color layout once, not twice per cell.
             // Matching the base flags also proves there are no wide spacers.
@@ -439,7 +494,7 @@ impl PackedHistory {
             && style.bg == Color::Named(NamedColor::Background)
             && tail.is_none_or(|cell| cell == &Cell::default())
         {
-            let mut buffer = Self::ascii_buffer(reuse, text.len() + usize::from(tail.is_some()));
+            let mut buffer = Self::text_buffer(reuse, text.len() + usize::from(tail.is_some()));
             buffer.push_str(text);
             if tail.is_some() {
                 buffer.push(' ');
@@ -463,6 +518,13 @@ impl PackedHistory {
         tail: Option<&Cell>,
         reuse: Option<Self>,
     ) -> Self {
+        if style == &Cell::default() && tail.is_none_or(|cell| cell == &Cell::default())
+            && let Ok(cols) = u32::try_from(line.cols + usize::from(tail.is_some()))
+        {
+            let mut text = Self::text_buffer(reuse, 0);
+            TextHistory::write_utf8(&mut text, line, tail.is_some());
+            return Self(History::Utf8 { text: text.into_boxed_str(), cols });
+        }
         let mut row = match reuse {
             Some(Self(History::Text(row))) => row,
             _ => Box::default(),
@@ -476,6 +538,8 @@ impl PackedHistory {
 enum History {
     Blank,
     Ascii { text: Box<str>, fg: Color, flags: Flags, padded: bool },
+    // Default attributes only. One UTF-8 scalar per column, including NUL spacers.
+    Utf8 { text: Box<str>, cols: u32 },
     Colors { bytes: Box<[u8]>, stride: ColorStride, flags: Flags, padded: bool },
     Bands(Box<BandedAscii>),
     Core(Box<[CellCore]>),
@@ -733,7 +797,8 @@ impl HistoryStorage<Cell> for PackedHistory {
     type Iter<'a> = HistoryIter<'a>;
     fn iter_cells(&self) -> Self::Iter<'_> {
         HistoryIter(match &self.0 {
-            History::Text(text) => HistoryIterInner::Text(text.iter()),
+            History::Text(text) => HistoryIterInner::Text(text.view().iter()),
+            History::Utf8 { text, cols } => HistoryIterInner::Text(TextView::unstyled(text, *cols).iter()),
             _ => HistoryIterInner::Indexed(IndexedIter { stored: self, range: 0..self.len() }),
         })
     }
@@ -810,6 +875,7 @@ impl HistoryStorage<Cell> for PackedHistory {
     fn len(&self) -> usize {
         match &self.0 {
             History::Blank => 1,
+            History::Utf8 { cols, .. } => *cols as usize,
             History::Ascii { text, .. } => text.len(),
             History::Bands(line) => line.text.len(),
             History::Colors { bytes, stride, padded, .. } => bytes.len() / *stride as usize + usize::from(*padded),
@@ -821,7 +887,7 @@ impl HistoryStorage<Cell> for PackedHistory {
     }
     fn bytes(&self) -> usize {
         (match &self.0 {
-            History::Ascii { text, .. } => text.len(),
+            History::Ascii { text, .. } | History::Utf8 { text, .. } => text.len(),
             History::Blank => 0,
             History::Bands(line) => std::mem::size_of::<BandedAscii>() + line.text.len()
                 + std::mem::size_of_val(&*line.runs),
@@ -868,7 +934,8 @@ impl HistoryStorage<Cell> for PackedHistory {
             },
             History::Core(cells) => cells[index].read(),
             History::Rich(row) => row.cells[index].resolve(&row.extras),
-            History::Text(text) => text.cell(index, cursor),
+            History::Text(text) => text.view().cell(index, cursor),
+            History::Utf8 { text, cols } => TextView::unstyled(text, *cols).cell(index, cursor),
             History::Indexed(cells) => cells.cell(index),
         }
     }
@@ -882,13 +949,29 @@ impl HistoryStorage<Cell> for PackedHistory {
     }
     fn decode(&self, range: std::ops::Range<usize>) -> Vec<Cell> {
         match &self.0 {
-            History::Text(text) => text.decode(range),
+            History::Text(text) => text.view().decode(range),
+            History::Utf8 { text, cols } => TextView::unstyled(text, *cols).decode(range),
             _ => range.map(|i| self.cell(i).into_owned()).collect(),
         }
     }
     fn truncate(&mut self, len: usize) {
         match &mut self.0 {
             History::Blank => {},
+            History::Utf8 { text, cols } => {
+                if len >= *cols as usize { return; }
+                let byte = TextView::unstyled(text, *cols).byte_at(len, &mut HistoryCursor::default());
+                if text.as_bytes().get(byte) == Some(&0) {
+                    // A split pair needs an explicit final WIDE_CHAR flag.
+                    let mut row = TextHistory::from_unstyled(std::mem::take(text), *cols);
+                    row.truncate(len);
+                    self.0 = History::Text(Box::new(row));
+                } else {
+                    let mut value = String::from(std::mem::take(text));
+                    value.truncate(byte);
+                    *cols = TextHistory::trim_repeated(&mut value, len, 0) as u32;
+                    *text = value.into_boxed_str();
+                }
+            },
             History::Bands(line) => {
                 if len < line.text.len() {
                     line.text = line.text[..len].into();
@@ -943,6 +1026,14 @@ impl HistoryStorage<Cell> for PackedHistory {
             }
         }
         match &mut self.0 {
+            History::Utf8 { text, cols } => {
+                if len <= *cols as usize { return; }
+                let mut value = String::from(std::mem::take(text));
+                let tail = value.chars().next_back().unwrap();
+                value.extend(std::iter::repeat_n(tail, len - *cols as usize));
+                *text = value.into_boxed_str();
+                *cols = u32::try_from(len).expect("grid width exceeds row capacity");
+            },
             History::Ascii { text, .. } if len > text.len() => {
                 let mut value = String::from(std::mem::take(text));
                 let tail = char::from(*value.as_bytes().last().unwrap());
@@ -958,6 +1049,15 @@ impl HistoryStorage<Cell> for PackedHistory {
     }
     fn push(&mut self, value: Cell) -> bool {
         match &mut self.0 {
+            History::Utf8 { text, cols } => {
+                if value != Cell::default() { return false; }
+                let Some(next) = cols.checked_add(1) else { return false };
+                let mut string = String::from(std::mem::take(text));
+                string.push(' ');
+                *text = string.into_boxed_str();
+                *cols = next;
+                true
+            },
             History::Ascii { text, fg, flags, padded } if value == Cell::default() && !flags.contains(Flags::WRAPLINE) => {
                 let mut string = String::from(std::mem::take(text));
                 *padded = *fg != value.fg || !flags.is_empty();
@@ -1253,5 +1353,41 @@ mod tests {
         source[4].c = 'X';
         let reused = PackedHistory::encode(&source, Some(packed)).unwrap();
         assert_eq!(reused.decode(0..source.len()), source);
+
+        // The unstyled path stores exactly one NUL per spacer, not the
+        // original UTF-8 plus a separately allocated single-run table.
+        let text = "α界é🚀Ж";
+        let plain = |c, flags| Cell { c, flags, ..Cell::default() };
+        let glyphs = [
+            plain('α', Flags::empty()), plain('界', Flags::WIDE_CHAR),
+            plain(' ', Flags::WIDE_CHAR_SPACER), plain('é', Flags::empty()),
+            plain('🚀', Flags::WIDE_CHAR), plain(' ', Flags::WIDE_CHAR_SPACER),
+            plain('Ж', Flags::empty()), Cell::default(),
+        ];
+        let blank = Cell::default();
+        let measured = crate::unicode::measure_utf8_prefix(text, 7, false);
+        let direct = PackedHistory::from_utf8(measured, &blank, Some(&blank), Some(reused));
+        for mut row in [direct, PackedHistory::encode(&glyphs, None).unwrap()] {
+            assert_eq!(row.bytes() - std::mem::size_of::<PackedHistory>(), text.len() + 3);
+            assert!(row.iter_cells().rev().map(|c| c.into_owned()).eq(glyphs.iter().rev().cloned()));
+            assert_eq!(row.decode(1..7), glyphs[1..7]);
+            let mut cursor = HistoryCursor::default();
+            for col in [5, 0, 6, 3, 2, 4, 7] {
+                assert_eq!(row.cell_with_cursor(col, &mut cursor), glyphs[col]);
+            }
+            row.truncate(7);
+            row.extend_tail(9);
+            assert!(row.push(Cell::default()));
+            assert_eq!(row.decode(6..10), [
+                glyphs[6].clone(), glyphs[6].clone(), glyphs[6].clone(), blank.clone(),
+            ]);
+            row.truncate(5);
+            assert_eq!(row.decode(0..5), glyphs[..5]);
+        }
+        let mut annotated = glyphs;
+        annotated[6].push_zerowidth('\u{301}');
+        let row = PackedHistory::encode(&annotated, None)
+            .or_else(|| PackedHistory::dense_fallback(&annotated)).unwrap();
+        assert_eq!(row.decode(0..8), annotated);
     }
 }

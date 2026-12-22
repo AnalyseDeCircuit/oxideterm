@@ -398,6 +398,7 @@ fn batch_utf8_lines_match_scalar_scrolling_history_and_style() {
         "e\u{301} combining\r\n超长一行超过十六列宽度测试汉字\r\nend中文\r\n",
         "🇫🇷 👩\u{200d}💻\r\n\u{0605}x\r\nक\u{093e} \u{1100}가\r\n",
         "ЖΩ 🌿中\r\nעברית\r\nالعربية\r\nΔ🌐\r\n終わり\r\n",
+        "界éŁΔοκιμήЖ🚀\r\nα\u{301}Ж界\r\n\u{0605}Ω\r\nAБВΓΔE界\r\n",
     );
     // Cross several lookahead windows before and after a cluster.
     // Different records expose off-by-one history rotation.

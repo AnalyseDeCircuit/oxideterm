@@ -12,15 +12,17 @@ pub(crate) mod wide;
 
 pub use grapheme::UnicodeWidthPolicy;
 
+// Spacing characters with two-byte UTF-8 encodings, independent after an
+// ordinary base. Keep the scalar, mixed and record paths on one classification.
+#[inline]
+fn simple_narrow(code: u32) -> bool {
+    matches!(code, 0x00c0..=0x024f | 0x0391..=0x03a1 | 0x03a3..=0x03ce | 0x0400..=0x045f)
+}
+
 #[inline(always)]
 pub(crate) fn char_width_fast(c: char) -> Option<usize> {
     let code = c as u32;
-    if (0x20..=0x7e).contains(&code)
-        || (0x00c0..=0x00ff).contains(&code)
-        || (0x0391..=0x03a1).contains(&code)
-        || (0x03a3..=0x03ce).contains(&code)
-        || (0x0400..=0x045f).contains(&code)
-    {
+    if (0x20..=0x7e).contains(&code) || simple_narrow(code) {
         return Some(1);
     }
     // Common East Asian fullwidth ranges verified exhaustively against unicode_width.
@@ -187,14 +189,31 @@ impl<'a> MeasuredLine<'a> {
 // keeps any borrow from a NUL above the first stopping byte.
 #[inline]
 fn ascii_chunk(bytes: &[u8], remaining: usize) -> usize {
-    if remaining >= 8 && let Some(chunk) = bytes.first_chunk::<8>() {
-        let word = u64::from_le_bytes(*chunk);
+    let bytes = &bytes[..bytes.len().min(remaining)];
+    let mut consumed = 0;
+    for chunk in bytes.chunks_exact(8) {
+        let word = u64::from_le_bytes(chunk.try_into().unwrap());
         const HIGH: u64 = 0x8080_8080_8080_8080;
         const ONES: u64 = 0x0101_0101_0101_0101;
         let stop = (word | word.wrapping_sub(ONES)) & HIGH;
-        return stop.trailing_zeros() as usize / 8;
+        if stop != 0 {
+            return consumed + stop.trailing_zeros() as usize / 8;
+        }
+        consumed += 8;
     }
-    1
+    consumed + bytes[consumed..].iter().take_while(|&&b| b != 0 && b.is_ascii()).count()
+}
+
+#[inline]
+fn narrow_pairs(bytes: &[u8], remaining: usize) -> Option<usize> {
+    let mut count = 0;
+    for pair in bytes.chunks_exact(2).take(remaining) {
+        if !(0xc3..=0xd1).contains(&pair[0]) { break; }
+        let code = (u32::from(pair[0] & 31) << 6) | u32::from(pair[1] & 63);
+        if !simple_narrow(code) { break; }
+        count += 1;
+    }
+    (count != 0).then_some(count)
 }
 
 // Valid UTF-8 lets us accept complete ideographs and precomposed Hangul
@@ -245,7 +264,7 @@ pub(crate) fn measure_utf8_prefix(
     let mut count = 0;
     let mut in_wide = false;
     let mut triples = true;
-    while i < bytes.len() {
+    while i < bytes.len() && cols < columns {
         let start = i;
         let before = wide_count;
         let byte = bytes[i];
@@ -256,10 +275,9 @@ pub(crate) fn measure_utf8_prefix(
             let n = ascii_chunk(&bytes[i..], columns - cols);
             cols += n;
             i += n;
-        } else if byte == 0xc3 {
-            // U+00C0..=U+00FF: Latin-1 Supplement letters, all width 1.
-            cols += 1;
-            i += 2;
+        } else if byte <= 0xd1 && let Some(n) = narrow_pairs(&bytes[i..], columns - cols) {
+            cols += n;
+            i += 2 * n;
         } else if let Some(n) = simple_wide_span(&line[i..], columns - cols) {
             cols += 2 * n;
             wide_count += n;

@@ -274,7 +274,7 @@ impl Row<Cell> {
         };
         self.invalidate_content();
         self.occ = columns32(cols);
-        let data = if prefix.cols + usize::from(tail.is_some()) <= 4 {
+        let data = if prefix.cols + usize::from(tail.is_some()) <= 4 && style != &Cell::default() {
             let mut cells = Vec::with_capacity(prefix.cols + usize::from(tail.is_some()));
             prefix.glyphs(|c, width| {
                 if width == 2 {

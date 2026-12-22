@@ -128,6 +128,13 @@ Paths below are relative to [Engine Core](core/).
   screen rows use 16-byte cores with row-local extras or owned cells. Scrolling reuses both evicted
   packed storage and departing dense screen buffers. Narrowing releases obsolete
   packed capacity; growing default tails does not allocate every implicit column.
+- Default UTF-8 rows store the encoded string and column count inline in
+  the existing history variant budget. Direct writes and screen eviction
+  share the same NUL spacer convention. `TextView` supplies a shared default
+  run for reads; truncation between a glyph and spacer materializes the
+  explicit wide flag. Literal NULs, styled text and extras keep the normal
+  encoders. Simple Latin, Greek and Cyrillic pairs use the same narrow
+  ranges for scalar width, batch measurement and grapheme admission.
 - `src/history/text.rs` stores suitable history as UTF-8 primary
   characters and exact attribute/flag runs. Admission compares retained capacities
   and limits run discovery to 16 runs; more fragmented rows use eight-byte indexed

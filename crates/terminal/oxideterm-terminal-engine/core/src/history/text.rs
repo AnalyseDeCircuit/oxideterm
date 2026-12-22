@@ -157,20 +157,8 @@ impl TextHistory {
         style: &Cell,
         tail: Option<&Cell>,
     ) {
-        self.text.clear();
         let (text, cols, wide_count) = (line.text(), line.cols, line.wide_count);
-        let exact_bytes = text.len() + wide_count + usize::from(tail.is_some());
-        self.text.reserve_exact(exact_bytes);
-        line.runs(|run| match run {
-            crate::unicode::Run::Narrow(text) => self.text.push_str(text),
-            crate::unicode::Run::Wide(wide) => wide.append(&mut self.text),
-            crate::unicode::Run::Fragmented(text, remaining) => {
-                self.append_mixed(text, remaining, line.ascii_and_triples());
-            },
-        });
-        if tail.is_some() {
-            self.text.push(' ');
-        }
+        Self::write_utf8(&mut self.text, line, tail.is_some());
         self.runs.clear();
         let last = tail.unwrap_or(style);
         let separate_tail =
@@ -197,8 +185,23 @@ impl TextHistory {
         self.reclaim();
     }
 
+    // Both direct encodings consume the measured input once. The extra
+    // byte after a wide scalar represents its spacer, never a literal NUL.
+    pub(super) fn write_utf8(out: &mut String, line: crate::unicode::MeasuredLine<'_>, padded: bool) {
+        out.clear();
+        out.reserve_exact(line.text().len() + line.wide_count + usize::from(padded));
+        line.runs(|run| match run {
+            crate::unicode::Run::Narrow(text) => out.push_str(text),
+            crate::unicode::Run::Wide(wide) => wide.append(out),
+            crate::unicode::Run::Fragmented(text, remaining) => {
+                Self::append_mixed(out, text, remaining, line.ascii_and_triples());
+            },
+        });
+        if padded { out.push(' '); }
+    }
+
     #[inline]
-    fn append_mixed(&mut self, text: &str, wide_count: usize, ascii_and_triples: bool) {
+    fn append_mixed(out: &mut String, text: &str, wide_count: usize, ascii_and_triples: bool) {
         // Copy contiguous narrow UTF-8 slices directly and insert NUL only after wide chars.
         // No Unicode codepoint below U+1100 (UTF-8 lead < 0xE1) has display width 2.
         let bytes = text.as_bytes();
@@ -228,28 +231,21 @@ impl TextHistory {
                     continue;
                 }
             }
-            self.text.push_str(&text[run_start..i]);
-            self.text.push('\0');
+            out.push_str(&text[run_start..i]);
+            out.push('\0');
             run_start = i;
             remaining -= 1;
         }
         debug_assert_eq!(remaining, 0);
         if run_start < bytes.len() {
-            self.text.push_str(&text[run_start..]);
+            out.push_str(&text[run_start..]);
         }
     }
 
-    pub(super) fn iter(&self) -> TextIter<'_> {
-        TextIter {
-            text: &self.text,
-            ascii: self.ascii,
-            wide_spacers: self.wide_spacers,
-            front_byte: 0,
-            back_byte: self.text.len(),
-            runs: &self.runs,
-            columns: 0..self.len,
-            front_run: 0,
-            back_run: self.runs.len() - 1,
+    pub(super) fn view(&self) -> TextView<'_> {
+        TextView {
+            text: &self.text, len: self.len, runs: &self.runs,
+            ascii: self.ascii, wide_spacers: self.wide_spacers,
         }
     }
 
@@ -431,6 +427,50 @@ impl TextHistory {
     pub(super) fn ascii_prefix(&self) -> Option<&str> {
         self.plain.then_some(&self.text)
     }
+}
+
+// Default UTF-8 rows borrow a single implicit style for all read operations.
+// Iteration and range decoding are bounded by the actual column count.
+static DEFAULT_RUN: Run = Run {
+    end: usize::MAX,
+    attributes: Attributes {
+        fg: Color::Named(NamedColor::Foreground),
+        bg: Color::Named(NamedColor::Background),
+        extra: None,
+    },
+    flags: Flags::empty(),
+};
+
+#[derive(Clone, Copy)]
+pub(super) struct TextView<'a> {
+    text: &'a str,
+    runs: &'a [Run],
+    len: usize,
+    ascii: bool,
+    wide_spacers: bool,
+}
+
+impl<'a> TextView<'a> {
+    pub(super) fn unstyled(text: &'a str, len: u32) -> Self {
+        Self {
+            text, len: len as usize, runs: std::slice::from_ref(&DEFAULT_RUN),
+            ascii: false, wide_spacers: true,
+        }
+    }
+
+    pub(super) fn iter(self) -> TextIter<'a> {
+        TextIter {
+            text: self.text,
+            ascii: self.ascii,
+            wide_spacers: self.wide_spacers,
+            front_byte: 0,
+            back_byte: self.text.len(),
+            runs: self.runs,
+            columns: 0..self.len,
+            front_run: 0,
+            back_run: self.runs.len() - 1,
+        }
+    }
 
     pub(super) fn decode(&self, range: std::ops::Range<usize>) -> Vec<Cell> {
         let mut cells = Vec::with_capacity(range.len());
@@ -453,7 +493,7 @@ impl TextHistory {
                 let wide_spacers = self.wide_spacers;
                 cells.extend(self.text[from..to].char_indices().map(|(rel, c)| {
                     let (c, flags) = decode_wide_char_flags(
-                        &self.text,
+                        self.text,
                         wide_spacers,
                         from + rel + c.len_utf8(),
                         c,
@@ -475,7 +515,7 @@ impl TextHistory {
         cells
     }
 
-    fn byte_at(&self, index: usize, cursor: &mut HistoryCursor) -> usize {
+    pub(super) fn byte_at(&self, index: usize, cursor: &mut HistoryCursor) -> usize {
         if self.ascii {
             return index;
         }
@@ -507,7 +547,7 @@ impl TextHistory {
     }
 
     #[inline(always)]
-    pub(super) fn cell(&self, index: usize, cursor: &mut HistoryCursor) -> CellRef<'_> {
+    pub(super) fn cell(self, index: usize, cursor: &mut HistoryCursor) -> CellRef<'a> {
         let (c, byte_after) = if self.ascii {
             (char::from(self.text.as_bytes()[index]), 0)
         } else {
@@ -525,7 +565,7 @@ impl TextHistory {
         }
         let run = &self.runs[cursor.run];
         let (c, flags) =
-            decode_wide_char_flags(&self.text, self.wide_spacers, byte_after, c, run.flags);
+            decode_wide_char_flags(self.text, self.wide_spacers, byte_after, c, run.flags);
         CellRef {
             c,
             fg: run.attributes.fg,
@@ -534,12 +574,22 @@ impl TextHistory {
             extra: run.attributes.extra.as_ref(),
         }
     }
+}
+
+impl TextHistory {
+    pub(super) fn from_unstyled(text: Box<str>, len: u32) -> Self {
+        let len = len as usize;
+        Self {
+            text: text.into(), len, runs: vec![Run { end: len, ..DEFAULT_RUN.clone() }],
+            ascii: false, plain: false, wide_spacers: true,
+        }
+    }
 
     pub(super) fn truncate(&mut self, len: usize) {
         if len >= self.len {
             return;
         }
-        let byte = self.byte_at(len, &mut HistoryCursor::default());
+        let byte = self.view().byte_at(len, &mut HistoryCursor::default());
         // Preserve WIDE_CHAR on the final surviving column if truncation splits a wide pair.
         let split_wide = self.wide_spacers && self.text.as_bytes().get(byte) == Some(&0);
         self.text.truncate(byte);
@@ -564,21 +614,22 @@ impl TextHistory {
         // Resizing can expose a long repeated suffix. Preserve the row's implicit-tail
         // contract instead of retaining the materialized tail from an earlier growth.
         let run_start = self.runs.iter().rev().nth(1).map_or(0, |run| run.end);
-        let tail = self.text.chars().next_back().unwrap();
-        let repeated = self
-            .text
-            .chars()
-            .rev()
+        self.len = Self::trim_repeated(&mut self.text, len, run_start);
+        self.runs.last_mut().unwrap().end = self.len;
+        self.reclaim();
+    }
+
+    pub(super) fn trim_repeated(text: &mut String, len: usize, run_start: usize) -> usize {
+        let Some(tail) = text.chars().next_back() else { return len };
+        let repeated = text.chars().rev()
             .take(len - run_start)
             .take_while(|c| *c == tail)
             .count();
-        if repeated - 1 >= (len / 4).max(4) {
-            self.text
-                .truncate(self.text.len() - (repeated - 1) * tail.len_utf8());
-            self.len -= repeated - 1;
-            self.runs.last_mut().unwrap().end = self.len;
+        if repeated > (len / 4).max(4) {
+            text.truncate(text.len() - (repeated - 1) * tail.len_utf8());
+            return len - (repeated - 1);
         }
-        self.reclaim();
+        len
     }
 
     pub(super) fn extend_tail(&mut self, len: usize) {

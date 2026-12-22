@@ -101,7 +101,7 @@ pub(crate) fn is_hangul_l(c: char) -> bool {
 
 /// Returns `true` ONLY for characters proven under UAX #29 to never join a
 /// preceding ordinary (non-ZWJ, non-Prepend, non-Hangul-L) cell and never start
-/// a non-zero-width continuation (ASCII, Latin letters, CJK Unified Ideographs,
+/// a non-zero-width continuation (ASCII, Latin, Greek and Cyrillic letters, CJK ideographs,
 /// non-combining Kana, and precomposed Hangul syllables).
 ///
 /// Shared identically by scalar `may_continue_grapheme`, `input_mixed_text`,
@@ -110,7 +110,7 @@ pub(crate) fn is_hangul_l(c: char) -> bool {
 #[inline]
 pub(crate) fn is_grapheme_fast_path_safe(c: char) -> bool {
     c.is_ascii()
-        || ('\u{00c0}'..='\u{024f}').contains(&c)
+        || super::simple_narrow(c as u32)
         || ('\u{4e00}'..='\u{9fff}').contains(&c)
         || ('\u{3041}'..='\u{3096}').contains(&c)
         || ('\u{30a1}'..='\u{30fa}').contains(&c)
