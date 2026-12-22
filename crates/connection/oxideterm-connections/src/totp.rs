@@ -181,49 +181,56 @@ pub enum TotpStepClaim {
     Wait { next_step: u64, wait: Duration },
 }
 
-// Tracks only credential IDs and integer time-steps, never seeds or OTP codes,
-// so concurrent logins to the same bastion serialize across distinct periods.
+// Time-step numbers are comparable only for a single seed revision and period.
+// Keep prior scopes so switching back cannot reuse an already consumed step.
+#[derive(Clone, Eq, Hash, PartialEq)]
+pub struct TotpReplayKey {
+    pub credential_id: String,
+    pub secret_revision: String,
+    pub period: u64,
+}
+
+impl TotpCredential {
+    pub fn replay_key(&self) -> TotpReplayKey {
+        TotpReplayKey {
+            credential_id: self.id.clone(),
+            secret_revision: self.secret_revision.clone(),
+            period: self.parameters.period,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct TotpReplayTracker {
-    last_consumed_steps: Mutex<HashMap<String, u64>>,
+    last_consumed_steps: Mutex<HashMap<TotpReplayKey, u64>>,
 }
 
 impl TotpReplayTracker {
     /// Admission must not consume a period before the server actually requests a code.
-    pub fn remaining_wait(
-        &self,
-        credential_id: &str,
-        period_secs: u64,
-        now: Duration,
-    ) -> Option<Duration> {
-        let last = *self.last_consumed_steps.lock().get(credential_id)?;
-        let next = last.saturating_add(1).saturating_mul(period_secs.max(1));
+    pub fn remaining_wait(&self, key: &TotpReplayKey, now: Duration) -> Option<Duration> {
+        let last = *self.last_consumed_steps.lock().get(key)?;
+        let next = last.saturating_add(1).saturating_mul(key.period.max(1));
         Duration::from_secs(next)
             .checked_sub(now)
             .filter(|d| !d.is_zero())
     }
 
-    pub fn try_claim_step(
-        &self,
-        credential_id: &str,
-        period_secs: u64,
-        now_since_epoch: Duration,
-    ) -> TotpStepClaim {
-        let period = period_secs.max(1);
+    pub fn try_claim_step(&self, key: &TotpReplayKey, now_since_epoch: Duration) -> TotpStepClaim {
+        let period = key.period.max(1);
         let current_step = now_since_epoch.as_secs() / period;
         let mut guard = self.last_consumed_steps.lock();
         if guard
-            .get(credential_id)
+            .get(key)
             .copied()
             .is_none_or(|last| current_step > last)
         {
-            guard.insert(credential_id.to_owned(), current_step);
+            guard.insert(key.clone(), current_step);
             return TotpStepClaim::Claimed {
                 step: current_step,
                 unix_seconds: current_step.saturating_mul(period),
             };
         }
-        let last = guard[credential_id];
+        let last = guard[key];
         let next_step = last.saturating_add(1);
         let next_start = Duration::from_secs(next_step.saturating_mul(period));
         let wait = next_start
@@ -233,13 +240,13 @@ impl TotpReplayTracker {
     }
 
     /// Releases a claimed step if authentication failed before submitting an OTP.
-    pub fn release_step_if_latest(&self, credential_id: &str, step: u64) {
+    pub fn release_step_if_latest(&self, key: &TotpReplayKey, step: u64) {
         let mut guard = self.last_consumed_steps.lock();
-        if guard.get(credential_id).copied() == Some(step) {
+        if guard.get(key).copied() == Some(step) {
             if step == 0 {
-                guard.remove(credential_id);
+                guard.remove(key);
             } else {
-                guard.insert(credential_id.to_owned(), step - 1);
+                guard.insert(key.clone(), step - 1);
             }
         }
     }
@@ -320,8 +327,17 @@ mod tests {
     #[test]
     fn replay_tracker_serializes_same_credential_steps_without_blocking_other_credentials() {
         let tracker = TotpReplayTracker::default();
+        let first = TotpReplayKey {
+            credential_id: "bastion-a".into(),
+            secret_revision: "one".into(),
+            period: 30,
+        };
+        let other = TotpReplayKey {
+            credential_id: "bastion-b".into(),
+            ..first.clone()
+        };
         assert_eq!(
-            tracker.try_claim_step("bastion-a", 30, Duration::from_millis(95_250)),
+            tracker.try_claim_step(&first, Duration::from_millis(95_250)),
             TotpStepClaim::Claimed {
                 step: 3,
                 unix_seconds: 90,
@@ -329,7 +345,7 @@ mod tests {
         );
         // Second call within the same 30s period must wait until step 4 (120.000s).
         assert_eq!(
-            tracker.try_claim_step("bastion-a", 30, Duration::from_millis(95_250)),
+            tracker.try_claim_step(&first, Duration::from_millis(95_250)),
             TotpStepClaim::Wait {
                 next_step: 4,
                 wait: Duration::from_millis(24_750),
@@ -337,24 +353,53 @@ mod tests {
         );
         // Unrelated credentials are never blocked by bastion-a.
         assert_eq!(
-            tracker.try_claim_step("bastion-b", 30, Duration::from_millis(95_250)),
+            tracker.try_claim_step(&other, Duration::from_millis(95_250)),
             TotpStepClaim::Claimed {
                 step: 3,
                 unix_seconds: 90,
             }
         );
+        let now = Duration::from_secs(95);
+        let edited = TotpReplayKey {
+            period: 60,
+            ..first.clone()
+        };
+        let rotated = TotpReplayKey {
+            secret_revision: "two".into(),
+            ..first.clone()
+        };
+        assert_eq!(tracker.remaining_wait(&edited, now), None);
+        assert_eq!(
+            tracker.try_claim_step(&edited, now),
+            TotpStepClaim::Claimed {
+                step: 1,
+                unix_seconds: 60
+            }
+        );
+        assert_eq!(tracker.remaining_wait(&rotated, now), None);
+        assert_eq!(
+            tracker.try_claim_step(&rotated, now),
+            TotpStepClaim::Claimed {
+                step: 3,
+                unix_seconds: 90
+            }
+        );
+        assert_eq!(
+            tracker.remaining_wait(&first, now),
+            Some(Duration::from_secs(25))
+        );
         // Once the next period arrives, bastion-a claims step 4.
         assert_eq!(
-            tracker.try_claim_step("bastion-a", 30, Duration::from_secs(120)),
+            tracker.try_claim_step(&first, Duration::from_secs(120)),
             TotpStepClaim::Claimed {
                 step: 4,
                 unix_seconds: 120,
             }
         );
         // Releasing an unsubmitted step allows the next attempt in step 4 to reuse it.
-        tracker.release_step_if_latest("bastion-a", 4);
+        tracker.release_step_if_latest(&first, 4);
         assert_eq!(
-            tracker.try_claim_step("bastion-a", 30, Duration::from_secs(125)),
+            tracker.try_claim_step(&first, Duration::from_secs(125)),
             TotpStepClaim::Claimed {
                 step: 4,
                 unix_seconds: 120,

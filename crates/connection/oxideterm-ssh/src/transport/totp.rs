@@ -1,7 +1,10 @@
 use super::*;
 use oxideterm_connections::{
     TotpBinding,
-    totp::{TotpReplayTracker, TotpStepClaim, global_totp_replay_tracker, validate_totp_pattern},
+    totp::{
+        TotpReplayKey, TotpReplayTracker, TotpStepClaim, global_totp_replay_tracker,
+        validate_totp_pattern,
+    },
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -22,24 +25,23 @@ fn now_since_epoch() -> Result<Duration, SshPromptError> {
 
 // A queued or in-flight handshake owns the only strong references. Tokio removes
 // cancelled waiters from its FIFO without reserving a future period for them.
-fn credential_queue(id: &str) -> Arc<tokio::sync::Mutex<()>> {
+fn credential_queue(key: &TotpReplayKey) -> Arc<tokio::sync::Mutex<()>> {
     use std::sync::{LazyLock, Weak};
-    type Queues = HashMap<String, Weak<tokio::sync::Mutex<()>>>;
+    type Queues = HashMap<TotpReplayKey, Weak<tokio::sync::Mutex<()>>>;
     static QUEUES: LazyLock<parking_lot::Mutex<Queues>> = LazyLock::new(Default::default);
     let mut queues = QUEUES.lock();
-    if let Some(queue) = queues.get(id).and_then(Weak::upgrade) {
+    if let Some(queue) = queues.get(key).and_then(Weak::upgrade) {
         return queue;
     }
     queues.retain(|_, queue| queue.strong_count() != 0);
     let queue = Arc::new(tokio::sync::Mutex::new(()));
-    queues.insert(id.to_owned(), Arc::downgrade(&queue));
+    queues.insert(key.clone(), Arc::downgrade(&queue));
     queue
 }
 
 async fn wait_for_turn(
     tracker: &TotpReplayTracker,
-    id: &str,
-    period: u64,
+    key: &TotpReplayKey,
     prevent_reuse: bool,
     now: impl Fn() -> Result<Duration, SshPromptError>,
     queued: impl Fn(),
@@ -47,7 +49,7 @@ async fn wait_for_turn(
     if !prevent_reuse {
         return Ok(None);
     }
-    let queue = credential_queue(id);
+    let queue = credential_queue(key);
     timeout(QUEUE_TIMEOUT, async {
         let turn = match queue.clone().try_lock_owned() {
             Ok(turn) => turn,
@@ -56,7 +58,7 @@ async fn wait_for_turn(
                 queue.lock_owned().await
             }
         };
-        while let Some(wait) = tracker.remaining_wait(id, period, now()?) {
+        while let Some(wait) = tracker.remaining_wait(key, now()?) {
             queued();
             tokio::time::sleep(wait).await;
         }
@@ -87,8 +89,7 @@ impl SshTransportClient {
         };
         wait_for_turn(
             global_totp_replay_tracker(),
-            &credential.id,
-            credential.parameters.period,
+            &credential.replay_key(),
             credential.prevent_reuse,
             now_since_epoch,
             || self.report_connection_progress(ConnectionTraceStage::Queued),
@@ -192,7 +193,7 @@ impl SshPromptHandler for TotpPromptHandler<'_> {
             }
             if credential.prevent_reuse
                 && !matches!(
-                    global_totp_replay_tracker().try_claim_step(&credential.id, period, now),
+                    global_totp_replay_tracker().try_claim_step(&credential.replay_key(), now),
                     TotpStepClaim::Claimed { .. }
                 )
             {
@@ -262,24 +263,28 @@ mod tests {
         let tracker = Arc::new(TotpReplayTracker::default());
         let start = Instant::now();
         let clock = move || Ok(Duration::from_secs(24) + start.elapsed());
-        let id = "fifo-bastion";
+        let key = TotpReplayKey {
+            credential_id: "fifo-bastion".into(),
+            secret_revision: "one".into(),
+            period: 30,
+        };
         // The first connection has no matching challenge. Dropping its turn
         // must allow the first real prompt to use the current period.
-        let gate = wait_for_turn(&tracker, id, 30, true, clock, || {})
+        let gate = wait_for_turn(&tracker, &key, true, clock, || {})
             .await
             .unwrap();
         let mut jobs = Vec::new();
         for index in 0..6 {
             let tracker = tracker.clone();
+            let key = key.clone();
             let (tx, rx) = oneshot::channel();
             jobs.push(tokio::spawn(async move {
                 let _ = tx.send(());
-                let _turn = wait_for_turn(&tracker, id, 30, true, clock, || {})
+                let _turn = wait_for_turn(&tracker, &key, true, clock, || {})
                     .await
                     .unwrap();
                 let now = clock().unwrap();
-                let TotpStepClaim::Claimed { unix_seconds, .. } =
-                    tracker.try_claim_step(id, 30, now)
+                let TotpStepClaim::Claimed { unix_seconds, .. } = tracker.try_claim_step(&key, now)
                 else {
                     panic!("handshake admitted before a fresh period");
                 };
@@ -290,12 +295,16 @@ mod tests {
         let cancelled = jobs.remove(2);
         cancelled.abort();
         assert!(cancelled.await.unwrap_err().is_cancelled());
-        let _other = wait_for_turn(&tracker, "other-bastion", 30, true, clock, || {})
+        let other = TotpReplayKey {
+            credential_id: "other-bastion".into(),
+            ..key.clone()
+        };
+        let _other = wait_for_turn(&tracker, &other, true, clock, || {})
             .await
             .unwrap();
         for _ in 0..5 {
             assert!(
-                wait_for_turn(&tracker, id, 30, false, clock, || {})
+                wait_for_turn(&tracker, &key, false, clock, || {})
                     .await
                     .unwrap()
                     .is_none()
@@ -326,9 +335,9 @@ mod tests {
             generator.generate(results[0].2).as_str(),
             generator.generate(results[1].2).as_str()
         );
-        let _held = credential_queue(id).lock_owned().await;
+        let _held = credential_queue(&key).lock_owned().await;
         assert!(matches!(
-            wait_for_turn(&tracker, id, 30, true, clock, || {}).await,
+            wait_for_turn(&tracker, &key, true, clock, || {}).await,
             Err(SshPromptError::Timeout)
         ));
     }

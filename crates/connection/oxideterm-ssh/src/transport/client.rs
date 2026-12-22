@@ -1736,7 +1736,10 @@ impl SshTransportClient {
         audit: Option<&oxideterm_audit::AuditContext>,
         disconnect_signal: Option<oneshot::Sender<()>>,
     ) -> Result<Arc<PooledSshConnection>, SshTransportError> {
-        let (stream, jump_handles) = self.open_proxy_route(audit, &mut None).await?;
+        let jump_handles = self.connect_proxy_hops(audit, &mut None).await?;
+        // The target's authentication deadline starts when direct-tcpip opens.
+        let _turn = self.totp_turn(self.config.totp.as_ref()).await?;
+        let stream = self.open_target_tunnel(&jump_handles).await?;
         let (target, auth_banners, agent_forwarding_accepted, x11_dispatcher) = self
             .connect_target_via_proxy_stream(
                 stream,
@@ -1765,17 +1768,11 @@ impl SshTransportClient {
         )))
     }
 
-    async fn open_proxy_route(
+    async fn connect_proxy_hops(
         &self,
         audit: Option<&oxideterm_audit::AuditContext>,
         checking_hop: &mut Option<usize>,
-    ) -> Result<
-        (
-            russh::ChannelStream<client::Msg>,
-            Vec<client::Handle<NativeClientHandler>>,
-        ),
-        SshTransportError,
-    > {
+    ) -> Result<Vec<client::Handle<NativeClientHandler>>, SshTransportError> {
         let chain = self.config.proxy_chain.as_deref().unwrap_or_default();
         if chain.is_empty() {
             return Err(SshTransportError::ConnectionFailed(
@@ -1790,7 +1787,6 @@ impl SshTransportClient {
             "SSH proxy chain connection starting"
         );
 
-        let mut current_stream: Option<russh::ChannelStream<client::Msg>> = None;
         let mut jump_handles = Vec::with_capacity(chain.len());
 
         for (index, hop) in chain.iter().enumerate() {
@@ -1800,42 +1796,42 @@ impl SshTransportClient {
                 proxy_hop_count = chain.len(),
                 hop_host = hop.host.as_str(),
                 hop_port = hop.port,
-                via_existing_stream = current_stream.is_some(),
+                via_existing_stream = !jump_handles.is_empty(),
                 "SSH proxy hop connection starting"
             );
-            let turn = self.totp_turn(hop.totp.as_ref()).await?;
-            let handle = if let Some(stream) = current_stream.take() {
+            // Never hold two turns: adjacent hops may share one credential.
+            let _turn = self.totp_turn(hop.totp.as_ref()).await?;
+            let handle = if let Some(parent) = jump_handles.last() {
+                let stream =
+                    open_proxy_tunnel(parent, &hop.host, hop.port, self.config.timeout_secs)
+                        .await?;
                 self.connect_proxy_hop_via_stream(hop, stream, audit)
                     .await?
             } else {
                 self.connect_proxy_hop_direct(hop, audit).await?
             };
-            drop(turn);
-
-            let (next_host, next_port) = if let Some(next_hop) = chain.get(index + 1) {
-                (next_hop.host.as_str(), next_hop.port)
-            } else {
-                (self.config.host.as_str(), self.config.port)
-            };
-            tracing::debug!(
-                proxy_hop_index = index + 1,
-                next_host,
-                next_port,
-                "SSH opening direct-tcpip tunnel through proxy hop"
-            );
-            current_stream = Some(
-                open_proxy_tunnel(&handle, next_host, next_port, self.config.timeout_secs).await?,
-            );
             jump_handles.push(handle);
         }
+        *checking_hop = None;
+        Ok(jump_handles)
+    }
 
-        let stream = current_stream.ok_or_else(|| {
+    async fn open_target_tunnel(
+        &self,
+        jumps: &[client::Handle<NativeClientHandler>],
+    ) -> Result<russh::ChannelStream<client::Msg>, SshTransportError> {
+        let parent = jumps.last().ok_or_else(|| {
             SshTransportError::ConnectionFailed(
                 "no proxy stream available for target connection".to_string(),
             )
         })?;
-        *checking_hop = None;
-        Ok((stream, jump_handles))
+        open_proxy_tunnel(
+            parent,
+            &self.config.host,
+            self.config.port,
+            self.config.timeout_secs,
+        )
+        .await
     }
 
     fn route_key_replacement(
@@ -1997,7 +1993,6 @@ impl SshTransportClient {
             legacy_ssh_compatibility = self.config.legacy_ssh_compatibility,
             "SSH target connection over proxy stream starting"
         );
-        let _turn = self.totp_turn(self.config.totp.as_ref()).await?;
         let mut handler = NativeClientHandler::new(
             self.config.host.clone(),
             self.config.port,
@@ -2505,9 +2500,10 @@ impl SshTransportClient {
                     )
                     .await);
                 }
-                let (stream, _jump_handles) = self
-                    .open_proxy_route(self.audit.as_ref(), &mut checking_hop)
+                let jumps = self
+                    .connect_proxy_hops(self.audit.as_ref(), &mut checking_hop)
                     .await?;
+                let stream = self.open_target_tunnel(&jumps).await?;
                 Ok(check_host_key_via_stream(
                     &self.config.host,
                     self.config.port,
