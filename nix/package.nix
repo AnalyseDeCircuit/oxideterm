@@ -36,6 +36,7 @@
   aws-lc,
   zstd,
   oniguruma,
+  sqlite,
 }:
 
 assert lib.assertMsg stdenv.hostPlatform.isLinux
@@ -110,6 +111,7 @@ let
     aws-lc
     zstd
     oniguruma
+    sqlite
   ];
 in
 rustPlatform.buildRustPackage {
