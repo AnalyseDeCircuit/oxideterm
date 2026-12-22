@@ -815,7 +815,6 @@ async fn authenticate_flow(
         binding: binding.clone(),
         manual: prompt_handler,
         submitted: std::sync::atomic::AtomicBool::new(false),
-        cancel: None,
     });
     let prompt_handler = totp_handler
         .as_ref()

@@ -808,6 +808,9 @@ pub struct SyncRestoreArgs {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 pub struct ConnectNodeArgs {
     pub connection_ref: ConnectionRef,
+    /// Return an operation handle for a cold connection instead of waiting synchronously.
+    #[serde(default)]
+    pub background: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]

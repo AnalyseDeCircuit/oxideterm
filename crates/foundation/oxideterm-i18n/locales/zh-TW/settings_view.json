@@ -93,6 +93,8 @@
       "algorithm": "演算法",
       "digits": "位數",
       "period": "更新週期（秒）",
+      "prevent_reuse": "避免重複使用驗證碼",
+      "prevent_reuse_hint": "每個週期只使用一次。同時登入 SSH 時會等待下一個驗證碼。",
       "enabled": "已啟用",
       "disabled": "已停用",
       "invalid_secret": "請輸入有效的 Base32 金鑰或動態驗證碼連結。",

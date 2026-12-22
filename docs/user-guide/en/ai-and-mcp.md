@@ -199,7 +199,11 @@ For a desktop you administer, save and test an RDP or VNC profile in OxideTerm f
 
 ### Follow or cancel a background operation
 
-Keep `operation_ref` from a background command or SFTP transfer. It is scoped to the client that started it and to that operation’s enabled tool group.
+For a batch of saved SSH hosts, pass `background: true` to each `nodes_connect` call. A ready node returns its `node_ref` immediately. If the response contains an `operation_ref`, poll it until `stage` is `ready` and use the returned `node_ref`. Background connections wait up to five minutes. Synchronous calls wait up to 30 seconds.
+
+**Settings → Credentials → TOTP credentials** enables **Prevent code reuse** by default. Concurrent SSH logins sharing a credential wait their turn so that only one code is filled per period. You can turn this off for a credential if the server accepts repeated use of the same code.
+
+Keep `operation_ref` from a background connection, command or SFTP transfer. It is scoped to the client that started it and to that operation’s enabled tool group.
 
 1. Call `mcp_operation` with `{"operation_ref":"<operation_ref>"}`. Read `stage` and `cancellable`; transfers also report byte counts and speed when available. For bounded stdout and stderr, use the separate `command_ref` with `commands_output`.
 2. When `cancellable` is true, call `mcp_cancel_operation` with the same arguments. Check `cancel_requested` and query the operation again for its final state. Cancellation is not rollback: inspect the result if `side_effects_may_remain` is true, and check for `remote_residue` on a transfer.

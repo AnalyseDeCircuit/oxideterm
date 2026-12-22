@@ -404,6 +404,12 @@ impl WorkspaceApp {
                 queue.push_back(id);
             }
         }
+        if !queue.is_empty() {
+            // A queued tunnel can join a login without calling ensure_node_connection_started.
+            self.workspace_runtime.update(cx, |runtime, _| {
+                runtime.retain_node_attempt_for_workspace(&node)
+            });
+        }
         if self.node_is_ready_for_forwarding(&node) {
             self.resume_ssh_tunnel_starts(&node, &NodeReadiness::Ready, cx);
         } else if !self.ssh_tunnels.waiting_connections.contains(&node)

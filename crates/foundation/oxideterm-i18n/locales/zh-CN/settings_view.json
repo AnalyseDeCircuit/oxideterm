@@ -93,6 +93,8 @@
       "algorithm": "算法",
       "digits": "位数",
       "period": "更新周期（秒）",
+      "prevent_reuse": "避免重复使用验证码",
+      "prevent_reuse_hint": "每个周期只使用一次。并发 SSH 登录会等待下一个验证码。",
       "enabled": "已启用",
       "disabled": "已停用",
       "invalid_secret": "请输入有效的 Base32 密钥或动态验证码链接。",

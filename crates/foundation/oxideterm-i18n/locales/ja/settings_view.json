@@ -93,6 +93,8 @@
       "algorithm": "アルゴリズム",
       "digits": "桁数",
       "period": "更新間隔（秒）",
+      "prevent_reuse": "コードの再利用を防ぐ",
+      "prevent_reuse_hint": "コードは各周期に 1 回だけ使用します。同時に SSH ログインする場合は次のコードを待ちます。",
       "enabled": "有効",
       "disabled": "無効",
       "invalid_secret": "有効な Base32 シークレットまたは TOTP URI を入力してください。",

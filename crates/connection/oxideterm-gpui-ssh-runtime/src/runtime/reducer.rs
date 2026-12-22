@@ -103,6 +103,10 @@ impl WorkspaceRuntimeEntity {
                 attempt_id,
             } => {
                 if self.node_transport_result_is_current(&node_id, attempt_id) {
+                    if let Some(progress) = self.node_transport_attempts[&node_id].progress.as_ref()
+                    {
+                        progress.send_modify(|step| step.stage = stage);
+                    }
                     self.push_connection_trace_event(
                         &node_id,
                         stage,
@@ -202,7 +206,11 @@ impl WorkspaceRuntimeEntity {
                     }
                     self.start_reconnect_job(&node_id, title, snapshot);
                 }
-                self.complete_node_transport_attempt(&node_id, attempt_id);
+                self.complete_node_transport_attempt(
+                    &node_id,
+                    attempt_id,
+                    ConnectionTraceStatus::Ready,
+                );
                 self.finish_connection_trace_success(&node_id, cx);
                 let reconnecting = self.reconnect_orchestrator.is_active(&node_id.0);
                 if reconnecting {
@@ -237,7 +245,11 @@ impl WorkspaceRuntimeEntity {
                 ) {
                     return None;
                 }
-                self.complete_node_transport_attempt(&node_id, attempt_id);
+                self.complete_node_transport_attempt(
+                    &node_id,
+                    attempt_id,
+                    ConnectionTraceStatus::Failed,
+                );
                 // Worker errors cross a UI and notification boundary, so redact before queuing.
                 let error = oxideterm_ai::sanitize_for_ai(&error);
                 self.node_router

@@ -80,6 +80,7 @@ impl WorkspaceRuntimeEntity {
         self.connecting_node_locks
             .extend(trace_plan.node_ids.iter().cloned());
         self.active_connection_chain = Some(ConnectionChainRun {
+            observer_cleanup: None,
             next_index: 0,
             parent_handoff: None,
             trace_plan: Arc::new(trace_plan),

@@ -14,6 +14,7 @@ pub struct TotpDraft {
     pub period: String,
     pub algorithm: TotpAlgorithm,
     pub digits: u8,
+    pub prevent_reuse: bool,
     pub enabled: bool,
     pub connection_ids: HashSet<String>,
 }
@@ -37,6 +38,7 @@ impl TotpDraft {
                 .map(|entry| entry.parameters.algorithm)
                 .unwrap_or_default(),
             digits: credential.map(|entry| entry.parameters.digits).unwrap_or(6),
+            prevent_reuse: credential.is_none_or(|entry| entry.prevent_reuse),
             enabled: credential.is_none_or(|entry| entry.enabled),
             connection_ids: HashSet::new(),
         }
@@ -92,6 +94,7 @@ impl SettingsWorkspaceEntity {
                     },
                     &draft.pattern,
                     draft.enabled,
+                    draft.prevent_reuse,
                     Some(&draft.connection_ids),
                 )
             });
@@ -132,6 +135,31 @@ mod tests {
     use super::*;
     use crate::{SettingsInput, SettingsTab, entity::SettingsWorkspaceEntity};
     use gpui::AppContext;
+
+    #[gpui::test]
+    fn totp_editor_saves_reuse_policy_without_replacing_the_seed(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("connections.json");
+        let original = serde_json::json!({"totp_credentials": [{
+            "id":"jump", "name":"Jump", "enabled":true, "prompt_pattern":"OTP",
+            "parameters":{"algorithm":"Sha1","digits":6,"period":30},
+            "updated_at":"2026-01-01T00:00:00Z","secret_revision":"unchanged"
+        }]});
+        std::fs::write(&path, original.to_string()).unwrap();
+        let entity = cx.new(SettingsWorkspaceEntity::new);
+        entity.update(cx, |settings, cx| {
+            let mut store = ConnectionStore::load(&path).unwrap();
+            settings.edit_totp_credential(store.totp_credentials().first(), &store, cx);
+            let draft = settings.totp_draft.as_mut().unwrap();
+            assert!(draft.prevent_reuse);
+            draft.prevent_reuse = false;
+            assert!(settings.save_totp_draft(&mut store, cx));
+            let reopened = ConnectionStore::load(&path).unwrap();
+            settings.edit_totp_credential(reopened.totp_credentials().first(), &reopened, cx);
+            assert!(!settings.totp_draft.as_ref().unwrap().prevent_reuse);
+            assert_eq!(reopened.totp_credentials()[0].secret_revision, "unchanged");
+        });
+    }
 
     #[gpui::test]
     fn totp_editor_accepts_shared_input_and_clears_seed_on_page_change(

@@ -1,50 +1,6 @@
 use super::*;
 use oxideterm_public_mcp::{DomainMessage, RecordingStatusTarget};
 
-async fn acquire_ready_target(
-    router: &NodeRouter,
-    target: &NodeId,
-    consumer: ConnectionConsumer,
-    chain: Option<tokio::sync::watch::Receiver<oxideterm_ssh::ConnectionChainProgress>>,
-) -> Result<oxideterm_ssh::ConnectionConsumerLease, String> {
-    use oxideterm_ssh::ConnectionTraceStatus;
-    let budget = Duration::from_secs(30);
-    let Some(mut progress) = chain else {
-        return router
-            .lease_connection_wait(target, consumer, budget)
-            .await
-            .map_err(|_| "The SSH node did not become ready".to_owned());
-    };
-    let deadline = tokio::time::Instant::now() + budget;
-    loop {
-        let step = *progress.borrow_and_update();
-        // Only the ordinal and the typed stage may cross the public boundary.
-        let failure = |reason| format!("SSH hop {} {reason} during {:?}", step.hop, step.stage);
-        match step.status {
-            ConnectionTraceStatus::Ready => {
-                return tokio::time::timeout_at(
-                    deadline,
-                    router.lease_connection_wait(
-                        target,
-                        consumer,
-                        deadline.saturating_duration_since(tokio::time::Instant::now()),
-                    ),
-                )
-                .await
-                .map_err(|_| format!("SSH hop {} timed out acquiring the target lease", step.hop))?
-                .map_err(|_| format!("SSH hop {} failed acquiring the target lease", step.hop));
-            }
-            ConnectionTraceStatus::Failed => return Err(failure("failed")),
-            ConnectionTraceStatus::Cancelled => return Err(failure("was cancelled")),
-            ConnectionTraceStatus::Running => {}
-        }
-        tokio::time::timeout_at(deadline, progress.changed())
-            .await
-            .map_err(|_| failure("timed out"))?
-            .map_err(|_| failure("was interrupted"))?;
-    }
-}
-
 pub enum PublicMcpWindowRequest {
     Call(Box<DomainRequest>),
     ConnectionDirectory(Box<DomainRequest>),
@@ -347,83 +303,6 @@ impl PublicMcpBackground {
         );
     }
 
-    pub fn acquire_node_lease(
-        &self,
-        request: DomainRequest,
-        node_id: NodeId,
-        connection_id: String,
-        chain: Option<tokio::sync::watch::Receiver<oxideterm_ssh::ConnectionChainProgress>>,
-    ) {
-        let node_ref = NodeRef::new();
-        let lease = PublicMcpNodeRegistration {
-            client_ref: request.client_ref.clone(),
-            node_id: node_id.clone(),
-            saved_connection_id: Some(connection_id),
-            connection: None,
-        };
-        if !self
-            .runtime_handles
-            .lock()
-            .reserve_node(node_ref.clone(), lease)
-        {
-            request.finish(ToolEnvelope::failed(
-                "The retained SSH node lease limit has been reached",
-            ));
-            return;
-        }
-        if let Ok(ready) = self.node_router.resolve_connection_now(&node_id) {
-            self.rebind_node_leases(&node_id, &ready.connection_id);
-        }
-        let router = self.node_router.clone();
-        let handles = self.runtime_handles.clone();
-        let request_cancellation = request.cancellation_token();
-        let audit_context = request.audit_context.clone();
-        self.forwarding_runtime
-            .spawn(oxideterm_audit::AuditContext::scope_optional(
-                audit_context,
-                async move {
-                    let acquired = tokio::select! {
-                        _ = request_cancellation.cancelled() => {
-                            handles.lock().nodes.remove(&node_ref);
-                            return;
-                        }
-                        result = acquire_ready_target(&router, &node_id, ConnectionConsumer::PublicMcp(format!("connecting:{node_ref}")), chain) => result,
-                    };
-                    match acquired {
-                        Ok(handoff) => {
-                            if request_cancellation.is_cancelled() {
-                                handles.lock().nodes.remove(&node_ref);
-                                return;
-                            }
-                            let mut handles = handles.lock();
-                            let Some(registration) = handles.nodes.get_mut(&node_ref) else {
-                                request.finish(ToolEnvelope::failed(
-                                    "The MCP client was revoked while connecting",
-                                ));
-                                return;
-                            };
-                            // A reconnect may have completed while this worker was waiting for the chain.
-                            if registration.bind_ready_connection(&router, &node_ref).is_err() {
-                                handles.nodes.remove(&node_ref);
-                                request.finish(ToolEnvelope::failed("The SSH node did not become ready"));
-                                return;
-                            }
-                            drop(handles);
-                            drop(handoff);
-                            finish_serialized(
-                                request,
-                                json!({ "node_ref": node_ref, "state": "ready" }),
-                            );
-                        }
-                        Err(message) => {
-                            handles.lock().nodes.remove(&node_ref);
-                            request.finish(ToolEnvelope::failed(message));
-                        }
-                    }
-                },
-            ));
-    }
-
     pub fn rebind_node_leases(&self, node: &NodeId, connection_id: &str) {
         let mut handles = self.runtime_handles.lock();
         if self.node_router.connection_id_for_node(node).as_deref() != Some(connection_id) {
@@ -468,6 +347,7 @@ impl PublicMcpBackground {
                     .then_some(node_ref.clone())
             })
             .collect::<HashSet<_>>();
+        handles.remove_node_operations(|_, node| disconnected_node_refs.contains(node));
         for node_ref in &disconnected_node_refs {
             handles.nodes.remove(node_ref);
         }
@@ -512,6 +392,7 @@ impl PublicMcpBackground {
         };
         let operation_ref = args.operation_ref.clone();
         let mut handles = self.runtime_handles.lock();
+        handles.expire_node_operations();
         let Some(operation) = handles
             .operations
             .get(&operation_ref)
@@ -539,6 +420,9 @@ impl PublicMcpBackground {
             return;
         }
         let projection = match operation.target {
+            PublicMcpOperationTarget::NodeConnect(_) => {
+                handles.node_connect_projection(&operation_ref)
+            }
             PublicMcpOperationTarget::Discovery(open) => {
                 open.projection(&operation_ref, &self.state)
             }
@@ -599,6 +483,7 @@ impl PublicMcpBackground {
         };
         let operation_ref = args.operation_ref.clone();
         let mut handles = self.runtime_handles.lock();
+        handles.expire_node_operations();
         let Some(operation) = handles
             .operations
             .get(&operation_ref)
@@ -625,6 +510,15 @@ impl PublicMcpBackground {
             return;
         }
         match operation.target {
+            PublicMcpOperationTarget::NodeConnect(_) => {
+                let cancelled = handles.cancel_node_connect(&operation_ref);
+                finish_serialized(
+                    request,
+                    json!({
+                        "operation_ref": operation_ref, "cancel_requested": cancelled, "undo_ref": null
+                    }),
+                );
+            }
             PublicMcpOperationTarget::Discovery(open) => {
                 if !open.permitted(&self.state) {
                     request.finish(ToolEnvelope::failed(
@@ -737,6 +631,7 @@ impl PublicMcpBackground {
                 request.finish(ToolEnvelope::failed("The node handle is unavailable"));
                 return;
             }
+            handles.remove_node_operations(|_, node| node == &args.node_ref);
             let lease = handles
                 .nodes
                 .remove(&args.node_ref)

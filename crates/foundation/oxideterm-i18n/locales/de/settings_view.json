@@ -93,6 +93,8 @@
       "algorithm": "Algorithmus",
       "digits": "Ziffern",
       "period": "Intervall (Sekunden)",
+      "prevent_reuse": "Code nur einmal verwenden",
+      "prevent_reuse_hint": "Bei gleichzeitigen SSH-Anmeldungen wartet jede weitere Anmeldung auf den nächsten Code.",
       "enabled": "Aktiviert",
       "disabled": "Deaktiviert",
       "invalid_secret": "Geben Sie einen gültigen Base32-Schlüssel oder eine TOTP-URI ein.",

@@ -1455,10 +1455,16 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
         node_id: &NodeId,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.ensure_node_connection_started_for_open(node_id, None, cx)
+        let started = self.ensure_node_connection_started_for_open(node_id, None, cx);
+        if started {
+            self.workspace_runtime.update(cx, |runtime, _| {
+                runtime.retain_node_attempt_for_workspace(node_id)
+            });
+        }
+        started
     }
 
-    pub(super) fn ensure_node_connection_started_for_open(
+    pub(in crate::workspace) fn ensure_node_connection_started_for_open(
         &mut self,
         node_id: &NodeId,
         preflight: Option<&str>,

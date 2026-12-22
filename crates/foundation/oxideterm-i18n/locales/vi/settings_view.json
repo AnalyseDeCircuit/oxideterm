@@ -93,6 +93,8 @@
       "algorithm": "Thuật toán",
       "digits": "Số chữ số",
       "period": "Chu kỳ (giây)",
+      "prevent_reuse": "Không dùng lại mã",
+      "prevent_reuse_hint": "Mỗi mã chỉ dùng một lần. Các phiên đăng nhập SSH đồng thời sẽ chờ mã tiếp theo.",
       "enabled": "Đã bật",
       "disabled": "Đã tắt",
       "invalid_secret": "Nhập khóa Base32 hoặc URI TOTP hợp lệ.",

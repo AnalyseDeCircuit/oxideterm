@@ -242,6 +242,8 @@ impl WorkspaceRuntimeEntity {
         self.node_transport_attempts.insert(
             node_id.clone(),
             NodeTransportAttempt {
+                progress: None,
+                observer_cleanup: None,
                 discovery_restore,
                 id: attempt_id,
                 connection_id,
@@ -249,6 +251,119 @@ impl WorkspaceRuntimeEntity {
             },
         );
         Ok(())
+    }
+
+    /// Once a workspace action joins a pending MCP login, the runtime owns it
+    /// through completion. That action may not acquire its channel until Ready.
+    pub fn retain_node_attempt_for_workspace(&mut self, node_id: &NodeId) {
+        if let Some(attempt) = self.node_transport_attempts.get_mut(node_id) {
+            attempt.observer_cleanup = None;
+        }
+        if let Some(chain) = &mut self.active_connection_chain
+            && chain.trace_plan.node_ids.contains(node_id)
+        {
+            chain.observer_cleanup = None;
+        }
+    }
+
+    /// Observe direct attempts without putting independent nodes behind the multi-hop lock.
+    pub fn observe_node_attempt(
+        &mut self,
+        node_id: &NodeId,
+        started_here: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<tokio::sync::watch::Receiver<oxideterm_ssh::ConnectionChainProgress>> {
+        let attempt = self.node_transport_attempts.get_mut(node_id)?;
+        let tx = attempt.progress.get_or_insert_with(|| {
+            tokio::sync::watch::channel(oxideterm_ssh::ConnectionChainProgress::queued(1)).0
+        });
+        let rx = tx.subscribe();
+        // Re-arm a closing observer if another MCP waiter joined before cleanup ran.
+        if started_here || attempt.observer_cleanup.is_some() {
+            let node_id = node_id.clone();
+            let tx = tx.clone();
+            attempt.observer_cleanup = Some(cx.spawn(async move |runtime, cx| {
+                tx.closed().await;
+                let _ = runtime.update(cx, |runtime, cx| {
+                    if tx.is_closed()
+                        && runtime
+                            .node_transport_attempts
+                            .get(&node_id)
+                            .filter(|attempt| attempt.observer_cleanup.is_some())
+                            .and_then(|attempt| attempt.progress.as_ref())
+                            .is_some_and(|current| current.same_channel(&tx))
+                        && !runtime.has_other_connection_work(&node_id)
+                        && !runtime.connection_chain_contains(&node_id)
+                    {
+                        runtime.cancel_unobserved_attempt(&node_id, cx);
+                    }
+                });
+            }));
+        }
+        Some(rx)
+    }
+
+    pub fn cancel_chain_when_unobserved(&mut self, cx: &mut Context<Self>) {
+        let Some(chain) = self.active_connection_chain.as_mut() else {
+            return;
+        };
+        let Some(tx) = chain.progress.clone() else {
+            return;
+        };
+        chain.observer_cleanup = Some(cx.spawn(async move |runtime, cx| {
+            tx.closed().await;
+            let _ = runtime.update(cx, |runtime, cx| {
+                let Some(chain) = runtime.active_connection_chain.as_ref() else {
+                    return;
+                };
+                if chain.observer_cleanup.is_none()
+                    || !tx.is_closed()
+                    || !chain
+                        .progress
+                        .as_ref()
+                        .is_some_and(|current| current.same_channel(&tx))
+                    || chain
+                        .trace_plan
+                        .node_ids
+                        .iter()
+                        .any(|node| runtime.has_other_connection_work(node))
+                {
+                    return;
+                }
+                if let Some(step) = runtime.connection_chain_next_step() {
+                    runtime.abort_connection_chain_for_node(&step.node_id, cx);
+                    runtime.cancel_unobserved_attempt(&step.node_id, cx);
+                }
+            });
+        }));
+    }
+
+    fn has_other_connection_work(&self, id: &NodeId) -> bool {
+        self.pending_ssh_terminal_opens
+            .iter()
+            .any(|open| &open.node_id == id)
+            || self.has_active_reconnect_job(id)
+            || self
+                .node_transport_attempts
+                .get(id)
+                .and_then(|a| a.progress.as_ref())
+                .is_some_and(|tx| !tx.is_closed())
+    }
+
+    fn cancel_unobserved_attempt(&mut self, id: &NodeId, cx: &mut Context<Self>) {
+        // Only the pending attempt belongs to the waiters. Never disconnect a bound node.
+        if self.node_transport_attempts.contains_key(id) {
+            self.cancel_node_transport_attempt(id);
+            self.cancel_connection_trace(id, cx);
+            self.unlock_connecting_node(id);
+            if let Ok(event) = self.node_router.sync_node_readiness_event(
+                id,
+                NodeReadiness::Disconnected,
+                "connection cancelled",
+            ) {
+                self.node_router.emitter().emit(event);
+            }
+        }
     }
 
     pub fn record_node_transport_start_failure(
@@ -316,9 +431,18 @@ impl WorkspaceRuntimeEntity {
         &mut self,
         node_id: &NodeId,
         attempt_id: NodeTransportAttemptId,
+        status: ConnectionTraceStatus,
     ) {
-        if self.node_transport_result_is_current(node_id, attempt_id) {
-            self.node_transport_attempts.remove(node_id);
+        if self.node_transport_result_is_current(node_id, attempt_id)
+            && let Some(attempt) = self.node_transport_attempts.remove(node_id)
+            && let Some(tx) = attempt.progress
+        {
+            tx.send_modify(|step| {
+                step.status = status;
+                if status == ConnectionTraceStatus::Ready {
+                    step.stage = ConnectionTraceStage::Ready;
+                }
+            });
         }
     }
 
