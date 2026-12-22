@@ -65,6 +65,17 @@ The original licenses, Cargo.toml.orig and upstream metadata remain here.
 - E11, E12 and E15 belong to [graphics ingress](../../terminal/oxideterm-terminal-graphics/src/graphics/ingress.rs),
   not the VTE fork. See the [engine contract](../../terminal/oxideterm-terminal-engine/README.md)
   for sync, borrowed dispatch and packet-boundary behavior.
+- E20/E23: Ground discovers ESC while classifying printable ASCII and CRLF
+  records. Search only the unknown suffix; keep the same ESC boundary across
+  invalid UTF-8. The portable word scanner handles tails and other targets.
+  [scan.rs](src/scan.rs) adds little-endian AArch64 NEON and x86-64 SSE2,
+  with runtime AVX2 selection for std. No vector load crosses the input slice.
+- E22: borrowed and streaming OSC share a C0/semicolon scan. Opaque high bytes
+  and DEL are payload. Only performers that explicitly opt out of per-byte
+  OSC termination checks can skip them; terminators still dispatch in order.
+- E24: simdutf8's compatible validator retains error offsets and incomplete
+  UTF-8 tails. The no_std path uses the same API without runtime detection.
+  Cargo.toml.orig is the untouched upstream manifest.
 - Focused tests cover batch dispatch boundaries and scalar compatibility.
 
 Keep terminal semantics outside this fork. Optimized dispatch must preserve

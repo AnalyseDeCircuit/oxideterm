@@ -436,7 +436,8 @@ pub struct GraphicsIngress {
     state: ParserState,
     utf8_remaining: u8,
     next_image_id: u64,
-    kitty_chunks: HashMap<u64, KittyChunkAssembly>,
+    // Continuations have no stream ID; only one transfer can be pending.
+    kitty_chunks: Option<Box<KittyChunkAssembly>>,
     kitty_images: HashMap<TerminalImageId, TerminalImageData>,
     kitty_numbers: HashMap<(bool, u32), Vec<TerminalImageId>>,
     kitty_wire_ids: HashMap<(bool, u32), TerminalImageId>,
@@ -458,5 +459,9 @@ pub struct GraphicsIngress {
 
 struct KittyChunkAssembly {
     params: HashMap<String, String>,
-    encoded: Vec<u8>,
+    encoded_len: usize,
+    tail: Zeroizing<[u8; 4]>,
+    // Defer invalid Base64 to the final command so validation and replies
+    // follow the original protocol order, even on cancelled transfers.
+    decoded: Option<Zeroizing<Vec<u8>>>,
 }

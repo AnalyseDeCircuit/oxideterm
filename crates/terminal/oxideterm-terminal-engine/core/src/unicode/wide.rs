@@ -5,7 +5,7 @@
 
 use super::WideRun;
 
-const LANES: usize = 8;
+pub(super) const LANES: usize = 8;
 const INPUT: usize = 3 * LANES;
 const OUTPUT: usize = 4 * LANES;
 

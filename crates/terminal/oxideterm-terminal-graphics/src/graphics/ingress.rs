@@ -153,7 +153,7 @@ impl GraphicsIngress {
     pub fn clear_pending_stream(&mut self) {
         self.state = ParserState::Ground;
         self.utf8_remaining = 0;
-        self.kitty_chunks.clear();
+        self.kitty_chunks = None;
         self.sync_buffer = None;
         self.sync_deadline = None;
     }
@@ -164,7 +164,7 @@ impl GraphicsIngress {
             state: ParserState::Ground,
             utf8_remaining: 0,
             next_image_id: u64::from(u32::MAX) + 1,
-            kitty_chunks: HashMap::new(),
+            kitty_chunks: None,
             kitty_images: HashMap::new(),
             kitty_numbers: HashMap::new(),
             kitty_wire_ids: HashMap::new(),
@@ -370,18 +370,27 @@ impl GraphicsIngress {
                 }
                 continue;
             }
-            if let ParserState::Osc(data) = &mut self.state {
-                // OSC payload is opaque until BEL or ESC. Keep the scalar path's
-                // exact admission boundary so its next byte still triggers discard.
-                let available = encoded_storage_limit()
+            // Leave the first control and the byte that crosses the admission
+            // limit to advance_byte. Each string kind has its own stop set.
+            if matches!(self.state, ParserState::Osc(_) | ParserState::Apc(_) | ParserState::Dcs(_)) {
+                let remaining = encoded_storage_limit()
                     .saturating_sub(1)
-                    .saturating_sub(data.len().saturating_sub(2));
-                let end = index + available.min(bytes.len() - index);
-                let run_len = memchr::memchr2(0x07, 0x1b, &bytes[index..end])
-                    .unwrap_or(end - index);
-                if run_len != 0 {
-                    data.extend_from_slice(&bytes[index..index + run_len]);
-                    index += run_len;
+                    .saturating_sub(parser_state_len(&self.state));
+                let run = &bytes[index..index + remaining.min(bytes.len() - index)];
+                let (data, stop): (&mut Vec<u8>, _) = match &mut self.state {
+                    ParserState::Osc(data) => (data, memchr::memchr2(7, 0x1b, run)),
+                    ParserState::Apc(data) => (data, memchr::memchr(0x1b, run)),
+                    ParserState::Dcs(data) => {
+                        let esc = memchr::memchr(0x1b, run);
+                        let before = &run[..esc.unwrap_or(run.len())];
+                        (data, memchr::memchr3(0x18, 0x1a, 0x9c, before).or(esc))
+                    }
+                    _ => unreachable!(),
+                };
+                let len = stop.unwrap_or(run.len());
+                if len != 0 {
+                    data.extend_from_slice(&run[..len]);
+                    index += len;
                     continue;
                 }
             }
@@ -860,7 +869,7 @@ impl GraphicsIngress {
         data: &[u8],
         cursor: GraphicsCursor,
     ) -> Result<(TerminalImageData, TerminalImagePlacement, Vec<u8>), GraphicsError> {
-        let Some(separator) = data.iter().position(|byte| *byte == b':') else {
+        let Some(separator) = memchr::memchr(b':', data) else {
             return Err(GraphicsError::UnsupportedImage);
         };
         let params = parse_semicolon_params(&data[..separator]);

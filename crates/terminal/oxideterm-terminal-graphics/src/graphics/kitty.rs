@@ -515,6 +515,47 @@ impl KittyCommand {
     }
 }
 
+impl KittyChunkAssembly {
+    // Decode directly into the transfer's output buffer. A continuation
+    // can split a quartet, including the two final padding characters.
+    fn append(&mut self, mut input: &[u8]) {
+        let pending = self.encoded_len % 4;
+        let expected = self.encoded_len / 4 * 3;
+        self.encoded_len += input.len();
+        let Some(out) = self.decoded.as_mut() else { return };
+        if input.is_empty() {
+            return;
+        }
+        // A padded quartet ended the stream; no more data may follow it.
+        if out.len() != expected {
+            self.decoded = None;
+            return;
+        }
+        if pending != 0 {
+            let n = (4 - pending).min(input.len());
+            self.tail[pending..pending + n].copy_from_slice(&input[..n]);
+            if pending + n < 4 {
+                return;
+            }
+            input = &input[n..];
+            if BASE64.decode_vec(&self.tail[..], out).is_err()
+                || (!input.is_empty() && out.len() != expected + 3)
+            {
+                self.decoded = None;
+                return;
+            }
+        }
+        let (body, tail) = input.split_at(input.len() / 4 * 4);
+        if !body.is_empty() && (BASE64.decode_vec(body, out).is_err()
+            || (!tail.is_empty() && out.len() != self.encoded_len / 4 * 3))
+        {
+            self.decoded = None;
+            return;
+        }
+        self.tail[..tail.len()].copy_from_slice(tail);
+    }
+}
+
 impl GraphicsIngress {
     fn dispatch_kitty(
         &mut self,
@@ -523,20 +564,17 @@ impl GraphicsIngress {
         result: &mut GraphicsAdvance,
     ) {
         // Control headers are tiny; bound allocation independently of the pixel payload.
-        if data
-            .iter()
-            .position(|byte| *byte == b';')
-            .unwrap_or(data.len())
-            > 4096
-        {
-            self.kitty_chunks.clear();
+        let end = memchr::memchr(b';', &data[..data.len().min(4097)]).unwrap_or(data.len());
+        if end > 4096 {
+            self.kitty_chunks = None;
             result.events.push(TerminalGraphicsEvent::Error(
                 GraphicsError::InvalidCommand.to_string(),
             ));
             return;
         }
-        let (mut params, payload) = parse_kitty_command(data);
-        let header = data.split(|byte| *byte == b';').next().unwrap_or_default();
+        let header = &data[..end];
+        let mut params = parse_comma_params(header);
+        let payload = data.get(end + 1..).unwrap_or_default();
         if !header.is_empty()
             && header.split(|byte| *byte == b',').any(|part| {
                 part.len() < 3
@@ -545,7 +583,7 @@ impl GraphicsIngress {
                     || !part[2..].iter().all(u8::is_ascii_graphic)
             })
         {
-            self.kitty_chunks.clear();
+            self.kitty_chunks = None;
             self.kitty_reply(&params, Err(&GraphicsError::InvalidCommand), result);
             return;
         }
@@ -553,9 +591,9 @@ impl GraphicsIngress {
             params.get("a").map(String::as_str).unwrap_or("t"),
             "t" | "T" | "q" | "f"
         );
-        let mut encoded = Vec::new();
+        let mut decoded = None;
         if transmission {
-            let previous = self.kitty_chunks.remove(&0);
+            let mut previous = self.kitty_chunks.take();
             if let Some(previous) = &previous {
                 let frame = previous.params.get("a").is_some_and(|a| a == "f");
                 if params.keys().any(|key| {
@@ -576,15 +614,20 @@ impl GraphicsIngress {
                     return;
                 }
             }
-            let mut assembly = previous.unwrap_or_else(|| KittyChunkAssembly {
-                params: params.clone(),
-                encoded: Vec::new(),
-            });
-            if let Some(quiet) = params.get("q") {
-                assembly.params.insert("q".into(), quiet.clone());
+            let more = parse_u32(params.get("m")) == Some(1);
+            if let Some(assembly) = &mut previous
+                && let Some(quiet) = params.remove("q")
+            {
+                assembly.params.insert("q".into(), quiet);
             }
-            let payload = payload.unwrap_or_default();
-            if assembly.encoded.len().saturating_add(payload.len()) > encoded_storage_limit() {
+            let mut first = KittyChunkAssembly {
+                params,
+                encoded_len: 0,
+                tail: Zeroizing::new([0; 4]),
+                decoded: Some(Zeroizing::new(Vec::new())),
+            };
+            let assembly = previous.as_deref_mut().unwrap_or(&mut first);
+            if assembly.encoded_len.saturating_add(payload.len()) > encoded_storage_limit() {
                 self.kitty_reply(
                     &assembly.params,
                     Err(&GraphicsError::StorageLimitExceeded),
@@ -595,13 +638,16 @@ impl GraphicsIngress {
                 ));
                 return;
             }
-            assembly.encoded.extend_from_slice(payload);
-            if parse_u32(params.get("m")) == Some(1) {
-                self.kitty_chunks.insert(0, assembly);
+            assembly.append(payload);
+            if more {
+                self.kitty_chunks = Some(previous.unwrap_or_else(|| Box::new(first)));
                 return;
             }
+            let assembly = previous.map_or(first, |pending| *pending);
             params = assembly.params;
-            encoded = assembly.encoded;
+            if assembly.encoded_len % 4 == 0 {
+                decoded = assembly.decoded;
+            }
         }
         let command = match KittyCommand::new(params.clone()) {
             Ok(command) => command,
@@ -616,7 +662,7 @@ impl GraphicsIngress {
                 return;
             }
         };
-        let outcome = self.execute_kitty(command, &encoded, cursor, result);
+        let outcome = self.execute_kitty(command, decoded, cursor, result);
         if matches!(
             params.get("a").map(String::as_str).unwrap_or("t"),
             "t" | "T" | "p" | "d"
@@ -720,7 +766,7 @@ impl GraphicsIngress {
     fn execute_kitty(
         &mut self,
         command: KittyCommand,
-        encoded: &[u8],
+        payload: Option<Zeroizing<Vec<u8>>>,
         cursor: GraphicsCursor,
         result: &mut GraphicsAdvance,
     ) -> Result<HashMap<String, String>, GraphicsError> {
@@ -732,7 +778,7 @@ impl GraphicsIngress {
                         .iter()
                         .find_map(|((_, wire), resource)| (*resource == id).then_some(*wire))
                 });
-                self.kitty_chunks.clear();
+                self.kitty_chunks = None;
                 self.delete_kitty(&params, cursor, result)?;
                 if let Some(wire) = wire {
                     params.insert("i".into(), wire.to_string());
@@ -763,7 +809,7 @@ impl GraphicsIngress {
                         ))
                     }
                     KittyAction::Frame => {
-                        let decoded = self.decode_kitty_pixels(&params, encoded)?;
+                        let decoded = self.decode_kitty_pixels(&params, payload)?;
                         result.events.push(TerminalGraphicsEvent::ImageUpdated(
                             self.add_kitty_animation_frame(&params, decoded)?,
                         ));
@@ -773,7 +819,7 @@ impl GraphicsIngress {
                 return Ok(reply);
             }
             KittyAction::Query | KittyAction::Transmit | KittyAction::Display => {
-                let decoded = self.decode_kitty_pixels(&params, encoded)?;
+                let decoded = self.decode_kitty_pixels(&params, payload)?;
                 if action == KittyAction::Query {
                     return Ok(params);
                 }
@@ -843,11 +889,11 @@ impl GraphicsIngress {
     fn decode_kitty_pixels(
         &self,
         params: &HashMap<String, String>,
-        encoded: &[u8],
+        payload: Option<Zeroizing<Vec<u8>>>,
     ) -> Result<DecodedPixels, GraphicsError> {
         let complete = decode_kitty_payload(
             params,
-            encoded,
+            payload.ok_or(GraphicsError::InvalidBase64)?,
             MAX_TRANSFER_MB,
             &self.options.kitty_file_transmission,
         )?;

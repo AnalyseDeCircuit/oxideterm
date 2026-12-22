@@ -46,7 +46,7 @@ repository = "https://github.com/alacritty/vte"
 
 [features]
 default = ["std"]
-std = ["memchr/std"]
+std = ["memchr/std", "simdutf8/std"]
 
 [lib]
 name = "vte"
@@ -58,6 +58,10 @@ path = "examples/parselog.rs"
 
 [dependencies.arrayvec]
 version = "0.7.2"
+default-features = false
+
+[dependencies.simdutf8]
+version = "0.1.5"
 default-features = false
 
 [dependencies.memchr]

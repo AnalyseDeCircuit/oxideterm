@@ -36,7 +36,7 @@ web-time.workspace = true
 zeroize.workspace = true
 
 [dependencies.base64]
-version = "0.22.0"
+version = "0.23.1"
 
 [dependencies.bitflags]
 version = "2.4.1"

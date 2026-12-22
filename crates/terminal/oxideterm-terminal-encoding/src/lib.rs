@@ -352,7 +352,7 @@ impl EncodingMismatchDetector {
 
         let mut index = 0;
         while index < bytes.len() {
-            match std::str::from_utf8(&bytes[index..]) {
+            match simdutf8::compat::from_utf8(&bytes[index..]) {
                 Ok(text) => return (invalid, (independent && index == 0).then_some(text)),
                 Err(error) => {
                     index += error.valid_up_to();

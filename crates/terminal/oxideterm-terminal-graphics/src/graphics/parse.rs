@@ -36,16 +36,6 @@ fn parse_comma_params(data: &[u8]) -> HashMap<String, String> {
     split_params(data, b',')
 }
 
-fn parse_kitty_command(data: &[u8]) -> (HashMap<String, String>, Option<&[u8]>) {
-    match data.iter().position(|byte| *byte == b';') {
-        Some(separator) => (
-            parse_comma_params(&data[..separator]),
-            Some(&data[separator + 1..]),
-        ),
-        None => (parse_comma_params(data), None),
-    }
-}
-
 fn split_params(data: &[u8], separator: u8) -> HashMap<String, String> {
     data.split(|byte| *byte == separator)
         .filter_map(|part| {

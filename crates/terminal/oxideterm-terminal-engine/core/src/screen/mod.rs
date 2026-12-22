@@ -9,7 +9,7 @@ use std::{cmp, mem, ptr, str};
 use serde::{Deserialize, Serialize};
 
 use base64::Engine;
-use base64::engine::general_purpose::STANDARD as Base64;
+use crate::stream::BASE64 as Base64;
 use bitflags::bitflags;
 use log::{debug, trace};
 use unicode_width::UnicodeWidthChar;

@@ -167,6 +167,11 @@ where
     }
 
     #[inline]
+    fn can_terminate_in_osc(&self) -> bool {
+        false
+    }
+
+    #[inline]
     fn terminated(&self) -> bool {
         self.terminated
     }

@@ -35,6 +35,7 @@ use core::str;
 use arrayvec::ArrayVec;
 
 mod params;
+mod scan;
 
 pub use params::{Params, ParamsIter};
 
@@ -57,8 +58,11 @@ fn printable_ascii_prefix(bytes: &[u8]) -> usize {
     const BELOW_SPACE: u64 = 0x6060_6060_6060_6060;
     const DEL: u64 = 0x0101_0101_0101_0101;
 
-    let mut words = bytes.chunks_exact(8);
-    let mut offset = 0;
+    let mut offset = scan::prefix::<{ scan::ASCII }>(bytes);
+    if offset == bytes.len() || !matches!(bytes[offset], b' '..=b'~') {
+        return offset;
+    }
+    let mut words = bytes[offset..].chunks_exact(8);
     for chunk in &mut words {
         let word = u64::from_ne_bytes(chunk.try_into().unwrap());
         if (word & HIGH) != 0
@@ -74,6 +78,11 @@ fn printable_ascii_prefix(bytes: &[u8]) -> usize {
         + words.remainder().iter().copied().take_while(|&byte| matches!(byte, b' '..=b'~')).count()
 }
 
+enum GroundProbe {
+    Consumed(usize),
+    PrintablePrefix(usize),
+}
+
 // Both offsets describe a proven ASCII prefix: complete records through
 // 'end', then printable bytes of the next record through 'scanned'.
 #[derive(Default)]
@@ -87,17 +96,21 @@ struct AsciiRun {
 impl AsciiRun {
     #[inline]
     fn scan(bytes: &[u8]) -> Self {
-        let mut run = Self::default();
-        while run.end < bytes.len() && !run.ends.is_full() {
-            let len = printable_ascii_prefix(&bytes[run.end..]);
-            run.scanned = run.end + len;
-            if !bytes[run.scanned..].starts_with(b"\r\n") {
-                break;
-            }
-            run.max_len = run.max_len.max(len);
+        Self::after_prefix(bytes, printable_ascii_prefix(bytes))
+    }
+
+    #[inline]
+    fn after_prefix(bytes: &[u8], first: usize) -> Self {
+        let mut run = Self { scanned: first, ..Self::default() };
+        while bytes[run.scanned..].starts_with(b"\r\n") {
+            run.max_len = run.max_len.max(run.scanned - run.end);
             run.scanned += 2;
             run.end = run.scanned;
             run.ends.push(run.end);
+            if run.ends.is_full() {
+                break;
+            }
+            run.scanned += printable_ascii_prefix(&bytes[run.end..]);
         }
         run
     }
@@ -114,7 +127,7 @@ fn printable_utf8_prefix(bytes: &[u8]) -> usize {
     const DEL_MASK: u64 = 0x7f7f_7f7f_7f7f_7f7f;
     const C2_MASK: u64 = 0xc2c2_c2c2_c2c2_c2c2;
 
-    let mut offset = 0;
+    let mut offset = scan::prefix::<{ scan::UTF8 }>(bytes);
     while offset + 8 <= bytes.len() {
         let word = u64::from_ne_bytes(bytes[offset..offset + 8].try_into().unwrap());
         let has_c0 = (((word & LOW_MASK).wrapping_add(BELOW_SPACE) | word) & HIGH) != HIGH;
@@ -139,6 +152,14 @@ fn printable_utf8_prefix(bytes: &[u8]) -> usize {
         offset += 1;
     }
     offset
+}
+
+// OSC accepts high bytes and DEL as data. Only C0 and parameter separators
+// require the scalar transition, including at the end of a partial packet.
+#[inline]
+fn osc_prefix(bytes: &[u8]) -> usize {
+    let i = scan::prefix::<{ scan::OSC }>(bytes);
+    i + bytes[i..].iter().take_while(|&&b| b >= 0x20 && b != b';').count()
 }
 
 /// Parser for raw _VTE_ protocol which delegates actions to a [`Perform`]
@@ -186,13 +207,17 @@ impl Parser {
         }
         let mut fields = ArrayVec::<&[u8], MAX_OSC_PARAMS>::new();
         let mut start = 0;
-        for (index, &byte) in payload.iter().enumerate() {
-            if byte < 0x20 {
-                return false;
-            }
-            if byte == b';' && !fields.is_full() {
-                fields.push(&payload[start..index]);
-                start = index + 1;
+        loop {
+            let end = start + osc_prefix(&payload[start..]);
+            match payload.get(end) {
+                None => break,
+                Some(b';') => {
+                    if !fields.is_full() {
+                        fields.push(&payload[start..end]);
+                    }
+                    start = end + 1;
+                },
+                Some(_) => return false,
             }
         }
         if !fields.is_full() {
@@ -629,20 +654,23 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
         performer: &mut P,
         bytes: &[u8],
     ) -> usize {
-        for (index, &byte) in bytes.iter().enumerate() {
-            if CHECK_TERMINATED && index > 0 && performer.terminated() {
-                self.osc_extend(&bytes[..index]);
-                return index;
-            }
-            if byte < 0x20 || byte == b';' {
-                self.osc_extend(&bytes[..index]);
-                // Controls and parameter boundaries retain the scalar parser's dispatch order.
-                self.advance_osc_string(performer, byte);
-                return index + 1;
+        let len = osc_prefix(bytes);
+        if CHECK_TERMINATED && performer.can_terminate_in_osc() {
+            // Preserve the per-byte termination contract of external consumers.
+            for i in 1..=len.min(bytes.len() - 1) {
+                if performer.terminated() {
+                    self.osc_extend(&bytes[..i]);
+                    return i;
+                }
             }
         }
-        self.osc_extend(bytes);
-        bytes.len()
+        self.osc_extend(&bytes[..len]);
+        if let Some(&byte) = bytes.get(len) {
+            self.advance_osc_string(performer, byte);
+            len + 1
+        } else {
+            len
+        }
     }
 
     #[inline]
@@ -899,6 +927,32 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
         }
     }
 
+    // An escape or the end of the packet after a single printable span
+    // (with an optional CRLF) needs no multi-line index. On a miss, hand
+    // the proven prefix to the line scanner rather than starting over.
+    #[inline]
+    fn probe_record<P: Perform>(&mut self, performer: &mut P, bytes: &[u8]) -> GroundProbe {
+        let n = printable_ascii_prefix(bytes);
+        let used = if bytes[n..].starts_with(b"\r\n") { n + 2 } else { n };
+        if !matches!(bytes.get(used), None | Some(0x1b)) {
+            return GroundProbe::PrintablePrefix(n);
+        }
+        if n != 0 {
+            // SAFETY: the printable scanner accepts only bytes in 0x20..=0x7e.
+            let text = unsafe { str::from_utf8_unchecked(&bytes[..n]) };
+            Self::dispatch_printable_text(performer, text, true);
+        }
+        if used > n {
+            performer.execute(b'\r');
+            performer.execute(b'\n');
+        }
+        GroundProbe::Consumed(if used == bytes.len() {
+            used
+        } else {
+            self.enter_escape_from_ground(performer, bytes, used)
+        })
+    }
+
     // For validated text the printable scan itself finds ESC. Do not search
     // for a boundary first and then scan the same bytes to classify them.
     #[inline]
@@ -907,7 +961,12 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
         let used = if bytes[0] == 0x1b {
             0
         } else if bytes.len() >= MIN_BATCH_LINES_BYTES {
-            Self::dispatch_line_run(performer, text, AsciiRun::scan(bytes))
+            match self.probe_record(performer, bytes) {
+                GroundProbe::Consumed(used) => return used,
+                GroundProbe::PrintablePrefix(n) => {
+                    Self::dispatch_line_run(performer, text, AsciiRun::after_prefix(bytes, n))
+                },
+            }
         } else {
             Self::ground_dispatch::<P, true>(performer, text)
         };
@@ -930,36 +989,20 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
         bytes: &[u8],
     ) -> usize {
         let num_bytes = bytes.len();
-        let plain_chars = memchr::memchr(0x1B, bytes).unwrap_or(num_bytes);
-
-        // If the next character is ESC, just process it and short-circuit.
-        if plain_chars == 0 {
+        if bytes[0] == 0x1b {
             return self.enter_escape_from_ground(performer, bytes, 0);
         }
 
-        // Short control-heavy streams can dispatch 1-2 ASCII bytes without UTF-8 validation.
-        if !STOP_IN_GROUND && plain_chars == 1 && bytes[0].is_ascii() {
-            let byte = bytes[0];
-            if byte <= 0x1f {
-                performer.execute(byte);
-            } else {
-                performer.print(byte as char);
+        let prefix = if STOP_IN_GROUND {
+            0
+        } else {
+            match self.probe_record(performer, bytes) {
+                GroundProbe::Consumed(used) => return used,
+                GroundProbe::PrintablePrefix(n) => n,
             }
+        };
 
-            if 1 < num_bytes {
-                return self.enter_escape_from_ground(performer, bytes, 1);
-            }
-            return 1;
-        }
-        if !STOP_IN_GROUND && plain_chars == 2 && bytes[0] == b'\r' && bytes[1] == b'\n' {
-            performer.execute(b'\r');
-            performer.execute(b'\n');
-            if 2 < num_bytes {
-                return self.enter_escape_from_ground(performer, bytes, 2);
-            }
-            return 2;
-        }
-
+        let mut plain_chars = num_bytes;
         let mut offset = 0;
         // Keep the ESC boundary even across malformed input. Restarting the
         // escape search after each rejected byte is quadratic on binary data.
@@ -967,34 +1010,31 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
             let span = &bytes[offset..plain_chars];
             let ascii = if STOP_IN_GROUND {
                 AsciiRun::default()
-            } else if span.len() >= MIN_BATCH_LINES_BYTES {
-                AsciiRun::scan(span)
+            } else if offset == 0 {
+                AsciiRun::after_prefix(span, prefix)
             } else {
-                // A short span cannot form a line group. Commit its proven
-                // prefix now, including a trailing CRLF when present.
-                let body = span.strip_suffix(b"\r\n").unwrap_or(span);
-                let n = printable_ascii_prefix(body);
-                if n > 0 {
-                    // SAFETY: every byte was in the printable ASCII range.
-                    let text = unsafe { str::from_utf8_unchecked(&body[..n]) };
-                    Self::dispatch_printable_text(performer, text, true);
-                    offset += n;
-                }
-                if n == body.len() {
-                    if n != span.len() {
-                        performer.execute(b'\r');
-                        performer.execute(b'\n');
-                    }
-                    break;
-                }
-                AsciiRun::default()
+                AsciiRun::scan(span)
             };
-
+            // The printable scan already found ESC or proved the prefix free of
+            // it. Only search an unclassified suffix, once per malformed span.
+            if offset == 0 && ascii.scanned < num_bytes {
+                let i = ascii.scanned;
+                if bytes[i] == 0x1b {
+                    plain_chars = i;
+                } else if ascii.ends.is_full() {
+                    // SAFETY: the entire indexed prefix consists of ASCII and CRLF.
+                    let text = unsafe { str::from_utf8_unchecked(&bytes[..i]) };
+                    performer.print_indexed_lines(text, &ascii.ends, Some(ascii.max_len));
+                    return i;
+                } else {
+                    plain_chars = memchr::memchr(0x1b, &bytes[i..]).map_or(num_bytes, |n| i + n);
+                }
+            }
             let span = &bytes[offset..plain_chars];
             let error = if ascii.scanned == span.len() {
                 None
             } else {
-                str::from_utf8(&span[ascii.scanned..]).err()
+                simdutf8::compat::from_utf8(&span[ascii.scanned..]).err()
             };
             let valid = error.map_or(span.len(), |e| ascii.scanned + e.valid_up_to());
             // SAFETY: scan accepts only printable ASCII and CRLF; the rest
@@ -1104,7 +1144,10 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
 
     #[inline]
     fn dispatch_ground_str<P: Perform>(performer: &mut P, mut text: &str, mut ascii: AsciiRun) {
-        while text.len() >= MIN_BATCH_LINES_BYTES {
+        while !text.is_empty() {
+            if text.len() < MIN_BATCH_LINES_BYTES && ascii.scanned == 0 {
+                break;
+            }
             let consumed = Self::dispatch_line_run(performer, text, ascii);
             text = &text[consumed..];
             if text.len() < MIN_BATCH_LINES_BYTES {
@@ -1378,6 +1421,13 @@ pub trait Perform {
     /// default preserves exact stop points, including between CR and LF.
     #[inline]
     fn can_terminate_in_ground(&self) -> bool {
+        true
+    }
+
+    /// Return false only when a stop requires a callback. Parameter separators
+    /// and control bytes remain individual transitions in either mode.
+    #[inline]
+    fn can_terminate_in_osc(&self) -> bool {
         true
     }
 
@@ -1783,7 +1833,11 @@ mod tests {
 
     #[test]
     fn osc_batches_preserve_controls_parameters_and_chunk_boundaries() {
-        let bytes = b"\x1b]8;id=x;url\0-path;tail\x1b\\\x1b]2;ab\x18Z\x1b]2;cd\x1aY\x1b]0;done\x07";
+        let opaque = [b'x', 0xff, 0x9c, 0x7f].repeat(20);
+        let mut bytes = b"\x1b]8;id=x;url\0-path;tail\x1b\\\x1b]2;ab\x18Z\x1b]2;cd\x1aY\x1b]0;done\x07".to_vec();
+        bytes.extend_from_slice(b"\x1b]2;");
+        bytes.extend_from_slice(&opaque);
+        bytes.extend_from_slice(b";end\x07");
         let expected = vec![
             Sequence::Osc(
                 vec![
@@ -1802,6 +1856,7 @@ mod tests {
             Sequence::Execute(0x1a),
             Sequence::Print('Y'),
             Sequence::Osc(vec![b"0".to_vec(), b"done".to_vec()], true),
+            Sequence::Osc(vec![b"2".to_vec(), opaque, b"end".to_vec()], true),
         ];
         for split in 0..=bytes.len() {
             for until_terminated in [false, true] {

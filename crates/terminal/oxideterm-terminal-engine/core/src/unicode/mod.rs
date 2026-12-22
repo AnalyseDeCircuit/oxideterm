@@ -184,6 +184,28 @@ fn ascii_chunk(bytes: &[u8], remaining: usize) -> usize {
     1
 }
 
+// Probe once at each transition into a wide run, including after a log
+// prefix. The vector reader checks both lead and continuation for U+4E00.
+#[inline]
+fn simple_wide_span(text: &str, remaining: usize, in_wide: bool) -> Option<usize> {
+    #[cfg(any(
+        all(target_arch = "aarch64", target_feature = "neon"),
+        all(target_arch = "x86_64", target_feature = "sse2"),
+    ))]
+    if !in_wide && remaining >= 2 * wide::LANES {
+        let bytes = wide::measure_prefix(text, remaining);
+        if bytes != 0 {
+            return Some(bytes / 3);
+        }
+    }
+    #[cfg(not(any(
+        all(target_arch = "aarch64", target_feature = "neon"),
+        all(target_arch = "x86_64", target_feature = "sse2"),
+    )))]
+    let _ = (remaining, in_wide);
+    is_simple_wide_lead(text.as_bytes()[0]).then_some(1)
+}
+
 /// Measure the longest independent prefix fitting this row. The first
 /// rejected scalar remains in the caller's suffix for normal terminal input.
 #[inline]
@@ -194,25 +216,13 @@ pub(crate) fn measure_utf8_prefix(
 ) -> MeasuredLine<'_> {
     let bytes = line.as_bytes();
     let mut boundaries = grapheme_cluster.then(|| grapheme::SpanBoundaries::new(line));
-    // Consume only a proven prefix. A short or interrupted run resumes the
-    // normal width loop without a SIMD eligibility check on every scalar.
-    #[cfg(any(
-        all(target_arch = "aarch64", target_feature = "neon"),
-        all(target_arch = "x86_64", target_feature = "sse2"),
-    ))]
-    let prefix = wide::measure_prefix(line, columns);
-    #[cfg(not(any(
-        all(target_arch = "aarch64", target_feature = "neon"),
-        all(target_arch = "x86_64", target_feature = "sse2"),
-    )))]
-    let prefix = 0;
-    let mut i = prefix;
-    let mut wide_count = prefix / 3;
-    let mut cols = 2 * wide_count;
+    let mut i = 0;
+    let mut wide_count = 0;
+    let mut cols = 0;
     let mut spans = [(0, 0); WIDE_RANGES];
     let mut covered_wide = 0;
     let mut count = 0;
-    let mut in_wide = prefix != 0;
+    let mut in_wide = false;
     let mut triples = true;
     while i < bytes.len() {
         let start = i;
@@ -229,10 +239,10 @@ pub(crate) fn measure_utf8_prefix(
             // U+00C0..=U+00FF: Latin-1 Supplement letters, all width 1.
             cols += 1;
             i += 2;
-        } else if is_simple_wide_lead(byte) {
-            cols += 2;
-            wide_count += 1;
-            i += 3;
+        } else if let Some(n) = simple_wide_span(&line[i..], columns - cols, in_wide) {
+            cols += 2 * n;
+            wide_count += n;
+            i += 3 * n;
         } else {
             let c = line[i..].chars().next().unwrap();
             let width = match char_width_fast(c) {

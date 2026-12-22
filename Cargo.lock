@@ -9370,6 +9370,7 @@ name = "oxideterm-terminal-encoding"
 version = "0.1.0"
 dependencies = [
  "encoding_rs",
+ "simdutf8",
  "unicode-segmentation",
  "zeroize",
 ]
@@ -9388,7 +9389,7 @@ name = "oxideterm-terminal-engine-core"
 version = "0.1.0"
 dependencies = [
  "arrayvec",
- "base64 0.22.1",
+ "base64 0.23.1",
  "bitflags 2.13.2",
  "cursor-icon",
  "log",
@@ -9409,7 +9410,7 @@ dependencies = [
 name = "oxideterm-terminal-graphics"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "criterion 0.5.1",
  "flate2",
  "icy_sixel",
@@ -14174,6 +14175,7 @@ version = "0.15.0"
 dependencies = [
  "arrayvec",
  "memchr",
+ "simdutf8",
 ]
 
 [[package]]

@@ -1,5 +1,14 @@
 //! Streaming observers for consumers that do not own a screen.
 
+/// Shared, strict padded standard alphabet for terminal protocols. Detect
+/// AVX2 or NEON once per process, not once per Kitty continuation packet.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+pub static BASE64: std::sync::LazyLock<base64::engine::simd::Simd> =
+    std::sync::LazyLock::new(|| base64::engine::simd::Simd::standard(base64::engine::general_purpose::PAD));
+
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+pub use base64::engine::general_purpose::STANDARD as BASE64;
+
 /// The exact input inspected by ingress. A decoder or newline transform
 /// cannot carry this proof to a different buffer.
 #[derive(Clone, Copy)]

@@ -121,52 +121,44 @@ fn decode_image_bytes(
 
 fn decode_kitty_payload(
     params: &HashMap<String, String>,
-    encoded: &[u8],
+    payload: Zeroizing<Vec<u8>>,
     storage_limit_mb: u32,
     file_transmission: &KittyFileTransmissionControl,
-) -> Result<Vec<u8>, GraphicsError> {
+) -> Result<Zeroizing<Vec<u8>>, GraphicsError> {
     let transmission = params.get("t").map(String::as_str).unwrap_or("d");
-    let payload = Zeroizing::new(
-        BASE64
-            .decode(encoded)
-            .map_err(|_| GraphicsError::InvalidBase64)?,
-    );
     enforce_storage_limit(payload.len(), storage_limit_mb)?;
     let offset = u64::from(parse_u32(params.get("O")).unwrap_or(0));
     let length = parse_u32(params.get("S")).filter(|n| *n > 0).map(u64::from);
     let bytes = match transmission {
-        "d" => payload.to_vec(),
+        "d" => payload,
         "f" | "t" | "s" => {
             if !file_transmission.is_authorized() {
                 file_transmission.note_authorization_request();
                 return Err(GraphicsError::LocalFileTransmissionDisabled);
             }
-            let name = Zeroizing::new(
-                String::from_utf8(payload.to_vec())
-                    .map_err(|_| GraphicsError::LocalFileTransmissionAccessFailed)?,
-            );
+            let name = std::str::from_utf8(&payload)
+                .map_err(|_| GraphicsError::LocalFileTransmissionAccessFailed)?;
             if name.contains('\0') {
                 return Err(GraphicsError::LocalFileTransmissionAccessFailed);
             }
-            if transmission == "s" {
-                read_kitty_shared_memory(&name, offset, length, storage_limit_mb)?
+            Zeroizing::new(if transmission == "s" {
+                read_kitty_shared_memory(name, offset, length, storage_limit_mb)?
             } else {
                 read_kitty_file(
-                    Path::new(name.as_str()),
+                    Path::new(name),
                     transmission == "t",
                     offset,
                     length,
                     storage_limit_mb,
                 )?
-            }
+            })
         }
         _ => return Err(GraphicsError::UnsupportedImage),
     };
     match params.get("o").map(String::as_str) {
         None => Ok(bytes),
         Some("z") => {
-            let input = Zeroizing::new(bytes);
-            let decoder = flate2::read::ZlibDecoder::new(input.as_slice());
+            let decoder = flate2::read::ZlibDecoder::new(bytes.as_slice());
             let transfer_limit = storage_limit_mb.max(1) as u64 * 1024 * 1024;
             let limit = match params.get("f").map(String::as_str).unwrap_or("32") {
                 "24" | "32" => {
@@ -185,7 +177,7 @@ fn decode_kitty_payload(
                 }
                 _ => transfer_limit,
             };
-            let mut output = Vec::new();
+            let mut output = Zeroizing::new(Vec::new());
             decoder
                 .take(limit + 1)
                 .read_to_end(&mut output)

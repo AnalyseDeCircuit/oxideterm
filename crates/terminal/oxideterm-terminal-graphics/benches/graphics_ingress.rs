@@ -178,6 +178,36 @@ fn benchmark_graphics_ingress(criterion: &mut Criterion) {
     }
     group.finish();
 
+    // The same protocol frame can straddle hundreds of transport reads. Keep
+    // scanner-only cases separate from decoding a real RGBA transmission.
+    let mut group = criterion.benchmark_group("fragmented");
+    for (name, header, end) in [
+        ("apc", "\x1b_X", "\x1b\\"),
+        ("dcs", "\x1bP$q", "\x1b\\"),
+        ("osc", "\x1b]2;", "\x07"),
+        ("kitty", "\x1b_Ga=t,f=32,s=1024,v=192,i=1;", "\x1b\\"),
+    ] {
+        let mut wire = header.as_bytes().to_vec();
+        wire.resize(wire.len() + PAYLOAD_BYTES, b'A');
+        wire.extend_from_slice(end.as_bytes());
+        group.throughput(Throughput::Bytes(wire.len() as u64));
+        group.bench_function(name, |b| {
+            b.iter(|| {
+                let mut ingress = GraphicsIngress::new(GraphicsOptions::default());
+                for fragment in black_box(&wire).chunks(4096) {
+                    ingress.advance_ordered(
+                        fragment,
+                        |segment| {
+                            black_box(segment);
+                        },
+                        benchmark_cursor,
+                    );
+                }
+            })
+        });
+    }
+    group.finish();
+
     // Omit raster dimensions to exercise the decoder's growing-canvas path.
     let mut sixel = b"\x1bP9;1q#1;2;100;0;0".to_vec();
     for _ in 0..100 {

@@ -10,12 +10,12 @@ use std::{
 };
 
 use base64::Engine;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use image::AnimationDecoder;
 use image::ImageDecoder;
 use image::ImageReader;
 use image::codecs::gif::GifDecoder;
 use oxideterm_image_decoder::{ImageMemoryLease, reserve_image_memory};
+use oxideterm_terminal_engine_core::stream::BASE64;
 use thiserror::Error;
 use zeroize::Zeroizing;
 

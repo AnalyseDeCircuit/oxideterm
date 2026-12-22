@@ -652,25 +652,37 @@ mod tests {
     #[test]
     fn kitty_chunked_png_waits_until_final_chunk() {
         let payload = BASE64.encode(one_pixel_png());
-        let split = payload.len() / 2;
+        // Include splits inside every quartet and immediately after padding.
+        for split in 0..=payload.len() {
+            let mut ingress = GraphicsIngress::new(GraphicsOptions::default());
+            let first = format!("\x1b_Ga=T,f=100,i=7,m=1;{}\x1b\\", &payload[..split]);
+            let second = format!("\x1b_Gm=0;{}\x1b\\", &payload[split..]);
+
+            let first = ingress.advance(first.as_bytes(), cursor());
+            assert!(first.events.is_empty());
+
+            let second = ingress.advance(second.as_bytes(), cursor());
+            assert!(second.events.iter().any(|event| {
+                matches!(
+                    event,
+                    TerminalGraphicsEvent::ImageReady(image)
+                        if image.id == TerminalImageId(7)
+                            && image.width == 1
+                            && image.height == 1
+                            && image.rgba.as_ref() == &[255, 0, 0, 255]
+                )
+            }));
+        }
+
+        // Two separately valid encodings cannot be concatenated after padding.
         let mut ingress = GraphicsIngress::new(GraphicsOptions::default());
-        let first = format!("\x1b_Ga=T,f=100,i=7,m=1;{}\x1b\\", &payload[..split]);
-        let second = format!("\x1b_Gm=0;{}\x1b\\", &payload[split..]);
-
-        let first = ingress.advance(first.as_bytes(), cursor());
+        let first = ingress.advance(b"\x1b_Ga=T,f=32,s=1,v=1,i=7,m=1;/w==\x1b\\", cursor());
         assert!(first.events.is_empty());
-
-        let second = ingress.advance(second.as_bytes(), cursor());
-        assert!(second.events.iter().any(|event| {
-            matches!(
-                event,
-                TerminalGraphicsEvent::ImageReady(image)
-                    if image.id == TerminalImageId(7)
-                        && image.width == 1
-                        && image.height == 1
-                        && image.rgba.as_ref() == &[255, 0, 0, 255]
-            )
-        }));
+        let last = ingress.advance(b"\x1b_Gm=0;AAD/\x1b\\", cursor());
+        assert!(last.events.iter().any(|e| matches!(
+            e, TerminalGraphicsEvent::Error(message) if message == &GraphicsError::InvalidBase64.to_string()
+        )));
+        assert!(!last.events.iter().any(|e| matches!(e, TerminalGraphicsEvent::ImageReady(_))));
     }
 
     #[test]
