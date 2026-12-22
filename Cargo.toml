@@ -140,7 +140,6 @@ members = [
   "crates/ui/oxideterm-theme",
 
   "crates/vendor/russh-sftp",
-  "crates/vendor/vte",
 ]
 # Keep suppaftp's Docker-based upstream tests outside the application workspace.
 exclude = ["crates/vendor/suppaftp"]
@@ -166,7 +165,6 @@ ssh-key = { git = "https://github.com/AnalyseDeCircuit/SSH", rev = "b75c7a5de65e
 nix = { git = "https://github.com/AnalyseDeCircuit/nix", rev = "429ae9ae96ddecfca671848dc73207835801b067" }
 russh-sftp = { path = "crates/vendor/russh-sftp" }
 suppaftp = { path = "crates/vendor/suppaftp" }
-vte = { path = "crates/vendor/vte" }
 
 [workspace.package]
 edition = "2024"
@@ -440,8 +438,6 @@ unicode-normalization = "0.1"
 unicode-segmentation = "1.12"
 unicode-width = "0.2.2"
 url = "2.2"
-vt100 = "0.16.2"
-vte = "0.15.0"
 uuid = { version = "1.23", features = ["v4", "v5", "v7", "serde"] }
 wasm-bindgen = "0.2.120"
 wasm-bindgen-futures = "0.4"
@@ -551,7 +547,6 @@ opt-level = "s"
 
 [profile.release.package]
 # Terminal parsing, grid state, unicode/encoding, triggers, and paint hot paths
-vte = { opt-level = 3 }
 oxideterm-pty = { opt-level = 3 }
 oxideterm-terminal-attributes = { opt-level = 3 }
 oxideterm-terminal = { opt-level = 3 }
@@ -694,9 +689,6 @@ opt-level = 2
 
 # Terminal parsing, grid state, and regex engines run in the hot path on every output chunk
 # and rarely change; optimize them once so dev builds stay responsive without extra churn.
-[profile.dev.package.vte]
-opt-level = 2
-
 [profile.dev.package.oxideterm-pty]
 opt-level = 3
 

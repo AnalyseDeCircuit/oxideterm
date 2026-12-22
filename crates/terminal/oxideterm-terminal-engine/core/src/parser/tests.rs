@@ -131,9 +131,11 @@ fn split_events_stop_at_sync_without_losing_control_order() {
 /// transport can safely splice streams. Compare both at every packet cut.
 #[test]
 fn fragmented_stream_matches_reference_events_and_boundaries() {
+    use std::io::{BufRead, BufReader, Write};
+
     #[derive(Debug, PartialEq)]
     enum Seen {
-        Print(char),
+        Print(u32),
         Control(u8),
         Esc(Vec<u8>, bool, u8),
         Csi(Vec<Vec<u16>>, Vec<u8>, bool, char),
@@ -146,55 +148,13 @@ fn fragmented_stream_matches_reference_events_and_boundaries() {
     #[derive(Default)]
     struct Tape(Vec<Seen>);
 
-    // Share only the sink: each scanner still supplies its own parameter
-    // iterator and all control transitions.
-    macro_rules! controls {
-        ($params:ty) => {
-            fn execute(&mut self, byte: u8) {
-                self.0.push(Seen::Control(byte));
-            }
-
-            fn esc_dispatch(&mut self, inter: &[u8], ignore: bool, byte: u8) {
-                self.0.push(Seen::Esc(inter.to_vec(), ignore, byte));
-            }
-
-            fn csi_dispatch(&mut self, p: &$params, inter: &[u8], ignore: bool, action: char) {
-                self.0.push(Seen::Csi(p.iter().map(<[u16]>::to_vec).collect(), inter.to_vec(), ignore, action));
-            }
-
-            fn osc_dispatch(&mut self, fields: &[&[u8]], bell: bool) {
-                self.0.push(Seen::Osc(fields.iter().map(|f| f.to_vec()).collect(), bell));
-            }
-
-            fn hook(&mut self, p: &$params, inter: &[u8], ignore: bool, action: char) {
-                self.0.push(Seen::Hook(p.iter().map(<[u16]>::to_vec).collect(), inter.to_vec(), ignore, action));
-            }
-
-            fn put(&mut self, byte: u8) {
-                self.0.push(Seen::Data(byte));
-            }
-
-            fn unhook(&mut self) {
-                self.0.push(Seen::End);
-            }
-        };
-    }
-
-    impl vte::Perform for Tape {
-        fn print(&mut self, c: char) {
-            self.0.push(Seen::Print(c));
-        }
-
-        controls!(vte::Params);
-    }
-
     impl EventSink for Tape {
         fn print(&mut self, c: char) {
-            self.0.push(Seen::Print(c));
+            self.0.push(Seen::Print(c as u32));
         }
 
         fn print_text(&mut self, text: &str) {
-            self.0.extend(text.chars().map(Seen::Print));
+            self.0.extend(text.chars().map(|c| Seen::Print(c as u32)));
         }
 
         fn print_indexed_lines(&mut self, text: &str, ends: &[usize], max: Option<usize>) {
@@ -214,41 +174,70 @@ fn fragmented_stream_matches_reference_events_and_boundaries() {
             }
         }
 
-        controls!(Params<'_>);
+        fn execute(&mut self, byte: u8) {
+            self.0.push(Seen::Control(byte));
+        }
+
+        fn esc_dispatch(&mut self, inter: &[u8], ignore: bool, byte: u8) {
+            self.0.push(Seen::Esc(inter.to_vec(), ignore, byte));
+        }
+
+        fn csi_dispatch(&mut self, p: &Params<'_>, inter: &[u8], ignore: bool, action: char) {
+            self.0.push(Seen::Csi(p.iter().map(<[u16]>::to_vec).collect(), inter.to_vec(), ignore, action));
+        }
+
+        fn osc_dispatch(&mut self, fields: &[&[u8]], bell: bool) {
+            self.0.push(Seen::Osc(fields.iter().map(|f| f.to_vec()).collect(), bell));
+        }
+
+        fn hook(&mut self, p: &Params<'_>, inter: &[u8], ignore: bool, action: char) {
+            self.0.push(Seen::Hook(p.iter().map(<[u16]>::to_vec).collect(), inter.to_vec(), ignore, action));
+        }
+
+        fn put(&mut self, byte: u8) {
+            self.0.push(Seen::Data(byte));
+        }
+
+        fn unhook(&mut self) {
+            self.0.push(Seen::End);
+        }
     }
 
-    fn compare<'a>(name: &str, chunks: impl Iterator<Item = &'a [u8]>) {
+    fn compare<'a>(reference: &mut impl BufRead, name: &str, chunks: impl Iterator<Item = &'a [u8]>) {
         let mut parser = ByteParser::default();
-        let mut reference = vte::Parser::new();
         let mut validated = ByteParser::default();
         let mut via_text = Tape::default();
-        let (mut actual, mut expected) = (Tape::default(), Tape::default());
+        let mut actual = Tape::default();
+        let (mut expected, mut packet) = (Vec::new(), Vec::new());
         let mut offset = 0;
         for chunk in chunks {
             offset += chunk.len();
-            reference.advance(&mut expected, chunk);
             parser.advance(&mut actual, chunk);
             if let Ok(text) = std::str::from_utf8(chunk) {
                 assert_eq!(validated.advance_utf8_until_terminated(&mut via_text, text), chunk.len());
             } else {
                 validated.advance(&mut via_text, chunk);
             }
-            for (path, events, boundary) in [
-                ("raw", &mut actual.0, parser.at_boundary()),
-                ("validated", &mut via_text.0, validated.at_boundary()),
-            ] {
-                // Locate the first divergence without dumping a whole terminal recording.
-                if *events != expected.0 {
-                    let index = events.iter().zip(&expected.0).take_while(|(a, b)| a == b).count();
-                    panic!("{name} {path}: event {index} differs in packet {}..{offset}", offset - chunk.len());
-                }
-                assert_eq!(boundary, reference.at_boundary(), "{name} {path}: boundary at {offset}");
-                events.clear();
-            }
-            expected.0.clear();
+            // The frozen trace includes empty packets and the boundary bit
+            // after each one. Never print terminal payloads on a mismatch.
+            expected.clear();
+            reference.read_until(b'\n', &mut expected).unwrap();
+            packet.clear();
+            writeln!(packet, "{}{:?}", u8::from(parser.at_boundary()), actual.0).unwrap();
+            let start = offset - chunk.len();
+            assert!(packet == expected, "{name}: reference mismatch at {start}..{offset}");
+            assert!(via_text.0 == actual.0, "{name}: validated events at {start}..{offset}");
+            assert_eq!(validated.at_boundary(), parser.at_boundary(), "{name}: boundary at {offset}");
+            actual.0.clear();
+            via_text.0.clear();
         }
     }
 
+    // Exported by the independent P7 reference scanner, in the case order below.
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/vte-0.15-events.gz");
+    let file = std::fs::File::open(fixture).unwrap();
+    let mut reference = BufReader::new(flate2::read::GzDecoder::new(file));
     let lines = "ascii\r\n\r\n界a中😀\r\nnarrowα\r\n".repeat(8);
     let cases: &[&[u8]] = &[
         lines.as_bytes(),
@@ -267,9 +256,9 @@ fn fragmented_stream_matches_reference_events_and_boundaries() {
     for (case, &wire) in cases.iter().enumerate() {
         let name = format!("synthetic {case}");
         for i in 0..=wire.len() {
-            compare(&name, [&wire[..i], &wire[i..]].into_iter());
+            compare(&mut reference, &name, [&wire[..i], &wire[i..]].into_iter());
         }
-        compare(&name, wire.chunks(1));
+        compare(&mut reference, &name, wire.chunks(1));
     }
 
     // Follow each byte with a common recovery suffix, including from ignored
@@ -282,7 +271,7 @@ fn fragmented_stream_matches_reference_events_and_boundaries() {
     ];
     for &prefix in prefixes {
         for byte in 0..=u8::MAX {
-            compare(&format!("{prefix:?}+{byte}"), [prefix, &[byte], b"1;2m\x18Z"].into_iter());
+            compare(&mut reference, &format!("{prefix:?}+{byte}"), [prefix, &[byte], b"1;2m\x18Z"].into_iter());
         }
     }
 
@@ -298,7 +287,8 @@ fn fragmented_stream_matches_reference_events_and_boundaries() {
     for dir in recordings {
         let name = dir.file_name().unwrap().to_str().unwrap();
         let bytes = std::fs::read(dir.join("alacritty.recording")).unwrap();
-        compare(name, bytes.chunks(1));
-        compare(name, bytes.chunks(4093));
+        compare(&mut reference, name, bytes.chunks(1));
+        compare(&mut reference, name, bytes.chunks(4093));
     }
+    assert!(reference.fill_buf().unwrap().is_empty(), "unconsumed reference packets");
 }

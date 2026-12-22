@@ -11,7 +11,7 @@ pub enum Apc<'a> {
 
 /// Events borrow this call's input or parser scratch space. Default observers
 /// discard controls and opaque payloads rather than rendering them as text.
-pub(crate) trait EventSink {
+pub trait EventSink {
     /// Stream observers can track boundaries without buffering titles or clipboard data.
     const CAPTURE_OSC: bool = true;
 

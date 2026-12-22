@@ -39,6 +39,15 @@ as ALACRITTY-LICENSE-APACHE. See crates/terminal/oxideterm-terminal-engine/UPSTR
 for the modification history. Engine Core also includes the ANSI interpreter
 and adapted scanning code from alacritty/vte 0.15.0 (Apache-2.0).
 Source: https://github.com/alacritty/vte/tree/3b3da71c34cc1256c7e20981cf03f8eb95e08ffc
+Copyright (c) 2016 Joe Wilm. The adapted terminal attributes and reference
+events also derive from this source. See VTE-LICENSE-APACHE. The alternative
+MIT grant for dual-licensed files is preserved in VTE-LICENSE-MIT.
+
+vt100 screen and ANSI delta encoder
+Copyright (c) 2016 Jesse Luehrs
+Fernomade adapts the screen model and formatting code from vt100 0.16.2,
+not its parser. Licensed under MIT; see VT100-LICENSE-MIT.
+Source: https://github.com/doy/vt100-rust/tree/eb66ffaf7d771c13303ef73b29f6f2a56fdacecf
 
 Lucide
 Copyright (c) 2020, Lucide Contributors.

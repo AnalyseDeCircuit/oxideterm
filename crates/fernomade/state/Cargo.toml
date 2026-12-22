@@ -6,10 +6,11 @@ name = "fernomade-state"
 version = "0.0.0"
 edition.workspace = true
 authors = ["AnalyseDeCircuit <yjmsoleilune@icloud.com>"]
-license = "Apache-2.0"
+license = "Apache-2.0 AND MIT"
 publish = false
 
 [dependencies]
 fernomade-wire = { version = "=0.0.0", path = "../wire" }
-vt100.workspace = true
+itoa = "1"
+unicode-width.workspace = true
 oxideterm-terminal-engine-core.workspace = true

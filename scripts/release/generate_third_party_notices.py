@@ -36,7 +36,6 @@ VENDORED_WORKSPACE_PACKAGES = {
     "gpui_renderer_wgpu",
     "gpui_platform_windows",
     "suppaftp",
-    "vte",
     "zed-xim-ctext",
     "zed-xim-parser",
     "zed-xim",
@@ -103,7 +102,7 @@ def cargo_deny_license_data(cwd: Path) -> dict[str, dict[str, list[str]]]:
 def workspace_package_names(cwd: Path) -> set[str]:
     # `cargo deny list` includes local workspace packages. Third-party notices
     # should describe external/vendor obligations, not OxideTerm's own GPL
-    # crates. Keep vendored workspace packages such as vte:
+    # crates. Keep vendored workspace packages such as GPUI:
     # those are local paths, but still third-party attribution obligations.
     completed = subprocess.run(
         ["cargo", "metadata", "--no-deps", "--format-version", "1"],
@@ -216,6 +215,18 @@ def adapted_source_notices(cwd: Path) -> list[AdaptedSourceNotice]:
             source_revision=ALACRITTY_TERMINAL_REVISION,
             license_name="Apache-2.0",
             license_file="ALACRITTY-LICENSE-APACHE",
+        ),
+        AdaptedSourceNotice(
+            component="alacritty/vte 0.15.0: ANSI interpreter, terminal attributes, scanner and reference events",
+            source_revision="3b3da71c34cc1256c7e20981cf03f8eb95e08ffc",
+            license_name="Apache-2.0",
+            license_file="VTE-LICENSE-APACHE",
+        ),
+        AdaptedSourceNotice(
+            component="doy/vt100-rust 0.16.2: Fernomade remote screen and SSP delta encoder",
+            source_revision="eb66ffaf7d771c13303ef73b29f6f2a56fdacecf",
+            license_name="MIT",
+            license_file="VT100-LICENSE-MIT",
         ),
         AdaptedSourceNotice(
             component="Microsoft Terminal text contrast and gamma correction",

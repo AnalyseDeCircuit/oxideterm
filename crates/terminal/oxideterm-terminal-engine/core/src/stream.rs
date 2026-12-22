@@ -88,29 +88,6 @@ impl<'a> Verbatim<'a> {
     }
 }
 
-/// Tracks incomplete controls and UTF-8 across transport fragments without
-/// injecting sentinel bytes into the stream or retaining any screen cells.
-#[derive(Default)]
-pub struct StreamBoundary(ByteParser);
-
-impl StreamBoundary {
-    pub fn advance(&mut self, bytes: &[u8]) {
-        struct Ignore;
-        impl EventSink for Ignore {
-            const CAPTURE_OSC: bool = false;
-
-            fn print(&mut self, _: char) {}
-            fn print_text(&mut self, _: &str) {}
-            fn print_indexed_lines(&mut self, _: &str, _: &[usize], _: Option<usize>) {}
-        }
-        self.0.advance(&mut Ignore, bytes);
-    }
-
-    pub fn is_complete(&self) -> bool {
-        self.0.at_boundary()
-    }
-}
-
 /// C1 controls can be decoded scalars as well as raw bytes. The display
 /// keeps its existing C1 behavior; no observer may see the enclosed data.
 #[derive(Default, Clone, Copy, PartialEq, Eq)]

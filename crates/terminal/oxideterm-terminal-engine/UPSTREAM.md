@@ -36,8 +36,12 @@ and credit Alacritty as adapted source, independently of Cargo dependency discov
   unused reference event loop, its type re-exports and upstream package metadata.
 - The [ANSI interpreter](core/src/ansi/mod.rs) was adapted separately from
   `alacritty/vte` 0.15.0, revision `3b3da71c34cc1256c7e20981cf03f8eb95e08ffc`.
-  Its source file carries an Apache-2.0 notice. See the [VTE patch inventory](../../vendor/vte/OXIDETERM_PATCHES.md)
-  for the reference scanner and the [display attributes](attributes/).
+  Its source file carries an Apache-2.0 notice. The [display attributes](attributes/)
+  and scanner also retain their per-file notices. Copyright 2016 Joe Wilm.
+  The original [Apache-2.0](../../../licenses/third-party/VTE-LICENSE-APACHE)
+  and [MIT](../../../licenses/third-party/VTE-LICENSE-MIT) texts are shipped
+  with native packages. The historical fork and its full patch inventory
+  remain in Git at `90491f00a:crates/vendor/vte`.
 
 ## Reference data and measurements (E19)
 
@@ -65,8 +69,8 @@ Paths below are relative to [Engine Core](core/).
   probes, indexed batches and SIMD kernels from the OxideTerm VTE fork
   at `fe40ce349` (src/lib.rs and src/scan.rs). The engine now owns UTF-8
   continuation, ESC and shared CSI/DCS headers, the colon mask, borrowed
-  SGR cursor, OSC slices and opaque string recovery. The core depends on
-  VTE only for differential tests, not for its production scanner.
+  SGR cursor, OSC slices and opaque string recovery. At this point VTE
+  became a test-only reference for Engine Core.
   P4 streams unclaimed APC payloads as borrowed runs, preserves split ST
   through shell replay and drops oversized OSC without dispatching a prefix.
   Only the graphics ingress interprets Kitty images.
@@ -74,11 +78,12 @@ Paths below are relative to [Engine Core](core/).
   events to session observers. Styled batches publish accepted ranges only.
   Wire recording remains outside this dispatch. Standalone filters share
   the same scanner without carrying a screen or allocating an OSC payload.
-- P7: [parser tests](core/src/parser/tests.rs) compare packet events and
-  splice boundaries against the development-only VTE reference on all 45
-  recordings. Whole and fragmented screen replays use the same upstream
-  expected grids. See the [contract](PARSER_CONTRACT.md) for the runtime
-  dependency check and the separate Fernomade dependency on vt100.
+- P7 compared packet events and splice boundaries against the VTE reference
+  on all 45 recordings. Whole and fragmented replays use the same upstream grids.
+- P8 replaced the live reference with its [frozen packet events](core/tests/fixtures/vte-0.15-events.gz).
+  See the [contract](PARSER_CONTRACT.md) for provenance, order and format.
+  [Fernomade](../../fernomade/state/UPSTREAM.md) consumes the same byte scanner
+  with its own SSP screen encoder. Neither VTE nor vt100 is a Cargo dependency.
 
 - `src/screen/handler.rs` reports saved-history clears at semantic dispatch,
   not via an independent raw CSI search. Indexed CRLF batches feed one scroll

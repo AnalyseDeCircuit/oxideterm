@@ -13,9 +13,12 @@ Upstream: https://github.com/alacritty/vte
 Source revision: 3b3da71c34cc1256c7e20981cf03f8eb95e08ffc.
 This file in the upstream distribution carries its own Apache-2.0 notice,
 retained in each derived module. See LICENSE-APACHE and
-crates/vendor/vte/OXIDETERM_PATCHES.md for the split and local modifications.
+../UPSTREAM.md for the split and local modifications.
 
 The Ground and vector scanning code in src/parser/backend/ground.rs and
 scan.rs adapts the OxideTerm fork of alacritty/vte 0.15.0 (src/lib.rs and
 src/scan.rs, OxideTerm revision fe40ce349), under Apache-2.0. See
 LICENSE-APACHE and the engine's UPSTREAM.md for the changes.
+The original parser also produced tests/fixtures/vte-0.15-events.gz.
+Copyright (c) 2016 Joe Wilm. Both upstream license texts are retained under
+licenses/third-party/VTE-LICENSE-{APACHE,MIT} at the repository root.

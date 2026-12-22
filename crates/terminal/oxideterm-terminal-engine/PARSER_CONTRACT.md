@@ -1,6 +1,6 @@
-# 字节解析器兼容合同（P0–P7）
+# 字节解析器兼容合同（P0–P8）
 
-基线：`b372a5302`，含 E39–E46 和窄字符、混排历史优化。目标是逐步替换字节扫描器，而不改变终端可观察行为。每个输入流只运行一个扫描器；差分只在开发验证时做。
+基线：`b372a5302`，含 E39–E46 和窄字符、混排历史优化。解析器由 Engine Core 维护。每个输入流只运行一个扫描器；差分只在开发验证时做。
 
 ## 谁持有状态
 
@@ -24,9 +24,9 @@
 
 **原解析器的已知偏差**：把 `é 🚀` 切在 `é` 的两个字节之间时，旧实现从下一片预取三个字节，遇到不完整的火箭字符，按整个有效前缀推进，却只输出首字符，丢掉空格。新实现只取补全首字符所需的字节。这个边界以手写原文为准，不能沿用旧扫描器的输出。
 
-1. **字节事件**：[边界用例](core/src/parser/tests.rs)用手写期望检查同步停止偏移和未消费后缀。差分用例将合成输入逐字节或在任意位置切成两段，含首尾空片。另在 20 种起始条件下逐一输入 0–255，再接相同的恢复后缀。原始字节入口和能验证时走 UTF-8 的入口分别对照 VTE：仅展开批量打印，逐片比较字符、控制顺序、参数分组、忽略标志、终止方式和可拼接状态。APC 的独立事件及超限 OSC 的丢弃行为以手写期望为准。
+1. **字节事件**：[边界用例](core/src/parser/tests.rs)用手写期望检查同步停止偏移和未消费后缀。差分用例将合成输入逐字节或在任意位置切成两段，含首尾空片。另在 20 种起始条件下逐一输入 0–255，再接相同的恢复后缀。原始字节入口和能验证时走 UTF-8 的入口分别对照 VTE 留存的事件：仅展开批量打印，逐片比较字符、控制顺序、参数分组、忽略标志、终止方式和可拼接状态。APC 的独立事件及超限 OSC 的丢弃行为以手写期望为准。
 2. **屏幕**：[45 组录制](core/tests/fixtures/alacritty/)共 956,209 字节。[参考测试](core/tests/alacritty_ref.rs)使用原始配置、尺寸和预期网格。按原始引导字节统计，45 组含 CSI，16 组含 OSC，仅 1 组含 OSC 8。全部是合法 UTF-8，未出现 ESC P、ESC _、OSC 52/7719 或 ?2026/2027。不能用网格相同替代这些协议的独立验收。
-3. **副作用**：复用 [VTE 状态机用例](../../vendor/vte/src/lib.rs)、[同步与 REP](core/src/ansi/tests.rs)、[批写与标量对照](core/src/screen/tests.rs)和[跨片录制及超链接](../oxideterm-terminal/src/local/tests.rs)。图形替换时还要检查图片与文本顺序、回复字节、取消及权限。只用合成或公开录制，差异诊断不输出真实会话载荷。
+3. **副作用**：复用[解析器边界用例](core/src/parser/tests.rs)、[同步与 REP](core/src/ansi/tests.rs)、[批写与标量对照](core/src/screen/tests.rs)和[跨片录制及超链接](../oxideterm-terminal/src/local/tests.rs)。图形替换时还要检查图片与文本顺序、回复字节、取消及权限。只用合成或公开录制，差异诊断不输出真实会话载荷。
 4. **性能**：[history](core/benches/history.rs)同机、同构建配置比较 plain、ANSI、Unicode、long CSI 和批写计数、留存字节。四项吞吐用约 16 MiB、16 KiB 分片，丢弃第 0 轮后取 5 轮中位数。它只测引擎，不等于进程至 PTY 吞吐或渲染延迟。
 
 ## P5–P6：只观察已提交的文本
@@ -47,16 +47,16 @@ cargo test --locked -p oxideterm-terminal-engine-core --test alacritty_ref
 OXIDETERM_REF_FRAGMENTED=1 cargo test --locked -p oxideterm-terminal-engine-core --test alacritty_ref
 ```
 
-Engine Core 仅通过开发依赖引入旧扫描器。检查产品时只看普通依赖，不能把工作区锁文件或测试依赖当成运行依赖。以下各棵树均不应包含 `vte` 或 `vt100`；`--target all` 合并原生平台的条件依赖，不编译目标。
+## P8：独立参考数据与 Fernomade
 
-```bash
-set -eo pipefail
-for package in oxideterm-terminal-engine-core oxideterm-gpui-app oxideterm-cli oxideterm-update oxideterm-gpui-web; do
-    target=all
-    if [[ $package == oxideterm-gpui-web ]]; then target=wasm32-unknown-unknown; fi
-    cargo tree --locked -p "$package" --target "$target" -e normal --prefix none |
-        awk '/^(vte|vt100) / { print; found=1 } END { exit found || !NR }'
-done
+[事件参考文件](core/tests/fixtures/vte-0.15-events.gz)来自 P7（`90491f00a`）的独立 VTE 0.15.0 分支。导出时只执行旧版 `vte::Parser::advance`，没有执行待测解析器。输入顺序与[差分用例](core/src/parser/tests.rs)一致：合成输入的所有两段切分及逐字节分片、20 组前缀与后继字节、按目录名排序的录制。每种分片方式都从全新解析器开始。
+
+解压后每片一行，首字节是 `at_boundary()` 的 0 或 1，随后是 P7 的 `Seen` 事件数组（Rust Debug 表示，Print 使用十进制 Unicode 码点），包括空片。先以原始字节入口逐片比对，再验证 UTF-8 入口的事件与边界完全一致，末尾要求参考文件恰好读完。增加独立语料时保留原有顺序和原始期望，不用当前引擎重建基线。
+
+[Fernomade](../../fernomade/state/UPSTREAM.md) 每个分支各自持有一个扫描器，直接读取其边界，不再合并、重扫历史来判断是否允许屏幕差分。SSP 屏幕保留自己的差异编码和模式语义，不产生本地终端副作用。
+
+主工作区的运行、开发与构建依赖都不应再包含 `vte` 或 `vt100`。检查完整锁文件不需要构建任何平台：
+
+```sh
+python3 -c 'import tomllib; assert not {p["name"] for p in tomllib.load(open("Cargo.lock", "rb"))["package"]} & {"vte", "vt100"}'
 ```
-
-桌面和 CLI 只用到 Fernomade 的预测模块。独立的 `fernomade-runtime → fernomade-session → fernomade-state → vt100 → vte` 仍存在，留给 P8。移除运行依赖不改变已有代码的来源和许可。

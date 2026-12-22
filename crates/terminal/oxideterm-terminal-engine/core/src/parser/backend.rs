@@ -34,8 +34,9 @@ enum Phase {
     Ignore,
 }
 
+/// Incremental scanner for a single transport stream, independent of its screen model.
 #[derive(Default)]
-pub(crate) struct ByteParser {
+pub struct ByteParser {
     state: State,
     params: ParamBuffer,
     value: u16,
@@ -46,14 +47,15 @@ pub(crate) struct ByteParser {
 }
 
 impl ByteParser {
+    /// Screen deltas can replace wire history only between complete controls and scalars.
     #[inline]
-    pub(crate) fn at_boundary(&self) -> bool {
+    pub fn at_boundary(&self) -> bool {
         self.state == State::Ground && self.partial.is_empty()
     }
 
     /// Sync replay and stream observers consume the whole slice.
     #[inline]
-    pub(crate) fn advance(&mut self, sink: &mut impl EventSink, bytes: &[u8]) {
+    pub fn advance(&mut self, sink: &mut impl EventSink, bytes: &[u8]) {
         self.consume::<false>(sink, bytes, None);
     }
 

@@ -2,12 +2,12 @@
 
 This file lists third-party Rust crates and detected licenses, including transitive dependencies.
 It is generated from `cargo deny list -f json -l crate`.
-Generated: 2026-12-21T16:31:22.353977Z
+Generated: 2026-12-22T18:18:21.245315Z
 
 ## Summary
 
-- MIT: 1042
-- Apache-2.0: 832
+- MIT: 1040
+- Apache-2.0: 831
 - Apache-2.0 WITH LLVM-exception: 58
 - Zlib: 45
 - BSD-3-Clause: 22
@@ -1051,8 +1051,6 @@ This section is a review prompt for binary distribution; it does not replace leg
 | version_check | 0.9.5 | MIT, Apache-2.0 | https://crates.io/crates/version_check |
 | vswhom | 0.1.0 | MIT | https://crates.io/crates/vswhom |
 | vswhom-sys | 0.1.3 | MIT | https://crates.io/crates/vswhom-sys |
-| vt100 | 0.16.2 | MIT | https://crates.io/crates/vt100 |
-| vte | 0.15.0 | Apache-2.0, MIT | vendored in repository |
 | wait-timeout | 0.2.1 | MIT, Apache-2.0 | https://crates.io/crates/wait-timeout |
 | waker-fn | 1.2.0 | Apache-2.0, MIT | https://crates.io/crates/waker-fn |
 | walkdir | 2.5.0 | Unlicense, MIT | https://crates.io/crates/walkdir |
@@ -1266,6 +1264,8 @@ This section is a review prompt for binary distribution; it does not replace leg
 | Component | Source Revision | License | License File |
 |---|---|---|---|
 | Alacritty (alacritty_terminal 0.26.0): terminal engine, native PTY and reference fixtures | 94e7c8874e526b1e67b349d9ba30ddf81669119e | Apache-2.0 | ALACRITTY-LICENSE-APACHE |
+| alacritty/vte 0.15.0: ANSI interpreter, terminal attributes, scanner and reference events | 3b3da71c34cc1256c7e20981cf03f8eb95e08ffc | Apache-2.0 | VTE-LICENSE-APACHE |
+| doy/vt100-rust 0.16.2: Fernomade remote screen and SSP delta encoder | eb66ffaf7d771c13303ef73b29f6f2a56fdacecf | MIT | VT100-LICENSE-MIT |
 | Microsoft Terminal text contrast and gamma correction | 1283c0f5b99a2961673249fa77c6b986efb5086c | MIT | MICROSOFT-TERMINAL-LICENSE-MIT |
 
 ## Bundled Fonts / Assets

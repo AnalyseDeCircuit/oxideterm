@@ -14,6 +14,7 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 VENDOR_ROOTS = (
+    Path("crates/fernomade/state/src/snapshot"),
     Path("crates/gpui"),
     Path("crates/vendor"),
 )

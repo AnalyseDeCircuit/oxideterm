@@ -5,8 +5,12 @@
 use fernomade_wire::{
     ByteRun, Instruction, InstructionBatch, Marker, SessionControl, ViewportSize,
 };
+use oxideterm_terminal_engine_core::parser::ByteParser;
 use std::fmt;
 use std::sync::Arc;
+
+mod snapshot;
+pub use snapshot::{Cell, Color, MouseProtocolEncoding, MouseProtocolMode, Screen};
 
 /// Maximum `HostBytes` retained by one logical terminal history.
 pub const MAX_RETAINED_HOST_BYTES: usize = 16 * 1024 * 1024;
@@ -71,7 +75,8 @@ impl StateHistory {
 pub struct RemoteTerminalState {
     initial_columns: u16,
     initial_rows: u16,
-    parser: vt100::Parser,
+    parser: ByteParser,
+    screen: Screen,
     history: StateHistory,
     viewport: ViewportSize,
     echo_ack: Option<u64>,
@@ -88,7 +93,8 @@ impl RemoteTerminalState {
         Ok(Self {
             initial_columns: columns,
             initial_rows: rows,
-            parser: vt100::Parser::new(rows, columns, 0),
+            parser: ByteParser::default(),
+            screen: Screen::empty(rows, columns),
             history: StateHistory::default(),
             viewport: ViewportSize {
                 columns: u64::from(columns),
@@ -155,8 +161,8 @@ impl RemoteTerminalState {
 
     /// Returns the modeled terminal screen.
     #[must_use]
-    pub fn screen(&self) -> &vt100::Screen {
-        self.parser.screen()
+    pub fn screen(&self) -> &Screen {
+        &self.screen
     }
 
     /// Returns the latest viewport applied to the state.
@@ -220,10 +226,9 @@ impl RemoteTerminalState {
                 .collect::<Vec<_>>(),
             Err(StateError::DivergedHistory)
                 if self.viewport == delivered.viewport
-                    && diverged_histories_are_screen_diff_safe(
-                        &target_operations,
-                        &delivered_operations,
-                    ) =>
+                    && self.parser.at_boundary()
+                    && delivered.parser.at_boundary()
+                    && !has_divergent_resize(&target_operations, &delivered_operations) =>
             {
                 let value = self.screen().state_diff(delivered.screen());
                 (!value.is_empty())
@@ -252,7 +257,7 @@ impl RemoteTerminalState {
     }
 
     fn apply_host_bytes(&mut self, bytes: &[u8]) {
-        self.parser.process(bytes);
+        self.parser.advance(&mut self.screen, bytes);
         if bytes.is_empty() {
             return;
         }
@@ -264,7 +269,7 @@ impl RemoteTerminalState {
         if self.viewport.columns == u64::from(columns) && self.viewport.rows == u64::from(rows) {
             return;
         }
-        self.parser.screen_mut().set_size(rows, columns);
+        self.screen.set_size(rows, columns);
         self.viewport = ViewportSize {
             columns: u64::from(columns),
             rows: u64::from(rows),
@@ -286,7 +291,7 @@ impl RemoteTerminalState {
         &self,
         batch: &InstructionBatch,
     ) -> Result<(StateHistory, u16, u16), StateError> {
-        if !history_ends_at_ground(&self.history.canonical_operations()) {
+        if !self.parser.at_boundary() {
             return Err(StateError::HistoryLimitExceeded);
         }
         let snapshot = self.screen().state_formatted();
@@ -398,9 +403,11 @@ impl Clone for RemoteTerminalState {
             .expect("an existing state always has a valid initial viewport");
         for operation in self.history.operations() {
             match operation {
-                StateOperation::HostBytes(bytes) => cloned.parser.process(bytes),
+                StateOperation::HostBytes(bytes) => {
+                    cloned.parser.advance(&mut cloned.screen, bytes)
+                }
                 StateOperation::Resize { columns, rows } => {
-                    cloned.parser.screen_mut().set_size(*rows, *columns);
+                    cloned.screen.set_size(*rows, *columns);
                 }
                 StateOperation::SessionControl(_) => {}
             }
@@ -493,89 +500,18 @@ fn history_suffix_start(
     Ok((delivered.len(), 0))
 }
 
-fn diverged_histories_are_screen_diff_safe(
-    target: &[StateOperation],
-    delivered: &[StateOperation],
-) -> bool {
-    let (common, target_tail, delivered_tail) = split_common_history(target, delivered);
-    history_tail_is_screen_diff_safe(&common, &target_tail)
-        && history_tail_is_screen_diff_safe(&common, &delivered_tail)
-}
-
-fn split_common_history(
-    target: &[StateOperation],
-    delivered: &[StateOperation],
-) -> (
-    Vec<StateOperation>,
-    Vec<StateOperation>,
-    Vec<StateOperation>,
-) {
-    let mut common = Vec::new();
-    let mut index = 0;
-    while let (Some(target_operation), Some(delivered_operation)) =
-        (target.get(index), delivered.get(index))
-    {
-        if target_operation == delivered_operation {
-            common.push(target_operation.clone());
-            index += 1;
-            continue;
-        }
-        if let (
-            StateOperation::HostBytes(target_bytes),
-            StateOperation::HostBytes(delivered_bytes),
-        ) = (target_operation, delivered_operation)
-        {
-            let common_bytes = target_bytes
-                .iter()
-                .zip(delivered_bytes)
-                .take_while(|(target_byte, delivered_byte)| target_byte == delivered_byte)
-                .count();
-            if common_bytes != 0 {
-                common.push(StateOperation::HostBytes(
-                    target_bytes[..common_bytes].to_vec(),
-                ));
-            }
-            let mut target_tail = Vec::new();
-            if common_bytes != target_bytes.len() {
-                target_tail.push(StateOperation::HostBytes(
-                    target_bytes[common_bytes..].to_vec(),
-                ));
-            }
-            target_tail.extend_from_slice(&target[index + 1..]);
-            let mut delivered_tail = Vec::new();
-            if common_bytes != delivered_bytes.len() {
-                delivered_tail.push(StateOperation::HostBytes(
-                    delivered_bytes[common_bytes..].to_vec(),
-                ));
-            }
-            delivered_tail.extend_from_slice(&delivered[index + 1..]);
-            return (common, target_tail, delivered_tail);
-        }
-        break;
-    }
-    (
-        common,
-        target[index..].to_vec(),
-        delivered[index..].to_vec(),
-    )
-}
-
-fn history_tail_is_screen_diff_safe(common: &[StateOperation], tail: &[StateOperation]) -> bool {
-    // A screen diff cannot replay divergent changes to the viewport size.
-    !tail
+fn has_divergent_resize(target: &[StateOperation], delivered: &[StateOperation]) -> bool {
+    // A screen delta cannot replay a resize. A partial common byte run
+    // contains no resize, so the first unequal operation is enough.
+    let common = target
         .iter()
+        .zip(delivered)
+        .take_while(|(a, b)| a == b)
+        .count();
+    target[common..]
+        .iter()
+        .chain(&delivered[common..])
         .any(|op| matches!(op, StateOperation::Resize { .. }))
-        && history_ends_at_ground(common.iter().chain(tail))
-}
-
-fn history_ends_at_ground<'a>(operations: impl IntoIterator<Item = &'a StateOperation>) -> bool {
-    let mut boundary = oxideterm_terminal_engine_core::stream::StreamBoundary::default();
-    for operation in operations {
-        if let StateOperation::HostBytes(bytes) = operation {
-            boundary.advance(bytes);
-        }
-    }
-    boundary.is_complete()
 }
 
 #[cfg(test)]
@@ -610,6 +546,15 @@ mod tests {
             .apply(&bytes_batch(&[0x8c]))
             .expect("UTF-8 suffix must apply");
         assert_eq!(utf8_branch.screen().contents(), "界");
+
+        // The old four-byte lookahead could swallow the space after é
+        // when the following scalar was incomplete in that lookahead.
+        utf8_branch.apply(&bytes_batch(b"\xc3")).unwrap();
+        let mut resumed = utf8_branch.clone();
+        resumed
+            .apply(&bytes_batch(b"\xa9 \xf0\x9f\x9a\x80"))
+            .unwrap();
+        assert_eq!(resumed.screen().contents(), "界é 🚀");
 
         let mut csi = state();
         csi.apply(&bytes_batch(b"\x1b[?"))
@@ -661,6 +606,12 @@ mod tests {
 
         let diff = cloned.diff_from(&state).expect("equal states must diff");
         assert!(diff.instructions().instructions.is_empty());
+
+        // Equal final dimensions do not make a resize on one branch replayable.
+        let mut other = RemoteTerminalState::new(100, 40).unwrap();
+        other.apply(&bytes_batch(b"other")).unwrap();
+        assert_eq!(cloned.diff_from(&other), Err(StateError::DivergedHistory));
+        assert_eq!(other.diff_from(&cloned), Err(StateError::DivergedHistory));
     }
 
     #[test]
@@ -739,17 +690,29 @@ mod tests {
 
     #[test]
     fn diverged_incomplete_parser_input_remains_rejected() {
-        let mut left = state();
-        left.apply(&bytes_batch(b"left\x1b["))
-            .expect("incomplete CSI applies");
-        let mut right = state();
-        right
-            .apply(&bytes_batch(b"right\x1b["))
-            .expect("incomplete CSI applies");
-        assert!(matches!(
-            right.diff_from(&left),
-            Err(StateError::DivergedHistory)
-        ));
+        let mut complete = state();
+        complete.apply(&bytes_batch(b"ready")).unwrap();
+        for prefix in [
+            &b"\x1b["[..],
+            b"\xe7\x95",
+            b"\x1b]2;title",
+            b"\x1bPqdata",
+            b"\x1b_Gdata\x1b",
+        ] {
+            let mut left = state();
+            left.apply(&bytes_batch(b"left")).unwrap();
+            left.apply(&bytes_batch(prefix)).unwrap();
+            let mut right = state();
+            right.apply(&bytes_batch(b"right")).unwrap();
+            right.apply(&bytes_batch(prefix)).unwrap();
+            for diff in [
+                right.diff_from(&left),
+                left.diff_from(&complete),
+                complete.diff_from(&right),
+            ] {
+                assert!(matches!(diff, Err(StateError::DivergedHistory)));
+            }
+        }
     }
 
     #[test]
@@ -766,10 +729,24 @@ mod tests {
             .expect("completed terminal states must converge");
         left.apply(diff.instructions())
             .expect("screen diff must apply");
+        assert_eq!(left.screen().contents(), "right");
+        assert_eq!(
+            left.screen().cell(0, 0).unwrap().fgcolor(),
+            super::Color::Idx(2)
+        );
         assert_eq!(
             left.screen().state_formatted(),
             right.screen().state_formatted()
         );
+
+        // Indexed CRLF batches must move down and return to column zero once per line.
+        right
+            .apply(&bytes_batch(&b"\r\nabcdefgh".repeat(16)))
+            .unwrap();
+        let resumed = right.clone();
+        assert_eq!(resumed.screen().cursor_position(), (16, 8));
+        assert_eq!(resumed.screen().cell(16, 0).unwrap().contents(), "a");
+        assert_eq!(resumed.screen().cell(16, 7).unwrap().contents(), "h");
     }
 
     #[test]

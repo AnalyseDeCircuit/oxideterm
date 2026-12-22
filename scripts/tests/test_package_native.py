@@ -603,6 +603,9 @@ class ReleaseDocumentTests(unittest.TestCase):
                     "MATERIAL-ICON-THEME-LICENSE-MIT",
                     "MICROSOFT-TERMINAL-LICENSE-MIT",
                     "SUPPAFTP-LICENSE-MIT",
+                    "VTE-LICENSE-APACHE",
+                    "VTE-LICENSE-MIT",
+                    "VT100-LICENSE-MIT",
                     "NOTICE",
                     "DISTRO-ICONS-NOTICE.md",
                     "CC-BY-SA-3.0.txt",
@@ -622,6 +625,14 @@ class ReleaseDocumentTests(unittest.TestCase):
             self.assertIn(
                 "Copyright (c) 2015 The rust-ftp Developers",
                 (destination / "SUPPAFTP-LICENSE-MIT").read_text(encoding="utf-8"),
+            )
+            self.assertIn(
+                "Copyright (c) 2016 Joe Wilm",
+                (destination / "VTE-LICENSE-MIT").read_text(encoding="utf-8"),
+            )
+            self.assertIn(
+                "Copyright (c) 2016 Jesse Luehrs",
+                (destination / "VT100-LICENSE-MIT").read_text(encoding="utf-8"),
             )
             background_license = (
                 destination / "BACKGROUND-ASSETS-LICENSE.md"
@@ -1065,6 +1076,9 @@ class LinuxPackagingTests(unittest.TestCase):
                 "GPUI-LICENSE-APACHE",
                 "LICENSE",
                 "MICROSOFT-TERMINAL-LICENSE-MIT",
+                "VTE-LICENSE-APACHE",
+                "VTE-LICENSE-MIT",
+                "VT100-LICENSE-MIT",
                 "NOTICE",
                 "README.md",
                 "THIRD_PARTY_NOTICES.md",

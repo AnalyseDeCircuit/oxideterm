@@ -94,7 +94,7 @@ struct PredictedCell {
 }
 
 /// Authoritative terminal coordinates and rendition captured before a local
-/// prediction is displayed. Coordinates are zero based, matching `vt100`.
+/// prediction is displayed. Coordinates are zero based, matching the remote screen.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PredictionContext {
     pub row: u16,
