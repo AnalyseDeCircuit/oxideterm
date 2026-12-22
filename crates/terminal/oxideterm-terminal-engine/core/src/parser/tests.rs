@@ -217,7 +217,7 @@ fn fragmented_stream_matches_reference_events_and_boundaries() {
         controls!(Params<'_>);
     }
 
-    fn compare<'a>(chunks: impl Iterator<Item = &'a [u8]>) {
+    fn compare<'a>(name: &str, chunks: impl Iterator<Item = &'a [u8]>) {
         let mut parser = ByteParser::default();
         let mut reference = vte::Parser::new();
         let mut validated = ByteParser::default();
@@ -233,12 +233,18 @@ fn fragmented_stream_matches_reference_events_and_boundaries() {
             } else {
                 validated.advance(&mut via_text, chunk);
             }
-            assert_eq!(via_text.0, expected.0, "validated packet ending at {offset}");
-            assert_eq!(validated.at_boundary(), reference.at_boundary(), "validated boundary at {offset}");
-            via_text.0.clear();
-            assert_eq!(actual.0, expected.0, "packet ending at {offset}");
-            assert_eq!(parser.at_boundary(), reference.at_boundary(), "boundary at {offset}");
-            actual.0.clear();
+            for (path, events, boundary) in [
+                ("raw", &mut actual.0, parser.at_boundary()),
+                ("validated", &mut via_text.0, validated.at_boundary()),
+            ] {
+                // Locate the first divergence without dumping a whole terminal recording.
+                if *events != expected.0 {
+                    let index = events.iter().zip(&expected.0).take_while(|(a, b)| a == b).count();
+                    panic!("{name} {path}: event {index} differs in packet {}..{offset}", offset - chunk.len());
+                }
+                assert_eq!(boundary, reference.at_boundary(), "{name} {path}: boundary at {offset}");
+                events.clear();
+            }
             expected.0.clear();
         }
     }
@@ -252,20 +258,47 @@ fn fragmented_stream_matches_reference_events_and_boundaries() {
         b"\x1b(0\x1b( B\x1b(  B\x1b[  !x\x1b[1 \x08;3x\x1b[1\x1aR\x1b\x1b[4m",
         b"\x1b]2;a\x00b;;c\x1b\\\x1b]8;;url\x07X\x1b]8;;\x07\x1b]2;q\x18B\x1b]1;a\x1b[2J",
         b"\x1b]a;b;c;d;e;f;g;h;i;j;k;l;m;n;o;p;q;r\x07X\x1b]0;\xff\x1a!",
+        b"\x1b]52;c;YQ==\x1b\\\x1b]7719;probe\x07\x1b]77190;public\x07",
+        b"\x1b[?2026h\x1b[?2027hX\x1b[3b\x1b[?2027l\x1b[?2026l",
         b"\x1bP?1;2:3$qab\x7f\xff\x9cA\x1bPqZ\x1b\\B\x1bP1q12\x18C\x1bP5?qX\x1b\\D",
+        b"\x1bP1:2:3:4:5:6:7:8:9:0:1:2:3:4:5:6:7:8:9:0:1:2:3:4:5:6:7:8:9:0:1:2:3qX\x1b\\\x1bPqY\x1b\\",
         b"\x1b_Gf=24;data\x1b\\A\x1b_skip\x1aB\x1b^discard\x1b[0mC\x1bXignore\x18D",
     ];
-    for &wire in cases {
+    for (case, &wire) in cases.iter().enumerate() {
+        let name = format!("synthetic {case}");
         for i in 0..=wire.len() {
-            compare([&wire[..i], &wire[i..]].into_iter());
+            compare(&name, [&wire[..i], &wire[i..]].into_iter());
         }
-        compare(wire.chunks(1));
+        compare(&name, wire.chunks(1));
     }
 
-    // Include C1, cancellation and high bytes in each live control state.
-    for &prefix in &[&b"\x1b"[..], b"\x1b(", b"\x1b[", b"\x1b[1", b"\x1b[ ", b"\x1bP", b"\x1bPq", b"\x1b]", b"\x1b_"] {
+    // Follow each byte with a common recovery suffix, including from ignored
+    // headers, pending UTF-8 and the ESC half of a string terminator.
+    let prefixes: &[&[u8]] = &[
+        b"", b"\xc3", b"\xe7\x95", b"\xf0\x9f\x9a", b"\x1b", b"\x1b(",
+        b"\x1b[", b"\x1b[1", b"\x1b[ ", b"\x1b[1?",
+        b"\x1bP", b"\x1bP1", b"\x1bP ", b"\x1bP1?", b"\x1bPq",
+        b"\x1b]", b"\x1b_", b"\x1b_\x1b", b"\x1b^", b"\x1bX",
+    ];
+    for &prefix in prefixes {
         for byte in 0..=u8::MAX {
-            compare([prefix, &[byte], b"1;2m\x18Z"].into_iter());
+            compare(&format!("{prefix:?}+{byte}"), [prefix, &[byte], b"1;2m\x18Z"].into_iter());
         }
+    }
+
+    // Bytewise delivery exposes every intermediate state; larger packets exercise
+    // run scanning, short CSI and re-entry after a partial control or scalar.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/alacritty");
+    let mut recordings: Vec<_> = std::fs::read_dir(root).unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_dir())
+        .collect();
+    recordings.sort();
+    assert_eq!(recordings.len(), 45);
+    for dir in recordings {
+        let name = dir.file_name().unwrap().to_str().unwrap();
+        let bytes = std::fs::read(dir.join("alacritty.recording")).unwrap();
+        compare(name, bytes.chunks(1));
+        compare(name, bytes.chunks(4093));
     }
 }

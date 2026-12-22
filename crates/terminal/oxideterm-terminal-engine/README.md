@@ -71,7 +71,7 @@ oxideterm-terminal (会话)       oxideterm-terminal-emulator (快照 / Web)
 
 `TerminalParser` 持有 [ANSI Processor](core/src/ansi/processor.rs)。[字节解析器](core/src/parser/backend.rs)负责流式扫描、跨片恢复与批量分派，通过引擎的借用式事件和参数接口分派。Processor 将事件解释为 [Handler](core/src/ansi/handler.rs) 操作，由[屏幕](core/src/screen/handler.rs)执行。本地终端、参考用例和历史基准使用同一套控制语义。修改控制语义时从 [ansi](core/src/ansi/mod.rs) 入手，不需要修改 VTE。
 
-[字节解析器兼容合同](PARSER_CONTRACT.md)列出 P0–P6 的状态归属、快路径、语料覆盖与差分验收方法。
+[字节解析器兼容合同](PARSER_CONTRACT.md)列出 P0–P7 的状态归属、快路径、录制差分与产品运行依赖检查方法。
 
 | 控制序列 | 处理范围 |
 | --- | --- |

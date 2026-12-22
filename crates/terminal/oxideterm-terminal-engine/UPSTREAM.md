@@ -74,6 +74,11 @@ Paths below are relative to [Engine Core](core/).
   events to session observers. Styled batches publish accepted ranges only.
   Wire recording remains outside this dispatch. Standalone filters share
   the same scanner without carrying a screen or allocating an OSC payload.
+- P7: [parser tests](core/src/parser/tests.rs) compare packet events and
+  splice boundaries against the development-only VTE reference on all 45
+  recordings. Whole and fragmented screen replays use the same upstream
+  expected grids. See the [contract](PARSER_CONTRACT.md) for the runtime
+  dependency check and the separate Fernomade dependency on vt100.
 
 - `src/screen/handler.rs` reports saved-history clears at semantic dispatch,
   not via an independent raw CSI search. Indexed CRLF batches feed one scroll

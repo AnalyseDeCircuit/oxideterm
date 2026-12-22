@@ -114,7 +114,18 @@ fn ref_test(dir: &Path) {
     let mut terminal = Term::new(options, &size, Mock);
     let mut parser: ansi::Processor = ansi::Processor::new();
 
-    parser.advance(&mut terminal, &recording);
+    // Run the two schedules in separate processes: anonymous OSC 8 IDs are
+    // process-wide, and the original fixture asserts their exact values.
+    if std::env::var_os("OXIDETERM_REF_FRAGMENTED").is_some() {
+        for chunk in recording.chunks(31) {
+            match std::str::from_utf8(chunk) {
+                Ok(text) => parser.advance_utf8(&mut terminal, text),
+                Err(_) => parser.advance(&mut terminal, chunk),
+            }
+        }
+    } else {
+        parser.advance(&mut terminal, &recording);
+    }
 
     // Truncate invisible lines from the grid.
     let mut term_grid = terminal.grid().clone();

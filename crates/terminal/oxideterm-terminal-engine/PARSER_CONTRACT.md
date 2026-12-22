@@ -1,4 +1,4 @@
-# 字节解析器兼容合同（P0–P6）
+# 字节解析器兼容合同（P0–P7）
 
 基线：`b372a5302`，含 E39–E46 和窄字符、混排历史优化。目标是逐步替换字节扫描器，而不改变终端可观察行为。每个输入流只运行一个扫描器；差分只在开发验证时做。
 
@@ -24,7 +24,7 @@
 
 **原解析器的已知偏差**：把 `é 🚀` 切在 `é` 的两个字节之间时，旧实现从下一片预取三个字节，遇到不完整的火箭字符，按整个有效前缀推进，却只输出首字符，丢掉空格。新实现只取补全首字符所需的字节。这个边界以手写原文为准，不能沿用旧扫描器的输出。
 
-1. **字节事件**：[边界用例](core/src/parser/tests.rs)用手写期望验证所有两段切分，含首尾空片。仅合并相邻可打印输出；控制顺序、参数分组、忽略标志、终止方式、停止偏移和未消费后缀必须相同。差分用例将合成输入逐字节或切成两段，同时对照 VTE、原始字节入口及可验证时的 UTF-8 入口；另在九种前缀后逐一输入 0–255。对不完整前缀继续喂相同尾部，比较恢复事件和可拼接状态。禁止以候选输出生成唯一预期。
+1. **字节事件**：[边界用例](core/src/parser/tests.rs)用手写期望检查同步停止偏移和未消费后缀。差分用例将合成输入逐字节或在任意位置切成两段，含首尾空片。另在 20 种起始条件下逐一输入 0–255，再接相同的恢复后缀。原始字节入口和能验证时走 UTF-8 的入口分别对照 VTE：仅展开批量打印，逐片比较字符、控制顺序、参数分组、忽略标志、终止方式和可拼接状态。APC 的独立事件及超限 OSC 的丢弃行为以手写期望为准。
 2. **屏幕**：[45 组录制](core/tests/fixtures/alacritty/)共 956,209 字节。[参考测试](core/tests/alacritty_ref.rs)使用原始配置、尺寸和预期网格。按原始引导字节统计，45 组含 CSI，16 组含 OSC，仅 1 组含 OSC 8。全部是合法 UTF-8，未出现 ESC P、ESC _、OSC 52/7719 或 ?2026/2027。不能用网格相同替代这些协议的独立验收。
 3. **副作用**：复用 [VTE 状态机用例](../../vendor/vte/src/lib.rs)、[同步与 REP](core/src/ansi/tests.rs)、[批写与标量对照](core/src/screen/tests.rs)和[跨片录制及超链接](../oxideterm-terminal/src/local/tests.rs)。图形替换时还要检查图片与文本顺序、回复字节、取消及权限。只用合成或公开录制，差异诊断不输出真实会话载荷。
 4. **性能**：[history](core/benches/history.rs)同机、同构建配置比较 plain、ANSI、Unicode、long CSI 和批写计数、留存字节。四项吞吐用约 16 MiB、16 KiB 分片，丢弃第 0 轮后取 5 轮中位数。它只测引擎，不等于进程至 PTY 吞吐或渲染延迟。
@@ -35,4 +35,28 @@ ANSI 在普通分派、同步结束、超限回放和超时或 EOF 刷新时走�
 
 [会话观察器](../oxideterm-terminal/src/output.rs)借用已分类的文本、CRLF 索引和控制字符。触发器在原输入分段结束或逻辑换行时检查匹配，提权提示只额外查找冒号。普通日志使用可打印文本和 CR、LF、Tab。录制和保留控制序列的日志使用排除私有帧的原字节，可以同时启用。单独调用触发器或日志的原始字节接口时才需要独立解析状态。
 
-原解析器作为开发依赖，仅在差分测试中执行。P7 核对产品依赖树和完整差分验收。移除整个工作区的 VTE 还需另行处理 Fernomade 的 vt100 依赖。
+## P7：录制回放和运行依赖
+
+全部 45 组录制按单字节和 4,093 字节两种粒度做事件差分。前者检查每个可见边界，后者覆盖批处理和跨片恢复。屏幕测试独立执行整段回放和 31 字节分片回放，后者仅在当前片合法时使用 UTF-8 入口。两者都对照原始 `grid.json`，不从解析器输出生成期望。
+
+在仓库根目录可分别复查事件与屏幕。匿名 OSC 8 链接使用进程全局编号，因此两种屏幕回放复用同一测试二进制，分别启动进程，保留原始 ID 断言。
+
+```sh
+cargo test --locked -p oxideterm-terminal-engine-core --lib -- parser:: ansi::tests:: batch_
+cargo test --locked -p oxideterm-terminal-engine-core --test alacritty_ref
+OXIDETERM_REF_FRAGMENTED=1 cargo test --locked -p oxideterm-terminal-engine-core --test alacritty_ref
+```
+
+Engine Core 仅通过开发依赖引入旧扫描器。检查产品时只看普通依赖，不能把工作区锁文件或测试依赖当成运行依赖。以下各棵树均不应包含 `vte` 或 `vt100`；`--target all` 合并原生平台的条件依赖，不编译目标。
+
+```bash
+set -eo pipefail
+for package in oxideterm-terminal-engine-core oxideterm-gpui-app oxideterm-cli oxideterm-update oxideterm-gpui-web; do
+    target=all
+    if [[ $package == oxideterm-gpui-web ]]; then target=wasm32-unknown-unknown; fi
+    cargo tree --locked -p "$package" --target "$target" -e normal --prefix none |
+        awk '/^(vte|vt100) / { print; found=1 } END { exit found || !NR }'
+done
+```
+
+桌面和 CLI 只用到 Fernomade 的预测模块。独立的 `fernomade-runtime → fernomade-session → fernomade-state → vt100 → vte` 仍存在，留给 P8。移除运行依赖不改变已有代码的来源和许可。
