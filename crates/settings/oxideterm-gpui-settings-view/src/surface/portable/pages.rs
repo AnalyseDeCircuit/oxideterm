@@ -262,9 +262,12 @@ pub(super) fn render_section(
                 page.section(section, cx)
             }
         }
-        SftpOpening | SftpEditing | SftpPerformance | SftpConflict => {
-            c.settings_sftp_section(section, None, cx)
-        }
+        SftpOpening | SftpEditing | SftpPerformance | SftpConflict => c.settings_sftp_section(
+            section,
+            #[cfg(not(target_family = "wasm"))]
+            None,
+            cx,
+        ),
         IdeEditing | IdeTypography | IdeAgent | IdeAgentPrivacy => {
             c.settings_ide_section(section, state.ide_custom, false, cx)
         }

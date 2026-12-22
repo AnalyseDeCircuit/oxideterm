@@ -1,22 +1,18 @@
-use gpui::{AnyElement, App, Entity, MouseButton, div, prelude::*, px, rgb, rgba};
-use oxideterm_gpui_ui::{
-    button::{ButtonTone, IconButtonOptions, button, icon_button},
-    icons::LucideIcon,
-};
+#[cfg(not(target_family = "wasm"))]
+use crate::entity::SettingsWorkspaceEntity;
+#[cfg(not(target_family = "wasm"))]
+use gpui::Entity;
+use gpui::{AnyElement, App, div, prelude::*, px};
 use oxideterm_i18n::I18n;
 use oxideterm_settings::{
     SftpDefaultEditor, SftpExternalEditConflictAction, SftpExternalEditor,
-    SftpPresentationPreference, parse_sftp_editor_extensions,
+    SftpPresentationPreference,
 };
 use oxideterm_settings_model::SettingsSectionId;
 
 use crate::{
-    SettingsInput, SettingsSelect,
-    components::{SettingsControls, SettingsWindowRequest, settings_mono_font_family},
-    conflict_label,
-    entity::SettingsWorkspaceEntity,
+    SettingsInput, SettingsSelect, components::SettingsControls, conflict_label,
     file_transfer_protocol_label, sftp_transfer_count_label,
-    surface::nav::render_icon,
 };
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -46,6 +42,7 @@ impl SftpExternalEditorDraft {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn parse_editor_args(raw: &str) -> Vec<String> {
     let mut args = Vec::new();
     let mut current = String::new();
@@ -107,7 +104,7 @@ impl SettingsControls<'_> {
     pub fn settings_sftp_section(
         &self,
         section: SettingsSectionId,
-        state: Option<&Entity<SettingsWorkspaceEntity>>,
+        #[cfg(not(target_family = "wasm"))] state: Option<&Entity<SettingsWorkspaceEntity>>,
         cx: &App,
     ) -> AnyElement {
         let settings = self.settings;
@@ -165,7 +162,11 @@ impl SettingsControls<'_> {
         }
 
         if section == SettingsSectionId::SftpEditing {
-            return self.render_sftp_editing_card(state, cx);
+            return self.render_sftp_editing_card(
+                #[cfg(not(target_family = "wasm"))]
+                state,
+                cx,
+            );
         }
 
         if section == SettingsSectionId::SftpConflict {
@@ -251,15 +252,11 @@ impl SettingsControls<'_> {
 
     fn render_sftp_editing_card(
         &self,
-        state: Option<&Entity<SettingsWorkspaceEntity>>,
+        #[cfg(not(target_family = "wasm"))] state: Option<&Entity<SettingsWorkspaceEntity>>,
         cx: &App,
     ) -> AnyElement {
         let settings = self.settings;
-        let theme = self.tokens.ui;
-        let text_xs = self.tokens.metrics.ui_text_xs;
-        let text_sm = self.tokens.metrics.ui_text_sm;
-        let mono_font = settings_mono_font_family(settings);
-        let mut rows = vec![
+        let rows = vec![
             self.setting_row(
                 "settings_view.sftp.default_editor",
                 "settings_view.sftp.default_editor_hint",
@@ -292,7 +289,25 @@ impl SettingsControls<'_> {
             ),
         ];
 
+        #[cfg(not(target_family = "wasm"))]
+        let mut rows = rows;
+        #[cfg(not(target_family = "wasm"))]
         if let Some(entity) = state {
+            use crate::{
+                components::{SettingsWindowRequest, settings_mono_font_family},
+                surface::nav::render_icon,
+            };
+            use gpui::{MouseButton, rgb, rgba};
+            use oxideterm_gpui_ui::{
+                button::{ButtonTone, IconButtonOptions, button, icon_button},
+                icons::LucideIcon,
+            };
+            use oxideterm_settings::parse_sftp_editor_extensions;
+
+            let theme = self.tokens.ui;
+            let text_xs = self.tokens.metrics.ui_text_xs;
+            let text_sm = self.tokens.metrics.ui_text_sm;
+            let mono_font = settings_mono_font_family(settings);
             let draft = entity.read(cx).sftp_editor_draft.clone();
             let add_entity = entity.clone();
             let header = div()

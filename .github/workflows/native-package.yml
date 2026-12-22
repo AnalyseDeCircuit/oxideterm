@@ -1423,3 +1423,14 @@ jobs:
             }
 
             core.info(`Validated ${expected.length} release asset(s) for ${tag}.`);
+      - name: Refresh the website after release validation
+        if: github.repository == 'AnalyseDeCircuit/oxideterm' && inputs.upload_release
+        continue-on-error: true
+        env:
+          HOOK_URL: ${{ secrets.CLOUDFLARE_DEPLOY_HOOK_URL }}
+        run: |
+          if [[ -z "$HOOK_URL" ]]; then
+            echo "::warning::CLOUDFLARE_DEPLOY_HOOK_URL is not configured."
+            exit 0
+          fi
+          curl --fail --silent --show-error --max-time 30 --output /dev/null --request POST "$HOOK_URL"
