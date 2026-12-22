@@ -7,6 +7,7 @@ impl<H: 'static> TerminalElement<H> {
         row: &oxideterm_terminal_emulator::TerminalRow,
         highlight_layout: &TerminalHighlightLayout,
         link_ranges: &[TerminalLinkRange],
+        inline_hover: Option<&TerminalLinkRange>,
         terminal_background: Hsla,
         previous: Option<&TerminalRowLayout>,
     ) -> TerminalRowLayout {
@@ -17,10 +18,8 @@ impl<H: 'static> TerminalElement<H> {
             + link_ranges[row_links_start..].partition_point(|range| range.row == row_index);
         let link_ranges = &link_ranges[row_links_start..row_links_end];
         let mut backgrounds = Vec::new();
-        let mut selections = Vec::new();
         let mut text_runs = Vec::new();
         let mut current_background: Option<TerminalRowRect> = None;
-        let mut current_selection: Option<TerminalRowRect> = None;
         let mut current_run: Option<PendingTerminalRowTextRun> = None;
         let mut current_run_is_drawing = false;
         let mut current_run_style_key: Option<CellTextRunStyleKey> = None;
@@ -76,31 +75,6 @@ impl<H: 'static> TerminalElement<H> {
                 backgrounds.push(rect);
             }
 
-            if self.selection.is_some_and(|selection| {
-                selection.contains_viewport_cell(row_index, col_index, self.snapshot.display_offset)
-            }) {
-                let (sel_color, sel_key) = match transition_colors {
-                    Some(transition) => (
-                        transition.target_selection_background,
-                        TerminalTransitionColorKey::SelectionBackground,
-                    ),
-                    None => (
-                        self.theme.selection_background,
-                        TerminalTransitionColorKey::Static,
-                    ),
-                };
-                extend_or_push_row_rect(
-                    &mut current_selection,
-                    &mut selections,
-                    paint_col,
-                    cell_width,
-                    sel_color,
-                    sel_key,
-                );
-            } else if let Some(rect) = current_selection.take() {
-                selections.push(rect);
-            }
-
             if visual_line.is_some() {
                 continue;
             }
@@ -128,12 +102,7 @@ impl<H: 'static> TerminalElement<H> {
                     transition_colors,
                 );
                 let link = (cell.hyperlink().is_some() || is_link_stylable_cell(cell))
-                    && link_should_be_styled(
-                        link_ranges,
-                        self.hovered_link.as_ref(),
-                        row_index,
-                        col_index,
-                    );
+                    && link_should_be_styled(link_ranges, inline_hover, row_index, col_index);
                 let style_key = CellTextRunStyleKey::for_cell(cell, fg, link, &self.metrics.font);
                 let custom_underline = custom_underline_for_cell(cell, fg, link);
                 let is_drawing =
@@ -203,7 +172,7 @@ impl<H: 'static> TerminalElement<H> {
                 row,
                 visual_line,
                 link_ranges,
-                self.hovered_link.as_ref(),
+                inline_hover,
                 &self.metrics,
                 transition_colors,
                 self.transparent_background,
@@ -214,9 +183,6 @@ impl<H: 'static> TerminalElement<H> {
 
         if let Some(rect) = current_background.take() {
             backgrounds.push(rect);
-        }
-        if let Some(rect) = current_selection.take() {
-            selections.push(rect);
         }
         if let Some(run) = current_run.take() {
             text_runs.push(run);
@@ -244,7 +210,6 @@ impl<H: 'static> TerminalElement<H> {
             .collect();
         TerminalRowLayout {
             backgrounds,
-            selections,
             text_runs,
         }
     }
@@ -273,11 +238,9 @@ impl<H: 'static> TerminalElement<H> {
             self.theme.background.hash(&mut hasher);
             self.theme.foreground.hash(&mut hasher);
             self.theme.header_foreground.hash(&mut hasher);
-            self.theme.selection_background.hash(&mut hasher);
         }
         self.transparent_background.hash(&mut hasher);
         self.bidi_enabled.hash(&mut hasher);
-        self.detect_file_paths_as_links.hash(&mut hasher);
         self.highlight_rules_signature.hash(&mut hasher);
         self.transient_command_highlight_signature.hash(&mut hasher);
         hasher
@@ -296,20 +259,6 @@ impl<H: 'static> TerminalElement<H> {
         }
         logical_line.signature.hash(&mut hasher);
         self.hash_semantic_layout(logical_line.range.clone(), semantic_role, &mut hasher);
-        if let Some(hovered_link) = self
-            .hovered_link
-            .as_ref()
-            .filter(|hovered_link| hovered_link.row == row_index)
-        {
-            hovered_link.hash(&mut hasher);
-        }
-        hash_selection_for_row(
-            self.selection,
-            row_index,
-            self.snapshot.display_offset,
-            self.snapshot.cols,
-            &mut hasher,
-        );
         TerminalRowLayoutCacheKey {
             signature: hasher.finish(),
         }
@@ -404,7 +353,6 @@ pub(super) fn append_cached_row_layout(
     transition_colors: Option<&TerminalTransitionColors>,
     live_terminal_background: Hsla,
     backgrounds: &mut Vec<TerminalRect>,
-    selections: &mut Vec<TerminalRect>,
     text_runs: &mut Vec<BatchedTextRun>,
 ) {
     backgrounds.extend(row_layout.backgrounds.iter().map(|rect| TerminalRect {
@@ -415,15 +363,6 @@ pub(super) fn append_cached_row_layout(
             transition.resolve_row_color(rect.transition_key, rect.color, live_terminal_background)
         }),
         powerline_cutout: rect.powerline_cutout,
-    }));
-    selections.extend(row_layout.selections.iter().map(|rect| TerminalRect {
-        row: row_index,
-        col: rect.col,
-        cells: rect.cells,
-        color: transition_colors.map_or(rect.color, |transition| {
-            transition.resolve_row_color(rect.transition_key, rect.color, live_terminal_background)
-        }),
-        powerline_cutout: None,
     }));
     text_runs.extend(row_layout.text_runs.iter().map(|run| {
         let mut style = run.style.clone();
@@ -500,58 +439,6 @@ pub(super) fn hash_row_content(
         row.line_id.hash(hasher);
     }
     row.signature.hash(hasher);
-}
-
-fn hash_selection_for_row(
-    selection: Option<TerminalSelection>,
-    row: usize,
-    display_offset: usize,
-    cols: usize,
-    hasher: &mut impl Hasher,
-) {
-    let Some(selection) = selection else {
-        0u8.hash(hasher);
-        return;
-    };
-    let line = row as i32 - display_offset as i32;
-    let selected_span = if selection.mode == crate::selection::TerminalSelectionMode::Block {
-        let row_start = selection.anchor.line.min(selection.head.line);
-        let row_end = selection.anchor.line.max(selection.head.line);
-        (line >= row_start && line <= row_end).then(|| {
-            (
-                selection.anchor.col.min(selection.head.col),
-                selection.anchor.col.max(selection.head.col),
-            )
-        })
-    } else {
-        let (start, end) = selection.normalized();
-        if line < start.line || line > end.line {
-            None
-        } else {
-            Some((
-                if line == start.line { start.col } else { 0 },
-                if line == end.line {
-                    end.col
-                } else {
-                    cols.saturating_sub(1)
-                },
-            ))
-        }
-    };
-    let Some((start_col, end_col)) = selected_span else {
-        0u8.hash(hasher);
-        return;
-    };
-    1u8.hash(hasher);
-    start_col.hash(hasher);
-    end_col.hash(hasher);
-    match selection.mode {
-        crate::selection::TerminalSelectionMode::Simple => 0u8,
-        crate::selection::TerminalSelectionMode::Block => 1,
-        crate::selection::TerminalSelectionMode::Semantic => 2,
-        crate::selection::TerminalSelectionMode::Lines => 3,
-    }
-    .hash(hasher);
 }
 
 fn resolve_cell_background(
@@ -774,9 +661,24 @@ pub(super) fn map_rects_to_visual(
     rects: Vec<TerminalRect>,
 ) -> Vec<TerminalRect> {
     let mut mapped = Vec::with_capacity(rects.len());
+    visit_visual_rects(
+        snapshot,
+        bidi_enabled,
+        rects.into_iter().map(|r| ((), r)),
+        |_, r| mapped.push(r),
+    );
+    mapped
+}
+
+pub(super) fn visit_visual_rects<K: Copy>(
+    snapshot: &TerminalSnapshot,
+    bidi_enabled: bool,
+    rects: impl Iterator<Item = (K, TerminalRect)>,
+    mut push: impl FnMut(K, TerminalRect),
+) {
     let mut mapped_row = None;
     let mut visual_line = None;
-    for rect in rects {
+    for (key, rect) in rects {
         let Some(row) = snapshot.lines.get(rect.row) else {
             continue;
         };
@@ -786,21 +688,23 @@ pub(super) fn map_rects_to_visual(
             mapped_row = Some(rect.row);
         }
         let Some(visual_line) = &visual_line else {
-            mapped.push(rect);
+            push(key, rect);
             continue;
         };
 
         for range in visual_line.visual_rects_for_logical_range(rect.col..rect.col + rect.cells) {
-            mapped.push(TerminalRect {
-                row: rect.row,
-                col: range.start,
-                cells: range.end.saturating_sub(range.start),
-                color: rect.color,
-                powerline_cutout: rect.powerline_cutout,
-            });
+            push(
+                key,
+                TerminalRect {
+                    row: rect.row,
+                    col: range.start,
+                    cells: range.end.saturating_sub(range.start),
+                    color: rect.color,
+                    powerline_cutout: rect.powerline_cutout,
+                },
+            );
         }
     }
-    mapped
 }
 
 fn is_simple_han(cell: &oxideterm_terminal_emulator::TerminalCell) -> bool {

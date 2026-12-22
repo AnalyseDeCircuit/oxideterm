@@ -23,9 +23,13 @@ fn resolved_underline_style(cell: &TerminalCell, link: bool) -> TerminalUnderlin
     }
 }
 
+pub(crate) fn link_color() -> Hsla {
+    rgb(0x61afef).into()
+}
+
 fn resolved_underline_color(cell: &TerminalCell, color: Hsla, link: bool) -> (Hsla, bool) {
     if link {
-        (rgb(0x61afef).into(), true)
+        (link_color(), true)
     } else if let Some(underline_color) = cell.underline_color() {
         (to_hsla(underline_color), true)
     } else {
@@ -98,7 +102,7 @@ impl CellTextRunStyleKey {
             color: Some(color),
         });
         Self {
-            color: if link { rgb(0x61afef).into() } else { color },
+            color: if link { link_color() } else { color },
             weight,
             italic,
             underline,

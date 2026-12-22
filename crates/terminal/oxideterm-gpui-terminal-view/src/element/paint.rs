@@ -1197,6 +1197,7 @@ pub(crate) fn paint_text_runs_in_layer(
 pub(crate) fn paint_cached_text_runs_in_layer(
     row: usize,
     runs: &[TerminalRowTextRun],
+    hover: &[std::ops::Range<usize>],
     origin: gpui::Point<Pixels>,
     metrics: &TerminalMetrics,
     glyph_edge_mode: gpui::GlyphEdgeEnhancement,
@@ -1228,25 +1229,83 @@ pub(crate) fn paint_cached_text_runs_in_layer(
         } else {
             None
         };
-        paint_grid_run(
-            TerminalPaintRun {
-                row,
-                col: run.col,
-                text: &run.text,
-                cells: run.cells,
-                style: &run.style,
-                custom_underline,
-                color: live_color,
-                dilation_color_hint,
-                cache: Some(&run.cache),
-            },
-            origin,
-            metrics,
-            glyph_edge_mode,
-            glyph_edge_exclusions,
-            window,
-            cx,
-        );
+        let base = TerminalPaintRun {
+            row,
+            col: run.col,
+            text: &run.text,
+            cells: run.cells,
+            style: &run.style,
+            custom_underline,
+            color: live_color,
+            dilation_color_hint,
+            cache: Some(&run.cache),
+        };
+        let end = run.col + run.cells;
+        let mut spans = hover
+            .iter()
+            .filter(|span| span.start < end && span.end > run.col)
+            .peekable();
+        if spans.peek().is_none() {
+            paint_grid_run(
+                base,
+                origin,
+                metrics,
+                glyph_edge_mode,
+                glyph_edge_exclusions,
+                window,
+                cx,
+            );
+            continue;
+        }
+        // Clip a single shaped run at cell boundaries instead of splitting the
+        // string or painting over it twice. Preserve explicit underline styles.
+        let color = crate::style::link_color();
+        let mut style = run.style.clone();
+        let mut custom = custom_underline;
+        if let Some(ul) = &mut custom {
+            ul.color = color;
+            ul.explicit_color = true;
+        } else {
+            style
+                .underline
+                .get_or_insert(gpui::UnderlineStyle {
+                    thickness: px(1.0),
+                    color: Some(color),
+                    wavy: false,
+                })
+                .color = Some(color);
+        }
+        let link = TerminalPaintRun {
+            style: &style,
+            custom_underline: custom,
+            color,
+            dilation_color_hint: Some(run.style.color),
+            ..base
+        };
+        let mut piece = |start, stop, paint: TerminalPaintRun<'_>| {
+            if start >= stop {
+                return;
+            }
+            let bounds = grid_span_bounds(origin, metrics, row, start, stop - start, window);
+            window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+                paint_grid_run(
+                    paint,
+                    origin,
+                    metrics,
+                    glyph_edge_mode,
+                    glyph_edge_exclusions,
+                    window,
+                    cx,
+                );
+            });
+        };
+        let mut at = run.col;
+        for span in spans {
+            piece(at, span.start, base);
+            piece(at.max(span.start), end.min(span.end), link);
+            at = span.end;
+        }
+        piece(at, end, base);
     }
 }
 

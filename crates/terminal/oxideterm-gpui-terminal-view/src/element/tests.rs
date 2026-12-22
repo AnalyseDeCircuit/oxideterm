@@ -403,7 +403,7 @@ fn edited_row_reuses_only_unchanged_runs_with_matching_metrics() {
     let selected = view.layout_for_rows(0..1, Some(&mut cache));
     let selected_row = &selected.cached_rows[0].layout;
     assert_eq!(
-        selected_row
+        selected
             .selections
             .iter()
             .map(|rect| (rect.col, rect.cells))
@@ -652,14 +652,14 @@ fn glyph_edge_enhancement_excludes_selection_in_both_paint_layouts() {
         view.layout_for_rows(0..1, Some(&mut cache)),
     ] {
         assert_eq!(
-            layout.glyph_edge_exclusions(1, 5, false),
+            layout.glyph_edge_exclusions(1, 5, false, &InteractionLayers::default()),
             vec![vec![false, true, true, false, false]]
         );
     }
 }
 
 #[test]
-fn selection_uses_theme_color_and_refreshes_cached_rows() {
+fn selection_uses_theme_color_and_wide_cell_spans() {
     use crate::selection::{TerminalGridPoint, TerminalSelectionMode};
 
     // Each wide glyph has a second, blank grid cell in the backend snapshot.
@@ -689,7 +689,7 @@ fn selection_uses_theme_color_and_refreshes_cached_rows() {
         tokens.terminal.selection_background = color;
         selected.theme = TerminalUiTheme::from_tokens(tokens);
         let layout = selected.layout_for_rows(0..1, Some(&mut cache));
-        let rects = &layout.cached_rows[0].layout.selections;
+        let rects = &layout.selections;
         assert_eq!(
             rects
                 .iter()
@@ -711,8 +711,7 @@ fn selection_uses_theme_color_and_refreshes_cached_rows() {
         });
         let layout = selected.layout_for_rows(0..1, Some(&mut cache));
         assert_eq!(
-            layout.cached_rows[0]
-                .layout
+            layout
                 .selections
                 .iter()
                 .map(|rect| (rect.col, rect.cells))
@@ -774,7 +773,8 @@ fn powerline_background_toggle_refreshes_cached_shapes_and_preserves_selection_a
                 "explicit RGB must remain a painted glyph"
             );
             assert_eq!(
-                row.selections
+                layout
+                    .selections
                     .iter()
                     .map(|rect| (rect.col, rect.cells, rect.color))
                     .collect::<Vec<_>>(),
@@ -831,7 +831,7 @@ fn frame_layout_cache_reuses_unchanged_frames_and_invalidates_on_layout_changes(
 
     let mut row0 = row_with_text_and_cursor(11, "alpha", 4);
     row0.source_id = 101;
-    let mut row1 = row_with_text_and_cursor(12, "beta", 0);
+    let mut row1 = row_with_text_and_cursor(12, "beta", 3);
     row1.source_id = 102;
     row1.refresh_signature();
     let mut snap = snapshot(0, vec![row0, row1]);
@@ -881,20 +881,88 @@ fn frame_layout_cache_reuses_unchanged_frames_and_invalidates_on_layout_changes(
     let moved = view.layout_for_bounds(bounds).cursor.expect("moved cursor");
     assert_eq!((moved.col, moved.shape), (1, TerminalCursorShape::Bar));
 
-    // Selection change must invalidate the frame cache and emit the new selection rect.
+    // Each interaction must update its own geometry without rebuilding static rows.
     view.selection = Some(TerminalSelection {
         anchor: TerminalGridPoint { line: 0, col: 0 },
         head: TerminalGridPoint { line: 0, col: 3 },
         mode: TerminalSelectionMode::Simple,
     });
     let selected = view.cached_layout_for_bounds(bounds);
-    assert!(!Arc::ptr_eq(&blinked, &selected));
-    assert!(
-        selected
-            .cached_rows
+    assert!(Arc::ptr_eq(&blinked, &selected));
+    let mut overlay = InteractionLayers::default();
+    overlay.update(&view, 0..2, true);
+    assert_eq!(
+        overlay
+            .selections
             .iter()
-            .any(|row| !row.layout.selections.is_empty())
+            .map(|r| (r.row, r.col, r.cells))
+            .collect::<Vec<_>>(),
+        [(0, 0, 4)]
     );
+    view.selection.as_mut().unwrap().head = TerminalGridPoint { line: 1, col: 2 };
+    overlay.update(&view, 0..2, false);
+    assert_eq!(
+        overlay
+            .selections
+            .iter()
+            .map(|r| (r.row, r.col, r.cells))
+            .collect::<Vec<_>>(),
+        [(0, 0, 5), (1, 0, 3)]
+    );
+    view.selection.as_mut().unwrap().head.col = 1;
+    overlay.update(&view, 0..2, false);
+    assert_eq!(overlay.damage, [false, true]);
+    assert_eq!(overlay.selections[1].cells, 2);
+
+    view.search_query = Some("a".into());
+    view.search_matches = [(0, 0), (1, 3)]
+        .map(|(line, col)| TerminalSearchMatch {
+            line,
+            start_col: col,
+            end_col: col + 1,
+            ranges: [oxideterm_terminal_emulator::TerminalSearchRange {
+                line,
+                start_col: col,
+                end_col: col + 1,
+            }]
+            .into(),
+        })
+        .into();
+    view.selected_search_match = Some(0);
+    overlay.update(&view, 0..2, false);
+    assert_eq!(overlay.search.markers, [(0., true), (18., false)]);
+    view.selected_search_match = Some(1);
+    overlay.update(&view, 0..2, false);
+    assert_eq!(overlay.damage, [false, false]);
+    assert_eq!(overlay.search.markers, [(0., false), (18., true)]);
+    assert_eq!(
+        overlay
+            .search
+            .rects
+            .iter()
+            .map(|r| (r.row, r.col, r.color))
+            .collect::<Vec<_>>(),
+        [
+            (0, 0, rgba(0xffcc6644).into()),
+            (1, 3, rgba(0xffdd8899).into())
+        ]
+    );
+    view.hovered_link = Some(TerminalLinkRange {
+        row: 0,
+        start_col: 1,
+        end_col: 4,
+        kind: TerminalLinkKind::Trigger,
+        target: "action".into(),
+        detected_path_row_signature: None,
+    });
+    overlay.update(&view, 0..2, false);
+    assert_eq!(overlay.link_spans, [1..4]);
+    assert_eq!(overlay.damage, [true, false]);
+    assert!(Arc::ptr_eq(
+        &selected,
+        &view.cached_layout_for_bounds(bounds)
+    ));
+    assert_eq!(cache.borrow().performance().text_frames_built, 1);
 
     // Timestamp label change on a visible row must invalidate the frame cache.
     timestamps.insert_millis(102, 43_201_250);

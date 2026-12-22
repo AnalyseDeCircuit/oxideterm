@@ -29,7 +29,13 @@ impl<H: 'static> TerminalElement<H> {
         let Some(line) = self.snapshot.lines.get(row) else {
             return CursorOverlay::default();
         };
-        let (col, cells) = terminal_visual_cursor_cell(line, logical, self.bidi_enabled);
+        let (col, cells) = if let Some(cache) = &self.layout_cache {
+            cache
+                .borrow_mut()
+                .visual_cursor_cell(line, logical, self.bidi_enabled)
+        } else {
+            terminal_visual_cursor_cell(line, logical, self.bidi_enabled)
+        };
         let marked_text = self.marked_text_run(col);
         let cursor = if let Some(marked) = &marked_text {
             self.composition_caret(marked)
@@ -61,7 +67,14 @@ impl<H: 'static> TerminalElement<H> {
         cache: Option<&mut TerminalLayoutCache>,
     ) -> TerminalElementLayout {
         let overlay = self.cursor_overlay(visible_rows.clone());
-        let mut layout = self.base_layout_for_rows(visible_rows, cache);
+        let mut layout = self.base_layout_for_rows(visible_rows.clone(), cache);
+        let mut layers = InteractionLayers::default();
+        layers.update(self, visible_rows, true);
+        layout.selections = layers.selections;
+        layout.selection_matches = layers.selection_matches;
+        layout.search_matches = layers.search.rects;
+        layout.search_scrollbar_markers = layers.search.markers;
+        layout.scrollbar = self.scrollbar_for_frame();
         layout.ime_cursor_bounds = overlay.ime_cursor_bounds;
         layout.ghost_text = overlay.ghost_text;
         layout.marked_text = overlay.marked_text;
@@ -140,41 +153,6 @@ impl<H: 'static> TerminalElement<H> {
         if let Some(cache) = cache.as_deref_mut() {
             cache.performance.highlights_micros = duration_micros(highlights_started.elapsed());
         }
-        let search_matches = map_rects_to_visual(
-            &self.snapshot,
-            self.bidi_enabled,
-            if !self.search_matches_precomputed && self.search_matches.is_empty() {
-                search_match_rects_for_rows(
-                    &self.snapshot,
-                    self.search_query.as_deref(),
-                    visible_rows.clone(),
-                )
-            } else {
-                visible_search_match_rects(
-                    &self.search_matches,
-                    if self.scrollbar_search_matches.is_some() {
-                        0
-                    } else {
-                        self.snapshot.display_offset
-                    },
-                    visible_rows.clone(),
-                    self.selected_search_match,
-                )
-            },
-        );
-        let selection_matches = map_rects_to_visual(
-            &self.snapshot,
-            self.bidi_enabled,
-            crate::highlight::selection_match_rects(
-                &self.snapshot,
-                self.selection_highlight_query
-                    .as_ref()
-                    .map(|query| query.as_str()),
-                visible_rows.clone(),
-                rgba((self.theme.tokens.ui.warning << 8) | TRANSIENT_COMMAND_HIGHLIGHT_ALPHA)
-                    .into(),
-            ),
-        );
         let command_mark_overlays = command_mark_overlays_for_rows(
             &self.snapshot,
             &self.command_marks,
@@ -183,7 +161,6 @@ impl<H: 'static> TerminalElement<H> {
             &self.collapsed_commands,
             &self.fold_rotations,
         );
-        let mut selections = Vec::new();
         let mut images = self
             .rendered_images
             .iter()
@@ -209,14 +186,6 @@ impl<H: 'static> TerminalElement<H> {
         let mut text_runs = Vec::new();
         let mut timestamp_runs = Vec::new();
         let mut cached_rows = Vec::new();
-        let scrollbar = self.scrollbar_override.or_else(|| {
-            terminal_scrollbar_for_viewport_display_offset(
-                &self.snapshot,
-                &self.metrics,
-                self.viewport_rows,
-                self.scrollbar_display_offset,
-            )
-        });
         let terminal_background = terminal_background(&self.theme);
         #[cfg(feature = "bench")]
         let links_started = Instant::now();
@@ -227,7 +196,12 @@ impl<H: 'static> TerminalElement<H> {
         };
         // Paths are hit-tested by the pointer handlers, not by the frame layout.
         // Keep persistent links first so an explicit hyperlink still wins.
-        if let Some(path) = self.hovered_link.as_ref().filter(|link| {
+        // Only fully flattened, uncached layouts bake the link style into runs.
+        let inline_hover = cache
+            .is_none()
+            .then_some(self.hovered_link.as_ref())
+            .flatten();
+        if let Some(path) = inline_hover.filter(|link| {
             self.detect_file_paths_as_links
                 && visible_rows.contains(&link.row)
                 && self.snapshot.lines.get(link.row).is_some_and(|row| {
@@ -293,6 +267,7 @@ impl<H: 'static> TerminalElement<H> {
                             row,
                             &highlight_layout,
                             &link_ranges,
+                            inline_hover,
                             row_terminal_background,
                             previous,
                         )
@@ -310,6 +285,7 @@ impl<H: 'static> TerminalElement<H> {
                     row,
                     &highlight_layout,
                     &link_ranges,
+                    inline_hover,
                     row_terminal_background,
                     None,
                 );
@@ -319,7 +295,6 @@ impl<H: 'static> TerminalElement<H> {
                     self.transition_colors.as_ref(),
                     terminal_background,
                     &mut backgrounds,
-                    &mut selections,
                     &mut text_runs,
                 );
             }
@@ -334,20 +309,6 @@ impl<H: 'static> TerminalElement<H> {
                 timestamp_runs.push(timestamp_run);
             }
         }
-        if let Some(spans) = &self.display_selection_spans {
-            let rects = spans
-                .iter()
-                .map(|span| TerminalRect {
-                    row: span.start_line as usize,
-                    col: span.start_col,
-                    cells: span.end_col - span.start_col + 1,
-                    color: self.theme.selection_background,
-                    powerline_cutout: None,
-                })
-                .collect();
-            selections = map_rects_to_visual(&self.snapshot, self.bidi_enabled, rects);
-        }
-
         TerminalElementLayout {
             backgrounds,
             highlight_backgrounds: map_rects_to_visual(
@@ -365,30 +326,11 @@ impl<H: 'static> TerminalElement<H> {
                 self.bidi_enabled,
                 highlight_layout.outlines,
             ),
-            search_scrollbar_markers: if self
-                .search_query
-                .as_ref()
-                .is_some_and(|query| !query.is_empty())
-            {
-                let (matches, selected) = self
-                    .scrollbar_search_matches
-                    .as_ref()
-                    .map(|(matches, selected)| (matches, *selected))
-                    .unwrap_or((&self.search_matches, self.selected_search_match));
-                search_scrollbar_markers(
-                    matches,
-                    self.snapshot.scrollback_lines,
-                    self.viewport_rows,
-                    self.viewport_rows as f32 * self.metrics.line_height_f32(),
-                    selected,
-                )
-            } else {
-                Vec::new()
-            },
-            search_matches,
-            selection_matches,
+            search_scrollbar_markers: Vec::new(),
+            search_matches: Vec::new(),
+            selection_matches: Vec::new(),
             command_mark_overlays,
-            selections,
+            selections: Vec::new(),
             images,
             text_runs,
             timestamp_runs,
@@ -396,7 +338,7 @@ impl<H: 'static> TerminalElement<H> {
             ghost_text: None,
             ime_cursor_bounds: None,
             cursor: None,
-            scrollbar,
+            scrollbar: None,
             cached_rows,
         }
     }
@@ -454,7 +396,6 @@ impl<H: 'static> TerminalElement<H> {
         self.viewport_rows.hash(&mut hasher);
         let painted_limit = self.painted_row_limit();
         painted_limit.hash(&mut hasher);
-        self.scrollbar_display_offset.to_bits().hash(&mut hasher);
         self.metrics
             .letter_spacing
             .map(|value| f32::from(value).to_bits())
@@ -500,43 +441,6 @@ impl<H: 'static> TerminalElement<H> {
             hash_row_content(row, &mut hasher);
             row.wrapped.hash(&mut hasher);
             row.active_input.hash(&mut hasher);
-        }
-
-        self.selection
-            .map(|selection| {
-                (
-                    selection.anchor.line,
-                    selection.anchor.col,
-                    selection.head.line,
-                    selection.head.col,
-                    std::mem::discriminant(&selection.mode),
-                )
-            })
-            .hash(&mut hasher);
-
-        self.search_query.hash(&mut hasher);
-        self.search_matches_precomputed.hash(&mut hasher);
-        self.selected_search_match.hash(&mut hasher);
-        // Hosts may allocate fresh empty slices while building each element.
-        // Their allocation identity must not defeat cursor-only frame reuse.
-        self.search_matches.len().hash(&mut hasher);
-        if !self.search_matches.is_empty() {
-            self.search_matches.as_ptr().hash(&mut hasher);
-        }
-        self.search_matches
-            .first()
-            .map(|m| (m.line, m.start_col, m.end_col))
-            .hash(&mut hasher);
-        self.search_matches
-            .last()
-            .map(|m| (m.line, m.start_col, m.end_col))
-            .hash(&mut hasher);
-        self.selection_highlight_query
-            .as_deref()
-            .map(|query| query.as_str())
-            .hash(&mut hasher);
-        if self.selection_highlight_query.is_some() {
-            self.theme.tokens.ui.warning.hash(&mut hasher);
         }
 
         self.command_marks.len().hash(&mut hasher);
@@ -604,7 +508,6 @@ impl<H: 'static> TerminalElement<H> {
             .as_ref()
             .map(|scheme| Arc::as_ptr(scheme) as usize)
             .hash(&mut hasher);
-        self.hovered_link.hash(&mut hasher);
 
         let mut visible_image_count = 0usize;
         for image in &self.rendered_images {
@@ -684,22 +587,15 @@ impl<H: 'static> TerminalElement<H> {
             return Arc::new(self.base_layout_for_rows(self.visible_rows_for_bounds(bounds), None));
         };
         let visible_rows = self.visible_rows_for_bounds(bounds);
-        // Display spans and frozen drag geometry can change independently of grid damage.
-        // Reuse shaped rows, but never reuse a physical frame for these overlays.
-        if self.display_selection_spans.is_some()
-            || self.scrollbar_override.is_some()
-            || self.scrollbar_search_matches.is_some()
-        {
-            return Arc::new(
-                self.base_layout_for_rows(visible_rows, Some(&mut cache.borrow_mut())),
-            );
-        }
         let frame_key = self.frame_layout_cache_key(&visible_rows);
         let mut cache = cache.borrow_mut();
         if let Some((cached_key, layout)) = &cache.last_frame
             && *cached_key == frame_key
         {
             let layout = Arc::clone(layout);
+            if self.performance_metrics_enabled {
+                cache.performance.text_frames_reused += 1;
+            }
             #[cfg(feature = "bench")]
             {
                 cache.performance.semantic_roles_micros = 0;
@@ -713,6 +609,9 @@ impl<H: 'static> TerminalElement<H> {
             return layout;
         }
         let layout = Arc::new(self.base_layout_for_rows(visible_rows, Some(&mut cache)));
+        if self.performance_metrics_enabled {
+            cache.performance.text_frames_built += 1;
+        }
         cache.last_frame = Some((frame_key, Arc::clone(&layout)));
         layout
     }

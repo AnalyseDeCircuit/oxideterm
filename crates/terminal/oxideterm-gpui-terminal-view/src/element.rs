@@ -45,6 +45,8 @@ use crate::{metrics::*, theme::*};
 
 mod cell_drawing;
 mod frame;
+mod interaction;
+use interaction::{InteractionLayers, PanePaintCache};
 mod rows;
 use frame::{
     terminal_highlight_rules_signature, terminal_semantic_classification_signature,
@@ -178,6 +180,7 @@ impl TerminalElementLayout {
         rows: usize,
         cols: usize,
         command_mark_decorations: bool,
+        interaction: &InteractionLayers,
     ) -> Vec<Vec<bool>> {
         // Mark cells whose backdrop differs from the pane's solid fill. Keep this
         // outside the cached text layout so selection and search don't reshape text.
@@ -195,16 +198,14 @@ impl TerminalElementLayout {
             .chain(&self.selection_matches)
             .chain(&self.search_matches)
             .chain(&self.selections)
+            .chain(&interaction.selections)
+            .chain(&interaction.selection_matches)
+            .chain(&interaction.search.rects)
         {
             exclude(rect.row, rect.col, rect.cells);
         }
         for cached_row in &self.cached_rows {
-            for rect in cached_row
-                .layout
-                .backgrounds
-                .iter()
-                .chain(&cached_row.layout.selections)
-            {
+            for rect in &cached_row.layout.backgrounds {
                 exclude(cached_row.row, rect.col, rect.cells);
             }
         }
@@ -323,7 +324,6 @@ pub struct TerminalHorizontalScrollbar {
 #[derive(Clone)]
 struct TerminalRowLayout {
     backgrounds: Vec<TerminalRowRect>,
-    selections: Vec<TerminalRowRect>,
     text_runs: Vec<TerminalRowTextRun>,
 }
 
@@ -489,6 +489,10 @@ pub struct TerminalLayoutPerformance {
     pub layout_micros: u64,
     pub paint_micros: u64,
     pub cache_hit_percent: u8,
+    pub text_frames_reused: u64,
+    pub text_frames_built: u64,
+    pub text_rows_replayed: u64,
+    pub text_rows_painted: u64,
 }
 
 impl<K, V> RecentCache<K, V>
@@ -553,6 +557,9 @@ where
 }
 
 pub struct TerminalLayoutCache {
+    paint: Option<Box<PanePaintCache>>,
+    cursor_row: Weak<Vec<TerminalCell>>,
+    cursor_columns: Vec<Option<usize>>,
     last_frame: Option<(u64, Arc<TerminalElementLayout>)>,
     rows: RecentCache<TerminalRowLayoutCacheKey, Arc<TerminalRowLayout>>,
     recent_row_keys: RecentCache<u64, TerminalRowLayoutCacheKey>,
@@ -576,6 +583,9 @@ impl Default for TerminalLayoutCache {
     fn default() -> Self {
         Self {
             last_frame: None,
+            paint: None,
+            cursor_row: Weak::new(),
+            cursor_columns: Vec::new(),
             rows: RecentCache::new(TERMINAL_ROW_LAYOUT_CACHE_CAPACITY),
             recent_row_keys: RecentCache::new(TERMINAL_ROW_LAYOUT_CACHE_CAPACITY),
             reuse_metrics: None,
@@ -594,6 +604,54 @@ impl Default for TerminalLayoutCache {
 }
 
 impl TerminalLayoutCache {
+    /// Shared by caret paint, IME, the bell pulse and the animated trail.
+    /// Only retain the column mapping, never the text of the active row.
+    pub fn visual_cursor_cell(
+        &mut self,
+        row: &oxideterm_terminal_emulator::TerminalRow,
+        logical: usize,
+        bidi: bool,
+    ) -> (usize, usize) {
+        if !bidi {
+            return terminal_visual_cursor_cell(row, logical, false);
+        }
+        if self.cursor_row.as_ptr() != Arc::as_ptr(&row.cells) {
+            self.cursor_row = Arc::downgrade(&row.cells);
+            self.cursor_columns = visual_line_for_row_if_bidi(row)
+                .map(|line| line.logical_to_visual)
+                .unwrap_or_default();
+        }
+        let col = self
+            .cursor_columns
+            .get(logical)
+            .copied()
+            .flatten()
+            .unwrap_or(logical);
+        (
+            col,
+            1 + usize::from(row.cells.get(logical).is_some_and(|cell| cell.wide)),
+        )
+    }
+
+    pub fn ime_bounds(
+        &mut self,
+        snapshot: &TerminalSnapshot,
+        metrics: &TerminalMetrics,
+        bidi: bool,
+    ) -> Option<Bounds<Pixels>> {
+        if snapshot.cursor_row >= snapshot.rows || snapshot.cursor_col >= snapshot.cols {
+            return None;
+        }
+        let line = snapshot.lines.get(snapshot.cursor_row)?;
+        let (col, cells) = self.visual_cursor_cell(line, snapshot.cursor_col, bidi);
+        Some(layout::cursor_bounds(
+            snapshot.cursor_row,
+            col,
+            cells,
+            metrics,
+        ))
+    }
+
     fn get_or_insert_row_with(
         &mut self,
         key: TerminalRowLayoutCacheKey,
@@ -719,6 +777,9 @@ impl TerminalLayoutCache {
 
     pub fn clear(&mut self) {
         self.last_frame = None;
+        self.paint = None;
+        self.cursor_row = Weak::new();
+        self.cursor_columns = Vec::new();
         self.rows.clear();
         self.recent_row_keys.clear();
         self.reuse_metrics = None;
@@ -1032,7 +1093,7 @@ impl<H: 'static> TerminalElement<H> {
     /// Keep physical markers and their selected index independent of clipped grid hits.
     pub fn display_search_matches(
         mut self,
-        matches: Vec<TerminalSearchMatch>,
+        matches: impl Into<Arc<[TerminalSearchMatch]>>,
         selected: Option<usize>,
     ) -> Self {
         self.scrollbar_search_matches = Some((self.search_matches, self.selected_search_match));
@@ -1211,7 +1272,22 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
         cx: &mut App,
     ) {
         let paint_started = self.performance_metrics_enabled.then(Instant::now);
-        let overlay = self.cursor_overlay(self.visible_rows_for_bounds(bounds));
+        let visible = self.visible_rows_for_bounds(bounds);
+        let overlay = self.cursor_overlay(visible.clone());
+        // Never hold a RefCell borrow while painting or dispatching viewport callbacks.
+        let mut layers = self
+            .layout_cache
+            .as_ref()
+            .and_then(|c| c.borrow_mut().paint.take())
+            .unwrap_or_default();
+        let same_frame = std::ptr::eq(layers.base.as_ptr(), Arc::as_ptr(layout));
+        if !same_frame {
+            layers.base = Arc::downgrade(layout);
+        }
+        let interaction = &mut layers.interaction;
+        let previous_hover = interaction.hover.as_ref().map(|link| link.row);
+        interaction.update(self, visible, !same_frame);
+        let mut replayed = 0;
         if let Some(input) = &self.input {
             input.sync_viewport(bounds, window);
         }
@@ -1239,6 +1315,75 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
             viewport_origin - point(hs.pinned_offset_px, px(0.0))
         });
         let cursor_trail = self.cursor_trail.take();
+        let glyph_edge_mode = if cfg!(target_os = "macos")
+            && !self.transparent_background
+            && layout.images.is_empty()
+        {
+            let bg_l = terminal_background(&self.theme).l;
+            if bg_l >= 0.8 {
+                gpui::GlyphEdgeEnhancement::LightBackground
+            } else if bg_l <= 0.25 {
+                gpui::GlyphEdgeEnhancement::DarkBackground
+            } else {
+                gpui::GlyphEdgeEnhancement::None
+            }
+        } else {
+            gpui::GlyphEdgeEnhancement::None
+        };
+
+        let geometry = (
+            origin,
+            pinned_origin,
+            glyph_edge_mode,
+            self.command_mark_decorations,
+            self.dilation_settle_row,
+            [self.metrics.primary_ascent, self.metrics.primary_descent],
+        );
+        let same_geometry = layers.geometry == Some(geometry) && self.transition_colors.is_none();
+        let stable = same_frame && same_geometry;
+        layers.geometry = self.transition_colors.is_none().then_some(geometry);
+        let previous_edges = if glyph_edge_mode != gpui::GlyphEdgeEnhancement::None
+            && (!stable || interaction.damage.iter().any(|&dirty| dirty))
+        {
+            let next = layout.glyph_edge_exclusions(
+                self.snapshot.lines.len(),
+                self.snapshot.cols,
+                self.command_mark_decorations,
+                interaction,
+            );
+            Some(std::mem::replace(&mut layers.edges, next))
+        } else {
+            None
+        };
+        // A content edit in another row need not evict this row's scene.
+        // The base row identity covers shaping/style and its active-input origin.
+        if same_geometry && !same_frame {
+            for (i, row) in layout.cached_rows.iter().enumerate() {
+                interaction.damage[row.row] = previous_hover == Some(row.row)
+                    || interaction
+                        .hover
+                        .as_ref()
+                        .is_some_and(|link| link.row == row.row)
+                    || layers
+                        .rows
+                        .get(i)
+                        .is_none_or(|old| old.as_ptr() != Arc::as_ptr(&row.layout))
+                    || previous_edges
+                        .as_ref()
+                        .is_some_and(|old| old.get(row.row) != layers.edges.get(row.row));
+            }
+        }
+        if !same_frame {
+            layers.rows.clear();
+            layers.rows.extend(
+                layout
+                    .cached_rows
+                    .iter()
+                    .map(|row| Arc::downgrade(&row.layout)),
+            );
+        }
+        let glyph_edge_exclusions = (glyph_edge_mode != gpui::GlyphEdgeEnhancement::None)
+            .then_some(layers.edges.as_slice());
         let row_origin = |row: usize| {
             if horizontal.is_some() && self.snapshot.lines.get(row).is_some_and(|r| r.active_input)
             {
@@ -1264,14 +1409,24 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                 if self.row_timestamps.is_some() {
                     if !layout.timestamp_runs.is_empty() {
                         window.paint_layer(|window| {
-                            paint_text_runs_in_layer(
-                                &layout.timestamp_runs,
-                                timestamp_origin - point(gutter_shift, px(0.0)),
-                                &self.metrics,
-                                gpui::GlyphEdgeEnhancement::None,
-                                None,
+                            let at = timestamp_origin - point(gutter_shift, px(0.0));
+                            let reuse_timestamp = stable && layers.timestamp_origin == Some(at);
+                            layers.timestamp_origin = Some(at);
+                            layers.timestamps.paint(
                                 window,
-                                cx,
+                                1,
+                                |_| reuse_timestamp,
+                                |_, window| {
+                                    paint_text_runs_in_layer(
+                                        &layout.timestamp_runs,
+                                        at,
+                                        &self.metrics,
+                                        gpui::GlyphEdgeEnhancement::None,
+                                        None,
+                                        window,
+                                        cx,
+                                    )
+                                },
                             );
                         });
                     }
@@ -1317,22 +1472,29 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                 for rect in &layout.backgrounds {
                     paint_terminal_rect(rect, row_origin(rect.row), &self.metrics, window);
                 }
-                for cached_row in &layout.cached_rows {
-                    for rect in &cached_row.layout.backgrounds {
-                        paint_terminal_row_rect(
-                            cached_row.row,
-                            rect,
-                            transition_colors,
-                            live_terminal_background,
-                            row_origin(cached_row.row),
-                            &self.metrics,
-                            window,
-                        );
-                    }
-                }
-                for rect in &layout.highlight_backgrounds {
-                    paint_terminal_rect(rect, row_origin(rect.row), &self.metrics, window);
-                }
+                layers.backgrounds.paint(
+                    window,
+                    1,
+                    |_| stable,
+                    |_, window| {
+                        for cached_row in &layout.cached_rows {
+                            for rect in &cached_row.layout.backgrounds {
+                                paint_terminal_row_rect(
+                                    cached_row.row,
+                                    rect,
+                                    transition_colors,
+                                    live_terminal_background,
+                                    row_origin(cached_row.row),
+                                    &self.metrics,
+                                    window,
+                                );
+                            }
+                        }
+                        for rect in &layout.highlight_backgrounds {
+                            paint_terminal_rect(rect, row_origin(rect.row), &self.metrics, window);
+                        }
+                    },
+                );
                 for image in layout
                     .images
                     .iter()
@@ -1340,10 +1502,10 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                 {
                     paint_terminal_image(image, origin, &self.metrics, window, cx);
                 }
-                for rect in &layout.selection_matches {
+                for rect in &interaction.selection_matches {
                     paint_terminal_rect(rect, row_origin(rect.row), &self.metrics, window);
                 }
-                for rect in &layout.search_matches {
+                for rect in &interaction.search.rects {
                     paint_terminal_rect(rect, row_origin(rect.row), &self.metrics, window);
                 }
                 for overlay in &layout.command_mark_overlays {
@@ -1356,48 +1518,12 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                         window,
                     );
                 }
-                for rect in &layout.selections {
+                for rect in &interaction.selections {
                     paint_terminal_rect(rect, row_origin(rect.row), &self.metrics, window);
-                }
-                for cached_row in &layout.cached_rows {
-                    for rect in &cached_row.layout.selections {
-                        paint_terminal_row_rect(
-                            cached_row.row,
-                            rect,
-                            transition_colors,
-                            live_terminal_background,
-                            row_origin(cached_row.row),
-                            &self.metrics,
-                            window,
-                        );
-                    }
                 }
                 if let Some((trail, update)) = cursor_trail {
                     paint_cursor_trail(trail, pinned_origin, window, update);
                 }
-                let glyph_edge_mode = if cfg!(target_os = "macos")
-                    && !self.transparent_background
-                    && layout.images.is_empty()
-                {
-                    let bg_l = terminal_background(&self.theme).l;
-                    if bg_l >= 0.8 {
-                        gpui::GlyphEdgeEnhancement::LightBackground
-                    } else if bg_l <= 0.25 {
-                        gpui::GlyphEdgeEnhancement::DarkBackground
-                    } else {
-                        gpui::GlyphEdgeEnhancement::None
-                    }
-                } else {
-                    gpui::GlyphEdgeEnhancement::None
-                };
-                let glyph_edge_exclusions = (glyph_edge_mode != gpui::GlyphEdgeEnhancement::None)
-                    .then(|| {
-                        layout.glyph_edge_exclusions(
-                            self.snapshot.lines.len(),
-                            self.snapshot.cols,
-                            self.command_mark_decorations,
-                        )
-                    });
                 if !layout.text_runs.is_empty() || !layout.cached_rows.is_empty() {
                     // Establish one viewport-scoped layer for all visible terminal rows so GPUI
                     // can batch glyphs, underlines, and box-drawing quads across rows instead of
@@ -1409,7 +1535,7 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                                 at,
                                 &self.metrics,
                                 glyph_edge_mode,
-                                glyph_edge_exclusions.as_deref(),
+                                glyph_edge_exclusions,
                                 window,
                                 cx,
                             );
@@ -1421,21 +1547,35 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                         } else {
                             paint_runs(&layout.text_runs, origin);
                         }
-                        for cached_row in &layout.cached_rows {
-                            paint_cached_text_runs_in_layer(
-                                cached_row.row,
-                                &cached_row.layout.text_runs,
-                                row_origin(cached_row.row),
-                                &self.metrics,
-                                glyph_edge_mode,
-                                glyph_edge_exclusions.as_deref(),
-                                transition_colors,
-                                self.dilation_settle_row,
-                                live_terminal_background,
-                                window,
-                                cx,
-                            );
-                        }
+                        replayed = layers.text.paint(
+                            window,
+                            layout.cached_rows.len(),
+                            |index| {
+                                same_geometry && !interaction.damage[layout.cached_rows[index].row]
+                            },
+                            |index, window| {
+                                let cached_row = &layout.cached_rows[index];
+                                let hover = interaction
+                                    .hover
+                                    .as_ref()
+                                    .filter(|link| link.row == cached_row.row)
+                                    .map_or(&[][..], |_| interaction.link_spans.as_slice());
+                                paint_cached_text_runs_in_layer(
+                                    cached_row.row,
+                                    &cached_row.layout.text_runs,
+                                    hover,
+                                    row_origin(cached_row.row),
+                                    &self.metrics,
+                                    glyph_edge_mode,
+                                    glyph_edge_exclusions,
+                                    transition_colors,
+                                    self.dilation_settle_row,
+                                    live_terminal_background,
+                                    window,
+                                    cx,
+                                );
+                            },
+                        );
                     });
                 }
                 // A block inverts the existing glyph before IME, suggestions
@@ -1541,7 +1681,7 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
         }
         if (self.scrollbar_visible || self.scrollbar_opacity > 0.001)
             && self.scrollbar_opacity > 0.001
-            && let Some(scrollbar) = layout.scrollbar
+            && let Some(scrollbar) = self.scrollbar_for_frame()
         {
             paint_scrollbar(
                 scrollbar,
@@ -1557,7 +1697,7 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
         let marker_x = terminal_scrollbar_x_for_viewport(grid_viewport_width);
         let marker_height = SEARCH_SCROLLBAR_MARKER_HEIGHT
             .min(self.viewport_rows as f32 * self.metrics.line_height_f32());
-        for &(top, selected) in &layout.search_scrollbar_markers {
+        for &(top, selected) in &interaction.search.markers {
             let color = if selected {
                 self.theme.tokens.ui.accent
             } else {
@@ -1586,8 +1726,20 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                 window,
             );
         }
-        if let (Some(started), Some(cache)) = (paint_started, &self.layout_cache) {
-            cache.borrow_mut().record_paint_duration(started.elapsed());
+        if let Some(cache) = &self.layout_cache {
+            let mut cache = cache.borrow_mut();
+            if let Some(started) = paint_started {
+                cache.record_paint_duration(started.elapsed());
+                cache.performance.text_rows_replayed += replayed as u64;
+                cache.performance.text_rows_painted += (layout.cached_rows.len() - replayed) as u64;
+            }
+            if cache
+                .last_frame
+                .as_ref()
+                .is_some_and(|(_, frame)| Arc::ptr_eq(frame, layout))
+            {
+                cache.paint = Some(layers);
+            }
         }
     }
 }

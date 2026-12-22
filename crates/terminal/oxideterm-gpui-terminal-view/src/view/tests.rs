@@ -80,6 +80,109 @@ fn cell_drawing_neighbors_share_the_same_fractional_grid_edge(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn split_pane_replay_keeps_static_rows_when_hover_enters_and_leaves(cx: &mut TestAppContext) {
+    use crate::{
+        TerminalLayoutCache,
+        element::TerminalElement,
+        links::{TerminalLinkKind, TerminalLinkRange},
+    };
+    use gpui::{ParentElement, Styled, div};
+
+    // Exercise the actual window scene: a layout cache hit alone cannot detect
+    // replaying the wrong pane's primitive offsets or a stale link underline.
+    struct Split {
+        panes: [Rc<RefCell<TerminalLayoutCache>>; 2],
+        snapshot: oxideterm_terminal_emulator::TerminalSnapshot,
+        hover: bool,
+    }
+    impl gpui::Render for Split {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let mut root = div().size_full().flex();
+            for (index, cache) in self.panes.iter().enumerate() {
+                let hovered = (index == 0 && self.hover).then(|| TerminalLinkRange {
+                    row: 0,
+                    start_col: 1,
+                    end_col: 4,
+                    target: "action".into(),
+                    kind: TerminalLinkKind::Trigger,
+                    detected_path_row_signature: None,
+                });
+                root = root.child(
+                    TerminalElement::<TerminalView>::new(
+                        self.snapshot.clone(),
+                        None,
+                        test_metrics(),
+                        false,
+                        None,
+                        None,
+                        Vec::new(),
+                        None,
+                        hovered,
+                        None,
+                    )
+                    .performance_metrics_enabled(true)
+                    .layout_cache(cache.clone()),
+                );
+            }
+            root
+        }
+    }
+    let mut term = crate::tests::emulator(20, 3);
+    let _ = term.feed_bytes(b"alpha\r\nbeta\r\ngamma");
+    let panes: [Rc<RefCell<TerminalLayoutCache>>; 2] = Default::default();
+    let (view, cx) = cx.add_window_view(|_, _| Split {
+        panes: panes.clone(),
+        snapshot: term.snapshot(),
+        hover: false,
+    });
+    cx.update(|window, app| window.draw(app).clear(app));
+    for hover in [true, false] {
+        let before = panes.each_ref().map(|cache| cache.borrow().performance());
+        view.update(cx, |split, cx| {
+            split.hover = hover;
+            cx.notify();
+        });
+        cx.update(|window, app| {
+            window.draw(app).clear(app);
+            let underlines = window.painted_underlines();
+            assert_eq!(underlines.len(), usize::from(hover));
+            if hover {
+                let clip = underlines[0].content_mask.bounds;
+                assert_eq!(clip.left().0, 8. * window.scale_factor());
+                assert_eq!(clip.size.width.0, 24. * window.scale_factor());
+            }
+        });
+        for (index, cache) in panes.iter().enumerate() {
+            let after = cache.borrow().performance();
+            assert_eq!(after.text_frames_built, before[index].text_frames_built);
+            assert_eq!(
+                after.text_rows_painted - before[index].text_rows_painted,
+                u64::from(index == 0)
+            );
+            assert!(
+                after.text_rows_replayed - before[index].text_rows_replayed >= 2 + index as u64
+            );
+        }
+    }
+    let before = panes.each_ref().map(|cache| cache.borrow().performance());
+    view.update(cx, |split, cx| {
+        let _ = term.feed_bytes(b"!");
+        split.snapshot = term.snapshot();
+        cx.notify();
+    });
+    cx.update(|window, app| window.draw(app).clear(app));
+    for (index, cache) in panes.iter().enumerate() {
+        let after = cache.borrow().performance();
+        assert_eq!(after.text_rows_painted - before[index].text_rows_painted, 1);
+        assert!(after.text_rows_replayed - before[index].text_rows_replayed >= 2);
+    }
+}
+
+#[gpui::test]
 fn pane_search_navigates_from_scrollback_without_sending_query_or_keys(cx: &mut TestAppContext) {
     let (view, cx) =
         cx.add_window_view(|_, cx| TerminalView::new(Default::default(), test_metrics(), cx));

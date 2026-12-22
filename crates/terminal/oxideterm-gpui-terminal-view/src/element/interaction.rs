@@ -1,0 +1,409 @@
+use super::*;
+use std::ops::Range;
+
+// One cache per terminal surface, independent of the window and other splits.
+// Weak identities prevent an allocator address from masquerading as a cache hit.
+#[derive(Default)]
+pub(super) struct PanePaintCache {
+    pub base: Weak<TerminalElementLayout>,
+    pub interaction: InteractionLayers,
+    pub rows: Vec<Weak<TerminalRowLayout>>,
+    pub geometry: Option<(
+        gpui::Point<Pixels>,
+        gpui::Point<Pixels>,
+        gpui::GlyphEdgeEnhancement,
+        bool,
+        Option<usize>,
+        [Pixels; 2],
+    )>,
+    pub text: gpui::PaintSegments,
+    pub timestamps: gpui::PaintSegments,
+    pub timestamp_origin: Option<gpui::Point<Pixels>>,
+    pub backgrounds: gpui::PaintSegments,
+    pub edges: Vec<Vec<bool>>,
+}
+
+#[derive(Default)]
+pub(super) struct InteractionLayers {
+    pub selections: Vec<TerminalRect>,
+    pub selection_matches: Vec<TerminalRect>,
+    pub search: SearchOverlay,
+    pub hover: Option<TerminalLinkRange>,
+    pub link_spans: Vec<Range<usize>>,
+    pub damage: Vec<bool>,
+    selection: Option<TerminalSelection>,
+    spans: Option<Vec<TerminalSelectionRange>>,
+    selection_color: Option<Hsla>,
+    highlight_key: Option<u64>,
+    paths: bool,
+}
+
+#[derive(Default)]
+pub(super) struct SearchOverlay {
+    pub rects: Vec<TerminalRect>,
+    pub markers: Vec<(f32, bool)>,
+    result_ids: Vec<usize>,
+    source: Option<Weak<[TerminalSearchMatch]>>,
+    overview: Option<Weak<[TerminalSearchMatch]>>,
+    overview_geometry: Option<(usize, usize, f32)>,
+    query: Option<u64>,
+    selected: Option<usize>,
+    marker: Option<usize>,
+}
+
+fn changed(
+    source: &mut Option<Weak<[TerminalSearchMatch]>>,
+    matches: &Arc<[TerminalSearchMatch]>,
+) -> bool {
+    if matches.is_empty() {
+        return source.take().is_some();
+    }
+    if source
+        .as_ref()
+        .is_some_and(|s| std::ptr::eq(s.as_ptr(), Arc::as_ptr(matches)))
+    {
+        return false;
+    }
+    *source = Some(Arc::downgrade(matches));
+    true
+}
+
+impl SearchOverlay {
+    fn update<H: 'static>(
+        &mut self,
+        view: &TerminalElement<H>,
+        rows: Range<usize>,
+        new_frame: bool,
+        damage: &mut [bool],
+    ) {
+        let snapshot = &view.snapshot;
+        let selected = view.selected_search_match;
+        let mut key = new_cache_key_hasher();
+        view.search_matches_precomputed.hash(&mut key);
+        view.search_query.hash(&mut key);
+        view.scrollbar_search_matches.is_some().hash(&mut key);
+        let key = key.finish();
+        let rebuild =
+            changed(&mut self.source, &view.search_matches) || new_frame || self.query != Some(key);
+        if rebuild {
+            self.query = Some(key);
+            if !new_frame {
+                for r in &self.rects {
+                    damage[r.row] = true;
+                }
+            }
+            self.rects.clear();
+            self.result_ids.clear();
+            if !view.search_matches_precomputed && view.search_matches.is_empty() {
+                self.rects = map_rects_to_visual(
+                    snapshot,
+                    view.bidi_enabled,
+                    search_match_rects_for_rows(snapshot, view.search_query.as_deref(), rows),
+                );
+            } else {
+                let offset = if view.scrollbar_search_matches.is_some() {
+                    0
+                } else {
+                    snapshot.display_offset
+                };
+                rows::visit_visual_rects(
+                    snapshot,
+                    view.bidi_enabled,
+                    layout::indexed_matches(&view.search_matches, offset, rows, selected),
+                    |index, rect| {
+                        self.result_ids.push(index);
+                        self.rects.push(rect);
+                    },
+                );
+            }
+            for r in &self.rects {
+                damage[r.row] = true;
+            }
+        } else if self.selected != selected {
+            // A result can wrap and can split again under bidi reordering.
+            for index in [self.selected, selected].into_iter().flatten() {
+                let start = self.result_ids.partition_point(|&id| id < index);
+                let end = self.result_ids.partition_point(|&id| id <= index);
+                for rect in &mut self.rects[start..end] {
+                    rect.color = layout::search_color(selected == Some(index));
+                }
+            }
+        }
+        self.selected = selected;
+        let history = snapshot.scrollback_lines;
+        let height = view.viewport_rows as f32 * view.metrics.line_height_f32();
+        let (matches, marker) = view
+            .scrollbar_search_matches
+            .as_ref()
+            .map(|(hits, index)| (hits, *index))
+            .unwrap_or((&view.search_matches, selected));
+        if view.search_query.as_deref().is_none_or(str::is_empty)
+            || matches.is_empty()
+            || height <= 0.0
+        {
+            self.overview = None;
+            self.markers.clear();
+        } else if changed(&mut self.overview, matches)
+            || self.overview_geometry != Some((history, view.viewport_rows, height))
+        {
+            self.markers =
+                search_scrollbar_markers(matches, history, view.viewport_rows, height, marker);
+            self.overview_geometry = Some((history, view.viewport_rows, height));
+        } else if self.marker != marker {
+            for index in [self.marker, marker].into_iter().flatten() {
+                if let Some(found) = matches.get(index) {
+                    let top = layout::marker_top(found.line, history, view.viewport_rows, height);
+                    if let Ok(at) = self.markers.binary_search_by(|(y, _)| y.total_cmp(&top)) {
+                        self.markers[at].1 = marker == Some(index);
+                    }
+                }
+            }
+        }
+        self.marker = marker;
+    }
+}
+
+impl<H: 'static> TerminalElement<H> {
+    pub(super) fn scrollbar_for_frame(&self) -> Option<TerminalScrollbar> {
+        self.scrollbar_override.or_else(|| {
+            terminal_scrollbar_for_viewport_display_offset(
+                &self.snapshot,
+                &self.metrics,
+                self.viewport_rows,
+                self.scrollbar_display_offset,
+            )
+        })
+    }
+
+    fn selection_span(
+        &self,
+        selection: Option<TerminalSelection>,
+        row: usize,
+    ) -> Option<Range<usize>> {
+        let selection = selection?;
+        let line = row as i32 - self.snapshot.display_offset as i32;
+        let (first, last) = selection.normalized();
+        if !(first.line..=last.line).contains(&line) {
+            return None;
+        }
+        let cells = &self.snapshot.lines.get(row)?.cells;
+        let (start, end) = if selection.mode == crate::selection::TerminalSelectionMode::Block {
+            (
+                first.col.min(last.col),
+                first.col.max(last.col).saturating_add(1),
+            )
+        } else {
+            (
+                if first.line == line { first.col } else { 0 },
+                if last.line == line {
+                    last.col.saturating_add(1)
+                } else {
+                    cells.len()
+                },
+            )
+        };
+        let end = end.min(cells.len());
+        (start < end).then_some(start..end)
+    }
+
+    // Only the pointed row can acquire a transient style. Persistent URLs
+    // already have a style in the base. Keep explicit application colors.
+    fn hover_spans(&self, link: &TerminalLinkRange) -> Vec<Range<usize>> {
+        let Some(row) = self.snapshot.lines.get(link.row) else {
+            return vec![];
+        };
+        if link.kind == TerminalLinkKind::Url
+            || (link.kind == TerminalLinkKind::Path
+                && (!self.detect_file_paths_as_links
+                    || row.active_input
+                    || link.detected_path_row_signature != Some(row.signature)))
+        {
+            return vec![];
+        }
+        let persistent = persistent_link_ranges_for_rows(&self.snapshot, link.row..link.row + 1);
+        let visual = self
+            .bidi_enabled
+            .then(|| visual_line_for_row_if_bidi(row))
+            .flatten();
+        let mut spans = Vec::new();
+        for col in link.start_col..link.end_col.min(row.cells.len()) {
+            let cell = &row.cells[col];
+            if (cell.hyperlink().is_none() && !is_link_stylable_cell(cell))
+                || link_should_be_styled(&persistent, None, link.row, col)
+            {
+                continue;
+            }
+            let at = visual
+                .as_ref()
+                .map_or(col, |v| v.visual_col_for_logical_col(col));
+            spans.push(at..at + if cell.wide { 2 } else { 1 });
+        }
+        merge_spans(&mut spans);
+        spans
+    }
+}
+
+// Bidi text may put adjacent logical cells in disjoint visual intervals.
+// Include the leading/trailing blanks and wide spacer cells in selections.
+fn merge_spans(spans: &mut Vec<Range<usize>>) {
+    spans.sort_unstable_by_key(|range| range.start);
+    spans.dedup_by(|next, prev| {
+        if next.start > prev.end {
+            return false;
+        }
+        prev.end = prev.end.max(next.end);
+        true
+    });
+}
+
+impl InteractionLayers {
+    pub(super) fn update<H: 'static>(
+        &mut self,
+        view: &TerminalElement<H>,
+        rows: Range<usize>,
+        new_frame: bool,
+    ) {
+        let rows = rows.start..rows.end.min(view.snapshot.lines.len());
+        self.damage.resize(view.snapshot.lines.len(), false);
+        self.damage.fill(new_frame);
+        let mut key = new_cache_key_hasher();
+        view.selection_highlight_query
+            .as_deref()
+            .map(|q| q.as_str())
+            .hash(&mut key);
+        view.theme.tokens.ui.warning.hash(&mut key);
+        let key = key.finish();
+        if new_frame || self.highlight_key != Some(key) {
+            self.highlight_key = Some(key);
+            let next = map_rects_to_visual(
+                &view.snapshot,
+                view.bidi_enabled,
+                crate::highlight::selection_match_rects(
+                    &view.snapshot,
+                    view.selection_highlight_query.as_ref().map(|q| q.as_str()),
+                    rows.clone(),
+                    rgba((view.theme.tokens.ui.warning << 8) | TRANSIENT_COMMAND_HIGHLIGHT_ALPHA)
+                        .into(),
+                ),
+            );
+            if !new_frame {
+                for r in self.selection_matches.iter().chain(&next) {
+                    self.damage[r.row] = true;
+                }
+            }
+            self.selection_matches = next;
+        }
+        self.search
+            .update(view, rows.clone(), new_frame, &mut self.damage);
+        if new_frame
+            || self.paths != view.detect_file_paths_as_links
+            || self.hover != view.hovered_link
+        {
+            for link in self.hover.iter().chain(view.hovered_link.iter()) {
+                if let Some(dirty) = self.damage.get_mut(link.row) {
+                    *dirty = true;
+                }
+            }
+            self.paths = view.detect_file_paths_as_links;
+            self.hover.clone_from(&view.hovered_link);
+            self.link_spans = self
+                .hover
+                .as_ref()
+                .filter(|link| rows.contains(&link.row))
+                .map_or_else(Vec::new, |link| view.hover_spans(link));
+        }
+        let color = view
+            .transition_colors
+            .as_ref()
+            .map_or(view.theme.selection_background, |t| {
+                t.resolve_row_color(
+                    TerminalTransitionColorKey::SelectionBackground,
+                    t.target_selection_background,
+                    terminal_background(&view.theme),
+                )
+            });
+        let reset = new_frame
+            || self.selection_color != Some(color)
+            || self.spans != view.display_selection_spans;
+        self.selection_color = Some(color);
+        if reset || self.selection != view.selection {
+            if reset {
+                for rect in &self.selections {
+                    if let Some(dirty) = self.damage.get_mut(rect.row) {
+                        *dirty = true;
+                    }
+                }
+                self.selections.clear();
+                self.spans.clone_from(&view.display_selection_spans);
+            }
+            if let Some(spans) = &self.spans {
+                if reset {
+                    let rects = spans
+                        .iter()
+                        .filter_map(|s| {
+                            let row = usize::try_from(s.start_line).ok()?;
+                            (rows.contains(&row) && s.end_col >= s.start_col).then(|| {
+                                TerminalRect {
+                                    row,
+                                    col: s.start_col,
+                                    cells: s.end_col - s.start_col + 1,
+                                    color,
+                                    powerline_cutout: None,
+                                }
+                            })
+                        })
+                        .collect();
+                    self.selections = map_rects_to_visual(&view.snapshot, view.bidi_enabled, rects);
+                    for r in &self.selections {
+                        self.damage[r.row] = true;
+                    }
+                }
+            } else if self.selection.is_some() || view.selection.is_some() {
+                for row in rows {
+                    let span = view.selection_span(view.selection, row);
+                    if span
+                        == (if reset {
+                            None
+                        } else {
+                            view.selection_span(self.selection, row)
+                        })
+                    {
+                        continue;
+                    }
+                    self.damage[row] = true;
+                    let start = self.selections.partition_point(|r| r.row < row);
+                    let end = self.selections.partition_point(|r| r.row <= row);
+                    self.selections.drain(start..end);
+                    let Some(span) = span else { continue };
+                    let line = &view.snapshot.lines[row];
+                    let rect = |span: Range<usize>| TerminalRect {
+                        row,
+                        col: span.start,
+                        cells: span.len(),
+                        color,
+                        powerline_cutout: None,
+                    };
+                    if let Some(visual) = view
+                        .bidi_enabled
+                        .then(|| visual_line_for_row_if_bidi(line))
+                        .flatten()
+                    {
+                        let mut ranges = span
+                            .map(|col| {
+                                let left = visual.visual_col_for_logical_col(col);
+                                left..left + 1 + usize::from(line.cells[col].wide)
+                            })
+                            .collect::<Vec<_>>();
+                        merge_spans(&mut ranges);
+                        self.selections
+                            .splice(start..start, ranges.into_iter().map(rect));
+                    } else {
+                        let end = span.end + usize::from(line.cells[span.end - 1].wide);
+                        self.selections.insert(start, rect(span.start..end));
+                    }
+                }
+            }
+            self.selection = view.selection;
+        }
+    }
+}

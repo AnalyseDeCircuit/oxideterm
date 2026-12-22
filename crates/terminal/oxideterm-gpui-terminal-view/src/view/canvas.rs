@@ -110,6 +110,10 @@ impl TerminalView {
     fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focused =
             self.focus.is_focused(window) && window.is_window_active() && window.is_visible();
+        if !window.is_visible() {
+            self.layout.borrow_mut().clear();
+            self.cursor_layer = None;
+        }
         if self.focused == focused {
             return;
         }

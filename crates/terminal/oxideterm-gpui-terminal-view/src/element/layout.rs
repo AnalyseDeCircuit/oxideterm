@@ -34,6 +34,20 @@ pub fn terminal_scrollbar_for_viewport_display_offset(
     })
 }
 
+pub(super) fn marker_top(
+    line: i32,
+    history: usize,
+    viewport_rows: usize,
+    track_height: f32,
+) -> f32 {
+    let last = history.saturating_add(viewport_rows).saturating_sub(1);
+    let line = (history as i64 + i64::from(line)).clamp(0, last as i64);
+    let height = SEARCH_SCROLLBAR_MARKER_HEIGHT.min(track_height);
+    let travel = track_height - height;
+    let top = line as f32 / last.max(1) as f32 * travel;
+    ((top / height).round() * height).min(travel)
+}
+
 pub fn search_scrollbar_markers(
     matches: &[TerminalSearchMatch],
     history: usize,
@@ -45,22 +59,15 @@ pub fn search_scrollbar_markers(
     if total_lines == 0 || track_height <= 0.0 || matches.is_empty() {
         return Vec::new();
     }
-    let marker_height = SEARCH_SCROLLBAR_MARKER_HEIGHT.min(track_height);
-    let travel = track_height - marker_height;
     let mut positions = std::collections::BTreeMap::new();
     for (index, found) in matches.iter().enumerate() {
-        // Search lines are relative to the live screen, not the scrolled viewport.
-        // Folded matches retain their mapped start line even when ranges are hidden.
-        let line =
-            (history as i64 + i64::from(found.line)).clamp(0, total_lines.saturating_sub(1) as i64);
-        let top = line as f32 / total_lines.saturating_sub(1).max(1) as f32 * travel;
-        let bucket = (top / marker_height).round() as usize;
-        let selected = positions.entry(bucket).or_insert(false);
-        *selected |= selected_match == Some(index);
+        // Positions are non-negative, so bit order is also numeric order.
+        let key = marker_top(found.line, history, viewport_rows, track_height).to_bits();
+        *positions.entry(key).or_insert(false) |= selected_match == Some(index);
     }
     positions
         .into_iter()
-        .map(|(bucket, selected)| ((bucket as f32 * marker_height).min(travel), selected))
+        .map(|(top, selected)| (f32::from_bits(top), selected))
         .collect()
 }
 
@@ -192,16 +199,31 @@ pub fn search_match_rects_for_rows(
     rects
 }
 
+pub(super) fn search_color(selected: bool) -> gpui::Hsla {
+    rgba(if selected { 0xffdd8899 } else { 0xffcc6644 }).into()
+}
+
 pub fn visible_search_match_rects(
     matches: &[TerminalSearchMatch],
     display_offset: usize,
     rows: Range<usize>,
     selected_match: Option<usize>,
 ) -> Vec<TerminalRect> {
+    indexed_matches(matches, display_offset, rows, selected_match)
+        .map(|(_, rect)| rect)
+        .collect()
+}
+
+pub(super) fn indexed_matches(
+    matches: &[TerminalSearchMatch],
+    display_offset: usize,
+    rows: Range<usize>,
+    selected_match: Option<usize>,
+) -> impl Iterator<Item = (usize, TerminalRect)> + '_ {
     matches
         .iter()
         .enumerate()
-        .flat_map(|(index, search_match)| {
+        .flat_map(move |(index, search_match)| {
             let rows = rows.clone();
             search_match.ranges.iter().filter_map(move |range| {
                 let row = (range.line + display_offset as i32).try_into().ok()?;
@@ -209,20 +231,18 @@ pub fn visible_search_match_rects(
                     return None;
                 }
 
-                Some(TerminalRect {
-                    row,
-                    col: range.start_col,
-                    cells: range.end_col.saturating_sub(range.start_col),
-                    powerline_cutout: None,
-                    color: if selected_match == Some(index) {
-                        rgba(0xffdd8899).into()
-                    } else {
-                        rgba(0xffcc6644).into()
+                Some((
+                    index,
+                    TerminalRect {
+                        row,
+                        col: range.start_col,
+                        cells: range.end_col.saturating_sub(range.start_col),
+                        powerline_cutout: None,
+                        color: search_color(selected_match == Some(index)),
                     },
-                })
+                ))
             })
         })
-        .collect()
 }
 
 pub fn terminal_content_bounds_for_rows(
