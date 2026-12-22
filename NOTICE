@@ -89,6 +89,12 @@ Debian and RPM packages recommend the corresponding system loaders. The
 AppImage does not bundle system GPU loaders or drivers; the host or virtual
 machine must provide a compatible graphics stack.
 
+SuppaFTP
+Copyright (c) 2015 The rust-ftp Developers.
+OxideTerm uses a patched copy of suppaftp 12.0.0 under the MIT license.
+The source and patch record are in crates/vendor/suppaftp. The upstream
+license is shipped as SUPPAFTP-LICENSE-MIT.
+
 Russh
 Copyright 2016 Pierre-Étienne Meunier.
 Copyright 2024-2026 Eugeny contributors and Russh contributors.

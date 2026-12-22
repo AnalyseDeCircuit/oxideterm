@@ -27,6 +27,7 @@ pub enum ConnectStage {
     Greeting,
     ExplicitTls,
     Login,
+    DataProtection,
     Binary,
     Passive,
     Features,
@@ -38,7 +39,8 @@ impl std::fmt::Display for ConnectStage {
         f.write_str(match self {
             Self::Network => "TCP",
             Self::Greeting => "FTP",
-            Self::ExplicitTls => "AUTH TLS / PBSZ / PROT",
+            Self::ExplicitTls => "AUTH TLS",
+            Self::DataProtection => "PBSZ 0 / PROT P",
             Self::Login => "USER / PASS",
             Self::Binary => "TYPE I",
             Self::Passive => "EPSV",
@@ -167,24 +169,29 @@ impl FtpSession {
                     })
                 });
             if options.security == Security::ExplicitTls {
-                // suppaftp negotiates AUTH TLS, PBSZ and PROT before handing back the
-                // protected stream. A rejection here is not a rejected password.
+                // Some servers reject PBSZ before login (RFC 4217 §12.1). Only a verified
+                // control connection can reach login, and only PROT P unlocks transfers.
                 stage = ConnectStage::ExplicitTls;
                 let tls = match tls {
                     Some(config) => config,
                     None => system_tls()?,
                 };
-                stream = stream
-                    .into_secure(
+                let control = stream
+                    .into_secure_control(
                         AsyncRustlsConnector::from(tokio_rustls::TlsConnector::from(tls)),
                         &options.host,
                     )
                     .await?;
+                stage = ConnectStage::Login;
+                let control = control.login(&options.username, &options.password).await?;
+                stage = ConnectStage::DataProtection;
+                stream = control.protect_data().await?;
+            } else {
+                stage = ConnectStage::Login;
+                stream
+                    .login(options.username.as_str(), options.password.as_str())
+                    .await?;
             }
-            stage = ConnectStage::Login;
-            stream
-                .login(options.username.as_str(), options.password.as_str())
-                .await?;
             stage = ConnectStage::Binary;
             stream.transfer_type(FileType::Binary).await?;
             stage = ConnectStage::Passive;

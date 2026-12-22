@@ -918,7 +918,7 @@ This section is a review prompt for binary distribution; it does not replace leg
 | strum | 0.28.0 | MIT | https://crates.io/crates/strum |
 | strum_macros | 0.28.0 | MIT | https://crates.io/crates/strum_macros |
 | subtle | 2.6.1 | BSD-3-Clause | https://crates.io/crates/subtle |
-| suppaftp | 12.0.0 | MIT, Apache-2.0 | https://crates.io/crates/suppaftp |
+| suppaftp | 12.0.0 | MIT, Apache-2.0 | vendored in repository |
 | svg_fmt | 0.4.5 | MIT, Apache-2.0 | https://crates.io/crates/svg_fmt |
 | svgtypes | 0.16.1 | Apache-2.0, MIT | https://crates.io/crates/svgtypes |
 | swash | 0.2.7 | Apache-2.0, MIT | https://crates.io/crates/swash |

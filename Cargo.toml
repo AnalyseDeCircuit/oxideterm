@@ -142,6 +142,8 @@ members = [
   "crates/vendor/russh-sftp",
   "crates/vendor/vte",
 ]
+# Keep suppaftp's Docker-based upstream tests outside the application workspace.
+exclude = ["crates/vendor/suppaftp"]
 default-members = ["crates/app/oxideterm-gpui-app"]
 resolver = "2"
 
@@ -163,6 +165,7 @@ ssh-key = { git = "https://github.com/AnalyseDeCircuit/SSH", rev = "b75c7a5de65e
 # `serialport` pins nix 0.26, which predates loongarch64 ioctl constants.
 nix = { git = "https://github.com/AnalyseDeCircuit/nix", rev = "429ae9ae96ddecfca671848dc73207835801b067" }
 russh-sftp = { path = "crates/vendor/russh-sftp" }
+suppaftp = { path = "crates/vendor/suppaftp" }
 vte = { path = "crates/vendor/vte" }
 
 [workspace.package]

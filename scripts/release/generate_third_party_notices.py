@@ -35,6 +35,7 @@ VENDORED_WORKSPACE_PACKAGES = {
     "gpui_platform_web",
     "gpui_renderer_wgpu",
     "gpui_platform_windows",
+    "suppaftp",
     "vte",
     "zed-xim-ctext",
     "zed-xim-parser",
