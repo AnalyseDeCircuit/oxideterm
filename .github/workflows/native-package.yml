@@ -22,6 +22,10 @@ on:
         required: false
         default: true
         type: boolean
+      reuse_run_id:
+        description: 'Optional prior Native Package run id whose successful OxideTerm-* artifacts should be reused (skipping those platforms)'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -34,11 +38,21 @@ jobs:
   validate-release-request:
     name: Validate release request
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
     outputs:
       raw_version: ${{ steps.release_request.outputs.raw_version }}
       release_commit: ${{ steps.release_request.outputs.release_commit }}
       release_tag: ${{ steps.release_request.outputs.release_tag }}
       version: ${{ steps.release_request.outputs.version }}
+      reused_run_id: ${{ steps.reuse_plan.outputs.reused_run_id }}
+      package_matrix: ${{ steps.reuse_plan.outputs.package_matrix }}
+      package_linux_matrix: ${{ steps.reuse_plan.outputs.package_linux_matrix }}
+      run_package: ${{ steps.reuse_plan.outputs.run_package }}
+      run_package_linux: ${{ steps.reuse_plan.outputs.run_package_linux }}
+      run_package_loong64: ${{ steps.reuse_plan.outputs.run_package_loong64 }}
+      run_package_riscv64: ${{ steps.reuse_plan.outputs.run_package_riscv64 }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -114,10 +128,98 @@ jobs:
           echo "release_tag=${release_tag}" >> "${GITHUB_OUTPUT}"
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
 
+      - name: Resolve reusable artifacts and target matrices
+        id: reuse_plan
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          INPUT_REUSE_RUN_ID: ${{ inputs.reuse_run_id }}
+        with:
+          script: |
+            const packageTargets = [
+              { label: 'macos-arm64', os: 'macos-15', target: 'aarch64-apple-darwin', xcode: '26.3' },
+              // Cross-compile on Apple Silicon with the universal Xcode macOS SDK;
+              // GitHub's hosted Intel runner is much slower for ThinLTO release builds.
+              { label: 'macos-x64', os: 'macos-15', target: 'x86_64-apple-darwin', xcode: '26.3' },
+              { label: 'windows-x64', os: 'windows-latest', target: 'x86_64-pc-windows-msvc' },
+              { label: 'windows-arm64', os: 'windows-latest', target: 'aarch64-pc-windows-msvc' },
+            ];
+            const linuxTargets = [
+              { label: 'linux-x64', os: 'ubuntu-22.04', target: 'x86_64-unknown-linux-gnu' },
+              // Build inside Debian 11 so both x64 and arm64 packages stay within
+              // glibc 2.31 for Kylin V10 SP1/V11, UOS, openEuler, and Debian 11+.
+              { label: 'linux-arm64', os: 'ubuntu-22.04-arm', target: 'aarch64-unknown-linux-gnu' },
+            ];
+            const knownLabels = new Set([
+              ...packageTargets.map((t) => t.label),
+              ...linuxTargets.map((t) => t.label),
+              'linux-loong64',
+              'linux-riscv64',
+            ]);
+
+            const rawRunId = (process.env.INPUT_REUSE_RUN_ID || '').trim();
+            const reused = new Set();
+            if (rawRunId) {
+              if (!/^[0-9]+$/.test(rawRunId)) {
+                core.setFailed(`reuse_run_id must be a numeric workflow run id, got: ${rawRunId}`);
+                return;
+              }
+              const runId = Number(rawRunId);
+              const { data: run } = await github.rest.actions.getWorkflowRun({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                run_id: runId,
+              });
+              if (!String(run.path || '').endsWith('/native-package.yml')) {
+                core.setFailed(`Run ${rawRunId} belongs to ${run.path}, not native-package.yml.`);
+                return;
+              }
+              const artifacts = await github.paginate(
+                github.rest.actions.listWorkflowRunArtifacts,
+                {
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  run_id: runId,
+                  per_page: 100,
+                },
+              );
+              for (const artifact of artifacts) {
+                if (artifact.expired) {
+                  continue;
+                }
+                const match = /^OxideTerm-(.+)$/.exec(artifact.name);
+                if (match && knownLabels.has(match[1])) {
+                  reused.add(match[1]);
+                }
+              }
+              if (reused.size === 0) {
+                core.setFailed(`Run ${rawRunId} has no unexpired OxideTerm-* platform artifacts to reuse.`);
+                return;
+              }
+              core.info(`Reusing artifacts from run ${rawRunId}: ${[...reused].sort().join(', ')}`);
+            }
+
+            const pendingPackage = packageTargets.filter((t) => !reused.has(t.label));
+            const pendingLinux = linuxTargets.filter((t) => !reused.has(t.label));
+            const runPackage = pendingPackage.length > 0;
+            const runPackageLinux = pendingLinux.length > 0;
+            const runLoong64 = !reused.has('linux-loong64');
+            const runRiscv64 = !reused.has('linux-riscv64');
+
+            // GitHub Actions rejects empty matrix.include arrays even when the job's
+            // `if` skips it, so pass a valid single-entry placeholder when skipped.
+            core.setOutput('reused_run_id', rawRunId);
+            core.setOutput('package_matrix', JSON.stringify(runPackage ? pendingPackage : [packageTargets[0]]));
+            core.setOutput('package_linux_matrix', JSON.stringify(runPackageLinux ? pendingLinux : [linuxTargets[0]]));
+            core.setOutput('run_package', String(runPackage));
+            core.setOutput('run_package_linux', String(runPackageLinux));
+            core.setOutput('run_package_loong64', String(runLoong64));
+            core.setOutput('run_package_riscv64', String(runRiscv64));
+
   # ── macOS / Windows package matrix (arm64 + x64) ────────────────────────
   package:
     name: Package ${{ matrix.label }}
     needs: validate-release-request
+    if: needs.validate-release-request.outputs.run_package == 'true'
     runs-on: ${{ matrix.os }}
     permissions:
       actions: write
@@ -125,23 +227,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - label: macos-arm64
-            os: macos-15
-            target: aarch64-apple-darwin
-            xcode: '26.3'
-          - label: macos-x64
-            # Cross-compile on Apple Silicon with the universal Xcode macOS SDK;
-            # GitHub's hosted Intel runner is much slower for ThinLTO release builds.
-            os: macos-15
-            target: x86_64-apple-darwin
-            xcode: '26.3'
-          - label: windows-x64
-            os: windows-latest
-            target: x86_64-pc-windows-msvc
-          - label: windows-arm64
-            os: windows-latest
-            target: aarch64-pc-windows-msvc
+        include: ${{ fromJson(needs.validate-release-request.outputs.package_matrix) }}
 
     steps:
       - name: Checkout repository
@@ -447,6 +533,7 @@ jobs:
   package-linux:
     name: Package ${{ matrix.label }}
     needs: validate-release-request
+    if: needs.validate-release-request.outputs.run_package_linux == 'true'
     runs-on: ${{ matrix.os }}
     container:
       image: python:3.12-bullseye
@@ -456,15 +543,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - label: linux-x64
-            os: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-          - label: linux-arm64
-            # Build inside Debian 11 so both x64 and arm64 packages stay within
-            # glibc 2.31 for Kylin V10 SP1/V11, UOS, openEuler, and Debian 11+.
-            os: ubuntu-22.04-arm
-            target: aarch64-unknown-linux-gnu
+        include: ${{ fromJson(needs.validate-release-request.outputs.package_linux_matrix) }}
 
     steps:
       - name: Checkout repository
@@ -579,6 +658,7 @@ jobs:
   package-linux-loong64:
     name: Package linux-loong64
     needs: validate-release-request
+    if: needs.validate-release-request.outputs.run_package_loong64 == 'true'
     runs-on: ubuntu-latest
     container:
       image: linuxdeepin/deepin:crimson-amd64-v1.6.0
@@ -725,6 +805,7 @@ jobs:
   package-linux-riscv64:
     name: Package linux-riscv64
     needs: validate-release-request
+    if: needs.validate-release-request.outputs.run_package_riscv64 == 'true'
     runs-on: ubuntu-latest
     container:
       image: debian:trixie
@@ -836,8 +917,18 @@ jobs:
       - package-linux-loong64
       - package-linux-riscv64
     runs-on: ubuntu-latest
-    if: inputs.upload_release
+    # Allow upstream packaging jobs that were skipped because their artifacts are
+    # reused from reuse_run_id, while still blocking on any failed/cancelled job.
+    if: >-
+      always() &&
+      inputs.upload_release &&
+      needs.validate-release-request.result == 'success' &&
+      (needs.package.result == 'success' || needs.package.result == 'skipped') &&
+      (needs.package-linux.result == 'success' || needs.package-linux.result == 'skipped') &&
+      (needs.package-linux-loong64.result == 'success' || needs.package-linux-loong64.result == 'skipped') &&
+      (needs.package-linux-riscv64.result == 'success' || needs.package-linux-riscv64.result == 'skipped')
     permissions:
+      actions: read
       contents: write
     outputs:
       tag: ${{ steps.release_meta.outputs.tag }}
@@ -849,7 +940,43 @@ jobs:
         with:
           ref: ${{ needs.validate-release-request.outputs.release_commit }}
 
-      - name: Download package artifacts
+      - name: Download reused package artifacts from prior run
+        if: needs.validate-release-request.outputs.reused_run_id != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          run-id: ${{ needs.validate-release-request.outputs.reused_run_id }}
+          github-token: ${{ github.token }}
+          pattern: OxideTerm-*
+          path: dist-release
+          merge-multiple: true
+
+      - name: Verify reused artifact versions match target release
+        if: needs.validate-release-request.outputs.reused_run_id != ''
+        shell: bash
+        env:
+          TARGET_VERSION: ${{ needs.validate-release-request.outputs.version }}
+        run: |
+          set -euo pipefail
+          rpm_version="${TARGET_VERSION//-/\~}"
+          mapfile -t reused_files < <(find dist-release -maxdepth 1 -type f | sort -u)
+          if [[ "${#reused_files[@]}" -eq 0 ]]; then
+            echo "::error::No files downloaded from reuse_run_id." >&2
+            exit 1
+          fi
+          for file in "${reused_files[@]}"; do
+            base="$(basename "${file}")"
+            if [[ "${base}" != "OxideTerm_${TARGET_VERSION}_"* && "${base}" != "OxideTerm_${rpm_version}_"* ]]; then
+              echo "::error::Reused artifact ${base} does not match target version ${TARGET_VERSION}." >&2
+              exit 1
+            fi
+          done
+
+      - name: Download newly built package artifacts
+        if: >-
+          needs.validate-release-request.outputs.run_package == 'true' ||
+          needs.validate-release-request.outputs.run_package_linux == 'true' ||
+          needs.validate-release-request.outputs.run_package_loong64 == 'true' ||
+          needs.validate-release-request.outputs.run_package_riscv64 == 'true'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: OxideTerm-*
