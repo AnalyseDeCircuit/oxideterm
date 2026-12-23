@@ -260,7 +260,7 @@ impl WorkspaceApp {
             active_background: self.workspace_tab_background(true),
             idle_background: self.workspace_tab_background(false),
             translucent,
-            leading_margin: if zen { self.tabbar_left_x(window) } else { 0. },
+            leading_margin: 0.,
             filler: Some(
                 self.render_window_drag_region("workspace-tabbar-drag-region", cx)
                     .on_mouse_down(MouseButton::Right, Self::chrome_menu_listener(cx))
@@ -623,15 +623,9 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn welcome_main_content_width(&self, window: &Window, _: &App) -> f32 {
-        let settings = self.settings_store.settings();
-        let mut available_width = f32::from(window.viewport_size().width);
-        if !settings.sidebar_ui.zen_mode {
-            available_width -= self.tokens.metrics.activity_bar_width;
-            if !self.rails.left.collapsed() {
-                available_width -= self.sidebar_panel_width();
-            }
-            available_width -= self.context_sidebar_occupied_width();
-        }
+        let available_width = f32::from(window.viewport_size().width)
+            - self.rails.left.occupied_width(&self.tokens)
+            - self.rails.right.occupied_width(&self.tokens);
         available_width.max(self.tokens.metrics.min_main_width)
     }
 }

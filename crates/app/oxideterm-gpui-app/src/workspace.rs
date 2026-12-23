@@ -127,7 +127,7 @@ use oxideterm_gpui_platform::{
     window_opacity::{apply_window_opacity, normalized_window_opacity},
 };
 use oxideterm_gpui_shell::{
-    RailSide, RailState, ShellContent, ShellEnvironment, ShellFrameSlots, ShellHost, ShellRequest,
+    RailSide, ShellContent, ShellEnvironment, ShellFrameSlots, ShellHost, ShellRequest,
     WorkspaceRails, WorkspaceShell,
 };
 use oxideterm_gpui_terminal::{
@@ -168,9 +168,8 @@ use oxideterm_session_adapter::{
     terminal_encoding_from_settings as session_terminal_encoding,
 };
 use oxideterm_settings::{
-    AI_SIDEBAR_ABSOLUTE_MAX_WIDTH, AI_SIDEBAR_ABSOLUTE_MIN_WIDTH, BackgroundScope,
-    FrostedGlassMode, GLOBAL_HIGHLIGHT_RULE_SET_ID, HighlightRule, Language, PersistedSettings,
-    SettingsStore, background_images_directory, default_settings_path,
+    BackgroundScope, FrostedGlassMode, GLOBAL_HIGHLIGHT_RULE_SET_ID, HighlightRule, Language,
+    PersistedSettings, SettingsStore, background_images_directory, default_settings_path,
     ensure_bundled_background_image, list_background_images,
 };
 use oxideterm_sftp::{

@@ -124,6 +124,7 @@ impl WorkspaceApp {
 
 #[derive(Clone, Debug)]
 pub(super) struct SftpPresentationRequest {
+    sidebar_generation: Option<u64>,
     node_id: NodeId,
     remote_path: Option<String>,
 }

@@ -265,7 +265,7 @@ impl WorkspaceApp {
             CanvasWindowRequest::NavigateSession(node_id) => {
                 self.active_ssh_node_id = Some(node_id);
                 self.close_session_manager_sidebar_search(cx);
-                self.rails.section = SidebarSection::Sessions;
+                self.set_sidebar_section(SidebarSection::Sessions, cx);
                 cx.notify();
             }
             CanvasWindowRequest::OpenTerminal { node_id, split } => {

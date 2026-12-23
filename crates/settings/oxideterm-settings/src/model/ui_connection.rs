@@ -342,6 +342,18 @@ pub struct SidebarUiState {
     pub session_manual_order: Vec<String>,
     #[serde(default)]
     pub hidden_local_terminal_profile_ids: Vec<String>,
+    #[serde(default)]
+    pub navigation_hidden: bool,
+    #[serde(default)]
+    pub tools_hidden: bool,
+    #[serde(default)]
+    pub navigation_floating: bool,
+    #[serde(default)]
+    pub tools_floating: bool,
+    #[serde(default)]
+    pub context_panel: String,
+    #[serde(default)]
+    pub host_tool: String,
     pub collapsed: bool,
     pub active_section: String,
     pub width: i64,
@@ -364,6 +376,12 @@ impl Default for SidebarUiState {
     fn default() -> Self {
         Self {
             swap_sidebars: false,
+            navigation_hidden: Default::default(),
+            tools_hidden: Default::default(),
+            navigation_floating: Default::default(),
+            tools_floating: Default::default(),
+            context_panel: Default::default(),
+            host_tool: Default::default(),
             collapsed: false,
             active_section: "sessions".to_string(),
             session_sort_order: SessionSortOrder::Default,

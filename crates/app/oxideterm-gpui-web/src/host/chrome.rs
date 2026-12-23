@@ -198,9 +198,26 @@ impl Workspace {
     pub(super) fn toggle_zen(&mut self, cx: &mut Context<Self>) {
         let zen = !self.settings.read(cx).settings(cx).sidebar_ui.zen_mode;
         self.settings.update(cx, |s, cx| {
-            s.edit_preferences(cx, |p| p.sidebar_ui.zen_mode = zen)
+            s.update_sidebar_layout(cx, |ui| ui.zen_mode = zen)
         });
-        self.rails.set_zen_mode(zen, true, &self.tokens);
+        self.dismiss_sidebar_overlay(cx);
+        let settings = self.settings.read(cx).settings(cx);
+        self.rails.restore_layout(
+            &settings.sidebar_ui,
+            settings.ai.enabled || !self.demo,
+            self.demo,
+            &self.tokens,
+        );
+        if !self.demo
+            || !matches!(
+                self.rails.section,
+                SidebarSection::Sessions | SidebarSection::Connections
+            )
+        {
+            self.rails.section = SidebarSection::Sessions;
+        }
+        self.restore_host_tool(cx);
+        self.save_display(cx);
         self.zen_exit.reset();
         self.changed(cx);
     }
@@ -248,22 +265,8 @@ impl Workspace {
         )
     }
 
-    pub(crate) fn occupied_rail_width(&self, cx: &App) -> f32 {
-        if self.settings.read(cx).settings(cx).sidebar_ui.zen_mode {
-            return 0.;
-        }
-        let bar = self.tokens.metrics.activity_bar_width;
-        let left = if self.rails.left.collapsed() {
-            bar
-        } else {
-            bar + self.rails.left.panel_width(&self.tokens)
-        };
-        let right = if self.rails.right.collapsed() {
-            bar
-        } else {
-            bar + self.rails.right.panel_width(&self.tokens)
-        };
-        left + right
+    pub(crate) fn occupied_rail_width(&self, _cx: &App) -> f32 {
+        self.rails.left.occupied_width(&self.tokens) + self.rails.right.occupied_width(&self.tokens)
     }
 
     fn welcome_available_width(&self, w: &Window, cx: &App) -> f32 {

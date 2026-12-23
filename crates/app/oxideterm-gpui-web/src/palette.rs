@@ -20,6 +20,7 @@ use std::rc::Rc;
 pub enum PaletteAction {
     Command(Action),
     ToggleLeftSidebar,
+    ToggleRail(RailSide),
     OpenDeviceFolder,
     ToggleFullscreen,
     TabHistory(bool),
@@ -255,6 +256,8 @@ fn browser_command(command: catalog::Command, demo: bool) -> Option<PaletteActio
         C::OpenBleConnection => PaletteAction::Command(Action::Ble),
         C::OpenConnectionManager => PaletteAction::Command(Action::Catalog),
         C::Settings => PaletteAction::Command(Action::Settings),
+        C::ToggleNavigationRail => PaletteAction::ToggleRail(RailSide::Left),
+        C::ToggleToolsRail => PaletteAction::ToggleRail(RailSide::Right),
         C::ToggleSidebar => PaletteAction::ToggleLeftSidebar,
         C::SplitHorizontal => PaletteAction::Command(Action::Split(SplitDirection::Horizontal)),
         C::SplitVertical => PaletteAction::Command(Action::Split(SplitDirection::Vertical)),
@@ -686,7 +689,11 @@ impl Workspace {
             PaletteAction::AdjacentPane(forward) => self.pane_shortcut(Some(forward), w, cx),
             PaletteAction::ClosePane => self.pane_shortcut(None, w, cx),
             PaletteAction::ToggleLeftSidebar => {
-                self.request(ShellRequest::Toggle(RailSide::Left), w, cx);
+                self.collapse(RailSide::Left, !self.rails.left.collapsed(), cx);
+                self.changed(cx);
+            }
+            PaletteAction::ToggleRail(side) => {
+                self.request(ShellRequest::Toggle(side), w, cx);
             }
             PaletteAction::SelectSidebar(section) => {
                 self.request(ShellRequest::Select(section), w, cx);

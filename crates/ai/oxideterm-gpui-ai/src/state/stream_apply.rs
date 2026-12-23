@@ -344,6 +344,12 @@ impl AiWorkspaceEntity {
                 });
                 self.complete_chat_stream(generation);
                 if !child {
+                    if !self.sidebar_visible
+                        || self.conversation_state.active_conversation_id.as_deref()
+                            != Some(conversation_id)
+                    {
+                        self.unseen_replies.insert(conversation_id.to_owned());
+                    }
                     self.set_conversation_loading(conversation_id, false);
                     if let Some(agent) = agent {
                         self.agents.groups.remove(&agent.group_id);

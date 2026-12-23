@@ -1,5 +1,5 @@
 use crate::{ShellEnvironment, ShellHost, ShellRequest};
-use gpui::{AnyElement, CursorStyle, MouseButton, div, prelude::*, px, rgb, svg};
+use gpui::{AnyElement, CursorStyle, MouseButton, div, prelude::*, px, rgb, rgba, svg};
 use oxideterm_gpui_ui::{
     button::{ButtonRadius, IconButtonOptions, icon_button},
     icons::LucideIcon,
@@ -141,6 +141,13 @@ pub enum RailSide {
 
 impl RailSide {
     // Desktop persists the left rail and panel together, but only the right panel.
+    pub fn opposite(self) -> Self {
+        match self {
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
+        }
+    }
+
     pub fn width_at(self, x: f32, viewport: f32, activity_width: f32) -> f32 {
         match self {
             Self::Left => x,
@@ -168,6 +175,9 @@ pub fn clamp_responsive_sidebar_width(width: f32, viewport: f32, min: f32, max: 
 pub struct RailState {
     side: RailSide,
     width: f32,
+    preferred_width: f32,
+    hidden: bool,
+    floating: bool,
     collapsed: bool,
     mounted: bool,
     resizing: bool,
@@ -176,23 +186,27 @@ pub struct RailState {
 }
 
 impl RailState {
-    pub fn new(
+    fn new(
         side: RailSide,
         width: f32,
         collapsed: bool,
-        visible: bool,
+        hidden: bool,
+        floating: bool,
         tokens: &ThemeTokens,
     ) -> Self {
         let mut rail = Self {
             side,
             width,
+            preferred_width: width,
+            hidden: hidden || floating,
+            floating,
             collapsed,
-            mounted: visible,
+            mounted: false,
             resizing: false,
             generation: 0,
             motion: SidebarMotion::new(0.0),
         };
-        rail.restore(width, collapsed, visible, tokens);
+        rail.reset_visibility(!rail.collapsed(), tokens);
         rail
     }
     pub fn width(&self) -> f32 {
@@ -205,7 +219,54 @@ impl RailState {
         }
     }
     pub fn collapsed(&self) -> bool {
-        self.collapsed
+        self.hidden || self.collapsed
+    }
+
+    pub fn hidden(&self) -> bool {
+        self.hidden
+    }
+    pub fn floating(&self) -> bool {
+        self.floating
+    }
+    pub fn overlay_generation(&self) -> Option<u64> {
+        self.overlay_open().then_some(self.generation)
+    }
+    pub fn overlay_open(&self) -> bool {
+        self.floating && !self.hidden
+    }
+    pub fn occupied_width(&self, tokens: &ThemeTokens) -> f32 {
+        if self.hidden || self.floating {
+            return 0.;
+        }
+        tokens.metrics.activity_bar_width
+            + if self.collapsed {
+                0.
+            } else {
+                self.panel_width(tokens)
+            }
+    }
+
+    pub fn tab_inset(&self, tokens: &ThemeTokens) -> f32 {
+        self.occupied_width(tokens)
+            .max(tokens.metrics.activity_bar_width)
+    }
+
+    pub fn toggle_whole(&mut self, tokens: &ThemeTokens) {
+        self.hidden = !self.hidden;
+        if self.floating {
+            self.collapsed = false;
+        }
+        self.end_resize();
+        self.reset_visibility(!self.collapsed(), tokens);
+    }
+
+    pub fn toggle_pin(&mut self, tokens: &ThemeTokens) {
+        if self.collapsed() {
+            return;
+        }
+        self.floating = !self.floating;
+        self.end_resize();
+        self.reset_visibility(true, tokens);
     }
     pub fn mounted(&self) -> bool {
         self.mounted
@@ -217,13 +278,7 @@ impl RailState {
         self.generation
     }
 
-    pub fn restore(&mut self, width: f32, collapsed: bool, visible: bool, tokens: &ThemeTokens) {
-        self.width = width;
-        self.collapsed = collapsed;
-        self.reset_visibility(visible, tokens);
-    }
-
-    pub fn reset_visibility(&mut self, visible: bool, tokens: &ThemeTokens) {
+    fn reset_visibility(&mut self, visible: bool, tokens: &ThemeTokens) {
         self.generation = self.generation.wrapping_add(1);
         self.mounted = visible;
         self.motion.settle(if visible {
@@ -234,6 +289,12 @@ impl RailState {
     }
 
     pub fn set_collapsed(&mut self, collapsed: bool, tokens: &ThemeTokens) -> u64 {
+        if self.floating || self.hidden {
+            self.hidden = self.floating && collapsed;
+            self.collapsed = !self.floating && collapsed;
+            self.reset_visibility(!collapsed, tokens);
+            return self.generation;
+        }
         self.collapsed = collapsed;
         self.generation = self.generation.wrapping_add(1);
         self.motion.retarget(if collapsed {
@@ -260,6 +321,11 @@ impl RailState {
     }
 
     pub fn set_width(&mut self, width: f32, visible: bool, tokens: &ThemeTokens) -> bool {
+        self.preferred_width = width;
+        self.display_width(width, visible, tokens)
+    }
+
+    fn display_width(&mut self, width: f32, visible: bool, tokens: &ThemeTokens) -> bool {
         if (width - self.width).abs() < f32::EPSILON {
             return false;
         }
@@ -272,10 +338,13 @@ impl RailState {
         true
     }
 
-    pub fn begin_resize(&mut self, width: f32, tokens: &ThemeTokens) {
-        self.generation = self.generation.wrapping_add(1);
+    pub fn begin_resize(&mut self, tokens: &ThemeTokens) {
+        // Only pinned drawers have a pending collapse animation to invalidate.
+        // A drag must not invalidate work started from the same open overlay.
+        if !self.floating {
+            self.generation = self.generation.wrapping_add(1);
+        }
         self.resizing = true;
-        self.width = width;
         self.motion.settle(self.panel_width(tokens));
     }
     pub fn end_resize(&mut self) -> bool {
@@ -294,6 +363,18 @@ impl RailState {
         let left = (side == RailSide::Left) != env.swap_sidebars;
         let width = self.panel_width(&env.tokens);
         let drawer = panel.map(|panel| {
+            let panel = div()
+                .relative()
+                .size_full()
+                .child(panel)
+                .when(!env.zen_mode, |body| {
+                    body.child(pin(side, self.floating, env, cx))
+                })
+                .when(!self.floating, |body| {
+                    body.capture_any_mouse_down(cx.listener(|host, _, window, cx| {
+                        host.request(ShellRequest::DismissOverlay, window, cx);
+                    }))
+                });
             self.motion.retarget(if visible { width } else { 0.0 });
             self.motion.animate_drawer(
                 &env.tokens,
@@ -316,7 +397,7 @@ impl RailState {
                     .into_any_element(),
             )
         });
-        let handle = (visible && !env.zen_mode && !env.chrome_locked).then(|| {
+        let handle = (visible && !env.chrome_locked).then(|| {
             let id = if left {
                 "workspace-left-sidebar-resize-hotzone"
             } else {
@@ -334,12 +415,8 @@ impl RailState {
                 .bottom_0()
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |host, event: &gpui::MouseDownEvent, window, cx| {
-                        host.request(
-                            ShellRequest::BeginResize(side, event.position.x),
-                            window,
-                            cx,
-                        );
+                    cx.listener(move |host, _: &gpui::MouseDownEvent, window, cx| {
+                        host.request(ShellRequest::BeginResize(side), window, cx);
                         window.prevent_default();
                         cx.stop_propagation();
                     }),
@@ -364,12 +441,30 @@ impl RailState {
                 },
             )
         });
-        RailElements { drawer, handle }
+        let floating = self.overlay_open();
+        let content_press = (floating && !env.chrome_locked).then(|| {
+            div()
+                .absolute()
+                .inset_0()
+                .capture_any_mouse_down(cx.listener(|host, _, window, cx| {
+                    host.request(ShellRequest::DismissOverlay, window, cx)
+                }))
+        });
+        RailElements {
+            drawer,
+            handle,
+            floating,
+            content_press,
+            width: env.tokens.metrics.activity_bar_width + if visible { width } else { 0. },
+        }
     }
 }
 
 #[derive(Default)]
 pub struct RailElements {
+    pub(crate) floating: bool,
+    pub(crate) content_press: Option<gpui::Div>,
+    pub(crate) width: f32,
     pub(crate) drawer: Option<AnyElement>,
     pub(crate) handle: Option<AnyElement>,
 }
@@ -379,6 +474,7 @@ pub struct WorkspaceRails {
     pub right: RailState,
     pub section: SidebarSection,
     pub context_panel: ContextSidebarPanel,
+    return_focus: Option<gpui::WeakFocusHandle>,
     section_generation: u64,
     section_transition: Option<(SidebarSection, u64)>,
 }
@@ -395,6 +491,7 @@ impl WorkspaceRails {
             right,
             section,
             context_panel,
+            return_focus: None,
             section_generation: 0,
             section_transition: None,
         }
@@ -402,10 +499,13 @@ impl WorkspaceRails {
 
     pub fn select_section(&mut self, section: SidebarSection, tokens: &ThemeTokens) -> Option<u64> {
         let previous = self.section.panel();
+        if previous != section.panel() {
+            self.left.generation = self.left.generation.wrapping_add(1);
+        }
         self.section = section;
         let panel = section.panel();
         self.section_transition =
-            (!self.left.collapsed && previous != panel && tokens.motion.enabled).then(|| {
+            (!self.left.collapsed() && previous != panel && tokens.motion.enabled).then(|| {
                 self.section_generation = self.section_generation.wrapping_add(1);
                 (panel, self.section_generation)
             });
@@ -445,17 +545,245 @@ impl WorkspaceRails {
         }
     }
 
-    pub fn set_zen_mode(&mut self, zen: bool, right_available: bool, tokens: &ThemeTokens) {
-        for (rail, available) in [(&mut self.left, true), (&mut self.right, right_available)] {
-            if zen {
-                rail.reset_visibility(false, tokens);
-            } else {
-                // Remount at the hidden position; the next frame opens the drawer from zero.
-                rail.generation = rail.generation.wrapping_add(1);
-                rail.mounted = !rail.collapsed && available;
-            }
+    pub fn from_settings(
+        ui: &oxideterm_settings::SidebarUiState,
+        assistant: bool,
+        tools: bool,
+        tokens: &ThemeTokens,
+    ) -> Self {
+        let left = RailState::new(
+            RailSide::Left,
+            ui.width as f32,
+            ui.collapsed,
+            ui.navigation_hidden,
+            ui.navigation_floating || ui.zen_mode,
+            tokens,
+        );
+        let right = RailState::new(
+            RailSide::Right,
+            ui.ai_sidebar_width as f32,
+            ui.ai_sidebar_collapsed,
+            ui.tools_hidden,
+            ui.tools_floating || ui.zen_mode,
+            tokens,
+        );
+        let panel = if assistant && (ui.context_panel == "assistant" || !tools) {
+            ContextSidebarPanel::Assistant
+        } else {
+            ContextSidebarPanel::HostTools
+        };
+        let section = match SidebarSection::from_settings_key(&ui.active_section).panel() {
+            SidebarSection::Forwards => SidebarSection::Sessions,
+            section => section,
+        };
+        Self::new(left, right, section, panel)
+    }
+
+    pub fn restore_layout(
+        &mut self,
+        ui: &oxideterm_settings::SidebarUiState,
+        assistant: bool,
+        tools: bool,
+        tokens: &ThemeTokens,
+    ) {
+        let mut next = Self::from_settings(ui, assistant, tools, tokens);
+        next.left.generation = self.left.generation.wrapping_add(1);
+        next.right.generation = self.right.generation.wrapping_add(1);
+        next.section_generation = self.section_generation.wrapping_add(1);
+        *self = next;
+    }
+    pub fn write_settings(&self, ui: &mut oxideterm_settings::SidebarUiState) {
+        if ui.zen_mode {
+            return;
+        }
+        ui.navigation_floating = self.left.floating;
+        ui.tools_floating = self.right.floating;
+        ui.navigation_hidden = self.left.hidden && !self.left.floating;
+        ui.tools_hidden = self.right.hidden && !self.right.floating;
+        ui.collapsed = self.left.collapsed;
+        ui.ai_sidebar_collapsed = self.right.collapsed;
+        ui.width = self.left.preferred_width.round() as i64;
+        ui.ai_sidebar_width = self.right.preferred_width.round() as i64;
+        ui.active_section = self.section.panel().as_settings_key().into();
+        ui.context_panel = match self.context_panel {
+            ContextSidebarPanel::Assistant => "assistant",
+            ContextSidebarPanel::HostTools => "host_tools",
+        }
+        .into();
+    }
+
+    pub fn tab_row<H: ShellHost>(
+        &self,
+        strip: AnyElement,
+        first: bool,
+        last: bool,
+        env: &ShellEnvironment,
+        cx: &Context<H>,
+    ) -> AnyElement {
+        let left = if env.swap_sidebars {
+            RailSide::Right
+        } else {
+            RailSide::Left
+        };
+        let switch = |side| {
+            let rail = self.rail(side);
+            (rail.hidden || rail.floating).then(|| toggle(side, !rail.hidden, env, cx))
+        };
+        div()
+            .flex_none()
+            .flex()
+            .w_full()
+            .min_w_0()
+            .h(px(env.tokens.metrics.tabbar_height))
+            .when(first, |row| {
+                row.when(env.tab_leading_inset > 0., |row| {
+                    // Extend tabbar chrome and bottom hairline under macOS traffic lights.
+                    row.child(
+                        div()
+                            .flex_none()
+                            .w(px(env.tab_leading_inset))
+                            .h_full()
+                            .when(env.tabbar_visible, |spacer| {
+                                spacer
+                                    .bg(env.chrome_background)
+                                    .border_b_1()
+                                    .border_color(env.divider)
+                            }),
+                    )
+                })
+                .children(switch(left))
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .capture_any_mouse_down(cx.listener(|host, _, w, cx| {
+                        host.request(ShellRequest::DismissOverlay, w, cx);
+                    }))
+                    .child(strip),
+            )
+            .when(last, |row| row.children(switch(left.opposite())))
+            .into_any_element()
+    }
+
+    pub fn remember_focus(&mut self, window: &gpui::Window, cx: &gpui::App) {
+        if self.overlay().is_none() {
+            self.return_focus = window.focused(cx).map(|focus| focus.downgrade());
         }
     }
+
+    pub fn restore_focus(
+        &mut self,
+        fallback: &gpui::FocusHandle,
+        window: &mut gpui::Window,
+        cx: &mut gpui::App,
+    ) {
+        let previous = self.return_focus.take().and_then(|focus| focus.upgrade());
+        window.focus(previous.as_ref().unwrap_or(fallback), cx);
+    }
+
+    pub fn overlay(&self) -> Option<RailSide> {
+        if self.left.overlay_open() {
+            Some(RailSide::Left)
+        } else if self.right.overlay_open() {
+            Some(RailSide::Right)
+        } else {
+            None
+        }
+    }
+
+    pub fn dismiss_overlay(&mut self, tokens: &ThemeTokens) -> Option<RailSide> {
+        let side = self.overlay()?;
+        self.rail_mut(side).toggle_whole(tokens);
+        Some(side)
+    }
+
+    pub fn rail(&self, side: RailSide) -> &RailState {
+        match side {
+            RailSide::Left => &self.left,
+            RailSide::Right => &self.right,
+        }
+    }
+
+    pub fn width_for_drag(
+        &self,
+        side: RailSide,
+        requested: f32,
+        viewport: f32,
+        tokens: &ThemeTokens,
+    ) -> f32 {
+        let m = tokens.metrics;
+        let width = responsive(side, requested, viewport, tokens);
+        let other = match side {
+            RailSide::Left => &self.right,
+            RailSide::Right => &self.left,
+        };
+        let reserved = if self.rail(side).floating {
+            0.
+        } else {
+            m.min_main_width + other.occupied_width(tokens)
+        };
+        let bar = if side == RailSide::Right {
+            m.activity_bar_width
+        } else {
+            0.
+        };
+        width.min((viewport - reserved - bar).max(0.))
+    }
+
+    pub fn fit(&mut self, viewport: f32, tokens: &ThemeTokens) {
+        let m = tokens.metrics;
+        let mut remaining = viewport - m.min_main_width;
+        let mut total = 0.;
+        for rail in [&self.left, &self.right] {
+            if !rail.floating && !rail.hidden {
+                remaining -= m.activity_bar_width;
+                if !rail.collapsed {
+                    total += (responsive(rail.side, rail.preferred_width, viewport, tokens)
+                        - if rail.side == RailSide::Left {
+                            m.activity_bar_width
+                        } else {
+                            0.
+                        })
+                    .max(0.);
+                }
+            }
+        }
+        let scale = if total > 0. {
+            (remaining / total).clamp(0., 1.)
+        } else {
+            1.
+        };
+        for rail in [&mut self.left, &mut self.right] {
+            let mut width = responsive(rail.side, rail.preferred_width, viewport, tokens);
+            let bar = if rail.side == RailSide::Left {
+                m.activity_bar_width
+            } else {
+                0.
+            };
+            if rail.floating {
+                width = width.min((viewport - m.activity_bar_width + bar).max(0.));
+            } else if !rail.collapsed() {
+                width = bar + (width - bar) * scale;
+            }
+            rail.display_width(width, !rail.collapsed(), tokens);
+        }
+    }
+}
+
+fn responsive(side: RailSide, width: f32, viewport: f32, tokens: &ThemeTokens) -> f32 {
+    let (min, max) = match side {
+        RailSide::Left => (
+            tokens.metrics.sidebar_min_width,
+            tokens.metrics.sidebar_max_width,
+        ),
+        RailSide::Right => (
+            oxideterm_settings::AI_SIDEBAR_ABSOLUTE_MIN_WIDTH,
+            oxideterm_settings::AI_SIDEBAR_ABSOLUTE_MAX_WIDTH,
+        ),
+    };
+    clamp_responsive_sidebar_width(width, viewport, min, max)
 }
 
 pub fn sidebar_resize_hotzone_origin(seam: f32) -> f32 {
@@ -516,108 +844,317 @@ pub fn rail_resize_capture<H: ShellHost>(cx: &Context<H>) -> AnyElement {
         .into_any_element()
 }
 
-pub fn activity_rail<H: ShellHost>(
+pub(crate) fn toggle_button<H: ShellHost>(
     side: RailSide,
     visible: bool,
-    body: impl IntoElement,
+    compact: bool,
     env: &ShellEnvironment,
     cx: &Context<H>,
 ) -> AnyElement {
-    let tokens = &env.tokens;
-    let theme = tokens.ui;
-    let left = side == RailSide::Left;
-    let icon = match (left != env.swap_sidebars, visible) {
+    let left = (side == RailSide::Left) != env.swap_sidebars;
+    let icon = match (left, visible) {
         (true, true) => LucideIcon::PanelLeftClose,
         (true, false) => LucideIcon::PanelLeft,
         (false, true) => LucideIcon::PanelRightClose,
         (false, false) => LucideIcon::PanelRight,
     };
+    let t = env.tokens;
+    let dot = !visible && env.attention[usize::from(side == RailSide::Right)];
+    let mut label = env.i18n.t(match (left, visible) {
+        (true, true) => "sidebar.actions.hide_left",
+        (true, false) => "sidebar.actions.show_left",
+        (false, true) => "sidebar.actions.hide_right",
+        (false, false) => "sidebar.actions.show_right",
+    });
+    if dot {
+        label.push_str(" · ");
+        label.push_str(&env.i18n.t("sidebar.actions.attention"));
+    }
+    let button_size = if compact {
+        24.
+    } else {
+        t.metrics.activity_icon_size
+    };
     let glyph = svg()
         .path(icon.path())
-        .size(px(tokens.metrics.sidebar_collapse_icon_size))
-        .text_color(rgb(theme.text_muted));
-    let button = if left {
-        div()
-            .size(px(tokens.metrics.activity_icon_size))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(tokens.radii.md))
-            .cursor_pointer()
-            .id(side.toggle_id())
-            .hover(move |style| style.bg(rgb(theme.bg_hover)))
-            .child(glyph)
+        .size(px(t.metrics.sidebar_collapse_icon_size))
+        .text_color(rgb(t.ui.text_muted));
+    let dot_ring = if compact {
+        rgb(t.ui.bg_elevated)
     } else {
-        icon_button(
-            tokens,
-            glyph.into_any_element(),
-            IconButtonOptions {
-                radius: ButtonRadius::Md,
-                hover_background: Some(rgb(theme.bg_hover)),
-                idle_opacity: 1.0,
-                ..IconButtonOptions::compact(tokens.metrics.activity_icon_size)
-            },
-        )
-        .id(side.toggle_id())
+        env.chrome_background
     };
-    let label = env.i18n.t(if visible {
-        "sidebar.actions.collapse"
-    } else {
-        "sidebar.actions.expand"
-    });
-    let button = button
-        .on_mouse_move(
-            cx.listener(move |host, event: &gpui::MouseMoveEvent, window, cx| {
-                host.request(
-                    ShellRequest::ShowToggleHint(side, label.clone(), event.position),
-                    window,
-                    cx,
-                );
-            }),
+    let owner = cx.weak_entity();
+    icon_button(
+        &t,
+        glyph.into_any_element(),
+        IconButtonOptions {
+            radius: ButtonRadius::Md,
+            hover_background: Some(rgb(t.ui.bg_hover)),
+            idle_opacity: 1.,
+            ..IconButtonOptions::compact(button_size)
+        },
+    )
+    .id(side.toggle_id())
+    .debug_selector(move || side.toggle_id().into())
+    .relative()
+    .role(gpui::Role::Button)
+    .aria_label(label.clone())
+    .when(dot, |b| {
+        b.child(
+            div()
+                .debug_selector(move || {
+                    if side == RailSide::Left {
+                        "navigation-attention".into()
+                    } else {
+                        "tools-attention".into()
+                    }
+                })
+                .absolute()
+                .right(px(3.))
+                .top(px(3.))
+                .size(px(6.))
+                .rounded_full()
+                .border_1()
+                .border_color(dot_ring)
+                .bg(rgb(t.ui.accent)),
         )
-        .on_hover(cx.listener(move |host, hovered: &bool, window, cx| {
-            if !hovered {
-                host.request(ShellRequest::HideToggleHint(side), window, cx);
-            }
-        }))
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |host, _, window, cx| {
-                host.request(ShellRequest::Toggle(side), window, cx);
-                if !left {
-                    cx.stop_propagation();
-                }
-            }),
-        );
-    let header = div()
-        .when(left, |row| row.relative())
+    })
+    .on_mouse_move(cx.listener(move |host, e: &gpui::MouseMoveEvent, w, cx| {
+        host.request(
+            ShellRequest::ShowToggleHint(side, label.clone(), e.position),
+            w,
+            cx,
+        )
+    }))
+    .on_hover(cx.listener(move |host, hovered: &bool, w, cx| {
+        if !hovered {
+            host.request(ShellRequest::HideToggleHint(side), w, cx)
+        }
+    }))
+    .on_a11y_action(gpui::AccessibleAction::Click, move |_, w, cx| {
+        let _ = owner.update(cx, |host, cx| {
+            host.request(ShellRequest::Toggle(side), w, cx)
+        });
+    })
+    .on_mouse_down(
+        MouseButton::Left,
+        cx.listener(move |host, _, w, cx| {
+            host.request(ShellRequest::Toggle(side), w, cx);
+            w.prevent_default();
+            cx.stop_propagation();
+        }),
+    )
+    .into_any_element()
+}
+
+pub(crate) fn toggle<H: ShellHost>(
+    side: RailSide,
+    visible: bool,
+    env: &ShellEnvironment,
+    cx: &Context<H>,
+) -> AnyElement {
+    let t = env.tokens;
+    div()
         .flex_none()
-        .w_full()
-        .h(px(tokens.metrics.tabbar_height))
+        .w(px(t.metrics.activity_bar_width))
+        .h(px(t.metrics.tabbar_height))
         .flex()
         .items_center()
         .justify_center()
-        .bg(env.chrome_background)
-        .border_b_1()
-        .border_color(env.divider)
-        .child(button);
-    let bar = div()
-        .w(px(tokens.metrics.activity_bar_width))
+        .when(env.tabbar_visible, |cell| {
+            cell.bg(env.chrome_background)
+                .border_b_1()
+                .border_color(env.divider)
+        })
+        .child(toggle_button(side, visible, false, env, cx))
+        .into_any_element()
+}
+
+fn pin<H: ShellHost>(
+    side: RailSide,
+    floating: bool,
+    env: &ShellEnvironment,
+    cx: &Context<H>,
+) -> AnyElement {
+    let t = env.tokens;
+    let label = env.i18n.t(if floating {
+        "sidebar.actions.pin"
+    } else {
+        "sidebar.actions.float"
+    });
+    let glyph = svg()
+        .path(LucideIcon::Pin.path())
+        .size(px(t.metrics.sidebar_action_icon_size))
+        .text_color(rgb(if floating {
+            t.ui.text_muted
+        } else {
+            t.ui.accent
+        }));
+    let owner = cx.weak_entity();
+    let id = if side == RailSide::Left {
+        "navigation-pin"
+    } else {
+        "tools-pin"
+    };
+    let mut options = IconButtonOptions::compact(22.);
+    if !floating {
+        options.has_background = true;
+        options.background = Some(rgba((t.ui.accent << 8) | 0x1a));
+        options.hover_background = Some(rgba((t.ui.accent << 8) | 0x26));
+        options.idle_opacity = 1.;
+    }
+    div()
+        .absolute()
+        .right(px(6.))
+        .top_0()
+        .h(px(t.metrics.tabbar_height))
+        .flex()
+        .items_center()
+        .child(
+            icon_button(&t, glyph.into_any_element(), options)
+                .id(id)
+                .debug_selector(move || id.into())
+                .occlude()
+                .role(gpui::Role::Button)
+                .aria_label(label.clone())
+                .tooltip(move |_, cx| {
+                    oxideterm_gpui_ui::tooltip::tooltip_view(t, label.clone(), None, cx)
+                })
+                .on_a11y_action(gpui::AccessibleAction::Click, move |_, w, cx| {
+                    let _ =
+                        owner.update(cx, |host, cx| host.request(ShellRequest::Pin(side), w, cx));
+                })
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |host, _, w, cx| {
+                        host.request(ShellRequest::Pin(side), w, cx);
+                        w.prevent_default();
+                        cx.stop_propagation();
+                    }),
+                ),
+        )
+        .into_any_element()
+}
+
+pub fn activity_rail<H: ShellHost>(
+    side: RailSide,
+    floating: bool,
+    body: impl IntoElement,
+    env: &ShellEnvironment,
+    cx: &Context<H>,
+) -> AnyElement {
+    div()
+        .w(px(env.tokens.metrics.activity_bar_width))
         .h_full()
+        .flex_none()
         .flex()
         .flex_col()
         .items_center()
         .when_some(
-            oxideterm_gpui_ui::in_app_frosted_glass_blur(16.0),
+            oxideterm_gpui_ui::in_app_frosted_glass_blur(16.),
             |bar, radius| bar.backdrop_blur(radius),
+        )
+        .when(!floating, |bar| {
+            bar.capture_any_mouse_down(
+                cx.listener(|host, _, w, cx| host.request(ShellRequest::DismissOverlay, w, cx)),
+            )
+            .child(toggle(side, true, env, cx))
+        })
+        .child(body)
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oxideterm_settings::SidebarUiState;
+    use oxideterm_theme::default_tokens;
+
+    #[test]
+    fn hidden_rails_restore_icons_and_overlay_reopens_without_reserving_space() {
+        let tokens = default_tokens();
+        let mut ui = SidebarUiState {
+            collapsed: true,
+            ..Default::default()
+        };
+        let mut rails = WorkspaceRails::from_settings(&ui, true, true, &tokens);
+        assert_eq!(
+            rails.left.occupied_width(&tokens) + rails.right.occupied_width(&tokens),
+            84.
         );
-    if left {
-        bar.child(header).child(body).into_any_element()
-    } else {
-        bar.id("context-activity-bar")
-            .flex_none()
-            .child(header)
-            .child(body)
-            .into_any_element()
+        for side in [RailSide::Left, RailSide::Right] {
+            rails.rail_mut(side).toggle_whole(&tokens);
+            assert_eq!(rails.rail(side).occupied_width(&tokens), 0.);
+        }
+        rails.write_settings(&mut ui);
+        let mut restored = WorkspaceRails::from_settings(&ui, true, true, &tokens);
+        restored.left.toggle_whole(&tokens);
+        assert_eq!(restored.left.occupied_width(&tokens), 42.);
+        assert_eq!(restored.right.occupied_width(&tokens), 0.);
+        restored.left.set_collapsed(false, &tokens);
+        assert_eq!(restored.left.occupied_width(&tokens), 300.);
+        restored.left.toggle_pin(&tokens);
+        let first = restored.left.overlay_generation().unwrap();
+        restored.left.begin_resize(&tokens);
+        restored.left.set_width(360., true, &tokens);
+        restored.left.end_resize();
+        assert_eq!(restored.left.overlay_generation(), Some(first));
+        assert_eq!(restored.left.occupied_width(&tokens), 0.);
+        restored.dismiss_overlay(&tokens);
+        restored.left.toggle_whole(&tokens);
+        assert_ne!(restored.left.overlay_generation().unwrap(), first);
+        restored.write_settings(&mut ui);
+        restored.restore_layout(&ui, true, true, &tokens);
+        assert!(restored.left.floating() && restored.left.hidden());
+        assert_eq!(restored.overlay(), None);
+        restored.left.toggle_whole(&tokens);
+        assert_eq!(restored.overlay(), Some(RailSide::Left));
+        restored.left.toggle_pin(&tokens);
+        assert_eq!(restored.left.occupied_width(&tokens), 360.);
+    }
+
+    #[test]
+    fn fitting_two_panels_and_resizing_in_zen_preserve_normal_preferences() {
+        let t = default_tokens();
+        let mut ui = SidebarUiState {
+            width: 400,
+            ai_sidebar_width: 370,
+            ai_sidebar_collapsed: false,
+            active_section: "session_manager".into(),
+            context_panel: "assistant".into(),
+            ..Default::default()
+        };
+        let mut rails = WorkspaceRails::from_settings(&ui, false, true, &t);
+        assert_eq!(rails.context_panel, ContextSidebarPanel::HostTools);
+        rails.fit(850., &t);
+        assert!(
+            (850.
+                - rails.left.occupied_width(&t)
+                - rails.right.occupied_width(&t)
+                - t.metrics.min_main_width)
+                .abs()
+                < 0.01
+        );
+        rails.write_settings(&mut ui);
+        assert_eq!((ui.width, ui.ai_sidebar_width), (400, 370));
+        rails.fit(1400., &t);
+        assert_eq!((rails.left.width(), rails.right.width()), (400., 370.));
+        assert_eq!(rails.width_for_drag(RailSide::Left, 600., 1100., &t), 448.);
+        ui.zen_mode = true;
+        rails.restore_layout(&ui, true, true, &t);
+        rails.left.toggle_whole(&t);
+        rails.select_section(SidebarSection::Sessions, &t);
+        rails.left.set_width(510., true, &t);
+        assert_eq!(
+            rails.left.occupied_width(&t) + rails.right.occupied_width(&t),
+            0.
+        );
+        rails.write_settings(&mut ui);
+        ui.zen_mode = false;
+        rails.restore_layout(&ui, true, true, &t);
+        assert_eq!(rails.section, SidebarSection::Connections);
+        assert_eq!(rails.left.occupied_width(&t), 400.);
+        assert_eq!(rails.right.occupied_width(&t), 412.);
     }
 }

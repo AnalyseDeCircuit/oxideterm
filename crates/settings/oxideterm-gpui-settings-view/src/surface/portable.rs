@@ -517,6 +517,16 @@ impl PortableSettingsSurface {
         });
     }
 
+    /// The host persists layout independently of page settings and terminal preferences.
+    pub fn update_sidebar_layout(
+        &self,
+        cx: &mut App,
+        edit: impl FnOnce(&mut oxideterm_settings::SidebarUiState),
+    ) {
+        self.state
+            .update(cx, |state, _| edit(&mut state.settings.sidebar_ui));
+    }
+
     pub fn edit_preferences(&self, cx: &mut App, edit: impl FnOnce(&mut PersistedSettings)) {
         self.state.update(cx, |state, cx| {
             edit(&mut state.settings);

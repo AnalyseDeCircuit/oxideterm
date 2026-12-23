@@ -194,6 +194,20 @@ impl WorkspaceApp {
         }
     }
 
+    pub(in crate::workspace) fn blur_embedded_sftp_input(&mut self, cx: &mut App) {
+        // The dispatch scope may point at a full SFTP tab. Only the sidebar
+        // loses focus here; keep its path draft and any other surface's IME.
+        let Some(input) = self.sftp_view.read(cx).focused_input() else {
+            return;
+        };
+        self.sftp_view
+            .update(cx, |view, cx| view.clear_input_focus(cx));
+        self.clear_ime_for_blurred_input(WorkspaceImeTarget::Sftp(
+            sftp::SftpSurfaceId::Sidebar,
+            input,
+        ));
+    }
+
     pub(in crate::workspace) fn blur_host_tools_input(&mut self, cx: &mut App) -> bool {
         let changed = self
             .host_tools
@@ -250,28 +264,31 @@ impl WorkspaceApp {
         self.terminal_command_sender.update(cx, |sender, cx| {
             sender.set_compact_focused(false, cx);
         });
+        self.clear_ime_for_blurred_input(WorkspaceImeTarget::TerminalCommandSenderCompact);
+        true
+    }
+
+    fn clear_ime_for_blurred_input(&mut self, target: WorkspaceImeTarget) {
         // The receiving input may already have installed its own selection.
-        let sender = WorkspaceImeTarget::TerminalCommandSenderCompact;
         if self
             .ime_marked_text
             .as_ref()
-            .is_some_and(|marked| marked.target == sender)
+            .is_some_and(|marked| marked.target == target)
         {
             self.ime_marked_text = None;
         }
-        if self.selected_ime_target == Some(sender)
-            || self.ime_selection_for_target(sender).is_some()
+        if self.selected_ime_target == Some(target)
+            || self.ime_selection_for_target(target).is_some()
         {
             self.clear_ime_selection();
         }
         if self
             .ime_drag_selection
             .as_ref()
-            .is_some_and(|drag| drag.target == sender)
+            .is_some_and(|drag| drag.target == target)
         {
             self.ime_drag_selection = None;
         }
-        true
     }
 
     pub(in crate::workspace) fn blur_text_inputs(&mut self, cx: &mut Context<Self>) {

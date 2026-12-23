@@ -282,6 +282,8 @@ pub struct AiWorkspaceEntity {
     chat_ui: AiChatWorkspaceState,
     knowledge_window_activation_subscription: Option<Subscription>,
     visibility: AiWorkspaceVisibility,
+    sidebar_visible: bool,
+    unseen_replies: HashSet<String>,
     provider_key_operation_tasks: HashMap<String, Task<()>>,
     pending_provider_key_removals: HashSet<String>,
     credential_intents: VecDeque<AiCredentialIntent>,
@@ -1321,6 +1323,8 @@ impl AiWorkspaceEntity {
             chat_ui: AiChatWorkspaceState::new(None),
             knowledge_window_activation_subscription: None,
             visibility: AiWorkspaceVisibility::default(),
+            sidebar_visible: false,
+            unseen_replies: HashSet::new(),
             provider_key_operation_tasks: HashMap::new(),
             pending_provider_key_removals: HashSet::new(),
             credential_intents: VecDeque::new(),
@@ -1430,6 +1434,26 @@ impl AiWorkspaceEntity {
         entity.schedule_chat_stream_delivery(cx);
         entity.schedule_compaction_delivery(cx);
         entity
+    }
+
+    pub fn sidebar_attention(&self) -> bool {
+        !self.unseen_replies.is_empty()
+            || !self.pending_tool_approvals.is_empty()
+            || !self.pending_acp_permission_choices.is_empty()
+            || !self.pending_tool_candidate_selections.is_empty()
+            || !self.pending_user_questions.is_empty()
+            || !self.pending_cursor_requests.is_empty()
+    }
+
+    /// Returns whether opening this conversation cleared its unread reply.
+    pub fn set_sidebar_visible(&mut self, visible: bool) -> bool {
+        self.sidebar_visible = visible;
+        visible
+            && self
+                .conversation_state
+                .active_conversation_id
+                .as_ref()
+                .is_some_and(|id| self.unseen_replies.remove(id))
     }
 
     pub fn set_workspace_visibility(&mut self, visibility: AiWorkspaceVisibility) -> bool {
@@ -1732,12 +1756,14 @@ impl AiWorkspaceEntity {
             .iter()
             .any(|conversation| conversation.id == id && !conversation.messages_loaded);
         self.conversation_state.set_active_conversation(id.clone());
+        self.set_sidebar_visible(self.sidebar_visible);
         if needs_loading {
             self.request_history_conversation(id);
         }
     }
 
     pub fn delete_conversation(&mut self, id: &str) -> bool {
+        self.unseen_replies.remove(id);
         self.history.deleted_conversations.insert(id.to_owned());
         self.history_deleted(id);
         self.chat_ui.input_usage.get_mut().remove(id);
@@ -1855,6 +1881,7 @@ impl AiWorkspaceEntity {
     }
 
     pub fn clear_conversations(&mut self) {
+        self.unseen_replies.clear();
         for conversation in &self.conversation_state.conversations {
             self.history_deleted(&conversation.id);
         }

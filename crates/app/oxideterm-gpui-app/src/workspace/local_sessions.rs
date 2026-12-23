@@ -247,7 +247,10 @@ impl WorkspaceApp {
             Ok(())
         })();
         match result {
-            Ok(()) => self.close_new_connection_form(window, cx),
+            Ok(()) => {
+                self.dismiss_sidebar_overlay(cx);
+                self.close_new_connection_form(window, cx);
+            }
             Err(error) => self.connections.flow.update(cx, |flow, cx| {
                 flow.set_local_form_error(error.to_string(), cx);
             }),
@@ -280,7 +283,7 @@ impl WorkspaceApp {
         let count = hidden.len();
         hidden.retain(|hidden_id| hidden_id != id);
         if hidden.len() != count {
-            self.persist_sidebar_settings(cx);
+            self.persist_sidebar_settings_store(cx);
         }
     }
 
@@ -310,7 +313,7 @@ impl WorkspaceApp {
             .hidden_local_terminal_profile_ids;
         if !hidden.iter().any(|hidden_id| hidden_id == id) {
             hidden.push(id.to_owned());
-            self.persist_sidebar_settings(cx);
+            self.persist_sidebar_settings_store(cx);
         }
         cx.notify();
     }
@@ -427,6 +430,7 @@ impl WorkspaceApp {
                 self.expanded_ssh_nodes
                     .insert(local_profile_node_id(&profile.id));
                 self.focus_terminal_session(session_id, window, cx);
+                self.dismiss_sidebar_overlay(cx);
             }
             Err(error) => {
                 let message = error.to_string();

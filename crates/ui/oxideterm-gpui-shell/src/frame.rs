@@ -34,10 +34,79 @@ impl Render for WorkspaceShell {
             ShellContent::Frame(slots) => slots,
         };
         let env = slots.environment;
-        let chrome = |slot: Option<AnyElement>| {
-            slot.filter(|_| !env.zen_mode)
-                .map(|child| lock_chrome(child, env.chrome_locked))
+        let chrome =
+            |slot: Option<AnyElement>| slot.map(|child| lock_chrome(child, env.chrome_locked));
+        let mut left = slots.left_panel;
+        let mut right = slots.right_panel;
+        let mut left_rail = slots.left_rail;
+        let mut right_rail = slots.right_rail;
+        let mut overlay = None;
+        // Split groups render their strips inside the center instead of the tab bar slot.
+        let toolbar = if !env.tabbar_visible {
+            0.
+        } else {
+            env.tokens.metrics.tabbar_height
         };
+        for (physical_left, rail, panel) in [
+            (true, &mut left_rail, &mut left),
+            (false, &mut right_rail, &mut right),
+        ] {
+            if panel.floating {
+                let icons = chrome(rail.take()).map(|icons| {
+                    // Separate the floating icon column from the panel header so its
+                    // bottom hairline terminates cleanly at a vertical T-junction.
+                    div()
+                        .w(px(env.tokens.metrics.activity_bar_width))
+                        .h_full()
+                        .flex_none()
+                        .overflow_hidden()
+                        .when(physical_left, |col| col.border_r_1())
+                        .when(!physical_left, |col| col.border_l_1())
+                        .border_color(env.divider)
+                        .child(icons)
+                        .into_any_element()
+                });
+                let drawer = chrome(panel.drawer.take()).map(|drawer| {
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .overflow_hidden()
+                        .child(drawer)
+                        .into_any_element()
+                });
+                overlay = Some(
+                    div()
+                        .absolute()
+                        .top(px(toolbar))
+                        .bottom_0()
+                        .w(px(panel.width))
+                        .when(physical_left, |layer| layer.left_0().border_r_1())
+                        .when(!physical_left, |layer| layer.right_0().border_l_1())
+                        .border_color(gpui::rgb(env.tokens.ui.border))
+                        .debug_selector(|| "workspace-sidebar-overlay".into())
+                        .flex()
+                        .flex_row()
+                        .occlude()
+                        .shadow_lg()
+                        .bg(gpui::rgb(env.tokens.ui.bg_elevated))
+                        .when_some(
+                            oxideterm_gpui_ui::in_app_frosted_glass_blur(16.),
+                            |layer, radius| layer.backdrop_blur(radius),
+                        )
+                        .children(
+                            if physical_left {
+                                [icons, drawer]
+                            } else {
+                                [drawer, icons]
+                            }
+                            .into_iter()
+                            .flatten(),
+                        )
+                        .into_any_element(),
+                );
+            }
+        }
         let center = div()
             .flex_1()
             .flex()
@@ -48,9 +117,13 @@ impl Render for WorkspaceShell {
             .child(
                 div()
                     .flex_1()
+                    .debug_selector(|| "workspace-main-content".into())
                     .relative()
                     .overflow_hidden()
-                    .child(div().absolute().inset_0().child(slots.center)),
+                    .child(div().absolute().inset_0().child(slots.center))
+                    // Capture after terminal panes have had first refusal, below the
+                    // sidebar and its popovers. Ordinary controls still get the press.
+                    .children(left.content_press.or(right.content_press)),
             );
         slots
             .root
@@ -64,16 +137,18 @@ impl Render for WorkspaceShell {
                 div()
                     .flex_1()
                     .flex()
+                    .relative()
                     .flex_row()
                     .overflow_hidden()
-                    .children(chrome(slots.left_rail))
-                    .children(chrome(slots.left_panel.drawer))
+                    .children(chrome(left_rail))
+                    .children(chrome(left.drawer))
                     .child(center)
-                    .children(chrome(slots.right_panel.drawer))
-                    .children(chrome(slots.right_rail)),
+                    .children(chrome(right.drawer))
+                    .children(chrome(right_rail))
+                    .children(overlay),
             )
-            .children(slots.left_panel.handle.filter(|_| !env.zen_mode))
-            .children(slots.right_panel.handle.filter(|_| !env.zen_mode))
+            .children(left.handle)
+            .children(right.handle)
             .children(slots.overlays.ordered())
             .into_any_element()
     }

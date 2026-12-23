@@ -140,6 +140,7 @@ impl WorkspaceApp {
             );
             tab_id
         };
+        self.dismiss_sidebar_overlay(cx);
         if self.focus_detached_tab_window(tab_id, cx) {
             return;
         }

@@ -169,7 +169,7 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let highlighted = self.context_tools_menu?;
-        if self.settings_store.settings().sidebar_ui.zen_mode {
+        if self.rails.right.hidden() {
             self.context_tools_menu = None;
             return None;
         }

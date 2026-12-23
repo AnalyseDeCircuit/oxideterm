@@ -1559,10 +1559,14 @@ impl WorkspaceApp {
             settings.zen_mode,
             settings.swap_sidebars,
             macos_zen_inset,
-            self.navigator_width(),
-            self.context_sidebar_occupied_width(),
+            self.rails.left.tab_inset(&self.tokens),
+            self.rails.right.tab_inset(&self.tokens),
         )
-        .0
+        .0 + if settings.zen_mode {
+            self.tokens.metrics.activity_bar_width
+        } else {
+            0.
+        }
     }
 
     pub(in crate::workspace) fn tabbar_right_width(&self) -> f32 {
@@ -1571,17 +1575,13 @@ impl WorkspaceApp {
             settings.zen_mode,
             settings.swap_sidebars,
             0.0,
-            self.navigator_width(),
-            self.context_sidebar_occupied_width(),
+            self.rails.left.tab_inset(&self.tokens),
+            self.rails.right.tab_inset(&self.tokens),
         )
-        .1
-    }
-
-    fn navigator_width(&self) -> f32 {
-        if self.rails.left.collapsed() {
+        .1 + if settings.zen_mode {
             self.tokens.metrics.activity_bar_width
         } else {
-            self.rails.left.width()
+            0.
         }
     }
 

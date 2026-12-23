@@ -98,13 +98,22 @@ impl WorkspaceApp {
         &mut self,
         focused: AnyElement,
         show_tabs: bool,
+        env: &ShellEnvironment,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Option<AnyElement>, AnyElement) {
         let host = self.tab_host.read(cx);
         if !self.two_groups_visible(cx) {
             return (
-                show_tabs.then(|| self.main_window_tabs.clone().into_any_element()),
+                show_tabs.then(|| {
+                    self.rails.tab_row(
+                        self.main_window_tabs.clone().into_any_element(),
+                        true,
+                        true,
+                        env,
+                        cx,
+                    )
+                }),
                 focused,
             );
         }
@@ -208,7 +217,13 @@ impl WorkspaceApp {
                 .h_full()
                 .overflow_hidden()
                 .when(show_tabs, |col| {
-                    col.child(div().flex_none().child(self.group_strip(side).clone()))
+                    col.child(self.rails.tab_row(
+                        self.group_strip(side).clone().into_any_element(),
+                        !side,
+                        side,
+                        env,
+                        cx,
+                    ))
                 })
                 .child(
                     div()

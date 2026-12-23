@@ -35,12 +35,11 @@ struct ActiveNodeGroup {
 }
 
 impl Workspace {
-    pub(crate) fn files_navigator_visible(&self, cx: &App) -> bool {
+    pub(crate) fn files_navigator_visible(&self, _cx: &App) -> bool {
         matches!(
             self.rails.section,
             SidebarSection::Sessions | SidebarSection::Connections
         ) && !self.rails.left.collapsed()
-            && !self.settings.read(cx).settings(cx).sidebar_ui.zen_mode
     }
     pub(crate) fn show_files_navigator(&mut self, cx: &mut Context<Self>) {
         if !matches!(
@@ -56,9 +55,12 @@ impl Workspace {
             self.collapse(RailSide::Left, false, cx);
         }
     }
-    pub(super) fn collapse(&mut self, side: RailSide, close: bool, cx: &mut Context<Self>) {
+    pub(crate) fn collapse(&mut self, side: RailSide, close: bool, cx: &mut Context<Self>) {
         if close && side == RailSide::Left {
             self.session_sort_menu_open = false;
+        }
+        if !close && self.rails.rail(side.opposite()).overlay_open() {
+            self.dismiss_sidebar_overlay(cx);
         }
         let rail = self.rails.rail_mut(side);
         let generation = rail.set_collapsed(close, &self.tokens);
@@ -71,7 +73,7 @@ impl Workspace {
             })
             .detach();
         }
-        self.save_display(cx);
+        self.save_rails(cx);
     }
 
     fn host_tools_dimmed(&self) -> bool {
@@ -269,7 +271,7 @@ impl Workspace {
             },
             None,
         );
-        activity_rail(RailSide::Left, !self.rails.left.collapsed(), body, env, cx)
+        activity_rail(RailSide::Left, self.rails.left.floating(), body, env, cx)
     }
 
     fn tool_rail(&self) -> ToolRail<'_> {
@@ -314,7 +316,7 @@ impl Workspace {
             self.i18n.t(Action::Assistant.key()),
             visible && self.rails.context_panel == ContextSidebarPanel::Assistant,
             false,
-            0,
+            u32::from(self.assistant.read(cx).state.read(cx).sidebar_attention()),
             cx,
             |h, w, cx| h.action(Action::Assistant, w, cx),
         );
@@ -388,7 +390,7 @@ impl Workspace {
             },
         );
         let body = activity::right_body(&self.tokens, env.chrome_background, tools, None);
-        activity_rail(RailSide::Right, visible, body, env, cx)
+        activity_rail(RailSide::Right, self.rails.right.floating(), body, env, cx)
     }
 
     pub(super) fn context_tools_key(
@@ -424,7 +426,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let highlighted = self.context_tools_menu?;
-        if self.settings.read(cx).settings(cx).sidebar_ui.zen_mode {
+        if self.rails.right.hidden() {
             self.context_tools_menu = None;
             return None;
         }
@@ -1147,6 +1149,7 @@ impl Workspace {
                         cx.stop_propagation();
                     }),
                     cx.listener(move |h, _, w, cx| {
+                        h.dismiss_sidebar_overlay(cx);
                         h.activate_page(tab_id, cx);
                         h.pane_request(
                             ShellPaneRequest::Focus(

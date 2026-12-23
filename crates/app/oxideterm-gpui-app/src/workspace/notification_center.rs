@@ -42,8 +42,7 @@ impl WorkspaceApp {
     fn mark_active_notification_center_view_read(&mut self) {
         match self.notification_center.active_view {
             WorkspaceActivityView::Notifications => {
-                self.notification_center.notifications.unread_count = 0;
-                self.notification_center.notifications.unread_critical_count = 0;
+                self.notification_center.notifications.mark_all_read();
             }
             WorkspaceActivityView::EventLog => {
                 self.notification_center.event_log.mark_read();

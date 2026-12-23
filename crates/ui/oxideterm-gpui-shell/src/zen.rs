@@ -130,47 +130,65 @@ impl ZenExitAffordance {
         top: Pixels,
         env: &ShellEnvironment,
         shortcut: String,
+        rails: &crate::WorkspaceRails,
         cx: &Context<H>,
     ) -> AnyElement {
         let tokens = &env.tokens;
         let label = env.i18n.t("zen_mode.exit");
+        let left = if env.swap_sidebars {
+            crate::RailSide::Right
+        } else {
+            crate::RailSide::Left
+        };
+        let switch =
+            |side| crate::rails::toggle_button(side, !rails.rail(side).hidden(), true, env, cx);
         let pill = div()
             .id("zen-exit-affordance-pill")
             .debug_selector(|| "zen-exit-affordance-pill".into())
             .flex()
             .items_center()
-            .gap(px(8.0))
+            .gap(px(4.0))
             .rounded(px(tokens.radii.md))
             .border_1()
             .border_color(rgb(tokens.ui.border))
             .bg(rgba((tokens.ui.bg_elevated << 8) | 0xe6))
-            .px(px(14.0))
-            .py(px(6.0))
+            .px(px(6.0))
+            .py(px(4.0))
             .text_size(px(13.0))
             .line_height(px(18.0))
             .text_color(rgb(tokens.ui.text))
             .shadow_lg()
-            .cursor_pointer()
-            .block_mouse_except_scroll()
-            .on_click(
-                cx.listener(|this, _, window, cx| this.request(ShellRequest::ExitZen, window, cx)),
-            )
+            .occlude()
             .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
                 this.request(ShellRequest::HoverZenPill(*hovered), window, cx);
             }))
-            .child(label)
-            .when(!shortcut.is_empty(), |pill| {
-                pill.child(
-                    div()
-                        .rounded(px(tokens.radii.sm))
-                        .bg(rgba((tokens.ui.bg_hover << 8) | 0xff))
-                        .px(px(6.0))
-                        .py(px(1.0))
-                        .text_size(px(11.0))
-                        .text_color(rgb(tokens.ui.text_muted))
-                        .child(shortcut),
-                )
-            });
+            .child(switch(left))
+            .child(
+                div()
+                    .id("zen-exit-action")
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(6.0))
+                    .cursor_pointer()
+                    .on_click(
+                        cx.listener(|this, _, w, cx| this.request(ShellRequest::ExitZen, w, cx)),
+                    )
+                    .child(label)
+                    .when(!shortcut.is_empty(), |pill| {
+                        pill.child(
+                            div()
+                                .rounded(px(tokens.radii.sm))
+                                .bg(rgba((tokens.ui.bg_hover << 8) | 0xff))
+                                .px(px(6.0))
+                                .py(px(1.0))
+                                .text_size(px(11.0))
+                                .text_color(rgb(tokens.ui.text_muted))
+                                .child(shortcut),
+                        )
+                    }),
+            )
+            .child(switch(left.opposite()));
         div()
             .absolute()
             .top(top + px(HOT_ZONE_HEIGHT + ZEN_EXIT_GAP))

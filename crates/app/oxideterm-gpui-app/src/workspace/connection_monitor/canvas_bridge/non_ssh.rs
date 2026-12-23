@@ -257,7 +257,7 @@ impl WorkspaceApp {
                     None => {}
                 }
             }
-            self.rails.section = SidebarSection::Sessions;
+            self.set_sidebar_section(SidebarSection::Sessions, cx);
             cx.notify();
         } else if let Some(endpoint) = non_ssh_id
             .strip_prefix("standalone-sftp:")

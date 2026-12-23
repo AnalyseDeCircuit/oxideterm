@@ -16,30 +16,15 @@ fn should_collapse_primary_sidebar_section(
     !sidebar_collapsed && visible_section == requested_section
 }
 
-pub(in crate::workspace) fn context_sidebar_panel_visible(
-    sidebar_collapsed: bool,
-    zen_mode: bool,
-    ai_enabled: bool,
-    active_panel: ContextSidebarPanel,
-) -> bool {
-    if sidebar_collapsed || zen_mode {
-        return false;
-    }
-
-    // Host Tools shares the companion sidebar shell, but its visibility must
-    // remain independent from the optional AI feature.
-    match active_panel {
-        ContextSidebarPanel::Assistant => ai_enabled,
-        ContextSidebarPanel::HostTools => true,
-    }
-}
-
 impl WorkspaceApp {
     pub(in crate::workspace) fn set_sidebar_collapsed_with_motion(
         &mut self,
         collapsed: bool,
         cx: &mut Context<Self>,
     ) {
+        if !collapsed && self.rails.right.overlay_open() {
+            self.dismiss_sidebar_overlay(cx);
+        }
         let was_collapsed = self.rails.left.collapsed();
         let generation = self.rails.left.set_collapsed(collapsed, &self.tokens);
         if !collapsed {
@@ -67,6 +52,7 @@ impl WorkspaceApp {
             }
             return;
         }
+        self.blur_embedded_sftp_input(cx);
         if self.effective_sidebar_panel_section() == SidebarSection::Connections {
             self.close_session_manager_sidebar_search(cx);
         }
@@ -93,18 +79,113 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn persist_sidebar_settings(&mut self, cx: &mut Context<Self>) {
-        self.settings_store.settings_mut().sidebar_ui.collapsed = self.rails.left.collapsed();
-        self.settings_store.settings_mut().sidebar_ui.width =
-            self.rails.left.width().round() as i64;
-        self.settings_store.settings_mut().sidebar_ui.active_section = self
-            .effective_sidebar_panel_section()
-            .as_settings_key()
-            .to_string();
+        let ui = &mut self.settings_store.settings_mut().sidebar_ui;
+        if ui.zen_mode {
+            return;
+        }
+        self.rails.write_settings(ui);
+        ui.host_tool = oxideterm_settings::HostToolId::from(self.host_tools.read(cx).active_tool())
+            .as_str()
+            .into();
         self.persist_sidebar_settings_store(cx);
+    }
+
+    pub(in crate::workspace) fn restore_sidebar_layout(&mut self, cx: &mut Context<Self>) {
+        let settings = self.settings_store.settings();
+        self.rails.restore_layout(
+            &settings.sidebar_ui,
+            settings.ai.enabled,
+            true,
+            &self.tokens,
+        );
+        if self.rails.section == SidebarSection::Extensions
+            && self.plugin_manager_state(cx).active_sidebar_panel.is_none()
+        {
+            self.rails.section = SidebarSection::Sessions;
+        }
+        let tool = ContextSidebarTool::from_preference(&settings.sidebar_ui.host_tool);
+        self.host_tools
+            .update(cx, |tools, cx| tools.select_tool(tool, cx));
+        if self.ai_sidebar_visible() {
+            self.ensure_ai_chat_initialized(cx);
+            self.bootstrap_ai_mcp_registry(cx);
+        }
+        self.sync_host_tools_lifecycle(false, cx);
+        self.sync_ai_workspace_visibility(cx);
+        if self.rails.left.collapsed() || !self.sidebar_hosts_embedded_sftp() {
+            self.blur_embedded_sftp_input(cx);
+        }
+        self.activate_embedded_sftp_sidebar_if_visible(cx);
+        cx.notify();
+    }
+
+    pub(in crate::workspace) fn dismiss_sidebar_overlay(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(side) = self.rails.dismiss_overlay(&self.tokens) else {
+            return false;
+        };
+        self.sidebar_visibility_changed(side, cx);
+        true
+    }
+
+    fn sidebar_visibility_changed(&mut self, side: RailSide, cx: &mut Context<Self>) {
+        self.clear_workspace_tooltip(side.toggle_id(), cx);
+        match side {
+            RailSide::Left => {
+                if self.rails.left.collapsed() {
+                    self.blur_embedded_sftp_input(cx);
+                    self.session_sort_menu_open = false;
+                    self.detached_local_terminals_popover_open = false;
+                } else {
+                    if self.session_manager_sidebar_visible() {
+                        self.refresh_session_manager_ssh_config_hosts(cx);
+                        self.discovery.ensure_visible();
+                    }
+                    self.activate_embedded_sftp_sidebar_if_visible(cx);
+                }
+            }
+            RailSide::Right => {
+                self.context_tools_menu = None;
+                if self.ai_sidebar_visible() {
+                    self.ensure_ai_chat_initialized(cx);
+                    self.bootstrap_ai_mcp_registry(cx);
+                } else {
+                    self.clear_ai_sidebar_keyboard_focus(cx);
+                    self.close_ai_sidebar_popovers(cx);
+                }
+                self.sync_host_tools_lifecycle(
+                    self.context_sidebar_visible()
+                        && self.rails.context_panel == ContextSidebarPanel::HostTools,
+                    cx,
+                );
+                self.sync_ai_workspace_visibility(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(in crate::workspace) fn toggle_whole_sidebar(
+        &mut self,
+        side: RailSide,
+        cx: &mut Context<Self>,
+    ) {
+        if self.onboarding_disclaimer_locked() {
+            return;
+        }
+        if self.rails.rail(side.opposite()).overlay_open() {
+            self.dismiss_sidebar_overlay(cx);
+        }
+        self.rails.rail_mut(side).toggle_whole(&self.tokens);
+        self.sidebar_visibility_changed(side, cx);
+        if !self.rails.rail(side).floating() {
+            self.persist_sidebar_settings(cx);
+        }
     }
 
     pub(in crate::workspace) fn swap_sidebars(&mut self, cx: &mut Context<Self>) {
         let ui = &mut self.settings_store.settings_mut().sidebar_ui;
+        if ui.zen_mode {
+            return;
+        }
         ui.swap_sidebars = !ui.swap_sidebars;
         self.persist_sidebar_settings_store(cx);
         // Refresh the AI sidebar immediately so its scrollbar inset follows the
@@ -113,12 +194,18 @@ impl WorkspaceApp {
         cx.notify();
     }
 
-    fn persist_sidebar_settings_store(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::workspace) fn persist_sidebar_settings_store(&mut self, cx: &mut Context<Self>) {
         if self.settings_store.save().is_ok() {
             // Internal writes advance the Entity-owned watcher before its next tick.
             self.settings_workspace.update(cx, |settings, _cx| {
                 settings.acknowledge_external_store_state()
             });
+        } else {
+            self.push_ai_settings_toast(
+                self.i18n.t("sidebar.actions.save_failed"),
+                TerminalNoticeVariant::Warning,
+                cx,
+            );
         }
     }
 
@@ -129,25 +216,9 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn context_sidebar_visible(&self) -> bool {
-        let settings = self.settings_store.settings();
-        context_sidebar_panel_visible(
-            self.rails.right.collapsed(),
-            settings.sidebar_ui.zen_mode,
-            settings.ai.enabled,
-            self.rails.context_panel,
-        )
-    }
-
-    pub(in crate::workspace) fn context_sidebar_occupied_width(&self) -> f32 {
-        if self.settings_store.settings().sidebar_ui.zen_mode {
-            return 0.0;
-        }
-        self.tokens.metrics.activity_bar_width
-            + if self.context_sidebar_visible() {
-                self.rails.right.width()
-            } else {
-                0.0
-            }
+        !self.rails.right.collapsed()
+            && (self.rails.context_panel == ContextSidebarPanel::HostTools
+                || self.settings_store.settings().ai.enabled)
     }
 
     pub(in crate::workspace) fn sidebar_hosts_embedded_sftp(&self) -> bool {
@@ -161,7 +232,6 @@ impl WorkspaceApp {
 
     pub(in crate::workspace) fn session_manager_sidebar_visible(&self) -> bool {
         !self.rails.left.collapsed()
-            && !self.settings_store.settings().sidebar_ui.zen_mode
             && self.effective_sidebar_panel_section() == SidebarSection::Connections
     }
 
@@ -256,26 +326,20 @@ impl WorkspaceApp {
         } else {
             f32::from(x)
         };
-        match side {
-            RailSide::Left => clamp_responsive_sidebar_width(
-                side.width_at(x, viewport, activity),
-                viewport,
-                self.tokens.metrics.sidebar_min_width,
-                self.tokens.metrics.sidebar_max_width,
-            ),
-            RailSide::Right => ai_sidebar_width_from_cursor_value(x, viewport, activity),
-        }
+        self.rails.width_for_drag(
+            side,
+            side.width_at(x, viewport, activity),
+            viewport,
+            &self.tokens,
+        )
     }
 
     pub(in crate::workspace) fn start_rail_resize(
         &mut self,
         side: RailSide,
-        x: Pixels,
-        window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let width = self.rail_cursor_width(side, x, window);
-        self.rails.rail_mut(side).begin_resize(width, &self.tokens);
+        self.rails.rail_mut(side).begin_resize(&self.tokens);
         cx.notify();
     }
 
@@ -319,16 +383,7 @@ impl WorkspaceApp {
             return;
         };
         self.rails.rail_mut(side).end_resize();
-        match side {
-            RailSide::Left => self.persist_sidebar_settings(cx),
-            RailSide::Right => {
-                self.settings_store
-                    .settings_mut()
-                    .sidebar_ui
-                    .ai_sidebar_width = self.rails.right.width().round() as i64;
-                self.persist_sidebar_settings_store(cx);
-            }
-        }
+        self.persist_sidebar_settings(cx);
         cx.notify();
     }
 
@@ -433,11 +488,10 @@ impl WorkspaceApp {
             return false;
         }
 
+        if self.rails.left.overlay_open() {
+            self.dismiss_sidebar_overlay(cx);
+        }
         self.rails.context_panel = panel;
-        self.settings_store
-            .settings_mut()
-            .sidebar_ui
-            .ai_sidebar_collapsed = false;
         self.rails.right.set_collapsed(false, &self.tokens);
         if panel == ContextSidebarPanel::Assistant {
             self.ensure_ai_chat_initialized(cx);
@@ -449,71 +503,19 @@ impl WorkspaceApp {
         }
         self.sync_host_tools_lifecycle(panel == ContextSidebarPanel::HostTools, cx);
         self.clear_ai_sidebar_keyboard_focus(cx);
-        self.persist_sidebar_settings_store(cx);
+        self.persist_sidebar_settings(cx);
         cx.notify();
         true
     }
 
     pub(in crate::workspace) fn collapse_context_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.settings_store
-            .settings_mut()
-            .sidebar_ui
-            .ai_sidebar_collapsed = true;
         let generation = self.rails.right.set_collapsed(true, &self.tokens);
         self.schedule_rail_unmount(RailSide::Right, generation, cx);
         self.rails.right.end_resize();
         self.sync_host_tools_lifecycle(false, cx);
         self.clear_ai_sidebar_keyboard_focus(cx);
         self.close_ai_sidebar_popovers(cx);
-        self.persist_sidebar_settings_store(cx);
+        self.persist_sidebar_settings(cx);
         cx.notify();
     }
-
-    pub(in crate::workspace) fn clamp_sidebar_widths_to_viewport(
-        &mut self,
-        viewport_width: f32,
-        cx: &mut Context<Self>,
-    ) {
-        let primary_width = clamp_responsive_sidebar_width(
-            self.rails.left.width(),
-            viewport_width,
-            self.tokens.metrics.sidebar_min_width,
-            self.tokens.metrics.sidebar_max_width,
-        );
-        let context_width = clamp_responsive_sidebar_width(
-            self.rails.right.width(),
-            viewport_width,
-            AI_SIDEBAR_ABSOLUTE_MIN_WIDTH,
-            AI_SIDEBAR_ABSOLUTE_MAX_WIDTH,
-        );
-        let left_visible = !self.rails.left.collapsed();
-        let right_visible = self.context_sidebar_visible();
-        let left_changed = self
-            .rails
-            .left
-            .set_width(primary_width, left_visible, &self.tokens);
-        let right_changed = self
-            .rails
-            .right
-            .set_width(context_width, right_visible, &self.tokens);
-        if left_changed || right_changed {
-            cx.notify();
-        }
-    }
-}
-
-pub(in crate::workspace) fn ai_sidebar_width_from_cursor_value(
-    cursor_x: f32,
-    viewport_width: f32,
-    activity_bar_width: f32,
-) -> f32 {
-    // The context sidebar ends at the right activity rail, so dragging left must
-    // increase width and dragging right must decrease width. Keep this math in
-    // a pure helper so regressions do not require constructing a GPUI Window.
-    clamp_responsive_sidebar_width(
-        RailSide::Right.width_at(cursor_x, viewport_width, activity_bar_width),
-        viewport_width,
-        AI_SIDEBAR_ABSOLUTE_MIN_WIDTH,
-        AI_SIDEBAR_ABSOLUTE_MAX_WIDTH,
-    )
 }

@@ -297,43 +297,26 @@ impl WorkspaceApp {
         if !self.tokens.motion.enabled {
             self.disclosure_motions.clear();
         }
-        let viewport_width = self
-            .ai
-            .state
-            .read(cx)
-            .chat_ui()
-            .overlay_window_size
-            .map(|size| size.0)
-            .unwrap_or(self.tokens.metrics.window_min_width);
-        // External settings reloads use the same responsive limits as pointer
-        // resizing, so persisted pixel widths cannot bypass the live viewport.
-        let primary_width = crate::workspace::sidebar::clamp_responsive_sidebar_width(
-            settings.sidebar_ui.width as f32,
-            viewport_width,
-            self.tokens.metrics.sidebar_min_width,
-            self.tokens.metrics.sidebar_max_width,
-        );
-        let ai_sidebar_width = crate::workspace::sidebar::clamp_responsive_sidebar_width(
-            settings.sidebar_ui.ai_sidebar_width as f32,
-            viewport_width,
-            AI_SIDEBAR_ABSOLUTE_MIN_WIDTH,
-            AI_SIDEBAR_ABSOLUTE_MAX_WIDTH,
-        );
-        let right_visible = !settings.sidebar_ui.ai_sidebar_collapsed
-            && !settings.sidebar_ui.zen_mode
-            && (settings.ai.enabled || self.rails.context_panel == ContextSidebarPanel::HostTools);
-        self.rails.left.restore(
-            primary_width,
-            settings.sidebar_ui.collapsed,
-            !settings.sidebar_ui.collapsed && !settings.sidebar_ui.zen_mode,
-            &self.tokens,
-        );
-        self.rails.right.restore(
-            ai_sidebar_width,
-            settings.sidebar_ui.ai_sidebar_collapsed,
-            right_visible,
-            &self.tokens,
-        );
+        let before = &previous_settings.sidebar_ui;
+        let after = &settings.sidebar_ui;
+        if before.zen_mode != after.zen_mode
+            || before.navigation_hidden != after.navigation_hidden
+            || before.tools_hidden != after.tools_hidden
+            || before.navigation_floating != after.navigation_floating
+            || before.tools_floating != after.tools_floating
+            || before.collapsed != after.collapsed
+            || before.ai_sidebar_collapsed != after.ai_sidebar_collapsed
+            || before.width != after.width
+            || before.ai_sidebar_width != after.ai_sidebar_width
+            || before.active_section != after.active_section
+            || before.context_panel != after.context_panel
+            || before.host_tool != after.host_tool
+            || (previous_settings.ai.enabled
+                && !settings.ai.enabled
+                && self.rails.context_panel == ContextSidebarPanel::Assistant)
+        {
+            self.restore_sidebar_layout(cx);
+        }
         self.apply_terminal_preferences_to_panes(cx);
         // Toolbar chips are pane render state outside the preference snapshot;
         // a locale switch changes their labels, so re-push them here.

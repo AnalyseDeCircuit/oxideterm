@@ -78,7 +78,7 @@ impl WorkspaceApp {
         );
         oxideterm_gpui_shell::activity_rail(
             RailSide::Left,
-            !self.rails.left.collapsed(),
+            self.rails.left.floating(),
             body,
             env,
             cx,
@@ -92,7 +92,7 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
-        let panel_visible = self.context_sidebar_visible();
+        let floating = self.rails.right.floating();
         let tools = self.render_context_tool_buttons(window, cx);
         let lock = self
             .settings_store
@@ -109,7 +109,7 @@ impl WorkspaceApp {
             tools,
             lock,
         );
-        oxideterm_gpui_shell::activity_rail(RailSide::Right, panel_visible, body, env, cx)
+        oxideterm_gpui_shell::activity_rail(RailSide::Right, floating, body, env, cx)
     }
 
     pub(in crate::workspace) fn render_activity_icon(
@@ -153,12 +153,19 @@ impl WorkspaceApp {
                 self.context_sidebar_visible()
                     && self.rails.context_panel == ContextSidebarPanel::HostTools
             }
-            _ => self.rails.section == section,
+            _ => self.rails.section == section && !self.rails.left.collapsed(),
         };
         let tooltip = self.activity_icon_tooltip(section);
         let tooltip_id = format!("activity-icon-{}", section.as_settings_key());
         let tooltip_id_for_move = tooltip_id.clone();
-        let badge_count = self.activity_icon_badge_count(section);
+        let badge_count = if section == SidebarSection::Assistant {
+            u32::from(
+                self.settings_store.settings().ai.enabled
+                    && self.ai.state.read(cx).sidebar_attention(),
+            )
+        } else {
+            self.activity_icon_badge_count(section)
+        };
         let badge_is_error = section == SidebarSection::Notifications
             && !self.notification_center.notifications.dnd_enabled
             && self.notification_center.notifications.unread_critical_count > 0;
@@ -488,7 +495,9 @@ impl ShellHost for WorkspaceApp {
                         cx.stop_propagation();
                         cx.notify();
                     } else {
-                        let _ = self.create_local_terminal_tab(window, cx);
+                        if self.create_local_terminal_tab(window, cx).is_ok() {
+                            self.dismiss_sidebar_overlay(cx);
+                        }
                     }
                 } else if section == SidebarSection::Files {
                     self.open_file_manager_tab(window, cx);
@@ -520,13 +529,33 @@ impl ShellHost for WorkspaceApp {
                     self.active_surface = ActiveSurface::Terminal;
                     self.toggle_sidebar_section(section, cx);
                 }
+                if matches!(
+                    section,
+                    SidebarSection::Settings
+                        | SidebarSection::Notifications
+                        | SidebarSection::Terminal
+                        | SidebarSection::Runtime
+                        | SidebarSection::Network
+                        | SidebarSection::Files
+                        | SidebarSection::Knowledge
+                        | SidebarSection::CloudSync
+                        | SidebarSection::Extensions
+                ) {
+                    self.dismiss_sidebar_overlay(cx);
+                }
             }
-            ShellRequest::Toggle(RailSide::Left) => self.toggle_sidebar(cx),
-            ShellRequest::Toggle(RailSide::Right) => {
-                self.clear_workspace_tooltip(RailSide::Right.toggle_id(), cx);
-                self.toggle_context_sidebar_panel(self.rails.context_panel, cx);
+            ShellRequest::Toggle(side) => self.toggle_whole_sidebar(side, cx),
+            ShellRequest::DismissOverlay => {
+                self.dismiss_sidebar_overlay(cx);
             }
-            ShellRequest::BeginResize(side, x) => self.start_rail_resize(side, x, window, cx),
+            ShellRequest::Pin(side) => {
+                if !self.settings_store.settings().sidebar_ui.zen_mode {
+                    self.rails.rail_mut(side).toggle_pin(&self.tokens);
+                    self.persist_sidebar_settings(cx);
+                    cx.notify();
+                }
+            }
+            ShellRequest::BeginResize(side) => self.start_rail_resize(side, cx),
             ShellRequest::ShowToggleHint(side, label, position) => {
                 self.queue_workspace_tooltip(
                     side.toggle_id(),
@@ -557,6 +586,194 @@ pub(in crate::workspace) fn native_plugin_activity_bar_item_id(
 mod tests {
     use super::*;
     use crate::workspace::session_manager::tests::isolated_workspace_fixture;
+
+    #[gpui::test]
+    fn sidebar_switches_in_restored_zen_leave_the_normal_layout_intact(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let Some(_dir) = isolated_workspace_fixture(cx, "OXIDETERM_SIDEBAR_ZEN_DIR") else {
+            return;
+        };
+        cx.executor().allow_parking();
+        let mut settings = SettingsStore::load_from_path(default_settings_path()).unwrap();
+        let prefs = settings.settings_mut();
+        prefs.onboarding_completed = true;
+        prefs.ssh_config.auto_load_hosts = false;
+        prefs.appearance.zen_mode_keep_tabbar = true;
+        prefs.sidebar_ui.zen_mode = true;
+        prefs.sidebar_ui.width = 315;
+        prefs.sidebar_ui.navigation_hidden = true;
+        prefs.sidebar_ui.collapsed = false;
+        settings.save().unwrap();
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            let ws = cx.new(|cx| WorkspaceApp::new(window, cx, None, None).unwrap());
+            WorkspaceWindowShell::new(ws, window, cx)
+        });
+        let ws = shell.read_with(cx, |shell, _| shell.session_entity());
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        let center = cx.debug_bounds("workspace-main-content").unwrap();
+        let left = cx.debug_bounds("activity-sidebar-toggle").unwrap();
+        let right = cx.debug_bounds("context-sidebar-toggle").unwrap();
+        assert!(cx.debug_bounds("local-terminal-activity").is_none());
+        cx.simulate_click(left.center(), gpui::Modifiers::default());
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        assert_eq!(cx.debug_bounds("workspace-main-content"), Some(center));
+        let floating = cx.debug_bounds("workspace-sidebar-overlay").unwrap();
+        assert_eq!(floating.top(), center.top());
+        assert_eq!(floating.size.width, px(315.));
+        assert!(cx.debug_bounds("navigation-pin").is_none());
+        cx.simulate_click(right.center(), gpui::Modifiers::default());
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        assert_eq!(
+            cx.debug_bounds("workspace-sidebar-overlay")
+                .unwrap()
+                .right(),
+            center.right()
+        );
+        ws.read_with(cx, |ws, _| {
+            assert_eq!(ws.rails.overlay(), Some(RailSide::Right))
+        });
+        let exit = cx.debug_bounds("zen-exit-tabbar-button").unwrap();
+        cx.simulate_click(exit.center(), gpui::Modifiers::default());
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("workspace-sidebar-overlay").is_none());
+        assert!(cx.debug_bounds("local-terminal-activity").is_none());
+        let persisted = SettingsStore::load_from_path(default_settings_path()).unwrap();
+        let ui = &persisted.settings().sidebar_ui;
+        assert!(!ui.zen_mode && ui.navigation_hidden && !ui.collapsed);
+        assert_eq!(ui.width, 315);
+        let switch = cx.debug_bounds("activity-sidebar-toggle").unwrap();
+        cx.simulate_click(switch.center(), gpui::Modifiers::default());
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        let pin = cx.debug_bounds("navigation-pin").unwrap();
+        cx.simulate_click(pin.center(), gpui::Modifiers::default());
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        ws.read_with(cx, |ws, _| {
+            assert_eq!(ws.rails.overlay(), Some(RailSide::Left))
+        });
+        let origin = ws.read_with(cx, |ws, _| ws.manual_sidebar_origin());
+        cx.simulate_keystrokes("escape");
+        ws.read_with(cx, |ws, _| assert_eq!(ws.rails.overlay(), None));
+        cx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.toggle_whole_sidebar(RailSide::Left, cx);
+                let node = NodeId::new("fixture");
+                ws.maybe_open_sftp_after_terminal_open(
+                    origin,
+                    &node,
+                    TerminalSessionId(1),
+                    false,
+                    window,
+                    cx,
+                );
+                assert_eq!(ws.rails.overlay(), Some(RailSide::Left));
+                ws.maybe_open_sftp_after_terminal_open(
+                    ws.manual_sidebar_origin(),
+                    &node,
+                    TerminalSessionId(2),
+                    false,
+                    window,
+                    cx,
+                );
+                assert_eq!(ws.rails.overlay(), None);
+                ws.toggle_zen_mode(cx);
+            })
+        });
+        let persisted = SettingsStore::load_from_path(default_settings_path()).unwrap();
+        assert!(persisted.settings().sidebar_ui.zen_mode);
+        assert!(persisted.settings().sidebar_ui.navigation_floating);
+        cx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.settings_store
+                    .settings_mut()
+                    .appearance
+                    .zen_mode_keep_tabbar = false;
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+        });
+        assert!(cx.debug_bounds("activity-sidebar-toggle").is_none());
+        let zone = cx.debug_bounds("zen-exit-hot-zone").unwrap();
+        cx.simulate_mouse_move(zone.center(), None, gpui::Modifiers::default());
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("workspace-sidebar-overlay").is_none());
+        let switch = cx.debug_bounds("activity-sidebar-toggle").unwrap();
+        cx.simulate_click(switch.center(), gpui::Modifiers::default());
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        assert_eq!(
+            cx.debug_bounds("workspace-sidebar-overlay").unwrap().top(),
+            cx.debug_bounds("workspace-main-content").unwrap().top()
+        );
+    }
+
+    #[gpui::test]
+    fn welcome_and_settings_clicks_dismiss_only_the_sidebar_and_activate_the_control(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use oxideterm_settings_model::TerminalSettingsPage;
+
+        let Some(_dir) = isolated_workspace_fixture(cx, "OXIDETERM_SIDEBAR_PAGE_CLICK_DIR") else {
+            return;
+        };
+        cx.executor().allow_parking();
+        let mut settings = SettingsStore::load_from_path(default_settings_path()).unwrap();
+        let prefs = settings.settings_mut();
+        prefs.onboarding_completed = true;
+        prefs.ssh_config.auto_load_hosts = false;
+        prefs.sidebar_ui.navigation_floating = true;
+        prefs.sidebar_ui.tools_floating = true;
+        settings.save().unwrap();
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            let ws = cx.new(|cx| WorkspaceApp::new(window, cx, None, None).unwrap());
+            WorkspaceWindowShell::new(ws, window, cx)
+        });
+        let ws = shell.read_with(cx, |shell, _| shell.session_entity());
+        cx.simulate_resize(gpui::size(px(1400.), px(900.)));
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        ws.read_with(cx, |ws, cx| assert!(ws.active_content_tab(cx).is_none()));
+        let left = cx.debug_bounds("activity-sidebar-toggle").unwrap();
+        cx.simulate_click(left.center(), gpui::Modifiers::default());
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        let overlay = cx.debug_bounds("workspace-sidebar-overlay").unwrap();
+        cx.simulate_click(overlay.center(), gpui::Modifiers::default());
+        ws.read_with(cx, |ws, _| {
+            assert_eq!(ws.rails.overlay(), Some(RailSide::Left))
+        });
+        let main = cx.debug_bounds("workspace-main-content").unwrap();
+        let blank = main.bottom_right() - gpui::point(px(24.), px(24.));
+        cx.simulate_click(blank, gpui::Modifiers::default());
+        ws.read_with(cx, |ws, _| assert_eq!(ws.rails.overlay(), None));
+
+        ws.update_in(cx, |ws, window, cx| {
+            ws.settings_workspace.update(cx, |settings, cx| {
+                settings.set_active_tab(SettingsTab::Terminal, cx);
+                settings.set_terminal_page(TerminalSettingsPage::Display, cx);
+            });
+            ws.open_settings(window, cx);
+            ws.sync_settings_section_list_state(cx);
+        });
+        cx.run_until_parked();
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        let right = cx.debug_bounds("context-sidebar-toggle").unwrap();
+        cx.simulate_click(right.center(), gpui::Modifiers::default());
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        let input = cx
+            .debug_bounds(TerminalSettingsPage::Input.label_key())
+            .unwrap();
+        let overlay = cx.debug_bounds("workspace-sidebar-overlay").unwrap();
+        assert!(input.right() < overlay.left());
+        cx.simulate_click(input.center(), gpui::Modifiers::default());
+        ws.read_with(cx, |ws, cx| {
+            assert_eq!(ws.rails.overlay(), None);
+            assert_eq!(
+                ws.settings_workspace
+                    .read(cx)
+                    .route_snapshot()
+                    .terminal_page,
+                TerminalSettingsPage::Input
+            );
+        });
+    }
 
     #[gpui::test]
     fn local_terminal_activity_reopens_and_restores_only_background_sessions(
@@ -610,6 +827,31 @@ mod tests {
             })
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|_, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.push_notification_entry(
+                    WorkspaceNotificationKind::Connection,
+                    WorkspaceNotificationSeverity::Info,
+                    "first",
+                    None,
+                    WorkspaceNotificationScope::Global,
+                    None,
+                );
+                ws.notification_center.notifications.dnd_enabled = true;
+                cx.notify();
+            })
+        });
+        let toggle = cx.debug_bounds("activity-sidebar-toggle").unwrap();
+        cx.simulate_click(toggle.center(), gpui::Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            cx.debug_bounds("navigation-attention").unwrap().size.width,
+            px(6.)
+        );
+        assert!(cx.debug_bounds("local-terminal-activity").is_none());
+        cx.simulate_click(toggle.center(), gpui::Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("navigation-attention").is_none());
         let trigger = cx.debug_bounds("local-terminal-activity").unwrap();
         // The space below the trigger is outside the list and has no action of its own.
         let gap = ws.read_with(cx, |ws, _| ws.tokens.metrics.activity_icon_gap);
@@ -641,6 +883,90 @@ mod tests {
                 ws.activity_icon_tooltip(section),
                 ws.i18n.t("sidebar.actions.new_local_terminal")
             );
+        });
+        cx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.toggle_whole_sidebar(RailSide::Left, cx);
+                assert!(!ws.shell_environment(window, cx).attention[0]);
+                ws.notification_center.notifications.dnd_enabled = false;
+                assert!(ws.shell_environment(window, cx).attention[0]);
+                ws.notification_center.active_view = WorkspaceActivityView::Notifications;
+                ws.open_notification_center_tab(window, cx);
+                ws.push_notification_entry(
+                    WorkspaceNotificationKind::Connection,
+                    WorkspaceNotificationSeverity::Info,
+                    "second",
+                    None,
+                    WorkspaceNotificationScope::Global,
+                    None,
+                );
+                assert_eq!(
+                    ws.activity_icon_badge_count(SidebarSection::Notifications),
+                    1
+                );
+                ws.open_notification_center_tab(window, cx);
+                assert!(!ws.shell_environment(window, cx).attention[0]);
+                ws.focus_terminal_session(id, window, cx);
+                let tab = ws.tab_host.read(cx).active_tab_id().unwrap();
+                assert!(
+                    ws.tab_host
+                        .update(cx, |host, _| host.move_to_other_group(tab))
+                );
+                ws.set_active_tab(tab, window, cx);
+                ws.settings_store
+                    .settings_mut()
+                    .appearance
+                    .zen_mode_keep_tabbar = true;
+                ws.toggle_zen_mode(cx);
+                ws.toggle_whole_sidebar(RailSide::Left, cx);
+            })
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let main = cx.debug_bounds("workspace-main-content").unwrap();
+        let floating = cx.debug_bounds("workspace-sidebar-overlay").unwrap();
+        ws.read_with(cx, |ws, _| {
+            assert_eq!(
+                floating.top(),
+                main.top() + px(ws.tokens.metrics.tabbar_height)
+            )
+        });
+        let mut target = main.center();
+        target.x = main.right() - px(60.);
+        cx.simulate_click(target, gpui::Modifiers::default());
+        ws.read_with(cx, |ws, cx| {
+            assert_eq!(ws.rails.overlay(), None);
+            assert_eq!(ws.active_terminal_session_id(cx), Some(id));
+        });
+        // The same pane in a separate window must receive its first press,
+        // even when the main window has an open drawer.
+        let tab = ws.update_in(cx, |ws, window, cx| {
+            let tab = ws.tab_host.read(cx).active_tab_id().unwrap();
+            ws.detach_tab_to_window(tab, None, window, cx);
+            tab
+        });
+        cx.run_until_parked();
+        let handle = ws.update(cx, |ws, cx| {
+            ws.toggle_whole_sidebar(RailSide::Left, cx);
+            ws.tab_host.read(cx).detached_window_handle(tab).unwrap()
+        });
+        let mut detached = gpui::VisualTestContext::from_window(handle, cx);
+        detached.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.activate_window();
+        });
+        // The first draw mounts the pane; its viewport is delivered on the next frame.
+        detached.update(|window, cx| window.draw(cx).clear(cx));
+        let point = detached.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+            window.viewport_size().center()
+        });
+        detached.simulate_mouse_down(point, MouseButton::Right, gpui::Modifiers::default());
+        detached.simulate_mouse_up(point, MouseButton::Right, gpui::Modifiers::default());
+        detached.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(detached.debug_bounds("terminal-context-menu").is_some());
+        ws.read_with(&detached, |ws, _| {
+            assert_eq!(ws.rails.overlay(), Some(RailSide::Left));
         });
         foreground.lock().shutdown();
         background.lock().shutdown();

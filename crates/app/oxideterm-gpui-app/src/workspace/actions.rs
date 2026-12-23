@@ -282,10 +282,15 @@ mod terminal_search_tests {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string("/other".into()));
         });
         cx.simulate_keystrokes(&format!("{modifier}-a {modifier}-v"));
-        workspace.read_with(cx, |ws, cx| {
+        workspace.update(cx, |ws, cx| {
             let sender = ws.terminal_command_sender.read(cx);
             assert!(!sender.compact_focused());
             assert_eq!(sender.active_compact_draft(), Some("one\ntwo"));
+            assert_eq!(ws.sftp_view.read(cx).remote_path_input, "/other");
+            assert!(ws.sftp_input_owns_keys(cx));
+            ws.toggle_whole_sidebar(RailSide::Left, cx);
+            assert!(!ws.sftp_input_owns_keys(cx));
+            assert_eq!(ws.sftp_view.read(cx).focused_input(), None);
             assert_eq!(ws.sftp_view.read(cx).remote_path_input, "/other");
         });
     }
@@ -1271,13 +1276,10 @@ impl WorkspaceApp {
         let settings = self.settings_store.settings_mut();
         let entering = !settings.sidebar_ui.zen_mode;
         settings.sidebar_ui.zen_mode = entering;
-        // The exit affordance belongs to zen mode only; both directions reset it
-        // so a pending hover hide can never resurrect it after leaving.
         self.zen_exit.reset();
-        let right_available =
-            self.rails.context_panel == ContextSidebarPanel::HostTools || settings.ai.enabled;
-        self.rails
-            .set_zen_mode(entering, right_available, &self.tokens);
+        self.dismiss_sidebar_overlay(cx);
+        self.restore_sidebar_layout(cx);
+        self.persist_sidebar_settings_store(cx);
         if entering {
             self.clear_ai_sidebar_keyboard_focus(cx);
             const ZEN_HINT_TTL: Duration = Duration::from_millis(2500);
@@ -1941,7 +1943,7 @@ impl WorkspaceApp {
             return;
         }
 
-        if self.sftp_view().read(cx).focused_input().is_some()
+        if self.sftp_input_owns_keys(cx)
             || (self.sftp_focused_surface == sftp::SftpSurfaceId::Sidebar
                 && self.focus_handle.is_focused(window)
                 && !self.rails.left.collapsed()

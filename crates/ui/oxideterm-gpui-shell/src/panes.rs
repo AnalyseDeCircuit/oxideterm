@@ -101,7 +101,8 @@ pub enum ShellPaneRequest {
     },
 }
 
-pub trait PaneHost: Sized + 'static {
+pub trait PaneHost: crate::ShellHost {
+    fn overlay_visible(&self, window: &Window) -> bool;
     fn mount_pane(
         &mut self,
         tab: TabId,
@@ -177,6 +178,13 @@ impl PaneTree<'_> {
             PaneContent::Terminal(_) => "workspace-pane",
         };
         let focus = cx.listener(move |host, _: &MouseDownEvent, window, cx| {
+            if host.overlay_visible(window) {
+                host.request(crate::ShellRequest::DismissOverlay, window, cx);
+                if matches!(content, PaneContent::Terminal(_)) {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }
             host.pane_request(ShellPaneRequest::Focus(tab, pane, content), window, cx);
         });
         let header = split.then(|| self.header(pane, content, mount.title, cx));
@@ -198,6 +206,22 @@ impl PaneTree<'_> {
                 + if split { 28. } else { 0. };
             frame
                 .relative()
+                .when(host.overlay_visible(window), |frame| {
+                    frame.capture_any_mouse_down(cx.listener(move |host, _, window, cx| {
+                        if host.overlay_visible(window) {
+                            host.request(crate::ShellRequest::DismissOverlay, window, cx);
+                            if matches!(content, PaneContent::Terminal(_)) {
+                                host.pane_request(
+                                    ShellPaneRequest::Focus(tab, pane, content),
+                                    window,
+                                    cx,
+                                );
+                                window.prevent_default();
+                                cx.stop_propagation();
+                            }
+                        }
+                    }))
+                })
                 .on_mouse_down(MouseButton::Left, focus)
                 .child(
                     div()

@@ -19,6 +19,13 @@ impl RowActions {
 }
 
 impl ContextSidebarTool {
+    pub fn from_preference(key: &str) -> Self {
+        crate::rail::TOOLS
+            .into_iter()
+            .find(|tool| oxideterm_settings::HostToolId::from(*tool).as_str() == key)
+            .unwrap_or(Self::Monitor)
+    }
+
     pub fn icon(self) -> oxideterm_gpui_ui::icons::LucideIcon {
         use oxideterm_gpui_ui::icons::LucideIcon;
         match self {
