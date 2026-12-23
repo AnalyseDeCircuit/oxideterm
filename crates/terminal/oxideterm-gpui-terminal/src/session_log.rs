@@ -9,7 +9,7 @@ use std::{
         mpsc::{self, SyncSender, TrySendError},
     },
     thread::{self, JoinHandle},
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 use chrono::{DateTime, Local};
@@ -22,6 +22,7 @@ use oxideterm_settings::{
 
 const SESSION_LOG_QUEUE_CAPACITY: usize = 256;
 const SESSION_LOG_CHUNK_BYTES: usize = 64 * 1024;
+const SESSION_LOG_FLUSH_INTERVAL: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TerminalSessionLogState {
@@ -324,11 +325,31 @@ fn run_session_log_writer(
     let mut writer = BoundedLogWriter::new(file, max_file_bytes, bytes_written);
     let mut printable_filter = None;
     let mut line_formatter = SessionLogLineFormatter::new(content_template, context)?;
+    let mut flush_deadline = None;
 
-    while let Ok(command) = receiver.recv() {
+    loop {
+        let command = if writer.has_buffered_data() {
+            // Check the original deadline before receiving so a busy queue cannot defer the flush.
+            let now = Instant::now();
+            let deadline = *flush_deadline.get_or_insert_with(|| now + SESSION_LOG_FLUSH_INTERVAL);
+            if now >= deadline {
+                writer.flush()?;
+                continue;
+            }
+            match receiver.recv_timeout(deadline - now) {
+                Ok(command) => command,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        } else {
+            flush_deadline = None;
+            let Ok(command) = receiver.recv() else {
+                break;
+            };
+            command
+        };
         if cancelled.load(Ordering::Acquire) {
-            line_formatter.finish(&mut writer)?;
-            return writer.flush();
+            break;
         }
         match command {
             SessionLogCommand::Output(bytes) => {
@@ -351,10 +372,7 @@ fn run_session_log_writer(
                     return Err(error);
                 }
             },
-            SessionLogCommand::Finish => {
-                line_formatter.finish(&mut writer)?;
-                return writer.flush();
-            }
+            SessionLogCommand::Finish => break,
         }
     }
     line_formatter.finish(&mut writer)?;
@@ -508,6 +526,10 @@ impl BoundedLogWriter {
             max_bytes,
             bytes_written,
         }
+    }
+
+    fn has_buffered_data(&self) -> bool {
+        !self.writer.buffer().is_empty()
     }
 }
 
@@ -882,6 +904,26 @@ mod tests {
     }
 
     #[test]
+    fn continuous_output_does_not_postpone_session_log_flush() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut configured = options(directory.path());
+        configured.include_control_sequences = true;
+        let mut log = TerminalSessionLog::start(configured).unwrap();
+        let path = log.status().path.unwrap();
+
+        // Keep the stream active but well below the file buffer's capacity.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let prefix = b"tick\ntick\n";
+        while fs::metadata(&path).unwrap().len() < prefix.len() as u64 && Instant::now() < deadline
+        {
+            log.write_output(b"tick\n".to_vec()).unwrap();
+            thread::sleep(Duration::from_millis(25));
+        }
+        assert!(fs::read(&path).unwrap().starts_with(prefix));
+        log.finish().unwrap();
+    }
+
+    #[test]
     fn log_size_limit_caps_bounded_files_and_allows_unlimited_writes() {
         let directory = tempfile::tempdir().unwrap();
         let mut bounded = options(directory.path());
@@ -1000,6 +1042,14 @@ mod tests {
         let mut log = TerminalSessionLog::start(configured).unwrap();
 
         log.write_output(b"first\r".to_vec()).unwrap();
+        // An idle flush must expose the text without resolving a split CRLF or closing the line.
+        let path = log.status().path.unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while fs::metadata(&path).unwrap().len() == 0 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(25));
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap(), "ssh:first");
+
         log.write_output(b"\nsec".to_vec()).unwrap();
         log.write_output(b"ond".to_vec()).unwrap();
         let path = log.finish().unwrap();

@@ -11,7 +11,7 @@ OxideTerm Native 是基于 Rust/GPUI 的 SSH 工作区，包含终端、SFTP、�
 - [应用指南](./app.md)：应用布局、标签页、会话、SFTP、IDE、转发、主机工具、远程桌面、高级命令发送器和设置。
 - [OxideSens 与 MCP](./ai-and-mcp.md)：配置模型、附加上下文、审批工具、使用子代理和 ACP、管理知识库与技能、接入外部 MCP 客户端。
 - [架构](./architecture.md)：桌面应用组织方式，包括节点、终端、主机工具、modem 传输、远程桌面、SFTP、IDE、AI、插件、同步、安全和 CLI 边界。
-- [桌面工作流](./desktop.md)：[RDP、VNC 与 SPICE](./desktop.md#远程桌面)、混合分栏、[Shell 集成](./desktop.md#shell-集成与语义提示符)、[终端触发器](./desktop.md#终端触发器)、[应用锁](./desktop.md#应用锁)、终端文件传输、审计与会话录制。
+- [桌面工作流](./desktop.md)介绍 [RDP、VNC 与 SPICE](./desktop.md#远程桌面)、混合分栏、[Shell 集成](./desktop.md#shell-集成与语义提示符)、[终端触发器](./desktop.md#终端触发器)、[应用锁](./desktop.md#应用锁)、终端文件传输、[会话日志](./desktop.md#会话日志)、审计与会话录制。
 - [CLI 伴侣工具](./cli.md)：诊断、设置、连接、备份、云同步和自动化的常用命令。
 - [连接与端口转发](./connections-and-forwards.md)：保存 SSH 配置、[动态发现主机](./connections-and-forwards.md#动态发现)、[FIDO2 硬件安全密钥](./connections-and-forwards.md#fido2-硬件安全密钥)、其他认证方式、导入、串口和端口转发。
 - [云同步与备份](./cloud-sync-and-backups.md)：首次配置、第二台设备接入、冲突、中断恢复、备份和恢复计划。

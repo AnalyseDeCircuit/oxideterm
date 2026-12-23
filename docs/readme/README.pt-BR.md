@@ -177,7 +177,8 @@ Os itens marcados como *(plugin)* são instalados pelo marketplace de plugins de
 - Controle nativo `tmux -CC` com disposição de painéis e divisórias arrastáveis
 - Grupos de entrada sincronizada e envio de texto ou hexadecimal com ritmo, intervalos e repetições
 - Comandos rápidos com grupos, fixação, parâmetros de texto, escolha ou segredos e regras de visibilidade por host
-- Logs de sessão com modelos de nomes, limites de tamanho e retenção, ANSI opcional; gravações `.cast` com reprodutor integrado
+- [Logs de sessão](../user-guide/en/desktop.md#session-logs) atualizados durante a conexão, com modelos de nomes de arquivo, limites de tamanho e retenção e códigos ANSI opcionais
+- Gravações `.cast` com reprodutor integrado
 - Copiar, recortar e colar nas seleções do Vim, Neovim ou Emacs, localmente e em sessões SSH compatíveis
 - Sequências de Backspace/Delete e codificação de texto por conexão
 

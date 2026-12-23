@@ -177,7 +177,8 @@ Các mục đánh dấu *(plugin)* được cài từ chợ plugin trong ứng d
 - Điều khiển `tmux -CC` gốc với bố cục ngăn và đường phân cách kéo được
 - Nhóm đồng bộ đầu vào và bộ gửi lệnh văn bản/hex với tốc độ, khoảng nghỉ và lặp
 - Lệnh nhanh với nhóm, ghim, tham số văn bản/lựa chọn/bí mật và quy tắc hiển thị theo máy
-- Nhật ký phiên với mẫu tên, giới hạn kích thước và thời gian lưu, ANSI tùy chọn; ghi `.cast` và trình phát tích hợp
+- [Nhật ký phiên](../user-guide/en/desktop.md#session-logs) được cập nhật trong khi kết nối, hỗ trợ mẫu tên tệp, giới hạn kích thước, thời gian lưu và tùy chọn giữ lại mã ANSI
+- Ghi phiên ở định dạng `.cast` và phát lại bằng trình phát tích hợp
 - Sao chép, cắt, dán vào vùng chọn Vim, Neovim, Emacs, cục bộ và trong phiên SSH được hỗ trợ
 - Chuỗi Backspace/Delete và bảng mã theo kết nối
 

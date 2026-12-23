@@ -177,7 +177,8 @@ Items marked *(plugin)* are installed from the Plugin Marketplace inside the app
 - Native `tmux -CC` control mode with pane layouts and draggable dividers
 - Sync groups that send your typing to several terminals, and a command sender for text or hex with pacing, intervals and repeats
 - Quick Commands with groups, pinning, text, choice or secret parameters, and rules for which hosts they appear on
-- Session logs with filename templates, size and retention limits and optional ANSI codes, plus `.cast` recordings with a built-in player
+- [Session logs](docs/user-guide/en/desktop.md#session-logs) that update as you work, with filename templates, size and retention limits, and optional ANSI codes
+- `.cast` recordings with a built-in player
 - Copy, cut and paste that act on Vim, Neovim or Emacs selections, locally and in supported SSH sessions
 - Per-connection Backspace and Delete sequences and text encodings
 

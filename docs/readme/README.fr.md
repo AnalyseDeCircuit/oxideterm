@@ -177,7 +177,8 @@ Les éléments marqués *(plugin)* s’installent depuis le catalogue de plugins
 - Mode de contrôle natif `tmux -CC` avec disposition des volets et séparateurs déplaçables
 - Groupes de saisie synchronisée et envoi de commandes en texte ou hexadécimal avec cadence, intervalles et répétitions
 - Commandes rapides avec groupes, épinglage, paramètres texte, choix ou secrets, et règles d’affichage par hôte
-- Journaux de session : modèles de noms, limites de taille et de conservation, codes ANSI facultatifs ; enregistrements `.cast` et lecteur intégré
+- [Journaux de session](../user-guide/en/desktop.md#session-logs) mis à jour en cours de session, avec modèles de noms de fichiers, taille maximale, durée de conservation et codes ANSI facultatifs
+- Enregistrements `.cast` avec lecteur intégré
 - Copier, couper et coller dans les sélections de Vim, Neovim ou Emacs, en local et dans les sessions SSH prises en charge
 - Séquences Backspace et Delete et encodage du texte configurables par connexion
 
