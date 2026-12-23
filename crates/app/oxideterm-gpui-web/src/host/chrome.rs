@@ -137,6 +137,11 @@ impl Workspace {
             left_fill: status.into_any_element(),
             right_fill: div().flex_1().into_any_element(),
             background_tasks: None,
+            floating_toggle: Some(self.rails.titlebar_floating_button(
+                TitlebarStyle::new(t),
+                env,
+                cx,
+            )),
             sidebar_toggles: self.rails.titlebar_toggles(TitlebarStyle::new(t), env, cx),
         }
         .render(

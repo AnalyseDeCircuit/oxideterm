@@ -192,7 +192,7 @@ pub fn header(
         .border_b_1()
         .border_color(divider)
         .pl(px(10.0))
-        .pr(px(32.0))
+        .pr(px(10.0))
         .gap(px(4.0))
         .child(title)
 }

@@ -57,6 +57,8 @@ pub struct WorkspaceTitlebar {
     pub right_fill: AnyElement,
     /// Keep the host's exit animation mounted even when the count reaches zero.
     pub background_tasks: Option<(usize, AnyElement)>,
+    /// Single toolbar button toggling floating sidebar mode for both sides.
+    pub floating_toggle: Option<(f32, AnyElement)>,
     /// Physical [left, right] sidebar toggles shown on their matching edges
     /// only when that side is floating or hidden.
     pub sidebar_toggles: [Option<(f32, AnyElement)>; 2],
@@ -149,7 +151,9 @@ impl WorkspaceTitlebar {
             } else {
                 0.0
             };
+        let floating_toggle_width = self.floating_toggle.as_ref().map_or(0.0, |(w, _)| *w);
         let actions_width = action_button_width * buttons.len() as f32
+            + floating_toggle_width
             + actions_leading_inset
             + actions_trailing_inset;
         let left_toggle_width = left_toggle.as_ref().map_or(0.0, |(w, _)| {
@@ -189,6 +193,7 @@ impl WorkspaceTitlebar {
             (left_min_width, right_min_width)
         };
 
+        let floating_toggle = self.floating_toggle.map(|(_, button)| button);
         let actions = div()
             .flex_none()
             .flex()
@@ -199,6 +204,7 @@ impl WorkspaceTitlebar {
             .when(actions_trailing_inset > 0.0, |row| {
                 row.pr(px(actions_trailing_inset))
             })
+            .children(floating_toggle)
             .children(buttons.into_iter().map(
                 |(action, id, tooltip_id, label_key, shortcut, icon)| {
                     bind(

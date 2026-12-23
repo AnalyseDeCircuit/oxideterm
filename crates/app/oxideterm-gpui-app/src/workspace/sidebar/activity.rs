@@ -569,6 +569,20 @@ impl ShellHost for WorkspaceApp {
             ShellRequest::DismissOverlay => {
                 self.dismiss_sidebar_overlay(cx);
             }
+            ShellRequest::ToggleFloating => {
+                if !self.settings_store.settings().sidebar_ui.zen_mode
+                    && !self.onboarding_disclaimer_locked()
+                {
+                    self.rails.toggle_floating(&self.tokens);
+                    App::notify(cx, self.active_sessions.panel.entity_id());
+                    App::notify(cx, self.ai.state.entity_id());
+                    App::notify(cx, self.ai.transcript.entity_id());
+                    self.sidebar_visibility_changed(RailSide::Left, cx);
+                    self.sidebar_visibility_changed(RailSide::Right, cx);
+                    self.persist_sidebar_settings(cx);
+                    cx.notify();
+                }
+            }
             ShellRequest::Pin(side) => {
                 if !self.settings_store.settings().sidebar_ui.zen_mode {
                     if self.rails.rail(side.opposite()).overlay_open() {
@@ -658,7 +672,7 @@ mod tests {
         let floating = cx.debug_bounds("workspace-sidebar-overlay").unwrap();
         assert_eq!(floating.top(), center.top());
         assert_eq!(floating.size.width, px(315.));
-        assert!(cx.debug_bounds("navigation-pin").is_none());
+        assert!(cx.debug_bounds("sidebar-floating-toggle").is_none());
         cx.simulate_click(right.center(), gpui::Modifiers::default());
         cx.update(|w, cx| w.draw(cx).clear(cx));
         assert_eq!(
@@ -682,8 +696,15 @@ mod tests {
         let switch = cx.debug_bounds("activity-sidebar-toggle").unwrap();
         cx.simulate_click(switch.center(), gpui::Modifiers::default());
         cx.update(|w, cx| w.draw(cx).clear(cx));
-        let pin = cx.debug_bounds("navigation-pin").unwrap();
-        cx.simulate_click(pin.center(), gpui::Modifiers::default());
+        let float_btn = cx.debug_bounds("sidebar-floating-toggle").unwrap();
+        cx.simulate_click(float_btn.center(), gpui::Modifiers::default());
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        ws.read_with(cx, |ws, _| {
+            assert!(ws.rails.floating());
+            assert_eq!(ws.rails.overlay(), None);
+        });
+        let left_toggle = cx.debug_bounds("activity-sidebar-toggle").unwrap();
+        cx.simulate_click(left_toggle.center(), gpui::Modifiers::default());
         cx.update(|w, cx| w.draw(cx).clear(cx));
         ws.read_with(cx, |ws, _| {
             assert_eq!(ws.rails.overlay(), Some(RailSide::Left))

@@ -1986,6 +1986,15 @@ impl ShellHost for Workspace {
                 self.dismiss_sidebar_overlay(cx);
                 return;
             }
+            ShellRequest::ToggleFloating => {
+                if self.settings.read(cx).settings(cx).sidebar_ui.zen_mode
+                    || self.onboarding_locked()
+                {
+                    return;
+                }
+                self.rails.toggle_floating(&self.tokens);
+                self.save_rails(cx);
+            }
             ShellRequest::Pin(side) => {
                 if self.settings.read(cx).settings(cx).sidebar_ui.zen_mode {
                     return;

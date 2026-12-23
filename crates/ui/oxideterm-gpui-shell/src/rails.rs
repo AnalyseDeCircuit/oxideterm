@@ -231,7 +231,11 @@ impl RailState {
         }
     }
     pub fn collapsed(&self) -> bool {
-        self.hidden || self.collapsed
+        if self.floating {
+            self.hidden
+        } else {
+            self.hidden || self.collapsed
+        }
     }
 
     pub fn hidden(&self) -> bool {
@@ -273,7 +277,6 @@ impl RailState {
         self.hidden = !self.hidden;
         self.end_resize();
         if self.floating {
-            self.collapsed = false;
             self.generation = self.generation.wrapping_add(1);
             if !self.hidden {
                 let target = self.overlay_width(tokens);
@@ -293,6 +296,21 @@ impl RailState {
         }
         self.reset_visibility(!self.collapsed(), tokens);
         self.generation
+    }
+
+    pub fn set_floating(&mut self, floating: bool, tokens: &ThemeTokens) {
+        if self.floating == floating {
+            return;
+        }
+        self.floating = floating;
+        self.end_resize();
+        if floating {
+            self.hidden = true;
+            self.reset_visibility(false, tokens);
+        } else {
+            self.hidden = false;
+            self.reset_visibility(!self.collapsed, tokens);
+        }
     }
 
     pub fn toggle_pin(&mut self, tokens: &ThemeTokens) {
@@ -335,7 +353,6 @@ impl RailState {
     pub fn set_collapsed(&mut self, collapsed: bool, tokens: &ThemeTokens) -> u64 {
         if self.floating {
             self.hidden = collapsed;
-            self.collapsed = false;
             self.end_resize();
             self.generation = self.generation.wrapping_add(1);
             if !collapsed {
@@ -437,9 +454,6 @@ impl RailState {
                 .relative()
                 .size_full()
                 .child(panel)
-                .when(!env.zen_mode, |body| {
-                    body.child(panel_pin(side, self.floating, env, cx))
-                })
                 .when(!self.floating, |body| {
                     body.capture_any_mouse_down(cx.listener(|host, _, window, cx| {
                         host.request(ShellRequest::DismissOverlay, window, cx);
@@ -700,6 +714,78 @@ impl WorkspaceRails {
             ContextSidebarPanel::HostTools => "host_tools",
         }
         .into();
+    }
+
+    pub fn floating(&self) -> bool {
+        self.left.floating() || self.right.floating()
+    }
+
+    pub fn toggle_floating(&mut self, tokens: &ThemeTokens) -> bool {
+        let next = !self.floating();
+        self.left.set_floating(next, tokens);
+        self.right.set_floating(next, tokens);
+        next
+    }
+
+    pub fn titlebar_floating_button<H: ShellHost>(
+        &self,
+        style: crate::titlebar::TitlebarStyle,
+        env: &ShellEnvironment,
+        cx: &Context<H>,
+    ) -> (f32, AnyElement) {
+        let floating = self.floating();
+        let t = env.tokens;
+        let label = env.i18n.t(if floating {
+            "sidebar.actions.pin"
+        } else {
+            "sidebar.actions.float"
+        });
+        let glyph = svg()
+            .path(LucideIcon::Layers.path())
+            .size(px(t.metrics.sidebar_action_icon_size))
+            .text_color(rgb(if floating { t.ui.accent } else { style.text }));
+        let owner = cx.weak_entity();
+        let locked = env.chrome_locked;
+        let mut options = IconButtonOptions::opaque_toolbar(style.button_size, ButtonRadius::Md);
+        options.disabled = locked;
+        if floating {
+            options.has_background = true;
+            options.background = Some(rgba((t.ui.accent << 8) | 0x1a));
+            options.hover_background = Some(rgba((t.ui.accent << 8) | 0x26));
+        }
+        let width = style.button_size + style.button_padding * 2.0;
+        let button = div()
+            .flex_none()
+            .px(px(style.button_padding))
+            .child(
+                icon_button(&t, glyph.into_any_element(), options)
+                    .id("sidebar-floating-toggle")
+                    .debug_selector(|| "sidebar-floating-toggle".into())
+                    .role(gpui::Role::Button)
+                    .aria_label(label.clone())
+                    .tooltip(move |_, cx| {
+                        oxideterm_gpui_ui::tooltip::tooltip_view(t, label.clone(), None, cx)
+                    })
+                    .on_a11y_action(gpui::AccessibleAction::Click, move |_, w, cx| {
+                        if !locked {
+                            let _ = owner.update(cx, |host, cx| {
+                                host.request(ShellRequest::ToggleFloating, w, cx)
+                            });
+                        }
+                    })
+                    .when(!locked, |b| {
+                        b.on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|host, _, w, cx| {
+                                host.request(ShellRequest::ToggleFloating, w, cx);
+                                w.prevent_default();
+                                cx.stop_propagation();
+                            }),
+                        )
+                    }),
+            )
+            .into_any_element();
+        (width, button)
     }
 
     pub fn titlebar_toggles<H: ShellHost>(
@@ -1124,7 +1210,6 @@ fn titlebar_toggle<H: ShellHost>(
         .text_color(rgb(style.text));
     let owner = cx.weak_entity();
     let locked = env.chrome_locked;
-    let zen_mode = env.zen_mode;
     div()
         .flex_none()
         .px(px(style.button_padding))
@@ -1190,90 +1275,7 @@ fn titlebar_toggle<H: ShellHost>(
                         cx.stop_propagation();
                     }),
                 )
-                .when(!zen_mode, |b| {
-                    b.on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |host, _, w, cx| {
-                            host.request(ShellRequest::Pin(side), w, cx);
-                            w.prevent_default();
-                            cx.stop_propagation();
-                        }),
-                    )
-                })
             }),
-        )
-        .into_any_element()
-}
-
-fn panel_pin<H: ShellHost>(
-    side: RailSide,
-    floating: bool,
-    env: &ShellEnvironment,
-    cx: &Context<H>,
-) -> AnyElement {
-    let t = env.tokens;
-    let label = env.i18n.t(if floating {
-        "sidebar.actions.pin"
-    } else {
-        "sidebar.actions.float"
-    });
-    let glyph = svg()
-        .path(if floating {
-            LucideIcon::Layers.path()
-        } else {
-            LucideIcon::Pin.path()
-        })
-        .size(px(t.metrics.sidebar_action_icon_size))
-        .text_color(rgb(if floating {
-            t.ui.accent
-        } else {
-            t.ui.text_muted
-        }));
-    let owner = cx.weak_entity();
-    let id = if side == RailSide::Left {
-        "navigation-pin"
-    } else {
-        "tools-pin"
-    };
-    let mut options = IconButtonOptions::compact(22.);
-    if floating {
-        options.has_background = true;
-        options.background = Some(rgba((t.ui.accent << 8) | 0x1a));
-        options.hover_background = Some(rgba((t.ui.accent << 8) | 0x26));
-        options.idle_opacity = 1.;
-    } else {
-        options.hover_background = Some(rgb(t.ui.bg_hover));
-        options.idle_opacity = 0.72;
-    }
-    div()
-        .absolute()
-        .right(px(6.))
-        .top_0()
-        .h(px(t.metrics.tabbar_height))
-        .flex()
-        .items_center()
-        .child(
-            icon_button(&t, glyph.into_any_element(), options)
-                .id(id)
-                .debug_selector(move || id.into())
-                .occlude()
-                .role(gpui::Role::Button)
-                .aria_label(label.clone())
-                .tooltip(move |_, cx| {
-                    oxideterm_gpui_ui::tooltip::tooltip_view(t, label.clone(), None, cx)
-                })
-                .on_a11y_action(gpui::AccessibleAction::Click, move |_, w, cx| {
-                    let _ =
-                        owner.update(cx, |host, cx| host.request(ShellRequest::Pin(side), w, cx));
-                })
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |host, _, w, cx| {
-                        host.request(ShellRequest::Pin(side), w, cx);
-                        w.prevent_default();
-                        cx.stop_propagation();
-                    }),
-                ),
         )
         .into_any_element()
 }
@@ -1302,7 +1304,6 @@ fn rail_panel_toggle<H: ShellHost>(
         .size(px(t.metrics.sidebar_collapse_icon_size))
         .text_color(rgb(t.ui.text_muted));
     let owner = cx.weak_entity();
-    let zen_mode = env.zen_mode;
     let id = match side {
         RailSide::Left => "activity-rail-panel-toggle",
         RailSide::Right => "context-rail-panel-toggle",
@@ -1358,17 +1359,7 @@ fn rail_panel_toggle<H: ShellHost>(
                     w.prevent_default();
                     cx.stop_propagation();
                 }),
-            )
-            .when(!zen_mode, |b| {
-                b.on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |host, _, w, cx| {
-                        host.request(ShellRequest::Pin(side), w, cx);
-                        w.prevent_default();
-                        cx.stop_propagation();
-                    }),
-                )
-            }),
+            ),
         )
         .into_any_element()
 }
@@ -1458,6 +1449,19 @@ mod tests {
         assert_eq!(restored.overlay(), Some(RailSide::Left));
         restored.left.toggle_pin(&tokens);
         assert_eq!(restored.left.occupied_width(&tokens), 360.);
+        // Global floating toggle preserves per-side pinned collapse preferences.
+        assert!(restored.toggle_floating(&tokens));
+        assert!(restored.floating());
+        assert_eq!(
+            restored.left.occupied_width(&tokens) + restored.right.occupied_width(&tokens),
+            0.
+        );
+        restored.right.toggle_whole(&tokens);
+        assert_eq!(restored.overlay(), Some(RailSide::Right));
+        assert!(!restored.toggle_floating(&tokens));
+        assert!(!restored.floating());
+        assert_eq!(restored.left.occupied_width(&tokens), 360.);
+        assert_eq!(restored.right.occupied_width(&tokens), 42.);
     }
 
     #[test]

@@ -77,8 +77,7 @@ pub fn panel(
                         .flex()
                         .flex_row()
                         .items_center()
-                        .pl_3()
-                        .pr(px(32.))
+                        .px_3()
                         // Match the center tab bar's chrome opacity instead
                         // of inheriting the more transparent sidebar body.
                         .bg(chrome)
