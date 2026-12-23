@@ -25,7 +25,8 @@ fn color_id(color: Color) -> u32 {
     }
 }
 
-pub(super) fn decode_row(row: &Row<Cell>) -> Vec<PlaceholderRun> {
+pub(super) fn decode_row(row: &Row<Cell>) -> (bool, Vec<PlaceholderRun>) {
+    let mut present = false;
     let mut runs: Vec<PlaceholderRun> = Vec::new();
     let mut previous: Option<(Color, Option<Color>, usize, usize, u32)> = None;
     for (col, cell) in row.iter().enumerate() {
@@ -33,6 +34,8 @@ pub(super) fn decode_row(row: &Row<Cell>) -> Vec<PlaceholderRun> {
             previous = None;
             continue;
         }
+        // A later combining mark can supply the high byte of an initially zero image ID.
+        present = true;
         let underline = cell.underline_color();
         let mut marks = cell
             .zerowidth()
@@ -80,7 +83,7 @@ pub(super) fn decode_row(row: &Row<Cell>) -> Vec<PlaceholderRun> {
             });
         }
     }
-    runs
+    (present, runs)
 }
 
 #[cfg(test)]
@@ -108,7 +111,7 @@ mod tests {
             row.cell_mut(Column(7)).push_zerowidth(mark);
         }
         assert_eq!(
-            decode_row(&row),
+            decode_row(&row).1,
             [
                 PlaceholderRun {
                     col: 0,

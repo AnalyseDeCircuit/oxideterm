@@ -67,6 +67,7 @@ impl<T: EventListener> Term<T> {
         if self.mode.contains(TermMode::INSERT) && self.grid.cursor.point.column + width < columns {
             let line = self.grid.cursor.point.line;
             let col = self.grid.cursor.point.column;
+            self.split_wide_at(line, col.0);
             self.shift_sixel_columns(line.0, col.0, width, true);
             let row = self.grid[line].as_mut_slice();
             if width == 2 {
@@ -487,15 +488,76 @@ impl<T: EventListener> Term<T> {
         true
     }
 
+    /// Only extend a cut across a verified pair. An orphan spacer must
+    /// never erase unrelated text on its left.
+    #[inline]
+    pub(super) fn wide_bounds(&mut self, line: Line, start: usize, end: usize) -> (usize, usize) {
+        let row = &self.grid[line];
+        let occupied = row.occupied_len();
+        if start >= occupied || start == end {
+            return (start, end);
+        }
+        let first = row.cell(Column(start)).flags;
+        let left = start > 0 && first.contains(Flags::WIDE_CHAR_SPACER)
+            && row.cell(Column(start - 1)).flags.contains(Flags::WIDE_CHAR);
+        let right = end < occupied && row.cell(Column(end - 1)).flags.contains(Flags::WIDE_CHAR)
+            && row.cell(Column(end)).flags.contains(Flags::WIDE_CHAR_SPACER);
+        let pair = Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER;
+        let leading = start <= 1 && (first.intersects(pair)
+            || (start == 0 && end > 1 && row.cell(Column(1)).flags.intersects(pair)));
+        if leading && line != self.topmost_line() {
+            let previous = line - 1i32;
+            let last = self.last_column();
+            if self.grid[previous].cell(last).flags.contains(Flags::LEADING_WIDE_CHAR_SPACER) {
+                self.grid[previous].cell_mut(last).flags.remove(Flags::LEADING_WIDE_CHAR_SPACER);
+            }
+        }
+        (start - usize::from(left), end + usize::from(right))
+    }
+
+    /// Insertion and deletion move the two sides independently. Clear a
+    /// glyph straddling either cut before its halves can move apart.
+    pub(super) fn split_wide_at(&mut self, line: Line, col: usize) {
+        if col == 0 || col >= self.grid[line].occupied_len()
+            || !self.grid[line].cell(Column(col)).flags.contains(Flags::WIDE_CHAR_SPACER)
+        {
+            return;
+        }
+        let (left, right) = self.wide_bounds(line, col, col + 1);
+        let bg = self.grid.cursor.template.bg;
+        self.erase_sixel(line.0, line.0 + 1, left, right);
+        self.grid[line].clear_cells(left..right, bg);
+    }
+
+    #[inline]
+    pub(super) fn prepare_overwrite(&mut self, line: Line, start: usize, end: usize) -> (usize, usize) {
+        let (left, right) = self.wide_bounds(line, start, end);
+        if left < start {
+            if let Some(cells) = self.grid[line].core_cells_mut(start - 1..start) {
+                cells[0].c = ' ';
+                cells[0].flags.remove(Flags::WIDE_CHAR);
+            } else {
+                self.grid[line].cell_mut(Column(start - 1)).clear_wide();
+            }
+        }
+        if right > end {
+            if let Some(cells) = self.grid[line].core_cells_mut(end..end + 1) {
+                cells[0].flags.remove(Flags::WIDE_CHAR_SPACER);
+            } else {
+                self.grid[line].cell_mut(Column(end)).flags.remove(Flags::WIDE_CHAR_SPACER);
+            }
+        }
+        (left, right)
+    }
+
     #[inline(never)]
     pub(super) fn input_mixed_text(&mut self, text: &str) {
-        let mut chars = text.chars();
+        let chars = text.chars();
         let wide = Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER;
         if !self.mode.contains(TermMode::LINE_WRAP)
             || self.mode.contains(TermMode::INSERT)
             || self.grid.cursor.charsets[self.active_charset] != StandardCharset::Ascii
             || self.grid.cursor.template.flags.intersects(wide)
-            || self.damage.graphics.is_some()
             || self.graphics_events.as_ref().is_some_and(|events| {
                 events.has_sixel(self.mode.contains(TermMode::ALT_SCREEN))
             })
@@ -504,77 +566,72 @@ impl<T: EventListener> Term<T> {
             return;
         }
 
+        if self.mode.contains(TermMode::GRAPHEME_CLUSTER) {
+            self.write_mixed::<true>(chars);
+        } else {
+            self.write_mixed::<false>(chars);
+        }
+    }
+
+    // Specialize once per slice so Codepoint never runs a grapheme check.
+    fn write_mixed<const GRAPHEME: bool>(&mut self, mut chars: str::Chars<'_>) {
         let columns = self.columns();
         let template = self.grid.cursor.template.clone();
-        if !self.mode.contains(TermMode::GRAPHEME_CLUSTER) {
-            // Keep the default Codepoint hot path completely free of grapheme checks.
-            while !chars.as_str().is_empty() {
-                let point = self.grid.cursor.point;
-                let mut slow = None;
-                if self.grid.cursor.input_needs_wrap {
-                    slow = chars.next();
-                } else {
-                    let written = write_mixed_prefix::<false>(
-                        &mut self.grid[point.line], point.column.0, &template, &mut chars, &mut slow, &mut 0,
-                    );
-                    let end = point.column.0 + written;
-                    self.grid.cursor.point.column = Column(end.min(columns - 1));
-                    self.grid.cursor.input_needs_wrap = end == columns;
-                }
-                if let Some(c) = slow {
-                    self.input(c);
-                    if c == '\u{10eeee}' && self.damage.graphics.is_some() {
-                        chars.for_each(|c| self.input(c));
-                        return;
-                    }
-                }
-            }
-            return;
-        }
-
         while !chars.as_str().is_empty() {
             let point = self.grid.cursor.point;
+            if self.grid.cursor.input_needs_wrap || (GRAPHEME && (
+                !self.pending_grapheme_prepend.is_empty()
+                    || self.last_grapheme_may_continue_with_fast_path_char()
+            )) {
+                self.input(chars.next().unwrap());
+                continue;
+            }
+
+            let start = point.column.0;
+            if start < self.grid[point.line].occupied_len() {
+                // Determine both cuts before overwriting an existing row. A
+                // nontrivial first scalar may still attach to a prior packet.
+                let text = chars.as_str();
+                if !GRAPHEME || grapheme::is_grapheme_fast_path_safe(text.chars().next().unwrap()) {
+                    let line = measure_utf8_prefix(text, columns - start, GRAPHEME);
+                    if line.cols != 0 {
+                        self.commit_measured(line, &template);
+                        chars = text[line.text().len()..].chars();
+                        if chars.as_str().is_empty() { return; }
+                    }
+                }
+                // The first rejected scalar owns wrapping or cluster repair.
+                self.input(chars.next().unwrap());
+                continue;
+            }
+
+            // On a fresh tail the writer needs no target reads or width prepass.
             let mut slow = None;
-            if self.grid.cursor.input_needs_wrap
-                || !self.pending_grapheme_prepend.is_empty()
-                || self.last_grapheme_may_continue_with_fast_path_char()
-            {
-                // A combining mark, pending Prepend, Hangul L, Indic Virama, RI, or ZWJ
-                // follower still belongs to the scalar grapheme path.
-                slow = chars.next();
-            } else {
-                let mut last_char_width = 0usize;
-                let written = write_mixed_prefix::<true>(
-                    &mut self.grid[point.line], point.column.0, &template, &mut chars,
-                    &mut slow, &mut last_char_width,
-                );
-                let end = point.column.0 + written;
-                self.grid.cursor.point.column = Column(end.min(columns - 1));
-                self.grid.cursor.input_needs_wrap = end == columns;
-                if written > 0 {
-                    let last_cell_col = Column(end.saturating_sub(last_char_width));
-                    self.record_grapheme_anchor(point.line, last_cell_col);
-                }
+            let mut last_width = 0;
+            let written = write_mixed_prefix::<GRAPHEME>(
+                &mut self.grid[point.line], start, &template, &mut chars, &mut slow, &mut last_width,
+            );
+            let end = start + written;
+            self.grid.cursor.point.column = Column(end.min(columns - 1));
+            self.grid.cursor.input_needs_wrap = end == columns;
+            if GRAPHEME && written > 0 {
+                self.record_grapheme_anchor(point.line, Column(end - last_width));
             }
-            if let Some(c) = slow {
-                self.input(c);
-                if c == '\u{10eeee}' && self.damage.graphics.is_some() {
-                    chars.for_each(|c| self.input(c));
-                    return;
-                }
-            }
+            if let Some(c) = slow { self.input(c); }
         }
     }
 
     // Keep placeholder bookkeeping out of the ordinary scalar writer.
     pub(super) fn input_graphics_character(&mut self, c: char) {
-        if c == '\u{10eeee}' && let Some(events) = &self.graphics_events {
-            events.enable_placeholders();
-            self.damage.graphics = Some(events.clone());
-        }
         if let Some(events) = &self.damage.graphics { events.dirty_row(self.grid.cursor.point.line.0); }
         self.input_character(c);
-        if let Some(events) = &self.damage.graphics { events.dirty_row(self.grid.cursor.point.line.0); }
+        if c == '\u{10eeee}' && let Some(events) = &self.graphics_events {
+            // Wrapping can move the placeholder onto a different row.
+            events.placeholder_written(self.grid.cursor.point.line.0);
+            if self.damage.graphics.is_none() { self.damage.graphics = Some(events.clone()); }
+        } else if let Some(events) = &self.damage.graphics {
+            events.dirty_row(self.grid.cursor.point.line.0);
+        }
     }
 
     // Direct Handler users have no parser index. Production batches arrive
@@ -609,11 +666,6 @@ impl<T: EventListener> Term<T> {
         let grapheme = self.mode.contains(TermMode::GRAPHEME_CLUSTER);
         for i in start..lines.ends.len() {
             let text = lines.get(i);
-            if self.damage.graphics.is_some() {
-                // A placeholder in the previous exceptional row enabled tracking.
-                self.input_record(text, false);
-                continue;
-            }
             let line = measure_utf8_prefix(text, columns, grapheme);
             if line.text().len() == text.len() {
                 measured.push(line);
@@ -640,7 +692,6 @@ impl<T: EventListener> Term<T> {
         if line.cols == 0
             || point.column != Column(0)
             || self.grid.cursor.input_needs_wrap
-            || self.grid[point.line].occupied_len() != 0
             || !self.pending_grapheme_prepend.is_empty()
             || self.last_grapheme_anchor.is_some()
             || self.graphics_events.as_ref().is_some_and(|events| {
@@ -649,17 +700,25 @@ impl<T: EventListener> Term<T> {
         {
             return false;
         }
-        let columns = self.columns();
         let template = self.grid.cursor.template.clone();
-        write_fresh_line(&mut self.grid[point.line], line, &template);
-        self.grid.cursor.input_needs_wrap = line.cols == columns;
-        self.grid.cursor.point.column = Column(line.cols.min(columns - 1));
+        self.commit_measured(line, &template);
+        true
+    }
+
+    fn commit_measured(&mut self, line: MeasuredLine<'_>, template: &Cell) {
+        let point = self.grid.cursor.point;
+        let columns = self.columns();
+        let end = point.column.0 + line.cols;
+        if let Some(events) = &self.damage.graphics { events.dirty_row(point.line.0); }
+        self.prepare_overwrite(point.line, point.column.0, end);
+        write_measured_line(&mut self.grid[point.line], point.column.0, line, template);
+        self.grid.cursor.input_needs_wrap = end == columns;
+        self.grid.cursor.point.column = Column(end.min(columns - 1));
         if self.mode.contains(TermMode::GRAPHEME_CLUSTER) {
-            let last = Column(line.cols - 1);
+            let last = Column(end - 1);
             let spacer = self.grid[point.line].cell(last).flags.contains(Flags::WIDE_CHAR_SPACER);
             self.record_grapheme_anchor(point.line, last - usize::from(spacer));
         }
-        true
     }
 
     /// Build records only for this parser slice. The first row may overwrite
@@ -788,7 +847,7 @@ impl<T: EventListener> Term<T> {
                 });
             },
             |i| (lines[i].cols, lines[i]),
-            |row, line| write_fresh_line(row, line, &template),
+            |row, line| write_measured_line(row, 0, line, &template),
         );
     }
 
@@ -824,7 +883,7 @@ impl<T: EventListener> Term<T> {
             }
             let hidden = remaining.saturating_sub(capacity).min(batch);
             let prewritten = usize::from(base == 0);
-            let start = if self.damage.graphics.is_some() || self.graphics_events.as_ref()
+            let start = if self.graphics_events.as_ref()
                 .is_some_and(|events| events.has_sixel(self.mode.contains(TermMode::ALT_SCREEN)))
             {
                 prewritten
@@ -835,7 +894,6 @@ impl<T: EventListener> Term<T> {
                 let (cols, line) = record(base + i);
                 let index = bottom - (batch - i) as i32;
                 self.erase_sixel(index.0, index.0 + 1, 0, cols);
-                if let Some(events) = &self.damage.graphics { events.dirty_row(index.0); }
                 if i >= hidden {
                     write(&mut self.grid[index], line);
                 }

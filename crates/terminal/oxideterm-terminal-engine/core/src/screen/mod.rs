@@ -38,7 +38,7 @@ mod input;
 #[cfg(test)]
 mod tests;
 
-use batch::{Lines, write_fresh_line, write_glyph, write_mixed_prefix};
+use batch::{Lines, write_glyph, write_measured_line, write_mixed_prefix};
 use damage::TermDamageState;
 pub use damage::{LineDamageBounds, TermDamage, TermDamageIterator};
 use crate::unicode::{MeasuredLine, char_width_fast, measure_utf8_prefix};
@@ -805,7 +805,7 @@ impl<T> Term<T> {
         self.inactive_grid.resize(is_alt, num_lines, num_cols);
         if let (Some(events), Some(old)) = (&self.graphics_events, old_graphics) {
             for (screen, points) in old {
-                if points.is_empty() { continue; }
+                if points.is_empty() && !events.has_placeholders() { continue; }
                 let grid = if screen == is_alt { &self.grid } else { &self.inactive_grid };
                 events.reflow(screen, grid, &points);
             }
@@ -1200,7 +1200,9 @@ impl<T> Term<T> {
             let point = self.grid.cursor.point;
             if wide && point.column < self.last_column() {
                 self.grid[point.line].cell_mut(point.column + 1).flags.remove(Flags::WIDE_CHAR_SPACER);
-            } else if point.column > 0 {
+            } else if !wide && point.column > 0 && !flags.contains(Flags::WIDE_CHAR_SPACER)
+                && self.grid[point.line].cell(point.column - 1).flags.contains(Flags::WIDE_CHAR)
+            {
                 self.grid[point.line].cell_mut(point.column - 1).clear_wide();
             }
 

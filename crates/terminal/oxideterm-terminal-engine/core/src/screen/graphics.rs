@@ -62,6 +62,10 @@ struct State {
     changes: Vec<GraphicsGridChange>,
     anchors: HashMap<(bool, u64), Point>,
     dirty_rows: HashSet<(bool, i32)>,
+    // Only live rows are writable. History moves with the scroll transform;
+    // the newest retained row suffices to know when the last one expires.
+    placeholder_rows: [Vec<i32>; 2],
+    newest_history: Option<i32>,
     alternate: bool,
     queued_bytes: usize,
     sixel_background: Option<Color>,
@@ -73,6 +77,7 @@ struct State {
 struct Events {
     state: Mutex<State>,
     placeholders: AtomicBool,
+    visible_mask: AtomicU64,
     anchored: AtomicBool,
     dirty_line: AtomicU64,
     rescan: AtomicBool,
@@ -88,6 +93,18 @@ struct Events {
 pub struct GraphicsGridEvents(Arc<Events>);
 
 impl GraphicsGridEvents {
+    fn publish_rows(&self, state: &State) {
+        // Collisions only cause a lookup, never a missed update.
+        let mask = state.placeholder_rows[usize::from(state.alternate)].iter()
+            .fold(0u64, |mask, &line| mask | 1u64.rotate_left(line as u32));
+        self.0.visible_mask.store(mask, Ordering::Relaxed);
+        self.0.placeholders.store(
+            !state.dirty_rows.is_empty() || state.newest_history.is_some()
+                || state.placeholder_rows.iter().any(|rows| !rows.is_empty()),
+            Ordering::Relaxed,
+        );
+    }
+
     pub fn set_sixel_screens(&self, active: [bool; 2], fixed: [bool; 2]) {
         self.0.sixel_screens.store(
             usize::from(active[0]) | (usize::from(active[1]) << 1),
@@ -324,18 +341,38 @@ impl GraphicsGridEvents {
                 topmost,
                 history,
             } => {
-                state.dirty_rows = state
-                    .dirty_rows
-                    .drain()
-                    .filter_map(|(screen, mut line)| {
-                        if screen == *alternate
-                            && ((*history && *delta < 0) || (*start <= line && line < *end))
-                        {
-                            line = line.saturating_add(*delta);
+                if self.has_placeholders() {
+                    let into_history = *history && *delta < 0;
+                    let shift = |line: i32| {
+                        if !into_history && !(*start..*end).contains(&line) {
+                            return Some(line);
                         }
-                        (screen != *alternate || line >= *topmost).then_some((screen, line))
-                    })
-                    .collect();
+                        let moved = line.saturating_add(*delta);
+                        (moved >= *topmost && (into_history || (*start..*end).contains(&moved)))
+                            .then_some(moved)
+                    };
+                    if !state.dirty_rows.is_empty() {
+                        state.dirty_rows = state.dirty_rows.drain().filter_map(|(screen, line)| {
+                            if screen != *alternate { Some((screen, line)) }
+                            else { shift(line).map(|moved| (screen, moved)) }
+                        }).collect();
+                    }
+                    let mut newest = state.newest_history;
+                    if into_history {
+                        newest = newest.and_then(shift);
+                    }
+                    state.placeholder_rows[usize::from(*alternate)].retain_mut(|line| {
+                        let Some(moved) = shift(*line) else { return false };
+                        if moved < 0 {
+                            newest = newest.max(Some(moved));
+                            return false;
+                        }
+                        *line = moved;
+                        true
+                    });
+                    state.newest_history = newest;
+                    self.publish_rows(&state);
+                }
                 state.anchors.retain(|(screen, _), point| {
                     if screen != alternate {
                         return true;
@@ -368,11 +405,22 @@ impl GraphicsGridEvents {
                 state.alternate = *alternate;
                 if *alternate {
                     state.anchors.retain(|(screen, _), _| !screen);
+                    state.placeholder_rows[1].clear();
+                    state.dirty_rows.retain(|(screen, _)| !screen);
                 }
+                self.publish_rows(&state);
             }
-            GraphicsGridChange::Clear { alternate, history } => state
-                .anchors
-                .retain(|(screen, _), point| screen != alternate || !*history || point.line.0 >= 0),
+            GraphicsGridChange::Clear { alternate: false, history: true }
+            | GraphicsGridChange::TrimHistory { .. } => {
+                let top = match &change {
+                    GraphicsGridChange::TrimHistory { topmost } => *topmost,
+                    _ => 0,
+                };
+                state.anchors.retain(|(screen, _), point| *screen || point.line.0 >= top);
+                state.newest_history = state.newest_history.filter(|&line| line >= top);
+                state.dirty_rows.retain(|(screen, line)| *screen || *line >= top);
+                self.publish_rows(&state);
+            }
             GraphicsGridChange::Reset => {
                 self.0.sixel_screens.store(0, Ordering::Relaxed);
                 self.0.fixed_sixel_screens.store(0, Ordering::Relaxed);
@@ -382,10 +430,11 @@ impl GraphicsGridEvents {
                 state.sixel_size = None;
                 state.anchors.clear();
                 state.alternate = false;
+                state.dirty_rows.clear();
+                state.placeholder_rows = Default::default();
+                state.newest_history = None;
+                self.publish_rows(&state);
             }
-            GraphicsGridChange::TrimHistory { topmost } => state
-                .anchors
-                .retain(|(screen, _), point| *screen || point.line.0 >= *topmost),
             _ => {}
         }
         self.0
@@ -446,36 +495,49 @@ impl GraphicsGridEvents {
                 anchors.push((*id, point));
             }
         }
-        self.record(GraphicsGridChange::Reflow {
-            alternate,
-            anchors,
-            columns: grid.columns(),
-        });
+        if !old.is_empty() {
+            self.record(GraphicsGridChange::Reflow {
+                alternate,
+                anchors,
+                columns: grid.columns(),
+            });
+        }
         if self.has_placeholders() {
             let mut state = self.0.state.lock();
+            state.placeholder_rows[usize::from(alternate)].clear();
+            if !alternate { state.newest_history = None; }
+            state.dirty_rows.retain(|(screen, _)| *screen != alternate);
             grid.visit_placeholder_rows(|line| {
                 state.dirty_rows.insert((alternate, line));
             });
         }
     }
 
-    pub(super) fn enable_placeholders(&self) {
+    pub(super) fn placeholder_written(&self, line: i32) {
+        let key = u64::from(line as u32) + 1;
+        if self.0.dirty_line.load(Ordering::Relaxed) == key { return; }
         self.0.placeholders.store(true, Ordering::Relaxed);
+        let mut state = self.0.state.lock();
+        let alternate = state.alternate;
+        state.dirty_rows.insert((alternate, line));
+        self.0.dirty_line.store(key, Ordering::Relaxed);
     }
     pub(super) fn has_placeholders(&self) -> bool {
         self.0.placeholders.load(Ordering::Relaxed)
     }
     pub(super) fn dirty_row(&self, line: i32) {
-        if self.has_placeholders() {
+        if self.0.visible_mask.load(Ordering::Relaxed) & 1u64.rotate_left(line as u32) != 0 {
             let key = u64::from(line as u32) + 1;
             // A printable run dirties a row once, even when scalar glyphs share it.
             if self.0.dirty_line.load(Ordering::Relaxed) == key {
                 return;
             }
-            self.0.dirty_line.store(key, Ordering::Relaxed);
             let mut state = self.0.state.lock();
             let screen = state.alternate;
-            state.dirty_rows.insert((screen, line));
+            if state.placeholder_rows[usize::from(screen)].binary_search(&line).is_ok() {
+                state.dirty_rows.insert((screen, line));
+                self.0.dirty_line.store(key, Ordering::Relaxed);
+            }
         }
     }
 }
@@ -498,6 +560,7 @@ impl<T> super::Term<T> {
                 });
             }
         }
+        if dirty.is_empty() { return; }
         for (alternate, line) in dirty {
             let grid = if alternate == active {
                 &self.grid
@@ -507,12 +570,26 @@ impl<T> super::Term<T> {
             if line < grid.topmost_line().0 || line > grid.bottommost_line().0 {
                 continue;
             }
-            let runs = placeholder::decode_row(&grid[Line(line)]);
+            let (present, runs) = placeholder::decode_row(&grid[Line(line)]);
+            {
+                let mut state = events.0.state.lock();
+                if line < 0 {
+                    if present { state.newest_history = state.newest_history.max(Some(line)); }
+                } else {
+                    let rows = &mut state.placeholder_rows[usize::from(alternate)];
+                    match (rows.binary_search(&line), present) {
+                        (Ok(index), false) => { rows.remove(index); },
+                        (Err(index), true) => rows.insert(index, line),
+                        _ => (),
+                    }
+                }
+            }
             events.record(GraphicsGridChange::Placeholders {
                 alternate,
                 line,
                 runs,
             });
         }
+        events.publish_rows(&events.0.state.lock());
     }
 }

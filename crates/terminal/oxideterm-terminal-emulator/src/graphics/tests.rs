@@ -278,6 +278,30 @@ fn kitty_synchronized_redraw_commits_pixels_at_the_frame_cursor() {
         assert_eq!((final_frame.cursor_row, final_frame.cursor_col), (1, 2));
         assert!(emulator.sync_deadline().is_none());
     }
+
+    // A mixed DECSET is buffered by ANSI, not the graphics frame scanner.
+    // No subsequent peer input may be needed to place the Unicode parent.
+    for local in [false, true] {
+        let mut emulator = crate::TerminalEmulator::new(size, GraphicsOptions::default());
+        let _ =
+            emulator.feed_bytes(b"\x1b_Ga=T,i=42,p=7,U=1,c=1,r=1,f=32,s=1,v=1,q=2;/wAA/w==\x1b\\");
+        let frame = "\x1b[?25;2026h\x1b[3;4H\x1b[38;2;0;0;42;58;2;0;0;7m\u{10eeee}\u{305}\u{305}";
+        if local {
+            emulator.feed_local(frame.as_bytes());
+        } else {
+            let _ = emulator.feed_bytes(frame.as_bytes());
+            assert!(emulator.snapshot().images.is_empty());
+            emulator.finish_stream();
+        }
+        let images = emulator.snapshot().images;
+        assert_eq!(
+            images
+                .iter()
+                .map(|p| (p.id, p.row, p.col))
+                .collect::<Vec<_>>(),
+            [(TerminalImageId(42), 2, 3)]
+        );
+    }
 }
 
 #[test]

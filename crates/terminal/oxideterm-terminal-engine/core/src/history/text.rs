@@ -193,15 +193,18 @@ impl TextHistory {
         line.runs(|run| match run {
             crate::unicode::Run::Narrow(text) => out.push_str(text),
             crate::unicode::Run::Wide(wide) => wide.append(out),
-            crate::unicode::Run::Fragmented(text, remaining) => {
-                Self::append_mixed(out, text, remaining, line.ascii_and_triples());
+            crate::unicode::Run::Fragmented(text, remaining, widths) => {
+                Self::append_mixed(out, text, remaining, widths, line.ascii_and_triples());
             },
         });
         if padded { out.push(' '); }
     }
 
     #[inline]
-    fn append_mixed(out: &mut String, text: &str, wide_count: usize, ascii_and_triples: bool) {
+    fn append_mixed(
+        out: &mut String, text: &str, wide_count: usize,
+        mut widths: crate::unicode::TailWidths, ascii_and_triples: bool,
+    ) {
         // Copy contiguous narrow UTF-8 slices directly and insert NUL only after wide chars.
         // No Unicode codepoint below U+1100 (UTF-8 lead < 0xE1) has display width 2.
         let bytes = text.as_bytes();
@@ -222,15 +225,9 @@ impl TextHistory {
                 i += 3;
                 continue;
             }
-            if ascii_and_triples || crate::unicode::is_simple_wide_lead(lead) {
-                i += 3;
-            } else {
-                let c = text[i..].chars().next().unwrap();
-                i += c.len_utf8();
-                if crate::unicode::char_width_fast(c) != Some(2) {
-                    continue;
-                }
-            }
+            let wide = ascii_and_triples || widths.next_width(&bytes[i..]) == 2;
+            i += if lead < 0xf0 { 3 } else { 4 };
+            if !wide { continue; }
             out.push_str(&text[run_start..i]);
             out.push('\0');
             run_start = i;

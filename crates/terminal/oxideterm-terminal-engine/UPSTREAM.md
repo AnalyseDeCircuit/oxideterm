@@ -85,6 +85,16 @@ Paths below are relative to [Engine Core](core/).
   [Fernomade](../../fernomade/state/UPSTREAM.md) consumes the same byte scanner
   with its own SSP screen encoder. Neither VTE nor vt100 is a Cargo dependency.
 
+- M1–M4: output-trigger matching runs after the session releases the grid.
+  The screen tracks Kitty placeholder rows separately on each screen and
+  retains a history watermark. Narrow overwrites and measured mixed writes
+  repair only pairs crossing a cut and the preceding wrap marker. Mixed
+  spans reuse measured runs, alternate CJK and ASCII directly, and return
+  to homogeneous stores without changing the history representation.
+  After the span index fills, a 64-bit cursor records only ambiguous widths
+  for both screen and history. Further input resumes before the first
+  unrecordable scalar. Erase and shift operations split crossing wide pairs
+  before mutation. Forced ANSI commits publish grid changes even at EOF.
 - `src/screen/handler.rs` reports saved-history clears at semantic dispatch,
   not via an independent raw CSI search. Indexed CRLF batches feed one scroll
   writer for ASCII and Unicode. E17 shares the measured prefix with fresh
@@ -175,9 +185,8 @@ Paths below are relative to [Engine Core](core/).
 - The runtime background-search adapter can copy exact ASCII history prefixes
   directly, preserving repeated tails and column limits. Matching still runs
   outside the emulator lock, after bounded chunk copying.
-- ASCII input inspects wide-cell overlap directly in its writable screen span,
-  keeping history dispatch out of the output hot path. Reference fixtures and
-  batch/scalar differential tests preserve the existing write semantics.
+- ASCII input checks the edges of the destination before writing. Reference
+  fixtures and batch/scalar differential tests cover the write semantics.
 - `TermDamageIterator` reports damage on live rows below a scrolled viewport
   instead of truncating them at the display offset; entries stay shifted by the
   display offset and consumers filter rows outside their visible window.

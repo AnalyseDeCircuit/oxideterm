@@ -171,6 +171,7 @@ impl TerminalEngine {
         };
         self.attach_grid(term);
         let cursor = Cell::new(graphics_cursor_from_term(term, size));
+        let finish_frame = matches!(input, Input::Local(_) | Input::Flush);
         let mut local;
         let parser = if matches!(input, Input::Local(_)) {
             local = TerminalParser::new();
@@ -205,9 +206,6 @@ impl TerminalEngine {
             Input::Local(bytes) => {
                 self.ingress
                     .advance_local(bytes, &mut advance, || cursor.get());
-                if parser.deadline().is_some() {
-                    emit(Dispatch::Flush { parser, term });
-                }
             }
             Input::Prepared(PreparedText(scan)) => {
                 for event in self.ingress.synchronize_grid() {
@@ -224,8 +222,17 @@ impl TerminalEngine {
             Input::Flush => {
                 self.ingress
                     .commit_synchronized(&mut advance, &mut || cursor.get());
-                if parser.deadline().is_some() {
-                    emit(Dispatch::Flush { parser, term });
+            }
+        }
+        if finish_frame && parser.deadline().is_some() {
+            // ANSI replay bypasses the segment callback. Publish its grid
+            // changes now: EOF may leave no next packet to collect them.
+            emit(Dispatch::Flush { parser, term });
+            term.capture_graphics_placeholders();
+            for event in self.ingress.synchronize_grid() {
+                apply_graphics_terminal_event(term, &event);
+                if let Some(reply) = graphics.apply(event) {
+                    emit(Dispatch::Reply(reply));
                 }
             }
         }

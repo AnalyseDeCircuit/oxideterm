@@ -120,6 +120,20 @@ fn assert_batch_line_input_matches_scalar(
 fn batch_ascii_input_matches_scalar_wrapping_scrolling_and_style() {
     let size = TermSize::new(8, 3);
     assert_batch_input_matches_scalar(&size, "abcdef", |_| {});
+    // Cover both cut pairs, full interior pairs and the previous row's
+    // leading spacer, on compact as well as combining-mark rows.
+    for (start, text) in [(0, "abcdef"), (1, "abcdef"), (1, "a界b文"), (0, "界abc")] {
+        for combining in [false, true] {
+            assert_batch_input_matches_scalar(&size, text, |term| {
+                term.goto(0, 7);
+                for c in "甲乙丙丁".chars() {
+                    term.input(c);
+                    if combining { term.input('\u{301}'); }
+                }
+                term.goto(1, start);
+            });
+        }
+    }
     assert_batch_input_matches_scalar(&size, "0123456789abcdefghijklmnopqrstuvwxyz", |term| {
         term.grid.cursor.template.fg = Color::Indexed(42);
         term.grid.cursor.template.bg = Color::Indexed(17);
@@ -181,6 +195,39 @@ fn wide_pair_overwrite_repairs_both_neighbors_and_wraps_combining_text() {
     assert_eq!((glyph.c, glyph.flags, glyph.zerowidth()), ('語', Flags::WIDE_CHAR, Some(&['\u{301}'][..])));
     assert_eq!(row.cell(Column(1)).flags, Flags::WIDE_CHAR_SPACER);
     assert_eq!(term.grid.cursor.point, Point::new(Line(1), Column(2)));
+
+    // Erasing the head alone used to leave a spacer which erased the next
+    // packet's freshly written 'A'. Check the wire result, not just parity.
+    for edit in ["\x1b[1K", "\x1b[1J", "\x1b[X", "\x1b[P", "\x1b[C\x1b[@\r"] {
+        let input = format!("界\r{edit}ABCD");
+        for cut in 0..=input.len() {
+            let mut term = Term::new(Config::default(), &TermSize::new(8, 2), VoidListener);
+            let mut parser: ansi::Processor = ansi::Processor::new();
+            parser.advance(&mut term, &input.as_bytes()[..cut]);
+            parser.advance(&mut term, &input.as_bytes()[cut..]);
+            let row = &term.grid[Line(0)];
+            assert_eq!(row.iter().map(|cell| cell.c).collect::<String>(), "ABCD    ", "{edit:?} at {cut}");
+            assert!(row.iter().all(|c| !c.flags.intersects(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER)));
+        }
+    }
+    for edit in ["\x1b[K", "\x1b[J", "\x1b[X", "\x1b[P", "\x1b[@"] {
+        let mut term = Term::new(Config::default(), &TermSize::new(8, 2), VoidListener);
+        let mut parser: ansi::Processor = ansi::Processor::new();
+        parser.advance(&mut term, format!("A界B\x1b[3G{edit}").as_bytes());
+        let row = &term.grid[Line(0)];
+        assert_eq!(row.cell(Column(0)).c, 'A');
+        assert_eq!(row.cell(Column(1)).c, ' ', "{edit:?}");
+        assert!(row.iter().all(|c| !c.flags.intersects(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER)));
+    }
+    // A pre-existing orphan has no authority over its unrelated neighbor.
+    for text in ["X", "WXYZ"] {
+        let mut term = Term::new(Config::default(), &TermSize::new(8, 2), VoidListener);
+        term.input('a');
+        term.grid[Line(0)].cell_mut(Column(1)).flags.insert(Flags::WIDE_CHAR_SPACER);
+        let mut parser: ansi::Processor = ansi::Processor::new();
+        parser.advance(&mut term, text.as_bytes());
+        assert_eq!(term.grid[Line(0)].cell(Column(0)).c, 'a');
+    }
 }
 
 #[test]
@@ -390,6 +437,50 @@ fn char_width_fast_matches_unicode_width_for_all_scalars() {
 }
 
 #[test]
+fn placeholder_rows_follow_scroll_and_screen_switch_without_dirtying_plain_output() {
+    use graphics::GraphicsGridChange::Placeholders;
+    let mut term = Term::new(
+        Config { scrolling_history: 8, ..Config::default() }, &TermSize::new(20, 3), VoidListener,
+    );
+    let events = term.graphics_events();
+    term.grid.cursor.template.fg = Color::Indexed(42);
+    term.input_text("a\u{10eeee}中");
+    term.capture_graphics_placeholders();
+    assert!(events.drain().iter().any(|change| matches!(change,
+        Placeholders { alternate: false, line: 0, runs }
+            if runs.len() == 1 && runs[0].col == 1 && runs[0].image == 42)));
+
+    term.swap_alt();
+    term.input_text("alternate文字");
+    term.capture_graphics_placeholders();
+    assert!(!events.drain().iter().any(|change| matches!(change,
+        Placeholders { alternate: true, .. })));
+    term.swap_alt();
+    term.goto(2, 0);
+    term.capture_graphics_placeholders();
+    let _ = events.drain();
+    term.input_utf8_lines("1界\r\n2界\r\n", 2);
+    term.capture_graphics_placeholders();
+    assert!(!events.drain().iter().any(|change| matches!(change, Placeholders { .. })));
+    events.invalidate_placeholders();
+    term.capture_graphics_placeholders();
+    assert!(events.drain().iter().any(|change| matches!(change,
+        Placeholders { alternate: false, line: -2, runs }
+            if runs.len() == 1 && runs[0].image == 42)));
+
+    term.clear_screen(ansi::ClearMode::Saved);
+    term.input('\u{10eeee}');
+    term.capture_graphics_placeholders();
+    let _ = events.drain();
+    term.carriage_return();
+    term.input_text("中文");
+    term.capture_graphics_placeholders();
+    assert!(events.drain().iter().any(|change| matches!(change,
+        Placeholders { alternate: false, line: 2, runs } if runs.is_empty())));
+    assert!(!events.has_placeholders());
+}
+
+#[test]
 fn batch_utf8_lines_match_scalar_scrolling_history_and_style() {
     use crate::grid::CellView;
     use UnicodeWidthPolicy::{Codepoint, Grapheme};
@@ -439,9 +530,15 @@ fn batch_utf8_lines_match_scalar_scrolling_history_and_style() {
     let independent = measure_utf8_prefix("ЖΩ 🌿中", 7, true);
     assert_eq!((independent.text(), independent.cols, independent.wide_count), ("ЖΩ 🌿中", 7, 2));
     let long = format!("first\r\n{}界a中b字c語d🚀\r\ntail\r\n", "p".repeat(251)).repeat(4);
+    let transitions = "a甲b乙c丙d丁e戊f己g庚h辛中文混排测试终端abcdefghij🚀Ω界\u{301}\r\n".repeat(8);
+    // Overflow the interval index, then alternate ambiguous narrow and
+    // wide scalars through the last bit of the tail and into the next span.
+    let tail = format!("a甲b乙c丙d丁e戊f己€中{}end\r\n", "€🚀中".repeat(12)).repeat(8);
+    let overflow = format!("{}end\r\n", "🚀€".repeat(40)).repeat(4);
     for (history, text, columns) in [0, 1, 5, 30].into_iter().flat_map(|h| {
         [(h, text, 16), (h, windowed, 16), (h, wide_rows, 16), (h, log_rows, 48),
-         (h, fragmented, 24), (h, fragmented, 16), (h, long.as_str(), 280)]
+         (h, fragmented, 24), (h, fragmented, 16), (h, long.as_str(), 280),
+         (h, transitions.as_str(), 64), (h, tail.as_str(), 96), (h, overflow.as_str(), 160)]
     }) {
         let size = TermSize::new(columns, 3);
         for (styled, unicode_width_policy) in [
