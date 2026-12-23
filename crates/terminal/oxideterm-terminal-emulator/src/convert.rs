@@ -97,27 +97,35 @@ fn update_snapshot<T: EventListener>(
                 .enumerate()
                 .all(|(i, color)| *color == term.colors()[i])
     });
+    let unchanged = |term: &Term<T>, row: usize, original: usize| {
+        let Some(source) = reuse else { return false };
+        let Some(old) = previous.lines.get(original) else {
+            return false;
+        };
+        let offset = previous.display_offset as i32;
+        if old.source_id == 0 || old.absolute_line != i64::from(original as i32 - offset) {
+            return false;
+        }
+        let current = &term.grid()[Line(row as i32 - offset)];
+        old.source_id == current.identity()
+            && source.revisions.get(original) == Some(&current.revision())
+    };
     let update = damage::take_update(
         term,
         size,
         basis,
         request,
-        |term, index| {
-            let row = &previous.lines[index];
-            let Some(source) = reuse else { return true };
-            let line = index as i32 - previous.display_offset as i32;
-            if row.source_id == 0 || row.absolute_line != i64::from(line) {
-                return true;
-            }
-            let current = &term.grid()[Line(line)];
-            row.source_id != current.identity()
-                || source.revisions.get(index) != Some(&current.revision())
-        },
+        |term, index| !unchanged(term, index, index),
         |term, damage| crate::selection::selection_overwritten(term, previous, damage),
     );
     let scrollback_lines = term.grid().history_size();
     let display_offset = term.grid().display_offset().min(scrollback_lines);
-    let dirty_rows = match update {
+    // No partial frame may inherit colors or cells from an incompatible baseline.
+    let dirty_rows = match if reuse.is_some() {
+        update
+    } else {
+        FrameUpdate::Full
+    } {
         FrameUpdate::Full => {
             return snapshot_from_term_with_display_offset(
                 term,
@@ -129,7 +137,14 @@ fn update_snapshot<T: EventListener>(
                 Some(previous),
             );
         }
-        FrameUpdate::ScrollUp { lines, rebuild } => {
+        FrameUpdate::ScrollUp { lines, mut rebuild } => {
+            // Cursor movement is conservative across multiple scrolls. Compare
+            // candidate rows against their original sources, not their old slots.
+            for (row, dirty) in rebuild[..size.rows - lines].iter_mut().enumerate() {
+                if *dirty && unchanged(term, row, row + lines) {
+                    *dirty = false;
+                }
+            }
             return snapshot_from_term_after_scroll_up(
                 term,
                 size,
@@ -147,7 +162,7 @@ fn update_snapshot<T: EventListener>(
         FrameUpdate::Rows(rows) => rows,
     };
     let mut snapshot = previous.clone();
-    if !dirty_rows.is_empty() || reuse.is_none() {
+    if !dirty_rows.is_empty() {
         snapshot.row_reuse = None;
     }
     let mut blank_cells = None;

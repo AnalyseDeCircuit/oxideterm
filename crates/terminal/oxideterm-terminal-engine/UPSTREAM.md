@@ -95,6 +95,14 @@ Paths below are relative to [Engine Core](core/).
   for both screen and history. Further input resumes before the first
   unrecordable scalar. Erase and shift operations split crossing wide pairs
   before mutation. Forced ANSI commits publish grid changes even at EOF.
+- M5–M8: erase operations skip matching reset tails without treating colored
+  blanks as default cells. Recycled rows still get distinct identities.
+  REP fills row spans with the mapped glyph and delegates complex clusters
+  and margin splits to scalar input. The scanner borrows single parameters
+  and recognizes private CSI headers, including synchronized updates, while
+  the interpreter owns defaults and grouped parameter semantics. Styled
+  records write one row at a time. Damage tracks the touched row interval;
+  snapshot reuse across scroll checks the original row and its revision.
 - `src/screen/handler.rs` reports saved-history clears at semantic dispatch,
   not via an independent raw CSI search. Indexed CRLF batches feed one scroll
   writer for ASCII and Unicode. E17 shares the measured prefix with fresh
@@ -118,10 +126,9 @@ Paths below are relative to [Engine Core](core/).
 - `rustfmt.toml` prevents workspace formatting from rewriting the imported
   source.
 - `src/screen/handler.rs` implements `Handler::input_text` and `Handler::input_ascii`.
-- The fast path is restricted to the ASCII charset, line-wrap mode, overwrite
-  mode, single-column printable ASCII, and destinations without wide-cell
-  metadata. The ASCII callback reuses the byte scanner's classification. Unsupported terminal
-  state resumes the scalar `input` path.
+- The ASCII callback reuses the byte scanner's classification and a single
+  template across wraps. DEC line drawing maps each byte before storage.
+  Insertion, disabled wrapping and pending cluster prefixes retain scalar input.
 - Batched cells clone the current cursor template, preserve hyperlink and style
   state, and keep cursor wrapping, scrolling, and damage behavior equivalent to
   scalar input.

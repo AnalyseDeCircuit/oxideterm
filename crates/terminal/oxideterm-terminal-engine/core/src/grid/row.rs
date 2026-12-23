@@ -76,11 +76,31 @@ pub(crate) struct StyledLine<'a> {
 
 impl Row<Cell> {
     pub(crate) fn write_styled(&mut self, line: StyledLine<'_>) {
-        debug_assert_eq!(self.occ, 0);
-        let mut start = 0;
-        for (text, style) in line.spans {
-            self.write_fresh_ascii(start, text, style);
-            start += text.len();
+        // The SGR cursor rejects rich templates before committing the record.
+        // Borrow the destination once, even for a line with many style changes.
+        if let Some(mut cells) = self.core_cells_mut(0..line.cols) {
+            for (text, style) in line.spans {
+                let (span, rest) = cells.split_at_mut(text.len());
+                Self::write_ascii_cores(span, text.as_bytes(), CellCore::plain(style));
+                cells = rest;
+            }
+        } else {
+            let mut cells = self.cells_mut(0..line.cols);
+            for (text, style) in line.spans {
+                let (span, rest) = cells.split_at_mut(text.len());
+                for (dst, byte) in span.iter_mut().zip(text.bytes()) {
+                    *dst = Cell { c: char::from(byte), ..style.clone() };
+                }
+                cells = rest;
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn write_ascii_cores(cells: &mut [CellCore], bytes: &[u8], mut core: CellCore) {
+        for (dst, &byte) in cells.iter_mut().zip(bytes) {
+            core.c = char::from(byte);
+            *dst = core;
         }
     }
 
@@ -89,11 +109,7 @@ impl Row<Cell> {
         debug_assert_eq!(self.occupied_len(), start);
         let range = start..start + text.len();
         if style.extra.is_none() && let Some(cells) = self.core_cells_mut(range.clone()) {
-            let mut cell = CellCore::plain(style);
-            for (dst, byte) in cells.iter_mut().zip(text.bytes()) {
-                cell.c = char::from(byte);
-                *dst = cell;
-            }
+            Self::write_ascii_cores(cells, text.as_bytes(), CellCore::plain(style));
         } else {
             for (dst, byte) in self.cells_mut(range).iter_mut().zip(text.bytes()) {
                 *dst = Cell { c: char::from(byte), ..style.clone() };

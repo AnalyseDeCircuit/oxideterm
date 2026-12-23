@@ -190,6 +190,8 @@ impl<T: EventListener> Handler for Term<T> {
 
         let bytes = text.as_bytes();
         let columns = self.columns();
+        let template = self.grid.cursor.template.clone();
+        let plain = template.extra.is_none().then(|| CellCore::plain(&template));
         let mut processed = 0;
         while processed < bytes.len() {
             if self.grid.cursor.input_needs_wrap {
@@ -204,15 +206,17 @@ impl<T: EventListener> Handler for Term<T> {
             let (left, right) = self.prepare_overwrite(line, start, end);
             self.erase_sixel(line.0, line.0 + 1, left, right);
 
-            let template = self.grid.cursor.template.clone();
             let src = &bytes[processed..processed + write_len];
-            if active_charset == StandardCharset::Ascii && template.extra.is_none()
+            if let Some(mut core) = plain
                 && let Some(cells) = self.grid[line].core_cells_mut(start..end)
             {
-                let mut core = CellCore::plain(&template);
-                for (cell, &byte) in cells.iter_mut().zip(src) {
-                    core.c = char::from(byte);
-                    *cell = core;
+                if active_charset == StandardCharset::Ascii {
+                    crate::grid::Row::write_ascii_cores(cells, src, core);
+                } else {
+                    for (cell, &byte) in cells.iter_mut().zip(src) {
+                        core.c = active_charset.map(char::from(byte));
+                        *cell = core;
+                    }
                 }
             } else {
                 for (cell, &byte) in self.grid[line].cells_mut(start..end).iter_mut().zip(src) {

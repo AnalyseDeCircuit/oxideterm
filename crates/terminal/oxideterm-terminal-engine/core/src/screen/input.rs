@@ -505,13 +505,7 @@ impl<T: EventListener> Term<T> {
         let pair = Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER;
         let leading = start <= 1 && (first.intersects(pair)
             || (start == 0 && end > 1 && row.cell(Column(1)).flags.intersects(pair)));
-        if leading && line != self.topmost_line() {
-            let previous = line - 1i32;
-            let last = self.last_column();
-            if self.grid[previous].cell(last).flags.contains(Flags::LEADING_WIDE_CHAR_SPACER) {
-                self.grid[previous].cell_mut(last).flags.remove(Flags::LEADING_WIDE_CHAR_SPACER);
-            }
-        }
+        if leading { self.clear_leading_spacer(line); }
         (start - usize::from(left), end + usize::from(right))
     }
 
@@ -788,13 +782,15 @@ impl<T: EventListener> Term<T> {
                 observer.control(b'\n');
             }
         }
-        for (text, style) in at(0).spans {
-            self.grid.cursor.template.clone_from(style);
-            self.input_ascii(text);
-        }
+        let first = at(0);
+        let bottom = self.bottommost_line();
+        let (left, right) = self.prepare_overwrite(bottom, 0, first.cols);
+        self.erase_sixel(bottom.0, bottom.0 + 1, left, right);
+        self.grid[bottom].write_styled(first);
         self.grid.cursor.template = template;
-        self.carriage_return();
-        self.damage.damage_line(self.bottommost_line().0 as usize, 0, max_cols.min(columns - 1));
+        // Every accepted record starts at column zero and includes its CRLF.
+        self.clear_grapheme_state();
+        self.damage.damage_line(bottom.0 as usize, 0, max_cols.min(columns - 1));
         self.scroll_batches(
             records.len(),
             |grid, region, batch, original, previous| {

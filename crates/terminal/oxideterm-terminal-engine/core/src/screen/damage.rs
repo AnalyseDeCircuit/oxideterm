@@ -102,6 +102,8 @@ pub(super) struct TermDamageState {
 
     /// Information about damage on terminal lines.
     pub(super) lines: Vec<LineDamageBounds>,
+    /// Only this interval can contain damage between two frame captures.
+    touched: std::ops::Range<usize>,
 
     /// Old terminal cursor point.
     pub(super) last_cursor: Point,
@@ -112,7 +114,7 @@ impl TermDamageState {
         let lines =
             (0..num_lines).map(|line| LineDamageBounds::undamaged(line, num_cols)).collect();
 
-        Self { full: true, scroll_up: 0, lines, last_cursor: Default::default(), graphics: None }
+        Self { full: true, scroll_up: 0, lines, touched: 0..0, last_cursor: Default::default(), graphics: None }
     }
 
     #[inline]
@@ -123,6 +125,7 @@ impl TermDamageState {
         self.scroll_up = 0;
 
         self.lines.clear();
+        self.touched = 0..0;
         self.lines.reserve(num_lines);
         for line in 0..num_lines {
             self.lines.push(LineDamageBounds::undamaged(line, num_cols));
@@ -139,14 +142,23 @@ impl TermDamageState {
     #[inline]
     pub(super) fn damage_line(&mut self, line: usize, left: usize, right: usize) {
         if let Some(events) = &self.graphics { events.dirty_row(line as i32); }
-        self.lines[line].expand(left, right);
+        let bounds = &mut self.lines[line];
+        if !bounds.is_damaged() {
+            self.touched.start = if self.touched.end == 0 { line } else { self.touched.start.min(line) };
+            self.touched.end = self.touched.end.max(line + 1);
+        }
+        bounds.expand(left, right);
+    }
+
+    pub(super) fn touched_lines(&self) -> &[LineDamageBounds] {
+        &self.lines[self.touched.clone()]
     }
 
     /// Reset information about terminal damage.
     pub(super) fn reset(&mut self, num_cols: usize) {
         self.full = false;
         self.scroll_up = 0;
-        self.lines.iter_mut().for_each(|line| line.reset(num_cols));
+        self.lines[std::mem::take(&mut self.touched)].iter_mut().for_each(|line| line.reset(num_cols));
     }
 
     /// Record a scroll without adding work to the per-cell damage path.

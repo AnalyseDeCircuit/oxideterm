@@ -109,9 +109,13 @@ pub fn take_update<T: EventListener>(
             {
                 let mut rebuild = vec![false; size.rows];
                 rebuild[size.rows - lines..].fill(true);
+                let mut covered = 0;
                 for entry in damage.filter(|entry| entry.line < size.rows) {
                     // Writes can precede or follow any of the accumulated scrolls.
-                    rebuild[entry.line.saturating_sub(lines)..=entry.line].fill(true);
+                    // Entries arrive in row order; overlapping spans only need one fill.
+                    let start = entry.line.saturating_sub(lines).max(covered);
+                    covered = entry.line + 1;
+                    rebuild[start..covered].fill(true);
                 }
                 FrameUpdate::ScrollUp { lines, rebuild }
             }

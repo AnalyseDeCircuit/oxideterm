@@ -478,7 +478,7 @@ impl<T> Term<T> {
         // The iterator remains viewport-relative. Snapshot consumers decide whether a scroll can
         // be reused at the current display offset or must fall back to full damage.
         let display_offset = self.grid().display_offset();
-        let damage = TermDamageIterator::new(&self.damage.lines, display_offset);
+        let damage = TermDamageIterator::new(self.damage.touched_lines(), display_offset);
         if self.damage.scroll_up > 0 {
             TermDamage::ScrollUp { lines: self.damage.scroll_up, damage }
         } else {
@@ -1166,6 +1166,21 @@ impl<T> Term<T> {
         source_line
     }
 
+    fn clear_leading_spacer(&mut self, line: Line) {
+        if line == self.topmost_line() { return; }
+        let previous = line - 1i32;
+        let last = self.last_column();
+        if self.grid[previous].cell(last).flags.contains(Flags::LEADING_WIDE_CHAR_SPACER) {
+            self.grid[previous].cell_mut(last).flags.remove(Flags::LEADING_WIDE_CHAR_SPACER);
+            // A cursor-only damage report would miss the other half of this wrap.
+            if previous.0 >= 0 {
+                self.damage.damage_line(previous.0 as usize, last.0, last.0);
+            } else {
+                self.mark_fully_damaged();
+            }
+        }
+    }
+
     /// Write an already charset-mapped glyph. Mapping or correcting it again
     /// through `cell_mut` would expand an otherwise compact screen row.
     #[inline(always)]
@@ -1207,9 +1222,8 @@ impl<T> Term<T> {
             }
 
             // Remove leading spacers.
-            if point.column <= 1 && point.line != self.topmost_line() {
-                let column = self.last_column();
-                self.grid[point.line - 1i32].cell_mut(column).flags.remove(Flags::LEADING_WIDE_CHAR_SPACER);
+            if point.column <= 1 {
+                self.clear_leading_spacer(point.line);
             }
 
             cursor_cell = self.grid.cursor_cell();

@@ -193,6 +193,7 @@ impl Cell {
 
     /// Set underline color on the cell.
     pub fn set_underline_color(&mut self, color: Option<Color>) {
+        // Repeated SGR resets must not detach a shared OSC 8 hyperlink.
         // If we reset color and we don't have zerowidth we should drop extra storage.
         if color.is_none()
             && self
@@ -201,7 +202,7 @@ impl Cell {
                 .is_none_or(|extra| extra.zerowidth.is_empty() && extra.hyperlink.is_none())
         {
             self.extra = None;
-        } else {
+        } else if self.underline_color() != color {
             let extra = self.extra.get_or_insert(Default::default());
             Arc::make_mut(extra).underline_color = color;
         }
@@ -223,7 +224,7 @@ impl Cell {
 
         if should_drop {
             self.extra = None;
-        } else {
+        } else if self.extra.as_ref().and_then(|extra| extra.hyperlink.as_ref()) != hyperlink.as_ref() {
             let extra = self.extra.get_or_insert(Default::default());
             Arc::make_mut(extra).hyperlink = hyperlink;
         }
