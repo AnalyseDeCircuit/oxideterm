@@ -1101,6 +1101,16 @@ impl WorkspaceApp {
         changed
     }
 
+    pub(in crate::workspace) fn dismiss_workspace_overlays_and_blur_inputs(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dismiss_transient_workspace_overlays_from_outside_pointer(window, cx);
+        self.blur_text_inputs(cx);
+        self.clear_read_only_ime_selection(cx);
+    }
+
     pub(in crate::workspace) fn dismiss_transient_workspace_overlays_from_outside_pointer(
         &mut self,
         window: &mut Window,

@@ -481,9 +481,10 @@ impl ShellHost for WorkspaceApp {
                 } else if section == SidebarSection::Workspace {
                     if !self.detached_local_terminals.is_empty() {
                         let open = !self.detached_local_terminals_popover_open;
+                        // Run outside-click cleanup before opening, since it also closes this list.
+                        self.dismiss_workspace_overlays_and_blur_inputs(window, cx);
                         self.prepare_modal_interaction_boundary(cx);
                         self.detached_local_terminals_popover_open = open;
-                        // The workspace treats unhandled presses as outside clicks.
                         cx.stop_propagation();
                         cx.notify();
                     } else {
@@ -616,9 +617,22 @@ mod tests {
         cx.simulate_click(outside, gpui::Modifiers::default());
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("restore-local-terminal").is_none());
+        cx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                let sender_id = ws.terminal_command_sender.read(cx).active_document_id();
+                ws.focus_terminal_command_sender_input(sender_id, window, cx);
+                ws.terminal_recording_menu_open = true;
+                assert!(ws.terminal_command_sender.read(cx).compact_focused());
+            });
+            window.draw(cx).clear(cx);
+        });
         cx.simulate_click(trigger.center(), gpui::Modifiers::default());
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let restore = cx.debug_bounds("restore-local-terminal").unwrap();
+        ws.read_with(cx, |ws, cx| {
+            assert!(!ws.terminal_recording_menu_open);
+            assert!(!ws.terminal_command_sender.read(cx).compact_focused());
+        });
         cx.simulate_click(restore.center(), gpui::Modifiers::default());
         ws.read_with(cx, |ws, cx| {
             assert_eq!(ws.active_terminal_session_id(cx), Some(id));
