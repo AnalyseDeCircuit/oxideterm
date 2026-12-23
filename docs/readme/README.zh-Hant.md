@@ -35,7 +35,7 @@ OxideTerm 是一款免費開源的原生 SSH 用戶端，支援 macOS、Windows 
 - **舊工具一鍵遷移。** 支援匯入 `~/.ssh/config`，以及 SecureCRT、Xshell、Termius、MobaXterm、WindTerm、Electerm、FinalShell 和 XTerminal 的工作階段，儲存前可預覽。
 - **全平台，全協定。** macOS、Windows 和 Linux（涵蓋 x64、ARM64、RISC-V 和 LoongArch64），以及 [iOS 和 Android](https://github.com/AnalyseDeCircuit/OxideTerm-mobile)。支援 SSH、SFTP、RDP/VNC/SPICE、Mosh、Eternal Terminal、Docker、序列埠、Telnet 和 BLE，從舊版 OpenSSH 伺服器到後量子金鑰交換和 SM2/SM3/SM4 國密演算法都能連線。
 - **持續維護，不斷更新。**
-- **省記憶體。** 基於 [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui)（Zed 編輯器背後的框架）在 GPU 上繪製，無 Electron、無 WebView、無 GC。搭配終端機回捲壓縮，閒置時 macOS 約 81 MB、Windows 約 24 MB。
+- **省記憶體。** 基於 [GPUI](https://github.com/zed-industries/gpui)（Zed 編輯器背後的框架）在 GPU 上繪製，無 Electron、無 WebView、無 GC。搭配終端機回捲壓縮，閒置時 macOS 約 81 MB、Windows 約 24 MB。
 - **隨心自訂。** 應用程式與終端機主題分開設定，內建主題編輯器，支援毛玻璃、圖片與影片背景，單一分頁最多 16 個分割窗格。
 - **能離線，AI 可選。** 一個開關（或 `--offline` 參數）關掉更新檢查、線上歷史版本和外掛市集請求，本機和內網連線照常運作，適合隔離網路。AI 預設關閉，不手動開啟就完全不會用到。無論哪種情況，都不需要帳號，也沒有任何遙測。
 - **為程式開發 Agent 而生。** Claude Code 和 Codex 透過 ACP 接入，其他 Agent CLI 一鍵啟動；透過 MCP，Agent 可以讀取已開啟的終端機並連線主機，權限隨時可撤銷。另附 `SKILL.md` 技能和內建遠端 IDE。
@@ -496,7 +496,7 @@ oxideterm report --bundle ./oxideterm-report.zip
 OxideTerm 以下列開放原始碼專案為基礎：
 
 - [russh](https://github.com/warp-tech/russh) 和 [aws-lc-rs](https://github.com/aws/aws-lc-rs)：SSH 協定與加密
-- [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui)：來自 Zed 編輯器的 GPU 加速介面框架
+- [GPUI](https://github.com/zed-industries/gpui)：來自 Zed 編輯器的 GPU 加速介面框架
 - [Alacritty](https://github.com/alacritty/alacritty)：[OxideTerm 終端機引擎](../../crates/terminal/oxideterm-terminal-engine/UPSTREAM.md)的螢幕、原生 PTY 與參考測試源自此專案
 - [portable-pty](https://github.com/wez/wezterm/tree/main/pty)：本機 Shell，在 Windows 上使用 ConPTY
 - [Tokio](https://tokio.rs)：非同步執行環境
