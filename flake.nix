@@ -3,17 +3,32 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
-    { self, nixpkgs }:
+    {
+      self,
+      nixpkgs,
+      rust-overlay,
+    }:
     let
       systems = [
         "x86_64-linux"
         "aarch64-linux"
       ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
-      pkgsFor = system: import nixpkgs { inherit system; };
+      pkgsFor =
+        system:
+        import nixpkgs {
+          inherit system;
+          overlays = [ rust-overlay.overlays.default ];
+        };
+      rustToolchainFor = pkgs: pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
     in
     {
       legacyPackages = forAllSystems (
@@ -22,7 +37,12 @@
           pkgs = pkgsFor system;
         in
         {
-          oxideterm = pkgs.callPackage ./nix/package.nix { };
+          oxideterm = pkgs.callPackage ./nix/package.nix {
+            rustPlatform = pkgs.makeRustPlatform {
+              cargo = rustToolchainFor pkgs;
+              rustc = rustToolchainFor pkgs;
+            };
+          };
         }
       );
 
@@ -92,8 +112,6 @@
             packages =
               with pkgs;
               [
-                cargo
-                clippy
                 clang
                 cmake
                 git
@@ -102,9 +120,8 @@
                 nasm
                 perl
                 pkg-config
-                rustc
-                rustfmt
                 libclang
+                (rustToolchainFor pkgs)
               ]
               ++ runtimeLibs;
             LIBCLANG_PATH = "${pkgs.libclang.lib}/lib";
