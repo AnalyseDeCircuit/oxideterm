@@ -161,6 +161,18 @@ fn insert_and_delete_move_overlapping_spans_and_clear_with_current_background() 
     assert!(row.iter().skip(6).all(|cell| cell == Cell::from(Color::Indexed(37))));
     term.erase_chars(2);
     assert_eq!(text(&term.grid[Line(0)]), "ab  fg    ");
+
+    term.clear_line(ansi::LineClearMode::All);
+    let stamp = term.grid.history_revision();
+    term.erase_chars(3);
+    term.clear_line(ansi::LineClearMode::Right);
+    assert_eq!(term.grid.history_revision(), stamp);
+    assert!(term.grid[Line(0)].iter().all(|cell| cell == Cell::from(Color::Indexed(37))));
+    term.grid.cursor.template.bg = Cell::default().bg;
+    term.clear_line(ansi::LineClearMode::Right);
+    let row = &term.grid[Line(0)];
+    assert!(row.iter().take(2).all(|cell| cell == Cell::from(Color::Indexed(37))));
+    assert!(row.iter().skip(2).all(|cell| cell == Cell::default()));
 }
 
 #[test]

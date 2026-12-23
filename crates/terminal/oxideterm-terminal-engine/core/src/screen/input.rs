@@ -524,9 +524,8 @@ impl<T: EventListener> Term<T> {
             return;
         }
         let (left, right) = self.wide_bounds(line, col, col + 1);
-        let bg = self.grid.cursor.template.bg;
         self.erase_sixel(line.0, line.0 + 1, left, right);
-        self.grid[line].clear_cells(left..right, bg);
+        self.grid.erase_cells(line, left..right);
     }
 
     #[inline]

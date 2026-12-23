@@ -130,8 +130,13 @@ impl Row<Cell> {
     pub fn display_cells(&self, limit: usize) -> Option<impl Iterator<Item = crate::history::CellRef<'_>>> {
         let blank = Cell::default();
         let mut cells = self.iter();
-        if cells.tail.is_some_and(|cell| cell == blank) {
-            cells.tail_len = 0;
+        let mut limit = limit;
+        if let Some(tail) = cells.tail {
+            if tail == blank { cells.tail_len = 0; }
+        } else if self.occupied_len() < limit && self.occ < self.len
+            && self.last().is_some_and(|cell| cell == blank)
+        {
+            limit = self.occupied_len();
         }
         let mut cells = cells.take(limit);
         let last = cells.rfind(|cell| *cell != blank)?;
@@ -169,17 +174,29 @@ impl Row<Cell> {
         }
     }
 
-    pub(crate) fn clear_cells(&mut self, range: std::ops::Range<usize>, bg: crate::attributes::Color) {
+    pub(super) fn clear_cells(&mut self, range: std::ops::Range<usize>, bg: crate::attributes::Color) -> bool {
+        let occupied = self.occupied_len();
+        let full = range.start == 0 && range.end == self.len();
         let blank = Cell::from(bg);
-        if let Some(cells) = self.core_cells_mut(range.clone()) {
+        // Beyond occ the reset tail is uniform, but not necessarily the default color.
+        let same_tail = range.end >= occupied && occupied < self.len()
+            && self.cell(Column(self.len() - 1)) == blank;
+        let end = if same_tail { occupied } else { range.end };
+        if range.start >= end {
+            return false;
+        }
+        if let Some(cells) = self.core_cells_mut(range.start..end) {
             cells.fill(CellCore::plain(&blank));
         } else {
-            let cleared = range.start == 0 && range.end == self.len();
-            self.cells_mut(range).fill(blank);
-            if cleared {
+            self.cells_mut(range.start..end).fill(blank);
+            if full {
                 self.prepare_screen();
             }
         }
+        if same_tail || range.end == self.len() {
+            self.occ = columns32(range.start);
+        }
+        true
     }
 
     pub(crate) fn shift_cells(&mut self, start: usize, count: usize, insert: bool, blank: Cell) {
@@ -446,6 +463,11 @@ impl<T: GridCell> Row<T> {
     where
         T: GridCell,
     {
+        if self.occ < self.len {
+            return self.last().is_none_or(|cell| cell.is_empty())
+                && (self.occ == 0 || self.iter().take(self.occupied_len().min(self.data.len()))
+                    .all(|cell| cell.is_empty()));
+        }
         // An implicit tail repeats the final stored cell, so inspecting it again adds no data.
         match &self.data {
             RowData::Screen(row) | RowData::Packed(row) => row.iter_cells().all(|cell| cell.is_empty()),
@@ -527,9 +549,9 @@ impl<T: GridCell> Row<T> {
     {
         self.invalidate_content();
         self.make_dense();
-        self.occ = columns32(self.occupied_len() + vec.len());
         self.data.owned_mut().append(vec);
         self.len = columns32(self.data.len());
+        self.occ = self.len;
     }
 
     pub fn append_front(&mut self, mut vec: Vec<T>) {
@@ -687,8 +709,13 @@ impl<T: GridCell + Default> Row<T> {
             return;
         }
         self.invalidate_content();
+        // A colored tail becomes interior content when new default columns follow it.
+        let nondefault_tail = self.last().is_some_and(|cell| cell.into_owned() != T::default());
+        if nondefault_tail {
+            self.occ = self.len;
+        }
         if let RowData::Packed(packed) = &mut self.data {
-            if packed.cell(packed.len() - 1).into_owned() == T::default() {
+            if !nondefault_tail {
                 self.len = columns32(columns);
                 return;
             }
@@ -701,7 +728,7 @@ impl<T: GridCell + Default> Row<T> {
             }
         }
         // New columns are default cells, not necessarily the existing tail's background.
-        if self.data.len() == self.len() || self.last().is_some_and(|cell| cell.into_owned() != T::default()) {
+        if self.data.len() == self.len() || nondefault_tail {
             self.make_dense();
             self.data.owned_mut().resize_with(columns, T::default);
         }
@@ -710,6 +737,22 @@ impl<T: GridCell + Default> Row<T> {
 }
 
 impl<T: GridCell> Row<T> {
+    /// In-place erasure can preserve a blank row's identity. Recycling a
+    /// buffer for a different logical line must still go through reset.
+    pub(super) fn erase_in_place<D>(&mut self, template: &T) -> bool
+    where
+        T: ResetDiscriminant<D>,
+        D: PartialEq,
+    {
+        if self.occ == 0
+            && self.last().is_none_or(|c| c.into_owned().discriminant() == template.discriminant())
+        {
+            return false;
+        }
+        self.reset(template);
+        true
+    }
+
     pub fn reset<D>(&mut self, template: &T)
     where
         T: ResetDiscriminant<D>,
@@ -1058,6 +1101,15 @@ mod tests {
             drop(row.compact());
             assert_eq!(row.stored_columns(), 2);
             assert!(row.iter().skip(1).all(|cell| cell == &tail));
+
+            // A reset row can have zero occupied columns and a colored tail.
+            let mut live = Row::<Cell>::new(4);
+            live.reset(&tail);
+            live.grow(8);
+            assert!(live.iter().take(4).all(|cell| cell == tail));
+            assert!(live.iter().skip(4).all(|cell| cell == Cell::default()));
+            live.clear_cells(0..8, Cell::default().bg);
+            assert!(live.iter().all(|cell| cell == Cell::default()));
         }
     }
 

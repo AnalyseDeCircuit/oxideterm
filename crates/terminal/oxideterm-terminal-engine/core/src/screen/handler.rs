@@ -664,13 +664,11 @@ impl<T: EventListener> Handler for Term<T> {
         let start = cursor.point.column;
         let end = cmp::min(start + count, Column(self.columns()));
 
-        // Cleared cells have current background color set.
-        let bg = self.grid.cursor.template.bg;
         let line = cursor.point.line;
         let (left, right) = self.wide_bounds(line, start.0, end.0);
         self.erase_sixel(line.0, line.0 + 1, left, right);
         self.damage.damage_line(line.0 as usize, left, right);
-        self.grid[line].clear_cells(left..right, bg);
+        self.grid.erase_cells(line, left..right);
     }
 
     #[inline]
@@ -773,7 +771,6 @@ impl<T: EventListener> Handler for Term<T> {
         trace!("Clearing line: {mode:?}");
 
         let cursor = &self.grid.cursor;
-        let bg = cursor.template.bg;
         let point = cursor.point;
 
         let (left, right) = match mode {
@@ -786,7 +783,7 @@ impl<T: EventListener> Handler for Term<T> {
         let (left, right) = self.wide_bounds(point.line, left.0, right.0);
         self.damage.damage_line(point.line.0 as usize, left, right - 1);
         self.erase_sixel(point.line.0, point.line.0 + 1, left, right);
-        self.grid[point.line].clear_cells(left..right, bg);
+        self.grid.erase_cells(point.line, left..right);
 
         let range = self.grid.cursor.point.line..=self.grid.cursor.point.line;
         self.selection = self.selection.take().filter(|s| !s.intersects_range(range));
@@ -892,8 +889,6 @@ impl<T: EventListener> Handler for Term<T> {
         if matches!(mode, ansi::ClearMode::All | ansi::ClearMode::Saved) {
             self.record_graphics_change(graphics::GraphicsGridChange::Clear { alternate: self.mode.contains(TermMode::ALT_SCREEN), history: matches!(mode, ansi::ClearMode::Saved) });
         }
-        let bg = self.grid.cursor.template.bg;
-
         let screen_lines = self.screen_lines();
 
         match mode {
@@ -910,7 +905,7 @@ impl<T: EventListener> Handler for Term<T> {
                 }
 
                 // Clear up to the current column in the current line.
-                self.grid[cursor.line].clear_cells(0..end, bg);
+                self.grid.erase_cells(cursor.line, 0..end);
 
                 let range = Line(0)..=cursor.line;
                 self.selection = self.selection.take().filter(|s| !s.intersects_range(range));
@@ -921,7 +916,7 @@ impl<T: EventListener> Handler for Term<T> {
                 let (start, _) = self.wide_bounds(cursor.line, cursor.column.0, columns);
                 self.erase_sixel(cursor.line.0, cursor.line.0 + 1, start, columns);
                 self.erase_sixel(cursor.line.0 + 1, screen_lines as i32, 0, columns);
-                self.grid[cursor.line].clear_cells(start..columns, bg);
+                self.grid.erase_cells(cursor.line, start..columns);
 
                 if (cursor.line.0 as usize) < screen_lines - 1 {
                     self.grid.reset_region((cursor.line + 1)..);
