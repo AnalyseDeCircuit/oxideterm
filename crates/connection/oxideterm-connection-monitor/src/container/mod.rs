@@ -54,6 +54,8 @@ pub use registries::{
 };
 mod sampling;
 #[cfg(not(target_family = "wasm"))]
+pub use sampler::sample_container_inventory_once;
+#[cfg(not(target_family = "wasm"))]
 pub(crate) use sampler::start_container_sampling_on;
 pub use sampling::{
     CONTAINER_SAMPLING_INTERVALS, ContainerEngineSnapshot, ContainerSamplingSnapshot,

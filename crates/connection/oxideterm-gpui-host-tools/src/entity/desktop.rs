@@ -63,14 +63,19 @@ impl DesktopHost {
             })
     }
 
-    fn remote_sampler(
+    pub(super) fn router(&self) -> Option<&NodeRouter> {
+        self.ssh_consumer_context
+            .as_ref()
+            .map(|ctx| &ctx.node_router)
+    }
+
+    pub(super) fn remote_sampler(
         &self,
         handle: oxideterm_ssh::SshConnectionHandle,
+        node: Option<NodeId>,
     ) -> Arc<dyn ResourceSampler> {
         if let Some(context) = self.ssh_consumer_context.as_ref()
-            && let Some(node_id) = context
-                .node_router
-                .node_id_for_connection(handle.connection_id())
+            && let Some(node_id) = node
             && context
                 .node_router
                 .node_runtime_snapshot(&node_id)
@@ -184,6 +189,9 @@ impl HostToolsEntity {
         if let Some(sampler) = self.test_resource_sampler.as_ref() {
             return Some((sampler.clone(), os));
         }
-        Some((host.remote_sampler(handle), os))
+        let node = host
+            .router()
+            .and_then(|router| router.node_id_for_connection(id));
+        Some((host.remote_sampler(handle, node), os))
     }
 }

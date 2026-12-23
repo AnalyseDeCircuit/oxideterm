@@ -183,6 +183,8 @@ impl WorkspaceApp {
         self.terminal_command_sender
             .update(cx, |sender, cx| sender.stop_all(cx));
         self.suspend_public_mcp_runtime(cx);
+        self.host_tools
+            .update(cx, |tools, _| tools.clear_ai_reads());
         self.sync_main_window_activity(cx);
         self.sync_forwarding_sampling_visibility(cx);
         self.sync_host_tools_lifecycle(false, cx);

@@ -43,7 +43,9 @@ pub(crate) struct MuxPanel {
     pub(crate) session: Option<String>,
     pub(crate) expanded: HashSet<(MuxKind, String)>,
     pub(crate) confirm: Option<HostToolConfirmState<MuxActionRequest>>,
+    // A submitted mutation owns its audit and completion independently of page reads.
     pub(crate) action_running: Option<MuxActionRun>,
+    pub(crate) action_task: Option<HostCaptureTask>,
     pub(crate) read: Option<MuxReadDialog>,
     /// The Entity owns one live capture per query kind and aborts it when its
     /// request is superseded, when the host or provider changes, or when the
@@ -51,7 +53,6 @@ pub(crate) struct MuxPanel {
     /// fetched for a panel the user already left.
     pub(crate) snapshot_task: Option<HostCaptureTask>,
     pub(crate) detail_task: Option<HostCaptureTask>,
-    pub(crate) action_task: Option<HostCaptureTask>,
     pub(crate) read_task: Option<HostCaptureTask>,
     /// Never reset: a generation that repeats would let a capture that started
     /// before a host change be accepted as one that started after it.
@@ -60,26 +61,16 @@ pub(crate) struct MuxPanel {
 
 impl MuxPanel {
     /// Switching provider or connection drops host data but keeps the choice.
-    /// The in-flight captures belong to the dropped host, so they are aborted
-    /// instead of left to deliver into the new context.
+    /// Only cancel reads. Aborting a submitted action cannot undo a remote mutation.
     pub(super) fn clear_host(&mut self) {
-        let Self {
-            provider,
-            generation,
-            snapshot_task,
-            detail_task,
-            action_task,
-            read_task,
-            ..
-        } = self;
-        for task in [snapshot_task, detail_task, action_task, read_task] {
-            if let Some(task) = task.take() {
-                task.abort();
-            }
-        }
+        Self::cancel(&mut self.snapshot_task);
+        Self::cancel(&mut self.detail_task);
+        Self::cancel(&mut self.read_task);
         *self = Self {
-            provider: *provider,
-            generation: *generation,
+            provider: self.provider,
+            generation: self.generation,
+            action_task: self.action_task.take(),
+            action_running: self.action_running.take(),
             ..Default::default()
         };
     }
@@ -586,6 +577,7 @@ impl HostToolsEntity {
     pub(super) fn finish_host_mux_action(
         &mut self,
         delivery: MuxActionDelivery,
+        same_page: bool,
         cx: &mut Context<Self>,
     ) {
         if self.host_tmux.mux.action_running.as_ref() != Some(&delivery.request) {
@@ -607,10 +599,12 @@ impl HostToolsEntity {
         // Sample the mutated connection only while this tool is what the user
         // is looking at and still showing that connection; a hidden, switched
         // or moved panel refreshes on entry instead.
-        if self.monitoring.tmux_enabled
+        if same_page
+            && self.monitoring.tmux_enabled
             && self.visibility.sidebar_is_visible()
             && self.active_tool() == ContextSidebarTool::Tmux
-            && self.host_tmux.mux.provider.is_some()
+            && self.host_tmux.mux.provider == Some(request.provider)
+            && self.selected_connection_id() == Some(request.connection_id.as_str())
             && self.host_tmux.mux.host == request.connection_id
         {
             self.request_active_tool_snapshot(HostSnapshotFeedback::Silent, cx);

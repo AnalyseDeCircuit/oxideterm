@@ -67,6 +67,8 @@ pub struct HostToolsEntity {
     // This handle is private to the Entity. Host Tools exposes snapshots and
     // sampler acquisition only; page code cannot disconnect shared nodes.
     backend: HostBackend,
+    #[cfg(not(target_family = "wasm"))]
+    ai_reads: std::collections::VecDeque<ai::AiRead>,
     pub(crate) updates: HostSamplerUpdates,
     bridge_gpu: Option<String>,
     #[cfg(not(target_family = "wasm"))]
@@ -432,6 +434,8 @@ impl HostToolsEntity {
             selector_focus_origin: None,
             selector_scroll_handle: gpui::ScrollHandle::new(),
             active_tool: ContextSidebarTool::Monitor,
+            #[cfg(not(target_family = "wasm"))]
+            ai_reads: Default::default(),
             visibility: HostToolsVisibility::Hidden,
             lifecycle_runtime: None,
             sampling_config: oxideterm_connection_monitor::ResourceSamplingConfig::default(),
@@ -598,6 +602,8 @@ impl HostToolsEntity {
     }
 
     pub fn refresh_pool_snapshot(&mut self, cx: &mut Context<Self>) {
+        #[cfg(not(target_family = "wasm"))]
+        self.retire_ai_reads();
         #[cfg(not(target_family = "wasm"))]
         let mut reset_container = false;
         match &mut self.backend {

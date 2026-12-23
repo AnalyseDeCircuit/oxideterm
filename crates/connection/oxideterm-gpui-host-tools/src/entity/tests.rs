@@ -684,6 +684,21 @@ fn visibility_stops_page_samplers_but_keeps_reliable_actions_and_node_owner(
             Arc::new(NoPrompts),
             Arc::new(|_| unreachable!("sampling must not request keys")),
         );
+        // An explicit request is not a page refresh. Neither the hidden sidebar
+        // nor a different selected host/provider may redirect it.
+        entity.visibility = HostToolsVisibility::Hidden;
+        entity.select_connection(other.connection_id().into(), None, cx);
+        entity.active_tool = ContextSidebarTool::Tmux;
+        entity.host_tmux.mux.provider = Some(Multiplexer::Zellij);
+        let (_, accepted) = entity
+            .inspect_ai_node(&node, "tmux", true, runtime.handle())
+            .unwrap();
+        assert!(accepted);
+        assert_eq!(entity.selected_connection_id(), Some(other.connection_id()));
+        assert_eq!(entity.host_tmux.mux.provider, Some(Multiplexer::Zellij));
+        assert!(entity.host_tmux.mux.snapshot_running.is_none());
+        assert!(entity.snapshot_poll_task.is_none());
+        entity.clear_ai_reads();
         entity.test_resource_sampler = Some(test_sampler);
         entity.test_snapshot_dispatches = Some(Vec::new());
         entity.messages = Some(HostToolsMessages {
@@ -858,6 +873,11 @@ fn visibility_stops_page_samplers_but_keeps_reliable_actions_and_node_owner(
         tools.host_tools = false;
         router.update_node_ssh_tools(&node, tools);
         entity.retire_connection_for_policy(&connection_id, cx);
+        assert!(
+            entity
+                .inspect_ai_node(&node, "tmux", true, runtime.handle())
+                .is_err()
+        );
         assert!(entity.process_confirm_view().is_none());
         assert_eq!(entity.selected_connection_id(), None);
         assert!(entity.host_command_target(&connection_id).is_none());
@@ -1550,6 +1570,32 @@ fn mux_capture_failures_are_redacted_and_stale_deliveries_are_ignored(cx: &mut T
         );
     });
     assert!(events.try_recv().is_err());
+
+    // Both messages carry the old page epoch. Only the actual mutation owns
+    // a completion after the user switches to another host.
+    entity.update(cx, |host, cx| {
+        host.select_connection("connection-2".into(), None, cx);
+        host.host_tmux.mux.provider = Some(Multiplexer::Zellij);
+    });
+    sender
+        .send(super::delivery::HostToolsReliableDelivery::MuxAction(
+            MuxActionDelivery {
+                request: active,
+                result: Ok(true),
+            },
+        ))
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        events.try_recv().unwrap(),
+        HostToolsEvent::ShowNotice(HostToolsNotice::MuxActionSucceeded {
+            target_label: "wA:pC".into()
+        })
+    );
+    entity.read_with(cx, |host, _| {
+        assert!(!host.mux_action_running());
+        assert!(host.host_tmux.mux.snapshot_running.is_none());
+    });
 }
 
 /// The dialog is the user's typed text: an answer the model will not

@@ -305,7 +305,11 @@ impl HostToolsEntity {
                     self.finish_host_mux_detail(delivery, cx);
                 }
                 HostToolsReliableDelivery::MuxAction(delivery) => {
-                    self.finish_host_mux_action(delivery, cx);
+                    self.finish_host_mux_action(
+                        delivery,
+                        epoch == self.reliable_delivery_tx.epoch,
+                        cx,
+                    );
                 }
                 HostToolsReliableDelivery::MuxRead(delivery) => {
                     self.finish_host_mux_read(delivery, cx);

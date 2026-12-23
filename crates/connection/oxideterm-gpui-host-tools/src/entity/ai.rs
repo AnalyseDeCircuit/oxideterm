@@ -1,5 +1,10 @@
 use super::*;
 
+#[cfg(not(target_family = "wasm"))]
+mod inspection;
+#[cfg(not(target_family = "wasm"))]
+pub(super) use inspection::AiRead;
+
 impl HostToolsEntity {
     fn ai_tool_allowed(&self, id: &str, resource: &str) -> bool {
         #[cfg(not(target_family = "wasm"))]
@@ -21,19 +26,7 @@ impl HostToolsEntity {
                 overrides.apply_to(&mut settings);
             }
         }
-        match resource {
-            "overview" => settings.monitor_enabled,
-            "process" | "processes" => settings.processes_enabled,
-            "service" | "services" => settings.services_enabled,
-            "containers" | "docker" => settings.docker_enabled,
-            "schedule" | "schedules" => settings.schedules_enabled,
-            "logs" => settings.logs_enabled,
-            "ports" => settings.ports_enabled,
-            "filesystems" => settings.filesystems_enabled,
-            "packages" => settings.packages_enabled,
-            "tmux" => settings.tmux_enabled,
-            _ => false,
-        }
+        resource_enabled(&settings, resource)
     }
 
     pub fn execute_ai_action(
@@ -250,6 +243,10 @@ impl HostToolsEntity {
                     }
                     if !self.monitoring.processes_enabled {
                         metrics.top_processes.clear();
+                    } else {
+                        for process in &mut metrics.top_processes {
+                            process.full_command = None;
+                        }
                     }
                     if !self.monitoring.services_enabled {
                         metrics.services = Default::default();
@@ -258,7 +255,7 @@ impl HostToolsEntity {
                 })
                 .unwrap_or(serde_json::Value::Null),
             "processes" => latest_metrics
-                .map(|metrics| serde_json::to_value(metrics.top_processes).unwrap_or_default())
+                .map(|metrics| process_metadata(metrics.top_processes))
                 .unwrap_or(serde_json::Value::Null),
             "docker" => latest_metrics
                 .map(|metrics| serde_json::to_value(metrics.docker).unwrap_or_default())
@@ -316,72 +313,57 @@ impl HostToolsEntity {
                 .unwrap_or(serde_json::Value::Null),
             "logs" => self
                 .log_snapshot_for(connection_id)
-                .map(|snapshot| {
-                    // AI receives bounded log metadata, never raw log messages.
-                    let mut levels = std::collections::BTreeSet::new();
-                    let mut sources = std::collections::BTreeSet::new();
-                    let mut units = std::collections::BTreeSet::new();
-                    for entry in &snapshot.entries {
-                        if !entry.level.trim().is_empty() {
-                            levels.insert(entry.level.clone());
-                        }
-                        if !entry.source.trim().is_empty() {
-                            sources.insert(entry.source.clone());
-                        }
-                        if !entry.unit.trim().is_empty() {
-                            units.insert(entry.unit.clone());
-                        }
-                    }
-                    serde_json::json!({
-                        "status": snapshot.status,
-                        "entryCount": snapshot.entries.len(),
-                        "levels": levels.into_iter().take(32).collect::<Vec<_>>(),
-                        "sources": sources.into_iter().take(32).collect::<Vec<_>>(),
-                        "units": units.into_iter().take(32).collect::<Vec<_>>(),
-                    })
-                })
+                .map(log_metadata)
                 .unwrap_or(serde_json::Value::Null),
             _ => serde_json::Value::Null,
         }
     }
+}
 
-    pub fn request_ai_snapshot_refresh(
-        &mut self,
-        connection_id: String,
-        resource: &str,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.selected_connection_id() != Some(&connection_id)
-            || !self.visibility.sidebar_is_visible()
-            || !self.ai_tool_allowed(&connection_id, resource)
-            || !self.snapshot_allowed(false)
-        {
-            return false;
-        }
-        let config = self.effective_sampling_config();
-        use ContextSidebarTool::*;
-        let active = match resource {
-            "overview" => config.system,
-            "docker" => config.docker,
-            "containers" => config.containers,
-            "processes" => config.processes,
-            "services" => self.active_tool() == Services,
-            "tmux" => self.active_tool() == Tmux,
-            "ports" => self.active_tool() == Ports,
-            "filesystems" => self.active_tool() == Filesystems,
-            "packages" => self.active_tool() == Packages,
-            "schedules" => self.active_tool() == Schedules,
-            "logs" => self.active_tool() == Logs,
-            _ => false,
-        };
-        if !active {
-            return false;
-        }
-        match resource {
-            "containers" => return self.request_container_sampling_refresh(&connection_id),
-            "overview" | "docker" | "processes" => self.request_profiler_refresh(connection_id, cx),
-            _ => self.request_active_tool_snapshot(HostSnapshotFeedback::Silent, cx),
-        }
-        true
+fn resource_enabled(settings: &oxideterm_settings::HostToolsSettings, resource: &str) -> bool {
+    match resource {
+        "overview" => settings.monitor_enabled,
+        "process" | "processes" => settings.processes_enabled,
+        "service" | "services" => settings.services_enabled,
+        "containers" | "docker" => settings.docker_enabled,
+        "schedule" | "schedules" => settings.schedules_enabled,
+        "logs" => settings.logs_enabled,
+        "ports" => settings.ports_enabled,
+        "filesystems" => settings.filesystems_enabled,
+        "packages" => settings.packages_enabled,
+        "tmux" => settings.tmux_enabled,
+        _ => false,
     }
+}
+
+fn process_metadata(mut processes: Vec<ResourceTopProcess>) -> serde_json::Value {
+    for process in &mut processes {
+        process.full_command = None;
+    }
+    serde_json::to_value(processes).unwrap_or_default()
+}
+
+fn log_metadata(snapshot: ResourceLogSnapshot) -> serde_json::Value {
+    // AI receives bounded log metadata, never raw log messages.
+    let mut levels = std::collections::BTreeSet::new();
+    let mut sources = std::collections::BTreeSet::new();
+    let mut units = std::collections::BTreeSet::new();
+    for entry in &snapshot.entries {
+        if !entry.level.trim().is_empty() {
+            levels.insert(entry.level.clone());
+        }
+        if !entry.source.trim().is_empty() {
+            sources.insert(entry.source.clone());
+        }
+        if !entry.unit.trim().is_empty() {
+            units.insert(entry.unit.clone());
+        }
+    }
+    serde_json::json!({
+        "status": snapshot.status,
+        "entryCount": snapshot.entries.len(),
+        "levels": levels.into_iter().take(32).collect::<Vec<_>>(),
+        "sources": sources.into_iter().take(32).collect::<Vec<_>>(),
+        "units": units.into_iter().take(32).collect::<Vec<_>>(),
+    })
 }

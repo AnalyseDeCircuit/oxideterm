@@ -58,6 +58,8 @@ impl HostToolsEntity {
             cx.notify();
         }
         self.preferences.defaults = Some(defaults);
+        #[cfg(not(target_family = "wasm"))]
+        self.retire_ai_reads();
         self.resolve_preferences(cx);
     }
 

@@ -82,6 +82,8 @@ impl HostToolsEntity {
     }
 
     pub fn retire_connection_for_policy(&mut self, id: &str, cx: &mut Context<Self>) {
+        #[cfg(not(target_family = "wasm"))]
+        self.retire_ai_reads();
         self.remove_profiler_connection(id);
         if self.selected_connection_id() == Some(id) {
             self.stop_page_sampling();

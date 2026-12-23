@@ -102,18 +102,15 @@ impl WorkspaceApp {
         if !self.node_allows_host_tools(&node_id) {
             return Err("Host Tools is disabled for this SSH node".into());
         }
-        let connection_id = self.ai_node_connection_id(&node_id)?;
+        if self.app_lock.locked {
+            return Err("Host Tools is unavailable while the workspace is locked.".into());
+        }
         let (resource, refresh_requested) = ai_host_tools_query(arguments);
-        let snapshot = oxideterm_ai::sanitize_json_for_ai(
-            &self
-                .host_tools
-                .read(cx)
-                .ai_snapshot(&connection_id, resource),
-        );
-        let refresh_accepted = refresh_requested
-            && self.host_tools.update(cx, |host_tools, cx| {
-                host_tools.request_ai_snapshot_refresh(connection_id.clone(), resource, cx)
-            });
+        let runtime = self.forwarding_runtime.handle();
+        let (snapshot, refresh_accepted) = self.host_tools.update(cx, |host_tools, _| {
+            host_tools.inspect_ai_node(&node_id, resource, refresh_requested, runtime)
+        })?;
+        let snapshot = oxideterm_ai::sanitize_json_for_ai(&snapshot);
         Ok(ai_host_tools_inspection(
             resource,
             refresh_requested,

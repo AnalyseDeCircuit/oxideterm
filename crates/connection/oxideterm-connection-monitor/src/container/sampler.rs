@@ -357,6 +357,40 @@ enum OpenFailure {
     Failed(String),
 }
 
+/// A one-shot consumer borrows neither the panel's shell nor its retry budget.
+/// Recheck the route before using endpoints discovered by an earlier command.
+pub async fn sample_container_inventory_once(
+    sampler: &dyn ResourceSampler,
+    os_type: &str,
+    current: impl Fn() -> bool,
+) -> Option<ContainerSamplingSnapshot> {
+    let mut shell = open_shell(sampler, os_type).await.ok()?;
+    let result = async {
+        if !current() {
+            return None;
+        }
+        let discovery = discover(&mut shell, os_type, &ContainerEngine::ALL)
+            .await
+            .ok()?;
+        let mut engines = Vec::new();
+        for instance in discovery.instances {
+            if !current() {
+                return None;
+            }
+            let (status, containers) = sample_engine(&mut shell, os_type, &instance).await.ok()?;
+            engines.push(ContainerEngineSnapshot {
+                instance,
+                status,
+                containers,
+            });
+        }
+        Some(aggregate(now_ms(), engines))
+    }
+    .await;
+    let _ = tokio::time::timeout(SHELL_CLOSE_TIMEOUT, shell.close()).await;
+    result
+}
+
 async fn open_shell_cancellable(
     sampler: &dyn ResourceSampler,
     os_type: &str,
@@ -790,6 +824,24 @@ mod tests {
             sample_delay,
             script,
         })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_shot_inventory_rechecks_the_route_between_discovery_and_capture() {
+        let opens = Arc::new(AtomicUsize::new(0));
+        let closes = Arc::new(AtomicUsize::new(0));
+        let sampler = sampler_fixture(&opens, &closes, None, Script::Healthy);
+        let read = sample_container_inventory_once(sampler.as_ref(), "Linux", || true)
+            .await
+            .unwrap();
+        assert_eq!(read.engines[0].containers[0].name, "web");
+        let checks = AtomicUsize::new(0);
+        let stale = sample_container_inventory_once(sampler.as_ref(), "Linux", || {
+            checks.fetch_add(1, Ordering::SeqCst) == 0
+        })
+        .await;
+        assert!(stale.is_none());
+        assert_eq!(closes.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test(start_paused = true)]
