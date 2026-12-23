@@ -906,6 +906,7 @@ impl WorkspaceApp {
         self.session_sort_menu_open = false;
         self.chrome_menu = None;
         self.context_tools_menu = None;
+        self.detached_local_terminals_popover_open = false;
         // Tauri dialogs are Radix modal roots: opening one dismisses background
         // popovers and input focus before the overlay starts trapping events.
         self.release_active_remote_desktop_inputs(cx);

@@ -240,7 +240,7 @@ impl Workspace {
                     }),
                     false,
                     false,
-                    self.sessions.values().filter(|s| s.node == "local").count() as u32,
+                    0,
                     cx,
                     |h, w, cx| h.action(Action::Terminal, w, cx),
                 )),
