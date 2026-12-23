@@ -132,15 +132,16 @@ pub fn capture_terminal_watch(
     command: Option<&str>,
 ) -> AiTerminalWatchSample {
     let records = pane.ai_command_records();
-    let prompt_returned = command
-        .or_else(|| {
-            if run_command {
-                None
-            } else {
-                records.last().map(|record| record.command_id.as_str())
-            }
-        })
-        .is_some_and(|id| pane.ai_command_prompt_returned(id));
+    let tracked_command = command.or_else(|| {
+        if run_command {
+            None
+        } else {
+            records.last().map(|record| record.command_id.as_str())
+        }
+    });
+    let prompt_returned = tracked_command.is_some_and(|id| pane.ai_command_prompt_returned(id));
+    let prompt_settling =
+        !prompt_returned && tracked_command.is_some_and(|id| pane.ai_command_prompt_settling(id));
     let records = records
         .into_iter()
         .filter(|record| !run_command || command == Some(record.command_id.as_str()))
@@ -161,6 +162,7 @@ pub fn capture_terminal_watch(
         alternate_screen: !run_command && pane.ai_screen_is_alternate_buffer(),
         waiting_for_secret: pane.ai_waiting_for_secret(),
         prompt_returned,
+        prompt_settling,
         records,
     }
 }
@@ -366,11 +368,22 @@ impl AiTerminalRequest<'_> {
                         .with_optional_target(target);
                     return reply.complete(action);
                 }
-                if pane.read(cx).ai_command_input_pending() {
-                    return reply.reject(
+                if let Some(pending) = pane.read(cx).ai_pending_command_id() {
+                    let mut blocked = reply.snapshot.fail(
+                        "Previous terminal command is still pending.",
                         "terminal_command_pending",
                         "The previous command has not exited or returned a stable shell prompt. Observe the terminal, continue waiting, or handle its interactive input before running another command.",
-                    );
+                        "interactive",
+                    ).with_optional_target(target);
+                    // The ID belongs to the previous command, not this rejected write.
+                    blocked.data = serde_json::json!({
+                        "visibleInTerminal": true,
+                        "terminalObservation": {
+                            "commandId": pending, "state": "pending",
+                            "completionConfirmed": false, "canRunCommand": false
+                        }
+                    });
+                    return reply.complete(blocked);
                 }
                 let before = zeroize::Zeroizing::new(pane.read(cx).ai_buffer_snapshot());
                 if leases.iter().any(|lease| !lease.is_current()) {

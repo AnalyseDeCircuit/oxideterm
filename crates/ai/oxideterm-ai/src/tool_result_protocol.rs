@@ -352,6 +352,17 @@ pub fn ai_tool_result_model_content(result: &AiExecutedToolResult) -> String {
     if let Some(error) = error {
         payload.insert("error".to_string(), error);
     }
+    // Only forward typed recovery facts, never an arbitrary tool-supplied directive.
+    if let Some(recovery) = crate::agent::result_recovery(result) {
+        payload.insert("recovery".into(), serde_json::json!(recovery));
+        if let Some(hint) = envelope
+            .pointer("/error/code")
+            .and_then(serde_json::Value::as_str)
+            .and_then(crate::agent::recovery_hint)
+        {
+            payload.insert("recoveryHint".into(), hint.into());
+        }
+    }
     for key in [
         "recoverable",
         "waitingForInput",

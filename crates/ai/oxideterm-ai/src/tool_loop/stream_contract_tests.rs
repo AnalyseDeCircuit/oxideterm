@@ -161,12 +161,12 @@ mod ai_turn_order_tests {
         ];
 
         let first = r#"{"runtimeContext":{"protocolVersion":2,"snapshotId":"snap_first","observedAtMs":100,"registryEpoch":1,"stableResources":[],"liveHandles":[{"handleId":"rt_first"}]}}"#;
-        replace_ai_runtime_context_message(&mut history, first.to_string());
+        replace_ai_runtime_context_message(&mut history, first.to_string(), false);
         let round0_prefix = history.clone();
 
         // Identical handles/epoch with new snapshotId/observedAtMs must not append a duplicate.
         let unchanged = r#"{"runtimeContext":{"protocolVersion":2,"snapshotId":"snap_same","observedAtMs":150,"registryEpoch":1,"stableResources":[],"liveHandles":[{"handleId":"rt_first"}]}}"#;
-        replace_ai_runtime_context_message(&mut history, unchanged.to_string());
+        replace_ai_runtime_context_message(&mut history, unchanged.to_string(), false);
         assert_eq!(history, round0_prefix);
 
         let mut call = test_message("round1-call", AiChatRole::Assistant, "Checking".to_string());
@@ -177,7 +177,7 @@ mod ai_turn_order_tests {
         result.tool_call_id = Some("call-1".to_string());
         history.push(result);
         let latest = r#"{"runtimeContext":{"protocolVersion":2,"snapshotId":"snap_second","observedAtMs":200,"registryEpoch":2,"stableResources":[],"liveHandles":[{"handleId":"rt_second"}]}}"#;
-        replace_ai_runtime_context_message(&mut history, latest.to_string());
+        replace_ai_runtime_context_message(&mut history, latest.to_string(), false);
 
         assert_eq!(
             history
@@ -199,6 +199,10 @@ mod ai_turn_order_tests {
         let runtime_message = history.last().unwrap();
         assert_eq!(runtime_message.role, AiChatRole::System);
         assert_eq!(runtime_message.content, latest);
+        let mut refreshed = history.clone();
+        let new_snapshot = latest.replace("snap_second", "snap_refresh");
+        replace_ai_runtime_context_message(&mut refreshed, new_snapshot.clone(), true);
+        assert_eq!(refreshed[history.len()].content, new_snapshot);
         normalize_ai_stream_history_for_provider(&mut history);
         assert_eq!(
             history

@@ -2104,11 +2104,11 @@ impl AiAssistantSidebarView {
                 ));
             }
 
-            if status == AiToolStatus::Error
+            if matches!(status, AiToolStatus::Error | AiToolStatus::Rejected)
                 && let Some((action_label_key, action_prompt)) =
                     recovery_code.and_then(ai_runtime_recovery_action)
             {
-                let prompt = action_prompt.to_string();
+                let prompt = self.i18n.t(action_prompt);
                 item = item.child(ai_tool_approval_bar(
                     &self.tokens,
                     div()
@@ -3162,12 +3162,17 @@ fn ai_runtime_recovery_message_key(code: &str) -> Option<&'static str> {
         "agent_direction_changed" => Some("settings_view.ai.replanning"),
         "dependency_failed" => Some("settings_view.ai.dependency_failed"),
         "agent_wait_paused" => Some("settings_view.ai.stop_waiting"),
-        "command_outcome_unknown" => Some("settings_view.ai.resource_unknown"),
-        "runtime_handle_missing"
-        | "runtime_handle_expired"
-        | "runtime_owner_closed"
-        | "runtime_owner_replaced"
-        | "runtime_capability_unavailable" => Some("ai.tool_use.recovery.stale_target"),
+        "command_outcome_unknown" | "terminal_command_not_found" => Some("ai.tool_use.recovery.unknown"),
+        "terminal_command_pending" => Some("ai.tool_use.recovery.pending"),
+        "terminal_wait_timeout" | "terminal_command_wait_timeout" => Some("ai.tool_use.recovery.timeout"),
+        "terminal_taken_over" => Some("ai.tool_use.recovery.taken_over"),
+        "terminal_not_ready" => Some("ai.tool_use.recovery.not_ready"),
+        "agent_no_progress" => Some("ai.tool_use.recovery.stalled"),
+        "tool_budget_limit" => Some("settings_view.ai.tool_round_limit"),
+        "runtime_handle_missing" | "runtime_handle_expired" => Some("ai.tool_use.recovery.handle"),
+        "runtime_capability_unavailable" => Some("ai.tool_use.recovery.capability"),
+        "runtime_owner_closed"
+        | "runtime_owner_replaced" => Some("ai.tool_use.recovery.stale_target"),
         "runtime_state_changed_after_approval" => {
             Some("ai.tool_use.recovery.state_changed_after_approval")
         }
@@ -3183,6 +3188,11 @@ fn ai_runtime_recovery_message_key(code: &str) -> Option<&'static str> {
 
 fn ai_runtime_recovery_action(code: &str) -> Option<(&'static str, &'static str)> {
     match code {
+        "terminal_command_pending" | "terminal_wait_timeout" | "terminal_command_wait_timeout"
+        | "command_outcome_unknown" | "terminal_command_not_found" => Some((
+            "ai.tool_use.recovery.check",
+            "ai.tool_use.recovery.check_prompt",
+        )),
         "runtime_handle_missing"
         | "runtime_handle_expired"
         | "runtime_owner_closed"
@@ -3191,11 +3201,11 @@ fn ai_runtime_recovery_action(code: &str) -> Option<(&'static str, &'static str)
         | "runtime_state_changed_after_approval"
         | "resource_removed" => Some((
             "ai.tool_use.recovery.rediscover",
-            "Rediscover the current target and retry the requested operation.",
+            "ai.tool_use.recovery.rediscover_prompt",
         )),
         "resource_disconnected" | "credential_interaction_required" => Some((
             "ai.tool_use.recovery.connect",
-            "Use the normal saved-connection flow, then retry the requested operation.",
+            "ai.tool_use.recovery.connect_prompt",
         )),
         _ => None,
     }

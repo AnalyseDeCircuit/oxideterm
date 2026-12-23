@@ -5,11 +5,10 @@ pub struct AiModelRuntimeState {
     pub context_window: usize,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 enum AiAgentLoopStatus {
     Completed,
-    Failed,
-    FailedWithCode(&'static str),
+    Failed(String),
     Stalled,
 }
 struct AiAgentLoopOutcome {
@@ -62,12 +61,12 @@ pub async fn run_ai_chat_tool_loop(
         if *cancellation.borrow() {
             AiAgentLoopOutcome {
                 content: String::new(),
-                status: AiAgentLoopStatus::Failed,
+                status: AiAgentLoopStatus::Failed("agent_cancelled".into()),
             }
         } else {
             tokio::select! {
                 outcome = &mut work => outcome,
-                _ = cancellation.changed() => AiAgentLoopOutcome { content: String::new(), status: AiAgentLoopStatus::Failed },
+                _ = cancellation.changed() => AiAgentLoopOutcome { content: String::new(), status: AiAgentLoopStatus::Failed("agent_cancelled".into()) },
             }
         }
     } else {
@@ -135,26 +134,19 @@ pub async fn run_ai_chat_tool_loop(
                 evidence,
                 actions,
                 unfinished,
-                error_code: outcome.failed().then(|| {
-                    if cancelled {
-                        "agent_cancelled"
-                    } else if outcome.status == AiAgentLoopStatus::Stalled {
-                        "agent_no_progress"
-                    } else {
-                        "agent_execution_failed"
-                    }
-                    .into()
-                }),
+                error_code: match &outcome.status {
+                    AiAgentLoopStatus::Completed => None,
+                    _ if cancelled => Some("agent_cancelled".into()),
+                    AiAgentLoopStatus::Stalled => Some("agent_no_progress".into()),
+                    AiAgentLoopStatus::Failed(code) => Some(code.clone()),
+                },
             },
         );
         if !agent.is_child() {
             let _ = agent.runtime.finish_group(&agent.run);
         }
         let event = match outcome.status {
-            AiAgentLoopStatus::Failed if !cancelled => AiStreamEvent::Error(outcome.content),
-            AiAgentLoopStatus::FailedWithCode(code) if !cancelled => {
-                AiStreamEvent::Error(code.to_string())
-            }
+            AiAgentLoopStatus::Failed(code) if !cancelled => AiStreamEvent::Error(code),
             _ => AiStreamEvent::Done,
         };
         let _ = send_ai_stream_delivery(
@@ -307,7 +299,7 @@ fn emit_turn_wire_replay_for_scope(
 const AI_TOOL_CALLS_PER_ROUND_SAFETY_LIMIT: usize = 16;
 const AI_RUNTIME_CONTEXT_MESSAGE_ID: &str = crate::RUNTIME_CONTEXT_MESSAGE_ID;
 
-const AI_RUNTIME_CONTEXT_INSTRUCTIONS: &str = "The final application runtime context is an app-supplied observation (snapshotId, observedAtMs), not a user request; its resource_ref and handle_id values are current for this turn only.";
+const AI_RUNTIME_CONTEXT_INSTRUCTIONS: &str = "The latest application runtime context is an app-supplied observation (snapshotId, observedAtMs), not a user request. Use only handles from this turn's current context or fresh tool results, never handles from earlier turns. If a reference expires, rediscover the same target and check its capabilities before replanning. Never replay an uncertain write. For terminals, canRunCommand and completionConfirmed are distinct; a returned prompt does not prove success.";
 
 async fn execute_ai_chat_tool_loop(
     mut config: AiChatStreamConfig,
@@ -328,8 +320,8 @@ async fn execute_ai_chat_tool_loop(
             configure_ai_child_model(agent, &mut config, &mut model_runtime, &services).await
         {
             return AiAgentLoopOutcome {
+                status: AiAgentLoopStatus::Failed(safe_loop_error(&error)),
                 content: error,
-                status: AiAgentLoopStatus::Failed,
             };
         }
     }
@@ -386,6 +378,8 @@ async fn execute_ai_chat_tool_loop(
         .find_map(crate::agent::message_checkpoint)
         .unwrap_or_else(|| crate::agent::AgentCheckpoint::new(&request_text));
     let mut progress_guard = crate::agent::ProgressGuard::default();
+    let mut refresh_targets = false;
+    let mut last_round_failed = false;
     let user_requested_json = ai_user_explicitly_requested_json(&request_text);
     let mut hard_deny_retry_count = 0usize;
     let mut auto_classifier_cache: std::collections::HashMap<(String, String), bool> =
@@ -407,7 +401,7 @@ async fn execute_ai_chat_tool_loop(
             if agent.ready().await.is_err() {
                 return AiAgentLoopOutcome {
                     content: assistant_content,
-                    status: AiAgentLoopStatus::Failed,
+                    status: AiAgentLoopStatus::Failed("agent_execution_failed".into()),
                 };
             }
             let had_deferred_directions = !agent.deferred_user_messages.is_empty();
@@ -454,7 +448,7 @@ async fn execute_ai_chat_tool_loop(
                         );
                         return AiAgentLoopOutcome {
                             content: assistant_content,
-                            status: AiAgentLoopStatus::FailedWithCode("ai_tool_round_limit"),
+                            status: AiAgentLoopStatus::Failed("ai_tool_round_limit".into()),
                         };
                     }
                     stop_and_wait_for_children(agent).await;
@@ -471,7 +465,9 @@ async fn execute_ai_chat_tool_loop(
                             Err(_) => {
                                 return AiAgentLoopOutcome {
                                     content: assistant_content,
-                                    status: AiAgentLoopStatus::Failed,
+                                    status: AiAgentLoopStatus::Failed(
+                                        "agent_execution_failed".into(),
+                                    ),
                                 };
                             }
                         }
@@ -485,7 +481,7 @@ async fn execute_ai_chat_tool_loop(
                     return AiAgentLoopOutcome {
                         content: "The shared task budget is exhausted or this run was stopped."
                             .into(),
-                        status: AiAgentLoopStatus::Failed,
+                        status: AiAgentLoopStatus::Failed("ai_tool_round_limit".into()),
                     };
                 }
             }
@@ -497,14 +493,14 @@ async fn execute_ai_chat_tool_loop(
                 .any(|message| message.id == "agent-no-progress")
         {
             let mut notice = agent_chat_message(AiChatRole::System,
-                "Execution stopped after repeated identical failures without progress. Do not call tools. Explain what completed, what remains unresolved, and which prerequisite is needed to continue, in the user's language.".into());
+                "Repeated calls returned no new evidence. Do not call tools. Explain what completed, what remains unresolved, and which prerequisite is needed to continue, in the user's language. A remote command may still be running.".into());
             notice.id = "agent-no-progress".into();
             history.push(notice);
         }
         if !await_ai_history_commit(&ui_tx, generation, &conversation_id, &assistant_id).await {
             return AiAgentLoopOutcome {
                 content: assistant_content,
-                status: AiAgentLoopStatus::Failed,
+                status: AiAgentLoopStatus::Failed("agent_history_unavailable".into()),
             };
         }
         let Some(runtime_context) = request_ai_runtime_context(
@@ -518,10 +514,14 @@ async fn execute_ai_chat_tool_loop(
         else {
             return AiAgentLoopOutcome {
                 content: assistant_content,
-                status: AiAgentLoopStatus::Failed,
+                status: AiAgentLoopStatus::Failed("agent_context_unavailable".into()),
             };
         };
-        replace_ai_runtime_context_message(&mut history, runtime_context);
+        replace_ai_runtime_context_message(
+            &mut history,
+            runtime_context,
+            std::mem::take(&mut refresh_targets),
+        );
         let response_reserve = config
             .max_response_tokens
             .and_then(|tokens| usize::try_from(tokens).ok())
@@ -598,8 +598,8 @@ async fn execute_ai_chat_tool_loop(
                     AiStreamDeliveryEvent::Stream(AiStreamEvent::Error(error.clone())),
                 );
                 return AiAgentLoopOutcome {
+                    status: AiAgentLoopStatus::Failed(safe_loop_error(&error)),
                     content: error,
-                    status: AiAgentLoopStatus::Failed,
                 };
             }
             emit_checkpoint(&checkpoint);
@@ -620,14 +620,14 @@ async fn execute_ai_chat_tool_loop(
                         {
                             return AiAgentLoopOutcome {
                                 content: assistant_content,
-                                status: AiAgentLoopStatus::Failed,
+                                status: AiAgentLoopStatus::Failed("agent_execution_failed".into()),
                             };
                         }
                     }
                     Err(_) => {
                         return AiAgentLoopOutcome {
                             content: assistant_content,
-                            status: AiAgentLoopStatus::Failed,
+                            status: AiAgentLoopStatus::Failed("agent_execution_failed".into()),
                         };
                     }
                 }
@@ -739,7 +739,7 @@ async fn execute_ai_chat_tool_loop(
                     {
                         return AiAgentLoopOutcome {
                             content: assistant_content,
-                            status: AiAgentLoopStatus::Failed,
+                            status: AiAgentLoopStatus::Failed("agent_delivery_failed".into()),
                         };
                     }
                 }
@@ -768,7 +768,7 @@ async fn execute_ai_chat_tool_loop(
                     {
                         return AiAgentLoopOutcome {
                             content: assistant_content,
-                            status: AiAgentLoopStatus::Failed,
+                            status: AiAgentLoopStatus::Failed("agent_delivery_failed".into()),
                         };
                     }
                 }
@@ -827,7 +827,7 @@ async fn execute_ai_chat_tool_loop(
                     {
                         return AiAgentLoopOutcome {
                             content: assistant_content,
-                            status: AiAgentLoopStatus::Failed,
+                            status: AiAgentLoopStatus::Failed("agent_delivery_failed".into()),
                         };
                     }
                 }
@@ -875,7 +875,7 @@ async fn execute_ai_chat_tool_loop(
                     {
                         return AiAgentLoopOutcome {
                             content: assistant_content,
-                            status: AiAgentLoopStatus::Failed,
+                            status: AiAgentLoopStatus::Failed("agent_delivery_failed".into()),
                         };
                     }
                 }
@@ -988,6 +988,13 @@ async fn execute_ai_chat_tool_loop(
             }
             checkpoint.needs_continuation = true;
             emit_checkpoint(&checkpoint);
+            let error = if last_round_failed
+                && (error == "stream_failed" || crate::stream_error_label(&error).is_none())
+            {
+                "agent_reply_interrupted".to_string()
+            } else {
+                safe_loop_error(&error)
+            };
             assistant_content = error.clone();
             let _ = send_ai_loop_delivery(
                 execution.is_some(),
@@ -995,11 +1002,11 @@ async fn execute_ai_chat_tool_loop(
                 generation,
                 &conversation_id,
                 &assistant_id,
-                AiStreamDeliveryEvent::Stream(AiStreamEvent::Error(error)),
+                AiStreamDeliveryEvent::Stream(AiStreamEvent::Error(error.clone())),
             );
             return AiAgentLoopOutcome {
                 content: assistant_content,
-                status: AiAgentLoopStatus::Failed,
+                status: AiAgentLoopStatus::Failed(error),
             };
         }
 
@@ -1217,7 +1224,7 @@ async fn execute_ai_chat_tool_loop(
                     Err(_) => {
                         return AiAgentLoopOutcome {
                             content: assistant_content,
-                            status: AiAgentLoopStatus::Failed,
+                            status: AiAgentLoopStatus::Failed("agent_execution_failed".into()),
                         };
                     }
                 }
@@ -1295,18 +1302,33 @@ async fn execute_ai_chat_tool_loop(
             );
             return AiAgentLoopOutcome {
                 content: assistant_content,
-                status: AiAgentLoopStatus::FailedWithCode("ai_tool_calls_per_round_limit"),
+                status: AiAgentLoopStatus::Failed("ai_tool_calls_per_round_limit".into()),
             };
         }
 
         if summary_only || (execution.is_none() && round_index >= max_rounds) {
+            let (code, guard, reason, explanation) = if progress_guard.stalled() {
+                (
+                    "agent_no_progress",
+                    "tool-no-progress",
+                    "agent_no_progress",
+                    "Repeated calls returned no new evidence. No further tools were dispatched.",
+                )
+            } else {
+                (
+                    "ai_tool_round_limit",
+                    "tool-budget-limit",
+                    "tool_budget_limit",
+                    "Tool use stopped because the conversation reached the configured tool-round limit.",
+                )
+            };
             let _ = send_ai_guardrail(
                 &ui_tx,
                 generation,
                 &conversation_id,
                 &assistant_id,
-                "tool-budget-limit",
-                "Tool use stopped because the conversation reached the configured tool-round limit.",
+                guard,
+                explanation,
                 None,
             );
             reject_ai_tool_calls_for_protocol_guard(
@@ -1315,8 +1337,8 @@ async fn execute_ai_chat_tool_loop(
                 &conversation_id,
                 &assistant_id,
                 &completed_calls,
-                "tool_budget_limit",
-                "Tool use stopped because the conversation reached the configured tool-round limit.",
+                reason,
+                explanation,
             );
             // Preserve already-completed paired tool rounds (excluding the rejected calls)
             // so continuing in the next turn reuses completed tool outputs and KV cache.
@@ -1345,13 +1367,11 @@ async fn execute_ai_chat_tool_loop(
                 generation,
                 &conversation_id,
                 &assistant_id,
-                AiStreamDeliveryEvent::Stream(AiStreamEvent::Error(
-                    "ai_tool_round_limit".to_string(),
-                )),
+                AiStreamDeliveryEvent::Stream(AiStreamEvent::Error(code.to_string())),
             );
             return AiAgentLoopOutcome {
                 content: assistant_content,
-                status: AiAgentLoopStatus::FailedWithCode("ai_tool_round_limit"),
+                status: AiAgentLoopStatus::Failed(code.into()),
             };
         }
 
@@ -1396,6 +1416,8 @@ async fn execute_ai_chat_tool_loop(
         let mixed_question_batch =
             completed_calls.len() > 1 && completed_calls.iter().any(|call| call.name == "ask_user");
         let mut pause_requested = false;
+        last_round_failed = false;
+        let mut warn_no_progress = false;
         let mut round_results = Vec::new();
         let mut dependencies = crate::agent::ToolDependencies::new(&completed_calls);
         let mut calls = std::collections::VecDeque::from(completed_calls);
@@ -1443,7 +1465,7 @@ async fn execute_ai_chat_tool_loop(
             if !await_ai_history_commit(&ui_tx, generation, &conversation_id, &assistant_id).await {
                 return AiAgentLoopOutcome {
                     content: assistant_content,
-                    status: AiAgentLoopStatus::Failed,
+                    status: AiAgentLoopStatus::Failed("agent_history_unavailable".into()),
                 };
             }
             let results = if mixed_question_batch {
@@ -1539,7 +1561,7 @@ async fn execute_ai_chat_tool_loop(
                     emit_checkpoint(&checkpoint);
                     return AiAgentLoopOutcome {
                         content: assistant_content,
-                        status: AiAgentLoopStatus::Failed,
+                        status: AiAgentLoopStatus::Failed("agent_tool_interrupted".into()),
                     };
                 };
                 if batch.len() > 1 && !execution.as_ref().is_some_and(AgentExecution::is_child) {
@@ -1606,11 +1628,15 @@ async fn execute_ai_chat_tool_loop(
                     == Some("agent_wait_paused");
                 crate::agent::annotate_recovery(&mut executed);
                 dependencies.record(call, executed.success);
+                last_round_failed |= !executed.success;
                 checkpoint.record(call, &executed);
-                if progress_guard.observe(call, &executed) {
-                    history.push(agent_chat_message(AiChatRole::System,
-                        "The same tool request has repeatedly produced no new evidence. Do not repeat it unchanged. Inspect the result, use a different approach, or ask the user for the missing prerequisite. Terminal polling is not subject to this warning.".into()));
-                }
+                refresh_targets |= !executed.success
+                    && executed
+                        .envelope
+                        .pointer("/error/code")
+                        .and_then(serde_json::Value::as_str)
+                        .is_some_and(crate::agent::needs_target_refresh);
+                warn_no_progress |= progress_guard.observe(call, &executed);
                 let _ = send_ai_loop_delivery(
                     execution.is_some(),
                     &ui_tx,
@@ -1648,6 +1674,11 @@ async fn execute_ai_chat_tool_loop(
                     part: round,
                 }),
             );
+        }
+        // Keep every assistant tool call adjacent to its paired results, including on replay.
+        if warn_no_progress {
+            history.push(agent_chat_message(AiChatRole::System,
+                "Repeated calls produced no new evidence. Do not repeat them unchanged. Observe the original target, replan, or ask the user for the missing prerequisite. Never assume a timed-out command stopped.".into()));
         }
         if pause_requested {
             let _ = send_ai_loop_delivery(
@@ -1890,7 +1921,19 @@ fn runtime_context_semantically_equal(left: &str, right: &str) -> bool {
     !has_live_handles || left_ctx.get("registryEpoch") == right_ctx.get("registryEpoch")
 }
 
-fn replace_ai_runtime_context_message(history: &mut Vec<AiChatMessage>, content: String) {
+fn safe_loop_error(error: &str) -> String {
+    if crate::stream_error_label(error).is_some() {
+        error.to_owned()
+    } else {
+        "stream_failed".into()
+    }
+}
+
+fn replace_ai_runtime_context_message(
+    history: &mut Vec<AiChatMessage>,
+    content: String,
+    refresh: bool,
+) {
     if !history
         .iter()
         .any(|message| message.id == RUNTIME_CONTEXT_POLICY_MESSAGE_ID)
@@ -1905,11 +1948,12 @@ fn replace_ai_runtime_context_message(history: &mut Vec<AiChatMessage>, content:
     // Keep prior runtime-context observations in place (append-only) and skip
     // unchanged observations: deleting an earlier runtime-context message shifts
     // the wire prefix between Round k and Round k+1 and invalidates KV cache.
-    if history
-        .iter()
-        .rev()
-        .find(|entry| entry.id == AI_RUNTIME_CONTEXT_MESSAGE_ID)
-        .is_some_and(|previous| runtime_context_semantically_equal(&previous.content, &content))
+    if !refresh
+        && history
+            .iter()
+            .rev()
+            .find(|entry| entry.id == AI_RUNTIME_CONTEXT_MESSAGE_ID)
+            .is_some_and(|previous| runtime_context_semantically_equal(&previous.content, &content))
     {
         return;
     }

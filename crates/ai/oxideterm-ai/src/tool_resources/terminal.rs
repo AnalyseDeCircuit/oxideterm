@@ -80,18 +80,19 @@ impl AiOrchestratorRuntimeSnapshot {
             .clone()
             .unwrap_or_else(|| json!({ "lines": [] }));
         let input_wait_reason = ai_terminal_input_wait_reason(buffer, waiting_for_secret);
+        let tui_state = ai_terminal_tui_state(target.terminal_screen.as_ref(), buffer);
         let terminal_observation = records.first().map(|record| {
             let state = record.get("status").and_then(Value::as_str).unwrap_or("running");
             json!({
                 "commandId": record["commandId"], "state": state,
                 "completionConfirmed": record["completionConfirmed"], "exitCode": record["exitCode"],
-                "canRunCommand": matches!(state, "completed" | "shell_ready") && input_wait_reason.is_none(),
+                "canRunCommand": matches!(state, "completed" | "shell_ready") && input_wait_reason.is_none() && tui_state == "shell",
             })
         });
         self.ok("Terminal observed.", output.clone(), json!({
             "buffer": output, "screen": screen,
             "waitingForInput": input_wait_reason.is_some(), "inputWaitReason": input_wait_reason,
-            "tuiState": ai_terminal_tui_state(target.terminal_screen.as_ref(), buffer),
+            "tuiState": tui_state,
             "recentCommands": records, "terminalObservation": terminal_observation,
         }), "read").with_target(target)
     }
@@ -164,6 +165,7 @@ pub struct AiTerminalWaitSample<'a> {
     pub alternate_screen: bool,
     pub waiting_for_secret: bool,
     pub prompt_returned: bool,
+    pub prompt_settling: bool,
 }
 
 impl<'a> AiTerminalOutputWait<'a> {
@@ -256,6 +258,7 @@ impl<'a> AiTerminalOutputWait<'a> {
         });
         let expired = now >= self.deadline;
         let yield_observation = self.command_wait
+            && !sample.prompt_settling
             && ai_terminal_command_output_ready(
                 false,
                 sample.prompt_returned,
@@ -265,13 +268,9 @@ impl<'a> AiTerminalOutputWait<'a> {
                 sample.waiting_for_secret,
                 false,
             );
-        if expired && !self.command_wait && matched.is_none() {
-            return AiTerminalWaitProgress::Failed(AiTerminalWaitFailure::TimedOut);
-        }
         if matched.is_none() && !yield_observation && !expired {
             return AiTerminalWaitProgress::Pending;
         }
-        let output = trim_tail_chars(sample.buffer, self.max_chars);
         let input_reason = ai_terminal_input_wait_reason(sample.buffer, sample.waiting_for_secret);
         let command_id = self
             .requested_command()
@@ -290,6 +289,22 @@ impl<'a> AiTerminalOutputWait<'a> {
         data["conditionSatisfied"] = json!(matched.is_some());
         data["matched"] = json!(matched);
         data["terminalObservation"]["conditionSatisfied"] = data["conditionSatisfied"].clone();
+        data["terminalObservation"]["outputChanged"] = json!(sample.buffer != *self.initial_buffer);
+        if sample.alternate_screen
+            || records
+                .last()
+                .is_some_and(|latest| Some(latest.id) != command_id)
+        {
+            data["terminalObservation"]["canRunCommand"] = json!(false);
+        }
+        if expired && !self.command_wait && matched.is_none() {
+            // Failing a condition is not evidence of command failure. Return the
+            // last validated facts, without attaching terminal content to the error.
+            let mut failure = self.failure(snapshot, AiTerminalWaitFailure::TimedOut);
+            failure.data = data;
+            return AiTerminalWaitProgress::Observed(failure);
+        }
+        let output = trim_tail_chars(sample.buffer, self.max_chars);
         data["buffer"] = json!(output);
         data["tuiState"] = json!(if sample.alternate_screen {
             "alternate_screen"
@@ -315,19 +330,33 @@ impl<'a> AiTerminalOutputWait<'a> {
         snapshot: &AiOrchestratorRuntimeSnapshot,
         failure: AiTerminalWaitFailure,
     ) -> AiActionResultLite {
-        let code = match failure {
-            AiTerminalWaitFailure::DirectionChanged => "agent_direction_changed",
-            AiTerminalWaitFailure::OwnerClosed => "runtime_owner_closed",
-            AiTerminalWaitFailure::OutcomeUnknown => "command_outcome_unknown",
-            AiTerminalWaitFailure::TimedOut => "terminal_wait_timeout",
+        let (code, reason) = match failure {
+            AiTerminalWaitFailure::DirectionChanged => (
+                "agent_direction_changed",
+                "The user changed direction while waiting.",
+            ),
+            AiTerminalWaitFailure::OwnerClosed => {
+                ("runtime_owner_closed", "The terminal closed while waiting.")
+            }
+            AiTerminalWaitFailure::OutcomeUnknown => (
+                "command_outcome_unknown",
+                "Command outcome cannot be verified after a connection change.",
+            ),
+            AiTerminalWaitFailure::TimedOut => {
+                ("terminal_wait_timeout", "Terminal wait timed out.")
+            }
         };
         snapshot.fail(
-            "Terminal wait timed out.",
+            reason,
             code,
-            format!(
-                "The requested terminal condition was not observed within {} seconds.",
-                self.timeout_secs
-            ),
+            if matches!(failure, AiTerminalWaitFailure::TimedOut) {
+                format!(
+                    "The requested terminal condition was not observed within {} seconds.",
+                    self.timeout_secs
+                )
+            } else {
+                reason.to_owned()
+            },
             "read",
         )
     }
@@ -492,6 +521,7 @@ mod tests {
                     alternate_screen: false,
                     waiting_for_secret: false,
                     prompt_returned: false,
+                    prompt_settling: false,
                 },
                 &records,
                 now,
@@ -512,6 +542,91 @@ mod tests {
                 assert!(matches!(progress, AiTerminalWaitProgress::Pending));
             }
         }
+        let now = Instant::now();
+        let args = json!({"condition": "command_completed", "command_id": "command-1"});
+        let mut wait = AiTerminalOutputWait::new(&args, String::new(), false, now);
+        let [record] = records;
+        let open = [AiTerminalCommand {
+            status: AiTerminalCommandStatus::Running,
+            exit_code: None,
+            finished_at: None,
+            ..record
+        }];
+        let sample = |settling: bool| AiTerminalWaitSample {
+            buffer: "done\nuser@host:~$ ",
+            alternate_screen: false,
+            waiting_for_secret: false,
+            prompt_returned: !settling,
+            prompt_settling: settling,
+        };
+        for delay in [0, 500] {
+            assert!(matches!(
+                wait.observe(
+                    &snapshot,
+                    sample(true),
+                    &open,
+                    now + Duration::from_millis(delay)
+                ),
+                AiTerminalWaitProgress::Pending
+            ));
+        }
+        let AiTerminalWaitProgress::Observed(ready) = wait.observe(
+            &snapshot,
+            sample(false),
+            &open,
+            now + Duration::from_secs(1),
+        ) else {
+            panic!("stable prompt should release the wait");
+        };
+        let observation = &ready.data["terminalObservation"];
+        assert_eq!(observation["canRunCommand"], true);
+        assert_eq!(observation["completionConfirmed"], false);
+        assert_eq!(observation["conditionSatisfied"], false);
+        assert_eq!(observation["exitCode"], Value::Null);
+    }
+
+    #[test]
+    fn terminal_condition_timeout_preserves_pending_command_without_leaking_the_buffer() {
+        let snapshot = AiOrchestratorRuntimeSnapshot::background_result_projection();
+        let now = Instant::now();
+        let args = json!({"condition":"changed", "timeout_secs":1});
+        let mut wait = AiTerminalOutputWait::new(&args, "private prompt".into(), false, now);
+        let progress = wait.observe(
+            &snapshot,
+            AiTerminalWaitSample {
+                buffer: "private prompt",
+                alternate_screen: false,
+                waiting_for_secret: true,
+                prompt_returned: false,
+                prompt_settling: false,
+            },
+            &[AiTerminalCommand {
+                id: "command-2",
+                command: "private command",
+                status: AiTerminalCommandStatus::Running,
+                started_at: 200,
+                finished_at: None,
+                exit_code: None,
+            }],
+            now + Duration::from_secs(1),
+        );
+        let AiTerminalWaitProgress::Observed(action) = progress else {
+            panic!("expected timeout evidence")
+        };
+        let result = snapshot.to_executed_tool_result(
+            "wait".into(),
+            "wait_terminal_output".into(),
+            action,
+            1000,
+        );
+        let content = crate::ai_tool_result_model_content(&result);
+        let model: Value = serde_json::from_str(&content).unwrap();
+        assert_eq!(model["error"]["code"], "terminal_wait_timeout");
+        assert_eq!(model["terminalObservation"]["commandId"], "command-2");
+        assert_eq!(model["terminalObservation"]["waitExpired"], true);
+        assert_eq!(model["terminalObservation"]["canRunCommand"], false);
+        assert_eq!(model["inputWaitReason"], "credential_prompt");
+        assert!(!content.contains("private"));
     }
 }
 

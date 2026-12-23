@@ -18,7 +18,9 @@ pub enum AiStreamDeliveryEvent {
         tool_session_id: ToolSessionId,
         name: String,
         args: serde_json::Value,
-        sender: tokio::sync::oneshot::Sender<Result<Vec<crate::RuntimeOwnerKey>, String>>,
+        sender: tokio::sync::oneshot::Sender<
+            Result<Vec<crate::RuntimeOwnerKey>, crate::RuntimeValidationError>,
+        >,
     },
     AgentCommandRequested {
         dispatch: Option<crate::agent::AgentDispatch>,

@@ -386,6 +386,13 @@ pub fn stream_error_label(error: &str) -> Option<&'static str> {
         "ai_stream_interrupted" => Some("settings_view.ai.stream_interrupted"),
         "ai_output_incomplete" => Some("settings_view.ai.output_incomplete"),
         "ai_tool_round_limit" => Some("settings_view.ai.tool_round_limit"),
+        "agent_history_unavailable" => Some("ai.tool_use.recovery.history"),
+        "agent_context_unavailable" => Some("ai.tool_use.recovery.context"),
+        "agent_delivery_failed" | "agent_tool_interrupted" | "agent_execution_failed" => {
+            Some("ai.tool_use.recovery.interrupted")
+        }
+        "agent_reply_interrupted" => Some("ai.tool_use.recovery.reply"),
+        "agent_no_progress" => Some("ai.tool_use.recovery.stalled"),
         "ai_tool_calls_per_round_limit" => Some("settings_view.ai.tool_calls_per_round_limit"),
         "stream_failed" => Some("settings_view.ai.stream_failed"),
         "chat_rejected" => Some("settings_view.ai.chat_rejected"),

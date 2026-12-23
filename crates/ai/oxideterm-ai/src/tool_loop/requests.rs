@@ -62,12 +62,20 @@ pub async fn execute_ai_tool(
         }
         let keys = match receiver.await {
             Ok(Ok(keys)) => keys,
-            _ => {
+            Ok(Err(error)) => {
                 return rejected_ai_tool_result(
                     tool_call_id,
                     tool_name,
-                    "agent_scope_denied",
-                    "The target is unavailable or outside this run's scope.",
+                    ai_runtime_validation_public_code(&error, post_user_approval),
+                    ai_runtime_validation_recovery_message(post_user_approval),
+                );
+            }
+            Err(_) => {
+                return rejected_ai_tool_result(
+                    tool_call_id,
+                    tool_name,
+                    "operation_cancelled",
+                    "Tool host is unavailable.",
                 );
             }
         };

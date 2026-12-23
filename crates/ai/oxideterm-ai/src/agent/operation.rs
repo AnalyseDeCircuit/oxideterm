@@ -13,6 +13,44 @@ pub enum Recovery {
     Permanent,
 }
 
+pub(crate) fn needs_target_refresh(code: &str) -> bool {
+    matches!(
+        code,
+        "runtime_handle_missing"
+            | "runtime_handle_expired"
+            | "runtime_owner_closed"
+            | "runtime_owner_replaced"
+            | "runtime_state_changed_after_approval"
+            | "resource_removed"
+    )
+}
+
+/// These instructions are local policy, not text supplied by a tool or a remote host.
+pub(crate) fn recovery_hint(code: &str) -> Option<&'static str> {
+    Some(match code {
+        code if needs_target_refresh(code) => {
+            "Discard the stale handle. Check the latest runtime context or list_targets for the same intended resource. If ambiguous, ask the user. Never substitute another target, replay a write or reuse an approval."
+        }
+        "runtime_capability_unavailable" => {
+            "Check the current target's advertised capabilities. Do not bypass its restrictions or switch targets."
+        }
+        "dependency_failed" => {
+            "This operation was not sent. Resolve the earlier failure and replan before requesting it again."
+        }
+        "terminal_command_pending"
+        | "terminal_wait_timeout"
+        | "terminal_command_wait_timeout"
+        | "command_outcome_unknown"
+        | "terminal_command_not_found" => {
+            "Do not resubmit the command. Observe the same terminal and check the command ID. A timeout is not an exit. Wait for new evidence or ask the user to handle interactive input."
+        }
+        "terminal_taken_over" => {
+            "The user took control. Stop terminal writes until the user explicitly asks you to resume."
+        }
+        _ => return None,
+    })
+}
+
 pub fn result_recovery(result: &AiExecutedToolResult) -> Option<Recovery> {
     if result.success {
         return None;
@@ -39,6 +77,7 @@ pub fn result_recovery(result: &AiExecutedToolResult) -> Option<Recovery> {
         | "web_request"
         | "web_rate_limit" => Recovery::Transient,
         "permission_denied"
+        | "terminal_taken_over"
         | "web_disabled"
         | "web_configuration"
         | "web_authentication"
@@ -48,6 +87,8 @@ pub fn result_recovery(result: &AiExecutedToolResult) -> Option<Recovery> {
         | "user_rejected"
         | "resource_execution_unresolved" => Recovery::NeedsUser,
         "invalid_tool_arguments"
+        | "runtime_handle_missing"
+        | "runtime_handle_expired"
         | "web_invalid_arguments"
         | "missing_command"
         | "missing_path"

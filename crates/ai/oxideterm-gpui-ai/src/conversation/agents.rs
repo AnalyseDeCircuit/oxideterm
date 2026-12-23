@@ -26,14 +26,16 @@ impl<Node: Clone + Eq + Hash + 'static, Terminal: Clone + 'static>
         name: &str,
         args: &serde_json::Value,
         cx: &App,
-    ) -> Result<Vec<oxideterm_ai::RuntimeOwnerKey>, String> {
+    ) -> Result<Vec<oxideterm_ai::RuntimeOwnerKey>, oxideterm_ai::RuntimeValidationError> {
         if !self.state.read(cx).run_accepts_tools(generation)
             || !self
                 .authority
                 .read(cx)
                 .is_active_tool_session(generation, session)
         {
-            return Err("Run is inactive".into());
+            return Err(oxideterm_ai::RuntimeValidationError::new(
+                oxideterm_ai::RuntimeValidationFailure::ToolSessionInactive,
+            ));
         }
         if !matches!(name, "run_command" | "send_terminal_input")
             && oxideterm_ai::orchestrator_risk_for_tool(name, Some(args))
@@ -68,7 +70,6 @@ impl<Node: Clone + Eq + Hash + 'static, Terminal: Clone + 'static>
                     .read(cx)
                     .delegated_agent_target(session, handle)
                     .map(|(key, _)| key)
-                    .map_err(|_| "Runtime target expired".to_string())
             })
             .collect::<Result<Vec<_>, _>>()?;
         if keys.is_empty() {

@@ -115,24 +115,26 @@ impl AiTerminalWatch {
             if leases.iter().any(|lease| !lease.is_current()) {
                 break AiTerminalRunEnd::TakenOver;
             }
-            let (current, waiting_for_secret, prompt_returned, record, recovering) =
+            let (current, waiting_for_secret, prompt_returned, prompt_settling, record, recovering) =
                 match sample(connection_lost, command_id.as_deref(), cx) {
                     AiTerminalWatchSample::HostClosed => break AiTerminalRunEnd::Unconfirmed,
                     AiTerminalWatchSample::OwnerClosed => break AiTerminalRunEnd::OwnerClosed,
                     AiTerminalWatchSample::Recovering => {
                         connection_lost = true;
-                        (last.clone(), false, false, None, true)
+                        (last.clone(), false, false, false, None, true)
                     }
                     AiTerminalWatchSample::Current {
                         buffer,
                         waiting_for_secret,
                         prompt_returned,
+                        prompt_settling,
                         records,
                         ..
                     } => (
                         buffer,
                         waiting_for_secret,
                         prompt_returned,
+                        prompt_settling,
                         records.into_iter().next(),
                         false,
                     ),
@@ -160,15 +162,16 @@ impl AiTerminalWatch {
                 break AiTerminalRunEnd::OutcomeUnknown;
             }
             if expired
-                || ai_terminal_command_output_ready(
-                    completed,
-                    prompt_returned,
-                    &before,
-                    &current,
-                    changed_at.elapsed(),
-                    waiting_for_secret,
-                    recovering,
-                )
+                || (completed || !prompt_settling)
+                    && ai_terminal_command_output_ready(
+                        completed,
+                        prompt_returned,
+                        &before,
+                        &current,
+                        changed_at.elapsed(),
+                        waiting_for_secret,
+                        recovering,
+                    )
             {
                 if let Some(snapshot) = final_snapshot(cx) {
                     let action = snapshot.terminal_run_observed(
@@ -245,6 +248,10 @@ impl AiTerminalWatch {
                     break AiTerminalWaitFailure::OwnerClosed;
                 }
                 AiTerminalWatchSample::Recovering => AiTerminalWatchStatus::Connection,
+                AiTerminalWatchSample::Current {
+                    waiting_for_secret: true,
+                    ..
+                } => AiTerminalWatchStatus::User,
                 AiTerminalWatchSample::Current { .. } => AiTerminalWatchStatus::Condition,
             };
             if previous_status != Some(status) {
@@ -256,11 +263,12 @@ impl AiTerminalWatch {
                 alternate_screen,
                 waiting_for_secret,
                 prompt_returned,
+                prompt_settling,
                 records,
             } = observation
             else {
                 if !wait.recovering(Instant::now()) {
-                    break AiTerminalWaitFailure::TimedOut;
+                    break AiTerminalWaitFailure::OutcomeUnknown;
                 }
                 cx.background_executor().timer(SAMPLE_INTERVAL).await;
                 continue;
@@ -276,6 +284,7 @@ impl AiTerminalWatch {
                     alternate_screen,
                     waiting_for_secret,
                     prompt_returned,
+                    prompt_settling,
                 },
                 &records,
                 Instant::now(),

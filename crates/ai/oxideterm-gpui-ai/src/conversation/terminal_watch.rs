@@ -22,6 +22,7 @@ pub enum AiTerminalWatchSample {
         alternate_screen: bool,
         waiting_for_secret: bool,
         prompt_returned: bool,
+        prompt_settling: bool,
         records: Vec<AiTerminalWatchRecord>,
     },
 }

@@ -708,6 +708,21 @@ fn progress_guard_distinguishes_failures_unchanged_reads_and_legitimate_polling(
     );
     assert!(parallel_read_call(&read));
     assert!(parallel_read_call(&poll));
+    let mut wait = crate::AiToolCall {
+        name: "wait_terminal_output".into(),
+        ..poll.clone()
+    };
+    let mut timeout = progress_result(&wait, false, "timeout");
+    timeout.envelope["error"]["code"] = serde_json::json!("terminal_wait_timeout");
+    for i in 1..=5 {
+        wait.arguments =
+            format!(r#"{{"handle_id":"rt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","timeout_secs":{i}}}"#);
+        assert_eq!(guard.observe(&wait, &timeout), i == 3);
+        assert_eq!(guard.stalled(), i == 5);
+    }
+    timeout.envelope["terminalObservation"] = serde_json::json!({"outputChanged":true});
+    assert!(!guard.observe(&wait, &timeout));
+    assert!(!guard.stalled());
     assert!(!parallel_read_call(&call));
     assert!(!parallel_read_call(&crate::AiToolCall {
         name: "mcp_custom_read_file".into(),
@@ -876,6 +891,17 @@ fn dependency_failures_block_mutations_without_blocking_independent_reads() {
     );
     failed.envelope["error"]["code"] = serde_json::json!("local_command_failed");
     assert_eq!(result_recovery(&failed), Some(Recovery::OutcomeUnknown));
+    failed.envelope["error"]["code"] = serde_json::json!("runtime_handle_expired");
+    assert_eq!(description.retry_delay(&failed, 0), None);
+    let model: serde_json::Value =
+        serde_json::from_str(&crate::ai_tool_result_model_content(&failed)).unwrap();
+    assert_eq!(model["recovery"], "invalid_call");
+    assert!(
+        model["recoveryHint"]
+            .as_str()
+            .unwrap()
+            .contains("list_targets")
+    );
     assert_eq!(description.retry_delay(&failed, 0), None);
 }
 
