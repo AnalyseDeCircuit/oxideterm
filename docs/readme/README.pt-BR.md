@@ -15,6 +15,7 @@
 [**Baixar**](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest) ·
 [**Documentação**](https://oxideterm.app) ·
 [**Histórico de alterações**](../../.github/release-notes/stable-changelog.md) ·
+[**FAQ**](#faq) ·
 [**Relatar um problema**](https://github.com/AnalyseDeCircuit/oxideterm/issues)
 
 [English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md)
@@ -398,6 +399,23 @@ A [documentação](https://oxideterm.app) cobre o restante. Para compilar, veja 
 - Gravação desativada por padrão, cifrada no dispositivo, excluída da sincronização e sem capturar o que você digita.
 - Notificações e auditoria desativadas por padrão. Quando ativadas, os dados ficam no dispositivo com detalhes sensíveis cifrados e cobrem apenas ações dentro do OxideTerm.
 - Pacotes `.oxide` cifrados com ChaCha20-Poly1305 e chave derivada por Argon2id (256 MB de memória, 4 iterações).
+
+---
+
+<a id="faq"></a>
+
+## Perguntas frequentes (FAQ)
+
+- **O OxideTerm exige conta, telemetria ou IA?**
+  Não. Não há sistema de contas nem telemetria, e o OxideSens AI vem desativado por padrão. Use `--offline` (ou ative o modo offline em Configurações) para desabilitar verificações de atualização, histórico de versões e consultas ao catálogo de plugins em redes isoladas.
+- **Onde as senhas e chaves privadas são armazenadas?**
+  As credenciais ficam no chaveiro do sistema (macOS Keychain, Gerenciador de Credenciais do Windows ou libsecret no Linux), e segredos em memória são zerados ao serem liberados. Arquivos comuns de configuração guardam apenas metadados não sensíveis e referências seguras.
+- **Posso importar meus hosts existentes?**
+  Sim. Importe diretamente de `~/.ssh/config`, SecureCRT, Xshell, Termius, MobaXterm, WindTerm, Electerm, FinalShell, XTerminal, PuTTY e pacotes `.oxide`, com pré-visualização antes de salvar.
+- **O que fazer se a janela não renderizar ou ficar em branco?**
+  Inicie o OxideTerm com `OXIDETERM_RENDER_PROFILE=compatibility` e consulte o [guia de solução de problemas](../user-guide/en/troubleshooting.md) para GPU, Wayland/X11 e IME.
+- **Onde estão as referências de CLI, API de plugins e MCP?**
+  Veja a [referência da CLI](../user-guide/en/cli.md), o [guia de desenvolvimento e API de plugins](../user-guide/en/plugin-development.md), o [guia de IA e MCP](../user-guide/en/ai-and-mcp.md) e o [guia completo do usuário](../user-guide/en/README.md).
 
 ---
 

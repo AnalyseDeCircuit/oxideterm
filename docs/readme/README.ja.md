@@ -15,6 +15,7 @@
 [**ダウンロード**](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest) ·
 [**ドキュメント**](https://oxideterm.app) ·
 [**変更履歴**](../../.github/release-notes/stable-changelog.md) ·
+[**FAQ**](#faq) ·
 [**問題を報告**](https://github.com/AnalyseDeCircuit/oxideterm/issues)
 
 [English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md)
@@ -398,6 +399,23 @@ nix run github:AnalyseDeCircuit/oxideterm
 - セッション録画は標準で無効です。端末上で暗号化し、クラウド同期から除外し、キー入力を記録しません。
 - 通知と監査は標準で無効です。有効時もデータは端末内に留まり、機密部分を暗号化し、OxideTerm 内の操作のみを対象にします。
 - `.oxide` は ChaCha20-Poly1305 と Argon2id 派生鍵（256 MB、4 回）で暗号化します。
+
+---
+
+<a id="faq"></a>
+
+## よくある質問（FAQ）
+
+- **アカウント登録、テレメトリ、AI の有効化は必要ですか？**
+  いいえ。アカウントもテレメトリもなく、OxideSens AI は初期設定でオフです。閉域網では `--offline`（または設定のオフラインモード）で更新確認・リリース履歴・プラグインマーケットへの通信を止め、ローカルや社内接続をそのまま使えます。
+- **パスワードや秘密鍵はどこに保存されますか？**
+  認証情報は OS のキーチェーン（macOS キーチェーン、Windows 資格情報マネージャー、Linux libsecret）に保存され、メモリ上の機密データは解放時にゼロクリアされます。通常の設定ファイルには非機密のメタデータと安全な参照のみを残します。
+- **既存の SSH クライアントからホスト設定をインポートできますか？**
+  はい。`~/.ssh/config` のほか、SecureCRT、Xshell、Termius、MobaXterm、WindTerm、Electerm、FinalShell、XTerminal、PuTTY、`.oxide` から保存前にプレビュー確認しつつ取り込めます。
+- **ウィンドウが描画されない・真っ黒な場合は？**
+  環境変数 `OXIDETERM_RENDER_PROFILE=compatibility` を指定して再起動してください。GPU や Wayland/X11、IME まわりの対処は[トラブルシューティング](../user-guide/en/troubleshooting.md)にまとめています。
+- **CLI、プラグイン API、MCP のドキュメントはどこですか？**
+  [CLI リファレンス](../user-guide/en/cli.md)、[プラグイン開発・API ガイド](../user-guide/en/plugin-development.md)、[AI・MCP ガイド](../user-guide/en/ai-and-mcp.md)、および[ユーザーガイド全体](../user-guide/en/README.md)を参照してください。
 
 ---
 

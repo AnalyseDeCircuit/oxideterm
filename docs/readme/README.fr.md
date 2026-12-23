@@ -15,6 +15,7 @@
 [**Télécharger**](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest) ·
 [**Documentation**](https://oxideterm.app) ·
 [**Journal des modifications**](../../.github/release-notes/stable-changelog.md) ·
+[**FAQ**](#faq) ·
 [**Signaler un problème**](https://github.com/AnalyseDeCircuit/oxideterm/issues)
 
 [English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md)
@@ -398,6 +399,23 @@ La [documentation](https://oxideterm.app) présente le reste de l’application.
 - Enregistrement des sessions désactivé par défaut, chiffré sur votre appareil, exclu de la synchronisation et sans capture des frappes.
 - Notifications et audit désactivés par défaut. Une fois activés, les données restent sur votre appareil, les détails sensibles sont chiffrés et seules les opérations internes à OxideTerm sont couvertes.
 - Paquets `.oxide` chiffrés avec ChaCha20-Poly1305 et une clé dérivée par Argon2id (256 MB, 4 itérations).
+
+---
+
+<a id="faq"></a>
+
+## FAQ
+
+- **OxideTerm nécessite-t-il un compte, de la télémétrie ou l’IA ?**
+  Non. Il n’y a ni compte ni télémétrie, et OxideSens AI est désactivé par défaut. L’option `--offline` (ou le mode hors ligne dans les paramètres) coupe les vérifications de mise à jour, l’historique des versions et les requêtes au catalogue de plugins tout en conservant les connexions locales et intranet.
+- **Où sont stockés les mots de passe et les clés privées ?**
+  Les identifiants sont enregistrés dans le trousseau du système (macOS Keychain, Windows Credential Manager ou libsecret sous Linux), et les secrets en mémoire sont effacés à zéro lors de leur libération. Les fichiers de configuration ne contiennent que des métadonnées non sensibles et des références sûres.
+- **Puis-je importer mes hôtes existants ?**
+  Oui. Importez directement depuis `~/.ssh/config`, SecureCRT, Xshell, Termius, MobaXterm, WindTerm, Electerm, FinalShell, XTerminal, PuTTY et les paquets `.oxide`, avec aperçu avant enregistrement.
+- **Que faire si la fenêtre ne s’affiche pas correctement sur mon GPU ?**
+  Lancez OxideTerm avec `OXIDETERM_RENDER_PROFILE=compatibility` et consultez le [guide de dépannage](../user-guide/en/troubleshooting.md) pour GPU, Wayland/X11 et IME.
+- **Où trouver la documentation CLI, API de plugins et MCP ?**
+  Consultez la [référence CLI](../user-guide/en/cli.md), le [guide de développement et API de plugins](../user-guide/en/plugin-development.md), le [guide IA et MCP](../user-guide/en/ai-and-mcp.md) ainsi que le [guide utilisateur complet](../user-guide/en/README.md).
 
 ---
 

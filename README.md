@@ -15,6 +15,7 @@
 [**Download**](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest) ·
 [**Documentation**](https://oxideterm.app) ·
 [**Changelog**](.github/release-notes/stable-changelog.md) ·
+[**FAQ**](#faq) ·
 [**Report an issue**](https://github.com/AnalyseDeCircuit/oxideterm/issues)
 
 [English](README.md) | [简体中文](docs/readme/README.zh-Hans.md) | [繁體中文](docs/readme/README.zh-Hant.md) | [日本語](docs/readme/README.ja.md) | [한국어](docs/readme/README.ko.md) | [Français](docs/readme/README.fr.md) | [Deutsch](docs/readme/README.de.md) | [Español](docs/readme/README.es.md) | [Italiano](docs/readme/README.it.md) | [Português](docs/readme/README.pt-BR.md) | [Tiếng Việt](docs/readme/README.vi.md)
@@ -396,6 +397,21 @@ The [documentation](https://oxideterm.app) covers the rest of the app. To build 
 - Session recording is off by default. Recordings are encrypted on your device, left out of Cloud Sync, and don't capture what you type.
 - Notifications & Audit is off by default. When you turn it on, its data stays on your device with sensitive details encrypted, and it covers only what happens inside OxideTerm.
 - `.oxide` bundles are encrypted with ChaCha20-Poly1305, using a key derived with Argon2id (256 MB of memory, 4 iterations).
+
+---
+
+## FAQ
+
+- **Does OxideTerm require an account, telemetry, or AI?**
+  No. There is no account system and no telemetry. OxideSens AI is off by default. Pass `--offline` (or enable offline mode in Settings) to disable update checks, release-history requests and plugin marketplace requests on air-gapped networks.
+- **How are passwords and private keys stored?**
+  Credentials go into your system keychain (macOS Keychain, Windows Credential Manager or Linux libsecret), and secrets held in memory are zeroized on drop. Plain settings files store only non-sensitive metadata and safe references.
+- **Can I import my existing hosts?**
+  Yes. Import directly from `~/.ssh/config`, SecureCRT, Xshell, Termius, MobaXterm, WindTerm, Electerm, FinalShell, XTerminal, PuTTY and `.oxide` bundles, with a preview before saving.
+- **What if the window doesn't render or looks blank on my GPU?**
+  Start OxideTerm with `OXIDETERM_RENDER_PROFILE=compatibility` and check the [troubleshooting guide](docs/user-guide/en/troubleshooting.md) for GPU, Wayland/X11 and IME setup notes.
+- **Where are the CLI, plugin API and MCP references?**
+  See the [CLI reference](docs/user-guide/en/cli.md), [plugin development & API guide](docs/user-guide/en/plugin-development.md), [AI & MCP guide](docs/user-guide/en/ai-and-mcp.md) and the full [user guide](docs/user-guide/en/README.md).
 
 ---
 

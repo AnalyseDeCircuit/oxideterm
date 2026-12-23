@@ -15,6 +15,7 @@
 [**下载**](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest) ·
 [**文档**](https://oxideterm.app) ·
 [**更新日志**](../../.github/release-notes/stable-changelog.zh.md) ·
+[**常见问题**](#faq) ·
 [**报告问题**](https://github.com/AnalyseDeCircuit/oxideterm/issues)
 
 [English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md)
@@ -398,6 +399,23 @@ nix run github:AnalyseDeCircuit/oxideterm
 - 会话录制默认关闭。录制内容加密保存在你的设备上，不参与云同步，也不会记录你的键盘输入。
 - 通知与审计默认关闭。开启后，数据保存在你的设备上，敏感细节会加密，且只记录 OxideTerm 内部发生的操作。
 - `.oxide` 便携包使用 ChaCha20-Poly1305 加密，密钥由 Argon2id 派生（256 MB 内存，4 次迭代）。
+
+---
+
+<a id="faq"></a>
+
+## 常见问题（FAQ）
+
+- **需要注册账号、开启遥测或启用 AI 吗？**
+  都不需要。没有账号系统和遥测，OxideSens AI 默认关闭。内网或隔离环境可通过 `--offline`（或在设置中开启离线模式）关闭更新检查、版本历史和插件市场请求，本地与内网连接照常使用。
+- **密码和私钥存放在哪里？**
+  凭据统一保存在系统钥匙串（macOS 钥匙串、Windows 凭据管理器或 Linux libsecret），内存中的敏感数据释放时会自动清零；普通配置文件仅保存非敏感元数据与安全引用。
+- **可以从其他 SSH 客户端迁移主机配置吗？**
+  可以。支持直接导入 `~/.ssh/config` 以及 SecureCRT、Xshell、Termius、MobaXterm、WindTerm、Electerm、FinalShell、XTerminal、PuTTY 和 `.oxide` 包，保存前可逐条预览。
+- **如果窗口无法正常绘制或黑屏怎么办？**
+  设置环境变量 `OXIDETERM_RENDER_PROFILE=compatibility` 后重新启动，更多 GPU、Wayland/X11 与输入法排障见[故障排查指南](../user-guide/zh-Hans/troubleshooting.md)。
+- **CLI、插件 API 和 MCP 文档在哪里？**
+  详见 [CLI 文档](../user-guide/zh-Hans/cli.md)、[插件开发与 API 指南](../user-guide/zh-Hans/plugin-development.md)、[AI 与 MCP 指南](../user-guide/zh-Hans/ai-and-mcp.md)以及完整的[中文用户指南](../user-guide/zh-Hans/README.md)。
 
 ---
 

@@ -15,6 +15,7 @@
 [**Tải xuống**](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest) ·
 [**Tài liệu**](https://oxideterm.app) ·
 [**Lịch sử thay đổi**](../../.github/release-notes/stable-changelog.md) ·
+[**FAQ**](#faq) ·
 [**Báo cáo sự cố**](https://github.com/AnalyseDeCircuit/oxideterm/issues)
 
 [English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md)
@@ -398,6 +399,23 @@ nix run github:AnalyseDeCircuit/oxideterm
 - Ghi phiên mặc định tắt, mã hóa trên thiết bị, không đồng bộ đám mây và không thu phím bạn nhập.
 - Thông báo và kiểm toán mặc định tắt. Khi bật, dữ liệu vẫn ở thiết bị, chi tiết nhạy cảm được mã hóa và chỉ bao gồm thao tác trong OxideTerm.
 - Gói `.oxide` mã hóa ChaCha20-Poly1305 với khóa Argon2id (256 MB bộ nhớ, 4 vòng).
+
+---
+
+<a id="faq"></a>
+
+## Câu hỏi thường gặp (FAQ)
+
+- **OxideTerm có yêu cầu tài khoản, thu thập dữ liệu hay bật AI không?**
+  Không. Không có hệ thống tài khoản, không có telemetry và OxideSens AI mặc định tắt. Dùng `--offline` (hoặc bật chế độ ngoại tuyến trong Cài đặt) để tắt kiểm tra cập nhật, lịch sử phiên bản và truy vấn kho plugin khi làm việc trong mạng nội bộ cách ly.
+- **Mật khẩu và khóa riêng được lưu ở đâu?**
+  Thông tin xác thực được lưu trong keychain hệ thống (macOS Keychain, Windows Credential Manager hoặc libsecret trên Linux), còn dữ liệu nhạy cảm trong bộ nhớ sẽ được xóa về 0 khi giải phóng. Tệp cấu hình thông thường chỉ giữ siêu dữ liệu không nhạy cảm và tham chiếu an toàn.
+- **Tôi có thể nhập danh sách máy chủ hiện có không?**
+  Có. Hỗ trợ nhập trực tiếp từ `~/.ssh/config`, SecureCRT, Xshell, Termius, MobaXterm, WindTerm, Electerm, FinalShell, XTerminal, PuTTY và gói `.oxide`, cho xem trước trước khi lưu.
+- **Nếu cửa sổ không hiển thị hoặc bị trắng màn hình thì sao?**
+  Chạy OxideTerm với `OXIDETERM_RENDER_PROFILE=compatibility` và xem thêm [hướng dẫn khắc phục sự cố](../user-guide/en/troubleshooting.md) cho GPU, Wayland/X11 và bộ gõ IME.
+- **Tài liệu CLI, API plugin và MCP ở đâu?**
+  Xem [tài liệu CLI](../user-guide/en/cli.md), [hướng dẫn phát triển & API plugin](../user-guide/en/plugin-development.md), [hướng dẫn AI & MCP](../user-guide/en/ai-and-mcp.md) và [hướng dẫn sử dụng đầy đủ](../user-guide/en/README.md).
 
 ---
 

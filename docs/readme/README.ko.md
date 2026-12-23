@@ -15,6 +15,7 @@
 [**다운로드**](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest) ·
 [**문서**](https://oxideterm.app) ·
 [**변경 이력**](../../.github/release-notes/stable-changelog.md) ·
+[**FAQ**](#faq) ·
 [**문제 보고**](https://github.com/AnalyseDeCircuit/oxideterm/issues)
 
 [English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md)
@@ -398,6 +399,23 @@ nix run github:AnalyseDeCircuit/oxideterm
 - 세션 녹화는 기본으로 꺼져 있습니다. 기기에 암호화 저장하고 동기화에서 제외하며 키 입력을 수집하지 않습니다.
 - 알림 및 감사도 기본으로 꺼져 있습니다. 켜면 데이터는 기기에 남고 민감한 세부 사항은 암호화되며 OxideTerm 내부 작업만 다룹니다.
 - `.oxide`는 ChaCha20-Poly1305 및 Argon2id 파생 키(메모리 256 MB, 4회)로 암호화합니다.
+
+---
+
+<a id="faq"></a>
+
+## 자주 묻는 질문(FAQ)
+
+- **계정, 텔레메트리, AI 기능이 필수인가요?**
+  아니요. 계정 시스템과 텔레메트리가 없으며 OxideSens AI는 기본적으로 꺼져 있습니다. 망 분리 환경에서는 `--offline` 옵션(또는 설정의 오프라인 모드)으로 업데이트 확인, 릴리스 이력, 플러그인 마켓 요청을 차단한 채 로컬 및 사내 연결을 그대로 사용할 수 있습니다.
+- **비밀번호와 개인 키는 어디에 저장되나요?**
+  자격 증명은 시스템 키체인(macOS 키체인, Windows 자격 증명 관리자, Linux libsecret)에 저장되며 메모리 내 민감 데이터는 해제 시 제로화됩니다. 일반 설정 파일에는 민감하지 않은 메타데이터와 안전한 참조만 저장합니다.
+- **기존 SSH 클라이언트의 호스트 설정을 가져올 수 있나요?**
+  예. `~/.ssh/config`는 물론 SecureCRT, Xshell, Termius, MobaXterm, WindTerm, Electerm, FinalShell, XTerminal, PuTTY, `.oxide` 번들을 저장 전 미리보기로 확인하며 가져올 수 있습니다.
+- **창이 정상적으로 그려지지 않거나 빈 화면이 나오면 어떻게 하나요?**
+  환경 변수 `OXIDETERM_RENDER_PROFILE=compatibility`를 설정해 다시 실행하고, GPU·Wayland/X11·IME 관련 상세 해결법은 [문제 해결 가이드](../user-guide/en/troubleshooting.md)를 참고하세요.
+- **CLI, 플러그인 API, MCP 문서는 어디에 있나요?**
+  [CLI 레퍼런스](../user-guide/en/cli.md), [플러그인 개발 및 API 가이드](../user-guide/en/plugin-development.md), [AI 및 MCP 가이드](../user-guide/en/ai-and-mcp.md), 그리고 전체 [사용자 가이드](../user-guide/en/README.md)를 확인하세요.
 
 ---
 
