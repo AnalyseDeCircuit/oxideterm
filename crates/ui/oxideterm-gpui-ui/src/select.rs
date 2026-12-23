@@ -201,6 +201,7 @@ pub enum SelectAnchorId {
     SettingsTerminalMousePriority,
     SettingsTerminalRightClickAction,
     SettingsTerminalSessionLogFileMode,
+    SettingsTerminalSessionLogSizeLimitPolicy,
     SettingsTerminalCursorStyle,
     SettingsTerminalBellStyle,
     SettingsRemoteShellIntegrationMode,

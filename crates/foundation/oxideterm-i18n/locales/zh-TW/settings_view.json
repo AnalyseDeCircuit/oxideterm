@@ -992,7 +992,11 @@
       "page_local": "本機",
       "font_hint": "設定終端字型、字級、字重、連字和行高。",
       "display_behavior": "顯示行為",
-      "display_behavior_hint": "設定終端邊距、捲動和字元編碼。"
+      "display_behavior_hint": "設定終端邊距、捲動和字元編碼。",
+      "session_log_size_limit_policy": "達到最大檔案大小時",
+      "session_log_size_limit_policy_hint": "目前日誌檔案達到單檔上限時，停止記錄或自動切分為帶序號的新 .log 檔案繼續記錄。",
+      "session_log_size_limit_policy_stop": "停止記錄",
+      "session_log_size_limit_policy_rotate": "自動切分新檔案"
     },
     "appearance": {
       "mode": "外觀模式",

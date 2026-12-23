@@ -505,6 +505,14 @@ pub enum TerminalSessionLogFileMode {
     Overwrite,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TerminalSessionLogSizeLimitPolicy {
+    #[default]
+    Stop,
+    Rotate,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct TerminalSessionLogSettings {
@@ -519,6 +527,7 @@ pub struct TerminalSessionLogSettings {
     pub include_control_sequences: bool,
     pub retention_days: i64,
     pub max_file_size_mib: i64,
+    pub size_limit_policy: TerminalSessionLogSizeLimitPolicy,
     pub file_name_template: String,
     pub content_template: String,
     pub file_mode: TerminalSessionLogFileMode,
@@ -535,6 +544,7 @@ impl Default for TerminalSessionLogSettings {
             include_control_sequences: false,
             retention_days: 30,
             max_file_size_mib: 100,
+            size_limit_policy: TerminalSessionLogSizeLimitPolicy::Stop,
             file_name_template: "{date}_{time}_{protocol}_{session}.log".to_string(),
             content_template: "[{timestamp}] {text}".to_string(),
             file_mode: TerminalSessionLogFileMode::Unique,
@@ -1142,6 +1152,16 @@ mod tests {
         assert_eq!(
             settings.session_log.file_mode,
             TerminalSessionLogFileMode::Unique
+        );
+        assert_eq!(
+            settings.session_log.size_limit_policy,
+            TerminalSessionLogSizeLimitPolicy::Stop
+        );
+        let rotated: TerminalSessionLogSettings =
+            serde_json::from_str(r#"{"sizeLimitPolicy":"rotate"}"#).unwrap();
+        assert_eq!(
+            rotated.size_limit_policy,
+            TerminalSessionLogSizeLimitPolicy::Rotate
         );
     }
 

@@ -992,7 +992,11 @@
       "page_local": "Cục bộ",
       "font_hint": "Cấu hình phông chữ, kích thước, độ đậm, chữ ghép và chiều cao dòng của terminal.",
       "display_behavior": "Hành vi hiển thị",
-      "display_behavior_hint": "Cấu hình lề, cuộn và mã hóa ký tự của terminal."
+      "display_behavior_hint": "Cấu hình lề, cuộn và mã hóa ký tự của terminal.",
+      "session_log_size_limit_policy": "Khi đạt kích thước tệp tối đa",
+      "session_log_size_limit_policy_hint": "Dừng ghi nhật ký hoặc tự động tách sang tệp .log đánh số mới khi đạt giới hạn kích thước.",
+      "session_log_size_limit_policy_stop": "Dừng ghi nhật ký",
+      "session_log_size_limit_policy_rotate": "Tách sang tệp mới"
     },
     "appearance": {
       "mode": "Chế độ giao diện",

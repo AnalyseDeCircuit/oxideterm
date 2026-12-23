@@ -21,6 +21,7 @@ pub enum CaptureAction {
     PauseLog,
     ResumeLog,
     StopLog,
+    SaveOutput,
     OpenLog,
     OpenFolder,
 }
@@ -35,6 +36,7 @@ pub fn capture_menu(
     use CaptureAction::*;
     let start_label = i18n.t("terminal.recording.start");
     let open_label = i18n.t("terminal.recording.open_cast");
+    let save_output_label = i18n.t("terminal.session_log.save_output_to_file");
     let log_labels = match session_log_status.state {
         TerminalSessionLogState::Idle => vec![(i18n.t("terminal.session_log.start"), StartLog)],
         TerminalSessionLogState::Logging => vec![
@@ -51,9 +53,13 @@ pub fn capture_menu(
         TERMINAL_RECORDING_MENU_WIDTH,
         340.0,
         false,
-        [start_label.as_str(), open_label.as_str()]
-            .into_iter()
-            .chain(log_labels.iter().map(|(label, _)| label.as_str())),
+        [
+            start_label.as_str(),
+            open_label.as_str(),
+            save_output_label.as_str(),
+        ]
+        .into_iter()
+        .chain(log_labels.iter().map(|(label, _)| label.as_str())),
     );
     let menu = context_menu_event_boundary(
         dropdown_menu_content(tokens)
@@ -78,6 +84,7 @@ pub fn capture_menu(
     for (label, action) in log_labels {
         menu = menu.child(row(label, action));
     }
+    menu = menu.child(row(save_output_label, SaveOutput));
     if session_log_status.path.is_some() {
         menu = menu.child(row(i18n.t("terminal.session_log.open_file"), OpenLog));
     }

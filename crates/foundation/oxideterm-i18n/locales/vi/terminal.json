@@ -236,7 +236,10 @@
       "stop": "Dừng nhật ký phiên",
       "open_file": "Mở nhật ký hiện tại",
       "open_directory": "Mở thư mục nhật ký",
-      "open_failed": "Không thể mở nhật ký phiên"
+      "open_failed": "Không thể mở nhật ký phiên",
+      "save_output_to_file": "Lưu đầu ra phiên ra tệp...",
+      "output_saved": "Đã lưu đầu ra terminal",
+      "output_save_failed": "Không thể lưu đầu ra terminal"
     },
     "highlight_override": {
       "title": "Tô sáng",

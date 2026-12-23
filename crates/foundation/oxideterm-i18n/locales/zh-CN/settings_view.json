@@ -992,7 +992,11 @@
       "page_local": "本地",
       "font_hint": "配置终端字体、字号、字重、连字和行高。",
       "display_behavior": "显示行为",
-      "display_behavior_hint": "配置终端边距、滚动和字符编码。"
+      "display_behavior_hint": "配置终端边距、滚动和字符编码。",
+      "session_log_size_limit_policy": "达到最大文件大小时",
+      "session_log_size_limit_policy_hint": "当前日志文件达到单文件上限时，停止记录或自动切分为带序号的新 .log 文件继续记录。",
+      "session_log_size_limit_policy_stop": "停止记录",
+      "session_log_size_limit_policy_rotate": "自动切分新文件"
     },
     "appearance": {
       "mode": "外观模式",

@@ -236,7 +236,10 @@
       "stop": "セッションログを停止",
       "open_file": "現在のログを開く",
       "open_directory": "ログフォルダーを開く",
-      "open_failed": "セッションログを開けませんでした"
+      "open_failed": "セッションログを開けませんでした",
+      "save_output_to_file": "セッション出力をファイルに保存...",
+      "output_saved": "端末出力を保存しました",
+      "output_save_failed": "端末出力の保存に失敗しました"
     },
     "highlight_override": {
       "title": "ハイライト",

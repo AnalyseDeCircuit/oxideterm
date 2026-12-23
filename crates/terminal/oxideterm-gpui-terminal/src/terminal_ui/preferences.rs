@@ -257,6 +257,7 @@ impl TerminalUiPreferences {
                 clear_screen: i18n.t("terminal.command_selection.clear_screen"),
                 clear_screen_shortcut,
                 long_line_view: i18n.t("terminal.long_line_view.menu"),
+                save_output_to_file: i18n.t("terminal.session_log.save_output_to_file"),
                 copy_edit_submenu: i18n.t("terminal.command_selection.copy_edit_submenu"),
                 commands_submenu: i18n.t("terminal.command_selection.commands_submenu"),
                 session_view_submenu: i18n.t("terminal.command_selection.session_view_submenu"),
@@ -356,6 +357,7 @@ impl TerminalUiPreferences {
                     .ok()
                     .filter(|size_mib| *size_mib > 0)
                     .map(|size_mib| size_mib.saturating_mul(1024 * 1024)),
+                size_limit_policy: session_log_settings.size_limit_policy,
                 file_name_template: session_log_settings.file_name_template.clone(),
                 content_template: session_log_settings.content_template.clone(),
                 file_mode: session_log_settings.file_mode,

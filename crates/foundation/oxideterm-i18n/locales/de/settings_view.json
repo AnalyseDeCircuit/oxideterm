@@ -992,7 +992,11 @@
       "page_local": "Lokal",
       "font_hint": "Schriftfamilien, Größe, Stärke, Ligaturen und Zeilenhöhe des Terminals einstellen.",
       "display_behavior": "Anzeigeverhalten",
-      "display_behavior_hint": "Terminalabstände, Scrollen und Zeichenkodierung einstellen."
+      "display_behavior_hint": "Terminalabstände, Scrollen und Zeichenkodierung einstellen.",
+      "session_log_size_limit_policy": "Bei Erreichen der maximalen Dateigröße",
+      "session_log_size_limit_policy_hint": "Aufzeichnung anhalten oder automatisch in eine neue nummerierte .log-Datei aufteilen, wenn das Größenlimit erreicht wird.",
+      "session_log_size_limit_policy_stop": "Aufzeichnung anhalten",
+      "session_log_size_limit_policy_rotate": "In neue Datei aufteilen"
     },
     "appearance": {
       "mode": "Darstellungsmodus",

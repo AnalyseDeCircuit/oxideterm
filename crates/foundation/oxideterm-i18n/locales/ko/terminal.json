@@ -236,7 +236,10 @@
       "stop": "세션 로그 중지",
       "open_file": "현재 로그 열기",
       "open_directory": "로그 폴더 열기",
-      "open_failed": "세션 로그를 열 수 없습니다"
+      "open_failed": "세션 로그를 열 수 없습니다",
+      "save_output_to_file": "세션 출력을 파일로 저장...",
+      "output_saved": "터미널 출력이 저장되었습니다",
+      "output_save_failed": "터미널 출력을 저장하지 못했습니다"
     },
     "highlight_override": {
       "title": "강조 표시",

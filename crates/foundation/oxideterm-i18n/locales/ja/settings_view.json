@@ -992,7 +992,11 @@
       "page_local": "ローカル",
       "font_hint": "端末のフォント、サイズ、ウェイト、合字、行の高さを設定します。",
       "display_behavior": "表示動作",
-      "display_behavior_hint": "端末の余白、スクロール、文字エンコーディングを設定します。"
+      "display_behavior_hint": "端末の余白、スクロール、文字エンコーディングを設定します。",
+      "session_log_size_limit_policy": "最大ファイルサイズ到達時の動作",
+      "session_log_size_limit_policy_hint": "ログファイルが上限に達したとき、記録を停止するか連番付きの新しい .log ファイルに自動分割します。",
+      "session_log_size_limit_policy_stop": "記録を停止",
+      "session_log_size_limit_policy_rotate": "新しいファイルに分割"
     },
     "appearance": {
       "mode": "外観モード",

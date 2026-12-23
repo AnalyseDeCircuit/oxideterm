@@ -992,7 +992,11 @@
       "page_local": "Local",
       "font_hint": "Configure terminal font families, size, weight, ligatures, and line height.",
       "display_behavior": "Display Behavior",
-      "display_behavior_hint": "Configure terminal padding, scrolling, and character encoding."
+      "display_behavior_hint": "Configure terminal padding, scrolling, and character encoding.",
+      "session_log_size_limit_policy": "When Maximum File Size Is Reached",
+      "session_log_size_limit_policy_hint": "Stop logging or automatically split into a new numbered .log file when the active file reaches the size limit.",
+      "session_log_size_limit_policy_stop": "Stop Logging",
+      "session_log_size_limit_policy_rotate": "Split Into New File"
     },
     "appearance": {
       "mode": "Appearance mode",

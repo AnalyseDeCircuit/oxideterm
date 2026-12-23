@@ -992,7 +992,11 @@
       "page_local": "Locale",
       "font_hint": "Configura caratteri, dimensione, peso, legature e altezza delle righe del terminale.",
       "display_behavior": "Comportamento della visualizzazione",
-      "display_behavior_hint": "Configura margini, scorrimento e codifica del terminale."
+      "display_behavior_hint": "Configura margini, scorrimento e codifica del terminale.",
+      "session_log_size_limit_policy": "Al raggiungimento della dimensione massima",
+      "session_log_size_limit_policy_hint": "Interrompi la registrazione o dividi automaticamente in un nuovo file .log numerato quando viene raggiunto il limite.",
+      "session_log_size_limit_policy_stop": "Interrompi registrazione",
+      "session_log_size_limit_policy_rotate": "Dividi in nuovo file"
     },
     "appearance": {
       "mode": "Modalità aspetto",

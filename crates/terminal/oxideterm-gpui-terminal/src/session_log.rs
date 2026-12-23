@@ -15,14 +15,15 @@ use std::{
 use chrono::{DateTime, Local};
 use oxideterm_settings::{
     ParsedTerminalSessionLogDirectoryTemplate, ParsedTerminalSessionLogTemplate,
-    TerminalSessionLogFileMode, TerminalSessionLogTemplatePart, TerminalSessionLogTemplateVariable,
-    parse_terminal_session_log_content_template, parse_terminal_session_log_directory_template,
-    parse_terminal_session_log_file_name_template,
+    TerminalSessionLogFileMode, TerminalSessionLogSizeLimitPolicy, TerminalSessionLogTemplatePart,
+    TerminalSessionLogTemplateVariable, parse_terminal_session_log_content_template,
+    parse_terminal_session_log_directory_template, parse_terminal_session_log_file_name_template,
 };
 
 const SESSION_LOG_QUEUE_CAPACITY: usize = 256;
 const SESSION_LOG_CHUNK_BYTES: usize = 64 * 1024;
 const SESSION_LOG_FLUSH_INTERVAL: Duration = Duration::from_millis(500);
+const MAX_ROTATED_LOG_PARTS: usize = 10_000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TerminalSessionLogState {
@@ -58,6 +59,7 @@ pub struct TerminalSessionLogOptions {
     pub retention_days: u64,
     pub allow_retention_cleanup: bool,
     pub max_file_bytes: Option<u64>,
+    pub size_limit_policy: TerminalSessionLogSizeLimitPolicy,
     pub file_name_template: String,
     pub content_template: String,
     pub file_mode: TerminalSessionLogFileMode,
@@ -82,7 +84,7 @@ enum SessionLogCommand {
 pub struct TerminalSessionLog {
     include_control_sequences: bool,
     state: TerminalSessionLogState,
-    path: PathBuf,
+    active_path: Arc<Mutex<PathBuf>>,
     sender: Option<SyncSender<SessionLogCommand>>,
     worker: Option<JoinHandle<io::Result<()>>>,
     cancelled: Arc<AtomicBool>,
@@ -117,37 +119,65 @@ impl TerminalSessionLog {
             &directory_template,
             &options.context,
         )?;
-        let (path, file, initial_bytes) = create_log_file(
+        let (mut path, mut file, mut initial_bytes) = create_log_file(
             &session_directory,
             &file_name_template,
             &options.context,
             options.file_mode,
         )?;
+        let base_file_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("session.log")
+            .to_string();
+        let mut next_part_index = 2usize;
         if options
             .max_file_bytes
             .is_some_and(|max_file_bytes| initial_bytes >= max_file_bytes)
         {
-            return Err(io::Error::other(
-                "terminal session log already reached its size limit",
-            ));
+            match options.size_limit_policy {
+                TerminalSessionLogSizeLimitPolicy::Stop => {
+                    return Err(io::Error::other(
+                        "terminal session log already reached its size limit",
+                    ));
+                }
+                TerminalSessionLogSizeLimitPolicy::Rotate => {
+                    (path, file) = open_next_rotated_log_file(
+                        &session_directory,
+                        &base_file_name,
+                        &mut next_part_index,
+                    )?;
+                    initial_bytes = 0;
+                }
+            }
         }
         let (sender, receiver) = mpsc::sync_channel(SESSION_LOG_QUEUE_CAPACITY);
         let cancelled = Arc::new(AtomicBool::new(false));
         let bytes_written = Arc::new(AtomicU64::new(initial_bytes));
+        let active_path = Arc::new(Mutex::new(path));
         let failure = Arc::new(Mutex::new(None));
         let worker_cancelled = cancelled.clone();
         let worker_bytes_written = bytes_written.clone();
         let worker_failure = failure.clone();
+        let rotation = LogRotationState {
+            policy: options.size_limit_policy,
+            directory: session_directory,
+            base_file_name,
+            next_part_index,
+            active_path: active_path.clone(),
+        };
         let worker = thread::Builder::new()
             .name("terminal-session-log".to_string())
             .spawn(move || {
                 let result = run_session_log_writer(
                     file,
+                    initial_bytes,
                     receiver,
                     worker_cancelled,
                     worker_bytes_written,
                     options.include_control_sequences,
                     options.max_file_bytes,
+                    rotation,
                     content_template,
                     options.context,
                 );
@@ -163,7 +193,7 @@ impl TerminalSessionLog {
         Ok(Self {
             state: TerminalSessionLogState::Logging,
             include_control_sequences: options.include_control_sequences,
-            path,
+            active_path,
             sender: Some(sender),
             worker: Some(worker),
             cancelled,
@@ -174,13 +204,14 @@ impl TerminalSessionLog {
 
     pub fn status(&self) -> TerminalSessionLogStatus {
         let failed = self.failure.lock().is_ok_and(|failure| failure.is_some());
+        let path = self.active_path.lock().ok().map(|path| path.clone());
         TerminalSessionLogStatus {
             state: if failed {
                 TerminalSessionLogState::Idle
             } else {
                 self.state
             },
-            path: Some(self.path.clone()),
+            path,
             bytes_written: self.bytes_written.load(Ordering::Relaxed),
             failed,
         }
@@ -254,10 +285,15 @@ impl TerminalSessionLog {
                 .map_err(|_| io::Error::other("terminal session log writer stopped"))?;
         }
         let result = self.join_worker();
+        let path = self
+            .active_path
+            .lock()
+            .map(|path| path.clone())
+            .unwrap_or_default();
         if result.is_ok() {
-            Ok(self.path.clone())
+            Ok(path)
         } else {
-            result.map(|()| self.path.clone())
+            result.map(|()| path)
         }
     }
 
@@ -314,15 +350,23 @@ impl Drop for TerminalSessionLog {
 
 fn run_session_log_writer(
     file: File,
+    initial_file_bytes: u64,
     receiver: mpsc::Receiver<SessionLogCommand>,
     cancelled: Arc<AtomicBool>,
     bytes_written: Arc<AtomicU64>,
     include_control_sequences: bool,
     max_file_bytes: Option<u64>,
+    rotation: LogRotationState,
     content_template: ParsedTerminalSessionLogTemplate,
     context: TerminalSessionLogContext,
 ) -> io::Result<()> {
-    let mut writer = BoundedLogWriter::new(file, max_file_bytes, bytes_written);
+    let mut writer = BoundedLogWriter::new(
+        file,
+        initial_file_bytes,
+        max_file_bytes,
+        bytes_written,
+        rotation,
+    );
     let mut printable_filter = None;
     let mut line_formatter = SessionLogLineFormatter::new(content_template, context)?;
     let mut flush_deadline = None;
@@ -513,51 +557,152 @@ fn write_template_parts(
     Ok(())
 }
 
+struct LogRotationState {
+    policy: TerminalSessionLogSizeLimitPolicy,
+    directory: PathBuf,
+    base_file_name: String,
+    next_part_index: usize,
+    active_path: Arc<Mutex<PathBuf>>,
+}
+
 struct BoundedLogWriter {
     writer: BufWriter<File>,
+    current_file_bytes: u64,
     max_bytes: Option<u64>,
     bytes_written: Arc<AtomicU64>,
+    rotation: LogRotationState,
 }
 
 impl BoundedLogWriter {
-    fn new(file: File, max_bytes: Option<u64>, bytes_written: Arc<AtomicU64>) -> Self {
+    fn new(
+        file: File,
+        initial_file_bytes: u64,
+        max_bytes: Option<u64>,
+        bytes_written: Arc<AtomicU64>,
+        rotation: LogRotationState,
+    ) -> Self {
         Self {
             writer: BufWriter::new(file),
+            current_file_bytes: initial_file_bytes,
             max_bytes,
             bytes_written,
+            rotation,
         }
     }
 
     fn has_buffered_data(&self) -> bool {
         !self.writer.buffer().is_empty()
     }
+
+    fn rotate(&mut self) -> io::Result<()> {
+        self.writer.flush()?;
+        let (next_path, next_file) = open_next_rotated_log_file(
+            &self.rotation.directory,
+            &self.rotation.base_file_name,
+            &mut self.rotation.next_part_index,
+        )?;
+        self.writer = BufWriter::new(next_file);
+        self.current_file_bytes = 0;
+        if let Ok(mut active_path) = self.rotation.active_path.lock() {
+            *active_path = next_path;
+        }
+        Ok(())
+    }
+
+    fn write_chunk(&mut self, chunk: &[u8]) -> io::Result<()> {
+        self.writer.write_all(chunk)?;
+        let len = chunk.len() as u64;
+        self.current_file_bytes = self.current_file_bytes.saturating_add(len);
+        self.bytes_written.fetch_add(len, Ordering::Relaxed);
+        Ok(())
+    }
 }
 
 impl Write for BoundedLogWriter {
     fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
-        let written = self.bytes_written.load(Ordering::Relaxed);
-        if let Some(max_bytes) = self.max_bytes {
-            if written >= max_bytes {
-                return Err(io::Error::other(
-                    "terminal session log reached its size limit",
-                ));
+        let Some(max_bytes) = self.max_bytes else {
+            self.write_chunk(buffer)?;
+            return Ok(buffer.len());
+        };
+        match self.rotation.policy {
+            TerminalSessionLogSizeLimitPolicy::Stop => {
+                if self.current_file_bytes >= max_bytes {
+                    return Err(io::Error::other(
+                        "terminal session log reached its size limit",
+                    ));
+                }
+                let remaining =
+                    (max_bytes - self.current_file_bytes).min(buffer.len() as u64) as usize;
+                if remaining < buffer.len() {
+                    return Err(io::Error::other(
+                        "terminal session log reached its size limit",
+                    ));
+                }
+                self.write_chunk(buffer)?;
+                Ok(buffer.len())
             }
-            let remaining = (max_bytes - written).min(buffer.len() as u64) as usize;
-            if remaining < buffer.len() {
-                return Err(io::Error::other(
-                    "terminal session log reached its size limit",
-                ));
+            TerminalSessionLogSizeLimitPolicy::Rotate => {
+                let mut slice = buffer;
+                while !slice.is_empty() {
+                    if self.current_file_bytes >= max_bytes {
+                        self.rotate()?;
+                    }
+                    let available = (max_bytes - self.current_file_bytes) as usize;
+                    if slice.len() <= available {
+                        self.write_chunk(slice)?;
+                        break;
+                    }
+                    if self.current_file_bytes > 0 && (slice.len() as u64) <= max_bytes {
+                        // Start a fresh segment so normal writes stay intact instead of splitting mid-line.
+                        self.rotate()?;
+                        self.write_chunk(slice)?;
+                        break;
+                    }
+                    self.write_chunk(&slice[..available])?;
+                    slice = &slice[available..];
+                }
+                Ok(buffer.len())
             }
         }
-        self.writer.write_all(buffer)?;
-        self.bytes_written
-            .fetch_add(buffer.len() as u64, Ordering::Relaxed);
-        Ok(buffer.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
         self.writer.flush()
     }
+}
+
+fn rotated_part_file_name(base_file_name: &str, part_index: usize) -> String {
+    let path = Path::new(base_file_name);
+    let stem = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("session");
+    let extension = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("log");
+    format!("{stem}.part{part_index}.{extension}")
+}
+
+fn open_next_rotated_log_file(
+    directory: &Path,
+    base_file_name: &str,
+    next_part_index: &mut usize,
+) -> io::Result<(PathBuf, File)> {
+    while *next_part_index <= MAX_ROTATED_LOG_PARTS {
+        let candidate = rotated_part_file_name(base_file_name, *next_part_index);
+        *next_part_index += 1;
+        let path = directory.join(candidate);
+        match open_log_file(&path, TerminalSessionLogFileMode::Unique) {
+            Ok(file) => return Ok((path, file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "could not allocate a rotated terminal session log name",
+    ))
 }
 
 fn create_log_file(
@@ -860,6 +1005,7 @@ mod tests {
             retention_days: 30,
             allow_retention_cleanup: true,
             max_file_bytes: Some(1024),
+            size_limit_policy: TerminalSessionLogSizeLimitPolicy::Stop,
             file_name_template: "{date}_{time}_{session}.log".to_string(),
             content_template: "{text}".to_string(),
             file_mode: TerminalSessionLogFileMode::Unique,
@@ -944,6 +1090,75 @@ mod tests {
         log.write_output(content.clone()).unwrap();
         let path = log.finish().unwrap();
         assert_eq!(fs::read(path).unwrap(), content);
+    }
+
+    #[test]
+    fn log_size_limit_rotates_into_numbered_parts_and_tracks_latest_path() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut rotating = options(directory.path());
+        rotating.include_control_sequences = true;
+        rotating.max_file_bytes = Some(16);
+        rotating.size_limit_policy = TerminalSessionLogSizeLimitPolicy::Rotate;
+        rotating.file_name_template = "session.log".to_string();
+
+        let mut log = TerminalSessionLog::start(rotating).unwrap();
+        let initial_path = log.status().path.unwrap();
+        assert_eq!(initial_path, directory.path().join("session.log"));
+
+        log.write_output(b"line-0001\n".to_vec()).unwrap();
+        log.write_output(b"line-0002\n".to_vec()).unwrap();
+        log.write_output(b"line-0003\n".to_vec()).unwrap();
+        // A single write larger than the per-file cap still splits cleanly across parts.
+        log.write_output(b"0123456789abcdefghij".to_vec()).unwrap();
+
+        let final_path = log.finish().unwrap();
+        assert_eq!(final_path, directory.path().join("session.part4.log"));
+
+        let expected_parts = [
+            ("session.log", "line-0001\n"),
+            ("session.part2.log", "line-0002\n"),
+            ("session.part3.log", "line-0003\n012345"),
+            ("session.part4.log", "6789abcdefghij"),
+        ];
+        for (name, expected) in expected_parts {
+            let path = directory.path().join(name);
+            let actual = fs::read_to_string(&path).unwrap();
+            assert_eq!(actual, expected, "unexpected content in {name}");
+            assert!(actual.len() <= 16);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                assert_eq!(
+                    fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                    0o600
+                );
+            }
+        }
+
+        // Starting in Append mode when the target is already at the limit rotates immediately.
+        let append_dir = tempfile::tempdir().unwrap();
+        let full_target = append_dir.path().join("session.log");
+        fs::write(&full_target, b"0123456789abcdef").unwrap();
+        let mut append_rotating = options(append_dir.path());
+        append_rotating.include_control_sequences = true;
+        append_rotating.max_file_bytes = Some(16);
+        append_rotating.size_limit_policy = TerminalSessionLogSizeLimitPolicy::Rotate;
+        append_rotating.file_mode = TerminalSessionLogFileMode::Append;
+        append_rotating.file_name_template = "session.log".to_string();
+
+        let mut append_log = TerminalSessionLog::start(append_rotating).unwrap();
+        assert_eq!(
+            append_log.status().path.unwrap(),
+            append_dir.path().join("session.part2.log")
+        );
+        append_log.write_output(b"next".to_vec()).unwrap();
+        let append_final = append_log.finish().unwrap();
+        assert_eq!(append_final, append_dir.path().join("session.part2.log"));
+        assert_eq!(
+            fs::read_to_string(&full_target).unwrap(),
+            "0123456789abcdef"
+        );
+        assert_eq!(fs::read_to_string(&append_final).unwrap(), "next");
     }
 
     #[test]

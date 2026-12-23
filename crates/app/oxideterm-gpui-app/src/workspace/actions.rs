@@ -3318,6 +3318,31 @@ impl WorkspaceApp {
         self.stop_capture(pane, session_label, cx);
     }
 
+    pub(super) fn save_active_terminal_output_to_file(&mut self, cx: &mut Context<Self>) {
+        self.dismiss_terminal_recording_menu();
+        let Some(pane_id) = self.active_pane_id(cx) else {
+            return;
+        };
+        let Some(pane) = self.tab_host.read(cx).panes().get(&pane_id).cloned() else {
+            return;
+        };
+        self.save_terminal_output_for_pane(pane_id, pane, cx);
+    }
+
+    pub(super) fn save_terminal_output_for_pane(
+        &mut self,
+        pane_id: PaneId,
+        pane: Entity<TerminalPane>,
+        cx: &mut Context<Self>,
+    ) {
+        let session_label = self
+            .active_tab(cx)
+            .map(|tab| tab.title.clone())
+            .filter(|title| !title.trim().is_empty())
+            .unwrap_or_else(|| pane_id.0.to_string());
+        self.save_terminal_output_to_file(pane, session_label, cx);
+    }
+
     fn send_terminal_command_to_pane(
         &self,
         pane_id: PaneId,

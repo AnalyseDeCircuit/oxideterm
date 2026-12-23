@@ -20,6 +20,26 @@ fn terminal_recording_default_name_label(session_label: &str) -> String {
     // Tauri uses sessionId.slice(0, 8) in the suggested asciicast file name.
     session_label.chars().take(8).collect()
 }
+
+fn terminal_output_export_name_label(session_label: &str) -> String {
+    let sanitized: String = session_label
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_') {
+                ch
+            } else {
+                '-'
+            }
+        })
+        .take(32)
+        .collect();
+    let trimmed = sanitized.trim_matches('-');
+    if trimmed.is_empty() {
+        "session".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
 pub trait SessionCaptureHost: Sized + 'static {
     fn capture_tokens(&self) -> ThemeTokens;
     fn capture_i18n(&self) -> &I18n;
@@ -277,6 +297,93 @@ pub trait SessionCaptureHost: Sized + 'static {
             cx,
         );
         cx.notify();
+    }
+
+    fn save_terminal_output_to_file(
+        &mut self,
+        pane: Entity<TerminalPane>,
+        session_label: String,
+        cx: &mut Context<Self>,
+    ) {
+        let content = pane.read(cx).buffer_text();
+        let audit_context = pane.read(cx).audit_context();
+        let directory = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .map(|home| home.join("Downloads"))
+            .unwrap_or_else(|| PathBuf::from("."));
+        let timestamp = SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis())
+            .unwrap_or_default();
+        let label = terminal_output_export_name_label(&session_label);
+        let suggested = format!("oxideterm-{label}-{timestamp}.log");
+        let receiver = cx.prompt_for_new_path(&directory, Some(&suggested));
+        let mut audit = oxideterm_audit::AuditOperation::in_request(
+            audit_context.as_ref(),
+            oxideterm_audit::AuditCategory::Automation,
+            "terminal_output_export",
+            Some(&format!("bytes={}", content.len())),
+        );
+        cx.spawn(async move |weak, cx| {
+            let result = match receiver.await {
+                Ok(Ok(Some(path))) => fs::write(&path, content.as_bytes())
+                    .map(|_| Some(path))
+                    .map_err(|error| error.to_string()),
+                Ok(Ok(None)) => Ok(None),
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(error) => Err(error.to_string()),
+            };
+            if let Ok(Some(path)) = &result {
+                audit.summary(&format!("bytes={}; path={}", content.len(), path.display()));
+            }
+            audit.finish(
+                match &result {
+                    Ok(Some(_)) => oxideterm_audit::AuditOutcome::Succeeded,
+                    Ok(None) => oxideterm_audit::AuditOutcome::Cancelled,
+                    Err(_) => oxideterm_audit::AuditOutcome::Failed,
+                },
+                oxideterm_audit::AuditEvidence::Lifecycle,
+                None,
+                result
+                    .as_ref()
+                    .ok()
+                    .and_then(|path| path.as_ref())
+                    .map(|_| content.len() as u64),
+            );
+            let _ = weak.update(cx, |this, cx| {
+                match result {
+                    Ok(Some(path)) => {
+                        this.capture_notice(
+                            TerminalNotice {
+                                title: this.capture_i18n().t("terminal.session_log.output_saved"),
+                                description: Some(path.to_string_lossy().to_string()),
+                                status_text: None,
+                                progress: None,
+                                variant: TerminalNoticeVariant::Success,
+                            },
+                            cx,
+                        );
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        this.capture_notice(
+                            TerminalNotice {
+                                title: this
+                                    .capture_i18n()
+                                    .t("terminal.session_log.output_save_failed"),
+                                description: Some(error),
+                                status_text: None,
+                                progress: None,
+                                variant: TerminalNoticeVariant::Error,
+                            },
+                            cx,
+                        );
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn prompt_save_terminal_recording(

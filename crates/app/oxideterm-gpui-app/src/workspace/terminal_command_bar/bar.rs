@@ -311,6 +311,7 @@ impl WorkspaceApp {
                         CaptureAction::PauseLog => this.pause_active_terminal_session_log(cx),
                         CaptureAction::ResumeLog => this.resume_active_terminal_session_log(cx),
                         CaptureAction::StopLog => this.stop_active_terminal_session_log(cx),
+                        CaptureAction::SaveOutput => this.save_active_terminal_output_to_file(cx),
                         CaptureAction::OpenLog => this.open_active_terminal_session_log(cx),
                         CaptureAction::OpenFolder => this.open_terminal_session_log_directory(cx),
                     },

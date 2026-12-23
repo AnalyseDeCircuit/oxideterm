@@ -236,7 +236,10 @@
       "stop": "Detener registro de sesión",
       "open_file": "Abrir registro actual",
       "open_directory": "Abrir carpeta de registros",
-      "open_failed": "No se pudo abrir el registro de sesión"
+      "open_failed": "No se pudo abrir el registro de sesión",
+      "save_output_to_file": "Guardar salida de la sesión en archivo...",
+      "output_saved": "Salida del terminal guardada",
+      "output_save_failed": "No se pudo guardar la salida del terminal"
     },
     "highlight_override": {
       "title": "Resaltado",

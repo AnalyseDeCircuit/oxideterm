@@ -236,7 +236,10 @@
       "stop": "停止工作階段日誌",
       "open_file": "開啟目前日誌",
       "open_directory": "開啟日誌資料夾",
-      "open_failed": "無法開啟工作階段日誌"
+      "open_failed": "無法開啟工作階段日誌",
+      "save_output_to_file": "儲存工作階段輸出至檔案...",
+      "output_saved": "已儲存終端輸出",
+      "output_save_failed": "儲存終端輸出失敗"
     },
     "highlight_override": {
       "title": "醒目提示",

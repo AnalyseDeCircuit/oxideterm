@@ -236,7 +236,10 @@
       "stop": "Sitzungsprotokoll beenden",
       "open_file": "Aktuelles Protokoll öffnen",
       "open_directory": "Protokollordner öffnen",
-      "open_failed": "Sitzungsprotokoll konnte nicht geöffnet werden"
+      "open_failed": "Sitzungsprotokoll konnte nicht geöffnet werden",
+      "save_output_to_file": "Sitzungsausgabe in Datei speichern...",
+      "output_saved": "Terminalausgabe gespeichert",
+      "output_save_failed": "Terminalausgabe konnte nicht gespeichert werden"
     },
     "highlight_override": {
       "title": "Hervorhebung",

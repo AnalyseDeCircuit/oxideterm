@@ -712,6 +712,17 @@ impl SettingsControls<'_> {
                             settings.terminal.session_log.max_file_size_mib,
                             cx,
                         ),
+                        self.select_setting_row(
+                            "settings_view.terminal.session_log_size_limit_policy",
+                            "settings_view.terminal.session_log_size_limit_policy_hint",
+                            SettingsSelect::TerminalSessionLogSizeLimitPolicy,
+                            terminal_session_log_size_limit_policy_label(
+                                settings.terminal.session_log.size_limit_policy,
+                                &self.i18n,
+                            ),
+                            self.tokens.metrics.settings_select_width,
+                            cx,
+                        ),
                     ]),
                 )
             }

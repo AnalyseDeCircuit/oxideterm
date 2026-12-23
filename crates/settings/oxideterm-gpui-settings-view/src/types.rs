@@ -91,6 +91,9 @@ impl SettingsSelectAnchorExt for SettingsSelect {
             Self::TerminalMousePriority => SelectAnchorId::SettingsTerminalMousePriority,
             Self::TerminalRightClickAction => SelectAnchorId::SettingsTerminalRightClickAction,
             Self::TerminalSessionLogFileMode => SelectAnchorId::SettingsTerminalSessionLogFileMode,
+            Self::TerminalSessionLogSizeLimitPolicy => {
+                SelectAnchorId::SettingsTerminalSessionLogSizeLimitPolicy
+            }
             Self::TerminalCursorStyle => SelectAnchorId::SettingsTerminalCursorStyle,
             Self::TerminalBellStyle => SelectAnchorId::SettingsTerminalBellStyle,
             Self::RemoteShellIntegrationMode => SelectAnchorId::SettingsRemoteShellIntegrationMode,

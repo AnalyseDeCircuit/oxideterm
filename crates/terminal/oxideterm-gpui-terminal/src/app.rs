@@ -787,6 +787,7 @@ pub enum TerminalContextAction {
     FillCommandBarFromSelection,
     OpenSearch,
     OpenSessionTriggers,
+    SaveOutputToFile,
     PreviewArchiveCommand,
 }
 
@@ -3308,6 +3309,10 @@ impl TerminalPane {
 
     pub fn terminal_encoding(&self) -> oxideterm_terminal::TerminalEncoding {
         self.preferences.terminal_encoding
+    }
+
+    pub fn buffer_text(&self) -> Zeroizing<String> {
+        Zeroizing::new(self.terminal.lock().buffer_text())
     }
 
     pub fn encoding_hint(&self) -> Option<&oxideterm_terminal::EncodingHint> {

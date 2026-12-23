@@ -992,7 +992,11 @@
       "page_local": "Local",
       "font_hint": "Configurer les polices, la taille, la graisse, les ligatures et la hauteur de ligne du terminal.",
       "display_behavior": "Comportement d’affichage",
-      "display_behavior_hint": "Configurer les marges, le défilement et l’encodage du terminal."
+      "display_behavior_hint": "Configurer les marges, le défilement et l’encodage du terminal.",
+      "session_log_size_limit_policy": "Lorsque la taille maximale est atteinte",
+      "session_log_size_limit_policy_hint": "Arrêter la journalisation ou basculer automatiquement vers un nouveau fichier .log numéroté lorsque la limite est atteinte.",
+      "session_log_size_limit_policy_stop": "Arrêter la journalisation",
+      "session_log_size_limit_policy_rotate": "Scinder dans un nouveau fichier"
     },
     "appearance": {
       "mode": "Mode d’apparence",

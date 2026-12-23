@@ -6,8 +6,9 @@ use oxideterm_settings::{
     AiThinkingStyle, AnimationSpeed, BackgroundFit, ConflictAction,
     CursorStyle as SettingsCursorStyle, DiagnosticsLogLevel, FontFamily, IdeAgentMode, Language,
     PersistedSettings, TerminalBackspaceSequence, TerminalDeleteSequence, TerminalEncoding,
-    TerminalRightClickAction, TerminalSessionLogFileMode, TerminalUnicodeWidthMode, UiDensity,
-    UpdateChannel, UpdateProxyMode, UpdateProxyProtocol, UpdateSource,
+    TerminalRightClickAction, TerminalSessionLogFileMode, TerminalSessionLogSizeLimitPolicy,
+    TerminalUnicodeWidthMode, UiDensity, UpdateChannel, UpdateProxyMode, UpdateProxyProtocol,
+    UpdateSource,
 };
 pub use oxideterm_settings_model::{background_tab_options, theme_display_name};
 use oxideterm_theme::BUILT_IN_THEMES;
@@ -181,6 +182,29 @@ pub fn terminal_session_log_file_mode_label(
         TerminalSessionLogFileMode::Append => "settings_view.terminal.session_log_file_mode_append",
         TerminalSessionLogFileMode::Overwrite => {
             "settings_view.terminal.session_log_file_mode_overwrite"
+        }
+    };
+    i18n.t(key)
+}
+
+pub fn terminal_session_log_size_limit_policy_options()
+-> &'static [TerminalSessionLogSizeLimitPolicy] {
+    &[
+        TerminalSessionLogSizeLimitPolicy::Stop,
+        TerminalSessionLogSizeLimitPolicy::Rotate,
+    ]
+}
+
+pub fn terminal_session_log_size_limit_policy_label(
+    policy: TerminalSessionLogSizeLimitPolicy,
+    i18n: &I18n,
+) -> String {
+    let key = match policy {
+        TerminalSessionLogSizeLimitPolicy::Stop => {
+            "settings_view.terminal.session_log_size_limit_policy_stop"
+        }
+        TerminalSessionLogSizeLimitPolicy::Rotate => {
+            "settings_view.terminal.session_log_size_limit_policy_rotate"
         }
     };
     i18n.t(key)

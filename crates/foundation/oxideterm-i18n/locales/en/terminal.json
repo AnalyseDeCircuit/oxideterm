@@ -327,7 +327,10 @@
       "stop": "Stop Session Log",
       "open_file": "Open Current Log",
       "open_directory": "Open Log Folder",
-      "open_failed": "Could not open the session log"
+      "open_failed": "Could not open the session log",
+      "save_output_to_file": "Save output to file...",
+      "output_saved": "Terminal output saved",
+      "output_save_failed": "Failed to save terminal output"
     },
     "highlight_override": {
       "title": "Highlighting",

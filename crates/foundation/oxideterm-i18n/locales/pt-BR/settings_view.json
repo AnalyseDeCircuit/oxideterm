@@ -992,7 +992,11 @@
       "page_local": "Local",
       "font_hint": "Configure fontes, tamanho, peso, ligaduras e altura da linha do terminal.",
       "display_behavior": "Comportamento de exibição",
-      "display_behavior_hint": "Configure margens, rolagem e codificação do terminal."
+      "display_behavior_hint": "Configure margens, rolagem e codificação do terminal.",
+      "session_log_size_limit_policy": "Ao atingir o tamanho máximo do arquivo",
+      "session_log_size_limit_policy_hint": "Parar o registro ou dividir automaticamente em um novo arquivo .log numerado quando o limite for atingido.",
+      "session_log_size_limit_policy_stop": "Parar registro",
+      "session_log_size_limit_policy_rotate": "Dividir em novo arquivo"
     },
     "appearance": {
       "mode": "Modo de aparência",

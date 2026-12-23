@@ -3224,11 +3224,17 @@ impl TerminalPane {
                         (w, row_count, 1usize, el)
                     }
                     TerminalContextSubmenu::SessionView => {
+                        let save_output_label = self
+                            .preferences
+                            .command_selection_labels
+                            .save_output_to_file
+                            .clone();
                         let mut sub_labels: Vec<String> = vec![
                             long_line_label.clone(),
+                            save_output_label.clone(),
                             manage_triggers_label.clone(),
                         ];
-                        let mut row_count = 2usize;
+                        let mut row_count = 3usize;
                         let mut sep_count = 0usize;
                         if can_open_shell_ide {
                             sub_labels
@@ -3287,6 +3293,19 @@ impl TerminalPane {
                                 |this, _, _, cx| {
                                     this.toggle_long_line_view(cx);
                                     this.dismiss_terminal_context_menu(cx);
+                                },
+                                cx,
+                            ))
+                            .child(self.render_terminal_context_menu_item(
+                                "lucide/save.svg",
+                                save_output_label,
+                                false,
+                                |this, _event, _window, cx| {
+                                    this.request_context_action(
+                                        TerminalContextAction::SaveOutputToFile,
+                                        false,
+                                        cx,
+                                    );
                                 },
                                 cx,
                             ))

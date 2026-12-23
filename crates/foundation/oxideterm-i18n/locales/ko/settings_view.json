@@ -992,7 +992,11 @@
       "page_local": "로컬",
       "font_hint": "터미널 글꼴, 크기, 굵기, 합자 및 줄 높이를 설정합니다.",
       "display_behavior": "표시 동작",
-      "display_behavior_hint": "터미널 여백, 스크롤 및 문자 인코딩을 설정합니다."
+      "display_behavior_hint": "터미널 여백, 스크롤 및 문자 인코딩을 설정합니다.",
+      "session_log_size_limit_policy": "최대 파일 크기 도달 시 동작",
+      "session_log_size_limit_policy_hint": "활성 로그 파일이 크기 제한에 도달하면 기록을 중지하거나 번호가 붙은 새 .log 파일로 자동 분할합니다.",
+      "session_log_size_limit_policy_stop": "기록 중지",
+      "session_log_size_limit_policy_rotate": "새 파일로 분할"
     },
     "appearance": {
       "mode": "화면 모드",

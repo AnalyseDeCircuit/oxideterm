@@ -327,7 +327,10 @@
       "stop": "停止会话日志",
       "open_file": "打开当前日志",
       "open_directory": "打开日志文件夹",
-      "open_failed": "无法打开会话日志"
+      "open_failed": "无法打开会话日志",
+      "save_output_to_file": "保存会话输出到文件...",
+      "output_saved": "已保存终端输出",
+      "output_save_failed": "保存终端输出失败"
     },
     "highlight_override": {
       "title": "高亮",
