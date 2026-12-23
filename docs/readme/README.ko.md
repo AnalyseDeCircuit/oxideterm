@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="../../docs/media/readme-header/ko.png" alt="OxideTerm — 원격 서버 작업을 위한 무료 네이티브 SSH 클라이언트." width="920">
+<img src="../../docs/media/readme-header/en.png" alt="OxideTerm — 원격 서버 작업을 위한 무료 네이티브 SSH 클라이언트." width="920">
 
 ---
 

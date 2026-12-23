@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="../../docs/media/readme-header/es.png" alt="OxideTerm — Un cliente SSH nativo y gratuito para trabajar con servidores remotos." width="920">
+<img src="../../docs/media/readme-header/en.png" alt="OxideTerm — Un cliente SSH nativo y gratuito para trabajar con servidores remotos." width="920">
 
 ---
 

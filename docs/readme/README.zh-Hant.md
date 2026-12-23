@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="../../docs/media/readme-header/zh-Hant.png" alt="OxideTerm — 免費、原生的 SSH 用戶端，專為遠端伺服器工作打造。" width="920">
+<img src="../../docs/media/readme-header/en.png" alt="OxideTerm — 免費、原生的 SSH 用戶端，專為遠端伺服器工作打造。" width="920">
 
 ---
 

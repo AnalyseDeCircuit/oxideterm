@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="../../docs/media/readme-header/vi.png" alt="OxideTerm — Ứng dụng SSH gốc, miễn phí để làm việc với máy chủ từ xa." width="920">
+<img src="../../docs/media/readme-header/en.png" alt="OxideTerm — Ứng dụng SSH gốc, miễn phí để làm việc với máy chủ từ xa." width="920">
 
 ---
 
