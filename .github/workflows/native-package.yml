@@ -202,8 +202,11 @@ jobs:
 
       - name: Rust cache
         id: rust_cache
-        uses: swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          # Bump prefix-key alongside v2.9.3 (#371 Cargo V2 build-dir fix) so jobs build a
+          # clean cache and retire the pruned v0-rust caches automatically.
+          prefix-key: v1-rust
           # Release dispatches stay on main while checkout selects the tagged commit, so this
           # target-specific prefix can restore compatible dependency artifacts across versions.
           key: native-package-${{ matrix.target }}${{ matrix.xcode && format('-xcode-{0}', matrix.xcode) || '' }}
@@ -487,8 +490,9 @@ jobs:
 
       - name: Rust cache
         id: rust_cache
-        uses: swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          prefix-key: v1-rust
           key: native-package-bullseye-${{ matrix.target }}
           cache-on-failure: true
 
@@ -649,8 +653,9 @@ jobs:
 
       - name: Rust cache
         id: rust_cache
-        uses: swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          prefix-key: v1-rust
           key: native-package-crimson-loongarch64-unknown-linux-gnu
           cache-on-failure: true
 
@@ -754,8 +759,9 @@ jobs:
 
       - name: Rust cache
         id: rust_cache
-        uses: swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          prefix-key: v1-rust
           key: native-package-trixie-riscv64gc-unknown-linux-gnu
           cache-on-failure: true
 
