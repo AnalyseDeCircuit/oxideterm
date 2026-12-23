@@ -504,6 +504,7 @@ pub struct TerminalPane {
     serial_port_available: Option<bool>,
     control_bar_expanded: bool,
     focus_handle: FocusHandle,
+    recording_playback: bool,
     preference_overrides: TerminalUiPreferenceOverrides,
     // The pane owns only its live-session highlight choice. Saved connection
     // defaults remain connection-store data and never affect node ownership.
@@ -511,6 +512,11 @@ pub struct TerminalPane {
     // This optional override belongs only to the pane and never mutates the
     // application setting or the lifetime of its backing terminal session.
     session_semantic_coloring_override: Option<bool>,
+    // Temporary per-pane encoding override. Survives global preference pushes
+    // without mutating application defaults or saved connection profiles.
+    session_encoding_override: Option<oxideterm_terminal::TerminalEncoding>,
+    encoding_hint: Option<oxideterm_terminal::EncodingHint>,
+    encoding_hint_dismissed: bool,
     // Command-derived query highlighting is session-only and never becomes a
     // persisted keyword rule or shared backend state.
     command_context_highlighting_enabled: bool,
@@ -734,6 +740,7 @@ pub(crate) enum TerminalContextSubmenu {
     CopyEdit,
     Commands,
     SessionView,
+    Encoding,
 }
 
 #[derive(Clone, Debug)]
@@ -742,6 +749,7 @@ pub(crate) struct TerminalContextMenu {
     pub y: f32,
     pub command_copy: bool,
     pub serial_transfer_menu: bool,
+    pub encoding_menu: bool,
     pub trigger: Option<trigger_interaction::TriggerMenu>,
     pub link: Option<TerminalLinkRange>,
     pub target: TerminalPoint,
@@ -1295,6 +1303,7 @@ impl TerminalPane {
         // Playback is not a live terminal connection and must never create an automatic audit log.
         preferences.session_log_automatic = false;
         preferences.session_log_options = None;
+        preferences.terminal_encoding = oxideterm_terminal::TerminalEncoding::Utf8;
         let terminal = Arc::new(Mutex::new(TerminalSession::recording_playback(
             cols,
             rows,
@@ -1302,6 +1311,7 @@ impl TerminalPane {
             preferences.scrollback_lines,
         )));
         let mut pane = Self::from_session(terminal, preferences, window, cx)?;
+        pane.recording_playback = true;
         pane.command_fact_ledger.disable_audit();
         Ok(pane)
     }
@@ -1473,9 +1483,13 @@ impl TerminalPane {
             serial_port_available: None,
             control_bar_expanded: true,
             focus_handle,
+            recording_playback: false,
             preference_overrides: TerminalUiPreferenceOverrides::default(),
             session_highlight_override: None,
             session_semantic_coloring_override: None,
+            session_encoding_override: None,
+            encoding_hint: None,
+            encoding_hint_dismissed: false,
             command_context_highlighting_enabled: true,
             session_selection_highlighting_override: None,
             selection_highlight_cache: None,
@@ -2500,10 +2514,18 @@ impl TerminalPane {
         if self.session_semantic_coloring_override == Some(preferences.semantic_coloring) {
             self.session_semantic_coloring_override = None;
         }
+        if !self.supports_encoding_switch() {
+            preferences.terminal_encoding = oxideterm_terminal::TerminalEncoding::Utf8;
+        } else if let Some(encoding_override) = self.session_encoding_override {
+            preferences.terminal_encoding = encoding_override;
+        }
         if self.preferences.terminal_encoding != preferences.terminal_encoding {
             self.terminal
                 .lock()
                 .set_encoding(preferences.terminal_encoding);
+        }
+        if !preferences.terminal_encoding.is_utf8() {
+            self.encoding_hint = None;
         }
         if self.preferences.unicode_width_policy != preferences.unicode_width_policy {
             self.terminal
@@ -3272,6 +3294,51 @@ impl TerminalPane {
                 .is_none_or(|connection| connection.allows_additional_channels()),
             _ => false,
         }
+    }
+
+    pub fn supports_encoding_switch(&self) -> bool {
+        !self.recording_playback
+            && !matches!(
+                self.session_kind,
+                TerminalSessionKind::Mosh
+                    | TerminalSessionKind::Et
+                    | TerminalSessionKind::SftpConsole
+            )
+    }
+
+    pub fn terminal_encoding(&self) -> oxideterm_terminal::TerminalEncoding {
+        self.preferences.terminal_encoding
+    }
+
+    pub fn encoding_hint(&self) -> Option<&oxideterm_terminal::EncodingHint> {
+        self.encoding_hint.as_ref()
+    }
+
+    pub fn set_session_encoding(
+        &mut self,
+        encoding: oxideterm_terminal::TerminalEncoding,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.supports_encoding_switch() {
+            return;
+        }
+        self.session_encoding_override = Some(encoding);
+        self.encoding_hint = None;
+        if encoding.is_utf8() {
+            // Allow a fresh mismatch hint if the user switches back to UTF-8.
+            self.encoding_hint_dismissed = false;
+        }
+        if self.preferences.terminal_encoding != encoding {
+            self.preferences.terminal_encoding = encoding;
+            self.terminal.lock().set_encoding(encoding);
+        }
+        cx.notify();
+    }
+
+    pub fn dismiss_encoding_hint(&mut self, cx: &mut Context<Self>) {
+        self.encoding_hint = None;
+        self.encoding_hint_dismissed = true;
+        cx.notify();
     }
 
     pub fn ssh_connection_handle(&self) -> Option<SshConnectionHandle> {
@@ -4809,6 +4876,8 @@ impl TerminalPane {
                     "terminal session restarted"
                 );
                 self.kitty_file_transmission_prompt = None;
+                self.encoding_hint = None;
+                self.encoding_hint_dismissed = false;
                 self.invalidate_drop_fallback_state();
                 self.terminal_exited = false;
                 self.ssh_reconnect_state = SshReconnectState::Idle;
@@ -4839,6 +4908,8 @@ impl TerminalPane {
                     "terminal output processing failed"
                 );
                 self.kitty_file_transmission_prompt = None;
+                self.encoding_hint = None;
+                self.encoding_hint_dismissed = false;
                 self.invalidate_drop_fallback_state();
                 self.ssh_reconnect_state = SshReconnectState::Idle;
                 self.cancel_pending_tmux_mouse();
@@ -4868,6 +4939,8 @@ impl TerminalPane {
                     "terminal session startup failed"
                 );
                 self.kitty_file_transmission_prompt = None;
+                self.encoding_hint = None;
+                self.encoding_hint_dismissed = false;
                 self.invalidate_drop_fallback_state();
                 self.ssh_reconnect_state = SshReconnectState::Idle;
                 self.command_fact_ledger.interrupt_audit_commands();
@@ -4886,6 +4959,8 @@ impl TerminalPane {
                     "terminal child process exited"
                 );
                 self.kitty_file_transmission_prompt = None;
+                self.encoding_hint = None;
+                self.encoding_hint_dismissed = false;
                 self.invalidate_drop_fallback_state();
                 self.ssh_reconnect_state = SshReconnectState::Idle;
                 self.command_fact_ledger.interrupt_audit_commands();
@@ -4937,8 +5012,16 @@ impl TerminalPane {
                 TerminalEventEffect::notify()
             }
             TerminalEvent::EncodingHint(hint) => {
-                let _ = hint;
-                TerminalEventEffect::default()
+                if self.supports_encoding_switch()
+                    && self.preferences.terminal_encoding.is_utf8()
+                    && !self.encoding_hint_dismissed
+                    && !hint.suggestions.is_empty()
+                {
+                    self.encoding_hint = Some(hint);
+                    TerminalEventEffect::notify()
+                } else {
+                    TerminalEventEffect::default()
+                }
             }
             TerminalEvent::EditorIntegration(event) => {
                 if event.active {
@@ -6411,6 +6494,84 @@ mod tests {
             })
         });
         assert!(!playback.read_with(cx, |pane, _| pane.can_open_shell_ide()));
+    }
+
+    #[cfg(unix)]
+    #[gpui::test]
+    fn temporary_encoding_override_and_hint_lifecycle(cx: &mut TestAppContext) {
+        use oxideterm_terminal::{EncodingHint, TerminalEncoding};
+
+        let sample_hint = || EncodingHint {
+            suggestions: vec![TerminalEncoding::Gbk, TerminalEncoding::Gb18030],
+            invalid_bytes: 16,
+            sample_bytes: 128,
+            invalid_ratio: 0.125,
+        };
+
+        let (live, cx) = cx.add_window_view(|window, cx| {
+            TerminalPane::new_local_with_config_and_preferences(
+                LocalPtyConfig {
+                    shell: Some(oxideterm_terminal::ShellInfo::new("sh", "sh", "/bin/sh")),
+                    load_profile: false,
+                    ..Default::default()
+                },
+                Default::default(),
+                window,
+                cx,
+            )
+            .unwrap()
+        });
+        let playback = cx.update(|window, cx| {
+            cx.new(|cx| {
+                TerminalPane::new_recording_playback(80, 24, Default::default(), window, cx)
+                    .unwrap()
+            })
+        });
+
+        playback.update(cx, |pane, cx| {
+            assert!(!pane.supports_encoding_switch());
+            pane.set_session_encoding(TerminalEncoding::Gbk, cx);
+            assert_eq!(pane.terminal_encoding(), TerminalEncoding::Utf8);
+            pane.handle_terminal_event(TerminalEvent::EncodingHint(sample_hint()), cx);
+            assert_eq!(pane.encoding_hint(), None);
+        });
+
+        live.update(cx, |pane, cx| {
+            assert!(pane.supports_encoding_switch());
+            assert_eq!(pane.terminal_encoding(), TerminalEncoding::Utf8);
+
+            // Encoding mismatch hints surface while in UTF-8 and can be dismissed.
+            pane.handle_terminal_event(TerminalEvent::EncodingHint(sample_hint()), cx);
+            assert_eq!(
+                pane.encoding_hint().map(|hint| hint.suggestions.as_slice()),
+                Some([TerminalEncoding::Gbk, TerminalEncoding::Gb18030].as_slice())
+            );
+            pane.dismiss_encoding_hint(cx);
+            assert_eq!(pane.encoding_hint(), None);
+
+            // Dismissal suppresses repeat hints until the session leaves UTF-8 or restarts.
+            pane.handle_terminal_event(TerminalEvent::EncodingHint(sample_hint()), cx);
+            assert_eq!(pane.encoding_hint(), None);
+
+            // A temporary session encoding override survives global preference pushes.
+            pane.set_session_encoding(TerminalEncoding::Gbk, cx);
+            assert_eq!(pane.terminal_encoding(), TerminalEncoding::Gbk);
+            let mut global_utf8 = TerminalUiPreferences::default();
+            global_utf8.terminal_encoding = TerminalEncoding::Utf8;
+            pane.set_preferences(global_utf8, cx);
+            assert_eq!(pane.terminal_encoding(), TerminalEncoding::Gbk);
+            pane.handle_terminal_event(TerminalEvent::EncodingHint(sample_hint()), cx);
+            assert_eq!(pane.encoding_hint(), None);
+
+            // Switching back to UTF-8 clears the dismissal so new mismatches can prompt again.
+            pane.set_session_encoding(TerminalEncoding::Utf8, cx);
+            assert_eq!(pane.terminal_encoding(), TerminalEncoding::Utf8);
+            pane.handle_terminal_event(TerminalEvent::EncodingHint(sample_hint()), cx);
+            assert_eq!(
+                pane.encoding_hint().map(|hint| hint.suggestions.as_slice()),
+                Some([TerminalEncoding::Gbk, TerminalEncoding::Gb18030].as_slice())
+            );
+        });
     }
 
     #[cfg(unix)]

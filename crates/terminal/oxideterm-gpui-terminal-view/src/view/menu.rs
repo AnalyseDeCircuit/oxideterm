@@ -254,6 +254,7 @@ impl TerminalView {
             ),
             commands: None,
             session: None,
+            encoding: None,
         }
         .render(t, width);
         Some(portal(

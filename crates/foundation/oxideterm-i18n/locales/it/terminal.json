@@ -146,7 +146,8 @@
       "clear_screen": "Pulisci schermo",
       "copy_edit_submenu": "Copia e modifica",
       "commands_submenu": "Blocchi di comando",
-      "session_view_submenu": "Sessione e vista"
+      "session_view_submenu": "Sessione e vista",
+      "encoding_submenu": "Codifica"
     },
     "modem": {
       "timeout": "Il dispositivo remoto non ha risposto in tempo. Avvia il suo programma di trasferimento e riprova.",
@@ -746,6 +747,9 @@
       "timestamps": "Timestamp per riga",
       "long_line": "Vista righe lunghe",
       "back": "Indietro"
+    },
+    "encoding_hint": {
+      "detected": "Output non UTF-8 rilevato"
     }
   },
   "search": {

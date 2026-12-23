@@ -16,6 +16,7 @@ pub struct MenuBody {
     pub find: AnyElement,
     pub commands: Option<AnyElement>,
     pub session: Option<AnyElement>,
+    pub encoding: Option<AnyElement>,
     pub clear: AnyElement,
 }
 impl MenuBody {
@@ -35,6 +36,7 @@ impl MenuBody {
                 .child(self.find)
                 .children(self.commands)
                 .children(self.session)
+                .children(self.encoding)
                 .child(context_menu_separator(tokens))
                 .child(self.clear),
         )

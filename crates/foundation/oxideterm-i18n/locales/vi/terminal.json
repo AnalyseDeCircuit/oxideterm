@@ -146,7 +146,8 @@
       "clear_screen": "Xóa màn hình",
       "copy_edit_submenu": "Sao chép & chỉnh sửa",
       "commands_submenu": "Khối lệnh",
-      "session_view_submenu": "Phiên & hiển thị"
+      "session_view_submenu": "Phiên & hiển thị",
+      "encoding_submenu": "Mã hóa"
     },
     "modem": {
       "timeout": "Thiết bị bên kia không phản hồi kịp thời. Hãy khởi động chương trình truyền tệp trên thiết bị đó rồi thử lại.",
@@ -746,6 +747,9 @@
       "timestamps": "Dấu thời gian dòng",
       "long_line": "Xem dòng dài",
       "back": "Quay lại"
+    },
+    "encoding_hint": {
+      "detected": "Phát hiện đầu ra không phải UTF-8"
     }
   },
   "search": {

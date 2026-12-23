@@ -2266,6 +2266,7 @@ impl TerminalPane {
             y: f32::from(event.position.y - bounds.origin.y),
             command_copy: false,
             serial_transfer_menu: false,
+            encoding_menu: false,
             trigger: None,
             link,
             target: self.terminal_point_for_position(event.position),

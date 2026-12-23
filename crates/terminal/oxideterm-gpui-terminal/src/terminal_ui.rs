@@ -605,6 +605,9 @@ pub struct TerminalCommandSelectionLabels {
     pub copy_edit_submenu: String,
     pub commands_submenu: String,
     pub session_view_submenu: String,
+    pub encoding_submenu: String,
+    pub encoding_hint_detected: String,
+    pub encoding_hint_dismiss: String,
 }
 
 impl Default for TerminalCommandSelectionLabels {
@@ -643,6 +646,9 @@ impl Default for TerminalCommandSelectionLabels {
             copy_edit_submenu: i18n.t("terminal.command_selection.copy_edit_submenu"),
             commands_submenu: i18n.t("terminal.command_selection.commands_submenu"),
             session_view_submenu: i18n.t("terminal.command_selection.session_view_submenu"),
+            encoding_submenu: i18n.t("terminal.command_selection.encoding_submenu"),
+            encoding_hint_detected: i18n.t("terminal.encoding_hint.detected"),
+            encoding_hint_dismiss: i18n.t("window_controls.close"),
         }
     }
 }
@@ -780,6 +786,7 @@ pub struct TerminalSerialControlLabels {
     pub line_ending_crlf: String,
     pub line_ending_cr: String,
     pub line_ending_none: String,
+    pub encoding: String,
 }
 
 #[derive(Clone, Debug)]
@@ -878,6 +885,7 @@ impl Default for TerminalSerialControlLabels {
             line_ending_crlf: "CRLF".to_string(),
             line_ending_cr: "CR".to_string(),
             line_ending_none: "Raw".to_string(),
+            encoding: "Encoding".to_string(),
         }
     }
 }

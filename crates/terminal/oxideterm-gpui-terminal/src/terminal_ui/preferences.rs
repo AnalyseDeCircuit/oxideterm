@@ -260,6 +260,9 @@ impl TerminalUiPreferences {
                 copy_edit_submenu: i18n.t("terminal.command_selection.copy_edit_submenu"),
                 commands_submenu: i18n.t("terminal.command_selection.commands_submenu"),
                 session_view_submenu: i18n.t("terminal.command_selection.session_view_submenu"),
+                encoding_submenu: i18n.t("terminal.command_selection.encoding_submenu"),
+                encoding_hint_detected: i18n.t("terminal.encoding_hint.detected"),
+                encoding_hint_dismiss: i18n.t("window_controls.close"),
             },
             modem_labels: TerminalModemLabels {
                 binary_transfer: i18n.t("terminal.modem.binary_transfer"),
@@ -312,6 +315,7 @@ impl TerminalUiPreferences {
                 line_ending_crlf: i18n.t("terminal.serial_control.line_ending_crlf"),
                 line_ending_cr: i18n.t("terminal.serial_control.line_ending_cr"),
                 line_ending_none: i18n.t("terminal.serial_control.line_ending_none"),
+                encoding: i18n.t("terminal.command_selection.encoding_submenu"),
             },
             tmux_labels: TerminalTmuxLabels {
                 tmux: i18n.t("terminal.tmux.tmux"),

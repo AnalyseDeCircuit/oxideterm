@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use oxideterm_modem_transfer::{ModemTransfer, ModemTransferRequest};
 use oxideterm_pty::tty::{self, Shell};
-use oxideterm_terminal_encoding::{EncodingHint, TerminalInputEncoder};
+use oxideterm_terminal_encoding::TerminalInputEncoder;
 use oxideterm_terminal_engine::{
     event::{Event as AlacEvent, EventListener, Notify, OnResize},
     grid::{Dimensions, Scroll},
@@ -93,7 +93,7 @@ pub use oxideterm_terminal_encoding::command_sender::{
     TerminalSenderPlanError, build_terminal_sender_plan,
 };
 pub use oxideterm_terminal_encoding::{
-    EncodingMismatchDetector, TERMINAL_ENCODINGS, TerminalEncoding,
+    EncodingHint, EncodingMismatchDetector, TERMINAL_ENCODINGS, TerminalEncoding,
     TerminalInputEncoder as RawTerminalInputEncoder, TerminalOutputDecoder,
 };
 pub use oxideterm_terminal_engine::screen::{TermMode, UnicodeWidthPolicy};

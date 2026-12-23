@@ -146,7 +146,8 @@
       "clear_screen": "Bildschirm leeren",
       "copy_edit_submenu": "Kopieren & Bearbeiten",
       "commands_submenu": "Befehlsblöcke",
-      "session_view_submenu": "Sitzung & Ansicht"
+      "session_view_submenu": "Sitzung & Ansicht",
+      "encoding_submenu": "Kodierung"
     },
     "modem": {
       "timeout": "Die Gegenstelle hat nicht rechtzeitig geantwortet. Starten Sie dort das Übertragungsprogramm und versuchen Sie es erneut.",
@@ -746,6 +747,9 @@
       "timestamps": "Zeilenzeitstempel",
       "long_line": "Langzeilenansicht",
       "back": "Zurück"
+    },
+    "encoding_hint": {
+      "detected": "Nicht-UTF-8-Ausgabe erkannt"
     }
   },
   "search": {

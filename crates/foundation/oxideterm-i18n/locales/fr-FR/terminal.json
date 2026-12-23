@@ -146,7 +146,8 @@
       "clear_screen": "Effacer l'écran",
       "copy_edit_submenu": "Copier et modifier",
       "commands_submenu": "Blocs de commande",
-      "session_view_submenu": "Session et affichage"
+      "session_view_submenu": "Session et affichage",
+      "encoding_submenu": "Encodage"
     },
     "modem": {
       "timeout": "Le correspondant n’a pas répondu à temps. Lancez son programme de transfert, puis réessayez.",
@@ -746,6 +747,9 @@
       "timestamps": "Horodatage par ligne",
       "long_line": "Vue lignes longues",
       "back": "Retour"
+    },
+    "encoding_hint": {
+      "detected": "Sortie non UTF-8 détectée"
     }
   },
   "search": {

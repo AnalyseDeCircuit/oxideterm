@@ -237,7 +237,8 @@
       "clear_screen": "清屏",
       "copy_edit_submenu": "复制与编辑",
       "commands_submenu": "命令块",
-      "session_view_submenu": "会话与视图"
+      "session_view_submenu": "会话与视图",
+      "encoding_submenu": "编码"
     },
     "modem": {
       "timeout": "等待对端响应超时。请启动对端的传输程序后重试。",
@@ -746,6 +747,9 @@
       "timestamps": "行级时间戳",
       "long_line": "长行查看",
       "back": "返回"
+    },
+    "encoding_hint": {
+      "detected": "检测到非 UTF-8 输出"
     }
   },
   "search": {

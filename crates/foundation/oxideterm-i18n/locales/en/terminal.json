@@ -237,7 +237,8 @@
       "clear_screen": "Clear screen",
       "copy_edit_submenu": "Copy & edit",
       "commands_submenu": "Command blocks",
-      "session_view_submenu": "Session & view"
+      "session_view_submenu": "Session & view",
+      "encoding_submenu": "Encoding"
     },
     "modem": {
       "timeout": "The peer did not respond in time. Start its transfer program, then retry.",
@@ -746,6 +747,9 @@
       "timestamps": "Line timestamps",
       "long_line": "Long-line view",
       "back": "Back"
+    },
+    "encoding_hint": {
+      "detected": "Non-UTF-8 output detected"
     }
   },
   "search": {

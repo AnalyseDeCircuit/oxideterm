@@ -146,7 +146,8 @@
       "clear_screen": "清除螢幕",
       "copy_edit_submenu": "複製與編輯",
       "commands_submenu": "命令區塊",
-      "session_view_submenu": "工作階段與檢視"
+      "session_view_submenu": "工作階段與檢視",
+      "encoding_submenu": "編碼"
     },
     "modem": {
       "timeout": "等待對端回應逾時。請啟動對端的傳輸程式後重試。",
@@ -746,6 +747,9 @@
       "timestamps": "行級時間戳記",
       "long_line": "長行檢視",
       "back": "返回"
+    },
+    "encoding_hint": {
+      "detected": "偵測到非 UTF-8 輸出"
     }
   },
   "search": {
