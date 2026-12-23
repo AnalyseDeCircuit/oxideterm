@@ -437,6 +437,9 @@ impl RailState {
                 .relative()
                 .size_full()
                 .child(panel)
+                .when(!env.zen_mode, |body| {
+                    body.child(panel_pin(side, self.floating, env, cx))
+                })
                 .when(!self.floating, |body| {
                     body.capture_any_mouse_down(cx.listener(|host, _, window, cx| {
                         host.request(ShellRequest::DismissOverlay, window, cx);
@@ -699,48 +702,30 @@ impl WorkspaceRails {
         .into();
     }
 
-    pub fn titlebar_controls<H: ShellHost>(
+    pub fn titlebar_toggles<H: ShellHost>(
         &self,
         style: crate::titlebar::TitlebarStyle,
         env: &ShellEnvironment,
         cx: &Context<H>,
-    ) -> Option<(f32, AnyElement)> {
+    ) -> [Option<(f32, AnyElement)>; 2] {
         let left = if env.swap_sidebars {
             RailSide::Right
         } else {
             RailSide::Left
         };
-        let right = left.opposite();
-        let left_rail = self.rail(left);
-        let right_rail = self.rail(right);
-        let left_pin = (!env.zen_mode && !left_rail.collapsed())
-            .then(|| titlebar_pin(left, left_rail.floating(), style, env, cx));
-        // Only surface a sidebar toggle in the top titlebar when that side is
-        // floating or hidden; pinned visible rails keep their classic top-of-rail control.
-        let left_toggle = (left_rail.hidden() || left_rail.floating())
-            .then(|| titlebar_toggle(left, !left_rail.hidden(), style, env, cx));
-        let right_toggle = (right_rail.hidden() || right_rail.floating())
-            .then(|| titlebar_toggle(right, !right_rail.hidden(), style, env, cx));
-        let right_pin = (!env.zen_mode && !right_rail.collapsed())
-            .then(|| titlebar_pin(right, right_rail.floating(), style, env, cx));
-        let button_count = usize::from(left_pin.is_some())
-            + usize::from(left_toggle.is_some())
-            + usize::from(right_toggle.is_some())
-            + usize::from(right_pin.is_some());
-        if button_count == 0 {
-            return None;
-        }
-        let width = (style.button_size + style.button_padding * 2.0) * button_count as f32;
-        let controls = div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .children(left_pin)
-            .children(left_toggle)
-            .children(right_toggle)
-            .children(right_pin)
-            .into_any_element();
-        Some((width, controls))
+        let button_width = style.button_size + style.button_padding * 2.0;
+        let slot = |side| {
+            let rail = self.rail(side);
+            // Pinned visible sidebars keep their classic rail toggle; only floating
+            // or hidden sidebars place a toggle on the matching edge of the title bar.
+            (rail.hidden() || rail.floating()).then(|| {
+                (
+                    button_width,
+                    titlebar_toggle(side, !rail.hidden(), style, env, cx),
+                )
+            })
+        };
+        [slot(left), slot(left.opposite())]
     }
 
     pub fn tab_row<H: ShellHost>(
@@ -1220,10 +1205,9 @@ fn titlebar_toggle<H: ShellHost>(
         .into_any_element()
 }
 
-fn titlebar_pin<H: ShellHost>(
+fn panel_pin<H: ShellHost>(
     side: RailSide,
     floating: bool,
-    style: crate::titlebar::TitlebarStyle,
     env: &ShellEnvironment,
     cx: &Context<H>,
 ) -> AnyElement {
@@ -1240,49 +1224,56 @@ fn titlebar_pin<H: ShellHost>(
             LucideIcon::Pin.path()
         })
         .size(px(t.metrics.sidebar_action_icon_size))
-        .text_color(rgb(if floating { t.ui.accent } else { style.text }));
+        .text_color(rgb(if floating {
+            t.ui.accent
+        } else {
+            t.ui.text_muted
+        }));
     let owner = cx.weak_entity();
     let id = if side == RailSide::Left {
         "navigation-pin"
     } else {
         "tools-pin"
     };
-    let locked = env.chrome_locked;
-    let mut options = IconButtonOptions::opaque_toolbar(style.button_size, ButtonRadius::Md);
-    options.disabled = locked;
+    let mut options = IconButtonOptions::compact(22.);
     if floating {
         options.has_background = true;
         options.background = Some(rgba((t.ui.accent << 8) | 0x1a));
         options.hover_background = Some(rgba((t.ui.accent << 8) | 0x26));
+        options.idle_opacity = 1.;
+    } else {
+        options.hover_background = Some(rgb(t.ui.bg_hover));
+        options.idle_opacity = 0.72;
     }
     div()
-        .flex_none()
-        .px(px(style.button_padding))
+        .absolute()
+        .right(px(6.))
+        .top_0()
+        .h(px(t.metrics.tabbar_height))
+        .flex()
+        .items_center()
         .child(
             icon_button(&t, glyph.into_any_element(), options)
                 .id(id)
                 .debug_selector(move || id.into())
+                .occlude()
                 .role(gpui::Role::Button)
                 .aria_label(label.clone())
                 .tooltip(move |_, cx| {
                     oxideterm_gpui_ui::tooltip::tooltip_view(t, label.clone(), None, cx)
                 })
                 .on_a11y_action(gpui::AccessibleAction::Click, move |_, w, cx| {
-                    if !locked {
-                        let _ = owner
-                            .update(cx, |host, cx| host.request(ShellRequest::Pin(side), w, cx));
-                    }
+                    let _ =
+                        owner.update(cx, |host, cx| host.request(ShellRequest::Pin(side), w, cx));
                 })
-                .when(!locked, |b| {
-                    b.on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |host, _, w, cx| {
-                            host.request(ShellRequest::Pin(side), w, cx);
-                            w.prevent_default();
-                            cx.stop_propagation();
-                        }),
-                    )
-                }),
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |host, _, w, cx| {
+                        host.request(ShellRequest::Pin(side), w, cx);
+                        w.prevent_default();
+                        cx.stop_propagation();
+                    }),
+                ),
         )
         .into_any_element()
 }

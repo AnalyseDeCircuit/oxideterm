@@ -57,8 +57,9 @@ pub struct WorkspaceTitlebar {
     pub right_fill: AnyElement,
     /// Keep the host's exit animation mounted even when the count reaches zero.
     pub background_tasks: Option<(usize, AnyElement)>,
-    /// Left and right sidebar layout toggles (and pin buttons when open).
-    pub sidebar_controls: Option<(f32, AnyElement)>,
+    /// Physical [left, right] sidebar toggles shown on their matching edges
+    /// only when that side is floating or hidden.
+    pub sidebar_toggles: [Option<(f32, AnyElement)>; 2],
 }
 
 impl WorkspaceTitlebar {
@@ -123,38 +124,57 @@ impl WorkspaceTitlebar {
         // Align the outermost action with the activity rail unless caption controls intervene.
         let rail_edge_inset =
             (tokens.metrics.activity_bar_width - action_button_width).max(0.0) / 2.0;
-        let actions_leading_inset = if actions_on_left && left_controls_width == 0.0 {
+        let [left_toggle, right_toggle] = self.sidebar_toggles;
+        // 1px vertical hairline with 4px horizontal margin on each side.
+        const GROUP_SEPARATOR_WIDTH: f32 = 9.0;
+        let left_toggle_edge_inset = if left_toggle.is_some() && left_controls_width == 0.0 {
             rail_edge_inset
         } else {
             0.0
         };
-        let actions_trailing_inset = if !actions_on_left && right_controls_width == 0.0 {
+        let right_toggle_edge_inset = if right_toggle.is_some() && right_controls_width == 0.0 {
             rail_edge_inset
         } else {
             0.0
         };
+        let actions_leading_inset =
+            if actions_on_left && left_controls_width == 0.0 && left_toggle.is_none() {
+                rail_edge_inset
+            } else {
+                0.0
+            };
+        let actions_trailing_inset =
+            if !actions_on_left && right_controls_width == 0.0 && right_toggle.is_none() {
+                rail_edge_inset
+            } else {
+                0.0
+            };
         let actions_width = action_button_width * buttons.len() as f32
             + actions_leading_inset
             + actions_trailing_inset;
-        // 1px vertical hairline with 4px horizontal margin on each side.
-        const GROUP_SEPARATOR_WIDTH: f32 = 9.0;
-        let sidebar_controls_width = self
-            .sidebar_controls
-            .as_ref()
-            .map_or(0.0, |(width, _)| *width + GROUP_SEPARATOR_WIDTH);
+        let left_toggle_width = left_toggle.as_ref().map_or(0.0, |(w, _)| {
+            *w + left_toggle_edge_inset
+                + if actions_on_left {
+                    GROUP_SEPARATOR_WIDTH
+                } else {
+                    0.0
+                }
+        });
+        let right_toggle_width = right_toggle.as_ref().map_or(0.0, |(w, _)| {
+            *w + right_toggle_edge_inset
+                + if !actions_on_left {
+                    GROUP_SEPARATOR_WIDTH
+                } else {
+                    0.0
+                }
+        });
         let left_min_width = left_controls_width
-            + if actions_on_left {
-                actions_width + sidebar_controls_width
-            } else {
-                0.0
-            };
+            + left_toggle_width
+            + if actions_on_left { actions_width } else { 0.0 };
         let right_min_width = right_controls_width
             + background_width
-            + if actions_on_left {
-                0.0
-            } else {
-                actions_width + sidebar_controls_width
-            };
+            + right_toggle_width
+            + if actions_on_left { 0.0 } else { actions_width };
         let side_min_width = left_min_width.max(right_min_width);
         let scope_available_width =
             viewport_width - side_min_width * 2.0 - tokens.spacing.two * 2.0;
@@ -169,15 +189,13 @@ impl WorkspaceTitlebar {
             (left_min_width, right_min_width)
         };
 
-        let has_sidebar_controls = self.sidebar_controls.is_some();
         let actions = div()
             .flex_none()
             .flex()
             .items_center()
-            .when(
-                actions_leading_inset > 0.0 && !has_sidebar_controls,
-                |row| row.pl(px(actions_leading_inset)),
-            )
+            .when(actions_leading_inset > 0.0, |row| {
+                row.pl(px(actions_leading_inset))
+            })
             .when(actions_trailing_inset > 0.0, |row| {
                 row.pr(px(actions_trailing_inset))
             })
@@ -211,31 +229,32 @@ impl WorkspaceTitlebar {
                 .mx(px(4.0))
                 .bg(divider)
         };
-        let sidebar_controls = self.sidebar_controls.map(|(_, controls)| controls);
+        let left_toggle_slot = left_toggle.map(|(_, toggle)| {
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .when(left_toggle_edge_inset > 0.0, |row| {
+                    row.pl(px(left_toggle_edge_inset))
+                })
+                .child(toggle)
+                .when(actions_on_left, |row| row.child(group_separator()))
+        });
+        let right_toggle_slot = right_toggle.map(|(_, toggle)| {
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .when(!actions_on_left, |row| row.child(group_separator()))
+                .child(toggle)
+                .when(right_toggle_edge_inset > 0.0, |row| {
+                    row.pr(px(right_toggle_edge_inset))
+                })
+        });
         let (left_actions, right_actions) = if actions_on_left {
-            let group = div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .when_some(sidebar_controls, |row, controls| {
-                    row.when(actions_leading_inset > 0.0, |row| {
-                        row.pl(px(actions_leading_inset))
-                    })
-                    .child(controls)
-                    .child(group_separator())
-                })
-                .child(actions);
-            (Some(group), None)
+            (Some(actions), None)
         } else {
-            let group = div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .when_some(sidebar_controls, |row, controls| {
-                    row.child(controls).child(group_separator())
-                })
-                .child(actions);
-            (None, Some(group))
+            (None, Some(actions))
         };
 
         div()
@@ -257,7 +276,9 @@ impl WorkspaceTitlebar {
                     .min_w(px(left_min))
                     .h_full()
                     .flex()
+                    .items_center()
                     .children(self.left_controls.map(|(_, controls)| controls))
+                    .children(left_toggle_slot)
                     .children(left_actions)
                     .child(self.left_fill),
             )
@@ -272,6 +293,7 @@ impl WorkspaceTitlebar {
                     .child(self.right_fill)
                     .children(self.background_tasks.map(|(_, tasks)| tasks))
                     .children(right_actions)
+                    .children(right_toggle_slot)
                     .children(self.right_controls.map(|(_, controls)| controls)),
             )
     }
