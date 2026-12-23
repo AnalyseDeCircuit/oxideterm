@@ -230,7 +230,7 @@ impl Workspace {
         let body = activity::left_body(
             primary,
             activity::footer(&self.tokens, divider),
-            env.chrome_background,
+            self.rail_fill(RailSide::Left, self.tokens.ui.shell_bg()),
             |section, icon| match section {
                 Workspace if self.ready => Some(self.rail_button(
                     icon,
@@ -389,7 +389,12 @@ impl Workspace {
                 })
             },
         );
-        let body = activity::right_body(&self.tokens, env.chrome_background, tools, None);
+        let body = activity::right_body(
+            &self.tokens,
+            self.rail_fill(RailSide::Right, self.tokens.ui.shell_bg()),
+            tools,
+            None,
+        );
         activity_rail(RailSide::Right, self.rails.right.floating(), body, env, cx)
     }
 
@@ -499,9 +504,9 @@ impl Workspace {
             title,
             toggle,
             content,
-            self.chrome_fill(t.ui.shell_bg()),
+            self.rail_fill(RailSide::Right, t.ui.shell_bg()),
             self.chrome_divider(),
-            self.chrome_fill(t.ui.shell_bg()),
+            self.rail_fill(RailSide::Right, t.ui.shell_bg()),
         ))
     }
 
@@ -517,7 +522,7 @@ impl Workspace {
         let empty = view.read(cx).text().is_empty();
         session_view::search_row(
             &t,
-            self.chrome_fill(theme.shell_bg()),
+            self.rail_fill(RailSide::Left, theme.shell_bg()),
             self.chrome_divider(),
         )
         .id(id)
@@ -670,7 +675,7 @@ impl Workspace {
                 });
             },
         );
-        let background = self.chrome_fill(t.ui.shell_bg());
+        let background = self.rail_fill(RailSide::Left, t.ui.shell_bg());
         let header = session_view::header(
             &t,
             div().w_full().min_w_0().occlude(),

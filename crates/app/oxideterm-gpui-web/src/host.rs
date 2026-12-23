@@ -573,9 +573,26 @@ impl Workspace {
         }
     }
 
+    fn schedule_rail_unmount(&mut self, side: RailSide, generation: u64, cx: &mut Context<Self>) {
+        if !self.rails.rail(side).mounted() {
+            return;
+        }
+        let delay =
+            oxideterm_gpui_ui::motion::exit_settle_duration(&self.tokens, MotionDuration::Control);
+        at_deadline(Instant::now() + delay, cx, move |h, _, cx| {
+            if h.rails.rail_mut(side).finish_collapse(generation) {
+                cx.notify();
+            }
+        })
+        .detach();
+    }
+
     pub(crate) fn dismiss_sidebar_overlay(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.rails.dismiss_overlay(&self.tokens).is_none() {
+        let Some((side, generation)) = self.rails.dismiss_overlay(&self.tokens) else {
             return false;
+        };
+        if self.rails.rail(side).collapsed() {
+            self.schedule_rail_unmount(side, generation, cx);
         }
         self.context_tools_menu = None;
         self.session_sort_menu_open = false;
@@ -1110,7 +1127,11 @@ impl Workspace {
                 sidebar: catalog_sidebar,
                 privacy_mode: self.privacy_mode,
                 transition: self.rails.section_transition(SidebarSection::Connections),
-                background: self.chrome_fill(t.ui.shell_bg()),
+                background: if catalog_sidebar {
+                    self.rail_fill(RailSide::Left, t.ui.shell_bg())
+                } else {
+                    self.chrome_fill(t.ui.shell_bg())
+                },
                 divider: border,
                 font: self.ui_font.clone(),
                 chrome_width: self.occupied_rail_width(cx),
@@ -1423,9 +1444,17 @@ impl Workspace {
             background: self
                 .window_wallpaper()
                 .and_then(|bg| self.wallpaper_layer(bg)),
-            title_row: (!zen && !self.onboarding_locked()).then(|| self.titlebar(w, cx)),
-            left_rail: (!self.rails.left.hidden()).then(|| self.left_activity_rail(&env, cx)),
-            right_rail: (!self.rails.right.hidden()).then(|| self.right_activity_rail(w, &env, cx)),
+            title_row: (!zen && !self.onboarding_locked()).then(|| self.titlebar(w, &env, cx)),
+            left_rail: self
+                .rails
+                .left
+                .rail_mounted()
+                .then(|| self.left_activity_rail(&env, cx)),
+            right_rail: self
+                .rails
+                .right
+                .rail_mounted()
+                .then(|| self.right_activity_rail(w, &env, cx)),
             left_panel,
             right_panel,
             center,
@@ -1971,7 +2000,10 @@ impl ShellHost for Workspace {
                 if self.rails.rail(side.opposite()).overlay_open() {
                     self.dismiss_sidebar_overlay(cx);
                 }
-                self.rails.rail_mut(side).toggle_whole(&self.tokens);
+                let generation = self.rails.rail_mut(side).toggle_whole(&self.tokens);
+                if self.rails.rail(side).collapsed() {
+                    self.schedule_rail_unmount(side, generation, cx);
+                }
                 if !self.rails.rail(side).floating() {
                     self.save_rails(cx);
                 }

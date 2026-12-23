@@ -1373,9 +1373,12 @@ impl WorkspaceApp {
                 this.go_to_tab(8, window, cx);
             }))
         });
-        let title_row = titlebar_visible.then(|| self.render_title_bar(window, cx));
-        let left_rail =
-            (!self.rails.left.hidden()).then(|| self.render_activity_bar(&environment, cx));
+        let title_row = titlebar_visible.then(|| self.render_title_bar(window, &environment, cx));
+        let left_rail = self
+            .rails
+            .left
+            .rail_mounted()
+            .then(|| self.render_activity_bar(&environment, cx));
         let left_body = self
             .rails
             .left
@@ -1424,7 +1427,10 @@ impl WorkspaceApp {
                 },
             cx,
         );
-        let right_rail = (!self.rails.right.hidden())
+        let right_rail = self
+            .rails
+            .right
+            .rail_mounted()
             .then(|| self.render_context_activity_bar(window, &environment, cx));
         let rail = |body| {
             self.sidebar_placement_menu_target(cx)

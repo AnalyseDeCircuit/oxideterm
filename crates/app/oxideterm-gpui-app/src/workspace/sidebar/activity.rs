@@ -72,7 +72,7 @@ impl WorkspaceApp {
         let body = activity::left_body(
             primary_items,
             bottom,
-            self.workspace_sidebar_background(theme.shell_bg()),
+            self.rail_surface_background(RailSide::Left, theme.shell_bg()),
             |section, icon| Some(self.render_activity_icon(section, icon, cx)),
             popover,
         );
@@ -105,7 +105,7 @@ impl WorkspaceApp {
             });
         let body = activity::right_body(
             &self.tokens,
-            self.workspace_sidebar_background(theme.shell_bg()),
+            self.rail_surface_background(RailSide::Right, theme.shell_bg()),
             tools,
             lock,
         );
@@ -550,7 +550,23 @@ impl ShellHost for WorkspaceApp {
             }
             ShellRequest::Pin(side) => {
                 if !self.settings_store.settings().sidebar_ui.zen_mode {
+                    if self.rails.rail(side.opposite()).overlay_open() {
+                        self.dismiss_sidebar_overlay(cx);
+                    }
+                    let was_collapsed = self.rails.rail(side).collapsed();
                     self.rails.rail_mut(side).toggle_pin(&self.tokens);
+                    match side {
+                        RailSide::Left => {
+                            App::notify(cx, self.active_sessions.panel.entity_id());
+                        }
+                        RailSide::Right => {
+                            App::notify(cx, self.ai.state.entity_id());
+                            App::notify(cx, self.ai.transcript.entity_id());
+                        }
+                    }
+                    if was_collapsed != self.rails.rail(side).collapsed() {
+                        self.sidebar_visibility_changed(side, cx);
+                    }
                     self.persist_sidebar_settings(cx);
                     cx.notify();
                 }

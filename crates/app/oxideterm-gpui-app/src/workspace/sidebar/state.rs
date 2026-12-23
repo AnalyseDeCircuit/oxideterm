@@ -116,18 +116,24 @@ impl WorkspaceApp {
             self.blur_embedded_sftp_input(cx);
         }
         self.activate_embedded_sftp_sidebar_if_visible(cx);
+        App::notify(cx, self.active_sessions.panel.entity_id());
+        App::notify(cx, self.ai.state.entity_id());
+        App::notify(cx, self.ai.transcript.entity_id());
         cx.notify();
     }
 
     pub(in crate::workspace) fn dismiss_sidebar_overlay(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(side) = self.rails.dismiss_overlay(&self.tokens) else {
+        let Some((side, generation)) = self.rails.dismiss_overlay(&self.tokens) else {
             return false;
         };
+        if self.rails.rail(side).collapsed() {
+            self.schedule_rail_unmount(side, generation, cx);
+        }
         self.sidebar_visibility_changed(side, cx);
         true
     }
 
-    fn sidebar_visibility_changed(&mut self, side: RailSide, cx: &mut Context<Self>) {
+    pub(super) fn sidebar_visibility_changed(&mut self, side: RailSide, cx: &mut Context<Self>) {
         self.clear_workspace_tooltip(side.toggle_id(), cx);
         match side {
             RailSide::Left => {
@@ -174,7 +180,10 @@ impl WorkspaceApp {
         if self.rails.rail(side.opposite()).overlay_open() {
             self.dismiss_sidebar_overlay(cx);
         }
-        self.rails.rail_mut(side).toggle_whole(&self.tokens);
+        let generation = self.rails.rail_mut(side).toggle_whole(&self.tokens);
+        if self.rails.rail(side).collapsed() {
+            self.schedule_rail_unmount(side, generation, cx);
+        }
         self.sidebar_visibility_changed(side, cx);
         if !self.rails.rail(side).floating() {
             self.persist_sidebar_settings(cx);

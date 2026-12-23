@@ -62,7 +62,9 @@ pub fn panel(
                 .flex_col()
                 .overflow_hidden()
                 .when_some(
-                    oxideterm_gpui_ui::in_app_frosted_glass_blur(16.0),
+                    (background.a > 0.0)
+                        .then(|| oxideterm_gpui_ui::in_app_frosted_glass_blur(16.0))
+                        .flatten(),
                     |region, radius| region.backdrop_blur(radius),
                 )
                 .child(
@@ -75,8 +77,7 @@ pub fn panel(
                         .flex()
                         .flex_row()
                         .items_center()
-                        .pl_3()
-                        .pr(px(32.))
+                        .px_3()
                         // Match the center tab bar's chrome opacity instead
                         // of inheriting the more transparent sidebar body.
                         .bg(chrome)

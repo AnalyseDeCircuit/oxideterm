@@ -20,7 +20,7 @@ impl WorkspaceApp {
     ) -> AnyElement {
         session_view::search_row(
             &self.tokens,
-            self.workspace_sidebar_background(self.tokens.ui.shell_bg()),
+            self.rail_surface_background(RailSide::Left, self.tokens.ui.shell_bg()),
             self.workspace_chrome_divider(),
         )
         .child(self.render_overlay_query_input(
@@ -474,7 +474,7 @@ impl WorkspaceApp {
                 .selection
                 .summary
                 .map(|outcome| (outcome.removed, outcome.skipped)),
-            self.workspace_sidebar_background(theme.shell_bg()),
+            self.rail_surface_background(RailSide::Left, theme.shell_bg()),
             self.workspace_chrome_divider(),
         )
     }

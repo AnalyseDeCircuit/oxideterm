@@ -1,12 +1,15 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    AnimationExt, AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, ParentElement, Pixels, Styled, Window, div, point, px,
+    AnimationExt, AnyElement, App, Bounds, Div, Element, ElementId, GlobalElementId,
+    InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Styled, Window, div, point,
+    px,
 };
 use oxideterm_theme::ThemeTokens;
 
-use super::{MotionDuration, MotionPhase, phase_spatial_spring, visual_offset};
+use super::{
+    MotionDuration, MotionPhase, phase_spatial_spring, phase_spring, surface_opacity, visual_offset,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DrawerEdge {
@@ -92,8 +95,78 @@ impl Element for DrawerViewportElement {
     }
 }
 
+struct OverlaySlideElement {
+    surface: Option<Div>,
+    offset_x: f32,
+    opacity: f32,
+    rendered: Option<AnyElement>,
+}
+
+impl Element for OverlaySlideElement {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let surface = self.surface.take().expect("overlay surface");
+        let mut rendered = surface_opacity(surface, self.opacity).into_any_element();
+        let layout = rendered.request_layout(window, cx);
+        self.rendered = Some(rendered);
+        (layout, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let rendered = self.rendered.as_mut().expect("rendered overlay");
+        if self.offset_x != 0.0 {
+            window.with_element_offset(point(px(self.offset_x), px(0.0)), |window| {
+                rendered.prepaint(window, cx);
+            });
+        } else {
+            rendered.prepaint(window, cx);
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.rendered
+            .as_mut()
+            .expect("rendered overlay")
+            .paint(window, cx);
+    }
+}
+
 /// Window-owned sidebar position, shared by the clipping viewport and resize edge.
 /// Retargeting starts at the last drawn width, not at the previous endpoint.
+#[derive(Clone)]
 pub struct SidebarMotion {
     from: f32,
     target: f32,
@@ -196,6 +269,61 @@ impl SidebarMotion {
                     0.0
                 };
                 drawer
+            },
+        )
+        .into_any_element()
+    }
+
+    /// Slides a floating sidebar sheet from the window edge while fading its
+    /// surface and shadow without changing Taffy layout bounds mid-flight.
+    pub fn animate_overlay(
+        &self,
+        tokens: &ThemeTokens,
+        id: &'static str,
+        expanded_width: f32,
+        edge: DrawerEdge,
+        surface: Div,
+    ) -> AnyElement {
+        let current = self.current.clone();
+        let spatial = tokens.motion.enabled && tokens.motion.spatial_enabled;
+        let phase = if self.target < self.from {
+            MotionPhase::Exit
+        } else {
+            MotionPhase::Enter
+        };
+        OverlaySlideElement {
+            surface: Some(surface),
+            offset_x: 0.0,
+            opacity: if expanded_width > 0.0 {
+                (self.from / expanded_width).clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+            rendered: None,
+        }
+        .with_spring(
+            (id, self.generation),
+            phase_spring(tokens, MotionDuration::Control, phase, self.target)
+                .from(self.from)
+                .with_epsilon(0.1),
+            move |mut overlay, width| {
+                current.set(width);
+                let progress = if expanded_width > 0.0 {
+                    (width / expanded_width).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let hidden = (expanded_width - width).max(0.0);
+                overlay.opacity = progress;
+                overlay.offset_x = if spatial && hidden > 0.0 {
+                    match edge {
+                        DrawerEdge::Left => -hidden,
+                        DrawerEdge::Right => hidden,
+                    }
+                } else {
+                    0.0
+                };
+                overlay
             },
         )
         .into_any_element()

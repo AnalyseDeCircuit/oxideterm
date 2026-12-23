@@ -96,6 +96,7 @@ pub fn right_body(
         .flex_1()
         .min_h_0()
         .w_full()
+        .pt(px(PRIMARY_SIDEBAR_CONTENT_TOP_INSET))
         .flex()
         .flex_col()
         .items_center()

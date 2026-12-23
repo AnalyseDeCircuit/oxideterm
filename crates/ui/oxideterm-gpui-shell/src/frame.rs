@@ -40,17 +40,20 @@ impl Render for WorkspaceShell {
         let mut right = slots.right_panel;
         let mut left_rail = slots.left_rail;
         let mut right_rail = slots.right_rail;
-        let mut overlay = None;
+        let mut overlays: [Option<AnyElement>; 2] = [None, None];
         // Split groups render their strips inside the center instead of the tab bar slot.
         let toolbar = if !env.tabbar_visible {
             0.
         } else {
             env.tokens.metrics.tabbar_height
         };
-        for (physical_left, rail, panel) in [
+        for (index, (physical_left, rail, panel)) in [
             (true, &mut left_rail, &mut left),
             (false, &mut right_rail, &mut right),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             if panel.floating {
                 let icons = chrome(rail.take()).map(|icons| {
                     // Separate the floating icon column from the panel header so its
@@ -75,34 +78,56 @@ impl Render for WorkspaceShell {
                         .child(drawer)
                         .into_any_element()
                 });
-                overlay = Some(
+                let surface = oxideterm_gpui_ui::surface::material_surface(
+                    &env.tokens,
+                    div()
+                        .size_full()
+                        .when(physical_left, |layer| layer.border_r_1())
+                        .when(!physical_left, |layer| layer.border_l_1())
+                        .border_color(gpui::rgb(env.tokens.ui.border))
+                        .flex()
+                        .flex_row()
+                        .shadow_lg(),
+                    oxideterm_gpui_ui::surface::MaterialRole::Popover,
+                )
+                .children(
+                    if physical_left {
+                        [icons, drawer]
+                    } else {
+                        [drawer, icons]
+                    }
+                    .into_iter()
+                    .flatten(),
+                );
+                let animated = if let Some((motion, edge)) = panel.overlay_motion.take() {
+                    motion.animate_overlay(
+                        &env.tokens,
+                        if physical_left {
+                            "workspace-left-floating-sidebar-motion"
+                        } else {
+                            "workspace-right-floating-sidebar-motion"
+                        },
+                        panel.width,
+                        edge,
+                        surface,
+                    )
+                } else {
+                    surface.into_any_element()
+                };
+                overlays[index] = Some(
                     div()
                         .absolute()
                         .top(px(toolbar))
                         .bottom_0()
                         .w(px(panel.width))
-                        .when(physical_left, |layer| layer.left_0().border_r_1())
-                        .when(!physical_left, |layer| layer.right_0().border_l_1())
-                        .border_color(gpui::rgb(env.tokens.ui.border))
-                        .debug_selector(|| "workspace-sidebar-overlay".into())
-                        .flex()
-                        .flex_row()
-                        .occlude()
-                        .shadow_lg()
-                        .bg(gpui::rgb(env.tokens.ui.bg_elevated))
-                        .when_some(
-                            oxideterm_gpui_ui::in_app_frosted_glass_blur(16.),
-                            |layer, radius| layer.backdrop_blur(radius),
-                        )
-                        .children(
-                            if physical_left {
-                                [icons, drawer]
-                            } else {
-                                [drawer, icons]
-                            }
-                            .into_iter()
-                            .flatten(),
-                        )
+                        .when(physical_left, |layer| layer.left_0())
+                        .when(!physical_left, |layer| layer.right_0())
+                        .when(panel.floating_open, |layer| {
+                            layer
+                                .debug_selector(|| "workspace-sidebar-overlay".into())
+                                .occlude()
+                        })
+                        .child(animated)
                         .into_any_element(),
                 );
             }
@@ -145,7 +170,7 @@ impl Render for WorkspaceShell {
                     .child(center)
                     .children(chrome(right.drawer))
                     .children(chrome(right_rail))
-                    .children(overlay),
+                    .children(overlays.into_iter().flatten()),
             )
             .children(left.handle)
             .children(right.handle)

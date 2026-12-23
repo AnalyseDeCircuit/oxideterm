@@ -86,9 +86,9 @@ impl WorkspaceApp {
             title,
             toggle,
             content,
-            self.workspace_chrome_background(theme.shell_bg()),
+            self.rail_surface_background(RailSide::Right, theme.shell_bg()),
             self.workspace_chrome_divider(),
-            self.workspace_sidebar_background(theme.shell_bg()),
+            self.rail_surface_background(RailSide::Right, theme.shell_bg()),
         );
         if self.window_background_preferences().is_some()
             || oxideterm_gpui_ui::in_app_frosted_glass_enabled()
@@ -156,8 +156,10 @@ impl WorkspaceApp {
         let sidebar = session_view::panel(
             &self.tokens,
             transition_gen,
-            self.workspace_sidebar_background(theme.shell_bg()),
-            oxideterm_gpui_ui::in_app_frosted_glass_blur(16.0),
+            self.rail_surface_background(RailSide::Left, theme.shell_bg()),
+            (!self.rails.left.floating())
+                .then(|| oxideterm_gpui_ui::in_app_frosted_glass_blur(16.0))
+                .flatten(),
             header,
             search,
             sidebar_content,
@@ -224,7 +226,7 @@ impl WorkspaceApp {
             &self.tokens,
             self.sidebar_placement_menu_target(cx),
             title_region,
-            self.workspace_chrome_background(theme.shell_bg()),
+            self.rail_surface_background(RailSide::Left, theme.shell_bg()),
             self.workspace_chrome_divider(),
         )
         .when(

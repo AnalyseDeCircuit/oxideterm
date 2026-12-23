@@ -1826,12 +1826,21 @@ impl WorkspaceApp {
         )
     }
 
+    pub(in crate::workspace) fn rail_surface_background(&self, side: RailSide, color: u32) -> Rgba {
+        if self.rails.rail(side).floating() {
+            rgba(0x00000000)
+        } else {
+            self.workspace_sidebar_background(color)
+        }
+    }
+
     pub(in crate::workspace) fn context_sidebar_content_background(&self, color: u32) -> Rgba {
-        // The context sidebar frame owns the sole full-height tint. Nested AI
-        // and Host Tools roots stay transparent so opacity cannot stack.
+        // The context sidebar frame (or floating overlay) owns the sole full-height tint.
+        // Nested AI and Host Tools roots stay transparent so opacity cannot stack.
         context_sidebar_inner_surface_background(
             color,
-            self.window_background_preferences().is_some()
+            self.rails.right.floating()
+                || self.window_background_preferences().is_some()
                 || oxideterm_gpui_ui::in_app_frosted_glass_enabled(),
         )
     }

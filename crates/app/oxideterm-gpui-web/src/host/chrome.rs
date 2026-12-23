@@ -38,6 +38,13 @@ impl Workspace {
             (self.tokens.metrics.sidebar_vibrancy_alpha.clamp(0., 1.) * 255.).round() as u32;
         oxideterm_gpui_ui::color_for_background(color, self.window_wallpaper().is_some(), alpha)
     }
+    pub(super) fn rail_fill(&self, side: RailSide, color: u32) -> Rgba {
+        if self.rails.rail(side).floating() {
+            rgba(0x00000000)
+        } else {
+            self.chrome_fill(color)
+        }
+    }
 
     pub(crate) fn shortcut(&self, id: &str, cx: &App) -> Option<String> {
         let def = self.actions.iter().find(|d| d.id == id)?;
@@ -77,7 +84,12 @@ impl Workspace {
             .into_any_element()
     }
 
-    pub(super) fn titlebar(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn titlebar(
+        &self,
+        window: &Window,
+        env: &ShellEnvironment,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let t = &self.tokens;
         let scheme = self
             .settings
@@ -125,6 +137,7 @@ impl Workspace {
             left_fill: status.into_any_element(),
             right_fill: div().flex_1().into_any_element(),
             background_tasks: None,
+            sidebar_controls: Some(self.rails.titlebar_controls(TitlebarStyle::new(t), env, cx)),
         }
         .render(
             t,
