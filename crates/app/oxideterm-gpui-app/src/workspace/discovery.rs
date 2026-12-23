@@ -63,12 +63,19 @@ impl WorkspaceApp {
     pub(in crate::workspace) fn sync_saved_ssh_tools(&mut self, cx: &mut Context<Self>) {
         let mut host_policy_changed = false;
         for node in self.node_router.node_metadata_snapshots() {
-            let Some(tools) = node
-                .origin
-                .ssh_tools_profile_id()
-                .and_then(|id| self.connection_store.get(id))
-                .map(|profile| profile.options.ssh_tools)
+            let runtime = self.node_router.runtime_store();
+            let saved = runtime
+                .host_tool_preferences(&node.id)
+                .and_then(|(id, _)| id);
+            let Some(id) = saved
+                .as_deref()
+                .or_else(|| node.origin.ssh_tools_profile_id())
             else {
+                continue;
+            };
+            let profile = self.connection_store.get(id);
+            host_policy_changed |= runtime.sync_host_tool_profile(&node.id, profile);
+            let Some(tools) = profile.map(|profile| profile.options.ssh_tools) else {
                 continue;
             };
             if !self.node_router.update_node_ssh_tools(&node.id, tools) {

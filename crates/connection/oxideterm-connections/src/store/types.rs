@@ -451,6 +451,11 @@ impl ConnectionSshTools {
 pub struct ConnectionOptions {
     #[serde(default, skip_serializing_if = "ConnectionSshTools::is_default")]
     pub ssh_tools: ConnectionSshTools,
+    #[serde(
+        default,
+        skip_serializing_if = "oxideterm_settings::HostToolOverrides::is_empty"
+    )]
+    pub host_tool_overrides: oxideterm_settings::HostToolOverrides,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub totp_credential_id: Option<String>,
     /// Overrides the SSH TCP and protocol-handshake timeout for this host.

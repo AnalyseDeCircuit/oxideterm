@@ -153,11 +153,12 @@ impl ConnectionFlowEntity {
     fn persist_ssh(
         &mut self,
         store: &mut ConnectionStore,
+        runtime: &oxideterm_ssh::NodeRuntimeStore,
         prefix: anyhow::Result<Vec<crate::form_state::NewConnectionProxyHop>>,
         i18n: &I18n,
         cx: &mut Context<Self>,
     ) -> Option<SavedConnectionRuntimeHandoff> {
-        let handoff = persist_ssh_form(self.form.form.as_mut()?, store, prefix, i18n);
+        let handoff = persist_ssh_form(self.form.form.as_mut()?, store, runtime, prefix, i18n);
         cx.notify();
         handoff
     }
@@ -1018,6 +1019,7 @@ struct SavedConnectionRuntimeHandoff {
 fn persist_ssh_form(
     form: &mut NewConnectionForm,
     store: &mut ConnectionStore,
+    runtime: &oxideterm_ssh::NodeRuntimeStore,
     prefix: anyhow::Result<Vec<crate::NewConnectionProxyHop>>,
     i18n: &I18n,
 ) -> Option<SavedConnectionRuntimeHandoff> {
@@ -1081,7 +1083,30 @@ fn persist_ssh_form(
                 AuthMethod::password_secret(take_zeroizing_secret(&mut form.password))
             }
         });
-    match store.upsert_with_runtime_secrets(request) {
+    // A draft may outlive the node, or be edited to connect to another endpoint.
+    let source = form.host_tool_source_node.as_ref().and_then(|node| {
+        let live = runtime.metadata_snapshot(node)?;
+        if live.host != request.host
+            || live.port != request.port
+            || live.username != request.username
+        {
+            return None;
+        }
+        let (owner, overrides) = runtime.host_tool_preferences(node)?;
+        owner.is_none().then_some((node, overrides))
+    });
+    let saved = match source {
+        Some((node, overrides)) => {
+            store
+                .save_temporary_ssh_profile(request, overrides)
+                .map(|saved| {
+                    runtime.sync_host_tool_profile(node, store.get(&saved.0.id));
+                    saved
+                })
+        }
+        None => store.upsert_with_runtime_secrets(request),
+    };
+    match saved {
         Ok((connection, secrets)) => Some(SavedConnectionRuntimeHandoff {
             connection_id: connection.id,
             secrets,
@@ -1095,6 +1120,64 @@ fn persist_ssh_form(
             None
         }
     }
+}
+
+#[test]
+fn saving_a_temporary_node_binds_host_tool_overrides_only_to_its_new_profile() {
+    use oxideterm_settings::{HostToolChange, HostToolId};
+    use oxideterm_ssh::{NodeId, NodeRouter, SshConnectionRegistry};
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("connections.json");
+    let mut store = ConnectionStore::load(&path).unwrap();
+    let router = NodeRouter::new(SshConnectionRegistry::default());
+    let runtime = router.runtime_store();
+    let node = NodeId::new("temporary");
+    let i18n = I18n::default();
+    let mut config = SshConfig {
+        host: "compile.test".into(),
+        username: "ops".into(),
+        auth: AuthMethod::Agent,
+        ..Default::default()
+    };
+    config
+        .host_tool_preferences
+        .1
+        .set(HostToolId::Gpu, HostToolChange::Enabled(Some(false)))
+        .unwrap();
+    router.upsert_node(node.clone(), config);
+    let mut changed = form_for_runtime_node(&router, &node, "Different", true, &i18n).unwrap();
+    changed.host = "other.test".into();
+    let other =
+        persist_ssh_form(&mut changed, &mut store, &runtime, Ok(Vec::new()), &i18n).unwrap();
+    assert!(
+        store
+            .get(&other.connection_id)
+            .unwrap()
+            .options
+            .host_tool_overrides
+            .is_empty()
+    );
+    assert!(runtime.host_tool_preferences(&node).unwrap().0.is_none());
+
+    let mut form = form_for_runtime_node(&router, &node, "Build", true, &i18n).unwrap();
+    let saved = persist_ssh_form(&mut form, &mut store, &runtime, Ok(Vec::new()), &i18n).unwrap();
+    let (owner, _) = runtime.host_tool_preferences(&node).unwrap();
+    assert_eq!(owner.as_deref(), Some(saved.connection_id.as_str()));
+    store
+        .rename_connection(&saved.connection_id, "Renamed".into())
+        .unwrap();
+    let reloaded = ConnectionStore::load_read_only(&path).unwrap();
+    let profile = reloaded.get(&saved.connection_id).unwrap();
+    assert_eq!(profile.name, "Renamed");
+    assert_eq!(
+        profile
+            .options
+            .host_tool_overrides
+            .get(HostToolId::Gpu)
+            .enabled,
+        Some(false)
+    );
 }
 
 pub fn prepare_ssh_profile_update(

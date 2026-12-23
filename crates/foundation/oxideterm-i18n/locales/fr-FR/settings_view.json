@@ -1434,8 +1434,8 @@
         "never": "Ne jamais retirer automatiquement"
       },
       "host_tools": {
-        "title": "Interrogation des outils hôte",
-        "description": "Configurez indépendamment l'intervalle de chaque outil de surveillance et de diagnostic hôte. Les intervalles ralentissent automatiquement lorsque la fenêtre est inactive.",
+        "title": "Réglages par défaut des outils hôte",
+        "description": "Choisissez les outils activés par défaut et leur fréquence d’actualisation. Ajustez ces réglages pour chaque hôte dans la barre latérale.",
         "monitor_interval": "Moniteur système",
         "monitor_interval_hint": "Intervalle d'échantillonnage pour le CPU, la mémoire, le réseau et les disques.",
         "gpu_interval": "Moniteur GPU / NPU",
@@ -1443,7 +1443,7 @@
         "processes_interval": "Processus",
         "processes_interval_hint": "Intervalle d'échantillonnage pour la liste des processus en direct.",
         "container_interval": "Conteneurs",
-        "container_interval_hint": "Intervalle d'actualisation en arrière-plan pour les conteneurs Docker, Podman et nerdctl.",
+        "container_interval_hint": "Intervalle d’actualisation de la liste lorsque l’outil Conteneurs est visible.",
         "services_interval": "Services",
         "services_interval_hint": "Intervalle d'actualisation automatique facultatif lorsque le panneau Services est visible.",
         "logs_interval": "Journaux",
@@ -1452,7 +1452,7 @@
         "ports_interval_hint": "Intervalle d'actualisation automatique facultatif lorsque le panneau Ports est visible.",
         "filesystems_interval": "Systèmes de fichiers",
         "filesystems_interval_hint": "Intervalle d'actualisation automatique facultatif lorsque le panneau Systèmes de fichiers est visible.",
-        "manual": "Désactivé (Manuel)",
+        "manual": "Manuel",
         "seconds": "Toutes les {{seconds}} s"
       },
       "idle_timeout": {

@@ -180,12 +180,6 @@ pub(crate) fn monitor_connection_display_label(
     }
 }
 
-pub fn monitor_connection_can_switch(connections: &[MonitorConnectionOption]) -> bool {
-    // A single Host Tools connection is already identified by the monitor and
-    // process headers. Only expose switch affordances when another host exists.
-    connections.len() > 1
-}
-
 pub(crate) fn host_process_table_uses_separate_user_column(sidebar_width: f32) -> bool {
     // The default Host Tools sidebar is too narrow for Program/User/PID/CPU/Mem
     // plus action affordances. Keep User and PID on the metadata line until the

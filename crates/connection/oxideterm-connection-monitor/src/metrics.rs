@@ -269,11 +269,21 @@ pub fn parse_resource_metrics(
     previous: Option<&PreviousResourceSample>,
     timestamp_ms: u64,
 ) -> ResourceMetrics {
+    parse_resource_sample(output, previous, timestamp_ms).0
+}
+
+/// A valid auxiliary section is useful to readers, but cannot prove that the
+/// requested system sample succeeded.
+pub(crate) fn parse_resource_sample(
+    output: &str,
+    previous: Option<&PreviousResourceSample>,
+    timestamp_ms: u64,
+) -> (ResourceMetrics, bool) {
     let system_info = parse_system_info(output);
     if extract_section(output, "UNSUPPORTED").is_some() {
         let mut metrics = ResourceMetrics::empty(timestamp_ms, MetricsSource::Unsupported);
         metrics.system_info = system_info;
-        return metrics;
+        return (metrics, false);
     }
 
     let cpu_snap = parse_cpu_snapshot(output);
@@ -417,43 +427,50 @@ pub fn parse_resource_metrics(
         (true, _, _, _) | (_, true, _, _) | (_, _, true, _) | (_, _, _, true) => {
             MetricsSource::Partial
         }
-        _ if has_auxiliary_metrics => MetricsSource::Partial,
         _ => MetricsSource::RttOnly,
     };
-
-    ResourceMetrics {
-        timestamp_ms,
-        system_info,
-        cpu_percent,
-        memory_used,
-        memory_total,
-        memory_percent,
-        memory_buffers,
-        memory_cached,
-        swap_used,
-        swap_total,
-        swap_percent,
-        disk_used,
-        disk_total,
-        disk_percent,
-        disk_read_bytes_per_sec,
-        disk_write_bytes_per_sec,
-        load_avg_1: load.map(|(one, _, _)| one),
-        load_avg_5: load.map(|(_, five, _)| five),
-        load_avg_15: load.map(|(_, _, fifteen)| fifteen),
-        cpu_cores: nproc,
-        cpu_per_core,
-        disks,
-        net_rx_bytes_per_sec: net_rx_rate,
-        net_tx_bytes_per_sec: net_tx_rate,
-        net_interfaces,
-        gpus,
-        top_processes,
-        docker,
-        services,
-        ssh_rtt_ms: None,
-        source,
-    }
+    let system_available = source != MetricsSource::RttOnly;
+    let source = if !system_available && has_auxiliary_metrics {
+        MetricsSource::Partial
+    } else {
+        source
+    };
+    (
+        ResourceMetrics {
+            timestamp_ms,
+            system_info,
+            cpu_percent,
+            memory_used,
+            memory_total,
+            memory_percent,
+            memory_buffers,
+            memory_cached,
+            swap_used,
+            swap_total,
+            swap_percent,
+            disk_used,
+            disk_total,
+            disk_percent,
+            disk_read_bytes_per_sec,
+            disk_write_bytes_per_sec,
+            load_avg_1: load.map(|(one, _, _)| one),
+            load_avg_5: load.map(|(_, five, _)| five),
+            load_avg_15: load.map(|(_, _, fifteen)| fifteen),
+            cpu_cores: nproc,
+            cpu_per_core,
+            disks,
+            net_rx_bytes_per_sec: net_rx_rate,
+            net_tx_bytes_per_sec: net_tx_rate,
+            net_interfaces,
+            gpus,
+            top_processes,
+            docker,
+            services,
+            ssh_rtt_ms: None,
+            source,
+        },
+        system_available,
+    )
 }
 
 pub fn parse_system_info(output: &str) -> Option<ResourceSystemInfo> {
@@ -564,7 +581,7 @@ pub fn push_history(history: &mut Vec<ResourceMetrics>, metrics: ResourceMetrics
     }
 }
 
-fn extract_section<'a>(output: &'a str, marker: &str) -> Option<&'a str> {
+pub(crate) fn extract_section<'a>(output: &'a str, marker: &str) -> Option<&'a str> {
     let start_marker = format!("==={marker}===");
     let mut section_start = None;
     let mut offset = 0;

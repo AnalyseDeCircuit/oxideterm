@@ -154,6 +154,9 @@ pub struct GpuSummary {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct GpuUpdate {
+    /// The connection ID alone cannot distinguish a replacement sampler for the same host.
+    #[cfg(not(target_family = "wasm"))]
+    pub task_id: tokio::task::Id,
     pub connection_id: String,
     pub snapshot: GpuSnapshot,
 }

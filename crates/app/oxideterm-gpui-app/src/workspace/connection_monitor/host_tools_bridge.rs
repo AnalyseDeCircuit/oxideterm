@@ -48,34 +48,92 @@ impl WorkspaceApp {
                 .is_some_and(|node_id| self.ssh_nodes.contains_key(&node_id))
     }
 
-    pub(in crate::workspace) fn set_host_tool_monitoring_enabled(
+    pub(in crate::workspace) fn update_host_tool_preference(
         &mut self,
+        id: &str,
+        profile: Option<&str>,
         tool: ContextSidebarTool,
-        enabled: bool,
+        change: oxideterm_settings::HostToolChange,
         cx: &mut Context<Self>,
-    ) {
-        self.edit_settings(
-            move |settings| tool.set_monitoring_enabled(&mut settings.host_tools, enabled),
-            cx,
-        );
-        let clear_ime = self
-            .host_tools
-            .update(cx, |host, cx| host.monitoring_toggled(tool, enabled, cx));
-        if clear_ime {
+    ) -> anyhow::Result<()> {
+        let host = self.host_tools.read(cx);
+        if host.active_tool() != tool || !host.visibility.sidebar_is_visible() {
+            return Ok(());
+        }
+        let selected = host.selected_connection_id() == Some(id);
+        let valid_target = if selected {
+            host.selected_host_config_id().as_deref() == profile
+        } else {
+            host.selector_open()
+                && host
+                    .monitor_connections()
+                    .iter()
+                    .any(|row| row.connection_id == id)
+        };
+        if !valid_target {
+            return Ok(());
+        }
+        let redis_was_enabled = host.monitoring.redis_enabled;
+        if id == LOCAL_HOST_CONNECTION_ID {
+            if profile.is_some() {
+                return Ok(());
+            }
+            let previous = self.settings_store.settings().local_host_tools.clone();
+            if !self
+                .settings_store
+                .settings_mut()
+                .local_host_tools
+                .set(tool.into(), change)?
+            {
+                return Ok(());
+            }
+            if let Err(error) = self.settings_store.save() {
+                self.settings_store.settings_mut().local_host_tools = previous;
+                return Err(error.into());
+            }
+            self.settings_workspace.update(cx, |settings, _| {
+                settings.acknowledge_external_store_state()
+            });
+        } else {
+            let Some(node) = self.node_router.node_id_for_connection(id) else {
+                return Ok(());
+            };
+            let runtime = self.node_router.runtime_store();
+            if !self.node_allows_host_tools(&node)
+                || runtime
+                    .host_tool_preferences(&node)
+                    .is_none_or(|(owner, _)| owner.as_deref() != profile)
+            {
+                return Ok(());
+            }
+            if let Some(profile) = profile {
+                let changed =
+                    self.connection_store
+                        .set_host_tool_override(profile, tool.into(), change)?;
+                self.sync_saved_ssh_tools(cx);
+                if changed {
+                    self.queue_cloud_sync_dirty_refresh(cx);
+                }
+            } else if !runtime.update_temporary_host_tool(&node, id, tool.into(), change)? {
+                return Ok(());
+            }
+        }
+        if !selected {
+            // Other rows need a redraw without taking ownership of the active page's sampler.
+            let local = &self.settings_store.settings().local_host_tools;
+            self.host_tools.update(cx, |host, cx| {
+                if id == LOCAL_HOST_CONNECTION_ID {
+                    host.set_local_host_overrides(local);
+                }
+                cx.notify();
+            });
+        } else if profile.is_none() {
+            self.apply_host_tool_monitoring_settings(cx);
+        }
+        if redis_was_enabled && !self.host_tools.read(cx).monitoring.redis_enabled {
             self.clear_host_tools_composition(cx);
         }
-    }
-
-    pub(in crate::workspace) fn set_host_tool_sampling_interval(
-        &mut self,
-        tool: ContextSidebarTool,
-        secs: u64,
-        cx: &mut Context<Self>,
-    ) {
-        self.edit_settings(
-            move |settings| tool.set_sampling_interval_secs(&mut settings.host_tools, secs),
-            cx,
-        );
+        Ok(())
     }
 
     pub(in crate::workspace) fn handle_host_tools_key(
@@ -220,7 +278,6 @@ impl HostToolsPanelWindow for HostToolsWindow {
                 selectable_text: app.host_tools_text_for_entity(owner, cx),
                 sidebar_width: app.rails.right.width(),
             },
-            monitoring: settings.host_tools.clone(),
             background: app.context_sidebar_content_background(app.tokens.ui.shell_bg()),
         })
     }

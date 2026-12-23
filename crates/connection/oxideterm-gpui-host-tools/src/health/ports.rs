@@ -25,10 +25,10 @@ impl HostToolsEntity {
             );
         }
 
-        let selected_connection_id = self.selected_connection_id_owned();
-        let selected_id = selected_connection_id
-            .as_deref()
-            .unwrap_or(connections[0].connection_id.as_str());
+        let Some(selected_connection_id) = self.selected_connection_id_owned() else {
+            return div().into_any_element();
+        };
+        let selected_id = selected_connection_id.as_str();
         let snapshot = self.port_snapshot_for(selected_id);
         let rows = snapshot
             .map(|snapshot| {
@@ -66,15 +66,6 @@ impl HostToolsEntity {
                     .gap_2()
                     .border_b_1()
                     .border_color(rgba((tokens.ui.border << 8) | MONITOR_BORDER_ALPHA))
-                    .child(self.render_connection_switcher(
-                        &connections,
-                        selected_id,
-                        !self.port_snapshot_in_flight(),
-                        tokens,
-                        mono_font_family.clone(),
-                        selectable_text,
-                        cx,
-                    ))
                     .child(self.render_host_port_search(&search_ime, tokens, i18n, cx))
                     .child(self.render_host_port_filter_row(tokens, i18n, cx))
                     .child(self.render_host_port_status_row(
@@ -176,12 +167,6 @@ impl HostToolsEntity {
         let diagnostic_title = i18n.t("sidebar.host_ports.diagnostic_title");
         let diagnostic_opened_notice = i18n.t("sidebar.host_ports.toast.diagnostic_opened");
         let diagnostic_missing_notice = i18n.t("sidebar.host_ports.toast.exec_terminal_missing");
-        let interval_pill = self.render_tool_sampling_interval_pill(
-            ContextSidebarTool::Ports,
-            &selected_id,
-            tokens,
-            i18n,
-        );
         div()
             .flex()
             .items_center()
@@ -196,71 +181,42 @@ impl HostToolsEntity {
                 i18n.t("sidebar.host_ports.count_suffix"),
                 capability_label
             )))
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .children(interval_pill)
-                    .child(host_tools_tooltip_icon_button(
-                        tokens,
-                        "lucide/terminal.svg",
-                        13.0,
-                        rgb(theme.text),
-                        oxideterm_gpui_ui::button::IconButtonOptions {
-                            size: 24.0,
-                            has_background: true,
-                            background: Some(rgb(theme.bg_hover)),
-                            hover_background: Some(rgb(theme.bg_panel)),
-                            idle_opacity: 1.0,
-                            ..oxideterm_gpui_ui::button::IconButtonOptions::compact(24.0)
-                        },
-                        i18n.t("sidebar.host_ports.actions.diagnostic"),
-                        "host-port-diagnostic",
-                        true,
-                        cx.listener(move |_host_tools, _event, window, cx| {
-                            // The one-shot intent moves the generated command
-                            // without retaining the workspace or SSH node.
-                            window.dispatch_action(
-                                Box::new(HostToolsWindowRequest::new(
-                                    HostToolsWindowIntent::OpenExistingNodeTerminal {
-                                        connection_id: selected_id.clone(),
-                                        command: diagnostic_command.clone(),
-                                        title: diagnostic_title.clone(),
-                                        opened_notice: diagnostic_opened_notice.clone(),
-                                        missing_notice: diagnostic_missing_notice.clone(),
-                                    },
-                                )),
-                                cx,
-                            );
-                            cx.stop_propagation();
-                        }),
-                    ))
-                    .child(host_tools_tooltip_icon_button(
-                        tokens,
-                        "lucide/refresh-cw.svg",
-                        13.0,
-                        rgb(theme.text),
-                        oxideterm_gpui_ui::button::IconButtonOptions {
-                            size: 24.0,
-                            disabled: self.port_snapshot_in_flight(),
-                            has_background: true,
-                            background: Some(rgb(theme.bg_hover)),
-                            hover_background: Some(rgb(theme.bg_panel)),
-                            idle_opacity: 1.0,
-                            ..oxideterm_gpui_ui::button::IconButtonOptions::compact(24.0)
-                        },
-                        i18n.t("sidebar.host_ports.actions.refresh"),
-                        "host-port-refresh",
-                        true,
-                        cx.listener(move |host_tools, _event, _window, cx| {
-                            host_tools
-                                .request_active_tool_snapshot(HostSnapshotFeedback::Toast, cx);
-                            cx.stop_propagation();
-                        }),
-                    )),
-            )
+            .child(div().flex_none().flex().items_center().gap_1().child(
+                host_tools_tooltip_icon_button(
+                    tokens,
+                    "lucide/terminal.svg",
+                    13.0,
+                    rgb(theme.text),
+                    oxideterm_gpui_ui::button::IconButtonOptions {
+                        size: 24.0,
+                        has_background: true,
+                        background: Some(rgb(theme.bg_hover)),
+                        hover_background: Some(rgb(theme.bg_panel)),
+                        idle_opacity: 1.0,
+                        ..oxideterm_gpui_ui::button::IconButtonOptions::compact(24.0)
+                    },
+                    i18n.t("sidebar.host_ports.actions.diagnostic"),
+                    "host-port-diagnostic",
+                    true,
+                    cx.listener(move |_host_tools, _event, window, cx| {
+                        // The one-shot intent moves the generated command
+                        // without retaining the workspace or SSH node.
+                        window.dispatch_action(
+                            Box::new(HostToolsWindowRequest::new(
+                                HostToolsWindowIntent::OpenExistingNodeTerminal {
+                                    connection_id: selected_id.clone(),
+                                    command: diagnostic_command.clone(),
+                                    title: diagnostic_title.clone(),
+                                    opened_notice: diagnostic_opened_notice.clone(),
+                                    missing_notice: diagnostic_missing_notice.clone(),
+                                },
+                            )),
+                            cx,
+                        );
+                        cx.stop_propagation();
+                    }),
+                ),
+            ))
             .into_any_element()
     }
     fn render_host_port_filter_row(
@@ -1109,7 +1065,6 @@ impl HostToolsEntity {
             feedback,
             failure_fallback,
         };
-        self.host_ports.snapshot_connection_id = Some(connection_id);
         self.host_ports.running = Some(request.clone());
         self.host_ports.snapshot_in_flight = true;
         // Port capture is a user-requested troubleshooting snapshot, not a sampler.

@@ -1434,8 +1434,8 @@
         "never": "Nie automatisch entfernen"
       },
       "host_tools": {
-        "title": "Host-Tools-Abfrageintervall",
-        "description": "Abfrageintervalle für jedes Host-Überwachungs- und Diagnosewerkzeug einzeln festlegen. Bei inaktivem Fenster wird automatisch gedrosselt.",
+        "title": "Standardwerte für Host-Werkzeuge",
+        "description": "Legen Sie die standardmäßig aktiven Werkzeuge und ihre Intervalle fest. In der Seitenleiste können Sie die Werte pro Host ändern.",
         "monitor_interval": "Systemmonitor",
         "monitor_interval_hint": "Abfrageintervall für CPU-, Speicher-, Netzwerk- und Datenträgerauslastung.",
         "gpu_interval": "GPU- / NPU-Monitor",
@@ -1443,7 +1443,7 @@
         "processes_interval": "Prozesse",
         "processes_interval_hint": "Abfrageintervall für die Live-Prozessliste.",
         "container_interval": "Container",
-        "container_interval_hint": "Hintergrund-Aktualisierungsintervall für Docker-, Podman- und nerdctl-Container.",
+        "container_interval_hint": "Aktualisierungsintervall der Containerliste bei sichtbarem Container-Werkzeug.",
         "services_interval": "Dienste",
         "services_interval_hint": "Optionales Auto-Aktualisierungsintervall, solange der Bereich Dienste sichtbar ist.",
         "logs_interval": "Protokolle",
@@ -1452,7 +1452,7 @@
         "ports_interval_hint": "Optionales Auto-Aktualisierungsintervall, solange der Bereich Ports sichtbar ist.",
         "filesystems_interval": "Dateisysteme",
         "filesystems_interval_hint": "Optionales Auto-Aktualisierungsintervall, solange der Bereich Dateisysteme sichtbar ist.",
-        "manual": "Aus (Manuell)",
+        "manual": "Manuell",
         "seconds": "Alle {{seconds}} s"
       },
       "idle_timeout": {

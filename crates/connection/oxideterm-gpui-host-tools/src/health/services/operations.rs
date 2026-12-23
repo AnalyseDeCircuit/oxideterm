@@ -1,26 +1,6 @@
 use super::*;
 
 impl HostToolsEntity {
-    pub(super) fn request_service_snapshot_from_ui(
-        &mut self,
-        connection_id: String,
-        cx: &mut Context<Self>,
-    ) {
-        self.reset_poll_failures(cx);
-        let (Some(runtime), Some(messages)) =
-            (self.lifecycle_runtime.clone(), self.messages.as_ref())
-        else {
-            return;
-        };
-        self.request_service_snapshot(
-            connection_id,
-            runtime,
-            messages.service_connection_missing.clone(),
-            messages.service_action_failed.clone(),
-            cx,
-        );
-    }
-
     pub(super) fn request_service_action_from_ui(
         &mut self,
         connection_id: String,
@@ -218,7 +198,6 @@ impl HostToolsEntity {
         {
             self.host_services.snapshot = None;
         }
-        self.host_services.snapshot_connection_id = Some(request.connection_id.clone());
         self.host_services.snapshot_running = Some(request.clone());
         self.host_services.snapshot_in_flight = true;
         let spawned = self.spawn_service_snapshot_capture(
@@ -422,6 +401,9 @@ impl HostToolsEntity {
             return;
         }
         self.host_services.action_running = None;
+        let Some(succeeded) = Self::confirmed_action_outcome(delivery.result, cx) else {
+            return;
+        };
         let HostServiceActionRequest {
             connection_id,
             description,
@@ -430,7 +412,7 @@ impl HostToolsEntity {
         cx.emit(HostToolsEvent::ShowNotice(
             HostToolsNotice::ServiceActionFinished {
                 description,
-                succeeded: delivery.result.unwrap_or(false),
+                succeeded,
             },
         ));
         self.refresh_service_snapshot_after_action(connection_id, cx);
@@ -442,27 +424,11 @@ impl HostToolsEntity {
         connection_id: String,
         cx: &mut Context<Self>,
     ) {
-        if !self.monitoring.services_enabled
-            || self.selected_connection_id() != Some(connection_id.as_str())
-            || !self.visibility.sidebar_is_visible()
-            || self.active_tool() != ContextSidebarTool::Services
+        if self.selected_connection_id() == Some(connection_id.as_str())
+            && self.active_tool() == ContextSidebarTool::Services
         {
-            return;
+            self.request_active_tool_snapshot(HostSnapshotFeedback::Silent, cx);
         }
-        let (Some(runtime), Some(messages)) =
-            (self.lifecycle_runtime.clone(), self.messages.as_ref())
-        else {
-            return;
-        };
-        let connection_fallback = messages.service_connection_missing.clone();
-        let failure_fallback = messages.service_action_failed.clone();
-        self.request_service_snapshot(
-            connection_id,
-            runtime,
-            connection_fallback,
-            failure_fallback,
-            cx,
-        );
     }
 
     pub(in crate::health) fn request_service_logs(

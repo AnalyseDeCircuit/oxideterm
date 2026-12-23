@@ -3,6 +3,7 @@ pub struct NodeRuntimeStore {
     nodes: Arc<LazyLock<DashMap<NodeId, NodeRuntimeEntry>>>,
     root_ids: Arc<parking_lot::RwLock<Vec<NodeId>>>,
     connection_nodes: ConnectionNodeBindings,
+    host_tool_defaults: Arc<parking_lot::RwLock<oxideterm_settings::HostToolsSettings>>,
 }
 
 impl NodeRuntimeStore {
@@ -602,6 +603,79 @@ impl NodeRuntimeStore {
         Some(tools)
     }
 
+    pub fn set_host_tool_defaults(&self, defaults: &oxideterm_settings::HostToolsSettings) {
+        self.host_tool_defaults.write().clone_from(defaults);
+    }
+
+    pub fn host_tool_preferences(
+        &self,
+        node: &NodeId,
+    ) -> Option<(Option<String>, oxideterm_settings::HostToolOverrides)> {
+        Some(self.node_ref(node)?.config.host_tool_preferences.clone())
+    }
+
+    /// A removed profile leaves its last explicit settings with the live session.
+    pub fn sync_host_tool_profile(
+        &self,
+        node: &NodeId,
+        profile: Option<&oxideterm_connections::SavedConnection>,
+    ) -> bool {
+        let Some(mut entry) = self.nodes.get_mut(node) else {
+            return false;
+        };
+        let (owner, overrides) = &mut entry.config.host_tool_preferences;
+        let Some(profile) = profile else {
+            return owner.take().is_some();
+        };
+        if owner.as_deref() == Some(&profile.id)
+            && overrides == &profile.options.host_tool_overrides
+        {
+            return false;
+        }
+        *owner = Some(profile.id.clone());
+        overrides.clone_from(&profile.options.host_tool_overrides);
+        true
+    }
+
+    pub fn update_temporary_host_tool(
+        &self,
+        node: &NodeId,
+        connection_id: &str,
+        tool: oxideterm_settings::HostToolId,
+        change: oxideterm_settings::HostToolChange,
+    ) -> anyhow::Result<bool> {
+        let Some(mut entry) = self.nodes.get_mut(node) else {
+            return Ok(false);
+        };
+        if entry.connection_id.as_deref() != Some(connection_id)
+            || !entry.config.ssh_tools.host_tools
+            || entry.config.host_tool_preferences.0.is_some()
+        {
+            return Ok(false);
+        }
+        entry.config.host_tool_preferences.1.set(tool, change)
+    }
+
+    /// Independent queries share authorization and preferences, never a page retry budget.
+    pub fn host_tool_settings(
+        &self,
+        node: &NodeId,
+    ) -> Option<oxideterm_settings::HostToolsSettings> {
+        let entry = self.node_ref(node)?;
+        if !entry.config.ssh_tools.host_tools
+            || entry
+                .config
+                .discovery_origin
+                .as_ref()
+                .is_some_and(|o| !o.allows_asset_channels())
+        {
+            return None;
+        }
+        let mut settings = self.host_tool_defaults.read().clone();
+        entry.config.host_tool_preferences.1.apply_to(&mut settings);
+        Some(settings)
+    }
+
     pub fn update_node_ssh_tools(
         &self,
         node_id: &NodeId,
@@ -1047,6 +1121,9 @@ impl NodeRuntimeStore {
     }
 
     fn clear_disconnected_route(&self, node_id: &NodeId, route: &mut NodeRuntimeEntry) {
+        if route.config.host_tool_preferences.0.is_none() {
+            route.config.host_tool_preferences.1 = Default::default();
+        }
         if let Some(connection_id) = route.connection_id.take() {
             self.connection_nodes.unbind(&connection_id, node_id);
         }

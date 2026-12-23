@@ -9,7 +9,7 @@ use oxideterm_connections::{
 };
 use oxideterm_forwarding::{ForwardingRegistry, PersistedForwardDto};
 use oxideterm_settings::{
-    PersistedSettings, SettingsStore, export_oxide_settings_snapshot_json,
+    HostToolOverrides, PersistedSettings, SettingsStore, export_oxide_settings_snapshot_json,
     merge_oxide_settings_snapshot, migrate_legacy_theme_selection,
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::model::PrivateJson;
-use super::{FieldValue, ResourceKind, SyncField, SyncResource, SyncValues};
+use super::{FieldValue, HostToolField, ResourceKind, SyncField, SyncResource, SyncValues};
 use crate::{
     OXIDE_APP_SETTINGS_SECTION_IDS, SyncScope, operation::StructuredUploadItemFilter,
     plugin_settings,
@@ -526,9 +526,19 @@ impl ConfigurationView {
     ) -> Result<ResolvedConnectionConfiguration> {
         let now = chrono::Utc::now().to_rfc3339();
         let mut records = Vec::new();
+        let mut overrides = BTreeMap::<&str, HostToolOverrides>::new();
+        for (field, value) in values {
+            if let Some(preference) = field.host_tool_field()? {
+                let (tool, change) = preference.decode(value)?;
+                overrides
+                    .entry(&field.resource.id)
+                    .or_default()
+                    .set(tool, change)?;
+            }
+        }
         for resource in active_resources(values, ResourceKind::Connection)? {
             let mut value = self.record(&resource, values)?;
-            let options = value
+            let mut options: Option<oxideterm_connections::ConnectionOptions> = value
                 .0
                 .as_object_mut()
                 .unwrap()
@@ -536,6 +546,16 @@ impl ConfigurationView {
                 .map(serde_json::from_value)
                 .transpose()
                 .map_err(|_| anyhow::anyhow!("Invalid resolved connection options"))?;
+            if let Some(options) = &mut options {
+                anyhow::ensure!(
+                    options.host_tool_overrides.is_empty(),
+                    "Duplicate host tool sync source"
+                );
+                options.host_tool_overrides =
+                    overrides.remove(resource.id.as_str()).unwrap_or_default();
+            } else if overrides.contains_key(resource.id.as_str()) {
+                anyhow::bail!("Host tool preferences require connection options");
+            }
             let payload = serde_json::from_value(value.0.clone())
                 .map_err(|_| anyhow::anyhow!("Invalid resolved connection configuration"))?;
             records.push(SavedConnectionSyncRecord {
@@ -685,6 +705,25 @@ impl ConfigurationView {
             if let Some(display) = object.remove(*name) {
                 let display = PrivateJson(display);
                 self.put(&resource, name, &display.0)?;
+            }
+        }
+        // The connection keeps ownership of the fields, but unrelated edits
+        // must not turn a polling change into a conflict on all SSH options.
+        if kind == ResourceKind::Connection
+            && let Some(preferences) = object
+                .get_mut("options")
+                .and_then(Value::as_object_mut)
+                .and_then(|options| options.remove("host_tool_overrides"))
+        {
+            let overrides: HostToolOverrides = serde_json::from_value(preferences)
+                .map_err(|_| anyhow::anyhow!("Invalid host tool overrides"))?;
+            for (tool, preference) in overrides.iter() {
+                if let Some(enabled) = preference.enabled {
+                    self.put(&resource, &HostToolField::Enabled(tool).group(), &enabled)?;
+                }
+                if let Some(secs) = preference.interval_secs {
+                    self.put(&resource, &HostToolField::IntervalSecs(tool).group(), &secs)?;
+                }
             }
         }
         self.put(&resource, "configuration", &value.0)

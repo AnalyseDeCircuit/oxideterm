@@ -14,8 +14,7 @@ impl HostToolsEntity {
         selectable_text: &HostToolsText,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let connections = self.monitor_connections();
-        let Some(first) = connections.first() else {
+        let Some(selected_id) = self.selected_connection_id() else {
             return host_tools_center_state(
                 "lucide/wifi-off.svg",
                 tokens.ui.text_muted,
@@ -24,26 +23,8 @@ impl HostToolsEntity {
                 cx,
             );
         };
-        let selected_id = self
-            .selected_connection_id()
-            .unwrap_or(first.connection_id.as_str());
-        let connection_switcher = self.render_connection_switcher(
-            &connections,
-            selected_id,
-            !self.host_filesystems.refresh_in_flight(),
-            tokens,
-            mono_font_family.clone(),
-            selectable_text,
-            cx,
-        );
         let owner = cx.entity().downgrade();
         let action_i18n = i18n.clone();
-        let interval_pill = self.render_tool_sampling_interval_pill(
-            ContextSidebarTool::Filesystems,
-            selected_id,
-            tokens,
-            i18n,
-        );
         FilesystemPanelView {
             state: &self.host_filesystems,
             connection_id: selected_id,
@@ -52,7 +33,6 @@ impl HostToolsEntity {
             tokens,
             i18n,
             mono_font_family,
-            interval_pill,
             render_status: &|icon, color, label, cx| {
                 let icon = match icon {
                     FilesystemStatusIcon::Drive => "lucide/hard-drive.svg",
@@ -66,7 +46,7 @@ impl HostToolsEntity {
                 });
             }),
         }
-        .render(connection_switcher, cx)
+        .render(cx)
     }
 
     fn handle_filesystem_action(
@@ -96,9 +76,6 @@ impl HostToolsEntity {
             FilesystemAction::ToggleRow(index) => {
                 self.host_filesystems.toggle_expanded(index);
                 cx.notify();
-            }
-            FilesystemAction::Refresh => {
-                self.request_active_tool_snapshot(HostSnapshotFeedback::Toast, cx)
             }
             FilesystemAction::CopyPath(path) => self.copy_host_filesystem_path(path, cx),
             FilesystemAction::OpenDiagnostic(connection_id) => {

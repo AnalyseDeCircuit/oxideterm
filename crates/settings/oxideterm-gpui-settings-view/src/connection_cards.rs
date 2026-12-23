@@ -4,7 +4,7 @@ use crate::{
     components::SettingsControls,
     select_menu::{connection_duration_label, host_tools_sampling_interval_label},
 };
-use gpui::{AnyElement, App};
+use gpui::{AnyElement, App, div, prelude::*};
 use oxideterm_settings::PersistedSettings;
 use oxideterm_settings_model::SettingsSectionId;
 impl SettingsControls<'_> {
@@ -87,68 +87,138 @@ impl SettingsControls<'_> {
             ConnectionsHostTools => {
                 let host_tools = &self.settings.host_tools;
                 let width = self.tokens.metrics.settings_select_width;
-                let rows = [
-                    (
+                let row = |label: &'static str,
+                           hint: &'static str,
+                           interval: Option<(SettingsSelect, u64)>,
+                           enabled: bool,
+                           setter: fn(&mut PersistedSettings, bool)| {
+                    // An explicitly enabled host can still inherit a disabled tool's default interval.
+                    let control = div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .when_some(interval, |row, (id, secs)| {
+                            row.child(self.settings_select_control(
+                                id,
+                                host_tools_sampling_interval_label(secs, self.i18n),
+                                false,
+                                Some(width),
+                                cx,
+                            ))
+                        })
+                        .child(self.toggle_control(label, enabled, setter, self.dispatch.clone()));
+                    self.setting_row(label, hint, control.into_any_element(), cx)
+                };
+                let rows = vec![
+                    row(
                         "settings_view.connections.host_tools.monitor_interval",
                         "settings_view.connections.host_tools.monitor_interval_hint",
-                        SettingsSelect::MonitorSamplingInterval,
-                        host_tools.monitor_sampling_interval_secs,
+                        Some((
+                            SettingsSelect::MonitorSamplingInterval,
+                            host_tools.monitor_sampling_interval_secs,
+                        )),
+                        host_tools.monitor_enabled,
+                        |settings, enabled| settings.host_tools.monitor_enabled = enabled,
                     ),
-                    (
+                    row(
                         "settings_view.connections.host_tools.gpu_interval",
                         "settings_view.connections.host_tools.gpu_interval_hint",
-                        SettingsSelect::GpuSamplingInterval,
-                        host_tools.gpu_sampling_interval_secs,
+                        Some((
+                            SettingsSelect::GpuSamplingInterval,
+                            host_tools.gpu_sampling_interval_secs,
+                        )),
+                        host_tools.gpu_enabled,
+                        |settings, enabled| settings.host_tools.gpu_enabled = enabled,
                     ),
-                    (
+                    row(
                         "settings_view.connections.host_tools.processes_interval",
                         "settings_view.connections.host_tools.processes_interval_hint",
-                        SettingsSelect::ProcessesSamplingInterval,
-                        host_tools.processes_sampling_interval_secs,
+                        Some((
+                            SettingsSelect::ProcessesSamplingInterval,
+                            host_tools.processes_sampling_interval_secs,
+                        )),
+                        host_tools.processes_enabled,
+                        |settings, enabled| settings.host_tools.processes_enabled = enabled,
                     ),
-                    (
+                    row(
                         "settings_view.connections.host_tools.container_interval",
                         "settings_view.connections.host_tools.container_interval_hint",
-                        SettingsSelect::ContainerSamplingInterval,
-                        host_tools.container_sampling_interval_secs,
+                        Some((
+                            SettingsSelect::ContainerSamplingInterval,
+                            host_tools.container_sampling_interval_secs,
+                        )),
+                        host_tools.docker_enabled,
+                        |settings, enabled| settings.host_tools.docker_enabled = enabled,
                     ),
-                    (
+                    row(
                         "settings_view.connections.host_tools.services_interval",
                         "settings_view.connections.host_tools.services_interval_hint",
-                        SettingsSelect::ServicesSamplingInterval,
-                        host_tools.services_sampling_interval_secs,
+                        Some((
+                            SettingsSelect::ServicesSamplingInterval,
+                            host_tools.services_sampling_interval_secs,
+                        )),
+                        host_tools.services_enabled,
+                        |settings, enabled| settings.host_tools.services_enabled = enabled,
                     ),
-                    (
+                    row(
                         "settings_view.connections.host_tools.logs_interval",
                         "settings_view.connections.host_tools.logs_interval_hint",
-                        SettingsSelect::LogsSamplingInterval,
-                        host_tools.logs_sampling_interval_secs,
+                        Some((
+                            SettingsSelect::LogsSamplingInterval,
+                            host_tools.logs_sampling_interval_secs,
+                        )),
+                        host_tools.logs_enabled,
+                        |settings, enabled| settings.host_tools.logs_enabled = enabled,
                     ),
-                    (
+                    row(
                         "settings_view.connections.host_tools.ports_interval",
                         "settings_view.connections.host_tools.ports_interval_hint",
-                        SettingsSelect::PortsSamplingInterval,
-                        host_tools.ports_sampling_interval_secs,
+                        Some((
+                            SettingsSelect::PortsSamplingInterval,
+                            host_tools.ports_sampling_interval_secs,
+                        )),
+                        host_tools.ports_enabled,
+                        |settings, enabled| settings.host_tools.ports_enabled = enabled,
                     ),
-                    (
+                    row(
                         "settings_view.connections.host_tools.filesystems_interval",
                         "settings_view.connections.host_tools.filesystems_interval_hint",
-                        SettingsSelect::FilesystemsSamplingInterval,
-                        host_tools.filesystems_sampling_interval_secs,
+                        Some((
+                            SettingsSelect::FilesystemsSamplingInterval,
+                            host_tools.filesystems_sampling_interval_secs,
+                        )),
+                        host_tools.filesystems_enabled,
+                        |settings, enabled| settings.host_tools.filesystems_enabled = enabled,
                     ),
-                ]
-                .into_iter()
-                .map(|(label_key, hint_key, select_id, secs)| {
-                    self.select_setting_row(
-                        label_key,
-                        hint_key,
-                        select_id,
-                        host_tools_sampling_interval_label(secs, &self.i18n),
-                        width,
-                        cx,
-                    )
-                })
-                .collect();
+                    row(
+                        "sidebar.panels.tmux",
+                        "",
+                        None,
+                        host_tools.tmux_enabled,
+                        |settings, enabled| settings.host_tools.tmux_enabled = enabled,
+                    ),
+                    row(
+                        "sidebar.panels.schedules",
+                        "",
+                        None,
+                        host_tools.schedules_enabled,
+                        |settings, enabled| settings.host_tools.schedules_enabled = enabled,
+                    ),
+                    row(
+                        "sidebar.panels.packages",
+                        "",
+                        None,
+                        host_tools.packages_enabled,
+                        |settings, enabled| settings.host_tools.packages_enabled = enabled,
+                    ),
+                    row(
+                        "sidebar.panels.redis",
+                        "",
+                        None,
+                        host_tools.redis_enabled,
+                        |settings, enabled| settings.host_tools.redis_enabled = enabled,
+                    ),
+                ];
                 self.settings_card(
                     "settings_view.connections.host_tools.title",
                     "settings_view.connections.host_tools.description",

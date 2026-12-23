@@ -30,15 +30,14 @@ impl HostToolsEntity {
             );
         }
 
-        let selected_connection_id = self.selected_connection_id_owned();
-        let selected_id = selected_connection_id
-            .as_deref()
-            .unwrap_or(connections[0].connection_id.as_str());
+        let Some(selected_connection_id) = self.selected_connection_id_owned() else {
+            return div().into_any_element();
+        };
+        let selected_id = selected_connection_id.as_str();
         if self.host_tmux.mux.provider.is_some() {
             // Every non-tmux provider shares this tool's header and search box;
             // the panel below owns its own status row and tree.
             return self.render_mux_panel(
-                &connections,
                 selected_id,
                 &search_ime,
                 terminal_available,
@@ -83,15 +82,6 @@ impl HostToolsEntity {
                     .gap_2()
                     .border_b_1()
                     .border_color(rgba((tokens.ui.border << 8) | MONITOR_BORDER_ALPHA))
-                    .child(self.render_connection_switcher(
-                        &connections,
-                        selected_id,
-                        !self.tmux_snapshot_in_flight(),
-                        tokens,
-                        mono_font_family.clone(),
-                        selectable_text,
-                        cx,
-                    ))
                     .child(provider_tabs)
                     .child(self.render_host_tmux_search(&search_ime, tokens, i18n, cx))
                     .child(self.render_host_tmux_status_row(
@@ -211,64 +201,36 @@ impl HostToolsEntity {
                 i18n.t("sidebar.host_tmux.count_suffix"),
                 capability_label
             )))
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(host_tools_tooltip_icon_button(
-                        tokens,
-                        "lucide/plus.svg",
-                        13.0,
-                        rgb(theme.text),
-                        oxideterm_gpui_ui::button::IconButtonOptions {
-                            size: 24.0,
-                            has_background: true,
-                            background: Some(rgb(theme.bg_hover)),
-                            hover_background: Some(rgb(theme.bg_panel)),
-                            idle_opacity: 1.0,
-                            ..oxideterm_gpui_ui::button::IconButtonOptions::compact(24.0)
-                        },
-                        i18n.t("sidebar.host_tmux.actions.new_session"),
-                        "host-tmux-new-session",
-                        true,
-                        cx.listener(move |host_tools, _event, window, cx| {
-                            host_tools.dispatch_tmux_new_session_terminal(
-                                connection_id_for_terminal.clone(),
-                                new_session_title.clone(),
-                                opened_notice.clone(),
-                                missing_notice.clone(),
-                                window,
-                                cx,
-                            );
-                            cx.stop_propagation();
-                        }),
-                    ))
-                    .child(host_tools_tooltip_icon_button(
-                        tokens,
-                        "lucide/refresh-cw.svg",
-                        13.0,
-                        rgb(theme.text),
-                        oxideterm_gpui_ui::button::IconButtonOptions {
-                            size: 24.0,
-                            disabled: self.tmux_snapshot_in_flight(),
-                            has_background: true,
-                            background: Some(rgb(theme.bg_hover)),
-                            hover_background: Some(rgb(theme.bg_panel)),
-                            idle_opacity: 1.0,
-                            ..oxideterm_gpui_ui::button::IconButtonOptions::compact(24.0)
-                        },
-                        i18n.t("sidebar.host_tmux.actions.refresh"),
-                        "host-tmux-refresh",
-                        true,
-                        cx.listener(move |host_tools, _event, _window, cx| {
-                            host_tools
-                                .request_active_tool_snapshot(HostSnapshotFeedback::Toast, cx);
-                            cx.stop_propagation();
-                        }),
-                    )),
-            )
+            .child(div().flex_none().flex().items_center().gap_1().child(
+                host_tools_tooltip_icon_button(
+                    tokens,
+                    "lucide/plus.svg",
+                    13.0,
+                    rgb(theme.text),
+                    oxideterm_gpui_ui::button::IconButtonOptions {
+                        size: 24.0,
+                        has_background: true,
+                        background: Some(rgb(theme.bg_hover)),
+                        hover_background: Some(rgb(theme.bg_panel)),
+                        idle_opacity: 1.0,
+                        ..oxideterm_gpui_ui::button::IconButtonOptions::compact(24.0)
+                    },
+                    i18n.t("sidebar.host_tmux.actions.new_session"),
+                    "host-tmux-new-session",
+                    true,
+                    cx.listener(move |host_tools, _event, window, cx| {
+                        host_tools.dispatch_tmux_new_session_terminal(
+                            connection_id_for_terminal.clone(),
+                            new_session_title.clone(),
+                            opened_notice.clone(),
+                            missing_notice.clone(),
+                            window,
+                            cx,
+                        );
+                        cx.stop_propagation();
+                    }),
+                ),
+            ))
             .into_any_element()
     }
 

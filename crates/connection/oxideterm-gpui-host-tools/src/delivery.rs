@@ -6,6 +6,29 @@ pub(crate) enum HostToolsSamplerDelivery {
     ProfilerChanged,
 }
 
+// Workers keep the epoch they started with while a result waits in the queue.
+#[derive(Clone)]
+pub(crate) struct HostDeliverySender {
+    channel: workspace_delivery::ActiveDeliverySender<(u64, HostToolsReliableDelivery)>,
+    epoch: u64,
+}
+impl HostDeliverySender {
+    pub(crate) fn new(
+        channel: workspace_delivery::ActiveDeliverySender<(u64, HostToolsReliableDelivery)>,
+    ) -> Self {
+        Self { channel, epoch: 0 }
+    }
+    pub(crate) fn invalidate_reads(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
+    }
+    pub(crate) fn send(
+        &self,
+        item: HostToolsReliableDelivery,
+    ) -> Result<(), std::sync::mpsc::SendError<(u64, HostToolsReliableDelivery)>> {
+        self.channel.send((self.epoch, item))
+    }
+}
+
 pub(crate) enum HostToolsReliableDelivery {
     // Command output stays inside the Entity-owned delivery queue and never
     // crosses the typed GPUI event boundary or a Debug formatter.
@@ -35,6 +58,37 @@ pub(crate) enum HostToolsReliableDelivery {
     ScheduleSnapshot(HostScheduleSnapshotDelivery),
     ScheduleLogs(HostScheduleLogsDelivery),
     ScheduleAction(HostScheduleActionDelivery),
+}
+
+impl HostToolsReliableDelivery {
+    fn discard_replaced_read(&mut self) -> bool {
+        use HostToolsReliableDelivery::*;
+        let result = match self {
+            ContainerCapture(d) => &mut d.result,
+            ServiceSnapshot(d) => &mut d.result,
+            ServiceLogs(d) => &mut d.result,
+            TmuxSnapshot(d) => &mut d.result,
+            MuxSnapshot(d) => &mut d.result,
+            MuxDetail(d) => &mut d.result,
+            MuxRead(d) => &mut d.result,
+            LogSnapshot(d) => &mut d.result,
+            PortSnapshot(d) => &mut d.result,
+            RedisSnapshot(d) => &mut d.result,
+            FilesystemSnapshot(d) => &mut d.result,
+            PackageSnapshot(d) => &mut d.result,
+            ScheduleSnapshot(d) => &mut d.result,
+            ScheduleLogs(d) => &mut d.result,
+            // These payloads own zeroizing buffers.
+            RedisKeys(_) | RedisValue(_) => return true,
+            ProcessAction(_) | DockerAction(_) | ContainerAction(_) | ServiceAction(_)
+            | TmuxAction(_) | MuxAction(_) | RedisMutation(_) | RedisSetValue(_)
+            | RedisCreateKey(_) | ScheduleAction(_) => return false,
+        };
+        if let Ok(output) = result {
+            zeroize_host_snapshot_output(output);
+        }
+        true
+    }
 }
 
 impl HostToolsEntity {
@@ -106,11 +160,13 @@ impl HostToolsEntity {
     }
 
     fn drain_sampler_deliveries(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.visibility.sidebar_is_visible() {
+            self.sync_page_transport(cx);
+        }
         let drain = workspace_delivery::drain_channel(
             &self.sampler_delivery_rx,
             workspace_delivery::LIFECYCLE_DELIVERY_BUDGET,
         );
-        let active_gpu_connection_id = self.active_gpu_id();
         let mut profiler_changed = false;
         let mut latest_gpu_update = None;
 
@@ -118,7 +174,7 @@ impl HostToolsEntity {
             match delivery {
                 HostToolsSamplerDelivery::ProfilerChanged => profiler_changed = true,
                 HostToolsSamplerDelivery::GpuUpdated(update)
-                    if active_gpu_connection_id == Some(update.connection_id.as_str()) =>
+                    if self.accepts_gpu_update(&update) =>
                 {
                     // GPU snapshots are latest-value state within one bounded batch.
                     latest_gpu_update = Some(update);
@@ -131,6 +187,12 @@ impl HostToolsEntity {
         if let Some(update) = latest_gpu_update {
             self.host_gpu.snapshot_connection_id = Some(update.connection_id);
             self.host_gpu.snapshot = Some(update.snapshot);
+        }
+        if profiler_changed
+            && self.active_tool() == ContextSidebarTool::Container
+            && self.visibility.sidebar_is_visible()
+        {
+            self.request_container_discovery_if_needed(cx);
         }
         if gpu_updated || profiler_changed {
             cx.notify();
@@ -171,11 +233,18 @@ impl HostToolsEntity {
     }
 
     fn drain_reliable_deliveries(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.visibility.sidebar_is_visible() {
+            self.sync_page_transport(cx);
+        }
         let drain = workspace_delivery::drain_channel(
             &self.reliable_delivery_rx,
             workspace_delivery::USER_ACTION_DELIVERY_BUDGET,
         );
-        for delivery in drain.items {
+        for (epoch, mut delivery) in drain.items {
+            // A submitted mutation still owns its completion after its panel closes.
+            if epoch != self.reliable_delivery_tx.epoch && delivery.discard_replaced_read() {
+                continue;
+            }
             match delivery {
                 HostToolsReliableDelivery::ProcessAction(delivery) => {
                     self.finish_host_process_action(delivery, cx);
@@ -215,7 +284,16 @@ impl HostToolsEntity {
                     self.finish_host_service_logs(delivery, cx);
                 }
                 HostToolsReliableDelivery::TmuxSnapshot(delivery) => {
+                    let id = delivery.request.connection_id.clone();
+                    let current =
+                        self.host_tmux.snapshot_running.as_ref() == Some(&delivery.request);
                     self.finish_host_tmux_snapshot(delivery, cx);
+                    if current {
+                        let success = self.host_tmux.snapshot.as_ref().is_some_and(|s| {
+                            matches!(s.status, ResourceTmuxStatus::Available { .. })
+                        });
+                        self.record_poll_result(ContextSidebarTool::Tmux, &id, success, cx);
+                    }
                 }
                 HostToolsReliableDelivery::TmuxAction(delivery) => {
                     self.finish_host_tmux_action(delivery, cx);
@@ -227,7 +305,11 @@ impl HostToolsEntity {
                     self.finish_host_mux_detail(delivery, cx);
                 }
                 HostToolsReliableDelivery::MuxAction(delivery) => {
-                    self.finish_host_mux_action(delivery, cx);
+                    self.finish_host_mux_action(
+                        delivery,
+                        epoch == self.reliable_delivery_tx.epoch,
+                        cx,
+                    );
                 }
                 HostToolsReliableDelivery::MuxRead(delivery) => {
                     self.finish_host_mux_read(delivery, cx);
@@ -255,7 +337,17 @@ impl HostToolsEntity {
                     }
                 }
                 HostToolsReliableDelivery::RedisSnapshot(delivery) => {
+                    let id = delivery.request.connection_id.clone();
+                    let current =
+                        self.host_redis.snapshot_running.as_ref() == Some(&delivery.request);
                     self.finish_host_redis_snapshot(delivery, cx);
+                    if current {
+                        let success =
+                            self.host_redis.snapshot.as_ref().is_some_and(|s| {
+                                matches!(s.status, ResourceRedisStatus::Available)
+                            });
+                        self.record_poll_result(ContextSidebarTool::Redis, &id, success, cx);
+                    }
                 }
                 HostToolsReliableDelivery::RedisKeys(delivery) => {
                     self.finish_host_redis_keys(delivery, cx);
@@ -290,10 +382,26 @@ impl HostToolsEntity {
                     }
                 }
                 HostToolsReliableDelivery::PackageSnapshot(delivery) => {
+                    let id = delivery.request.connection_id.clone();
+                    let current = self.host_packages.running.as_ref() == Some(&delivery.request);
                     self.finish_host_packages_snapshot(delivery, cx);
+                    if current {
+                        let success = self.host_packages.snapshot.as_ref().is_some_and(|s| {
+                            matches!(s.status, ResourcePackageStatus::Available { .. })
+                        });
+                        self.record_poll_result(ContextSidebarTool::Packages, &id, success, cx);
+                    }
                 }
                 HostToolsReliableDelivery::ScheduleSnapshot(delivery) => {
+                    let id = delivery.request.connection_id.clone();
+                    let current = self.host_schedules.running.as_ref() == Some(&delivery.request);
                     self.finish_host_schedules_snapshot(delivery, cx);
+                    if current {
+                        let success = self.host_schedules.snapshot.as_ref().is_some_and(|s| {
+                            matches!(s.status, ResourceScheduledTaskStatus::Available { .. })
+                        });
+                        self.record_poll_result(ContextSidebarTool::Schedules, &id, success, cx);
+                    }
                 }
                 HostToolsReliableDelivery::ScheduleLogs(delivery) => {
                     self.finish_host_schedule_logs(delivery, cx);

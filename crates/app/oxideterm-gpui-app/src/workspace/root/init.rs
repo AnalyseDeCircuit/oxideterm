@@ -537,6 +537,9 @@ impl WorkspaceApp {
         );
         let (profiler_update_tx, profiler_update_rx) = tokio::sync::mpsc::channel(1);
         let host_tools_messages = HostToolsMessages::from_i18n(&i18n);
+        node_router
+            .runtime_store()
+            .set_host_tool_defaults(&settings_store.settings().host_tools);
         let host_tools = cx.new(|cx| {
             let mut host_tools = HostToolsEntity::new(
                 profiler_update_tx,

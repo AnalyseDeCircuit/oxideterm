@@ -38,7 +38,7 @@ pub use command::{
 };
 pub use discovery::{
     ContainerDiscovery, ContainerDiscoveryError, ContainerUnavailable, discovery_command,
-    parse_discovery,
+    discovery_command_for, parse_discovery,
 };
 pub use engine::ContainerEngine;
 pub use instance::{ContainerInstance, dedupe_instances, preferred_instance};
@@ -53,6 +53,8 @@ pub use registries::{
     ContainerRegistry, ContainerRegistrySource, parse_registries, registries_command,
 };
 mod sampling;
+#[cfg(not(target_family = "wasm"))]
+pub use sampler::sample_container_inventory_once;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use sampler::start_container_sampling_on;
 pub use sampling::{

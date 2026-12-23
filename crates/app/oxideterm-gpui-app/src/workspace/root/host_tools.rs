@@ -244,11 +244,28 @@ impl WorkspaceApp {
                 self.reset_standard_confirm_focus();
                 cx.notify();
             }
-            HostToolsWindowIntent::SetMonitoringEnabled { tool, enabled } => {
-                self.set_host_tool_monitoring_enabled(tool, enabled, cx);
-            }
-            HostToolsWindowIntent::SetSamplingInterval { tool, secs } => {
-                self.set_host_tool_sampling_interval(tool, secs, cx);
+            HostToolsWindowIntent::UpdatePreference {
+                connection_id,
+                config_id,
+                tool,
+                change,
+            } => {
+                if self
+                    .update_host_tool_preference(
+                        &connection_id,
+                        config_id.as_deref(),
+                        tool,
+                        change,
+                        cx,
+                    )
+                    .is_err()
+                {
+                    self.push_host_tools_window_notice(
+                        self.i18n.t("sidebar.host_tools_polling.save_failed"),
+                        TerminalNoticeVariant::Error,
+                        cx,
+                    );
+                }
             }
         }
     }

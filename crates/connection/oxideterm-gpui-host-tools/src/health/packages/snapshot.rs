@@ -106,7 +106,6 @@ impl HostToolsEntity {
             feedback,
             failure_fallback,
         };
-        self.host_packages.snapshot_connection_id = Some(connection_id);
         self.host_packages.running = Some(request.clone());
         self.host_packages.snapshot_in_flight = true;
         // Package inventory is read-only manual work, not a periodic sampler.

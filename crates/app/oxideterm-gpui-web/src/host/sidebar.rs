@@ -477,21 +477,7 @@ impl Workspace {
                     });
                 }
                 let tool = monitor.read(cx).active_tool(cx);
-                let owner = cx.weak_entity();
-                let toggle = oxideterm_gpui_host_tools::monitoring_toggle(
-                    tool,
-                    &monitor.read(cx).monitoring,
-                    &t,
-                    move |tool, enabled, _, cx| {
-                        let _ = owner.update(cx, |h, cx| {
-                            if let Some(m) = &h.tools.monitor {
-                                m.update(cx, |m, cx| m.set_tool_enabled(tool, enabled, cx));
-                            }
-                            cx.notify();
-                        });
-                        cx.stop_propagation();
-                    },
-                );
+                let toggle = Some(monitor.read(cx).toolbar.clone().into_any_element());
                 (
                     tool.icon(),
                     tool.label_key(),

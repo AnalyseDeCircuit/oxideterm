@@ -70,13 +70,6 @@ impl WorkspaceApp {
         cx.notify();
     }
 
-    fn has_live_ssh_connections(&self) -> bool {
-        self.ssh_registry
-            .list()
-            .into_iter()
-            .any(|info| !matches!(info.state, ConnectionState::Disconnected))
-    }
-
     fn context_host_tools_dimmed(&self, cx: &App) -> bool {
         let host_tools_sidebar_open = self.context_sidebar_visible()
             && self.rails.context_panel == ContextSidebarPanel::HostTools;
@@ -89,18 +82,6 @@ impl WorkspaceApp {
         )
     }
 
-    fn context_tool_tooltip(&self, label_key: &str, local_only: bool) -> String {
-        let tool = self.i18n.t(label_key);
-        if !local_only {
-            return tool;
-        }
-        let target = self.i18n.t("sidebar.host_connection.local_machine");
-        self.i18n.t_with(
-            "sidebar.tooltips.host_tool_local_target",
-            &[("tool", tool.as_str()), ("target", target.as_str())],
-        )
-    }
-
     pub(in crate::workspace) fn render_context_tool_buttons(
         &self,
         window: &Window,
@@ -108,7 +89,6 @@ impl WorkspaceApp {
     ) -> AnyElement {
         let count = self.context_tool_count(window);
         let dimmed = self.context_host_tools_dimmed(cx);
-        let local_only = !self.has_live_ssh_connections();
         let assistant =
             self.render_activity_icon(SidebarSection::Assistant, LucideIcon::Sparkles, cx);
         self.tool_rail(window).column(
@@ -132,11 +112,7 @@ impl WorkspaceApp {
                     |t| self.context_tool_active(t, cx),
                 );
                 let (icon, tooltip, id) = match tool {
-                    Some(tool) => (
-                        tool.icon(),
-                        self.context_tool_tooltip(tool.label_key(), local_only),
-                        "context-tool",
-                    ),
+                    Some(tool) => (tool.icon(), self.i18n.t(tool.label_key()), "context-tool"),
                     None => (
                         LucideIcon::MoreVertical,
                         self.i18n.t("sidebar.panels.more_tools"),

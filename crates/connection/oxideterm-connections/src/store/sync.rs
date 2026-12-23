@@ -1403,6 +1403,9 @@ fn build_saved_connection_from_sync_payload(
             ssh_tools: existing
                 .map(|profile| profile.options.ssh_tools)
                 .unwrap_or_default(),
+            host_tool_overrides: existing
+                .map(|profile| profile.options.host_tool_overrides.clone())
+                .unwrap_or_default(),
             post_connect_command: payload.post_connect_command.clone(),
             default_project_directory: payload.default_project_directory.clone(),
             ..Default::default()

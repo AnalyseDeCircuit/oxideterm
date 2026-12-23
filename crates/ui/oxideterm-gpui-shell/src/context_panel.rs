@@ -28,12 +28,25 @@ pub fn panel(
     tokens: &ThemeTokens,
     header: Div,
     title: AnyElement,
-    toggle: Option<AnyElement>,
+    toolbar: Option<AnyElement>,
     content: AnyElement,
     chrome: Rgba,
     divider: Rgba,
     background: Rgba,
 ) -> AnyElement {
+    // Keep the draggable caption at its intrinsic width. The host selector
+    // must be a sibling of the drag region for native title-bar hit testing.
+    let title = if toolbar.is_some() {
+        div()
+            .h_full()
+            .flex()
+            .min_w_0()
+            .max_w(relative(1. / 3.))
+            .child(title)
+            .into_any_element()
+    } else {
+        title
+    };
     div()
         .relative()
         .flex_1()
@@ -73,7 +86,7 @@ pub fn panel(
                         .border_b_1()
                         .border_color(divider)
                         .child(title)
-                        .children(toggle),
+                        .children(toolbar),
                 )
                 .child(
                     div()

@@ -7,7 +7,6 @@ impl HostToolsEntity {
         &self,
         tokens: &ThemeTokens,
         i18n: &I18n,
-        mono_font_family: SharedString,
         selectable_text: &HostToolsText,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -22,25 +21,18 @@ impl HostToolsEntity {
             );
         }
 
-        let selected_connection_id = self.selected_connection_id_owned();
-        let selected_id = selected_connection_id
-            .as_deref()
-            .unwrap_or(connections[0].connection_id.as_str());
+        let Some(selected_connection_id) = self.selected_connection_id_owned() else {
+            return div().into_any_element();
+        };
+        let selected_id = selected_connection_id.as_str();
         let snapshot = self.gpu_snapshot_for(selected_id);
-        let is_running = self.gpu_sampling_is_running(selected_id);
         let snapshot = snapshot.as_ref();
         let devices = snapshot
             .map(|snapshot| snapshot.devices.clone())
             .unwrap_or_default();
         self.sync_gpu_list_state(&devices, snapshot, selected_id);
         let summary = snapshot.map(|snapshot| self.render_host_gpu_summary(snapshot, tokens, i18n));
-        let status = self.render_host_gpu_status_row(
-            devices.len(),
-            selected_id.to_string(),
-            tokens,
-            i18n,
-            cx,
-        );
+        let status = self.render_host_gpu_status_row(devices.len(), tokens, i18n);
 
         div()
             .id("host-gpu-panel")
@@ -64,15 +56,6 @@ impl HostToolsEntity {
                     .gap_2()
                     .border_b_1()
                     .border_color(rgba((tokens.ui.border << 8) | MONITOR_BORDER_ALPHA))
-                    .child(self.render_connection_switcher(
-                        &connections,
-                        selected_id,
-                        is_running,
-                        tokens,
-                        mono_font_family,
-                        selectable_text,
-                        cx,
-                    ))
                     .when_some(summary, |header, summary| header.child(summary))
                     .child(status),
             )
@@ -273,18 +256,10 @@ impl HostToolsEntity {
     fn render_host_gpu_status_row(
         &self,
         count: usize,
-        selected_id: String,
         tokens: &ThemeTokens,
         i18n: &I18n,
-        cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = tokens.ui;
-        let interval_button = self.render_tool_sampling_interval_pill(
-            ContextSidebarTool::Gpu,
-            &selected_id,
-            tokens,
-            i18n,
-        );
         div()
             .flex()
             .items_center()
@@ -298,28 +273,6 @@ impl HostToolsEntity {
                 count,
                 i18n.t("sidebar.host_gpu.count_suffix")
             )))
-            .children(interval_button)
-            .child(host_tools_tooltip_icon_button(
-                tokens,
-                "lucide/refresh-cw.svg",
-                13.0,
-                rgb(theme.text),
-                oxideterm_gpui_ui::button::IconButtonOptions {
-                    size: 24.0,
-                    has_background: true,
-                    background: Some(rgb(theme.bg_hover)),
-                    hover_background: Some(rgb(theme.bg_panel)),
-                    idle_opacity: 1.0,
-                    ..oxideterm_gpui_ui::button::IconButtonOptions::compact(24.0)
-                },
-                i18n.t("sidebar.host_gpu.actions.refresh"),
-                "host-gpu-refresh",
-                true,
-                cx.listener(move |host_tools, _event, _window, cx| {
-                    host_tools.request_gpu_refresh(selected_id.clone(), cx);
-                    cx.stop_propagation();
-                }),
-            ))
             .into_any_element()
     }
 

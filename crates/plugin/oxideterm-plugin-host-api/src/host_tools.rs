@@ -42,6 +42,7 @@ const HOST_TOOLS_MAX_OUTPUT_SIZE: usize = 4 * 1024 * 1024;
 /// Builds capability-gated cached Host Tools data without raw process arguments.
 pub fn native_plugin_host_tools_snapshot_array(
     registry: &ProfilerRegistry,
+    router: &NodeRouter,
     node_connection_ids: &HashMap<String, String>,
 ) -> Value {
     let mut nodes = node_connection_ids.iter().collect::<Vec<_>>();
@@ -50,6 +51,9 @@ pub fn native_plugin_host_tools_snapshot_array(
         nodes
             .into_iter()
             .filter_map(|(node_id, connection_id)| {
+                let policy = router
+                    .runtime_store()
+                    .host_tool_settings(&NodeId::new(node_id.clone()))?;
                 let metrics = registry.latest(connection_id)?;
                 let processes = metrics
                     .top_processes
@@ -101,6 +105,20 @@ pub fn native_plugin_host_tools_snapshot_array(
                     "containers": containers,
                     "services": metrics.services,
                 });
+                if !policy.monitor_enabled {
+                    entry["systemInfo"] = Value::Null;
+                    entry["metrics"] = Value::Null;
+                }
+                if !policy.processes_enabled {
+                    entry["processes"] = json!([]);
+                }
+                if !policy.docker_enabled {
+                    entry["docker"] = Value::Null;
+                    entry["containers"] = Value::Null;
+                }
+                if !policy.services_enabled {
+                    entry["services"] = Value::Null;
+                }
                 redact_snapshot_error_messages(&mut entry);
                 Some(entry)
             })
@@ -230,9 +248,37 @@ async fn native_plugin_host_tools_result(
         let extension = extension.ok_or_else(|| {
             "The requested Host Tools monitor is not declared by this plugin".to_string()
         })?;
-        return run_host_monitor_extension(router, &node_id, &os_type, extension).await;
+        let result = run_host_monitor_extension(router, &node_id, &os_type, extension).await;
+        if router
+            .runtime_store()
+            .host_tool_settings(&NodeId::new(node_id))
+            .is_none()
+        {
+            return Err("Host Tools is disabled for this SSH node".into());
+        }
+        return result;
     }
     let resource = required_string_arg(args, "resource")?;
+    let allowed = || {
+        router
+            .runtime_store()
+            .host_tool_settings(&NodeId::new(node_id.clone()))
+            .is_some_and(|s| match resource.as_str() {
+                "docker" => s.docker_enabled,
+                "service" | "services" => s.services_enabled,
+                "process" => s.processes_enabled,
+                "scheduledTask" | "scheduledTasks" => s.schedules_enabled,
+                "logs" => s.logs_enabled,
+                "ports" => s.ports_enabled,
+                "tmux" => s.tmux_enabled,
+                "filesystems" => s.filesystems_enabled,
+                "packages" => s.packages_enabled,
+                _ => false,
+            })
+    };
+    if !allowed() {
+        return Err("The requested Host Tool is disabled".into());
+    }
     let command = match method {
         "capture" => capture_command(&resource, &os_type, args)?,
         "execute" => execute_command(&resource, &os_type, args)?,
@@ -247,6 +293,9 @@ async fn native_plugin_host_tools_result(
         HOST_TOOLS_MAX_OUTPUT_SIZE,
     )
     .await?;
+    if !allowed() {
+        return Err("Host Tool authorization changed before completion".into());
+    }
     match method {
         "capture" => capture_response(&resource, output),
         "execute" | "terminate" => Ok(json!({
@@ -770,10 +819,18 @@ mod tests {
 
     #[tokio::test]
     async fn disabled_node_rejects_capture_and_extension_before_route_resolution() {
+        use oxideterm_settings::{HostToolChange, HostToolId};
+
         let router = NodeRouter::new(oxideterm_ssh::SshConnectionRegistry::default());
         let mut config = oxideterm_ssh::SshConfig::default();
         config.ssh_tools.host_tools = false;
-        router.upsert_node(NodeId::new("restricted"), config);
+        config
+            .host_tool_preferences
+            .1
+            .set(HostToolId::Services, HostToolChange::Enabled(Some(false)))
+            .unwrap();
+        let node = NodeId::new("restricted");
+        router.upsert_node(node.clone(), config);
         let args = json!({"nodeId": "restricted", "osType": "Linux", "resource": "services"});
         let extension = host_monitor_definition(NativePluginHostMonitorOutputFormat::Json);
         for (method, definition) in [("capture", None), ("runExtension", Some(extension))] {
@@ -782,6 +839,24 @@ mod tests {
                 Err("Host Tools is disabled for this SSH node".to_string())
             );
         }
+
+        router.update_node_ssh_tools(&node, Default::default());
+        let restart = json!({
+            "nodeId": "restricted", "osType": "Linux", "resource": "service",
+            "action": "restart", "target": "demo.service",
+        });
+        for (method, request) in [("capture", &args), ("execute", &restart)] {
+            assert_eq!(
+                native_plugin_host_tools_result(&router, method, request, None).await,
+                Err("The requested Host Tool is disabled".into())
+            );
+        }
+        // An unrelated tool must still reach routing on this unbound node.
+        let ports = json!({"nodeId": "restricted", "osType": "Linux", "resource": "ports"});
+        assert_eq!(
+            native_plugin_host_tools_result(&router, "capture", &ports, None).await,
+            Err("Host Tools requires an active routed node connection".into())
+        );
     }
 
     #[test]

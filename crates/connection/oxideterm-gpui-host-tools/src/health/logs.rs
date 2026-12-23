@@ -24,10 +24,10 @@ impl HostToolsEntity {
             );
         }
 
-        let selected_connection_id = self.selected_connection_id_owned();
-        let selected_id = selected_connection_id
-            .as_deref()
-            .unwrap_or(connections[0].connection_id.as_str());
+        let Some(selected_connection_id) = self.selected_connection_id_owned() else {
+            return div().into_any_element();
+        };
+        let selected_id = selected_connection_id.as_str();
         let snapshot = self.log_snapshot_for(selected_id);
         let preset = self.log_preset();
         let rows = snapshot
@@ -64,15 +64,6 @@ impl HostToolsEntity {
                     .gap_2()
                     .border_b_1()
                     .border_color(rgba((tokens.ui.border << 8) | MONITOR_BORDER_ALPHA))
-                    .child(self.render_connection_switcher(
-                        &connections,
-                        selected_id,
-                        !self.log_snapshot_in_flight(),
-                        tokens,
-                        mono_font_family.clone(),
-                        selectable_text,
-                        cx,
-                    ))
                     .child(self.render_host_log_search(&search_ime, tokens, i18n, cx))
                     .child(self.render_host_log_preset_row(tokens, i18n, cx))
                     .child(self.render_host_log_status_row(
@@ -218,12 +209,6 @@ impl HostToolsEntity {
             } => i18n.t("sidebar.host_logs.capability.partial"),
             _ => i18n.t("sidebar.host_logs.capability.unknown"),
         };
-        let interval_pill = self.render_tool_sampling_interval_pill(
-            ContextSidebarTool::Logs,
-            selected_connection_id,
-            tokens,
-            i18n,
-        );
         div()
             .flex()
             .items_center()
@@ -238,42 +223,14 @@ impl HostToolsEntity {
                 i18n.t("sidebar.host_logs.count_suffix"),
                 capability_label
             )))
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .children(interval_pill)
-                    .child(self.render_host_log_follow_action(
-                        selected_connection_id.to_string(),
-                        tokens,
-                        i18n,
-                        cx,
-                    ))
-                    .child(host_tools_tooltip_icon_button(
-                        tokens,
-                        "lucide/refresh-cw.svg",
-                        13.0,
-                        rgb(theme.text),
-                        oxideterm_gpui_ui::button::IconButtonOptions {
-                            size: 24.0,
-                            disabled: self.log_snapshot_in_flight(),
-                            has_background: true,
-                            background: Some(rgb(theme.bg_hover)),
-                            hover_background: Some(rgb(theme.bg_panel)),
-                            idle_opacity: 1.0,
-                            ..oxideterm_gpui_ui::button::IconButtonOptions::compact(24.0)
-                        },
-                        i18n.t("sidebar.host_logs.actions.refresh"),
-                        "host-log-refresh",
-                        true,
-                        cx.listener(move |this, _event, _window, cx| {
-                            this.request_active_tool_snapshot(HostSnapshotFeedback::Toast, cx);
-                            cx.stop_propagation();
-                        }),
-                    )),
-            )
+            .child(div().flex_none().flex().items_center().gap_1().child(
+                self.render_host_log_follow_action(
+                    selected_connection_id.to_string(),
+                    tokens,
+                    i18n,
+                    cx,
+                ),
+            ))
             .into_any_element()
     }
 
@@ -752,6 +709,12 @@ impl HostToolsEntity {
         if self.host_logs.preset == preset {
             return false;
         }
+        self.abort_snapshot_tasks(None, Some(ContextSidebarTool::Logs));
+        self.clear_read_slots(Some(ContextSidebarTool::Logs), cx);
+        self.host_logs.snapshot = None;
+        self.host_logs.snapshot_connection_id = None;
+        self.resume_read = None;
+        self.resumed_read = false;
         self.host_logs.preset = preset;
         self.host_logs.expanded_index = None;
         cx.notify();
@@ -832,7 +795,6 @@ impl HostToolsEntity {
             feedback,
             failure_fallback,
         };
-        self.host_logs.snapshot_connection_id = Some(connection_id);
         self.host_logs.running = Some(request.clone());
         self.host_logs.snapshot_in_flight = true;
         let spawned = self.spawn_log_snapshot_capture(

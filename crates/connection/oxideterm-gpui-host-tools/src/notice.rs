@@ -20,6 +20,10 @@ pub enum NoticeTone {
 impl HostToolsNotice {
     pub fn localized(self, i18n: &I18n) -> (String, NoticeTone) {
         match self {
+            HostToolsNotice::ActionOutcomeUnknown => (
+                i18n.t("sidebar.host_tools_polling.action_outcome_unknown"),
+                NoticeTone::Warning,
+            ),
             HostToolsNotice::ProcessActionAlreadyRunning => (
                 i18n.t("sidebar.host_processes.toast.action_already_running"),
                 NoticeTone::Warning,

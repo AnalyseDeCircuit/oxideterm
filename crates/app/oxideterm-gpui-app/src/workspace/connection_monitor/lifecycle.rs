@@ -33,11 +33,15 @@ impl WorkspaceApp {
                 && tab_host.is_detached(tab.id)
                 && self.window_registry.is_detached_tab_visible(tab.id)
         });
-        let sidebar_visible = main_visible
-            && self.context_sidebar_visible()
+        let sidebar_open = self.context_sidebar_visible()
             && self.rails.context_panel == ContextSidebarPanel::HostTools;
+        if sidebar_open && !main_visible {
+            return HostToolsVisibility::OccludedSidebar {
+                detached_window: detached_tab_visible,
+            };
+        }
 
-        host_tools_visibility(main_tab_visible, detached_tab_visible, sidebar_visible)
+        host_tools_visibility(main_tab_visible, detached_tab_visible, sidebar_open)
     }
 
     pub(in crate::workspace) fn handle_window_visibility_change(
@@ -175,11 +179,16 @@ impl WorkspaceApp {
     ) {
         let visibility = self.host_tools_visibility(cx);
         let monitoring = self.settings_store.settings().host_tools.clone();
+        let local = &self.settings_store.settings().local_host_tools;
+        self.node_router
+            .runtime_store()
+            .set_host_tool_defaults(&monitoring);
         let sampling_config = self.resource_sampling_config();
         let runtime = self.forwarding_runtime.handle().clone();
         let connection_labels = self.host_tools_connection_labels();
         self.host_tools.update(cx, |host_tools, cx| {
             host_tools.set_connection_labels(connection_labels, cx);
+            host_tools.set_local_host_overrides(local);
             host_tools.update_lifecycle(
                 visibility,
                 monitoring,
@@ -197,6 +206,10 @@ impl WorkspaceApp {
     ) {
         let visibility = self.host_tools_visibility(cx);
         let monitoring = self.settings_store.settings().host_tools.clone();
+        let local = &self.settings_store.settings().local_host_tools;
+        self.node_router
+            .runtime_store()
+            .set_host_tool_defaults(&monitoring);
         let sampling_config = self.resource_sampling_config();
         let runtime = self.forwarding_runtime.handle().clone();
         let messages = HostToolsMessages::from_i18n(&self.i18n);
@@ -204,6 +217,7 @@ impl WorkspaceApp {
         self.host_tools.update(cx, |host_tools, cx| {
             host_tools.set_messages(messages);
             host_tools.set_connection_labels(connection_labels, cx);
+            host_tools.set_local_host_overrides(local);
             host_tools.apply_monitoring_settings(
                 visibility,
                 monitoring,

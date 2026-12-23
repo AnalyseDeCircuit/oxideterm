@@ -104,6 +104,8 @@ impl WorkspaceApp {
             return;
         };
         if result.persisted {
+            self.sync_saved_ssh_tools(cx);
+            self.apply_host_tool_monitoring_settings(cx);
             self.queue_cloud_sync_dirty_refresh(cx);
         }
         match result.effect {

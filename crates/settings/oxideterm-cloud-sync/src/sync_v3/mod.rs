@@ -15,7 +15,8 @@ mod storage;
 pub use mapping::ConfigurationView;
 pub(crate) use model::PrivateJson;
 pub use model::{
-    FieldValue, ResourceKind, SyncCandidate, SyncConflict, SyncField, SyncResource, SyncValues,
+    FieldValue, HostToolField, ResourceKind, SyncCandidate, SyncConflict, SyncField, SyncResource,
+    SyncValues,
 };
 pub use publication::{PublicationId, PublishedReplica};
 pub use recovery::RecoveryJournal;

@@ -229,7 +229,6 @@ impl HostToolsEntity {
             failure_fallback,
             unavailable_fallback,
         };
-        self.host_tmux.snapshot_connection_id = Some(connection_id);
         self.host_tmux.snapshot_running = Some(request.clone());
         self.host_tmux.snapshot_in_flight = true;
         self.host_tmux.last_error = None;
@@ -492,6 +491,9 @@ impl HostToolsEntity {
             return;
         }
         self.host_tmux.action_running = None;
+        let Some(succeeded) = Self::confirmed_action_outcome(delivery.result, cx) else {
+            return;
+        };
         let HostTmuxActionRun {
             connection_id,
             target_label,
@@ -500,7 +502,7 @@ impl HostToolsEntity {
         cx.emit(HostToolsEvent::ShowNotice(
             HostToolsNotice::TmuxActionFinished {
                 target_label,
-                succeeded: delivery.result.unwrap_or(false),
+                succeeded,
             },
         ));
         self.refresh_tmux_snapshot_after_action(connection_id, cx);
@@ -512,30 +514,11 @@ impl HostToolsEntity {
         connection_id: String,
         cx: &mut Context<Self>,
     ) {
-        if !self.monitoring.tmux_enabled
-            || !self.visibility.sidebar_is_visible()
-            || self.active_tool() != ContextSidebarTool::Tmux
+        if self.selected_connection_id() == Some(connection_id.as_str())
+            && self.active_tool() == ContextSidebarTool::Tmux
         {
-            return;
+            self.request_active_tool_snapshot(HostSnapshotFeedback::Silent, cx);
         }
-        let (Some(runtime), Some(messages)) =
-            (self.lifecycle_runtime.clone(), self.messages.as_ref())
-        else {
-            return;
-        };
-        let search_query = self.ui.host_tmux_search_query.clone();
-        let failure_fallback = messages.tmux_unknown_error.clone();
-        let unavailable_fallback = messages.tmux_unavailable.clone();
-        let notices = self.request_tmux_snapshot(
-            connection_id,
-            HostSnapshotFeedback::Silent,
-            search_query,
-            failure_fallback,
-            unavailable_fallback,
-            runtime,
-            cx,
-        );
-        debug_assert!(notices.is_empty());
     }
 
     pub(crate) fn open_tmux_input_dialog(

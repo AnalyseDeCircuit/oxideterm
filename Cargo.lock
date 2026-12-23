@@ -7531,6 +7531,7 @@ dependencies = [
  "oxideterm-portable-runtime",
  "oxideterm-remote-desktop",
  "oxideterm-secret-store",
+ "oxideterm-settings",
  "oxideterm-ssh-launch",
  "parking_lot",
  "pbkdf2 0.12.2",
@@ -8106,6 +8107,7 @@ dependencies = [
  "oxideterm-audit",
  "oxideterm-connection-monitor",
  "oxideterm-editor-core",
+ "oxideterm-gpui-shell",
  "oxideterm-gpui-ui",
  "oxideterm-i18n",
  "oxideterm-settings",
@@ -9239,6 +9241,7 @@ dependencies = [
 name = "oxideterm-ssh"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "base64 0.22.1",
  "dashmap",
  "dirs 5.0.1",
@@ -9254,6 +9257,7 @@ dependencies = [
  "oxideterm-network-proxy",
  "oxideterm-portable-runtime",
  "oxideterm-security-key",
+ "oxideterm-settings",
  "oxideterm-sftp",
  "oxideterm-topology",
  "oxideterm-x11-forwarding",

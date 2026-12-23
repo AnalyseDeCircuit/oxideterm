@@ -19,7 +19,7 @@ use crate::container::transport::{ContainerTransport, ContainerTransportKind};
 pub struct ContainerDiscovery {
     pub instances: Vec<ContainerInstance>,
     /// Engines whose CLI exists but that could not be reached, plus engines
-    /// whose CLI is missing. Only reported when no instance was found.
+    /// whose CLI is missing. Excludes engines with a reachable instance.
     pub unavailable: Vec<ContainerUnavailable>,
     /// Set when discovery could not run at all, which is distinct from a host
     /// where every engine is simply absent or stopped.
@@ -66,24 +66,27 @@ const ROW_UNAVAILABLE: &str = "UNAVAILABLE";
 /// Version probe expression per engine. Docker and Podman print only the
 /// daemon version; `wslc` reports its session manager version as JSON.
 pub fn discovery_command(os_type: &str) -> String {
+    discovery_command_for(os_type, &ContainerEngine::ALL)
+}
+
+/// Omit quarantined engines from the command, including any transport fallback.
+pub fn discovery_command_for(os_type: &str, engines: &[ContainerEngine]) -> String {
+    let script = posix_discovery(engines);
     match os_type {
         "Windows" | "windows" => crate::container::windows::posix_via_bash(
-            &posix_discovery(),
+            &script,
             "CONTAINER_DISCOVER",
             "Git Bash (bash.exe) not found",
         ),
-        _ => crate::shell::posix_shell_command(&posix_discovery()),
+        _ => crate::shell::posix_shell_command(&script),
     }
 }
 
 /// Deadline for one engine probe, in whole seconds.
 const PROBE_TIMEOUT_SECONDS: u32 = 4;
 
-fn posix_discovery() -> String {
-    posix_discovery_with_deadline(PROBE_TIMEOUT_SECONDS)
-}
-
-fn posix_discovery_with_deadline(deadline_seconds: u32) -> String {
+fn posix_discovery(engines: &[ContainerEngine]) -> String {
+    let deadline_seconds = PROBE_TIMEOUT_SECONDS;
     let mut script = String::new();
     script.push_str(&format!("echo '{SECTION_START}'; "));
     // Every probe goes through one bounded runner. GNU `timeout` is preferred,
@@ -104,11 +107,12 @@ fn posix_discovery_with_deadline(deadline_seconds: u32) -> String {
          fi; ",
     );
 
-    // Docker: unix socket → DOCKER_HOST → desktop socket → rootless socket → TCP.
-    // The TLS column records what the probe actually did: the loop above probes
-    // plaintext, so a daemon that answers there must not gain `--tlsverify`
-    // just because it happens to listen on 2376.
-    script.push_str(
+    if engines.contains(&ContainerEngine::Docker) {
+        // Docker: unix socket → DOCKER_HOST → desktop socket → rootless socket → TCP.
+        // The TLS column records what the probe actually did: the loop above probes
+        // plaintext, so a daemon that answers there must not gain `--tlsverify`
+        // just because it happens to listen on 2376.
+        script.push_str(
         "if command -v docker >/dev/null 2>&1; then \
          oxide_ep=''; oxide_kind=''; oxide_v=''; oxide_tls=0; \
          for oxide_candidate in \"unix:///var/run/docker.sock\" \"${DOCKER_HOST}\" \"unix://${HOME}/.docker/run/docker.sock\" \"unix:///run/user/$(id -u)/docker.sock\" \"tcp://127.0.0.1:2375\"; do \
@@ -133,10 +137,12 @@ fn posix_discovery_with_deadline(deadline_seconds: u32) -> String {
          fi; \
          else printf 'UNAVAILABLE\\tDOCKER\\t%s\\n' 'docker CLI not found'; fi; ",
     );
+    }
 
-    // Podman: rootful socket → user socket → XDG socket → TCP → CLI. None of
-    // these probes negotiates TLS, so every row carries `0`.
-    script.push_str(
+    if engines.contains(&ContainerEngine::Podman) {
+        // Podman: rootful socket → user socket → XDG socket → TCP → CLI. None of
+        // these probes negotiates TLS, so every row carries `0`.
+        script.push_str(
         "if command -v podman >/dev/null 2>&1; then \
          oxide_ep=''; oxide_kind=''; oxide_v=''; \
          for oxide_candidate in \"unix:///run/podman/podman.sock\" \"unix:///run/user/$(id -u)/podman/podman.sock\" \"unix://${XDG_RUNTIME_DIR}/podman/podman.sock\" \"tcp://127.0.0.1:2375\"; do \
@@ -160,12 +166,14 @@ fn posix_discovery_with_deadline(deadline_seconds: u32) -> String {
          fi; \
          else printf 'UNAVAILABLE\\tPODMAN\\t%s\\n' 'podman CLI not found'; fi; ",
     );
+    }
 
-    // nerdctl speaks to containerd directly, so a reachable daemon is proven by
-    // a real listing instead of a version call: `nerdctl version` prints the
-    // client block even when containerd is down. The reported version is
-    // therefore nerdctl's own client version, which is what the panel labels.
-    script.push_str(
+    if engines.contains(&ContainerEngine::Nerdctl) {
+        // nerdctl speaks to containerd directly, so a reachable daemon is proven by
+        // a real listing instead of a version call: `nerdctl version` prints the
+        // client block even when containerd is down. The reported version is
+        // therefore nerdctl's own client version, which is what the panel labels.
+        script.push_str(
         "if command -v nerdctl >/dev/null 2>&1; then \
          oxide_ok=0; oxide_probe nerdctl ps -q >/dev/null 2>&1 && oxide_ok=1; \
          if [ \"$oxide_ok\" -eq 1 ]; then \
@@ -184,10 +192,12 @@ fn posix_discovery_with_deadline(deadline_seconds: u32) -> String {
          fi; \
          else printf 'UNAVAILABLE\\tNERDCTL\\t%s\\n' 'nerdctl CLI not found'; fi; ",
     );
+    }
 
-    // `wslc` is a snapshot CLI with no remoting and no `--format json` for
-    // `info`, so both probes share the same bounded runner as the others.
-    script.push_str(
+    if engines.contains(&ContainerEngine::Wslc) {
+        // `wslc` is a snapshot CLI with no remoting and no `--format json` for
+        // `info`, so both probes share the same bounded runner as the others.
+        script.push_str(
         "if command -v wslc >/dev/null 2>&1; then \
          oxide_v=$(oxide_probe wslc version --format json 2>/dev/null | sed -n 's/.*\"Version\":\"\\([^\"]*\\)\".*/\\1/p' | head -n 1); \
          if [ -n \"$oxide_v\" ]; then printf 'INST\\tWSLC\\tCLI\\t\\t%s\\t0\\n' \"$oxide_v\"; \
@@ -196,6 +206,7 @@ fn posix_discovery_with_deadline(deadline_seconds: u32) -> String {
          printf 'UNAVAILABLE\\tWSLC\\t%s\\n' \"${oxide_detail:-wslc did not answer}\"; fi; \
          else printf 'UNAVAILABLE\\tWSLC\\t%s\\n' 'wslc CLI not found'; fi; ",
     );
+    }
 
     script.push_str(&format!("echo '{SECTION_END}'"));
     script
@@ -449,7 +460,10 @@ mod tests {
         "#;
         let output = std::process::Command::new("sh")
             .arg("-c")
-            .arg(format!("{fixture}\n{}", posix_discovery()))
+            .arg(format!(
+                "{fixture}\n{}",
+                posix_discovery(&ContainerEngine::ALL)
+            ))
             .output()
             .unwrap();
         assert!(output.status.success());
@@ -515,6 +529,15 @@ mod tests {
         assert!(decoded.contains("timeout --version"));
         // Only the dedicated TLS probe may ask for `--tlsverify`.
         assert_eq!(decoded.matches("--tlsverify").count(), 1);
+        let filtered = discovery_command_for("Linux", &[ContainerEngine::Podman]);
+        let filtered = crate::shell::decoded_posix_script(&filtered);
+        assert!(filtered.contains("oxide_probe podman --url"));
+        for excluded in ["docker", "nerdctl", "wslc"] {
+            assert!(
+                !filtered.contains(excluded),
+                "{excluded} must not be probed"
+            );
+        }
 
         // Windows hosts run the same POSIX probe through Git Bash, wrapped so
         // cmd.exe can start it.
@@ -526,7 +549,7 @@ mod tests {
 
     #[test]
     fn every_probe_runs_through_the_bounded_runner() {
-        let script = posix_discovery();
+        let script = posix_discovery(&ContainerEngine::ALL);
         assert!(script.contains("oxide_deadline=4"));
         // No probe may bypass the runner, `wslc` and `nerdctl` included.
         for probe in [

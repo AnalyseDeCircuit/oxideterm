@@ -112,6 +112,56 @@ pub struct HostRedisValueDialogView {
 }
 
 impl HostToolsEntity {
+    pub(crate) fn dismiss_redis_prompts(&mut self, cx: &mut Context<Self>) {
+        self.dismiss_redis_delete(cx);
+        self.dismiss_redis_create_key(cx);
+        self.dismiss_redis_set_value(cx);
+        self.dismiss_redis_rename(cx);
+        self.dismiss_redis_ttl_edit(cx);
+        self.dismiss_redis_value(cx);
+    }
+
+    fn retire_redis_endpoint(&mut self, cx: &mut Context<Self>) {
+        self.abort_snapshot_tasks(None, Some(ContextSidebarTool::Redis));
+        self.clear_read_slots(Some(ContextSidebarTool::Redis), cx);
+        self.dismiss_redis_prompts(cx);
+        self.ui.host_redis_password = Default::default();
+        self.host_redis.keys_endpoint = None;
+        // Submitted writes finish on the original endpoint. Retire local copies of
+        // their secrets so those replies cannot alter a new editor or trigger reads.
+        self.host_redis.create_key_running = None;
+        self.host_redis.set_value_running = None;
+        self.host_redis.mutation_running = None;
+        self.clear_redis_keys_cache();
+        self.host_redis.collapsed_databases.clear();
+        self.host_redis.expanded_segments.clear();
+    }
+
+    pub(crate) fn clear_redis_host(&mut self, cx: &mut Context<Self>) {
+        self.retire_redis_endpoint(cx);
+        self.host_redis.snapshot = None;
+        self.host_redis.snapshot_connection_id = None;
+    }
+
+    pub(crate) fn retire_container_redis(&mut self, cx: &mut Context<Self>) {
+        if self
+            .host_redis
+            .keys_endpoint
+            .as_ref()
+            .is_some_and(|endpoint| endpoint.kind != ResourceRedisEndpointKind::Host)
+        {
+            self.retire_redis_endpoint(cx);
+        } else if self.host_redis.snapshot_in_flight {
+            self.abort_snapshot_tasks(None, Some(ContextSidebarTool::Redis));
+            self.clear_read_slots(Some(ContextSidebarTool::Redis), cx);
+        }
+        if let Some(snapshot) = &mut self.host_redis.snapshot {
+            snapshot
+                .endpoints
+                .retain(|endpoint| endpoint.kind == ResourceRedisEndpointKind::Host);
+        }
+    }
+
     pub(crate) fn request_redis_snapshot(
         &mut self,
         connection_id: String,
@@ -132,9 +182,6 @@ impl HostToolsEntity {
             failure_fallback,
         };
         if self.host_redis.snapshot_in_flight {
-            // Keep only the newest selection or refresh while the current
-            // bounded probe completes.
-            self.host_redis.snapshot_pending = Some(HostRedisSnapshotPending { request, runtime });
             return;
         }
         self.start_redis_snapshot(request, runtime, cx);
@@ -157,12 +204,12 @@ impl HostToolsEntity {
             cx.notify();
             return;
         };
-        let command = redis_discovery_command(&os_type);
+        let command =
+            redis_discovery_command_with_containers(&os_type, self.monitoring.docker_enabled);
         if self.host_redis.snapshot_connection_id.as_deref() != Some(request.connection_id.as_str())
         {
             self.host_redis.snapshot = None;
         }
-        self.host_redis.snapshot_connection_id = Some(request.connection_id.clone());
         self.host_redis.snapshot_running = Some(request.clone());
         self.host_redis.snapshot_in_flight = true;
         let spawned = self.spawn_redis_snapshot_capture(
@@ -259,11 +306,9 @@ impl HostToolsEntity {
             .as_ref()
             .is_some_and(|selected| endpoints.contains(selected));
         if !selected_is_live {
-            self.ui.host_redis_password = zeroize::Zeroizing::default();
-            self.host_redis.keys_endpoint = endpoints.first().cloned();
-            self.clear_redis_keys_cache();
-            self.host_redis.collapsed_databases.clear();
-            self.host_redis.expanded_segments.clear();
+            // A disappearing endpoint never transfers a pending read or secret to another one.
+            self.retire_redis_endpoint(cx);
+            return;
         }
         let Some(runtime) = self.lifecycle_runtime.clone() else {
             return;
@@ -276,13 +321,14 @@ impl HostToolsEntity {
         endpoint: ResourceRedisEndpoint,
         cx: &mut Context<Self>,
     ) {
-        let changed = self.host_redis.keys_endpoint.as_ref() != Some(&endpoint);
-        self.host_redis.keys_endpoint = Some(endpoint);
-        if changed {
-            self.ui.host_redis_password = zeroize::Zeroizing::default();
-            self.clear_redis_keys_cache();
-            self.host_redis.collapsed_databases.clear();
-            self.host_redis.expanded_segments.clear();
+        if !self.monitoring.redis_enabled
+            || (endpoint.kind != ResourceRedisEndpointKind::Host && !self.monitoring.docker_enabled)
+        {
+            return;
+        }
+        if self.host_redis.keys_endpoint.as_ref() != Some(&endpoint) {
+            self.retire_redis_endpoint(cx);
+            self.host_redis.keys_endpoint = Some(endpoint);
         }
         self.request_redis_keys_for_selected(cx);
     }
@@ -301,14 +347,10 @@ impl HostToolsEntity {
     /// [`Self::request_redis_keys_for_selected`].
     fn redis_keys_selection_connection(&self) -> Option<String> {
         self.selected_connection_id_owned()
-            .or_else(|| self.host_redis.snapshot_connection_id.clone())
     }
 
     pub fn request_redis_keys_for_selected(&mut self, cx: &mut Context<Self>) {
-        let Some(connection_id) = self
-            .selected_connection_id_owned()
-            .or_else(|| self.host_redis.snapshot_connection_id.clone())
-        else {
+        let Some(connection_id) = self.selected_connection_id_owned() else {
             return;
         };
         let Some(runtime) = self.lifecycle_runtime.clone() else {
@@ -333,6 +375,9 @@ impl HostToolsEntity {
         let Some(endpoint) = self.host_redis.keys_endpoint.clone() else {
             return;
         };
+        if !self.redis_target_selected(&connection_id, &endpoint) {
+            return;
+        }
         let query = self.ui.host_redis_search_query.trim().to_string();
         let request = HostRedisKeysRequest {
             connection_id,
@@ -492,7 +537,6 @@ impl HostToolsEntity {
 }
 
 struct HostRedisPanelSnapshot {
-    connections: Vec<MonitorConnectionOption>,
     selected_connection_id: String,
     snapshot: Option<ResourceRedisSnapshot>,
     endpoints: Vec<ResourceRedisEndpoint>,
@@ -523,15 +567,9 @@ struct HostRedisTreeRow {
 impl HostToolsEntity {
     fn redis_panel_snapshot(&self) -> Option<HostRedisPanelSnapshot> {
         let connections = self.monitor_connections();
-        let fallback_connection_id = connections.first()?.connection_id.clone();
         let selected_connection_id = self
             .selected_connection_id_owned()
-            .filter(|selected_id| {
-                connections
-                    .iter()
-                    .any(|connection| connection.connection_id == *selected_id)
-            })
-            .unwrap_or(fallback_connection_id);
+            .filter(|id| connections.iter().any(|row| &row.connection_id == id))?;
         let same_connection = self.host_redis.snapshot_connection_id.as_deref()
             == Some(selected_connection_id.as_str());
         let snapshot = same_connection
@@ -552,7 +590,6 @@ impl HostToolsEntity {
             .flatten();
 
         Some(HostRedisPanelSnapshot {
-            connections,
             selected_connection_id,
             snapshot,
             endpoints,
@@ -618,7 +655,6 @@ impl HostToolsEntity {
                 cx,
             );
         };
-        let selected_connection_id = snapshot.selected_connection_id.clone();
         let rows = std::sync::Arc::new(
             snapshot
                 .keys
@@ -626,7 +662,7 @@ impl HostToolsEntity {
                 .map(|keys| self.redis_tree_rows(&keys.databases))
                 .unwrap_or_default(),
         );
-        self.sync_redis_render_rows(&rows, &selected_connection_id);
+        self.sync_redis_render_rows(&rows, &snapshot.selected_connection_id);
         let body = self.render_host_redis_body(
             snapshot.keys.as_ref(),
             rows,
@@ -638,7 +674,7 @@ impl HostToolsEntity {
             snapshot.in_flight,
             tokens,
             i18n,
-            mono_font_family.clone(),
+            mono_font_family,
             selectable_text,
             cx,
         );
@@ -665,15 +701,6 @@ impl HostToolsEntity {
                     .gap_2()
                     .border_b_1()
                     .border_color(rgba((tokens.ui.border << 8) | MONITOR_BORDER_ALPHA))
-                    .child(self.render_connection_switcher(
-                        &snapshot.connections,
-                        &selected_connection_id,
-                        snapshot.snapshot.is_some(),
-                        tokens,
-                        mono_font_family,
-                        selectable_text,
-                        cx,
-                    ))
                     .child(self.render_host_redis_endpoints(
                         &snapshot.endpoints,
                         snapshot.selected_endpoint.as_ref(),
@@ -684,7 +711,6 @@ impl HostToolsEntity {
                     .child(self.render_host_redis_password(&password_ime, tokens, i18n, cx))
                     .child(self.render_host_redis_status_row(
                         &search_ime,
-                        snapshot.in_flight,
                         self.ui.host_redis_show_all_databases,
                         tokens,
                         i18n,
@@ -898,7 +924,6 @@ impl HostToolsEntity {
     fn render_host_redis_status_row(
         &self,
         search_ime: &HostToolsPlainTextImeFrame,
-        in_flight: bool,
         show_all_databases: bool,
         tokens: &ThemeTokens,
         i18n: &I18n,
@@ -919,69 +944,41 @@ impl HostToolsEntity {
                     .flex_1()
                     .child(self.render_host_redis_search(search_ime, tokens, i18n, cx)),
             )
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(host_tools_tooltip_icon_button(
-                        tokens,
-                        "lucide/list-tree.svg",
-                        13.0,
-                        if show_all_databases {
-                            rgb(theme.accent)
+            .child(div().flex_none().flex().items_center().gap_1().child(
+                host_tools_tooltip_icon_button(
+                    tokens,
+                    "lucide/list-tree.svg",
+                    13.0,
+                    if show_all_databases {
+                        rgb(theme.accent)
+                    } else {
+                        rgb(theme.text)
+                    },
+                    oxideterm_gpui_ui::button::IconButtonOptions {
+                        size: 24.0,
+                        has_background: true,
+                        background: Some(rgb(if show_all_databases {
+                            theme.bg_panel
                         } else {
-                            rgb(theme.text)
-                        },
-                        oxideterm_gpui_ui::button::IconButtonOptions {
-                            size: 24.0,
-                            has_background: true,
-                            background: Some(rgb(if show_all_databases {
-                                theme.bg_panel
-                            } else {
-                                theme.bg_hover
-                            })),
-                            hover_background: Some(rgb(theme.bg_panel)),
-                            idle_opacity: 1.0,
-                            ..oxideterm_gpui_ui::button::IconButtonOptions::compact(24.0)
-                        },
-                        if show_all_databases {
-                            i18n.t("sidebar.host_redis.filter_only_with_keys")
-                        } else {
-                            i18n.t("sidebar.host_redis.filter_all_databases")
-                        },
-                        "host-redis-database-filter",
-                        true,
-                        cx.listener(move |host_tools, _event, _window, cx| {
-                            host_tools.toggle_redis_database_filter(cx);
-                            cx.stop_propagation();
-                        }),
-                    ))
-                    .child(host_tools_tooltip_icon_button(
-                        tokens,
-                        "lucide/refresh-cw.svg",
-                        13.0,
-                        rgb(theme.text),
-                        oxideterm_gpui_ui::button::IconButtonOptions {
-                            size: 24.0,
-                            disabled: in_flight,
-                            has_background: true,
-                            background: Some(rgb(theme.bg_hover)),
-                            hover_background: Some(rgb(theme.bg_panel)),
-                            idle_opacity: 1.0,
-                            ..oxideterm_gpui_ui::button::IconButtonOptions::compact(24.0)
-                        },
-                        i18n.t("sidebar.host_redis.actions.refresh"),
-                        "host-redis-refresh",
-                        true,
-                        cx.listener(move |host_tools, _event, _window, cx| {
-                            host_tools
-                                .request_active_tool_snapshot(HostSnapshotFeedback::Toast, cx);
-                            cx.stop_propagation();
-                        }),
-                    )),
-            )
+                            theme.bg_hover
+                        })),
+                        hover_background: Some(rgb(theme.bg_panel)),
+                        idle_opacity: 1.0,
+                        ..oxideterm_gpui_ui::button::IconButtonOptions::compact(24.0)
+                    },
+                    if show_all_databases {
+                        i18n.t("sidebar.host_redis.filter_only_with_keys")
+                    } else {
+                        i18n.t("sidebar.host_redis.filter_all_databases")
+                    },
+                    "host-redis-database-filter",
+                    true,
+                    cx.listener(move |host_tools, _event, _window, cx| {
+                        host_tools.toggle_redis_database_filter(cx);
+                        cx.stop_propagation();
+                    }),
+                ),
+            ))
             .into_any_element()
     }
 
@@ -1810,16 +1807,17 @@ fn host_redis_tree_rows(
 
 impl HostToolsEntity {
     fn redis_target_selected(&self, host: &str, endpoint: &ResourceRedisEndpoint) -> bool {
-        self.selected_connection_id() == Some(host)
+        self.monitoring.redis_enabled
+            && (self.monitoring.docker_enabled || endpoint.kind == ResourceRedisEndpointKind::Host)
+            && self.selected_connection_id() == Some(host)
             && self.host_redis.keys_endpoint.as_ref() == Some(endpoint)
     }
 
     fn redis_value_target(&self) -> Option<(String, ResourceRedisEndpoint)> {
-        let connection_id = self
-            .selected_connection_id_owned()
-            .or_else(|| self.host_redis.snapshot_connection_id.clone())?;
+        let connection_id = self.selected_connection_id_owned()?;
         let endpoint = self.host_redis.keys_endpoint.clone()?;
-        Some((connection_id, endpoint))
+        self.redis_target_selected(&connection_id, &endpoint)
+            .then_some((connection_id, endpoint))
     }
 
     pub(crate) fn open_redis_value(&mut self, database: u32, key: String, cx: &mut Context<Self>) {
@@ -2256,12 +2254,23 @@ impl HostToolsEntity {
             return;
         }
         self.host_redis.create_key_running = None;
+        let Some(output) = Self::confirmed_action_outcome(delivery.result, cx) else {
+            self.dismiss_redis_prompts(cx);
+            return;
+        };
+        if self.active_tool() != ContextSidebarTool::Redis
+            || !self.visibility.sidebar_is_visible()
+            || !self
+                .redis_target_selected(&delivery.request.connection_id, &delivery.request.endpoint)
+        {
+            return;
+        }
         let exists_message = self
             .messages
             .as_ref()
             .map(|messages| messages.redis_create_key_exists.clone());
-        let (succeeded, message) = match delivery.result {
-            Ok(output) if output.exit_code.unwrap_or(0) == 0 => {
+        let (succeeded, message) = match output.exit_code.unwrap_or(0) {
+            0 => {
                 let text = String::from_utf8_lossy(&output.stdout);
                 match parse_redis_key_mutation(&text) {
                     ResourceRedisStatus::Available => (true, String::new()),
@@ -2608,8 +2617,19 @@ impl HostToolsEntity {
             return;
         }
         self.host_redis.set_value_running = None;
-        let (succeeded, message) = match delivery.result {
-            Ok(output) if output.exit_code.unwrap_or(0) == 0 => {
+        let Some(output) = Self::confirmed_action_outcome(delivery.result, cx) else {
+            self.dismiss_redis_prompts(cx);
+            return;
+        };
+        if self.active_tool() != ContextSidebarTool::Redis
+            || !self.visibility.sidebar_is_visible()
+            || !self
+                .redis_target_selected(&delivery.request.connection_id, &delivery.request.endpoint)
+        {
+            return;
+        }
+        let (succeeded, message) = match output.exit_code.unwrap_or(0) {
+            0 => {
                 let text = String::from_utf8_lossy(&output.stdout);
                 match parse_redis_key_mutation(&text) {
                     ResourceRedisStatus::Available => (true, String::new()),
@@ -3337,6 +3357,7 @@ impl HostToolsEntity {
             .as_ref()
             .is_some_and(|running| {
                 running.connection_id == delivery.request.connection_id
+                    && running.endpoint == delivery.request.endpoint
                     && running.database == delivery.request.database
                     && running.kind == delivery.request.kind
                     && running.key == delivery.request.key
@@ -3347,8 +3368,19 @@ impl HostToolsEntity {
             return;
         }
         self.host_redis.mutation_running = None;
-        let (succeeded, message) = match delivery.result {
-            Ok(output) if output.exit_code.unwrap_or(0) == 0 => {
+        let Some(output) = Self::confirmed_action_outcome(delivery.result, cx) else {
+            self.dismiss_redis_prompts(cx);
+            return;
+        };
+        if self.active_tool() != ContextSidebarTool::Redis
+            || !self.visibility.sidebar_is_visible()
+            || !self
+                .redis_target_selected(&delivery.request.connection_id, &delivery.request.endpoint)
+        {
+            return;
+        }
+        let (succeeded, message) = match output.exit_code.unwrap_or(0) {
+            0 => {
                 let text = String::from_utf8_lossy(&output.stdout);
                 match parse_redis_key_mutation(&text) {
                     ResourceRedisStatus::Available => (true, String::new()),

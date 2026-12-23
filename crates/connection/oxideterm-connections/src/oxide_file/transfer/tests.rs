@@ -473,6 +473,7 @@ mod tests {
             proxy_command: None,
             options: ConnectionOptions {
                 ssh_tools: Default::default(),
+                host_tool_overrides: Default::default(),
                 totp_credential_id: None,
                 connect_timeout_seconds: Some(120),
                 keep_alive_interval: 30,
@@ -2818,7 +2819,9 @@ mod tests {
     }
 
     #[test]
-    fn replace_and_merge_import_report_forward_owner_operations() {
+    fn replace_and_merge_import_report_forward_owner_operations_and_keep_local_host_tool_overrides()
+    {
+        use oxideterm_settings::{HostToolChange::Enabled, HostToolId::Gpu};
         let imported_connect_timeout_seconds = 120;
         let existing_connect_timeout_seconds = 60;
         let mut source = temp_store("forward-op-source");
@@ -2826,6 +2829,15 @@ mod tests {
         source_connection.options.connect_timeout_seconds = Some(imported_connect_timeout_seconds);
         source_connection.options.ssh_tools.ide = false;
         source_connection.options.ssh_tools.host_tools = false;
+        source_connection
+            .options
+            .host_tool_overrides
+            .set(Gpu, Enabled(Some(true)))
+            .unwrap();
+        let portable =
+            export_connection(&source, &source_connection, &Default::default(), Vec::new())
+                .unwrap();
+        assert!(portable.options.host_tool_overrides.is_empty());
         source
             .upsert_imported_connection(source_connection)
             .unwrap();
@@ -2853,6 +2865,11 @@ mod tests {
 
         let mut existing_connection = saved_connection("existing", "Prod");
         existing_connection.options.ssh_tools.sftp = false;
+        existing_connection
+            .options
+            .host_tool_overrides
+            .set(Gpu, Enabled(Some(false)))
+            .unwrap();
         let mut replace_target = temp_store("forward-op-replace");
         replace_target
             .upsert_imported_connection(existing_connection.clone())
@@ -2893,6 +2910,18 @@ mod tests {
         .unwrap();
         assert_eq!(merged.forward_merge_owner_ids, vec!["existing".to_string()]);
         assert!(merged.forward_replace_owner_ids.is_empty());
+        for store in [&replace_target, &merge_target] {
+            assert_eq!(
+                store
+                    .get("existing")
+                    .unwrap()
+                    .options
+                    .host_tool_overrides
+                    .get(Gpu)
+                    .enabled,
+                Some(false)
+            );
+        }
         assert_eq!(
             merge_target.get("existing").unwrap().options.ssh_tools,
             crate::ConnectionSshTools {

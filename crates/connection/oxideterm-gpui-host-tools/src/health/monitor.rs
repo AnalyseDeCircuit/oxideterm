@@ -35,63 +35,17 @@ struct CompactMonitorRenderContext {
 }
 
 impl HostToolsEntity {
-    fn render_monitor_enable_control(
-        &self,
-        render: &MonitorRenderContext,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        div()
-            .px_3()
-            .py_1()
-            .rounded(px(render.tokens.radii.md))
-            .border_1()
-            .border_color(rgba((render.tokens.ui.border << 8) | MONITOR_BORDER_ALPHA))
-            .text_size(px(render.tokens.metrics.ui_text_xs))
-            .cursor_pointer()
-            .hover(|button| button.bg(rgb(render.tokens.ui.bg_hover)))
-            .child(Self::render_monitor_text_with_role(
-                render,
-                HostToolsTextRole::NonSelectable,
-                "host-monitor-profiler",
-                "enable",
-                render.i18n.t("profiler.panel.enable"),
-                render.tokens.ui.text_muted,
-                cx,
-            ))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|_host_tools, _event, window, cx| {
-                    window.dispatch_action(
-                        Box::new(HostToolsWindowRequest::new(
-                            HostToolsWindowIntent::SetMonitoringEnabled {
-                                tool: ContextSidebarTool::Monitor,
-                                enabled: true,
-                            },
-                        )),
-                        cx,
-                    );
-                    cx.stop_propagation();
-                }),
-            )
-            .into_any_element()
-    }
-
     pub fn render_host_monitor_panel(
         &self,
         render: &MonitorRenderContext,
-        monitor_enabled: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let connections = self.monitor_connections();
-        let Some(active) = self
-            .selected_connection_id_owned()
-            .and_then(|id| {
-                connections
-                    .iter()
-                    .find(|connection| connection.connection_id == id)
-            })
-            .or_else(|| connections.first())
-        else {
+        let Some(active) = self.selected_connection_id_owned().and_then(|id| {
+            connections
+                .iter()
+                .find(|connection| connection.connection_id == id)
+        }) else {
             return host_tools_center_state(
                 "lucide/wifi-off.svg",
                 render.tokens.ui.text_muted,
@@ -101,19 +55,16 @@ impl HostToolsEntity {
             );
         };
         let selected_id = active.connection_id.as_str();
-        let current = self.profiler_current(selected_id);
-        let (metrics, profiler_state) =
-            current.as_ref().map_or((None, None), |(metrics, state)| {
-                (metrics.as_ref().filter(|_| monitor_enabled), Some(*state))
-            });
+        let (current, profiler_state) = self.monitor_current(selected_id);
+        let metrics = current.as_ref();
         let failure = self.profiler_failure(selected_id);
         let failure_key = failure
             .map(|failure| failure.label_key())
             .unwrap_or("profiler.panel.sampling_failed");
-        let is_running = matches!(profiler_state, Some(ProfilerState::Running));
+        let is_running = profiler_state == ProfilerState::Running;
         let can_retry_sampling = metrics.is_some_and(|metrics| {
             failure.is_some()
-                || matches!(profiler_state, Some(ProfilerState::Degraded))
+                || profiler_state == ProfilerState::Degraded
                 || metrics.source == MetricsSource::Unsupported
         });
         let theme = render.tokens.ui;
@@ -129,39 +80,8 @@ impl HostToolsEntity {
             .gap(px(4.0))
             .border_b_1()
             .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
-            .child(self.render_connection_switcher(
-                &connections,
-                selected_id,
-                is_running,
-                &render.tokens,
-                render.mono_font_family.clone(),
-                &render.selectable_text,
-                cx,
-            ))
             .when_some(metrics, |header, metrics| {
                 self.render_monitor_header_summary(header, selected_id, metrics, render, cx)
-            })
-            .when(metrics.is_none() && monitor_enabled, |header| {
-                header.when_some(
-                    self.render_tool_sampling_interval_pill(
-                        ContextSidebarTool::Monitor,
-                        selected_id,
-                        &render.tokens,
-                        &render.i18n,
-                    ),
-                    |header, pill| {
-                        header.child(
-                            div()
-                                .px_1()
-                                .w_full()
-                                .min_w_0()
-                                .flex()
-                                .items_center()
-                                .justify_end()
-                                .child(pill),
-                        )
-                    },
-                )
             })
             .when(can_retry_sampling, |header| {
                 header.child(
@@ -179,30 +99,8 @@ impl HostToolsEntity {
                         )),
                 )
             });
-        let body = if !monitor_enabled {
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap_3()
-                .p_4()
-                .child(host_tools_center_state(
-                    "lucide/power.svg",
-                    theme.text_muted,
-                    render.i18n.t("profiler.panel.disabled"),
-                    &render.selectable_text,
-                    cx,
-                ))
-                .child(self.render_monitor_enable_control(render, cx))
-                .into_any_element()
-        } else if let Some(metrics) = metrics {
-            self.render_compact_monitor_metrics(
-                metrics,
-                can_retry_sampling,
-                selected_id,
-                render,
-                cx,
-            )
+        let body = if let Some(metrics) = metrics {
+            self.render_compact_monitor_metrics(metrics, selected_id, render, cx)
         } else if is_running {
             host_tools_center_state(
                 "lucide/activity.svg",
@@ -216,37 +114,24 @@ impl HostToolsEntity {
             let system_known = self
                 .connection_os_type(selected_id)
                 .is_some_and(|os| !os.eq_ignore_ascii_case("unknown"));
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .px_3()
-                .child(host_tools_center_state(
-                    "lucide/activity.svg",
-                    theme.text_muted,
-                    render.i18n.t(if detecting {
-                        "profiler.panel.detecting_system"
-                    } else if system_known {
-                        failure_key
-                    } else {
-                        "profiler.panel.system_unavailable"
-                    }),
-                    &render.selectable_text,
-                    cx,
-                ))
-                .when(!detecting, |panel| {
-                    panel.child(self.render_retry_sampling_button(
-                        selected_id.to_owned(),
-                        &render.tokens,
-                        &render.i18n,
-                        cx,
-                    ))
-                })
-                .into_any_element()
+            host_tools_center_state(
+                "lucide/activity.svg",
+                theme.text_muted,
+                render.i18n.t(if detecting {
+                    "profiler.panel.detecting_system"
+                } else if system_known {
+                    failure_key
+                } else {
+                    "profiler.panel.system_unavailable"
+                }),
+                &render.selectable_text,
+                cx,
+            )
         };
 
         div()
             .id("host-monitor-panel")
+            .debug_selector(|| "host-monitor-panel".into())
             .w_full()
             .min_w_0()
             .flex_1()
@@ -254,7 +139,7 @@ impl HostToolsEntity {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .child(header)
+            .when(metrics.is_some(), |panel| panel.child(header))
             .child(body)
             .into_any_element()
     }
@@ -329,12 +214,6 @@ impl HostToolsEntity {
         let (os_label, arch_label) = info
             .map(format_compact_system_parts)
             .unwrap_or((None, None));
-        let interval_pill = self.render_tool_sampling_interval_pill(
-            ContextSidebarTool::Monitor,
-            selected_id,
-            &tokens,
-            &render.i18n,
-        );
         header
             .when(os_label.is_some() || arch_label.is_some(), |header| {
                 header.child(
@@ -376,106 +255,62 @@ impl HostToolsEntity {
                         }),
                 )
             })
-            .when(
-                has_left || metrics.ssh_rtt_ms.is_some() || interval_pill.is_some(),
-                |header| {
-                    header.child(
-                        div()
-                            .px_1()
-                            .w_full()
-                            .min_w_0()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .text_size(px(tokens.metrics.ui_text_2xs))
-                            .child(left)
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .when_some(metrics.ssh_rtt_ms, |row, ms| {
-                                        row.child(
+            .when(has_left || metrics.ssh_rtt_ms.is_some(), |header| {
+                header.child(
+                    div()
+                        .px_1()
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .text_size(px(tokens.metrics.ui_text_2xs))
+                        .child(left)
+                        .child(div().flex_none().flex().items_center().gap_2().when_some(
+                            metrics.ssh_rtt_ms,
+                            |row, ms| {
+                                row.child(
+                                    div()
+                                        .flex_none()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .child(
                                             div()
-                                                .flex_none()
-                                                .flex()
-                                                .items_center()
-                                                .gap_1()
-                                                .child(
-                                                    div()
-                                                        .text_color(rgb(theme.text_muted))
-                                                        .child(render.i18n.t("profiler.panel.rtt")),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .font_family(
-                                                            render.mono_font_family.clone(),
-                                                        )
-                                                        .text_color(usage_value_color(
-                                                            rtt_level(Some(ms)),
-                                                            &theme,
-                                                        ))
-                                                        .child(format!("{ms} ms")),
-                                                ),
+                                                .text_color(rgb(theme.text_muted))
+                                                .child(render.i18n.t("profiler.panel.rtt")),
                                         )
-                                    })
-                                    .children(interval_pill),
-                            ),
-                    )
-                },
-            )
-    }
-
-    fn render_retry_sampling_button(
-        &self,
-        connection_id: String,
-        tokens: &ThemeTokens,
-        i18n: &I18n,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        div()
-            .px_3()
-            .py_1()
-            .rounded(px(tokens.radii.md))
-            .border_1()
-            .border_color(rgba((tokens.ui.border << 8) | MONITOR_BORDER_ALPHA))
-            .text_size(px(tokens.metrics.ui_text_xs))
-            .text_color(rgb(tokens.ui.text_muted))
-            .cursor_pointer()
-            .hover(|button| button.bg(rgb(tokens.ui.bg_hover)))
-            // Button labels stay outside selectable document ownership.
-            .child(i18n.t("profiler.panel.retry"))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |host_tools, _event, _window, cx| {
-                    host_tools.request_profiler_refresh(connection_id.clone(), cx);
-                    cx.stop_propagation();
-                }),
-            )
-            .into_any_element()
+                                        .child(
+                                            div()
+                                                .font_family(render.mono_font_family.clone())
+                                                .text_color(usage_value_color(
+                                                    rtt_level(Some(ms)),
+                                                    &theme,
+                                                ))
+                                                .child(format!("{ms} ms")),
+                                        ),
+                                )
+                            },
+                        )),
+                )
+            })
     }
 
     fn render_compact_monitor_metrics(
         &self,
         metrics: &ResourceMetrics,
-        can_retry_sampling: bool,
         connection_id: &str,
         render: &MonitorRenderContext,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let history: Arc<[ResourceTrendSample]> = self.profiler_trend_history(connection_id).into();
+        let history: Arc<[ResourceTrendSample]> = self.monitor_trend_history(connection_id).into();
         let options = CompactMonitorOptions {
             cpu_cores_expanded: self.monitor_cpu_cores_expanded(connection_id),
             show_cpu_sparkline: has_cpu_trend_series(&history),
             show_network_sparkline: has_network_trend_series(&history),
         };
-        let rows = compact_monitor_rows_with_options(
-            metrics,
-            options,
-            can_retry_sampling.then(|| connection_id.to_owned()),
-        );
+        let rows = compact_monitor_rows_with_options(metrics, options, None);
         let layout = compact_monitor_layout_for_width(render.sidebar_width);
         let signatures = rows
             .iter()
@@ -714,16 +549,7 @@ impl HostToolsEntity {
                         .child(memory_percent.clone()),
                 )
                 .into_any_element(),
-            CompactMonitorRow::Retry { connection_id } => {
-                compact_row(COMPACT_MONITOR_RETRY_ROW_HEIGHT)
-                    .child(self.render_retry_sampling_button(
-                        connection_id.clone(),
-                        &render.tokens,
-                        &render.i18n,
-                        cx,
-                    ))
-                    .into_any_element()
-            }
+            CompactMonitorRow::Retry { .. } => div().into_any_element(),
         }
     }
 

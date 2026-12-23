@@ -1150,6 +1150,11 @@ fn encrypted_connection_to_saved(
         crate::store::normalize_optional_text(options.default_project_directory);
     // Imported files cannot opt in to local command execution.
     options.pre_connect_command = None;
+    // Only causal connection sync can replace this profile's polling preferences.
+    options.host_tool_overrides = store
+        .get(&id)
+        .map(|local| local.options.host_tool_overrides.clone())
+        .unwrap_or_default();
     options.jump_host = None;
     let now = Utc::now();
     Ok((

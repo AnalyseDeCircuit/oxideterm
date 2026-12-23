@@ -25,12 +25,18 @@ impl HostToolsEntity {
         }
     }
 
-    pub(super) fn retire_stale_docker_action(&mut self) {
+    pub(super) fn retire_stale_docker_action(&mut self, cx: &mut Context<Self>) {
         if let Some(request) = &self.host_docker_operations.action_running
             && self.docker_target(&request.connection_id).as_ref()
                 != Some(&self.host_docker_operations.target)
         {
+            // Losing this transport cancels the waiter, so there will be no
+            // completion from which to infer whether the command ran.
             self.host_docker_operations = HostDockerOperationsState::new();
+            cx.emit(HostToolsEvent::ShowNotice(
+                HostToolsNotice::ActionOutcomeUnknown,
+            ));
+            cx.notify();
         }
     }
 
@@ -51,7 +57,7 @@ impl HostToolsEntity {
         runtime: HostToolsRuntime,
         cx: &mut Context<Self>,
     ) -> Vec<HostToolsNotice> {
-        self.retire_stale_docker_action();
+        self.retire_stale_docker_action(cx);
         if self.host_docker_operations.action_running.is_some() {
             return vec![HostToolsNotice::DockerActionAlreadyRunning];
         }
@@ -93,7 +99,6 @@ impl HostToolsEntity {
         delivery: HostDockerActionDelivery,
         cx: &mut Context<Self>,
     ) {
-        self.retire_stale_docker_action();
         if !self
             .host_docker_operations
             .action_running
@@ -102,11 +107,20 @@ impl HostToolsEntity {
         {
             return;
         }
+        let same_target = self.docker_target(&delivery.request.connection_id).as_ref()
+            == Some(&self.host_docker_operations.target);
         self.host_docker_operations = HostDockerOperationsState::new();
+        let Some(succeeded) = Self::confirmed_action_outcome(delivery.result, cx) else {
+            return;
+        };
+        if !same_target {
+            cx.notify();
+            return;
+        }
         cx.emit(HostToolsEvent::ShowNotice(
             HostToolsNotice::DockerActionFinished {
                 container_name: delivery.request.container_name.clone(),
-                succeeded: delivery.result.unwrap_or(false),
+                succeeded,
             },
         ));
         self.request_profiler_refresh(delivery.request.connection_id.clone(), cx);

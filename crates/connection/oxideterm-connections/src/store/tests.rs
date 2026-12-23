@@ -1363,6 +1363,85 @@ mod tests {
     }
 
     #[test]
+    fn host_tool_writes_rebase_on_renames_and_never_publish_failed_or_deleted_edits() {
+        use oxideterm_settings::{HostToolChange::IntervalSecs, HostToolId::Monitor};
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("connections.json");
+        let mut first = ConnectionStore::load(&path).unwrap();
+        first.upsert(request("profile", SavedAuth::Agent)).unwrap();
+        let mut second = ConnectionStore::load(&path).unwrap();
+        first
+            .rename_connection("profile", "Renamed".into())
+            .unwrap();
+        second
+            .set_host_tool_override("profile", Monitor, IntervalSecs(Some(30)))
+            .unwrap();
+        let saved_at = second.get("profile").unwrap().updated_at;
+        assert!(
+            !second
+                .set_host_tool_override("profile", Monitor, IntervalSecs(Some(30)))
+                .unwrap()
+        );
+
+        // Force the atomic file replacement to fail even when running with elevated privileges.
+        second.path = directory.path().to_owned();
+        assert!(
+            second
+                .set_host_tool_override("profile", Monitor, IntervalSecs(Some(15)))
+                .is_err()
+        );
+        second.path = path.clone();
+        let profile = second.get("profile").unwrap();
+        assert_eq!(profile.updated_at, saved_at);
+        assert_eq!(
+            profile
+                .options
+                .host_tool_overrides
+                .get(Monitor)
+                .interval_secs,
+            Some(30)
+        );
+        second.create_group("Other".into()).unwrap();
+        let persisted = ConnectionStore::load_read_only(&path).unwrap();
+        let profile = persisted.get("profile").unwrap();
+        assert_eq!(profile.name, "Renamed");
+        assert_eq!(
+            profile
+                .options
+                .host_tool_overrides
+                .get(Monitor)
+                .interval_secs,
+            Some(30)
+        );
+
+        second
+            .set_host_tool_override("profile", Monitor, IntervalSecs(None))
+            .unwrap();
+        let inherited = ConnectionStore::load_read_only(&path).unwrap();
+        let options = &inherited.get("profile").unwrap().options;
+        assert!(
+            serde_json::to_value(options)
+                .unwrap()
+                .get("host_tool_overrides")
+                .is_none()
+        );
+        first.refresh_if_changed().unwrap();
+        first.delete("profile").unwrap();
+        assert!(
+            second
+                .set_host_tool_override("profile", Monitor, IntervalSecs(Some(10)))
+                .is_err()
+        );
+        assert!(
+            ConnectionStore::load_read_only(&path)
+                .unwrap()
+                .get("profile")
+                .is_none()
+        );
+    }
+
+    #[test]
     fn duplicate_store_notifications_allow_group_edits_but_stale_windows_cannot_overwrite() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("connections.json");
@@ -3865,6 +3944,10 @@ mod tests {
             },
         };
         source_connection.options = ConnectionOptions {
+            host_tool_overrides: serde_json::from_str(
+                r#"{"gpu":{"enabled":false},"logs":{"interval_secs":0}}"#,
+            )
+            .unwrap(),
             ssh_tools: crate::ConnectionSshTools {
                 ide: false,
                 drill_down: false,
@@ -3923,6 +4006,10 @@ mod tests {
                 drill_down: false,
                 ..Default::default()
             }
+        );
+        assert_eq!(
+            serde_json::to_value(&imported.options.host_tool_overrides).unwrap(),
+            serde_json::json!({"gpu":{"enabled":false},"logs":{"interval_secs":0}})
         );
         assert_eq!(imported.options.connect_timeout_seconds, Some(180));
         assert_eq!(imported.options.keep_alive_interval, 37);

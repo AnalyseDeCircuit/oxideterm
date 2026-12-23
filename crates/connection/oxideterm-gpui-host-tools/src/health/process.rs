@@ -25,15 +25,11 @@ impl HostToolsEntity {
             );
         }
 
-        let selected_connection_id = self.selected_connection_id_owned();
-        let selected_id = selected_connection_id
-            .as_deref()
-            .unwrap_or(connections[0].connection_id.as_str());
-        let active_connection = connections
-            .iter()
-            .find(|connection| connection.connection_id == selected_id)
-            .unwrap_or(&connections[0]);
-        let current = self.profiler_current(&active_connection.connection_id);
+        let Some(selected_connection_id) = self.selected_connection_id_owned() else {
+            return div().into_any_element();
+        };
+        let selected_id = selected_connection_id.as_str();
+        let current = self.profiler_current(selected_id);
         let metrics = current.as_ref().and_then(|(metrics, _)| metrics.as_ref());
         let rows = metrics
             .map(|metrics| self.visible_host_process_rows(&metrics.top_processes))
@@ -62,23 +58,8 @@ impl HostToolsEntity {
                     .gap_2()
                     .border_b_1()
                     .border_color(rgba((tokens.ui.border << 8) | MONITOR_BORDER_ALPHA))
-                    .child(self.render_connection_switcher(
-                        &connections,
-                        selected_id,
-                        current.is_some(),
-                        tokens,
-                        mono_font_family.clone(),
-                        selectable_text,
-                        cx,
-                    ))
                     .child(self.render_host_process_search(&search_ime, tokens, i18n, cx))
-                    .child(self.render_host_process_filter_row(
-                        selected_id,
-                        tokens,
-                        i18n,
-                        selectable_text,
-                        cx,
-                    ))
+                    .child(self.render_host_process_filter_row(tokens, i18n, selectable_text, cx))
                     .child(self.render_host_process_sort_row(rows.len(), tokens, i18n, cx)),
             )
             .child(self.render_host_process_list(
@@ -98,18 +79,11 @@ impl HostToolsEntity {
 
     fn render_host_process_filter_row(
         &self,
-        selected_id: &str,
         tokens: &ThemeTokens,
         i18n: &I18n,
         selectable_text: &HostToolsText,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let interval_pill = self.render_tool_sampling_interval_pill(
-            ContextSidebarTool::Processes,
-            selected_id,
-            tokens,
-            i18n,
-        );
         div()
             .flex()
             .flex_wrap()
@@ -157,7 +131,6 @@ impl HostToolsEntity {
                         cx,
                     )),
             )
-            .children(interval_pill)
             .into_any_element()
     }
 
@@ -1080,6 +1053,17 @@ impl HostToolsEntity {
         action: ProcessActionKind,
         cx: &mut Context<Self>,
     ) {
+        self.sync_page_transport(cx);
+        if self.selected_connection_id() != Some(&connection_id)
+            || !matches!(
+                self.active_tool(),
+                ContextSidebarTool::Processes | ContextSidebarTool::Ports
+            )
+            || !self.active_tool().monitoring_enabled(&self.monitoring)
+            || self.waiting_for_transport()
+        {
+            return;
+        }
         let notice = self.open_process_action_confirm(
             HostProcessActionRequest {
                 connection_id,
@@ -1259,6 +1243,7 @@ impl HostToolsEntity {
         runtime: HostToolsRuntime,
         cx: &mut Context<Self>,
     ) -> Vec<HostToolsNotice> {
+        self.sync_page_transport(cx);
         let Some(request) = self.host_process_actions.pending_confirm.as_ref() else {
             return Vec::new();
         };
@@ -1317,10 +1302,13 @@ impl HostToolsEntity {
             return;
         }
         self.host_process_actions.running = None;
+        let Some(succeeded) = Self::confirmed_action_outcome(delivery.result, cx) else {
+            return;
+        };
         cx.emit(HostToolsEvent::ShowNotice(
             HostToolsNotice::ProcessActionFinished {
                 pid: delivery.request.pid,
-                succeeded: delivery.result.unwrap_or(false),
+                succeeded,
             },
         ));
         // Keep history while sampling the result of the remote action.

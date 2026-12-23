@@ -3,6 +3,7 @@ use super::*;
 pub(super) struct DesktopHost {
     pub(super) profiler_update_tx: tokio::sync::mpsc::Sender<()>,
     pub(super) registry: SshConnectionRegistry,
+    pub(super) page_transport: Option<(String, oxideterm_ssh::SshTransportIdentity)>,
     pub(super) profiler_transports:
         std::collections::HashMap<String, oxideterm_ssh::SshTransportIdentity>,
     /// Physical transport that should still own the container discovery marker.
@@ -24,6 +25,7 @@ impl DesktopHost {
         Self {
             profiler_update_tx,
             registry,
+            page_transport: None,
             profiler_transports: Default::default(),
             container_discovery_transport: None,
             ssh_consumer_context: None,
@@ -41,6 +43,15 @@ impl DesktopHost {
             managed_key_resolver,
         });
     }
+    pub(super) fn preferences(
+        &self,
+        id: &str,
+    ) -> Option<(Option<String>, oxideterm_settings::HostToolOverrides)> {
+        let router = &self.ssh_consumer_context.as_ref()?.node_router;
+        let node = router.node_id_for_connection(id)?;
+        router.runtime_store().host_tool_preferences(&node)
+    }
+
     pub(super) fn connection_allows_host_tools(&self, connection_id: &str) -> bool {
         connection_id == LOCAL_HOST_CONNECTION_ID
             || self.ssh_consumer_context.as_ref().is_none_or(|context| {
@@ -52,14 +63,19 @@ impl DesktopHost {
             })
     }
 
-    fn remote_sampler(
+    pub(super) fn router(&self) -> Option<&NodeRouter> {
+        self.ssh_consumer_context
+            .as_ref()
+            .map(|ctx| &ctx.node_router)
+    }
+
+    pub(super) fn remote_sampler(
         &self,
         handle: oxideterm_ssh::SshConnectionHandle,
+        node: Option<NodeId>,
     ) -> Arc<dyn ResourceSampler> {
         if let Some(context) = self.ssh_consumer_context.as_ref()
-            && let Some(node_id) = context
-                .node_router
-                .node_id_for_connection(handle.connection_id())
+            && let Some(node_id) = node
             && context
                 .node_router
                 .node_runtime_snapshot(&node_id)
@@ -173,6 +189,9 @@ impl HostToolsEntity {
         if let Some(sampler) = self.test_resource_sampler.as_ref() {
             return Some((sampler.clone(), os));
         }
-        Some((host.remote_sampler(handle), os))
+        let node = host
+            .router()
+            .and_then(|router| router.node_id_for_connection(id));
+        Some((host.remote_sampler(handle, node), os))
     }
 }

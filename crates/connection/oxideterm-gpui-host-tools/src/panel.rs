@@ -1,14 +1,11 @@
 use super::*;
 use gpui::{Entity, Render};
-use oxideterm_gpui_ui::{
-    button::{ButtonRadius, IconButtonOptions, icon_button},
-    icons::LucideIcon,
-    motion::{MotionDuration, fade_in},
-};
+use oxideterm_gpui_ui::icons::LucideIcon;
+use oxideterm_gpui_ui::motion::{MotionDuration, fade_in};
+use std::rc::Rc;
 
 pub struct HostToolsPanelFrame {
     pub render: MonitorRenderContext,
-    pub monitoring: oxideterm_settings::HostToolsSettings,
     pub background: Rgba,
 }
 
@@ -22,7 +19,8 @@ pub trait HostToolsPanelWindow {
 
 pub struct HostToolsContextPanelView {
     host_tools: Entity<HostToolsEntity>,
-    window: Box<dyn HostToolsPanelWindow>,
+    window: Rc<dyn HostToolsPanelWindow>,
+    toolbar: Entity<HostToolsToolbar>,
 }
 
 impl HostToolsContextPanelView {
@@ -32,7 +30,31 @@ impl HostToolsContextPanelView {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&host_tools, |_, _, cx| cx.notify()).detach();
-        Self { host_tools, window }
+        let window: Rc<dyn HostToolsPanelWindow> = window.into();
+        let services = window.clone();
+        let toolbar = cx.new(|cx| {
+            HostToolsToolbar::new(
+                host_tools.clone(),
+                move |cx| {
+                    services
+                        .panel_frame(cx)
+                        .map(|frame| (frame.render.tokens, frame.render.i18n))
+                },
+                |intent, window, cx| {
+                    window.dispatch_action(Box::new(HostToolsWindowRequest::new(intent)), cx)
+                },
+                cx,
+            )
+        });
+        Self {
+            host_tools,
+            window,
+            toolbar,
+        }
+    }
+
+    pub fn toolbar(&self) -> Entity<HostToolsToolbar> {
+        self.toolbar.clone()
     }
 }
 fn render_tool(
@@ -53,15 +75,10 @@ fn render_tool(
     // Resolve window inputs before updating Host Tools: the window's IME routing
     // may itself read the focused field from the entity.
     let ime = |input, cx: &App| window.plain_text_ime(input, cx);
-    let has_terminal = |cx: &App, first_connection_fallback| {
-        let host = host_tools.read(cx);
-        let fallback = if first_connection_fallback && host.selected_connection_id().is_none() {
-            host.monitor_connections().into_iter().next()
-        } else {
-            None
-        };
-        host.selected_connection_id()
-            .or_else(|| fallback.as_ref().map(|row| row.connection_id.as_str()))
+    let has_terminal = |cx: &App| {
+        host_tools
+            .read(cx)
+            .selected_connection_id()
             .is_some_and(|id| window.terminal_available(id, cx))
     };
 
@@ -76,12 +93,10 @@ fn render_tool(
             .flex_col()
             .overflow_hidden()
             .occlude()
-            .child(host_tools.update(cx, |host, cx| {
-                host.render_host_monitor_panel(render, true, cx)
-            }))
+            .child(host_tools.update(cx, |host, cx| host.render_host_monitor_panel(render, cx)))
             .into_any_element(),
         Gpu => host_tools.update(cx, |host, cx| {
-            host.render_host_gpu_panel(tokens, i18n, font.clone(), text, cx)
+            host.render_host_gpu_panel(tokens, i18n, text, cx)
         }),
         Processes => {
             let search = ime(ProcessSearch, cx);
@@ -101,7 +116,7 @@ fn render_tool(
         }
         Services => {
             let search = ime(ServiceSearch, cx);
-            let terminal = has_terminal(cx, true);
+            let terminal = has_terminal(cx);
             host_tools.update(cx, |host, cx| {
                 host.render_host_services_panel(
                     search,
@@ -131,7 +146,7 @@ fn render_tool(
         }
         Tmux => {
             let search = ime(TmuxSearch, cx);
-            let terminal = has_terminal(cx, false);
+            let terminal = has_terminal(cx);
             host_tools.update(cx, |host, cx| {
                 host.render_host_tmux_panel(
                     search,
@@ -195,17 +210,39 @@ fn render_tool(
 }
 
 impl Render for HostToolsContextPanelView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let host = self.host_tools.read(cx);
+        let connection = host.selected_connection_id_owned();
+        let owner = host.selected_host_config_id();
         render_host_panel(
             &self.host_tools,
+            &self.toolbar,
+            window,
             self.window.as_ref(),
-            request_monitoring,
+            move |tool, enabled, window, cx| {
+                if let Some(connection_id) = connection.clone() {
+                    window.dispatch_action(
+                        Box::new(HostToolsWindowRequest::new(
+                            HostToolsWindowIntent::UpdatePreference {
+                                connection_id,
+                                config_id: owner.clone(),
+                                tool,
+                                change: oxideterm_settings::HostToolChange::Enabled(Some(enabled)),
+                            },
+                        )),
+                        cx,
+                    );
+                }
+                cx.stop_propagation();
+            },
             cx,
         )
     }
 }
 pub fn render_host_panel(
     host_tools: &Entity<HostToolsEntity>,
+    toolbar: &Entity<HostToolsToolbar>,
+    viewport: &Window,
     window: &dyn HostToolsPanelWindow,
     request: impl Fn(ContextSidebarTool, bool, &mut Window, &mut App) + 'static,
     cx: &mut App,
@@ -213,14 +250,22 @@ pub fn render_host_panel(
     let Some(frame) = window.panel_frame(cx) else {
         return div().into_any_element();
     };
-    let tool = host_tools.read(cx).active_tool();
-    let content = if tool.monitoring_enabled(&frame.monitoring) {
+    let host = host_tools.read(cx);
+    let tool = host.active_tool();
+    let content = if host.selected_connection_id().is_none() {
+        div().into_any_element()
+    } else if tool.monitoring_enabled(&host.monitoring) {
         render_tool(host_tools, window, tool, &frame.render, cx)
     } else {
         render_monitoring_disabled(tool, &frame.render, request, cx)
     };
+    // Anchor the menu to the panel, independent of the title width and page scroll.
+    let menu = toolbar.update(cx, |toolbar, cx| {
+        toolbar.render_connection_menu(&frame.render, viewport, cx)
+    });
     div()
         .id("host-tools-context-panel")
+        .relative()
         .size_full()
         .flex()
         .flex_col()
@@ -254,40 +299,8 @@ pub fn render_host_panel(
                     MotionDuration::Micro,
                 )),
         )
+        .children(menu)
         .into_any_element()
-}
-
-pub fn render_host_tool_monitoring_toggle(
-    tool: ContextSidebarTool,
-    settings: &oxideterm_settings::HostToolsSettings,
-    tokens: &ThemeTokens,
-) -> Option<AnyElement> {
-    monitoring_toggle(tool, settings, tokens, request_monitoring)
-}
-pub fn monitoring_toggle(
-    tool: ContextSidebarTool,
-    settings: &oxideterm_settings::HostToolsSettings,
-    tokens: &ThemeTokens,
-    request: impl Fn(ContextSidebarTool, bool, &mut Window, &mut App) + 'static,
-) -> Option<AnyElement> {
-    let enabled = tool.monitoring_enabled(settings);
-    let color = if enabled {
-        MONITOR_EMERALD
-    } else {
-        tokens.ui.text_muted
-    };
-    Some(
-        icon_button(
-            tokens,
-            render_lucide_icon(LucideIcon::Power.path(), 14.0, rgb(color)),
-            IconButtonOptions::opaque_toolbar(28.0, ButtonRadius::Md),
-        )
-        .id("host-tool-monitoring-toggle")
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            request(tool, !enabled, window, cx);
-        })
-        .into_any_element(),
-    )
 }
 
 fn render_monitoring_disabled(
@@ -321,7 +334,7 @@ fn render_monitoring_disabled(
                     HostToolsTextRole::PlainDocument,
                     "host-tool-monitoring-disabled",
                     &key,
-                    render.i18n.t("profiler.panel.disabled"),
+                    render.i18n.t("sidebar.host_tools_polling.tool_disabled"),
                     color,
                     cx,
                 )),
@@ -340,7 +353,7 @@ fn render_monitoring_disabled(
                     HostToolsTextRole::NonSelectable,
                     "host-tool-monitoring-enable",
                     &key,
-                    render.i18n.t("profiler.panel.enable"),
+                    render.i18n.t("sidebar.host_tools_polling.enable_tool"),
                     color,
                     cx,
                 ))
@@ -349,14 +362,4 @@ fn render_monitoring_disabled(
                 }),
         )
         .into_any_element()
-}
-
-fn request_monitoring(tool: ContextSidebarTool, enabled: bool, window: &mut Window, cx: &mut App) {
-    window.dispatch_action(
-        Box::new(HostToolsWindowRequest::new(
-            HostToolsWindowIntent::SetMonitoringEnabled { tool, enabled },
-        )),
-        cx,
-    );
-    cx.stop_propagation();
 }

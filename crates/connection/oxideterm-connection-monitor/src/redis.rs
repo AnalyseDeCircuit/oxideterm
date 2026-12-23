@@ -199,11 +199,13 @@ pub struct ResourceRedisValue {
 // both runtimes. A container that publishes host port 6379 owns the loopback
 // address, so the host endpoint is suppressed to avoid listing the same server
 // twice.
-const REDIS_DISCOVERY_COMMAND_UNIX: &str = concat!(
+const REDIS_DISCOVERY_CLIENT: &str = concat!(
     "echo '===REDIS==='; ",
     "if command -v redis-cli >/dev/null 2>&1; then ",
     "printf 'client\\tpresent\\n'; ",
     "else printf 'client\\tmissing\\n'; fi; ",
+);
+const REDIS_DISCOVERY_CONTAINERS: &str = concat!(
     "for oxide_runtime in docker podman; do ",
     "if command -v $oxide_runtime >/dev/null 2>&1; then ",
     "$oxide_runtime ps --format '{{.Names}}\t{{.Image}}\t{{.Ports}}' 2>/dev/null | ",
@@ -213,8 +215,8 @@ const REDIS_DISCOVERY_COMMAND_UNIX: &str = concat!(
     "printf 'endpoint\\t%s\\t%s\\n' \"$oxide_runtime\" \"$oxide_name\"; ",
     "case \"$oxide_ports\" in *':6379->'*) printf 'published\\t%s\\n' \"$oxide_name\";; esac ",
     ";; esac; done; fi; done; ",
-    "echo '===REDIS_END==='"
 );
+const REDIS_DISCOVERY_END: &str = "echo '===REDIS_END==='";
 
 // Commands read their arguments from the exec channel's stdin: the password and
 // the key itself never become part of a command line (visible to `ps`) or the
@@ -468,13 +470,26 @@ pub enum RedisKeyMutation {
 /// Windows hosts run the same POSIX discovery through Git Bash, so endpoint
 /// detection (host client plus container runtimes) stays identical.
 pub fn redis_discovery_command(os_type: &str) -> String {
+    redis_discovery_command_with_containers(os_type, true)
+}
+
+/// Disabled container tools must not run even a CLI availability probe.
+pub fn redis_discovery_command_with_containers(os_type: &str, containers: bool) -> String {
+    let script = [
+        REDIS_DISCOVERY_CLIENT,
+        if containers {
+            REDIS_DISCOVERY_CONTAINERS
+        } else {
+            ""
+        },
+        REDIS_DISCOVERY_END,
+    ]
+    .concat();
     match os_type {
-        "Windows" | "windows" => crate::windows::posix_via_bash(
-            REDIS_DISCOVERY_COMMAND_UNIX,
-            "REDIS",
-            "Git Bash (bash.exe) not found",
-        ),
-        _ => REDIS_DISCOVERY_COMMAND_UNIX.to_string(),
+        "Windows" | "windows" => {
+            crate::windows::posix_via_bash(&script, "REDIS", "Git Bash (bash.exe) not found")
+        }
+        _ => script,
     }
 }
 
@@ -1886,6 +1901,16 @@ mod tests {
                 "{name:?} must not be interpolated into the remote command"
             );
         }
+    }
+
+    #[test]
+    fn host_only_discovery_keeps_the_client_and_skips_both_container_engines() {
+        let host_only = redis_discovery_command_with_containers("Linux", false);
+        assert!(host_only.contains("command -v redis-cli"));
+        assert!(host_only.ends_with("echo '===REDIS_END==='"));
+        assert!(!host_only.contains("docker"));
+        assert!(!host_only.contains("podman"));
+        assert!(redis_discovery_command("Linux").contains("in docker podman"));
     }
 
     #[test]

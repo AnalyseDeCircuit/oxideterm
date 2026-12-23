@@ -149,13 +149,26 @@ fn demo_command_output(command: &str) -> String {
 }
 
 struct SampleHost {
-    sampling: Cell<bool>,
+    sampling: Cell<Option<ResourceSamplingConfig>>,
+    sampler: RefCell<Option<Task<()>>>,
+    foreground: ForegroundExecutor,
+    clock: BackgroundExecutor,
     gpu_sampling: Cell<bool>,
     history: Rc<RefCell<Vec<ResourceMetrics>>>,
     tick: Rc<Cell<u64>>,
 }
 
 impl SampleHost {
+    fn sample(tick: &Cell<u64>, history: &RefCell<Vec<ResourceMetrics>>) {
+        let next = tick.get().wrapping_add(1);
+        tick.set(next);
+        let mut history = history.borrow_mut();
+        history.push(Self::build_metrics(next, js_sys::Date::now() as u64));
+        if history.len() > HISTORY_CAP {
+            history.remove(0);
+        }
+    }
+
     fn build_metrics(step: u64, now: u64) -> ResourceMetrics {
         let phase = (step as f64) * 0.45;
         let cpu = (18.5 + phase.sin() * 6.5 + (phase * 0.5).cos() * 2.5).clamp(4.0, 92.0);
@@ -373,7 +386,12 @@ impl HostToolsBridge for SampleHost {
         if id != "demo" {
             return None;
         }
-        let history = self.history.borrow().clone();
+        let mut history = self.history.borrow().clone();
+        if !self.sampling.get().is_some_and(|config| config.docker) {
+            for sample in &mut history {
+                sample.docker = Default::default();
+            }
+        }
         let metrics = history
             .last()
             .cloned()
@@ -381,7 +399,7 @@ impl HostToolsBridge for SampleHost {
         Some(ConnectionProfilerSnapshot {
             history,
             metrics: Some(metrics),
-            state: if self.sampling.get() {
+            state: if self.sampling.get().is_some() {
                 ProfilerState::Running
             } else {
                 ProfilerState::Stopped
@@ -390,16 +408,44 @@ impl HostToolsBridge for SampleHost {
         })
     }
     fn profiler_ids(&self) -> Vec<String> {
-        vec!["demo".into()]
+        self.sampling
+            .get()
+            .map(|_| vec!["demo".into()])
+            .unwrap_or_default()
     }
-    fn start_profiler(&self, _: &str, _: ResourceSamplingConfig, u: HostSamplerUpdates) {
-        self.sampling.set(true);
-        u.profiler_changed();
+    fn start_profiler(
+        &self,
+        id: &str,
+        config: ResourceSamplingConfig,
+        updates: HostSamplerUpdates,
+    ) {
+        self.sampling.set(Some(config));
+        if config.system || config.processes {
+            self.refresh_profiler(id);
+            let history = self.history.clone();
+            let tick = self.tick.clone();
+            let clock = self.clock.clone();
+            let notify = updates.clone();
+            // The fixed demo cadence belongs to the visible sampler, just like a native page.
+            *self.sampler.borrow_mut() = Some(self.foreground.spawn(async move {
+                loop {
+                    clock.timer(Duration::from_secs(2)).await;
+                    Self::sample(&tick, &history);
+                    notify.profiler_changed();
+                }
+            }));
+        }
+        updates.profiler_changed();
     }
     fn stop_profiler(&self, _: &str) {
-        self.sampling.set(false);
+        self.sampling.set(None);
+        *self.sampler.borrow_mut() = None;
     }
-    fn refresh_profiler(&self, _: &str) {}
+    fn refresh_profiler(&self, id: &str) {
+        if id == "demo" && self.sampling.get().is_some() {
+            Self::sample(&self.tick, &self.history);
+        }
+    }
     fn start_gpu(&self, id: &str, updates: HostSamplerUpdates) -> bool {
         self.gpu_sampling.set(true);
         updates.gpu_updated(GpuUpdate {
@@ -440,12 +486,14 @@ impl HostToolsBridge for SampleHost {
 
 pub struct Monitor {
     entity: Entity<HostToolsEntity>,
+    pub toolbar: Entity<HostToolsToolbar>,
     focus: FocusHandle,
     pub width: f32,
     pub tokens: ThemeTokens,
     pub i18n: I18n,
-    pub monitoring: HostToolsSettings,
-    _sampler: Task<()>,
+    // The browser exposes only the temporary demo target. Its switches must
+    // never update the user's saved connections or global defaults.
+    demo_preferences: HostToolsSettings,
 }
 
 impl Monitor {
@@ -457,103 +505,122 @@ impl Monitor {
         self.entity.clone()
     }
 
-    pub fn set_tool_enabled(
+    fn set_tool_enabled(
         &mut self,
         tool: ContextSidebarTool,
         enabled: bool,
         cx: &mut Context<Self>,
     ) {
-        tool.set_monitoring_enabled(&mut self.monitoring, enabled);
-        self.sync_lifecycle(cx);
+        let host = self.entity.read(cx);
+        if !host.visibility.sidebar_is_visible()
+            || host.selected_connection_id() != Some("demo")
+            || host.active_tool() != tool
+        {
+            return;
+        }
+        tool.set_monitoring_enabled(&mut self.demo_preferences, enabled);
+        self.sync_lifecycle(true, cx);
         cx.notify();
     }
 
     pub fn select(&mut self, tool: ContextSidebarTool, cx: &mut Context<Self>) {
         self.entity
             .update(cx, |e, cx| e.select_sidebar_tool(tool, cx));
-        self.sync_lifecycle(cx);
         cx.notify();
     }
 
-    fn sync_lifecycle(&self, cx: &mut Context<Self>) {
+    pub fn visible(&self, cx: &App) -> bool {
+        self.entity.read(cx).visibility.sidebar_is_visible()
+    }
+
+    pub fn set_panel_visible(&self, visible: bool, cx: &mut Context<Self>) {
+        let reopened = visible && self.entity.read(cx).selected_connection_id().is_some();
+        self.sync_lifecycle(visible, cx);
+        if reopened {
+            self.entity.update(cx, |e, cx| {
+                e.request_active_tool_snapshot(HostSnapshotFeedback::Silent, cx);
+            });
+        }
+    }
+
+    pub fn sync_lifecycle(&self, visible: bool, cx: &mut Context<Self>) {
         let runtime = HostToolsRuntime(cx.foreground_executor().clone());
-        let monitoring = self.monitoring.clone();
+        let monitoring = self.demo_preferences.clone();
+        let config = ResourceSamplingConfig {
+            system: monitoring.monitor_enabled,
+            processes: monitoring.processes_enabled,
+            gpu: monitoring.monitor_enabled && monitoring.gpu_enabled,
+            docker: monitoring.docker_enabled,
+            containers: monitoring.docker_enabled,
+            ..Default::default()
+        };
         self.entity.update(cx, |e, cx| {
-            e.update_lifecycle(
-                HostToolsVisibility::VisibleSidebar,
-                monitoring,
-                ResourceSamplingConfig::default(),
-                runtime,
-                false,
-                cx,
-            );
+            let visibility = if visible {
+                HostToolsVisibility::VisibleSidebar
+            } else {
+                HostToolsVisibility::Hidden
+            };
+            e.set_messages(HostToolsMessages::from_i18n(&self.i18n));
+            e.update_lifecycle(visibility, monitoring, config, runtime, false, cx);
         });
     }
 
     pub fn new(tokens: ThemeTokens, i18n: I18n, cx: &mut Context<Self>) -> Self {
-        let monitoring = HostToolsSettings::default();
-        let runtime = HostToolsRuntime(cx.foreground_executor().clone());
         let now = js_sys::Date::now() as u64;
         let initial_history: Vec<ResourceMetrics> = (0..12u64)
             .map(|i| SampleHost::build_metrics(i, now.saturating_sub((12 - i) * 2000)))
             .collect();
         let history = Rc::new(RefCell::new(initial_history));
         let tick = Rc::new(Cell::new(12u64));
-        let sampler_history = history.clone();
-        let sampler_tick = tick.clone();
 
         let entity = cx.new(|cx| {
-            let mut entity = HostToolsEntity::with_bridge(
+            HostToolsEntity::with_bridge(
                 Box::new(SampleHost {
-                    sampling: Cell::new(true),
+                    sampling: Cell::new(None),
+                    sampler: RefCell::default(),
+                    foreground: cx.foreground_executor().clone(),
+                    clock: cx.background_executor().clone(),
                     gpu_sampling: Cell::new(false),
                     history,
                     tick,
                 }),
                 cx,
-            );
-            entity.update_lifecycle(
-                HostToolsVisibility::VisibleSidebar,
-                monitoring.clone(),
-                ResourceSamplingConfig::default(),
-                runtime,
-                true,
-                cx,
-            );
-            entity
+            )
         });
         cx.observe(&entity, |_, _, cx| cx.notify()).detach();
-
-        // Advance the live demo history ring buffer every 2s so CPU/memory/net
-        // charts update continuously like a live remote host.
-        let sampler = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(2)).await;
-                let next = sampler_tick.get().wrapping_add(1);
-                sampler_tick.set(next);
-                let sample = SampleHost::build_metrics(next, js_sys::Date::now() as u64);
-                {
-                    let mut h = sampler_history.borrow_mut();
-                    h.push(sample);
-                    if h.len() > HISTORY_CAP {
-                        let overflow = h.len() - HISTORY_CAP;
-                        h.drain(0..overflow);
+        let owner = cx.weak_entity();
+        let apply = Self::monitoring_action(owner.clone());
+        let toolbar = cx.new(|cx| {
+            HostToolsToolbar::new(
+                entity.clone(),
+                move |cx| {
+                    owner.upgrade().map(|owner| {
+                        let monitor = owner.read(cx);
+                        (monitor.tokens, monitor.i18n.clone())
+                    })
+                },
+                move |intent, window, cx| {
+                    if let HostToolsWindowIntent::UpdatePreference {
+                        tool,
+                        change: oxideterm_settings::HostToolChange::Enabled(Some(enabled)),
+                        ..
+                    } = intent
+                    {
+                        apply(tool, enabled, window, cx);
                     }
-                }
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
-                    break;
-                }
-            }
+                },
+                cx,
+            )
         });
 
         Self {
             entity,
+            toolbar,
             focus: cx.focus_handle(),
             width: oxideterm_settings::AI_SIDEBAR_DEFAULT_WIDTH as f32,
             tokens,
             i18n,
-            monitoring,
-            _sampler: sampler,
+            demo_preferences: HostToolsSettings::default(),
         }
     }
 
@@ -647,7 +714,7 @@ impl HostToolsPanelWindow for Monitor {
         };
         Some(HostToolsPanelFrame {
             render: frame,
-            monitoring: self.monitoring.clone(),
+
             background: rgba(0),
         })
     }
@@ -683,9 +750,11 @@ impl Monitor {
     }
 }
 impl Render for Monitor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = render_host_panel(
             &self.entity,
+            &self.toolbar,
+            window,
             self,
             Self::monitoring_action(cx.weak_entity()),
             cx,
