@@ -158,27 +158,13 @@ impl WorkspaceApp {
         let tooltip = self.activity_icon_tooltip(section);
         let tooltip_id = format!("activity-icon-{}", section.as_settings_key());
         let tooltip_id_for_move = tooltip_id.clone();
-        let badge_count = if section == SidebarSection::Notifications {
-            let notification_count = if self.notification_center.notifications.dnd_enabled {
-                0
-            } else {
-                self.notification_center.notifications.unread_count
-            };
-            notification_count
-        } else if section == SidebarSection::Workspace {
-            self.visible_local_terminal_session_count(cx)
-                .saturating_add(self.detached_local_terminals.len())
-                .min(u32::MAX as usize) as u32
-        } else {
-            0
-        };
+        let badge_count = self.activity_icon_badge_count(section);
         let badge_is_error = section == SidebarSection::Notifications
             && !self.notification_center.notifications.dnd_enabled
             && self.notification_center.notifications.unread_critical_count > 0;
         let badge_color = if badge_is_error {
             theme.error
-        } else if section == SidebarSection::Workspace && !self.detached_local_terminals.is_empty()
-        {
+        } else if section == SidebarSection::Workspace && badge_count > 0 {
             theme.warning
         } else {
             theme.accent
@@ -195,6 +181,9 @@ impl WorkspaceApp {
             badge_color,
         )
         .id(("activity-icon", section as u64))
+        .when(section == SidebarSection::Workspace, |button| {
+            button.debug_selector(|| "local-terminal-activity".into())
+        })
         .on_mouse_move(cx.listener({
             move |this, event: &MouseMoveEvent, _window, cx| {
                 this.queue_workspace_tooltip(
@@ -220,6 +209,19 @@ impl WorkspaceApp {
         .into_any_element()
     }
 
+    fn activity_icon_badge_count(&self, section: SidebarSection) -> u32 {
+        let notifications = &self.notification_center.notifications;
+        match section {
+            SidebarSection::Notifications if !notifications.dnd_enabled => {
+                notifications.unread_count
+            }
+            SidebarSection::Workspace => {
+                self.detached_local_terminals.len().min(u32::MAX as usize) as u32
+            }
+            _ => 0,
+        }
+    }
+
     pub(in crate::workspace) fn activity_icon_tooltip(&self, section: SidebarSection) -> String {
         match section {
             SidebarSection::Sessions => self.i18n.t("sidebar.panels.sessions"),
@@ -240,6 +242,9 @@ impl WorkspaceApp {
             }
             SidebarSection::HostTools => self.i18n.t("sidebar.panels.host_tools"),
             SidebarSection::Automation => self.i18n.t("sidebar.panels.activity"),
+            SidebarSection::Workspace if !self.detached_local_terminals.is_empty() => {
+                self.i18n.t("local_shell.background.title")
+            }
             SidebarSection::Workspace => self.i18n.t("sidebar.actions.new_local_terminal"),
             SidebarSection::Files => self.i18n.t("sidebar.panels.files"),
             SidebarSection::Notifications => self.i18n.t("sidebar.panels.notifications"),
@@ -474,10 +479,13 @@ impl ShellHost for WorkspaceApp {
                 } else if section == SidebarSection::Network {
                     self.open_topology_tab(window, cx);
                 } else if section == SidebarSection::Workspace {
-                    // Tauri treats the bottom square as a local-terminal action.
                     if !self.detached_local_terminals.is_empty() {
-                        self.detached_local_terminals_popover_open =
-                            !self.detached_local_terminals_popover_open;
+                        let open = !self.detached_local_terminals_popover_open;
+                        // Run outside-click cleanup before opening, since it also closes this list.
+                        self.dismiss_workspace_overlays_and_blur_inputs(window, cx);
+                        self.prepare_modal_interaction_boundary(cx);
+                        self.detached_local_terminals_popover_open = open;
+                        cx.stop_propagation();
                         cx.notify();
                     } else {
                         let _ = self.create_local_terminal_tab(window, cx);
@@ -543,4 +551,98 @@ pub(in crate::workspace) fn native_plugin_activity_bar_item_id(
     item.plugin_id.hash(&mut hasher);
     item.item_id.hash(&mut hasher);
     hasher.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspace::session_manager::tests::isolated_workspace_fixture;
+
+    #[gpui::test]
+    fn local_terminal_activity_reopens_and_restores_only_background_sessions(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let Some(_dir) = isolated_workspace_fixture(cx, "OXIDETERM_LOCAL_ACTIVITY_DIR") else {
+            return;
+        };
+        cx.executor().allow_parking();
+        let mut settings = SettingsStore::load_from_path(default_settings_path()).unwrap();
+        settings.settings_mut().onboarding_completed = true;
+        settings.settings_mut().ssh_config.auto_load_hosts = false;
+        settings.save().unwrap();
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            let ws = cx.new(|cx| WorkspaceApp::new(window, cx, None, None).unwrap());
+            WorkspaceWindowShell::new(ws, window, cx)
+        });
+        let ws = shell.read_with(cx, |shell, _| shell.session_entity());
+        let section = SidebarSection::Workspace;
+        let (foreground, (id, background)) = cx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                #[cfg(unix)]
+                let shell = oxideterm_terminal::ShellInfo::new("fixture", "Fixture", "/bin/sh");
+                #[cfg(windows)]
+                let shell = oxideterm_terminal::ShellInfo::new("fixture", "Fixture", "cmd.exe")
+                    .with_args(vec!["/D".into(), "/Q".into()]);
+                let config = LocalPtyConfig {
+                    shell: Some(shell),
+                    load_profile: false,
+                    ..Default::default()
+                };
+                let (_, foreground) = ws
+                    .create_local_terminal_tab_with_owned_session(
+                        config.clone(),
+                        "front".into(),
+                        window,
+                        cx,
+                    )
+                    .unwrap();
+                let background = ws
+                    .create_local_terminal_tab_with_owned_session(config, "back".into(), window, cx)
+                    .unwrap();
+                assert_eq!(ws.activity_icon_badge_count(section), 0);
+                ws.detach_active_local_terminal_from_palette(window, cx);
+                assert_eq!(ws.activity_icon_badge_count(section), 1);
+                assert_eq!(
+                    ws.activity_icon_tooltip(section),
+                    ws.i18n.t("local_shell.background.title")
+                );
+                (foreground, background)
+            })
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let trigger = cx.debug_bounds("local-terminal-activity").unwrap();
+        // The space below the trigger is outside the list and has no action of its own.
+        let gap = ws.read_with(cx, |ws, _| ws.tokens.metrics.activity_icon_gap);
+        let outside = trigger.bottom_center() + gpui::point(px(0.), px(gap / 2.));
+        cx.simulate_click(outside, gpui::Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("restore-local-terminal").is_none());
+        cx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                let sender_id = ws.terminal_command_sender.read(cx).active_document_id();
+                ws.focus_terminal_command_sender_input(sender_id, window, cx);
+                ws.terminal_recording_menu_open = true;
+                assert!(ws.terminal_command_sender.read(cx).compact_focused());
+            });
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_click(trigger.center(), gpui::Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let restore = cx.debug_bounds("restore-local-terminal").unwrap();
+        ws.read_with(cx, |ws, cx| {
+            assert!(!ws.terminal_recording_menu_open);
+            assert!(!ws.terminal_command_sender.read(cx).compact_focused());
+        });
+        cx.simulate_click(restore.center(), gpui::Modifiers::default());
+        ws.read_with(cx, |ws, cx| {
+            assert_eq!(ws.active_terminal_session_id(cx), Some(id));
+            assert_eq!(ws.activity_icon_badge_count(section), 0);
+            assert_eq!(
+                ws.activity_icon_tooltip(section),
+                ws.i18n.t("sidebar.actions.new_local_terminal")
+            );
+        });
+        foreground.lock().shutdown();
+        background.lock().shutdown();
+    }
 }

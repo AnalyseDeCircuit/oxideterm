@@ -906,6 +906,7 @@ impl WorkspaceApp {
         self.session_sort_menu_open = false;
         self.chrome_menu = None;
         self.context_tools_menu = None;
+        self.detached_local_terminals_popover_open = false;
         // Tauri dialogs are Radix modal roots: opening one dismisses background
         // popovers and input focus before the overlay starts trapping events.
         self.release_active_remote_desktop_inputs(cx);
@@ -1098,6 +1099,16 @@ impl WorkspaceApp {
         }
 
         changed
+    }
+
+    pub(in crate::workspace) fn dismiss_workspace_overlays_and_blur_inputs(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dismiss_transient_workspace_overlays_from_outside_pointer(window, cx);
+        self.blur_text_inputs(cx);
+        self.clear_read_only_ime_selection(cx);
     }
 
     pub(in crate::workspace) fn dismiss_transient_workspace_overlays_from_outside_pointer(

@@ -981,9 +981,7 @@ impl WorkspaceApp {
             MouseButton::Left,
             cx.listener(|this, _event: &MouseDownEvent, window, cx| {
                 this.release_active_remote_desktop_inputs(cx);
-                this.dismiss_transient_workspace_overlays_from_outside_pointer(window, cx);
-                this.blur_text_inputs(cx);
-                this.clear_read_only_ime_selection(cx);
+                this.dismiss_workspace_overlays_and_blur_inputs(window, cx);
             }),
         )
         .on_mouse_down(
