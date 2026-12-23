@@ -870,8 +870,8 @@ Fallback but lack the upstream families.
 ### Linux client-side window frames (#1007)
 
 Thanks to [hotime](https://github.com/AnalyseDeCircuit/oxideterm/issues/1007)
-for the reference patch, screenshots and visual checks of that patch on
-deepin 25, UOS 25 and Ubuntu 24.04.
+for the reference patch, screenshots and visual checks on deepin 25, UOS 25
+and Ubuntu 24.04, and for the [title bar switch reproducer and size fix](https://github.com/AnalyseDeCircuit/oxideterm/issues/1007#issuecomment-7993535783).
 
 Linux workspaces opt into visible startup bounds with
 `WindowOptions::initial_client_inset`. Other callers keep GPUI's outer-bounds
@@ -885,10 +885,15 @@ The effective decoration mode controls alpha, including asynchronous overrides.
   rounding as `_GTK_FRAME_EXTENTS`. Publish extents before mapping and clear
   them when switching to system decorations. Intersect each monitor with
   the current virtual desktop's `_NET_WORKAREA`, falling back to monitor bounds.
+  On a live switch, recover the visible size from the old extents before
+  publishing the new ones. Resize only floating windows, even when the old
+  server-side frame hides tiling flags from the application.
 - Wayland converts the visible size once at initial xdg configure, after
   decoration negotiation. Suppress tiled margins in both the reported inner
   size and xdg geometry. Never persist a surface-local shadow offset as a
-  global position. Refresh geometry on inset or decoration changes.
+  global position. For live switches, wait for the compositor's decoration
+  decision and apply it with the corresponding xdg surface configure. Convert
+  the floating restore size once; do not resize constrained windows to it.
 
 When updating GPUI, check repeated floating-window restores at fractional
 scale, partial tiling, maximize/restore, and switching title bars on both

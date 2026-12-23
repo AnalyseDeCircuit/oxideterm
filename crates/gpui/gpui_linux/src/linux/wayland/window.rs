@@ -111,7 +111,7 @@ struct InProgressConfigure {
 impl InProgressConfigure {
     fn resolve_size(
         &mut self,
-        restore_on_open: bool,
+        preserve_floating_size: bool,
         got_unmaximized: bool,
         restored_size: Size<Pixels>,
         inset: Pixels,
@@ -119,10 +119,9 @@ impl InProgressConfigure {
         if self.fullscreen || self.maximized {
             return;
         }
-        let tiled = self.tiling.top || self.tiling.bottom || self.tiling.left || self.tiling.right;
-        self.size = if !tiled && (restore_on_open || got_unmaximized) {
-            // The first floating-window configure is a suggestion, not a replacement
-            // for saved application bounds. Tiled windows must obey the compositor.
+        self.size = if !self.tiling.is_tiled() && (preserve_floating_size || got_unmaximized) {
+            // On startup and decoration switches the suggested size may still
+            // describe the previous frame. Tiling constraints take precedence.
             Some(restored_size)
         } else {
             compute_outer_size(inset, self.size, self.tiling)
@@ -170,8 +169,10 @@ pub struct WaylandWindowState {
     resize_throttle: bool,
     in_progress_window_controls: Option<WindowControls>,
     window_controls: WindowControls,
-    // The compositor chooses the decoration mode before the first xdg configure.
-    initial_client_inset: Option<Pixels>,
+    // A decoration event belongs to the next xdg_surface configure, which
+    // also tells us whether the compositor now owns the window size.
+    pending_decorations: Option<WindowDecorations>,
+    frame_inset: Option<Pixels>,
     client_inset: Option<Pixels>,
     client_corner_radii: Corners<Pixels>,
     accesskit_adapter: Option<accesskit_unix::Adapter>,
@@ -676,10 +677,11 @@ impl WaylandWindowState {
             pending_frame_callback: None,
             in_progress_window_controls: None,
             window_controls: WindowControls::default(),
+            pending_decorations: None,
             #[cfg(target_os = "linux")]
-            initial_client_inset: options.initial_client_inset.map(|(_, inset)| inset),
+            frame_inset: options.initial_client_inset.map(|(_, inset)| inset),
             #[cfg(not(target_os = "linux"))]
-            initial_client_inset: None,
+            frame_inset: None,
             client_inset: None,
             client_corner_radii: Corners::default(),
             accesskit_adapter: None,
@@ -732,6 +734,27 @@ impl WaylandWindowState {
         }
     }
 
+    fn apply_pending_decorations(&mut self, was_floating: bool) -> bool {
+        let Some(mode) = self.pending_decorations.take() else {
+            return false;
+        };
+        if mode == self.decorations {
+            return false;
+        }
+        // A constrained surface is not the floating restore rectangle. Only
+        // convert the latter; the compositor sizes the live surface below.
+        let outer = if was_floating {
+            self.bounds
+        } else {
+            self.window_bounds
+        };
+        let previous_inset = self.inset();
+        self.decorations = mode;
+        self.client_inset = self.frame_inset;
+        self.window_bounds.size = reframe_size(outer, previous_inset, self.inset());
+        true
+    }
+
     fn sync_geometry(&self) {
         let geometry = inset_by_tiling(
             self.bounds.map_origin(|_| px(0.0)),
@@ -775,11 +798,11 @@ impl PresentationState {
 
 #[cfg(test)]
 mod tests {
-    use super::{InProgressConfigure, PresentationState};
-    use gpui::{Tiling, WindowVisibility, px, size};
+    use super::{InProgressConfigure, PresentationState, reframe_size};
+    use gpui::{Bounds, Tiling, WindowVisibility, px, size};
 
     #[test]
-    fn floating_configure_restores_saved_size_only_on_open_or_unmaximize() {
+    fn floating_configure_preserves_content_on_open_restore_and_decoration_changes() {
         let restored = size(px(1100.0), px(720.0));
         let suggested = size(px(800.0), px(600.0));
         for (initial, unmaximized, suggestion, expected) in [
@@ -807,6 +830,25 @@ mod tests {
                 configure.size, expected,
                 "initial={initial}, unmaximized={unmaximized}"
             );
+        }
+
+        let mut outer = Bounds::new(Default::default(), size(px(1140.), px(760.)));
+        for (from, to, expected) in [
+            (20., 0., restored),
+            (0., 20., size(px(1140.), px(760.))),
+            (20., 0., restored),
+        ] {
+            let mut configure = InProgressConfigure {
+                size: Some(outer.size),
+                fullscreen: false,
+                maximized: false,
+                resizing: false,
+                visibility: WindowVisibility::Visible,
+                tiling: Tiling::default(),
+            };
+            configure.resolve_size(true, false, reframe_size(outer, px(from), px(to)), px(to));
+            assert_eq!(configure.size, Some(expected));
+            outer.size = configure.size.unwrap();
         }
     }
 
@@ -1240,6 +1282,7 @@ impl WaylandWindowStatePtr {
         if let xdg_surface::Event::Configure { serial } = event {
             let initial_configure = self.frame_loop.get() == FrameLoop::Unconfigured;
             let mut window_state_changed = false;
+            let decoration_changed;
             {
                 let mut state = self.state.borrow_mut();
                 if let Some(window_controls) = state.in_progress_window_controls.take() {
@@ -1255,7 +1298,11 @@ impl WaylandWindowStatePtr {
             {
                 let mut state = self.state.borrow_mut();
 
-                if let Some(inset) = state.initial_client_inset.take()
+                let was_floating =
+                    !state.maximized && !state.fullscreen && !state.tiling.is_tiled();
+                decoration_changed = state.apply_pending_decorations(was_floating);
+                if initial_configure
+                    && let Some(inset) = state.frame_inset
                     && matches!(state.surface_state, WaylandSurfaceState::Xdg(_))
                 {
                     // Keep the floating restore size in outer pixels even when
@@ -1274,7 +1321,8 @@ impl WaylandWindowStatePtr {
                     let visibility_changed = state.visibility != configure.visibility;
                     state.visibility = configure.visibility;
                     // Limit interactive resizes to once per vblank
-                    let throttled = configure.resizing && state.resize_throttle;
+                    let throttled =
+                        configure.resizing && state.resize_throttle && !decoration_changed;
                     if throttled {
                         state.surface_state.ack_configure(serial);
                         drop(state);
@@ -1290,7 +1338,8 @@ impl WaylandWindowStatePtr {
                     }
                     configure.resolve_size(
                         // Popup and layer-shell sizes are compositor constraints.
-                        initial_configure
+                        (initial_configure
+                            || (decoration_changed && was_floating && !configure.resizing))
                             && matches!(&state.surface_state, WaylandSurfaceState::Xdg(_)),
                         got_unmaximized,
                         state.window_bounds.size,
@@ -1328,6 +1377,11 @@ impl WaylandWindowStatePtr {
                             self.callbacks.borrow_mut().moved = Some(fun);
                         }
                     }
+                } else if decoration_changed && was_floating {
+                    // A decoration-only configure need not include a toplevel size.
+                    let size = state.window_bounds.size;
+                    drop(state);
+                    self.resize(size);
                 }
             }
             let state = self.state.borrow_mut();
@@ -1336,6 +1390,9 @@ impl WaylandWindowStatePtr {
             state.sync_geometry();
 
             update_window(state);
+            if decoration_changed {
+                self.notify_decoration_changed();
+            }
             if initial_configure {
                 self.frame(None, FrameRequestSource::NativeCallback);
             } else {
@@ -1357,25 +1414,22 @@ impl WaylandWindowStatePtr {
         }
     }
 
+    fn notify_decoration_changed(&self) {
+        let callback = self.callbacks.borrow_mut().appearance_changed.take();
+        if let Some(mut fun) = callback {
+            fun();
+            self.callbacks.borrow_mut().appearance_changed = Some(fun);
+        }
+    }
+
     pub fn handle_toplevel_decoration_event(&self, event: zxdg_toplevel_decoration_v1::Event) {
         if let zxdg_toplevel_decoration_v1::Event::Configure { mode } = event {
-            match mode {
+            let mode = match mode {
                 WEnum::Value(zxdg_toplevel_decoration_v1::Mode::ServerSide) => {
-                    self.state.borrow_mut().decorations = WindowDecorations::Server;
-                    let callback = self.callbacks.borrow_mut().appearance_changed.take();
-                    if let Some(mut fun) = callback {
-                        fun();
-                        self.callbacks.borrow_mut().appearance_changed = Some(fun);
-                    }
+                    WindowDecorations::Server
                 }
                 WEnum::Value(zxdg_toplevel_decoration_v1::Mode::ClientSide) => {
-                    self.state.borrow_mut().decorations = WindowDecorations::Client;
-                    // Update background to be transparent
-                    let callback = self.callbacks.borrow_mut().appearance_changed.take();
-                    if let Some(mut fun) = callback {
-                        fun();
-                        self.callbacks.borrow_mut().appearance_changed = Some(fun);
-                    }
+                    WindowDecorations::Client
                 }
                 WEnum::Value(_) => {
                     log::warn!("Unknown decoration mode");
@@ -1385,7 +1439,15 @@ impl WaylandWindowStatePtr {
                     log::warn!("Unknown decoration mode: {}", v);
                     return;
                 }
+            };
+            let mut state = self.state.borrow_mut();
+            if state.frame_inset.is_some() && self.is_configured() {
+                state.pending_decorations = Some(mode);
+                return;
             }
+            state.decorations = mode;
+            drop(state);
+            self.notify_decoration_changed();
             update_window(self.state.borrow_mut());
             self.request_redraw();
         }
@@ -2409,11 +2471,17 @@ impl PlatformWindow for WaylandWindow {
         match state.surface_state.decoration().as_ref() {
             Some(decoration) => {
                 decoration.set_mode(decorations.to_xdg());
-                state.decorations = decorations;
-                if self.0.is_configured() {
-                    state.sync_geometry();
+                // A compositor may decline this preference. Do not publish a
+                // speculative change in visible size while awaiting its reply.
+                if state.frame_inset.is_none() || !self.0.is_configured() {
+                    state.decorations = decorations;
+                    if self.0.is_configured() {
+                        state.sync_geometry();
+                    }
+                    update_window(state);
+                } else {
+                    drop(state);
                 }
-                update_window(state);
             }
             None => {
                 if matches!(decorations, WindowDecorations::Server) {
@@ -2790,6 +2858,10 @@ impl ResizeEdgeWaylandExt for ResizeEdge {
             ResizeEdge::TopLeft => xdg_toplevel::ResizeEdge::TopLeft,
         }
     }
+}
+
+fn reframe_size(outer: Bounds<Pixels>, previous: Pixels, next: Pixels) -> Size<Pixels> {
+    outer.inset(previous).dilate(next).size
 }
 
 /// The configuration event is in terms of the window geometry, which we are constantly
