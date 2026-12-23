@@ -402,7 +402,7 @@ impl WorkspaceApp {
                 .render_window_drag_region("workspace-titlebar-drag-right", cx)
                 .into_any_element(),
             background_tasks: Some((background_count, tasks)),
-            sidebar_controls: Some(self.rails.titlebar_controls(style, env, cx)),
+            sidebar_controls: self.rails.titlebar_controls(style, env, cx),
         }
         .render(
             &self.tokens,

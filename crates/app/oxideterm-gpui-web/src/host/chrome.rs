@@ -137,7 +137,7 @@ impl Workspace {
             left_fill: status.into_any_element(),
             right_fill: div().flex_1().into_any_element(),
             background_tasks: None,
-            sidebar_controls: Some(self.rails.titlebar_controls(TitlebarStyle::new(t), env, cx)),
+            sidebar_controls: self.rails.titlebar_controls(TitlebarStyle::new(t), env, cx),
         }
         .render(
             t,

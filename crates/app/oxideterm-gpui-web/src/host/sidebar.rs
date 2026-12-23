@@ -271,7 +271,14 @@ impl Workspace {
             },
             None,
         );
-        activity_rail(RailSide::Left, self.rails.left.floating(), body, env, cx)
+        activity_rail(
+            RailSide::Left,
+            self.rails.left.floating(),
+            !self.rails.left.collapsed(),
+            body,
+            env,
+            cx,
+        )
     }
 
     fn tool_rail(&self) -> ToolRail<'_> {
@@ -395,7 +402,14 @@ impl Workspace {
             tools,
             None,
         );
-        activity_rail(RailSide::Right, self.rails.right.floating(), body, env, cx)
+        activity_rail(
+            RailSide::Right,
+            self.rails.right.floating(),
+            !self.rails.right.collapsed(),
+            body,
+            env,
+            cx,
+        )
     }
 
     pub(super) fn context_tools_key(

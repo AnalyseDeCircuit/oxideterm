@@ -8,6 +8,7 @@ pub enum ShellRequest {
     HoverZenStrip(bool),
     HoverZenPill(bool),
     Toggle(RailSide),
+    TogglePanel(RailSide),
     Pin(RailSide),
     DismissOverlay,
     Select(SidebarSection),

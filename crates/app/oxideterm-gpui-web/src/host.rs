@@ -2008,6 +2008,13 @@ impl ShellHost for Workspace {
                     self.save_rails(cx);
                 }
             }
+            ShellRequest::TogglePanel(side) => {
+                if self.onboarding_locked() {
+                    return;
+                }
+                let close = !self.rails.rail(side).collapsed();
+                self.collapse(side, close, cx);
+            }
             ShellRequest::Select(section) => {
                 if section == SidebarSection::Connections
                     && (!self.demo

@@ -79,6 +79,7 @@ impl WorkspaceApp {
         oxideterm_gpui_shell::activity_rail(
             RailSide::Left,
             self.rails.left.floating(),
+            !self.rails.left.collapsed(),
             body,
             env,
             cx,
@@ -109,7 +110,14 @@ impl WorkspaceApp {
             tools,
             lock,
         );
-        oxideterm_gpui_shell::activity_rail(RailSide::Right, floating, body, env, cx)
+        oxideterm_gpui_shell::activity_rail(
+            RailSide::Right,
+            floating,
+            self.context_sidebar_visible(),
+            body,
+            env,
+            cx,
+        )
     }
 
     pub(in crate::workspace) fn render_activity_icon(
@@ -545,6 +553,19 @@ impl ShellHost for WorkspaceApp {
                 }
             }
             ShellRequest::Toggle(side) => self.toggle_whole_sidebar(side, cx),
+            ShellRequest::TogglePanel(side) => match side {
+                RailSide::Left => self.toggle_sidebar(cx),
+                RailSide::Right => {
+                    let panel = if self.rails.context_panel == ContextSidebarPanel::Assistant
+                        && !self.settings_store.settings().ai.enabled
+                    {
+                        ContextSidebarPanel::HostTools
+                    } else {
+                        self.rails.context_panel
+                    };
+                    let _ = self.toggle_context_sidebar_panel(panel, cx);
+                }
+            },
             ShellRequest::DismissOverlay => {
                 self.dismiss_sidebar_overlay(cx);
             }
@@ -857,17 +878,29 @@ mod tests {
                 cx.notify();
             })
         });
-        let toggle = cx.debug_bounds("activity-sidebar-toggle").unwrap();
-        cx.simulate_click(toggle.center(), gpui::Modifiers::default());
+        // Classic pinned rail toggle collapses/expands the drawer while keeping icons visible.
+        assert!(cx.debug_bounds("activity-sidebar-toggle").is_none());
+        let panel_toggle = cx.debug_bounds("activity-rail-panel-toggle").unwrap();
+        cx.simulate_click(panel_toggle.center(), gpui::Modifiers::default());
         cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("local-terminal-activity").is_some());
+        cx.simulate_click(panel_toggle.center(), gpui::Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        // Hiding the whole sidebar moves the toggle (with attention dot) into the top titlebar.
+        cx.update(|window, cx| {
+            ws.update(cx, |ws, cx| ws.toggle_whole_sidebar(RailSide::Left, cx));
+            window.draw(cx).clear(cx);
+        });
         assert_eq!(
             cx.debug_bounds("navigation-attention").unwrap().size.width,
             px(6.)
         );
         assert!(cx.debug_bounds("local-terminal-activity").is_none());
+        let toggle = cx.debug_bounds("activity-sidebar-toggle").unwrap();
         cx.simulate_click(toggle.center(), gpui::Modifiers::default());
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("navigation-attention").is_none());
+        assert!(cx.debug_bounds("activity-sidebar-toggle").is_none());
         let trigger = cx.debug_bounds("local-terminal-activity").unwrap();
         // The space below the trigger is outside the list and has no action of its own.
         let gap = ws.read_with(cx, |ws, _| ws.tokens.metrics.activity_icon_gap);
