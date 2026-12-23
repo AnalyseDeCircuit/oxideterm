@@ -1,10 +1,11 @@
 //! One borrowed display batch fans out to the active session consumers.
-//! Only file subscribers need to retain output beyond the parser callback.
+//! Trigger matching runs on the parser thread after releasing the grid.
 
 use std::time::Instant;
 
 use oxideterm_terminal_engine::stream::TextObserver;
-use oxideterm_terminal_triggers::{TerminalTriggerStream, TriggerMatched};
+use oxideterm_terminal_triggers::TerminalTriggerStream;
+use zeroize::Zeroizing;
 
 use crate::privilege_prompt::{PromptBatch, TerminalPrivilegePromptStream};
 use crate::{TerminalEvent, TerminalPrivilegePromptEvent};
@@ -24,45 +25,143 @@ impl From<bool> for OutputCapture {
     }
 }
 
+/// One segment of committed text, not raw wire bytes. Controls are indexed
+/// as they arrive so the unlocked reader never has to parse ANSI or find LF.
+#[derive(Default)]
+struct TriggerInput {
+    text: Zeroizing<String>,
+    controls: Vec<usize>,
+}
+
+impl TriggerInput {
+    fn control(&mut self, byte: u8) {
+        self.controls.push(self.text.len());
+        // C1 controls have the same trigger semantics as an ignored C0.
+        self.text
+            .push(char::from(if byte.is_ascii() { byte } else { 0 }));
+    }
+
+    fn lines(&mut self, text: &str, ends: &[usize]) {
+        let base = self.text.len();
+        self.text.push_str(text);
+        self.controls.extend(ends.iter().map(|end| base + end - 1));
+    }
+
+    fn scan(
+        self,
+        stream: &mut TerminalTriggerStream,
+        now: Instant,
+        emit: &mut dyn FnMut(TerminalEvent),
+    ) {
+        let mut matched = |m| emit(TerminalEvent::TriggerMatched(m));
+        let mut start = 0;
+        for at in self.controls {
+            let span = &self.text[start..at];
+            // Indexed CRLF uses one boundary. LF performs the same terminated
+            // scan as CR and releases any after-line matches immediately.
+            let byte = self.text.as_bytes()[at];
+            let text = if byte == b'\n' {
+                span.strip_suffix('\r').unwrap_or(span)
+            } else {
+                span
+            };
+            stream.push_printable(text, now, &mut matched);
+            stream.push_control(byte, now, &mut matched);
+            start = at + 1;
+        }
+        stream.push_printable(&self.text[start..], now, &mut matched);
+        stream.finish_output(now, matched);
+    }
+}
+
+/// Segment boundaries are also match/cooldown boundaries. Only hold events
+/// that would otherwise overtake a deferred match, for this dispatch alone.
+pub(crate) struct Delivery<'a> {
+    stream: Option<&'a mut TerminalTriggerStream>,
+    emit: &'a mut dyn FnMut(TerminalEvent),
+    scans: Vec<(usize, Instant, TriggerInput)>,
+    events: Vec<TerminalEvent>,
+    pub(crate) prompt_changes: u64,
+}
+
+impl<'a> Delivery<'a> {
+    pub(crate) fn new(
+        stream: Option<&'a mut TerminalTriggerStream>,
+        emit: &'a mut dyn FnMut(TerminalEvent),
+    ) -> Self {
+        Self {
+            stream: stream.filter(|s| s.has_output_triggers()),
+            emit,
+            scans: Vec::new(),
+            events: Vec::new(),
+            prompt_changes: 0,
+        }
+    }
+
+    pub(crate) fn emit(&mut self, event: TerminalEvent) {
+        if matches!(event, TerminalEvent::PrivilegePrompt(_)) {
+            self.prompt_changes += 1;
+        }
+        if self.scans.is_empty() {
+            (self.emit)(event);
+        } else {
+            self.events.push(event);
+        }
+    }
+
+    pub(crate) fn finish(self) {
+        let Some(stream) = self.stream else { return };
+        let mut events = self.events.into_iter();
+        let mut sent = 0;
+        for (before, now, input) in self.scans {
+            events
+                .by_ref()
+                .take(before - sent)
+                .for_each(&mut *self.emit);
+            sent = before;
+            input.scan(stream, now, self.emit);
+        }
+        events.for_each(self.emit);
+    }
+}
+
 pub(crate) struct Observers<'a> {
-    triggers: Option<&'a mut TerminalTriggerStream>,
+    triggers: Option<(Instant, TriggerInput)>,
     prompts: Option<&'a mut TerminalPrivilegePromptStream>,
-    now: Option<Instant>,
-    matches: Vec<TriggerMatched>,
     changes: Vec<TerminalPrivilegePromptEvent>,
     printable: Option<Vec<u8>>,
 }
 
 impl<'a> Observers<'a> {
     pub(crate) fn new(
-        triggers: Option<&'a mut TerminalTriggerStream>,
+        delivery: &Delivery<'_>,
         prompts: Option<&'a mut TerminalPrivilegePromptStream>,
         printable: bool,
     ) -> Self {
         Self {
-            now: triggers.as_ref().map(|_| Instant::now()),
-            triggers,
+            triggers: delivery
+                .stream
+                .as_ref()
+                .map(|_| (Instant::now(), TriggerInput::default())),
             prompts,
-            matches: Vec::new(),
             changes: Vec::new(),
             printable: printable.then(Vec::new),
         }
     }
 
-    pub(crate) fn finish(mut self, mut emit: impl FnMut(TerminalEvent)) {
-        if let (Some(stream), Some(now)) = (self.triggers, self.now) {
-            stream.finish_output(now, |m| self.matches.push(m));
-        }
-        for matched in self.matches {
-            emit(TerminalEvent::TriggerMatched(matched));
+    pub(crate) fn finish(self, delivery: &mut Delivery<'_>) {
+        if let Some((now, input)) = self.triggers
+            && !input.text.is_empty()
+        {
+            delivery.scans.push((delivery.events.len(), now, input));
         }
         for change in self.changes {
-            emit(TerminalEvent::PrivilegePrompt(change));
+            delivery.emit(TerminalEvent::PrivilegePrompt(change));
         }
         if let Some(bytes) = self.printable
             && !bytes.is_empty()
         {
-            emit(TerminalEvent::PrintableOutput(bytes));
+            delivery.emit(TerminalEvent::PrintableOutput(bytes));
         }
     }
 }
@@ -79,8 +178,8 @@ impl TextObserver for Observers<'_> {
         if text == "\x7f" {
             return;
         }
-        if let (Some(stream), Some(now)) = (&mut self.triggers, self.now) {
-            stream.push_printable(text, now, |m| self.matches.push(m));
+        if let Some((_, input)) = &mut self.triggers {
+            input.text.push_str(text);
         }
         if let Some(prompts) = &mut self.prompts {
             PromptBatch(prompts, &mut self.changes).text(text, ascii);
@@ -93,8 +192,8 @@ impl TextObserver for Observers<'_> {
         {
             bytes.push(byte);
         }
-        if let (Some(stream), Some(now)) = (&mut self.triggers, self.now) {
-            stream.push_control(byte, now, |m| self.matches.push(m));
+        if let Some((_, input)) = &mut self.triggers {
+            input.control(byte);
         }
         if let Some(prompts) = &mut self.prompts {
             PromptBatch(prompts, &mut self.changes).control(byte);
@@ -105,15 +204,8 @@ impl TextObserver for Observers<'_> {
         if let Some(bytes) = &mut self.printable {
             bytes.extend_from_slice(text.as_bytes());
         }
-        if let (Some(stream), Some(now)) = (&mut self.triggers, self.now) {
-            let mut start = 0;
-            for &end in ends {
-                let mut matched = |m| self.matches.push(m);
-                stream.push_printable(&text[start..end - 2], now, &mut matched);
-                stream.push_control(b'\r', now, &mut matched);
-                stream.push_control(b'\n', now, &mut matched);
-                start = end;
-            }
+        if let Some((_, input)) = &mut self.triggers {
+            input.lines(text, ends);
         }
         if let Some(prompts) = &mut self.prompts {
             // A batch with no candidate delimiters cannot open a prompt.

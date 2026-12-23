@@ -37,8 +37,9 @@ pub(super) fn display_notice(
             term,
             oxideterm_terminal_engine::ShellInput::new(bytes, None, None),
             capture.raw,
-            crate::output::Observers::new(None, None, capture.printable),
-            |event| events.push(event),
+            None,
+            capture.printable,
+            &mut crate::output::Delivery::new(None, &mut |event| events.push(event)),
         );
         if !wire.is_empty() {
             events.push(TerminalEvent::Output(wire));
@@ -72,6 +73,8 @@ impl SessionDisplay<'_> {
             }
         }
         let mut replies = Vec::new();
+        let mut emit = |event| self.events.push(event);
+        let mut delivery = crate::output::Delivery::new(self.triggers, &mut emit);
         let mut term = grid.lock();
         engine.dispatch(
             &mut term,
@@ -92,7 +95,7 @@ impl SessionDisplay<'_> {
                         let (hint, checked) = detector.observe_checked(bytes);
                         valid = checked;
                         if let Some(hint) = hint {
-                            self.events.push(TerminalEvent::EncodingHint(hint));
+                            delivery.emit(TerminalEvent::EncodingHint(hint));
                         }
                         decoder.decode_to_utf8_bytes(bytes)
                     } else {
@@ -116,17 +119,14 @@ impl SessionDisplay<'_> {
                         term,
                         input,
                         capture,
-                        crate::output::Observers::new(
-                            self.triggers.as_deref_mut(),
-                            self.prompts.as_deref_mut(),
-                            self.capture.printable,
-                        ),
-                        |event| self.events.push(event),
+                        self.prompts.as_deref_mut(),
+                        self.capture.printable,
+                        &mut delivery,
                     );
                     if !output.is_empty() {
                         record(&output);
                         if self.capture.raw {
-                            self.events.push(TerminalEvent::Output(output));
+                            delivery.emit(TerminalEvent::Output(output));
                         }
                     }
                 }
@@ -136,17 +136,16 @@ impl SessionDisplay<'_> {
                         term,
                         oxideterm_terminal_engine::ShellInput::sync_flush(),
                         false,
-                        crate::output::Observers::new(
-                            self.triggers.as_deref_mut(),
-                            self.prompts.as_deref_mut(),
-                            self.capture.printable,
-                        ),
-                        |event| self.events.push(event),
+                        self.prompts.as_deref_mut(),
+                        self.capture.printable,
+                        &mut delivery,
                     );
                 }
                 Dispatch::Reply(bytes) => replies.push(bytes),
             },
         );
+        drop(term);
+        delivery.finish();
         replies
     }
 }

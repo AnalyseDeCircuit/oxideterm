@@ -624,18 +624,27 @@ mod tests {
         let mut visible = Vec::new();
         let mut matches = Vec::new();
         let mut prompts = Vec::new();
+        let mut order = Vec::new();
         for event in session.take_events() {
             match event {
-                TerminalEvent::PrintableOutput(bytes) => visible.extend(bytes),
+                TerminalEvent::PrintableOutput(bytes) => {
+                    order.push("log");
+                    visible.extend(bytes);
+                }
                 TerminalEvent::TriggerMatched(m) => {
+                    order.push("trigger");
                     matches.push(m.capture("match").unwrap().to_owned())
                 }
-                TerminalEvent::PrivilegePrompt(p) => prompts.push(p),
+                TerminalEvent::PrivilegePrompt(p) => {
+                    order.push("prompt");
+                    prompts.push(p);
+                }
                 TerminalEvent::Output(_) => panic!("sync replay recorded twice"),
                 _ => (),
             }
         }
         assert_eq!(visible, b"READY\r\nPassword:");
+        assert_eq!(order, ["trigger", "prompt", "log"]);
         assert_eq!(matches, ["READY"]);
         assert_eq!(
             prompts,

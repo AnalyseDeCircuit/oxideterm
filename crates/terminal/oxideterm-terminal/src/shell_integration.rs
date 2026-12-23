@@ -275,13 +275,15 @@ impl TerminalShellIntegration {
         term: &mut Term<T>,
         input: ShellInput<'_>,
         capture: bool,
-        observers: crate::output::Observers<'_>,
-        mut emit: impl FnMut(crate::TerminalEvent),
+        prompts: Option<&mut crate::privilege_prompt::TerminalPrivilegePromptStream>,
+        printable: bool,
+        delivery: &mut crate::output::Delivery<'_>,
     ) -> Vec<u8> {
+        let mut observers = crate::output::Observers::new(delivery, prompts, printable);
+        let mut emit = |event| delivery.emit(event);
         if !oxideterm_terminal_engine::stream::TextObserver::enabled(&observers) {
             return self.advance_observed(parser, term, input, capture, emit);
         }
-        let mut observers = observers;
         let mut wire = capture.then(|| Vec::with_capacity(input.bytes().len()));
         self.advance_inner(
             parser,
@@ -291,7 +293,7 @@ impl TerminalShellIntegration {
             &mut observers,
             &mut emit,
         );
-        observers.finish(emit);
+        observers.finish(delivery);
         wire.unwrap_or_default()
     }
 

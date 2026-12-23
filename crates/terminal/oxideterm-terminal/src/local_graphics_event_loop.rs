@@ -8,7 +8,6 @@
 
 use std::{
     borrow::Cow,
-    cell::Cell,
     cell::RefCell,
     collections::VecDeque,
     fmt::{self, Display, Formatter},
@@ -212,13 +211,11 @@ where
 
         let size = self.size;
         let event_tx = &self.event_tx;
-        let prompt_changes = Cell::new(0u64);
         let mut publish = |event| {
-            if matches!(event, TerminalEvent::PrivilegePrompt(_)) {
-                prompt_changes.set(prompt_changes.get().wrapping_add(1));
-            }
             let _ = event_tx.send(event);
         };
+        let mut delivery =
+            crate::output::Delivery::new(state.trigger_stream.as_mut(), &mut publish);
         let output_decoder = &mut state.output_decoder;
         // Only text that graphics ingress can pass through verbatim is decoded here.
         // Mixed graphics/text must keep their cursor and grid changes in wire order.
@@ -230,16 +227,16 @@ where
         let prepared = matches!(&input, Input::Prepared(_)).then(|| {
             let (hint, valid) = state.encoding_detector.observe_checked(bytes);
             if let Some(hint) = hint {
-                let _ = event_tx.send(TerminalEvent::EncodingHint(hint));
+                delivery.emit(TerminalEvent::EncodingHint(hint));
             }
             let decoded = output_decoder.decode_to_utf8_bytes(bytes);
 
             (decoded, valid)
         });
         let lock_started = Instant::now();
-        let mut terminal = self.terminal.lock();
+        let mut guard = self.terminal.lock();
         *lock_wait += lock_started.elapsed();
-        let terminal = &mut *terminal;
+        let terminal = &mut *guard;
         let mut parsed_bytes = 0usize;
         let mut graphics_events = Vec::new();
         let mut priority_writes = Vec::new();
@@ -271,7 +268,7 @@ where
                             let (hint, valid) =
                                 state.encoding_detector.observe_checked(terminal_bytes);
                             if let Some(hint) = hint {
-                                let _ = event_tx.send(TerminalEvent::EncodingHint(hint));
+                                delivery.emit(TerminalEvent::EncodingHint(hint));
                             }
                             decoded_late = output_decoder.decode_to_utf8_bytes(terminal_bytes);
 
@@ -284,19 +281,16 @@ where
                             terminal,
                             input,
                             record_output,
-                            crate::output::Observers::new(
-                                state.trigger_stream.as_mut(),
-                                Some(&mut state.privilege_prompt),
-                                state.output_capture.printable,
-                            ),
-                            &mut publish,
+                            Some(&mut state.privilege_prompt),
+                            state.output_capture.printable,
+                            &mut delivery,
                         );
                         if !recordable.is_empty() {
                             if let Some(pending) = &recording_pending {
                                 pending.borrow_mut().output(&recordable);
                             }
                             if output_events_enabled {
-                                let _ = event_tx.send(TerminalEvent::Output(recordable));
+                                delivery.emit(TerminalEvent::Output(recordable));
                             }
                         }
                         priority_writes.extend(protocol.drain(terminal, size));
@@ -307,12 +301,9 @@ where
                             term,
                             oxideterm_terminal_engine::ShellInput::sync_flush(),
                             false,
-                            crate::output::Observers::new(
-                                state.trigger_stream.as_mut(),
-                                Some(&mut state.privilege_prompt),
-                                state.output_capture.printable,
-                            ),
-                            &mut publish,
+                            Some(&mut state.privilege_prompt),
+                            state.output_capture.printable,
+                            &mut delivery,
                         );
                         priority_writes.extend(protocol.drain(term, size));
                     }
@@ -323,13 +314,13 @@ where
             );
         }
 
-        if prompt_changes.get() != 0 {
+        if delivery.prompt_changes != 0 {
             // Commit the prompt and its screen together, before releasing the grid lock.
-            self.prompt_changes
-                .fetch_add(prompt_changes.get(), std::sync::atomic::Ordering::Release);
+            self.prompt_changes.fetch_add(
+                delivery.prompt_changes,
+                std::sync::atomic::Ordering::Release,
+            );
         }
-        state.push_priority_writes(priority_writes);
-
         let graphics_changed = !graphics_events.is_empty();
         if graphics_changed {
             // Keep screen switches and graphics commands in wire order, and prevent
@@ -339,6 +330,9 @@ where
                 .send(TerminalGraphicsEvent::Batch(graphics_events));
         }
 
+        drop(guard);
+        delivery.finish();
+        state.push_priority_writes(priority_writes);
         (parsed_bytes, graphics_changed)
     }
 

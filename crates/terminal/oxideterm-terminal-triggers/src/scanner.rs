@@ -93,8 +93,8 @@ struct MatchData {
     trigger_index: usize,
     start: usize,
     end: usize,
-    full_match: String,
-    captures: Vec<TriggerCapture>,
+    full_match: Zeroizing<String>,
+    captures: Zeroizing<Vec<TriggerCapture>>,
 }
 
 /// Per-session mutable state for bounded scanning of already-decoded output.
@@ -105,6 +105,7 @@ pub struct TerminalTriggerStream {
     standalone: Option<Box<TextStream>>,
     retained_line_start: usize,
     scanned_line_bytes: usize,
+    pending_word_end: bool,
     pending_carriage_return: bool,
     emitted_ranges: HashSet<(usize, usize, usize)>,
     emitted_range_order: VecDeque<(usize, usize, usize)>,
@@ -126,6 +127,7 @@ impl TerminalTriggerStream {
             standalone: None,
             retained_line_start: 0,
             scanned_line_bytes: 0,
+            pending_word_end: false,
             pending_carriage_return: false,
             emitted_ranges: HashSet::new(),
             emitted_range_order: VecDeque::new(),
@@ -141,6 +143,10 @@ impl TerminalTriggerStream {
 
     pub fn generation(&self) -> u64 {
         self.rules.generation()
+    }
+
+    pub fn has_output_triggers(&self) -> bool {
+        self.rules.has_output_triggers()
     }
 
     /// Consume a printable span already classified by the terminal engine.
@@ -299,6 +305,14 @@ impl TerminalTriggerStream {
         line_terminated: bool,
         sink: &mut impl FnMut(TriggerMatched),
     ) {
+        // CR already scanned the terminated line. LF still releases delayed
+        // events. A first terminator after a packet cut can complete a word.
+        if self.scanned_line_bytes == self.current_line.len()
+            && !(line_terminated && self.pending_word_end)
+        {
+            return;
+        }
+        self.pending_word_end = false;
         if self.current_line.is_empty() || self.rules.is_empty() {
             self.scanned_line_bytes = self.current_line.len();
             return;
@@ -331,8 +345,8 @@ impl TerminalTriggerStream {
                 trigger_id: rule.id.clone(),
                 generation: self.rules.generation,
                 delay_ms: rule.delay_ms,
-                full_match: Zeroizing::new(matched.full_match),
-                captures: Zeroizing::new(matched.captures),
+                full_match: matched.full_match,
+                captures: matched.captures,
             };
             match rule.dispatch {
                 TerminalTriggerDispatch::Immediate => sink(event),
@@ -350,7 +364,7 @@ impl TerminalTriggerStream {
         }
     }
 
-    fn collect_new_matches(&self, line_terminated: bool) -> Vec<MatchData> {
+    fn collect_new_matches(&mut self, line_terminated: bool) -> Vec<MatchData> {
         let candidate_matches = self.rules.candidates.matches(&self.current_line);
         let mut matches = Vec::new();
         for trigger_index in candidate_matches.iter() {
@@ -366,6 +380,12 @@ impl TerminalTriggerStream {
                 );
                 let deferred_whole_word =
                     rule.whole_word && full_match.end() == self.scanned_line_bytes;
+                if !line_terminated
+                    && rule.whole_word
+                    && full_match.end() == self.current_line.len()
+                {
+                    self.pending_word_end = true;
+                }
                 if (full_match.end() <= self.scanned_line_bytes && !deferred_whole_word)
                     || self.emitted_ranges.contains(&range)
                     || !whole_word_matches(
@@ -392,8 +412,8 @@ impl TerminalTriggerStream {
                     trigger_index,
                     start: full_match.start(),
                     end: full_match.end(),
-                    full_match: full_match.as_str().to_owned(),
-                    captures: capture_values,
+                    full_match: Zeroizing::new(full_match.as_str().to_owned()),
+                    captures: Zeroizing::new(capture_values),
                 });
             }
         }
@@ -433,6 +453,7 @@ impl TerminalTriggerStream {
         self.current_line.clear();
         self.retained_line_start = 0;
         self.scanned_line_bytes = 0;
+        self.pending_word_end = false;
         self.emitted_ranges.clear();
         self.emitted_range_order.clear();
     }
@@ -633,6 +654,17 @@ mod tests {
             rule
         }]);
         assert!(observe_at(&mut stream, "errors ", now).is_empty());
+        assert!(observe_at(&mut stream, "error", now).is_empty());
+        assert!(observe_at(&mut stream, "\x1b[0m", now).is_empty());
+        let boundary = observe_at(&mut stream, "\r", now);
+        assert_eq!(
+            boundary
+                .iter()
+                .map(|m| m.capture("match"))
+                .collect::<Vec<_>>(),
+            [Some("error")]
+        );
+        assert!(observe_at(&mut stream, "\n", now).is_empty());
     }
 
     #[test]

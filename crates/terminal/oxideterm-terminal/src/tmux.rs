@@ -1570,16 +1570,13 @@ impl TmuxController {
                             term,
                             input,
                             active && record_output.raw,
-                            crate::output::Observers::new(
-                                None,
-                                None,
-                                active && record_output.printable,
-                            ),
-                            |event| {
+                            None,
+                            active && record_output.printable,
+                            &mut crate::output::Delivery::new(None, &mut |event| {
                                 if active {
                                     emit(event)
                                 }
-                            },
+                            }),
                         );
                         if !recordable.is_empty() {
                             emit(TerminalEvent::Output(recordable));
@@ -1591,16 +1588,13 @@ impl TmuxController {
                             term,
                             oxideterm_terminal_engine::ShellInput::sync_flush(),
                             false,
-                            crate::output::Observers::new(
-                                None,
-                                None,
-                                active && record_output.printable,
-                            ),
-                            |event| {
+                            None,
+                            active && record_output.printable,
+                            &mut crate::output::Delivery::new(None, &mut |event| {
                                 if active {
                                     emit(event)
                                 }
-                            },
+                            }),
                         );
                     }
                     Dispatch::Reply(response) => {
