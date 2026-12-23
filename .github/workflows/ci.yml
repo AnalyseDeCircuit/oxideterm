@@ -68,6 +68,7 @@ jobs:
         with:
           prefix-key: v1-rust
           key: ci-lld
+          cache-workspace-crates: true
           cache-on-failure: true
 
       - name: Install Linux system dependencies

@@ -2,18 +2,29 @@ name: Background Media
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main, experiment/rust-native-v2]
+    paths:
+      - 'crates/media/oxideterm-background-media/**'
+      - 'crates/media/oxideterm-gpui-background/**'
+      - 'crates/gpui/**'
+      - 'Cargo.toml'
+      - '.github/workflows/background-media.yml'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
       - 'crates/media/oxideterm-background-media/**'
       - 'crates/media/oxideterm-gpui-background/**'
       - 'crates/gpui/**'
-      - 'Cargo.lock'
       - 'Cargo.toml'
       - '.github/workflows/background-media.yml'
 
 permissions:
   contents: read
+
+env:
+  # Disable incremental compilation on ephemeral runners to avoid extra disk I/O and cache bloat.
+  CARGO_INCREMENTAL: '0'
 
 concurrency:
   group: background-media-${{ github.ref }}
@@ -51,10 +62,10 @@ jobs:
         with:
           prefix-key: v1-rust
           key: background-media-${{ matrix.platform }}
-          cache-on-failure: false
+          cache-on-failure: true
       - name: Install Linux decoding dependencies
         if: steps.scope.outputs.rust == 'true' && runner.os == 'Linux'
-        run: bash scripts/ci/install-linux-deps.sh
+        uses: ./.github/actions/install-linux-deps
       - name: Test actual native decoder
         if: steps.scope.outputs.rust == 'true'
         run: cargo test -p oxideterm-background-media --locked

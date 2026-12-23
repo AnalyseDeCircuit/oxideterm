@@ -2,6 +2,16 @@ name: Nix Package
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main, experiment/rust-native-v2]
+    paths:
+      - 'nix/**/*.nix'
+      - 'flake.nix'
+      - 'flake.lock'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'crates/**/Cargo.toml'
+      - '.github/workflows/nix-package.yml'
   pull_request:
     branches: [main, experiment/rust-native-v2]
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
@@ -37,6 +47,13 @@ jobs:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
           extra_nix_config: |
             experimental-features = nix-command flakes
+
+      - name: Nix cache
+        uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+        with:
+          use-gha-cache: true
+          use-flakehub: false
+          diagnostic-endpoint: ""
 
       - name: Build OxideTerm via Nix
         run: nix build .#oxideterm -L --show-trace

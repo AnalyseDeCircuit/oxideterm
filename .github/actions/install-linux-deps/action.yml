@@ -18,8 +18,28 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Compute apt cache key
+      id: apt-cache-key
+      shell: bash
+      env:
+        EXTRA_PACKAGES: ${{ inputs.extra_packages }}
+      run: |
+        os_id=$(. /etc/os-release && printf '%s-%s' "${ID:-linux}" "${VERSION_CODENAME:-unknown}")
+        extras_hash=$(printf '%s' "${EXTRA_PACKAGES}" | sha256sum | cut -c1-12)
+        echo "prefix=v1-apt-${os_id}-${RUNNER_ARCH}-" >> "$GITHUB_OUTPUT"
+        echo "key=v1-apt-${os_id}-${RUNNER_ARCH}-${extras_hash}" >> "$GITHUB_OUTPUT"
+
+    - name: Cache Linux apt packages
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/apt-archives
+        key: ${{ steps.apt-cache-key.outputs.key }}-${{ hashFiles('scripts/ci/install-linux-deps.sh') }}
+        restore-keys: |
+          ${{ steps.apt-cache-key.outputs.prefix }}
+
     - name: Install Linux system dependencies
       shell: bash
       env:
         EXTRA_PACKAGES: ${{ inputs.extra_packages }}
+        APT_CACHE_DIR: ${{ runner.temp }}/apt-archives
       run: ${GITHUB_ACTION_PATH}/../../../scripts/ci/install-linux-deps.sh

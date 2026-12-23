@@ -23,6 +23,14 @@ APT_GET_OPTIONS=(
   -o Acquire::ForceIPv4=true
 )
 
+if [[ -n "${APT_CACHE_DIR:-}" ]]; then
+  mkdir -p "${APT_CACHE_DIR}/partial"
+  APT_GET_OPTIONS+=(
+    -o "Dir::Cache::Archives=${APT_CACHE_DIR}"
+    -o APT::Keep-Downloaded-Packages=true
+  )
+fi
+
 # GitHub ARM runners have intermittently lost access to the Ubuntu Ports HTTP
 # endpoint. Keep the canonical mirror while using its reachable HTTPS endpoint.
 readonly UBUNTU_PORTS_HTTP_URI='http://ports.ubuntu.com/ubuntu-ports'
@@ -111,5 +119,11 @@ fi
 
 echo "Installing packages: ${PACKAGES[*]}"
 "${SUDO[@]}" apt-get "${APT_GET_OPTIONS[@]}" install -y "${PACKAGES[@]}"
+
+if [[ -n "${APT_CACHE_DIR:-}" ]]; then
+  # Keep only reusable .deb archives in the runner cache directory.
+  "${SUDO[@]}" rm -rf "${APT_CACHE_DIR}/partial" "${APT_CACHE_DIR}/lock"
+  "${SUDO[@]}" chown -R "$(id -u):$(id -g)" "${APT_CACHE_DIR}" 2>/dev/null || true
+fi
 
 echo "::endgroup::"
