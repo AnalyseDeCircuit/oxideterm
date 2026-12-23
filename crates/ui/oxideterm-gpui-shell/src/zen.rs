@@ -140,19 +140,20 @@ impl ZenExitAffordance {
         } else {
             crate::RailSide::Left
         };
-        let switch = |side| crate::rails::toggle(side, !rails.rail(side).hidden(), env, cx);
+        let switch =
+            |side| crate::rails::toggle_button(side, !rails.rail(side).hidden(), true, env, cx);
         let pill = div()
             .id("zen-exit-affordance-pill")
             .debug_selector(|| "zen-exit-affordance-pill".into())
             .flex()
             .items_center()
-            .gap(px(8.0))
+            .gap(px(4.0))
             .rounded(px(tokens.radii.md))
             .border_1()
             .border_color(rgb(tokens.ui.border))
             .bg(rgba((tokens.ui.bg_elevated << 8) | 0xe6))
-            .px(px(14.0))
-            .py(px(6.0))
+            .px(px(6.0))
+            .py(px(4.0))
             .text_size(px(13.0))
             .line_height(px(18.0))
             .text_color(rgb(tokens.ui.text))
@@ -168,6 +169,7 @@ impl ZenExitAffordance {
                     .flex()
                     .items_center()
                     .gap(px(8.))
+                    .px(px(6.0))
                     .cursor_pointer()
                     .on_click(
                         cx.listener(|this, _, w, cx| this.request(ShellRequest::ExitZen, w, cx)),

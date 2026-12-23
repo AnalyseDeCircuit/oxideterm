@@ -1,5 +1,5 @@
 use crate::{ShellEnvironment, ShellHost, ShellRequest};
-use gpui::{AnyElement, CursorStyle, MouseButton, div, prelude::*, px, rgb, svg};
+use gpui::{AnyElement, CursorStyle, MouseButton, div, prelude::*, px, rgb, rgba, svg};
 use oxideterm_gpui_ui::{
     button::{ButtonRadius, IconButtonOptions, icon_button},
     icons::LucideIcon,
@@ -636,7 +636,22 @@ impl WorkspaceRails {
             .min_w_0()
             .h(px(env.tokens.metrics.tabbar_height))
             .when(first, |row| {
-                row.pl(px(env.tab_leading_inset)).children(switch(left))
+                row.when(env.tab_leading_inset > 0., |row| {
+                    // Extend tabbar chrome and bottom hairline under macOS traffic lights.
+                    row.child(
+                        div()
+                            .flex_none()
+                            .w(px(env.tab_leading_inset))
+                            .h_full()
+                            .when(env.tabbar_visible, |spacer| {
+                                spacer
+                                    .bg(env.chrome_background)
+                                    .border_b_1()
+                                    .border_color(env.divider)
+                            }),
+                    )
+                })
+                .children(switch(left))
             })
             .child(
                 div()
@@ -829,9 +844,10 @@ pub fn rail_resize_capture<H: ShellHost>(cx: &Context<H>) -> AnyElement {
         .into_any_element()
 }
 
-pub(crate) fn toggle<H: ShellHost>(
+pub(crate) fn toggle_button<H: ShellHost>(
     side: RailSide,
     visible: bool,
+    compact: bool,
     env: &ShellEnvironment,
     cx: &Context<H>,
 ) -> AnyElement {
@@ -854,19 +870,29 @@ pub(crate) fn toggle<H: ShellHost>(
         label.push_str(" · ");
         label.push_str(&env.i18n.t("sidebar.actions.attention"));
     }
+    let button_size = if compact {
+        24.
+    } else {
+        t.metrics.activity_icon_size
+    };
     let glyph = svg()
         .path(icon.path())
         .size(px(t.metrics.sidebar_collapse_icon_size))
         .text_color(rgb(t.ui.text_muted));
+    let dot_ring = if compact {
+        rgb(t.ui.bg_elevated)
+    } else {
+        env.chrome_background
+    };
     let owner = cx.weak_entity();
-    let button = icon_button(
+    icon_button(
         &t,
         glyph.into_any_element(),
         IconButtonOptions {
             radius: ButtonRadius::Md,
             hover_background: Some(rgb(t.ui.bg_hover)),
             idle_opacity: 1.,
-            ..IconButtonOptions::compact(t.metrics.activity_icon_size)
+            ..IconButtonOptions::compact(button_size)
         },
     )
     .id(side.toggle_id())
@@ -889,6 +915,8 @@ pub(crate) fn toggle<H: ShellHost>(
                 .top(px(3.))
                 .size(px(6.))
                 .rounded_full()
+                .border_1()
+                .border_color(dot_ring)
                 .bg(rgb(t.ui.accent)),
         )
     })
@@ -916,7 +944,17 @@ pub(crate) fn toggle<H: ShellHost>(
             w.prevent_default();
             cx.stop_propagation();
         }),
-    );
+    )
+    .into_any_element()
+}
+
+pub(crate) fn toggle<H: ShellHost>(
+    side: RailSide,
+    visible: bool,
+    env: &ShellEnvironment,
+    cx: &Context<H>,
+) -> AnyElement {
+    let t = env.tokens;
     div()
         .flex_none()
         .w(px(t.metrics.activity_bar_width))
@@ -929,7 +967,7 @@ pub(crate) fn toggle<H: ShellHost>(
                 .border_b_1()
                 .border_color(env.divider)
         })
-        .child(button)
+        .child(toggle_button(side, visible, false, env, cx))
         .into_any_element()
 }
 
@@ -959,38 +997,42 @@ fn pin<H: ShellHost>(
     } else {
         "tools-pin"
     };
+    let mut options = IconButtonOptions::compact(22.);
+    if !floating {
+        options.has_background = true;
+        options.background = Some(rgba((t.ui.accent << 8) | 0x1a));
+        options.hover_background = Some(rgba((t.ui.accent << 8) | 0x26));
+        options.idle_opacity = 1.;
+    }
     div()
         .absolute()
-        .left(px(4.))
+        .right(px(6.))
         .top_0()
         .h(px(t.metrics.tabbar_height))
         .flex()
         .items_center()
         .child(
-            icon_button(
-                &t,
-                glyph.into_any_element(),
-                IconButtonOptions::compact(22.),
-            )
-            .id(id)
-            .debug_selector(move || id.into())
-            .occlude()
-            .role(gpui::Role::Button)
-            .aria_label(label.clone())
-            .tooltip(move |_, cx| {
-                oxideterm_gpui_ui::tooltip::tooltip_view(t, label.clone(), None, cx)
-            })
-            .on_a11y_action(gpui::AccessibleAction::Click, move |_, w, cx| {
-                let _ = owner.update(cx, |host, cx| host.request(ShellRequest::Pin(side), w, cx));
-            })
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |host, _, w, cx| {
-                    host.request(ShellRequest::Pin(side), w, cx);
-                    w.prevent_default();
-                    cx.stop_propagation();
-                }),
-            ),
+            icon_button(&t, glyph.into_any_element(), options)
+                .id(id)
+                .debug_selector(move || id.into())
+                .occlude()
+                .role(gpui::Role::Button)
+                .aria_label(label.clone())
+                .tooltip(move |_, cx| {
+                    oxideterm_gpui_ui::tooltip::tooltip_view(t, label.clone(), None, cx)
+                })
+                .on_a11y_action(gpui::AccessibleAction::Click, move |_, w, cx| {
+                    let _ =
+                        owner.update(cx, |host, cx| host.request(ShellRequest::Pin(side), w, cx));
+                })
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |host, _, w, cx| {
+                        host.request(ShellRequest::Pin(side), w, cx);
+                        w.prevent_default();
+                        cx.stop_propagation();
+                    }),
+                ),
         )
         .into_any_element()
 }

@@ -52,22 +52,48 @@ impl Render for WorkspaceShell {
             (false, &mut right_rail, &mut right),
         ] {
             if panel.floating {
-                let icons = chrome(rail.take());
-                let drawer = chrome(panel.drawer.take());
+                let icons = chrome(rail.take()).map(|icons| {
+                    // Separate the floating icon column from the panel header so its
+                    // bottom hairline terminates cleanly at a vertical T-junction.
+                    div()
+                        .w(px(env.tokens.metrics.activity_bar_width))
+                        .h_full()
+                        .flex_none()
+                        .overflow_hidden()
+                        .when(physical_left, |col| col.border_r_1())
+                        .when(!physical_left, |col| col.border_l_1())
+                        .border_color(env.divider)
+                        .child(icons)
+                        .into_any_element()
+                });
+                let drawer = chrome(panel.drawer.take()).map(|drawer| {
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .overflow_hidden()
+                        .child(drawer)
+                        .into_any_element()
+                });
                 overlay = Some(
                     div()
                         .absolute()
                         .top(px(toolbar))
                         .bottom_0()
                         .w(px(panel.width))
-                        .when(physical_left, |layer| layer.left_0())
-                        .when(!physical_left, |layer| layer.right_0())
+                        .when(physical_left, |layer| layer.left_0().border_r_1())
+                        .when(!physical_left, |layer| layer.right_0().border_l_1())
+                        .border_color(gpui::rgb(env.tokens.ui.border))
                         .debug_selector(|| "workspace-sidebar-overlay".into())
                         .flex()
                         .flex_row()
                         .occlude()
                         .shadow_lg()
-                        .bg(gpui::rgb(env.tokens.ui.shell_bg()))
+                        .bg(gpui::rgb(env.tokens.ui.bg_elevated))
+                        .when_some(
+                            oxideterm_gpui_ui::in_app_frosted_glass_blur(16.),
+                            |layer, radius| layer.backdrop_blur(radius),
+                        )
                         .children(
                             if physical_left {
                                 [icons, drawer]
