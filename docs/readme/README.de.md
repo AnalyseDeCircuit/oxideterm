@@ -177,7 +177,8 @@ Mit *(Plugin)* markierte Funktionen werden über den Plugin-Marktplatz der App i
 - Nativer `tmux -CC`-Steuerungsmodus mit Bereichsanordnung und verschiebbaren Trennlinien
 - Synchronisierte Eingabegruppen und Befehlsversand als Text oder Hex mit Tempo, Intervallen und Wiederholungen
 - Schnellbefehle mit Gruppen, Anheften, Text-, Auswahl- oder geheimen Parametern und Host-Anzeigeregeln
-- Sitzungsprotokolle mit Namensvorlagen, Größen-/Aufbewahrungsgrenzen und optionalem ANSI; `.cast`-Aufzeichnungen mit integriertem Player
+- [Sitzungsprotokolle](../user-guide/en/desktop.md#session-logs) werden bereits während der Sitzung aktualisiert. Dateinamensvorlagen, Größenlimits, Aufbewahrungsfristen und ANSI-Codes sind konfigurierbar
+- `.cast`-Aufzeichnungen mit integriertem Player
 - Kopieren, Ausschneiden und Einfügen für Vim-, Neovim- und Emacs-Auswahlen, lokal und in unterstützten SSH-Sitzungen
 - Backspace-/Delete-Sequenzen und Textkodierung pro Verbindung
 

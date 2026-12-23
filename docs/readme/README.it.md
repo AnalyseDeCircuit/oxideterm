@@ -177,7 +177,8 @@ Le voci segnate *(plugin)* si installano dal marketplace dei plugin nell’app.
 - Controllo nativo `tmux -CC` con disposizione dei pannelli e separatori trascinabili
 - Gruppi di input sincronizzato e invio di testo o esadecimale con ritmo, intervalli e ripetizioni
 - Comandi rapidi con gruppi, elementi fissati, parametri testuali, a scelta o segreti e regole di visibilità per host
-- Log di sessione con modelli di nomi, limiti di dimensione e conservazione, ANSI opzionale; registrazioni `.cast` con lettore integrato
+- [Log di sessione](../user-guide/en/desktop.md#session-logs) aggiornati durante la connessione, con modelli per i nomi dei file, limiti di dimensione e conservazione e codici ANSI facoltativi
+- Registrazioni `.cast` con lettore integrato
 - Copia, taglia e incolla sulle selezioni di Vim, Neovim o Emacs, localmente e nelle sessioni SSH supportate
 - Sequenze Backspace/Delete e codifiche del testo per connessione
 

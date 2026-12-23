@@ -337,6 +337,14 @@ XMODEM uploads use 128-byte blocks by default. For devices that support larger b
 
 Use SFTP when you want to browse directories and manage a transfer queue. See [transfer troubleshooting](troubleshooting.md#connection-and-transfer-checks) if a terminal transfer does not start.
 
+## Session logs
+
+To save terminal output as text, open **Terminal recording** on the command bar and choose **Start Session Log**. Choose a folder if prompted. For automatic logging, turn on **Log New Sessions Automatically** under **Settings → Terminal → Transfer & Logging → Session Logging**.
+
+You can follow the file while the session stays connected. OxideTerm writes buffered output to the file about every 500 ms, even if the last line has no newline. For example, on macOS or Linux, run `tail -f "/path/to/session.log"` in another terminal, using the actual log path.
+
+Choose **Open Current Log** in the **Session log** menu to write any pending output before opening the file. **Pause Session Log** also writes pending output and skips new output until you resume. **Stop Session Log** closes the file and leaves the terminal connected. Logs are plain text and may contain sensitive output. Review them before sharing.
+
 ## Audit and session recordings
 
 For a one-off recording, use the terminal's recording controls to start, pause/resume, stop and save a `.cast` file, or discard it. This records output rather than direct keystrokes. Open the file in the cast player for playback and search. Manual `.cast` files are plaintext; review their output before sharing. This is separate from the encrypted automatic audit recordings below.

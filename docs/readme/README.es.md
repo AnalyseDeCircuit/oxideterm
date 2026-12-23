@@ -177,7 +177,8 @@ Las funciones marcadas como *(plugin)* se instalan desde el mercado de plugins d
 - Control nativo `tmux -CC` con distribución de paneles y separadores arrastrables
 - Grupos de entrada sincronizada y envío de texto o hexadecimal con ritmo, intervalos y repeticiones
 - Comandos rápidos con grupos, fijación, parámetros de texto, elección o secretos y reglas de visibilidad por equipo
-- Registros de sesión con plantillas de nombres, límites de tamaño y retención, y ANSI opcional; grabaciones `.cast` con reproductor
+- [Registros de sesión](../user-guide/en/desktop.md#session-logs) que se actualizan durante la conexión, con plantillas de nombres de archivo, límites de tamaño y conservación y códigos ANSI opcionales
+- Grabaciones `.cast` con reproductor integrado
 - Copiar, cortar y pegar sobre selecciones de Vim, Neovim o Emacs, localmente y en sesiones SSH compatibles
 - Secuencias de Backspace y Delete y codificación de texto por conexión
 
