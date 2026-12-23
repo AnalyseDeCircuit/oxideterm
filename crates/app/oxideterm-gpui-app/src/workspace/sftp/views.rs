@@ -92,6 +92,12 @@ impl WorkspaceApp {
             .unwrap_or(self.sftp_focused_surface)
     }
 
+    pub(in crate::workspace) fn sftp_input_owns_keys(&self, cx: &App) -> bool {
+        self.sftp_view().read(cx).focused_input().is_some()
+            && (self.sftp_surface_id() != SftpSurfaceId::Sidebar
+                || self.embedded_sftp_sidebar_is_visible(cx))
+    }
+
     pub(in crate::workspace) fn sftp_view(&self) -> &Entity<SftpWorkspaceEntity> {
         match self.sftp_surface_id() {
             SftpSurfaceId::Sidebar => &self.sftp_view,

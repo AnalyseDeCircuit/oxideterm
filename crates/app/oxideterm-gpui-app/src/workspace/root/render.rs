@@ -847,7 +847,7 @@ impl WorkspaceApp {
                     Some(ime::WorkspaceImeTarget::ActiveSessionSearch)
                 )
                 && this.active_session_manager_input(cx).is_none()
-                && this.sftp_view().read(cx).focused_input().is_none()
+                && !this.sftp_input_owns_keys(cx)
                 && !this.session_sort_menu_open
                 && this.context_tools_menu.is_none()
             {
@@ -947,7 +947,7 @@ impl WorkspaceApp {
                 let _ = this.handle_graphics_key(event, cx);
                 window.prevent_default();
                 cx.stop_propagation();
-            } else if this.sftp_view().read(cx).focused_input().is_some()
+            } else if this.sftp_input_owns_keys(cx)
                 || this
                     .active_content_tab(cx)
                     .is_some_and(|tab| tab.kind == TabKind::Sftp)

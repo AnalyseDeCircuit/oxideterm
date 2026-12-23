@@ -339,7 +339,11 @@ impl RailState {
     }
 
     pub fn begin_resize(&mut self, tokens: &ThemeTokens) {
-        self.generation = self.generation.wrapping_add(1);
+        // Only pinned drawers have a pending collapse animation to invalidate.
+        // A drag must not invalidate work started from the same open overlay.
+        if !self.floating {
+            self.generation = self.generation.wrapping_add(1);
+        }
         self.resizing = true;
         self.motion.settle(self.panel_width(tokens));
     }
@@ -1050,6 +1054,10 @@ mod tests {
         assert_eq!(restored.left.occupied_width(&tokens), 300.);
         restored.left.toggle_pin(&tokens);
         let first = restored.left.overlay_generation().unwrap();
+        restored.left.begin_resize(&tokens);
+        restored.left.set_width(360., true, &tokens);
+        restored.left.end_resize();
+        assert_eq!(restored.left.overlay_generation(), Some(first));
         assert_eq!(restored.left.occupied_width(&tokens), 0.);
         restored.dismiss_overlay(&tokens);
         restored.left.toggle_whole(&tokens);
@@ -1061,7 +1069,7 @@ mod tests {
         restored.left.toggle_whole(&tokens);
         assert_eq!(restored.overlay(), Some(RailSide::Left));
         restored.left.toggle_pin(&tokens);
-        assert_eq!(restored.left.occupied_width(&tokens), 300.);
+        assert_eq!(restored.left.occupied_width(&tokens), 360.);
     }
 
     #[test]

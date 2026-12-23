@@ -52,6 +52,7 @@ impl WorkspaceApp {
             }
             return;
         }
+        self.blur_embedded_sftp_input(cx);
         if self.effective_sidebar_panel_section() == SidebarSection::Connections {
             self.close_session_manager_sidebar_search(cx);
         }
@@ -111,6 +112,9 @@ impl WorkspaceApp {
         }
         self.sync_host_tools_lifecycle(false, cx);
         self.sync_ai_workspace_visibility(cx);
+        if self.rails.left.collapsed() || !self.sidebar_hosts_embedded_sftp() {
+            self.blur_embedded_sftp_input(cx);
+        }
         self.activate_embedded_sftp_sidebar_if_visible(cx);
         cx.notify();
     }
@@ -128,6 +132,7 @@ impl WorkspaceApp {
         match side {
             RailSide::Left => {
                 if self.rails.left.collapsed() {
+                    self.blur_embedded_sftp_input(cx);
                     self.session_sort_menu_open = false;
                     self.detached_local_terminals_popover_open = false;
                 } else {

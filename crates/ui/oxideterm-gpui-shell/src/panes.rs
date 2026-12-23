@@ -102,7 +102,7 @@ pub enum ShellPaneRequest {
 }
 
 pub trait PaneHost: crate::ShellHost {
-    fn overlay_visible(&self) -> bool;
+    fn overlay_visible(&self, window: &Window) -> bool;
     fn mount_pane(
         &mut self,
         tab: TabId,
@@ -178,7 +178,7 @@ impl PaneTree<'_> {
             PaneContent::Terminal(_) => "workspace-pane",
         };
         let focus = cx.listener(move |host, _: &MouseDownEvent, window, cx| {
-            if host.overlay_visible() {
+            if host.overlay_visible(window) {
                 host.request(crate::ShellRequest::DismissOverlay, window, cx);
                 if matches!(content, PaneContent::Terminal(_)) {
                     window.prevent_default();
@@ -206,9 +206,9 @@ impl PaneTree<'_> {
                 + if split { 28. } else { 0. };
             frame
                 .relative()
-                .when(host.overlay_visible(), |frame| {
+                .when(host.overlay_visible(window), |frame| {
                     frame.capture_any_mouse_down(cx.listener(move |host, _, window, cx| {
-                        if host.overlay_visible() {
+                        if host.overlay_visible(window) {
                             host.request(crate::ShellRequest::DismissOverlay, window, cx);
                             if matches!(content, PaneContent::Terminal(_)) {
                                 host.pane_request(

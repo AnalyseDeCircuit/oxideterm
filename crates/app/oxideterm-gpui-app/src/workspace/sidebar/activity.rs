@@ -937,6 +937,37 @@ mod tests {
             assert_eq!(ws.rails.overlay(), None);
             assert_eq!(ws.active_terminal_session_id(cx), Some(id));
         });
+        // The same pane in a separate window must receive its first press,
+        // even when the main window has an open drawer.
+        let tab = ws.update_in(cx, |ws, window, cx| {
+            let tab = ws.tab_host.read(cx).active_tab_id().unwrap();
+            ws.detach_tab_to_window(tab, None, window, cx);
+            tab
+        });
+        cx.run_until_parked();
+        let handle = ws.update(cx, |ws, cx| {
+            ws.toggle_whole_sidebar(RailSide::Left, cx);
+            ws.tab_host.read(cx).detached_window_handle(tab).unwrap()
+        });
+        let mut detached = gpui::VisualTestContext::from_window(handle, cx);
+        detached.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.activate_window();
+        });
+        // The first draw mounts the pane; its viewport is delivered on the next frame.
+        detached.update(|window, cx| window.draw(cx).clear(cx));
+        let point = detached.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+            window.viewport_size().center()
+        });
+        detached.simulate_mouse_down(point, MouseButton::Right, gpui::Modifiers::default());
+        detached.simulate_mouse_up(point, MouseButton::Right, gpui::Modifiers::default());
+        detached.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(detached.debug_bounds("terminal-context-menu").is_some());
+        ws.read_with(&detached, |ws, _| {
+            assert_eq!(ws.rails.overlay(), Some(RailSide::Left));
+        });
         foreground.lock().shutdown();
         background.lock().shutdown();
     }

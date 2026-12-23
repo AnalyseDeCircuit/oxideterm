@@ -282,10 +282,15 @@ mod terminal_search_tests {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string("/other".into()));
         });
         cx.simulate_keystrokes(&format!("{modifier}-a {modifier}-v"));
-        workspace.read_with(cx, |ws, cx| {
+        workspace.update(cx, |ws, cx| {
             let sender = ws.terminal_command_sender.read(cx);
             assert!(!sender.compact_focused());
             assert_eq!(sender.active_compact_draft(), Some("one\ntwo"));
+            assert_eq!(ws.sftp_view.read(cx).remote_path_input, "/other");
+            assert!(ws.sftp_input_owns_keys(cx));
+            ws.toggle_whole_sidebar(RailSide::Left, cx);
+            assert!(!ws.sftp_input_owns_keys(cx));
+            assert_eq!(ws.sftp_view.read(cx).focused_input(), None);
             assert_eq!(ws.sftp_view.read(cx).remote_path_input, "/other");
         });
     }
@@ -1938,7 +1943,7 @@ impl WorkspaceApp {
             return;
         }
 
-        if self.sftp_view().read(cx).focused_input().is_some()
+        if self.sftp_input_owns_keys(cx)
             || (self.sftp_focused_surface == sftp::SftpSurfaceId::Sidebar
                 && self.focus_handle.is_focused(window)
                 && !self.rails.left.collapsed()

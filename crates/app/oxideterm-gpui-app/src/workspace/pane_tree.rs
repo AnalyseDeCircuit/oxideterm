@@ -1398,8 +1398,13 @@ impl WorkspaceApp {
 }
 
 impl PaneHost for WorkspaceApp {
-    fn overlay_visible(&self) -> bool {
+    fn overlay_visible(&self, window: &Window) -> bool {
+        // Detached panes share the session, but only the main window mounts the rails.
         self.rails.overlay().is_some()
+            && self
+                .window_registry
+                .handle_for_role(window_registry::WindowRole::Main)
+                .is_some_and(|main| main.window_id() == window.window_handle().window_id())
     }
     fn mount_pane(
         &mut self,

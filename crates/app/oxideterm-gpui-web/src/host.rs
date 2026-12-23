@@ -2038,7 +2038,7 @@ impl ShellHost for Workspace {
     }
 }
 impl PaneHost for Workspace {
-    fn overlay_visible(&self) -> bool {
+    fn overlay_visible(&self, _window: &Window) -> bool {
         self.rails.overlay().is_some()
     }
     fn mount_pane(
