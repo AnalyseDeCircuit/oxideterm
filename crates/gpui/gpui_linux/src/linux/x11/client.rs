@@ -1904,7 +1904,7 @@ impl X11Client {
 
     pub(crate) fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>> {
         let state = self.0.borrow();
-        X11Display::all(&state.xcb_connection, state.scale_factor)
+        X11Display::all(&state.xcb_connection, &state.atoms, state.scale_factor)
             .into_iter()
             .map(|display| Rc::new(display) as Rc<dyn PlatformDisplay>)
             .collect()
@@ -1912,7 +1912,7 @@ impl X11Client {
 
     pub(crate) fn primary_display(&self) -> Option<Rc<dyn PlatformDisplay>> {
         let state = self.0.borrow();
-        X11Display::primary(&state.xcb_connection, state.scale_factor)
+        X11Display::primary(&state.xcb_connection, &state.atoms, state.scale_factor)
             .map(|display| Rc::new(display) as Rc<dyn PlatformDisplay>)
     }
 

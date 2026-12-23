@@ -41,10 +41,14 @@ impl LogicalWindowRect {
 }
 
 pub(crate) fn default_window_bounds(cx: &App) -> Bounds<Pixels> {
-    initial_window_bounds(cx, &WindowUiState::default()).get_bounds()
+    initial_window_bounds(cx, &WindowUiState::default(), true).get_bounds()
 }
 
-pub(crate) fn initial_window_bounds(cx: &App, state: &WindowUiState) -> WindowBounds {
+pub(crate) fn initial_window_bounds(
+    cx: &App,
+    state: &WindowUiState,
+    use_system_titlebar: bool,
+) -> WindowBounds {
     let visible_displays = cx
         .displays()
         .into_iter()
@@ -56,8 +60,13 @@ pub(crate) fn initial_window_bounds(cx: &App, state: &WindowUiState) -> WindowBo
         .map(|display| LogicalWindowRect::from_bounds(display.visible_bounds()))
         .filter(valid_display_rect)
         .or_else(|| visible_displays.first().copied());
-    let restored =
-        restore_window_rect(state.normal_bounds, &visible_displays, primary_display).to_bounds();
+    let restored = restore_window_rect(state.normal_bounds, &visible_displays, primary_display);
+    let restored = if cfg!(target_os = "linux") && !use_system_titlebar {
+        fit_client_frame(restored, &visible_displays, primary_display)
+    } else {
+        restored
+    }
+    .to_bounds();
 
     if state.fullscreen {
         WindowBounds::Fullscreen(restored)
@@ -66,6 +75,45 @@ pub(crate) fn initial_window_bounds(cx: &App, state: &WindowUiState) -> WindowBo
     } else {
         WindowBounds::Windowed(restored)
     }
+}
+
+fn fit_client_frame(
+    window: LogicalWindowRect,
+    displays: &[LogicalWindowRect],
+    primary: Option<LogicalWindowRect>,
+) -> LogicalWindowRect {
+    let Some(display) = display_for_window(window, displays).or(primary) else {
+        return window;
+    };
+    // Keep a floating frame clear of panel edges, but sacrifice the gap
+    // before shrinking a small display below the workspace minimum.
+    let margin = oxideterm_gpui_platform::LINUX_CSD_SHADOW_SIZE + 12.0;
+    let metrics = UiMetrics::tauri_default();
+    let gap = |span: f32, min: f32| margin.min(((span - min) / 2.0).max(0.0));
+    let x = gap(display.width, metrics.window_min_width);
+    let y = gap(display.height, metrics.window_min_height);
+    fit_window_to_display(
+        window,
+        LogicalWindowRect {
+            x: display.x + x,
+            y: display.y + y,
+            width: display.width - 2.0 * x,
+            height: display.height - 2.0 * y,
+        },
+    )
+}
+
+fn display_for_window(
+    window: LogicalWindowRect,
+    displays: &[LogicalWindowRect],
+) -> Option<LogicalWindowRect> {
+    displays
+        .iter()
+        .copied()
+        .map(|display| (display, window.intersection_area(display)))
+        .max_by(|left, right| left.1.total_cmp(&right.1))
+        .filter(|(_, area)| *area > 0.0)
+        .map(|(display, _)| display)
 }
 
 fn restore_window_rect(
@@ -98,14 +146,7 @@ fn restore_window_rect(
         return centered_default_window(primary_display);
     };
 
-    let selected_display = visible_displays
-        .iter()
-        .copied()
-        .map(|display| (display, desired.intersection_area(display)))
-        .max_by(|left, right| left.1.total_cmp(&right.1))
-        .filter(|(_, area)| *area > 0.0)
-        .map(|(display, _)| display);
-    match selected_display {
+    match display_for_window(desired, visible_displays) {
         Some(display) => fit_window_to_display(desired, display),
         None => center_window_on_display(desired, primary_display),
     }
@@ -334,5 +375,22 @@ mod tests {
                 expected
             );
         }
+
+        // A saved full-work-area window on the second monitor needs room
+        // for both shadows; a second restore must not subtract them again.
+        let fitted = fit_client_frame(secondary, &[primary, secondary], Some(primary));
+        assert_eq!(
+            fitted,
+            LogicalWindowRect {
+                x: 1632.0,
+                y: 32.0,
+                width: 1216.0,
+                height: 960.0,
+            }
+        );
+        assert_eq!(
+            fit_client_frame(fitted, &[primary, secondary], Some(primary)),
+            fitted
+        );
     }
 }

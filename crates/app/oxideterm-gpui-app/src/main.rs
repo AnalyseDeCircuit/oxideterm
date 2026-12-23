@@ -300,10 +300,10 @@ fn open_main_workspace_window(
     window_ui: WindowUiState,
     settings_store: Option<SettingsStore>,
 ) -> gpui::Task<anyhow::Result<()>> {
-    let window_bounds = initial_window_bounds(cx, &window_ui);
     let use_system_titlebar = settings_store
         .as_ref()
         .is_some_and(|store| store.settings().appearance.use_system_titlebar);
+    let window_bounds = initial_window_bounds(cx, &window_ui, use_system_titlebar);
     let opening = cx.open_window(
         platform::workspace_window_options_with_bounds_and_system_titlebar(
             window_bounds,

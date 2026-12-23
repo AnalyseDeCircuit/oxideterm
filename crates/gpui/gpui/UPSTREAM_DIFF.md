@@ -164,10 +164,10 @@ already modified file affect its maintenance contract.
 | `gpui_linux/src/linux/wayland/client.rs` | Changed | Mixed: relative capture, scroll and input dispatch |
 | `gpui_linux/src/linux/wayland/display.rs` | Changed | Integration: physical bounds and scale |
 | `gpui_linux/src/linux/wayland/scroll.rs` | Added | CE: kinetic scrolling |
-| `gpui_linux/src/linux/wayland/window.rs` | Changed | Local: child window ownership and state restoration |
-| `gpui_linux/src/linux/x11/client.rs` | Changed | Local: relative capture, cursor and XIM handling |
-| `gpui_linux/src/linux/x11/display.rs` | Changed | Local: RandR display identity and monitor selection |
-| `gpui_linux/src/linux/x11/window.rs` | Changed | Local: visual selection and modal ownership |
+| `gpui_linux/src/linux/wayland/window.rs` | Changed | Local: child window ownership, CSD geometry and state restoration |
+| `gpui_linux/src/linux/x11/client.rs` | Changed | Local: work-area atoms, relative capture, cursor and XIM handling |
+| `gpui_linux/src/linux/x11/display.rs` | Changed | Local: RandR display identity, monitor selection and active desktop work area |
+| `gpui_linux/src/linux/x11/window.rs` | Changed | Local: visual selection, CSD frame extents and modal ownership |
 
 ## gpui_renderer_wgpu
 

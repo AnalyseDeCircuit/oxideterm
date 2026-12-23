@@ -20,7 +20,9 @@ impl WorkspaceApp {
 
         let fullscreen = window.is_fullscreen();
         let maximized = !fullscreen && window.is_maximized();
-        let normal_bounds = if fullscreen || maximized {
+        let tiled = cfg!(target_os = "linux")
+            && matches!(window.window_decorations(), gpui::Decorations::Client { tiling } if tiling.is_tiled());
+        let normal_bounds = if fullscreen || maximized || tiled {
             self.settings_store.settings().window_ui.normal_bounds
         } else {
             let Some(geometry) = geometry_from_window(window) else {
@@ -88,7 +90,13 @@ impl WorkspaceApp {
 }
 
 fn geometry_from_window(window: &Window) -> Option<WindowGeometry> {
-    let bounds = window.window_bounds().get_bounds();
+    // Linux workspace creation adds the native shadow once, outside these bounds.
+    let bounds = if cfg!(target_os = "linux") {
+        window.inner_window_bounds()
+    } else {
+        window.window_bounds()
+    }
+    .get_bounds();
     let x = f32::from(bounds.origin.x);
     let y = f32::from(bounds.origin.y);
     let width = f32::from(bounds.size.width);

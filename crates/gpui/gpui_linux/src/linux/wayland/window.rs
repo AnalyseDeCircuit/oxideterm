@@ -170,6 +170,8 @@ pub struct WaylandWindowState {
     resize_throttle: bool,
     in_progress_window_controls: Option<WindowControls>,
     window_controls: WindowControls,
+    // The compositor chooses the decoration mode before the first xdg configure.
+    initial_client_inset: Option<Pixels>,
     client_inset: Option<Pixels>,
     client_corner_radii: Corners<Pixels>,
     accesskit_adapter: Option<accesskit_unix::Adapter>,
@@ -674,6 +676,10 @@ impl WaylandWindowState {
             pending_frame_callback: None,
             in_progress_window_controls: None,
             window_controls: WindowControls::default(),
+            #[cfg(target_os = "linux")]
+            initial_client_inset: options.initial_client_inset.map(|(_, inset)| inset),
+            #[cfg(not(target_os = "linux"))]
+            initial_client_inset: None,
             client_inset: None,
             client_corner_radii: Corners::default(),
             accesskit_adapter: None,
@@ -724,6 +730,22 @@ impl WaylandWindowState {
             WindowDecorations::Server => px(0.0),
             WindowDecorations::Client => self.client_inset.unwrap_or(px(0.0)),
         }
+    }
+
+    fn sync_geometry(&self) {
+        let geometry = inset_by_tiling(
+            self.bounds.map_origin(|_| px(0.0)),
+            self.inset(),
+            self.tiling,
+        )
+        .map(|v| v.to_i32())
+        .map_size(|v| v.max(1));
+        self.surface_state.set_geometry(
+            geometry.origin.x,
+            geometry.origin.y,
+            geometry.size.width,
+            geometry.size.height,
+        );
     }
 }
 
@@ -1233,6 +1255,14 @@ impl WaylandWindowStatePtr {
             {
                 let mut state = self.state.borrow_mut();
 
+                if let Some(inset) = state.initial_client_inset.take()
+                    && matches!(state.surface_state, WaylandSurfaceState::Xdg(_))
+                {
+                    // Keep the floating restore size in outer pixels even when
+                    // the first configure is maximized or compositor-constrained.
+                    state.client_inset = Some(inset);
+                    state.window_bounds.size = state.window_bounds.dilate(state.inset()).size;
+                }
                 if let Some(mut configure) = state.in_progress_configure.take() {
                     let got_unmaximized = state.maximized && !configure.maximized;
                     let fullscreen_changed = state.fullscreen != configure.fullscreen;
@@ -1268,6 +1298,7 @@ impl WaylandWindowStatePtr {
                     );
                     if !configure.fullscreen
                         && !configure.maximized
+                        && !configure.tiling.is_tiled()
                         && let Some(size) = configure.size
                     {
                         state.window_bounds = Bounds {
@@ -1302,20 +1333,7 @@ impl WaylandWindowStatePtr {
             let state = self.state.borrow_mut();
             state.surface_state.ack_configure(serial);
 
-            let window_geometry = inset_by_tiling(
-                state.bounds.map_origin(|_| px(0.0)),
-                state.inset(),
-                state.tiling,
-            )
-            .map(|v| f32::from(v) as i32)
-            .map_size(|v| if v <= 0 { 1 } else { v });
-
-            state.surface_state.set_geometry(
-                window_geometry.origin.x,
-                window_geometry.origin.y,
-                window_geometry.size.width,
-                window_geometry.size.height,
-            );
+            state.sync_geometry();
 
             update_window(state);
             if initial_configure {
@@ -1921,9 +1939,11 @@ impl PlatformWindow for WaylandWindow {
         } else if state.maximized {
             WindowBounds::Maximized(state.window_bounds)
         } else {
-            let inset = state.inset();
-            drop(state);
-            WindowBounds::Windowed(self.bounds().inset(inset))
+            // Wayland has no global position. A surface-local inset must not
+            // shift the saved application origin on every launch.
+            let mut bounds = inset_by_tiling(state.bounds, state.inset(), state.tiling);
+            bounds.origin = state.bounds.origin;
+            WindowBounds::Windowed(bounds)
         }
     }
 
@@ -2390,6 +2410,9 @@ impl PlatformWindow for WaylandWindow {
             Some(decoration) => {
                 decoration.set_mode(decorations.to_xdg());
                 state.decorations = decorations;
+                if self.0.is_configured() {
+                    state.sync_geometry();
+                }
                 update_window(state);
             }
             None => {
@@ -2413,6 +2436,9 @@ impl PlatformWindow for WaylandWindow {
         let mut state = self.borrow_mut();
         if Some(inset) != state.client_inset {
             state.client_inset = Some(inset);
+            if self.0.is_configured() {
+                state.sync_geometry();
+            }
             update_window(state);
             self.0.request_redraw();
         }

@@ -18,6 +18,9 @@ use oxideterm_theme::UiMetrics;
 
 const OXIDETERM_APP_ID: &str = "com.oxideterm.app";
 
+/// Logical pixels outside the visible workspace, shared by native sizing and paint.
+pub const LINUX_CSD_SHADOW_SIZE: f32 = 20.0;
+
 /// Constructs the native GPUI application through the vendored platform boundary.
 #[cfg(not(target_family = "wasm"))]
 pub fn application() -> gpui::Application {
@@ -75,6 +78,10 @@ pub fn workspace_window_options_with_bounds_and_system_titlebar(
 ) -> WindowOptions {
     let mut options = window_options_with_bounds(window_bounds);
     options.window_decorations = Some(linux_window_decorations(use_system_titlebar));
+    #[cfg(target_os = "linux")]
+    {
+        options.initial_client_inset = Some(px(LINUX_CSD_SHADOW_SIZE));
+    }
     // AppKit otherwise reserves the fullscreen top edge for native window movement
     // and can intercept clicks before they reach tabs rendered in that region.
     options.app_owns_titlebar_drag = true;

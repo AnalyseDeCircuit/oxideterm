@@ -5,6 +5,8 @@ use gpui::{
 
 use super::*;
 
+use oxideterm_gpui_platform::LINUX_CSD_SHADOW_SIZE;
+
 const CLIENT_WINDOW_RESIZE_EDGE_SIZE: f32 = 6.0;
 const CLIENT_WINDOW_RESIZE_CORNER_SIZE: f32 = 12.0;
 
@@ -65,8 +67,17 @@ pub(in crate::workspace) fn client_window_top_resize_inset(window: &Window) -> g
 
 fn render_client_window_resize_handles(window: &Window) -> Option<AnyElement> {
     let tiling = client_window_resize_tiling(window)?;
-    let edge_size = px(CLIENT_WINDOW_RESIZE_EDGE_SIZE);
+    // Center each resize band on the visible edge, not the surface edge.
+    let offset = |tiled| {
+        if tiled {
+            px(0.)
+        } else {
+            px(LINUX_CSD_SHADOW_SIZE - CLIENT_WINDOW_RESIZE_EDGE_SIZE)
+        }
+    };
+    let edge_size = px(CLIENT_WINDOW_RESIZE_EDGE_SIZE * 2.);
     let corner_size = px(CLIENT_WINDOW_RESIZE_CORNER_SIZE);
+    let gap = |tiled| if tiled { px(0.) } else { corner_size };
     let handle = |id, edge| {
         div()
             .id(id)
@@ -83,18 +94,18 @@ fn render_client_window_resize_handles(window: &Window) -> Option<AnyElement> {
         div()
             .id("client-window-resize-handles")
             .absolute()
-            .top_0()
-            .left_0()
-            .right_0()
-            .bottom_0()
+            .top(offset(tiling.top))
+            .left(offset(tiling.left))
+            .right(offset(tiling.right))
+            .bottom(offset(tiling.bottom))
             .when(
                 client_window_resize_edge_enabled(ResizeEdge::Top, tiling),
                 |handles| {
                     handles.child(
                         handle("client-window-resize-top", ResizeEdge::Top)
                             .top_0()
-                            .left(corner_size)
-                            .right(corner_size)
+                            .left(gap(tiling.left))
+                            .right(gap(tiling.right))
                             .h(edge_size),
                     )
                 },
@@ -104,9 +115,9 @@ fn render_client_window_resize_handles(window: &Window) -> Option<AnyElement> {
                 |handles| {
                     handles.child(
                         handle("client-window-resize-right", ResizeEdge::Right)
-                            .top(corner_size)
+                            .top(gap(tiling.top))
                             .right_0()
-                            .bottom(corner_size)
+                            .bottom(gap(tiling.bottom))
                             .w(edge_size),
                     )
                 },
@@ -116,9 +127,9 @@ fn render_client_window_resize_handles(window: &Window) -> Option<AnyElement> {
                 |handles| {
                     handles.child(
                         handle("client-window-resize-bottom", ResizeEdge::Bottom)
-                            .right(corner_size)
+                            .right(gap(tiling.right))
                             .bottom_0()
-                            .left(corner_size)
+                            .left(gap(tiling.left))
                             .h(edge_size),
                     )
                 },
@@ -128,8 +139,8 @@ fn render_client_window_resize_handles(window: &Window) -> Option<AnyElement> {
                 |handles| {
                     handles.child(
                         handle("client-window-resize-left", ResizeEdge::Left)
-                            .top(corner_size)
-                            .bottom(corner_size)
+                            .top(gap(tiling.top))
+                            .bottom(gap(tiling.bottom))
                             .left_0()
                             .w(edge_size),
                     )
@@ -183,19 +194,93 @@ fn render_client_window_resize_handles(window: &Window) -> Option<AnyElement> {
     )
 }
 
+fn frame_radii(tiling: Tiling, radius: gpui::Pixels) -> gpui::Corners<gpui::Pixels> {
+    let corner = |edge| {
+        if client_window_resize_edge_enabled(edge, tiling) {
+            radius
+        } else {
+            px(0.)
+        }
+    };
+    gpui::Corners {
+        top_left: corner(ResizeEdge::TopLeft),
+        top_right: corner(ResizeEdge::TopRight),
+        bottom_left: corner(ResizeEdge::BottomLeft),
+        bottom_right: corner(ResizeEdge::BottomRight),
+    }
+}
+
 pub(in crate::workspace) fn render_resizable_window_content(
     content: AnyElement,
-    window: &Window,
+    session: &Entity<WorkspaceApp>,
+    window: &mut Window,
+    cx: &App,
 ) -> AnyElement {
-    let Some(handles) = render_client_window_resize_handles(window) else {
+    if !cfg!(target_os = "linux") {
+        return content;
+    }
+    let Decorations::Client { tiling } = window.window_decorations() else {
+        if window.client_inset().is_some_and(|inset| inset != px(0.)) {
+            window.set_client_inset(px(0.));
+            window.set_client_corner_radii(Default::default());
+        }
         return content;
     };
+    // Native geometry suppresses the inset independently on each tiled edge.
+    let shadow = px(LINUX_CSD_SHADOW_SIZE);
+    window.set_client_inset(shadow);
+    if tiling == Tiling::tiled() || window.is_maximized() || window.is_fullscreen() {
+        window.set_client_corner_radii(Default::default());
+        return content;
+    }
+    let session = session.read(cx);
+    let radius = px(session.tokens.radii.md);
+    let radii = frame_radii(tiling, radius);
+    window.set_client_corner_radii(radii);
+    let frame = div()
+        .size_full()
+        .overflow_hidden()
+        .rounded_tl(radii.top_left)
+        .rounded_tr(radii.top_right)
+        .rounded_bl(radii.bottom_left)
+        .rounded_br(radii.bottom_right)
+        .when(radii != gpui::Corners::default(), |frame| {
+            frame.clip_rounded()
+        })
+        .border_color(gpui::rgb(session.tokens.ui.border))
+        .when(!tiling.top, |frame| frame.border_t_1())
+        .when(!tiling.right, |frame| frame.border_r_1())
+        .when(!tiling.bottom, |frame| frame.border_b_1())
+        .when(!tiling.left, |frame| frame.border_l_1())
+        .when(!tiling.is_tiled(), |frame| {
+            let color = gpui::hsla(
+                0.,
+                0.,
+                0.,
+                if window.is_window_active() {
+                    0.18
+                } else {
+                    0.12
+                },
+            );
+            frame.shadow(vec![
+                gpui::BoxShadow::new(px(0.), px(2.), color)
+                    .blur_radius(px(10.))
+                    .spread_radius(px(-1.)),
+                gpui::BoxShadow::new(px(0.), px(1.), color).blur_radius(px(3.)),
+            ])
+        })
+        .child(content);
     div()
         .size_full()
         .relative()
-        .child(content)
+        .when(!tiling.top, |root| root.pt(shadow))
+        .when(!tiling.right, |root| root.pr(shadow))
+        .when(!tiling.bottom, |root| root.pb(shadow))
+        .when(!tiling.left, |root| root.pl(shadow))
+        .child(frame)
         // Keep native resize hit targets above content-owned overlays.
-        .child(handles)
+        .children(render_client_window_resize_handles(window))
         .into_any_element()
 }
 
@@ -312,7 +397,12 @@ impl Focusable for WorkspaceWindowShell {
 impl Render for WorkspaceWindowShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.native_style.apply(&self.session, window, cx);
-        render_resizable_window_content(self.frame.clone().into_any_element(), window)
+        render_resizable_window_content(
+            self.frame.clone().into_any_element(),
+            &self.session,
+            window,
+            cx,
+        )
     }
 }
 
@@ -369,7 +459,7 @@ impl WorkspaceWindowBackgroundEntity {
 /// Tracks values already applied to one native window.
 pub(in crate::workspace) struct WorkspaceWindowNativeStyle {
     appearance_subscription: Option<Subscription>,
-    applied_vibrancy_mode: Option<NativeVibrancyMode>,
+    applied_vibrancy: Option<(NativeVibrancyMode, bool)>,
     applied_window_opacity: Option<f32>,
     applied_window_decorations: Option<gpui::WindowDecorations>,
 }
@@ -404,7 +494,7 @@ impl WorkspaceWindowNativeStyle {
     pub(in crate::workspace) fn unapplied() -> Self {
         Self {
             appearance_subscription: None,
-            applied_vibrancy_mode: None,
+            applied_vibrancy: None,
             applied_window_opacity: None,
             applied_window_decorations: None,
         }
@@ -458,14 +548,18 @@ impl WorkspaceWindowNativeStyle {
             let _ = apply_window_opacity(window, window_opacity as f64);
             self.applied_window_opacity = Some(window_opacity);
         }
-        if self.applied_vibrancy_mode != Some(vibrancy_mode) {
+        // A Wayland compositor can override the requested decorations asynchronously.
+        let client_frame = cfg!(target_os = "linux")
+            && matches!(window.window_decorations(), Decorations::Client { .. });
+        let vibrancy = (vibrancy_mode, client_frame);
+        if self.applied_vibrancy != Some(vibrancy) {
             let support = apply_window_vibrancy(window, vibrancy_mode);
             session.update(cx, |session, _cx| {
                 // The capability is platform-wide UI diagnostics; the applied
                 // mode remains exclusively owned by this native window shell.
                 session.vibrancy_support = support;
             });
-            self.applied_vibrancy_mode = Some(vibrancy_mode);
+            self.applied_vibrancy = Some(vibrancy);
         }
     }
 }
@@ -538,6 +632,11 @@ mod tests {
             ResizeEdge::BottomLeft,
             tiling
         ));
+        let corners = frame_radii(tiling, px(8.));
+        assert_eq!(corners.top_left, px(0.));
+        assert_eq!(corners.top_right, px(0.));
+        assert_eq!(corners.bottom_left, px(8.));
+        assert_eq!(corners.bottom_right, px(8.));
     }
 
     struct NotificationSource;

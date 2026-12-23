@@ -2111,6 +2111,8 @@ impl Window {
             app_id,
             window_min_size,
             window_decorations,
+            #[cfg(target_os = "linux")]
+            initial_client_inset,
             #[cfg_attr(
                 not(any(target_os = "linux", target_os = "freebsd")),
                 allow(unused_variables)
@@ -2149,6 +2151,13 @@ impl Window {
             handle,
             WindowParams {
                 bounds: window_bounds.get_bounds(),
+                #[cfg(target_os = "linux")]
+                initial_client_inset: initial_client_inset.map(|inset| {
+                    (
+                        window_decorations.unwrap_or(WindowDecorations::Server),
+                        inset,
+                    )
+                }),
                 titlebar,
                 kind,
                 is_movable,
@@ -2197,6 +2206,16 @@ impl Window {
 
         platform_window
             .request_decorations(window_decorations.unwrap_or(WindowDecorations::Server));
+        // Publish X11 frame extents before the window manager places the window.
+        #[cfg(target_os = "linux")]
+        if let Some(inset) = initial_client_inset
+            && matches!(
+                platform_window.window_decorations(),
+                Decorations::Client { .. }
+            )
+        {
+            platform_window.set_client_inset(inset);
+        }
         platform_window.set_background_appearance(window_background);
 
         match window_bounds {

@@ -867,6 +867,33 @@ families after the upstream Latin defaults. This lets GPUI resolve fonts on
 desktops that ship Noto Sans CJK SC, Source Han Sans, WenQuanYi, or Droid Sans
 Fallback but lack the upstream families.
 
+### Linux client-side window frames (#1007)
+
+Thanks to [hotime](https://github.com/AnalyseDeCircuit/oxideterm/issues/1007)
+for the reference patch, screenshots and visual checks of that patch on
+deepin 25, UOS 25 and Ubuntu 24.04.
+
+Linux workspaces opt into visible startup bounds with
+`WindowOptions::initial_client_inset`. Other callers keep GPUI's outer-bounds
+contract. The workspace saves the floating inner rectangle, not a tiled size
+or the transparent shadow. Main and detached windows share the same frame:
+theme radius and border, two shadows, and resize bands straddling visible
+edges. A maximized or fullscreen window bypasses the frame and rounded clip.
+The effective decoration mode controls alpha, including asynchronous overrides.
+
+- X11 expands only supported client frames, using the same device-pixel
+  rounding as `_GTK_FRAME_EXTENTS`. Publish extents before mapping and clear
+  them when switching to system decorations. Intersect each monitor with
+  the current virtual desktop's `_NET_WORKAREA`, falling back to monitor bounds.
+- Wayland converts the visible size once at initial xdg configure, after
+  decoration negotiation. Suppress tiled margins in both the reported inner
+  size and xdg geometry. Never persist a surface-local shadow offset as a
+  global position. Refresh geometry on inset or decoration changes.
+
+When updating GPUI, check repeated floating-window restores at fractional
+scale, partial tiling, maximize/restore, and switching title bars on both
+backends. Check all eight resize targets on a detached tab as well.
+
 ### Wayland window-state restoration
 
 `gpui_linux/src/linux/wayland/window.rs` preserves the application's saved outer

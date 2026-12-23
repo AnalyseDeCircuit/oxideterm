@@ -671,7 +671,12 @@ impl WorkspaceApp {
         }
 
         let session = cx.entity();
-        let bounds = window.bounds();
+        let bounds =
+            if cfg!(target_os = "linux") && !window.is_maximized() && !window.is_fullscreen() {
+                window.inner_window_bounds().get_bounds()
+            } else {
+                window.bounds()
+            };
         let entry_handoff_duration = oxideterm_gpui_ui::motion::duration(
             &self.tokens,
             oxideterm_gpui_ui::motion::MotionDuration::Overlay,

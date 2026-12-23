@@ -134,7 +134,7 @@ impl Render for DetachedTabWindow {
             // Native style reads and updates the shared session, so it must
             // remain behind the same next-frame gate as detached content.
             self.native_style.apply(&self.session, window, cx);
-            self.session.update(cx, |session, cx| {
+            let content = self.session.update(cx, |session, cx| {
                 session.render_detached_tab_window(
                     tab_id,
                     entry_handoff_origin,
@@ -142,7 +142,8 @@ impl Render for DetachedTabWindow {
                     window,
                     cx,
                 )
-            })
+            });
+            window_shell::render_resizable_window_content(content, &self.session, window, cx)
         } else {
             // GPUI draws before the open task returns a handle. Wait for the
             // workspace to commit the mount before reading detached content.
@@ -471,9 +472,7 @@ impl Render for DetachedTabWindow {
                         .clone(),
                 )
             })
-            .child(window_shell::render_resizable_window_content(
-                content, window,
-            ))
+            .child(content)
             .when(
                 self.ready
                     && self.session.read(cx).file_manager_bookmarks_resize_active(

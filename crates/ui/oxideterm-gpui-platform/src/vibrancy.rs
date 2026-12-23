@@ -141,7 +141,17 @@ mod imp {
         window: &mut Window,
         mode: NativeVibrancyMode,
     ) -> VibrancySupport {
-        window.set_background_appearance(WindowBackgroundAppearance::Opaque);
+        // Only the frame is transparent; this does not enable native blur.
+        let background = if cfg!(target_os = "linux")
+            && matches!(
+                window.window_decorations(),
+                gpui::Decorations::Client { .. }
+            ) {
+            WindowBackgroundAppearance::Transparent
+        } else {
+            WindowBackgroundAppearance::Opaque
+        };
+        window.set_background_appearance(background);
         match mode {
             NativeVibrancyMode::Off => VibrancySupport::Supported,
             _ => VibrancySupport::Unsupported {

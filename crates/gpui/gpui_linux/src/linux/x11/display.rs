@@ -2,10 +2,14 @@ use anyhow::Context as _;
 use uuid::Uuid;
 use x11rb::{
     connection::Connection as _,
-    protocol::{randr::ConnectionExt as _, xproto::ConnectionExt as _},
+    protocol::{
+        randr::ConnectionExt as _,
+        xproto::{self, ConnectionExt as _},
+    },
     xcb_ffi::XCBConnection,
 };
 
+use super::XcbAtoms;
 use gpui::{Bounds, DevicePixels, DisplayId, Pixels, PlatformDisplay, Point, Size, px};
 
 #[derive(Debug)]
@@ -13,10 +17,46 @@ pub(crate) struct X11Display {
     display_id: DisplayId,
     x_screen_index: usize,
     bounds: Bounds<Pixels>,
+    work_area: Option<Bounds<Pixels>>,
     physical_bounds: Bounds<DevicePixels>,
     scale_factor: f32,
     uuid: Uuid,
     primary: bool,
+}
+
+// EWMH stores a rectangle per virtual desktop, not per RandR monitor.
+fn current_work_area(
+    xcb: &XCBConnection,
+    root: xproto::Window,
+    atoms: &XcbAtoms,
+    scale_factor: f32,
+) -> Option<Bounds<Pixels>> {
+    let cardinal = xproto::AtomEnum::CARDINAL;
+    let desktop = xcb
+        .get_property(false, root, atoms._NET_CURRENT_DESKTOP, cardinal, 0, 1)
+        .ok()?
+        .reply()
+        .ok()?
+        .value32()?
+        .next()?;
+    let offset = desktop.checked_mul(4)?;
+    let reply = xcb
+        .get_property(false, root, atoms._NET_WORKAREA, cardinal, offset, 4)
+        .ok()?
+        .reply()
+        .ok()?;
+    let mut values = reply.value32()?;
+    let area = Bounds {
+        origin: Point {
+            x: DevicePixels(values.next()? as i32),
+            y: DevicePixels(values.next()? as i32),
+        },
+        size: Size {
+            width: DevicePixels(i32::try_from(values.next()?).ok()?),
+            height: DevicePixels(i32::try_from(values.next()?).ok()?),
+        },
+    };
+    (!area.is_empty()).then(|| area.to_pixels(scale_factor))
 }
 
 fn randr_display_id(screen_index: usize, monitor_name: u32) -> DisplayId {
@@ -71,6 +111,7 @@ fn select_window_display(
 impl X11Display {
     pub(crate) fn new(
         xcb: &XCBConnection,
+        atoms: &XcbAtoms,
         scale_factor: f32,
         x_screen_index: usize,
     ) -> anyhow::Result<Self> {
@@ -81,6 +122,7 @@ impl X11Display {
             .with_context(|| format!("No screen found with index {x_screen_index}"))?;
         Ok(Self {
             display_id: DisplayId::new(x_screen_index as u64),
+            work_area: current_work_area(xcb, screen.root, atoms, scale_factor),
             x_screen_index,
             physical_bounds: Bounds {
                 origin: Default::default(),
@@ -103,7 +145,7 @@ impl X11Display {
         })
     }
 
-    pub(crate) fn all(xcb: &XCBConnection, scale_factor: f32) -> Vec<Self> {
+    pub(crate) fn all(xcb: &XCBConnection, atoms: &XcbAtoms, scale_factor: f32) -> Vec<Self> {
         let mut displays = Vec::new();
         for (screen_index, screen) in xcb.setup().roots.iter().enumerate() {
             let Ok(monitors_cookie) = xcb.randr_get_monitors(screen.root, true) else {
@@ -112,6 +154,7 @@ impl X11Display {
             let Ok(monitors) = monitors_cookie.reply() else {
                 continue;
             };
+            let work_area = current_work_area(xcb, screen.root, atoms, scale_factor);
             for monitor in monitors.monitors {
                 let name = xcb
                     .get_atom_name(monitor.name)
@@ -134,6 +177,7 @@ impl X11Display {
                 displays.push(Self {
                     display_id,
                     x_screen_index: screen_index,
+                    work_area,
                     bounds: physical_bounds.to_pixels(scale_factor),
                     physical_bounds,
                     scale_factor,
@@ -143,21 +187,19 @@ impl X11Display {
             }
         }
         if displays.is_empty() {
-            displays.extend(
-                xcb.setup()
-                    .roots
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(screen_index, _)| {
-                        Self::new(xcb, scale_factor, screen_index).ok()
-                    }),
-            );
+            displays.extend(xcb.setup().roots.iter().enumerate().filter_map(
+                |(screen_index, _)| Self::new(xcb, atoms, scale_factor, screen_index).ok(),
+            ));
         }
         displays
     }
 
-    pub(crate) fn primary(xcb: &XCBConnection, scale_factor: f32) -> Option<Self> {
-        let mut displays = Self::all(xcb, scale_factor);
+    pub(crate) fn primary(
+        xcb: &XCBConnection,
+        atoms: &XcbAtoms,
+        scale_factor: f32,
+    ) -> Option<Self> {
+        let mut displays = Self::all(xcb, atoms, scale_factor);
         let primary_index = displays
             .iter()
             .position(|display| display.primary)
@@ -167,6 +209,7 @@ impl X11Display {
 
     pub(crate) fn resolve_for_window(
         xcb: &XCBConnection,
+        atoms: &XcbAtoms,
         scale_factor: f32,
         requested_id: Option<DisplayId>,
         fallback_screen_index: usize,
@@ -175,13 +218,13 @@ impl X11Display {
         anyhow::ensure!(screen_count > 0, "X11 connection reported no screens");
 
         match select_window_display(
-            Self::all(xcb, scale_factor),
+            Self::all(xcb, atoms, scale_factor),
             requested_id,
             fallback_screen_index,
             screen_count,
         ) {
             Ok(display) => Ok(display),
-            Err(screen_index) => Self::new(xcb, scale_factor, screen_index),
+            Err(screen_index) => Self::new(xcb, atoms, scale_factor, screen_index),
         }
     }
 
@@ -208,6 +251,13 @@ impl PlatformDisplay for X11Display {
         self.bounds
     }
 
+    fn visible_bounds(&self) -> Bounds<Pixels> {
+        self.work_area
+            .map(|area| self.bounds.intersect(&area))
+            .filter(|visible| !visible.is_empty())
+            .unwrap_or(self.bounds)
+    }
+
     fn physical_bounds(&self) -> Bounds<DevicePixels> {
         self.physical_bounds
     }
@@ -226,11 +276,37 @@ mod tests {
             display_id,
             x_screen_index,
             bounds: Bounds::default(),
+            work_area: None,
             physical_bounds: Bounds::default(),
             scale_factor: 1.0,
             uuid: Uuid::nil(),
             primary,
         }
+    }
+
+    #[test]
+    fn visible_bounds_clip_the_root_work_area_to_each_monitor() {
+        let mut display = test_display(DisplayId::new(1), 0, false);
+        display.bounds = Bounds::new(
+            gpui::point(px(1280.), px(0.)),
+            gpui::size(px(1024.), px(768.)),
+        );
+        display.work_area = Some(Bounds::new(
+            gpui::point(px(0.), px(30.)),
+            gpui::size(px(2304.), px(900.)),
+        ));
+        assert_eq!(
+            display.visible_bounds(),
+            Bounds::new(
+                gpui::point(px(1280.), px(30.)),
+                gpui::size(px(1024.), px(738.))
+            )
+        );
+        display.work_area = Some(Bounds::new(
+            Point::default(),
+            gpui::size(px(1280.), px(768.)),
+        ));
+        assert_eq!(display.visible_bounds(), display.bounds);
     }
 
     #[test]
