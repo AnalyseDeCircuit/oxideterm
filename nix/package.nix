@@ -33,6 +33,10 @@
   pkg-config,
   vulkan-loader,
   wayland,
+  aws-lc,
+  zstd,
+  oniguruma,
+  sqlite,
 }:
 
 assert lib.assertMsg stdenv.hostPlatform.isLinux
@@ -104,6 +108,10 @@ let
     udev
     vulkan-loader
     wayland
+    aws-lc
+    zstd
+    oniguruma
+    sqlite
   ];
 in
 rustPlatform.buildRustPackage {
@@ -193,7 +201,9 @@ rustPlatform.buildRustPackage {
       --set OXIDETERM_CLI_BIN "$out/bin/oxideterm" \
       --run ${lib.escapeShellArg sslCertSetup} \
       --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath runtimeLibs}" \
-      --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : "${lib.makeSearchPathOutput "lib" "lib/gstreamer-1.0" gstPlugins}"
+      --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : "${
+        lib.makeSearchPathOutput "lib" "lib/gstreamer-1.0" gstPlugins
+      }"
 
     ln -s "$out/bin/oxideterm" "$resource_root/cli-bin/$target_triple/oxideterm"
   '';
