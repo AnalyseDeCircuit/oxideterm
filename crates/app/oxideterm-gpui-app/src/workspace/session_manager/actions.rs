@@ -107,6 +107,7 @@ impl WorkspaceApp {
                     .delete_owned_forwards(id)
                     .map_err(|error| anyhow::anyhow!(error.to_string()))?;
                 self.release_ide_runtime_for_saved_connection(id, cx);
+                self.sync_saved_ssh_tools(cx);
                 Ok(true)
             }
         }

@@ -289,7 +289,6 @@ impl HostToolsEntity {
         let Some(host) = connections
             .iter()
             .find(|c| Some(c.connection_id.as_str()) == selected.as_deref())
-            .or_else(|| connections.first())
         else {
             return host_tools_center_state(
                 "lucide/wifi-off.svg",
@@ -342,10 +341,10 @@ impl HostToolsEntity {
             );
         }
 
-        let selected_connection_id = self.selected_connection_id_owned();
-        let selected_id = selected_connection_id
-            .as_deref()
-            .unwrap_or(connections[0].connection_id.as_str());
+        let Some(selected_connection_id) = self.selected_connection_id_owned() else {
+            return div().into_any_element();
+        };
+        let selected_id = selected_connection_id.as_str();
         let snapshot = self.service_snapshot_for(selected_id);
         let rows = snapshot
             .as_ref()
@@ -382,23 +381,12 @@ impl HostToolsEntity {
                     .gap_2()
                     .border_b_1()
                     .border_color(rgba((tokens.ui.border << 8) | MONITOR_BORDER_ALPHA))
-                    .child(self.render_connection_switcher(
-                        &connections,
-                        selected_id,
-                        !snapshot_in_flight,
-                        tokens,
-                        mono_font_family.clone(),
-                        selectable_text,
-                        cx,
-                    ))
                     .child(self.render_host_service_search(&search_ime, tokens, i18n, cx))
                     .child(self.render_host_service_status_row(
                         rows.len(),
-                        selected_id.to_string(),
                         service_status.clone(),
                         tokens,
                         i18n,
-                        cx,
                     )),
             )
             .child(self.render_host_service_list(
@@ -472,11 +460,9 @@ impl HostToolsEntity {
     fn render_host_service_status_row(
         &self,
         visible_count: usize,
-        selected_id: String,
         status: ResourceServiceStatus,
         tokens: &ThemeTokens,
         i18n: &I18n,
-        cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = tokens.ui;
         let capability_label = match status {
@@ -490,12 +476,6 @@ impl HostToolsEntity {
             } => i18n.t("sidebar.host_services.capability.partial"),
             _ => i18n.t("sidebar.host_services.capability.unknown"),
         };
-        let interval_pill = self.render_tool_sampling_interval_pill(
-            ContextSidebarTool::Services,
-            &selected_id,
-            tokens,
-            i18n,
-        );
         div()
             .flex()
             .items_center()
@@ -510,36 +490,6 @@ impl HostToolsEntity {
                 i18n.t("sidebar.host_services.count_suffix"),
                 capability_label
             )))
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .children(interval_pill)
-                    .child(host_tools_tooltip_icon_button(
-                        tokens,
-                        "lucide/refresh-cw.svg",
-                        13.0,
-                        rgb(theme.text),
-                        oxideterm_gpui_ui::button::IconButtonOptions {
-                            size: 24.0,
-                            has_background: true,
-                            background: Some(rgb(theme.bg_hover)),
-                            hover_background: Some(rgb(theme.bg_panel)),
-                            idle_opacity: 1.0,
-                            disabled: self.service_snapshot_in_flight(),
-                            ..oxideterm_gpui_ui::button::IconButtonOptions::compact(24.0)
-                        },
-                        i18n.t("sidebar.host_services.actions.refresh"),
-                        "host-service-refresh",
-                        true,
-                        cx.listener(move |host_tools, _event, _window, cx| {
-                            host_tools.request_service_snapshot_from_ui(selected_id.clone(), cx);
-                            cx.stop_propagation();
-                        }),
-                    )),
-            )
             .into_any_element()
     }
 

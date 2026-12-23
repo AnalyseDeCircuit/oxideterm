@@ -188,7 +188,6 @@ pub const COMPACT_MONITOR_NETWORK_SUMMARY_ROW_HEIGHT: f32 = 32.0;
 pub const COMPACT_MONITOR_STACKED_ROW_HEIGHT: f32 = 46.0;
 pub const COMPACT_MONITOR_INTERFACE_ROW_HEIGHT: f32 = 28.0;
 pub const COMPACT_MONITOR_PROCESS_ROW_HEIGHT: f32 = 26.0;
-pub const COMPACT_MONITOR_RETRY_ROW_HEIGHT: f32 = 40.0;
 pub const COMPACT_MONITOR_ROW_SIDE_PADDING: f32 = 12.0;
 // Only fall back to two-line bandwidth rows when the sidebar is very narrow.
 pub const COMPACT_MONITOR_STACKED_LAYOUT_MAX_WIDTH: f32 = 240.0;
@@ -1055,6 +1054,7 @@ pub struct HostContainerState {
     /// disappears from discovery.
     pub selected_instance_id: Option<String>,
     pub snapshot_connection_id: Option<String>,
+    pub(crate) snapshot_inventory_at: Option<u64>,
     pub snapshot: Option<oxideterm_connection_monitor::container::ContainerSnapshot>,
     pub snapshot_running: bool,
     pub tab: HostContainerTab,
@@ -1109,6 +1109,7 @@ impl HostContainerState {
             discovery_task: None,
             selected_instance_id: None,
             snapshot_connection_id: None,
+            snapshot_inventory_at: None,
             snapshot: None,
             snapshot_running: false,
             tab: HostContainerTab::Containers,
@@ -1826,6 +1827,10 @@ pub enum ConnectionRuntimeSection {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HostToolsVisibility {
     Hidden,
+    /// The sidebar is still mounted, but only a detached runtime tab can be visible.
+    OccludedSidebar {
+        detached_window: bool,
+    },
     VisibleMainTab,
     VisibleSidebar,
     VisibleDetachedWindow,
@@ -1858,7 +1863,11 @@ impl HostToolsVisibility {
     }
 
     pub fn is_visible(self) -> bool {
-        !matches!(self, Self::Hidden | Self::Dropped)
+        match self {
+            Self::Hidden | Self::Dropped => false,
+            Self::OccludedSidebar { detached_window } => detached_window,
+            _ => true,
+        }
     }
 
     pub fn sidebar_is_visible(self) -> bool {

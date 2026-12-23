@@ -26,6 +26,8 @@ mod port;
 mod process;
 mod profiler;
 mod redis;
+#[cfg(not(target_family = "wasm"))]
+mod sampling;
 mod scheduled_task;
 mod service;
 mod shell;
@@ -115,12 +117,14 @@ pub use redis::{
     ResourceRedisSnapshot, ResourceRedisStatus, ResourceRedisTtl, ResourceRedisValue,
     ResourceRedisValueKind, parse_redis_key_mutation, parse_redis_keys, parse_redis_snapshot,
     parse_redis_value, redis_create_key_command, redis_discovery_command,
-    redis_key_mutation_command, redis_key_tree, redis_keys_command, redis_keys_delete_command,
-    redis_replace_value_command, redis_search_pattern, redis_stdin_payload,
-    redis_stdin_payload_checked, redis_stdin_payload_with_body,
-    redis_stdin_payload_with_body_checked, redis_value_command, redis_value_json, redis_value_rows,
-    redis_value_text,
+    redis_discovery_command_with_containers, redis_key_mutation_command, redis_key_tree,
+    redis_keys_command, redis_keys_delete_command, redis_replace_value_command,
+    redis_search_pattern, redis_stdin_payload, redis_stdin_payload_checked,
+    redis_stdin_payload_with_body, redis_stdin_payload_with_body_checked, redis_value_command,
+    redis_value_json, redis_value_rows, redis_value_text,
 };
+#[cfg(not(target_family = "wasm"))]
+pub use sampling::{SamplingStatus, SamplingTarget};
 pub use scheduled_task::{
     ResourceScheduledTask, ResourceScheduledTaskSnapshot, ResourceScheduledTaskStatus,
     ScheduledTaskActionAvailability, ScheduledTaskActionCommand, ScheduledTaskActionKind,

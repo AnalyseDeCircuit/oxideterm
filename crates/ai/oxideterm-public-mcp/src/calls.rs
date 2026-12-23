@@ -224,27 +224,15 @@ pub struct PublicProxyHopProfile {
     pub legacy_ssh_compatibility: bool,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+/// An omitted flag keeps the profile's existing permission, or its default on creation.
+#[derive(Debug, Clone, Copy, Default, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct PublicSshTools {
-    pub sftp: bool,
-    pub ide: bool,
-    pub port_forwarding: bool,
-    pub drill_down: bool,
-    #[serde(default = "default_true")]
-    pub host_tools: bool,
-}
-
-impl Default for PublicSshTools {
-    fn default() -> Self {
-        Self {
-            sftp: true,
-            ide: true,
-            port_forwarding: true,
-            drill_down: true,
-            host_tools: true,
-        }
-    }
+    pub sftp: Option<bool>,
+    pub ide: Option<bool>,
+    pub port_forwarding: Option<bool>,
+    pub drill_down: Option<bool>,
+    pub host_tools: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]

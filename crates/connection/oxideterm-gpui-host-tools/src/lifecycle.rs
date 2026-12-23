@@ -11,50 +11,6 @@ impl Drop for HostToolsEntity {
 }
 
 impl HostToolsEntity {
-    /// Applies the tool-specific effects after the window persists its monitoring preference.
-    pub fn monitoring_toggled(
-        &mut self,
-        tool: ContextSidebarTool,
-        enabled: bool,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        use ContextSidebarTool::*;
-        // Apply the toggle before a pending timer or snapshot can observe stale settings.
-        tool.set_monitoring_enabled(&mut self.monitoring, enabled);
-        if !enabled {
-            self.abort_snapshot_tasks(None, Some(tool));
-            self.clear_read_slots(Some(tool), cx);
-        }
-        if self.active_tool() == tool {
-            self.sync_selected_sampling(cx);
-        }
-        self.sync_snapshot_polling(cx);
-        if !enabled {
-            match tool {
-                Container => {
-                    self.host_container.discovery_failed_connection_id = None;
-                    self.host_container.stats = None;
-                    self.host_container.stats_error = None;
-                }
-                Redis => self.ui.clear_input_focus(),
-                _ => {}
-            }
-        } else if self.active_tool() == tool {
-            match tool {
-                Monitor => {
-                    if let Some(id) = self.selected_connection_id_owned() {
-                        self.request_profiler_refresh(id, cx);
-                    }
-                }
-                Container => self.request_container_discovery_if_needed(cx),
-                Gpu | Processes => {}
-                _ => self.request_active_tool_snapshot(HostSnapshotFeedback::Silent, cx),
-            }
-        }
-        cx.notify();
-        !enabled && tool == Redis
-    }
-
     fn clear_container_discovery_state(&mut self, cx: &mut Context<Self>) {
         // The marker must outlive a failed probe so an automatic caller does
         // not retry it on every lifecycle tick. Clearing it here starts a new
@@ -76,6 +32,7 @@ impl HostToolsEntity {
         self.host_container.capture_epoch = self.host_container.capture_epoch.wrapping_add(1);
         self.clear_container_discovery_state(cx);
         self.host_container.snapshot = None;
+        self.host_container.snapshot_inventory_at = None;
         self.host_container.snapshot_connection_id = None;
         self.host_container.snapshot_running = false;
         self.host_container.stats = None;
@@ -151,34 +108,20 @@ impl HostToolsEntity {
             ContextSidebarTool::Logs => self.host_logs.snapshot_in_flight,
             ContextSidebarTool::Ports => self.host_ports.snapshot_in_flight,
             ContextSidebarTool::Filesystems => self.host_filesystems.refresh_in_flight(),
+            ContextSidebarTool::Packages => self.host_packages.snapshot_in_flight,
+            ContextSidebarTool::Schedules => self.host_schedules.snapshot_in_flight,
+            ContextSidebarTool::Tmux => {
+                self.host_tmux.snapshot_in_flight || self.host_tmux.mux.snapshot_running.is_some()
+            }
+            ContextSidebarTool::Redis => {
+                self.host_redis.snapshot_in_flight || self.host_redis.keys_in_flight
+            }
+            ContextSidebarTool::Container => {
+                self.host_container.discovery_running
+                    || self.host_container.snapshot_running
+                    || self.host_container.registries_running
+            }
             _ => false,
-        }
-    }
-
-    pub(crate) fn reset_poll_failures(&mut self, cx: &mut Context<Self>) {
-        if self.snapshot_failures != 0 {
-            self.snapshot_failures = 0;
-            self.snapshot_poll_key = None;
-            self.sync_snapshot_polling(cx);
-        }
-    }
-
-    pub(crate) fn record_poll_result(
-        &mut self,
-        tool: ContextSidebarTool,
-        id: &str,
-        success: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if self.active_tool() != tool || self.selected_connection_id() != Some(id) {
-            return;
-        }
-        if success {
-            self.reset_poll_failures(cx);
-        } else {
-            self.snapshot_failures = (self.snapshot_failures + 1).min(3);
-            self.snapshot_poll_key = None;
-            self.sync_snapshot_polling(cx);
         }
     }
 
@@ -209,20 +152,17 @@ impl HostToolsEntity {
         let Some((tool, connection_id, secs, active)) = target else {
             return;
         };
-        if self.snapshot_failures >= 3 {
+        if self.poll_failure().stopped {
             return;
         }
         let base = if active { secs } else { secs.saturating_mul(3) };
-        let interval = Duration::from_secs(if self.snapshot_failures == 0 {
-            base
-        } else {
-            base.saturating_mul(1_u64 << self.snapshot_failures)
-                .min(base.max(120))
-        });
+        let interval = Duration::from_secs(base);
+        let mut next = self.retry_delay_remaining().unwrap_or(interval);
         let executor = cx.background_executor().clone();
         self.snapshot_poll_task = Some(cx.spawn(async move |host_tools, cx| {
             loop {
-                executor.timer(interval).await;
+                executor.timer(next).await;
+                next = interval;
                 let keep_polling = host_tools.update(cx, |host_tools, cx| {
                     if host_tools.snapshot_poll_target()
                         != Some((tool, connection_id.as_str(), secs, active))
@@ -289,7 +229,7 @@ impl HostToolsEntity {
         }
         self.update_lifecycle(
             self.visibility,
-            self.monitoring.clone(),
+            self.global_monitoring().clone(),
             self.sampling_config,
             runtime,
             false,
@@ -310,8 +250,10 @@ impl HostToolsEntity {
         force_pool_refresh: bool,
         cx: &mut Context<Self>,
     ) {
-        self.visibility = visibility;
-        self.monitoring = monitoring;
+        let was_visible = self.visibility.sidebar_is_visible();
+        let enabled = self.active_tool().monitoring_enabled(&self.monitoring);
+        self.set_page_visibility(visibility);
+        self.set_monitoring_defaults(monitoring, cx);
         self.sampling_config = sampling_config;
         self.lifecycle_runtime = Some(runtime.clone());
         self.sync_lifecycle_refresh_task(cx);
@@ -325,21 +267,45 @@ impl HostToolsEntity {
         if !visibility.sidebar_is_visible() {
             // Runtime tabs only need pool and topology snapshots. Resource
             // samplers belong to the mounted Host Tools sidebar.
+            if was_visible {
+                let tool = self.active_tool();
+                if !self.resumed_read
+                    && self.poll_in_flight(tool)
+                    && !self.snapshot_exists()
+                    && tool
+                        .sampling_interval_secs(&self.monitoring)
+                        .unwrap_or_default()
+                        == 0
+                {
+                    self.resume_read = self.selected_connection_id_owned().map(|id| (id, tool));
+                }
+                self.cancel_page_prompts(cx);
+            }
             self.stop_page_sampling();
             self.cancel_page_reads(cx);
             return;
         }
 
         let connections = self.monitor_connections();
-        let selected_missing = self.selected_connection_id().is_none_or(|selected| {
-            !connections
-                .iter()
-                .any(|connection| connection.connection_id == selected)
-        });
+        let first = !self.selection_initialized();
         self.sync_live_connections(connections, sampling_config, runtime, cx);
-        if selected_missing
-            && self.active_tool() == ContextSidebarTool::Tmux
-            && self.host_tmux.mux.provider.is_some()
+        let resume = self.resume_read.take().is_some_and(|(id, tool)| {
+            Some(id.as_str()) == self.selected_connection_id()
+                && tool == self.active_tool()
+                && !self.snapshot_exists()
+        });
+        if resume {
+            self.resumed_read = true;
+        }
+        if (first || resume || !enabled)
+            && self.active_tool().monitoring_enabled(&self.monitoring)
+            && !matches!(
+                self.active_tool(),
+                ContextSidebarTool::Monitor
+                    | ContextSidebarTool::Processes
+                    | ContextSidebarTool::Gpu
+                    | ContextSidebarTool::Container
+            )
         {
             self.request_active_tool_snapshot(HostSnapshotFeedback::Silent, cx);
         }
@@ -400,6 +366,26 @@ impl HostToolsEntity {
     ) -> oxideterm_connection_monitor::ResourceSamplingConfig {
         use ContextSidebarTool::*;
         let mut config = self.sampling_config;
+        let settings = &self.monitoring;
+        let selected = self.selected_tool_overrides();
+        use oxideterm_settings::HostToolId;
+        if let Some(enabled) = selected.get(HostToolId::Monitor).enabled {
+            config.system = enabled;
+            config.gpu = enabled && settings.gpu_enabled;
+        }
+        if let Some(enabled) = selected.get(HostToolId::Gpu).enabled {
+            config.gpu = config.system && enabled;
+        }
+        if let Some(enabled) = selected.get(HostToolId::Processes).enabled {
+            config.processes = enabled;
+        }
+        if let Some(enabled) = selected.get(HostToolId::Container).enabled {
+            config.docker = enabled;
+            config.containers = enabled;
+        }
+        config.sample_interval_secs = settings.monitor_sampling_interval_secs;
+        config.processes_interval_secs = settings.processes_sampling_interval_secs;
+        config.container_interval_secs = settings.container_sampling_interval_secs;
         let tool = self.active_tool();
         let enabled =
             self.visibility.sidebar_is_visible() && tool.monitoring_enabled(&self.monitoring);
@@ -408,10 +394,26 @@ impl HostToolsEntity {
         config.docker &= enabled && tool == Monitor;
         config.processes &= enabled && tool == Processes;
         config.containers &= enabled && tool == Container;
+        // Ignore intervals for inactive paths when comparing the live sampler configuration.
+        let defaults = oxideterm_connection_monitor::ResourceSamplingConfig::default();
+        if !config.system {
+            config.sample_interval_secs = defaults.sample_interval_secs;
+        }
+        if !config.processes {
+            config.processes_interval_secs = defaults.processes_interval_secs;
+        }
+        if !config.containers {
+            config.container_interval_secs = defaults.container_interval_secs;
+        }
         config
     }
 
     pub(crate) fn sync_selected_sampling(&mut self, cx: &mut Context<Self>) {
+        self.sync_page_transport(cx);
+        if self.waiting_for_transport() {
+            self.stop_page_sampling();
+            return;
+        }
         let selected = self.selected_connection_id_owned();
         let config = self.effective_sampling_config();
         for id in self.profiler_connection_ids() {
@@ -437,8 +439,6 @@ impl HostToolsEntity {
             self.start_profiler(connection_id, config, runtime, cx);
         }
         if self.active_tool() == ContextSidebarTool::Container && self.monitoring.docker_enabled {
-            // Detection is one-shot per connection; the panel refreshes it on
-            // demand and after every mutation.
             self.request_container_discovery_if_needed(cx);
         }
     }
@@ -451,10 +451,14 @@ impl HostToolsEntity {
         runtime: HostToolsRuntime,
         cx: &mut Context<Self>,
     ) {
-        self.visibility = visibility;
-        self.monitoring = monitoring;
+        let was_enabled = self.active_tool().monitoring_enabled(&self.monitoring);
+        self.set_page_visibility(visibility);
+        self.set_monitoring_defaults(monitoring, cx);
         self.sampling_config = sampling_config;
         self.lifecycle_runtime = Some(runtime);
+        if !was_enabled && self.active_tool().monitoring_enabled(&self.monitoring) {
+            self.request_active_tool_snapshot(HostSnapshotFeedback::Silent, cx);
+        }
         if !visibility.sidebar_is_visible()
             || !self.active_tool().monitoring_enabled(&self.monitoring)
         {

@@ -1434,8 +1434,8 @@
         "never": "自動的に削除しない"
       },
       "host_tools": {
-        "title": "ホストツールのポーリング",
-        "description": "各ホスト監視・観測ツールの更新間隔を個別に設定します。ウィンドウが非アクティブな間は自動的に間隔が長くなります。",
+        "title": "ホストツールの既定値",
+        "description": "既定で有効にするツールと更新間隔を指定します。サイドバーでホストごとに変更できます。",
         "monitor_interval": "システム監視",
         "monitor_interval_hint": "CPU・メモリ・ネットワーク・ディスク使用率のサンプリング間隔。",
         "gpu_interval": "GPU / NPU 監視",
@@ -1443,7 +1443,7 @@
         "processes_interval": "プロセス一覧",
         "processes_interval_hint": "リアルタイムプロセス一覧のサンプリング間隔。",
         "container_interval": "コンテナ一覧",
-        "container_interval_hint": "Docker、Podman、nerdctl コンテナ一覧のバックグラウンド更新間隔。",
+        "container_interval_hint": "コンテナツールの表示中にコンテナ一覧を更新する間隔です。",
         "services_interval": "サービス",
         "services_interval_hint": "サービスパネル表示時の任意自動更新間隔。",
         "logs_interval": "ログ",
@@ -1452,7 +1452,7 @@
         "ports_interval_hint": "ポートパネル表示時の任意自動更新間隔。",
         "filesystems_interval": "ファイルシステム",
         "filesystems_interval_hint": "ファイルシステムパネル表示時の任意自動更新間隔。",
-        "manual": "オフ（手動更新）",
+        "manual": "手動",
         "seconds": "{{seconds}} 秒ごと"
       },
       "idle_timeout": {

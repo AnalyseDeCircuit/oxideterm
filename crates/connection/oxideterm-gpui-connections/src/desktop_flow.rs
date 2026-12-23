@@ -125,9 +125,7 @@ impl ConnectionsViews {
                 store,
                 settings,
                 i18n,
-                |parent| {
-                    crate::conversion::runtime_proxy_hops_for_parent_path(router, parent, i18n)
-                },
+                router,
                 |id| match &standalone.record(id)?.launch {
                     StandaloneConnectionLaunch::RestoredRemoteDesktop { profile } => Some(profile),
                     _ => None,

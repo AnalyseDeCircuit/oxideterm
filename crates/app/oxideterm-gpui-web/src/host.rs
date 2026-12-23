@@ -517,6 +517,17 @@ impl Workspace {
             self.rails.set_zen_mode(true, true, &self.tokens);
         }
         if self.demo {
+            // Returning to a browser tab resumes only a cancelled first read.
+            // Reopening the drawer is a separate, explicit request to enter the page.
+            cx.observe_window_visibility(w, |host, visibility, _, cx| {
+                if let Some(monitor) = &host.tools.monitor {
+                    let visible = visibility.is_visible() && host.monitor_drawer_open(cx);
+                    if monitor.read(cx).visible(cx) != visible {
+                        monitor.update(cx, |m, cx| m.sync_lifecycle(visible, cx));
+                    }
+                }
+            })
+            .detach();
             self.open_demo_preview(w, cx);
         }
         if !self.settings.read(cx).settings(cx).onboarding_completed {
@@ -1167,6 +1178,12 @@ impl Workspace {
             .rails
             .left
             .present(left, !self.rails.left.collapsed(), &env, top, cx);
+        if let Some(monitor) = &self.tools.monitor {
+            let visible = w.is_visible() && self.monitor_drawer_open(cx);
+            if monitor.read(cx).visible(cx) != visible {
+                monitor.update(cx, |m, cx| m.set_panel_visible(visible, cx));
+            }
+        }
         let right = self
             .rails
             .right
@@ -1436,6 +1453,12 @@ impl Workspace {
         !self.rails.right.collapsed() && self.rails.context_panel == ContextSidebarPanel::Assistant
     }
 
+    fn monitor_drawer_open(&self, cx: &App) -> bool {
+        !self.rails.right.collapsed()
+            && self.rails.context_panel == ContextSidebarPanel::HostTools
+            && !self.settings.read(cx).settings(cx).sidebar_ui.zen_mode
+    }
+
     fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         // Route the frontmost portal before checking focus in the page beneath it.
         if self.onboarding_legal_key(e, cx)
@@ -1532,6 +1555,12 @@ impl Workspace {
         if self.context_tools_key(&e.keystroke.key, w, cx) {
             w.prevent_default();
             cx.stop_propagation();
+            return;
+        }
+        if self.tools.monitor.as_ref().is_some_and(|monitor| {
+            let monitor = monitor.read(cx);
+            monitor.visible(cx) && monitor.toolbar.read(cx).owns_keyboard(w)
+        }) {
             return;
         }
         let page_key = match self.focused_tab().map(|t| &t.kind) {

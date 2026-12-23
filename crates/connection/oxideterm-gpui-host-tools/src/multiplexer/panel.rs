@@ -8,7 +8,6 @@ impl HostToolsEntity {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn render_mux_panel(
         &self,
-        connections: &[MonitorConnectionOption],
         selected_id: &str,
         search_ime: &HostToolsPlainTextImeFrame,
         terminal_available: bool,
@@ -59,15 +58,6 @@ impl HostToolsEntity {
             .gap_2()
             .border_b_1()
             .border_color(rgba((tokens.ui.border << 8) | MONITOR_BORDER_ALPHA))
-            .child(self.render_connection_switcher(
-                connections,
-                selected_id,
-                self.host_tmux.mux.snapshot_running.is_some(),
-                tokens,
-                mono_font_family.clone(),
-                selectable_text,
-                cx,
-            ))
             .child(self.render_mux_tabs(cx, tokens))
             .child(self.render_host_tmux_search(search_ime, tokens, i18n, cx))
             .child(self.render_mux_status_row(
@@ -130,13 +120,12 @@ impl HostToolsEntity {
                     MouseButton::Left,
                     cx.listener(move |tools, _, _, cx| {
                         if tools.host_tmux.mux.provider != provider {
+                            tools.cancel_page_reads(cx);
+                            tools.cancel_page_prompts(cx);
+                            tools.resume_read = None;
+                            tools.resumed_read = false;
                             tools.host_tmux.mux.clear_host();
                             tools.host_tmux.mux.provider = provider;
-                            // A dialog or viewer opened for the previous
-                            // provider describes objects this one does not
-                            // have, so both close with the host state.
-                            tools.dismiss_mux_input_dialog(cx);
-                            tools.dismiss_mux_read_dialog(cx);
                             tools.request_active_tool_snapshot(HostSnapshotFeedback::Silent, cx);
                             cx.notify();
                         }
@@ -191,8 +180,7 @@ impl HostToolsEntity {
         let default_attach = self
             .mux_provider()
             .and_then(|provider| provider.attach_command(windows, None));
-        let host = host.to_owned();
-        let attach_host = host.clone();
+        let attach_host = host.to_owned();
         let new_workspace_label = i18n.t("sidebar.multiplexer.new_workspace");
         let open_label = i18n.t("sidebar.multiplexer.open");
         let attach_title = i18n.t("sidebar.multiplexer.attach_title");
@@ -277,32 +265,6 @@ impl HostToolsEntity {
                                 attach_opened.clone(),
                                 attach_missing.clone(),
                                 window,
-                                cx,
-                            );
-                            cx.stop_propagation();
-                        }),
-                    ))
-                    .child(host_tools_tooltip_icon_button(
-                        tokens,
-                        "lucide/refresh-cw.svg",
-                        13.0,
-                        rgb(theme.text),
-                        oxideterm_gpui_ui::button::IconButtonOptions {
-                            size: 24.0,
-                            disabled: self.host_tmux.mux.snapshot_running.is_some(),
-                            has_background: true,
-                            background: Some(rgb(theme.bg_hover)),
-                            hover_background: Some(rgb(theme.bg_panel)),
-                            idle_opacity: 1.0,
-                            ..oxideterm_gpui_ui::button::IconButtonOptions::compact(24.0)
-                        },
-                        i18n.t("sidebar.multiplexer.actions.refresh"),
-                        "host-mux-refresh",
-                        true,
-                        cx.listener(move |tools, _event, _window, cx| {
-                            tools.refresh_mux_sessions(
-                                host.clone(),
-                                HostSnapshotFeedback::Toast,
                                 cx,
                             );
                             cx.stop_propagation();

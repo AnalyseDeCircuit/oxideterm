@@ -38,7 +38,7 @@ pub use command::{
 };
 pub use discovery::{
     ContainerDiscovery, ContainerDiscoveryError, ContainerUnavailable, discovery_command,
-    parse_discovery,
+    discovery_command_for, parse_discovery,
 };
 pub use engine::ContainerEngine;
 pub use instance::{ContainerInstance, dedupe_instances, preferred_instance};

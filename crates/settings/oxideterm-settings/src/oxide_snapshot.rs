@@ -492,6 +492,46 @@ mod tests {
     use crate::{ConnectionPoolSettings, Language, PersistedSettings};
 
     #[test]
+    fn host_tools_device_overrides_survive_reload_and_stay_out_of_native_preferences() {
+        use crate::{HostToolChange, HostToolId, SettingsStore};
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("settings.json");
+        let mut store = SettingsStore::load_from_path(&path).unwrap();
+        store
+            .settings_mut()
+            .local_host_tools
+            .set(HostToolId::Gpu, HostToolChange::Enabled(Some(false)))
+            .unwrap();
+        store
+            .settings_mut()
+            .host_tools
+            .monitor_sampling_interval_secs = 30;
+        store.save().unwrap();
+        let reloaded = SettingsStore::load_from_path(path).unwrap();
+        let settings = reloaded.settings();
+        assert_eq!(
+            settings.local_host_tools.get(HostToolId::Gpu).enabled,
+            Some(false)
+        );
+        let selected = HashSet::from(["nativePreferences".to_owned()]);
+        let json = export_oxide_settings_snapshot_json(settings, Some(&selected), false).unwrap();
+        let mut snapshot: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            snapshot["settings"]["hostTools"]["monitorSamplingIntervalSecs"],
+            30
+        );
+        assert!(snapshot["settings"].get("localHostTools").is_none());
+        snapshot["settings"]["localHostTools"] = serde_json::json!({});
+        snapshot["settings"]["hostTools"]["monitorSamplingIntervalSecs"] = 15.into();
+        let merged = merge_oxide_settings_snapshot(settings, &snapshot.to_string(), None).unwrap();
+        assert_eq!(merged.host_tools.monitor_sampling_interval_secs, 15);
+        assert_eq!(
+            merged.local_host_tools.get(HostToolId::Gpu).enabled,
+            Some(false)
+        );
+    }
+
+    #[test]
     fn connections_snapshot_preserves_legacy_idle_timeout_and_optional_retention() {
         let mut settings = PersistedSettings::default();
         settings.sidebar_ui.closed_session_retention_secs = 60;

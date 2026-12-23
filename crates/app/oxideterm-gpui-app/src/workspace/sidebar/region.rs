@@ -74,15 +74,8 @@ impl WorkspaceApp {
         );
         let title =
             self.render_window_drag_content_region("context-sidebar-titlebar-title", title, cx);
-        let toggle = if self.rails.context_panel == ContextSidebarPanel::HostTools {
-            oxideterm_gpui_host_tools::render_host_tool_monitoring_toggle(
-                self.host_tools.read(cx).active_tool(),
-                &self.settings_store.settings().host_tools,
-                &self.tokens,
-            )
-        } else {
-            None
-        };
+        let toggle = (self.rails.context_panel == ContextSidebarPanel::HostTools)
+            .then(|| self.host_tools_panel.read(cx).toolbar().into_any_element());
         let content = match self.rails.context_panel {
             ContextSidebarPanel::Assistant => self.ai.transcript.clone().into_any_element(),
             ContextSidebarPanel::HostTools => self.host_tools_panel.clone().into_any_element(),

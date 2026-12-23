@@ -73,6 +73,7 @@ pub fn form_for_runtime_node(
     }
     form.agent_available = detect_ssh_agent_available(&form.identity_agent);
     form.save_connection = save;
+    form.host_tool_source_node = save.then(|| node.clone());
     Ok(form)
 }
 use zeroize::Zeroize;

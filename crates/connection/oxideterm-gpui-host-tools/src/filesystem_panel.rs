@@ -57,7 +57,6 @@ pub enum FilesystemAction {
     FocusSearch(MouseDownEvent),
     SelectFilter(FilesystemFilter),
     ToggleRow(usize),
-    Refresh,
     CopyPath(String),
     OpenDiagnostic(String),
 }
@@ -78,7 +77,6 @@ pub struct FilesystemPanelView<'a> {
     pub tokens: &'a ThemeTokens,
     pub i18n: &'a I18n,
     pub mono_font_family: SharedString,
-    pub interval_pill: Option<AnyElement>,
     pub render_status: &'a dyn Fn(FilesystemStatusIcon, u32, String, &mut App) -> AnyElement,
     pub on_action: ActionHandler,
 }
@@ -95,7 +93,7 @@ fn mouse_action(
 }
 
 impl FilesystemPanelView<'_> {
-    pub fn render(mut self, connection_switcher: AnyElement, cx: &mut App) -> AnyElement {
+    pub fn render(self, cx: &mut App) -> AnyElement {
         let tokens = self.tokens;
         let i18n = self.i18n;
         let selected_id = self.connection_id;
@@ -106,7 +104,6 @@ impl FilesystemPanelView<'_> {
             .map(|snapshot| snapshot.status.clone())
             .unwrap_or_default();
 
-        let interval_pill = self.interval_pill.take();
         div()
             .id("host-filesystems-panel")
             .w_full()
@@ -129,14 +126,12 @@ impl FilesystemPanelView<'_> {
                     .gap_2()
                     .border_b_1()
                     .border_color(rgba((tokens.ui.border << 8) | MONITOR_BORDER_ALPHA))
-                    .child(connection_switcher)
                     .child(self.render_search())
                     .child(self.render_host_filesystem_filter_row(tokens, i18n))
                     .child(self.render_host_filesystem_status_row(
                         rows.len(),
                         selected_id.to_owned(),
                         status.clone(),
-                        interval_pill,
                         tokens,
                         i18n,
                     )),
@@ -242,7 +237,6 @@ impl FilesystemPanelView<'_> {
         visible_count: usize,
         selected_id: String,
         status: ResourceFilesystemStatus,
-        interval_pill: Option<AnyElement>,
         tokens: &ThemeTokens,
         i18n: &I18n,
     ) -> AnyElement {
@@ -278,7 +272,6 @@ impl FilesystemPanelView<'_> {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .children(interval_pill)
                     .child(icon_button_with_tooltip(
                         tokens,
                         "lucide/terminal.svg",
@@ -296,25 +289,6 @@ impl FilesystemPanelView<'_> {
                         "host-filesystem-diagnostic",
                         true,
                         self.mouse_action(FilesystemAction::OpenDiagnostic(selected_id)),
-                    ))
-                    .child(icon_button_with_tooltip(
-                        tokens,
-                        "lucide/refresh-cw.svg",
-                        13.0,
-                        rgb(theme.text),
-                        IconButtonOptions {
-                            size: 24.0,
-                            disabled: self.state.refresh_in_flight(),
-                            has_background: true,
-                            background: Some(rgb(theme.bg_hover)),
-                            hover_background: Some(rgb(theme.bg_panel)),
-                            idle_opacity: 1.0,
-                            ..IconButtonOptions::compact(24.0)
-                        },
-                        i18n.t("sidebar.host_filesystems.actions.refresh"),
-                        "host-filesystem-refresh",
-                        true,
-                        self.mouse_action(FilesystemAction::Refresh),
                     )),
             )
             .into_any_element()

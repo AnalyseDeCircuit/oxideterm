@@ -380,6 +380,46 @@ async fn live_lease_cannot_bypass_host_tools_revocation() {
     backend.acquire_node_lease(request, node.clone(), "saved".into(), None);
     let node_ref: NodeRef =
         serde_json::from_value(response.await.unwrap().data.unwrap()["node_ref"].clone()).unwrap();
+    let capture = |resource| {
+        PublicToolCall::HostToolsCapture(HostToolsCaptureArgs {
+            node_ref: node_ref.clone(),
+            resource,
+            log_preset: Default::default(),
+            limit: 10,
+        })
+    };
+    let restart = || {
+        PublicToolCall::HostToolsOperate(Box::new(HostToolsOperateArgs {
+            node_ref: node_ref.clone(),
+            operation: HostToolOperation::ServiceRestart {
+                service_id: "demo.service".into(),
+            },
+        }))
+    };
+    router
+        .runtime_store()
+        .update_temporary_host_tool(
+            &node,
+            handle.connection_id(),
+            oxideterm_settings::HostToolId::Services,
+            oxideterm_settings::HostToolChange::Enabled(Some(false)),
+        )
+        .unwrap();
+    let disabled = "The requested Host Tool is disabled";
+    for (call, expected) in [
+        (capture(HostToolResource::Services), disabled),
+        (restart(), disabled),
+        // The unrelated system read reaches the marker transport, which cannot run commands.
+        (
+            capture(HostToolResource::System),
+            "The remote command could not be completed",
+        ),
+    ] {
+        let (request, response) = queued_request(&host, &mut receiver, &client, call).await;
+        assert!(backend.dispatch(request).is_ok());
+        assert_eq!(response.await.unwrap().error.as_deref(), Some(expected));
+    }
+
     let mut tools = router.node_ssh_tools(&node).unwrap();
     tools.host_tools = false;
     router.update_node_ssh_tools(&node, tools);
@@ -387,18 +427,8 @@ async fn live_lease_cannot_bypass_host_tools_revocation() {
         PublicToolCall::HostToolsCatalog(HostToolsCatalogArgs {
             node_ref: node_ref.clone(),
         }),
-        PublicToolCall::HostToolsCapture(HostToolsCaptureArgs {
-            node_ref: node_ref.clone(),
-            resource: HostToolResource::Services,
-            log_preset: Default::default(),
-            limit: 10,
-        }),
-        PublicToolCall::HostToolsOperate(Box::new(HostToolsOperateArgs {
-            node_ref,
-            operation: HostToolOperation::ServiceRestart {
-                service_id: "demo.service".into(),
-            },
-        })),
+        capture(HostToolResource::Services),
+        restart(),
     ] {
         let (request, response) = queued_request(&host, &mut receiver, &client, call).await;
         assert!(backend.dispatch(request).is_ok());

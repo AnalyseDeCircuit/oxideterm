@@ -49,6 +49,10 @@ pub fn ssh_config_from_saved_connection_with_auth(
     };
     let config = SshConfig {
         ssh_tools: conn.options.ssh_tools,
+        host_tool_preferences: (
+            Some(conn.id.clone()),
+            conn.options.host_tool_overrides.clone(),
+        ),
         totp: store.totp_binding(conn.options.totp_credential_id.as_deref()),
         host: conn.host.clone(),
         port: conn.port,
@@ -154,6 +158,10 @@ pub fn ssh_config_from_saved_connection_with_runtime_secrets(
     };
     let config = SshConfig {
         ssh_tools: conn.options.ssh_tools,
+        host_tool_preferences: (
+            Some(conn.id.clone()),
+            conn.options.host_tool_overrides.clone(),
+        ),
         totp: store.totp_binding(conn.options.totp_credential_id.as_deref()),
         host: conn.host.clone(),
         port: conn.port,

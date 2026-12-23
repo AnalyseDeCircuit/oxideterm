@@ -213,33 +213,6 @@ impl HostToolsEntity {
         self.sync_schedule_list_signatures(&identity, &signatures);
     }
 
-    pub(super) fn request_schedule_snapshot_from_view(
-        &mut self,
-        connection_id: String,
-        feedback: HostSnapshotFeedback,
-        cx: &mut Context<Self>,
-    ) {
-        let (Some(runtime), Some(messages)) =
-            (self.lifecycle_runtime.clone(), self.messages.as_ref())
-        else {
-            cx.emit(HostToolsEvent::ShowNotice(
-                HostToolsNotice::ScheduleConnectionMissing,
-            ));
-            return;
-        };
-        let notices = self.request_schedule_snapshot(
-            connection_id,
-            feedback,
-            self.monitoring.schedules_enabled,
-            runtime,
-            messages.schedule_unknown_error.clone(),
-            cx,
-        );
-        for notice in notices {
-            cx.emit(HostToolsEvent::ShowNotice(notice));
-        }
-    }
-
     pub(super) fn request_schedule_logs_from_view(
         &mut self,
         connection_id: String,
@@ -303,7 +276,6 @@ impl HostToolsEntity {
             feedback,
             failure_fallback,
         };
-        self.host_schedules.snapshot_connection_id = Some(connection_id);
         self.host_schedules.running = Some(request.clone());
         self.host_schedules.snapshot_in_flight = true;
         // Inventory scans remain manual and never join the metric sampler.
@@ -673,7 +645,9 @@ impl HostToolsEntity {
             return;
         }
         self.host_schedules.action_running = None;
-        let succeeded = delivery.result.unwrap_or(false);
+        let Some(succeeded) = Self::confirmed_action_outcome(delivery.result, cx) else {
+            return;
+        };
         let HostScheduleActionRequest {
             connection_id,
             task_name,
@@ -696,26 +670,10 @@ impl HostToolsEntity {
         connection_id: String,
         cx: &mut Context<Self>,
     ) {
-        if !self.monitoring.schedules_enabled
-            || !self.visibility.sidebar_is_visible()
-            || self.active_tool() != ContextSidebarTool::Schedules
+        if self.selected_connection_id() == Some(connection_id.as_str())
+            && self.active_tool() == ContextSidebarTool::Schedules
         {
-            return;
+            self.request_active_tool_snapshot(HostSnapshotFeedback::Silent, cx);
         }
-        let (Some(runtime), Some(messages)) =
-            (self.lifecycle_runtime.clone(), self.messages.as_ref())
-        else {
-            return;
-        };
-        let failure_fallback = messages.schedule_unknown_error.clone();
-        let notices = self.request_schedule_snapshot(
-            connection_id,
-            HostSnapshotFeedback::Silent,
-            true,
-            runtime,
-            failure_fallback,
-            cx,
-        );
-        debug_assert!(notices.is_empty());
     }
 }

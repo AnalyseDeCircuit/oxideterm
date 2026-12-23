@@ -308,6 +308,27 @@ impl ConnectionStore {
         &mut self,
         request: SaveConnectionRequest<impl SftpOnConnectUpdate>,
     ) -> Result<(ConnectionInfo, SavedConnectionRuntimeSecrets)> {
+        self.upsert_ssh(request, Default::default())
+    }
+
+    /// A live temporary node changes owners only after its entire profile is durable.
+    pub fn save_temporary_ssh_profile(
+        &mut self,
+        request: SaveConnectionRequest<impl SftpOnConnectUpdate>,
+        overrides: oxideterm_settings::HostToolOverrides,
+    ) -> Result<(ConnectionInfo, SavedConnectionRuntimeSecrets)> {
+        anyhow::ensure!(request.id.is_none(), "Expected a new SSH profile");
+        let mut candidate = self.clone();
+        let saved = candidate.upsert_ssh(request, overrides)?;
+        *self = candidate;
+        Ok(saved)
+    }
+
+    fn upsert_ssh(
+        &mut self,
+        request: SaveConnectionRequest<impl SftpOnConnectUpdate>,
+        initial_overrides: oxideterm_settings::HostToolOverrides,
+    ) -> Result<(ConnectionInfo, SavedConnectionRuntimeSecrets)> {
         let gate = self.revision.gate.clone();
         let generation = gate.lock();
         self.refresh_for_write(generation.get())?;
@@ -344,7 +365,10 @@ impl ConnectionStore {
             let mut options = existing
                 .as_ref()
                 .map(|conn| conn.options.clone())
-                .unwrap_or_default();
+                .unwrap_or_else(|| ConnectionOptions {
+                    host_tool_overrides: initial_overrides,
+                    ..Default::default()
+                });
             // Tauri preserves saved per-connection SSH options on edit and only
             // overwrites fields carried by the current form. This keeps imported
             // Tauri config tails such as compression/term_type from being dropped.
@@ -1387,6 +1411,49 @@ impl ConnectionStore {
         self.data.recent.insert(0, id.to_string());
         self.data.recent.truncate(10);
         self.save()?;
+        Ok(true)
+    }
+
+    /// The live profile may have been edited or removed by another window.
+    /// Never resurrect it or publish an in-memory value before the write commits.
+    pub fn set_host_tool_override(
+        &mut self,
+        id: &str,
+        tool: oxideterm_settings::HostToolId,
+        change: oxideterm_settings::HostToolChange,
+    ) -> Result<bool> {
+        let gate = self.revision.gate.clone();
+        let generation = gate.lock();
+        self.refresh_for_write(generation.get())?;
+        let mut overrides = self
+            .get(id)
+            .ok_or_else(|| anyhow::anyhow!("Saved connection no longer exists"))?
+            .options
+            .host_tool_overrides
+            .clone();
+        if !overrides.set(tool, change)? {
+            return Ok(false);
+        }
+        let mut candidate = self.clone();
+        let connection = candidate
+            .data
+            .connections
+            .iter_mut()
+            .find(|connection| connection.id == id)
+            .expect("saved connection checked under writer lock");
+        connection.options.host_tool_overrides = overrides;
+        connection.updated_at = Some(Utc::now());
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_save",
+            Some(id),
+            Some("host_tool_overrides"),
+        );
+        let result = candidate.save();
+        audit.result(&result);
+        result?;
+        self.data = candidate.data;
+        self.revision.observe(candidate.revision.observed());
         Ok(true)
     }
 

@@ -102,6 +102,15 @@ impl PublicMcpBackground {
             return;
         }
         let resource = args.resource;
+        if !self
+            .node_router
+            .runtime_store()
+            .host_tool_settings(&lease.node_id)
+            .is_some_and(|s| resource_allowed(&s, resource))
+        {
+            request.finish(ToolEnvelope::failed("The requested Host Tool is disabled"));
+            return;
+        }
         let log_preset = args.log_preset;
         let limit = args.limit as usize;
         let cancellation = request.cancellation_token();
@@ -126,14 +135,27 @@ impl PublicMcpBackground {
                         .handle
                         .remote_env()
                         .map_or_else(|| "Unknown".to_owned(), |environment| environment.os_type);
-                    let command =
-                        match host_tools_capture_command(resource, log_preset, limit, &os_type) {
-                            Ok(command) => Zeroizing::new(command),
-                            Err(error) => {
-                                request.finish(ToolEnvelope::failed(error));
-                                return;
-                            }
-                        };
+                    let Some(settings) = router
+                        .runtime_store()
+                        .host_tool_settings(&lease.node_id)
+                        .filter(|s| resource_allowed(s, resource))
+                    else {
+                        request.finish(ToolEnvelope::failed("The requested Host Tool is disabled"));
+                        return;
+                    };
+                    let command = match host_tools_capture_command(
+                        resource,
+                        log_preset,
+                        limit,
+                        &os_type,
+                        settings.gpu_enabled,
+                    ) {
+                        Ok(command) => Zeroizing::new(command),
+                        Err(error) => {
+                            request.finish(ToolEnvelope::failed(error));
+                            return;
+                        }
+                    };
                     let output = tokio::select! {
                         _ = cancellation.cancelled() => return,
                         result = resolved.handle.run_secret_command_capture(
@@ -149,8 +171,21 @@ impl PublicMcpBackground {
                             return;
                         }
                     };
+                    let Some(current) = router
+                        .runtime_store()
+                        .host_tool_settings(&lease.node_id)
+                        .filter(|s| resource_allowed(s, resource))
+                    else {
+                        request.finish(ToolEnvelope::failed("The requested Host Tool is disabled"));
+                        return;
+                    };
                     let stdout = String::from_utf8_lossy(output.stdout.as_slice());
-                    let snapshot = match host_tools_capture_value(resource, &stdout, limit) {
+                    let snapshot = match host_tools_capture_value(
+                        resource,
+                        &stdout,
+                        limit,
+                        settings.gpu_enabled && current.gpu_enabled,
+                    ) {
                         Ok(snapshot) => snapshot,
                         Err(error) => {
                             request.finish(ToolEnvelope::failed(error));
@@ -191,6 +226,16 @@ impl PublicMcpBackground {
             return;
         }
         let operation = args.operation.clone();
+        let tool = operation_resource(&operation);
+        if !self
+            .node_router
+            .runtime_store()
+            .host_tool_settings(&lease.node_id)
+            .is_some_and(|s| resource_allowed(&s, tool))
+        {
+            request.finish(ToolEnvelope::failed("The requested Host Tool is disabled"));
+            return;
+        }
         let cancellation = request.cancellation_token();
         let router = self.node_router.clone();
         let audit_context = request.audit_context.clone();
@@ -213,6 +258,14 @@ impl PublicMcpBackground {
                         .handle
                         .remote_env()
                         .map_or_else(|| "Unknown".to_owned(), |environment| environment.os_type);
+                    if !router
+                        .runtime_store()
+                        .host_tool_settings(&lease.node_id)
+                        .is_some_and(|s| resource_allowed(&s, tool))
+                    {
+                        request.finish(ToolEnvelope::failed("The requested Host Tool is disabled"));
+                        return;
+                    }
                     let command = match host_tools_operation_command(&operation, &os_type) {
                         Ok(command) => Zeroizing::new(command),
                         Err(error) => {
@@ -228,6 +281,16 @@ impl PublicMcpBackground {
                             HOST_TOOLS_CAPTURE_OUTPUT_LIMIT,
                         ) => result,
                     };
+                    if !router
+                        .runtime_store()
+                        .host_tool_settings(&lease.node_id)
+                        .is_some_and(|s| resource_allowed(&s, tool))
+                    {
+                        request.finish(ToolEnvelope::failed(
+                            "Authorization changed. The operation outcome is unknown.",
+                        ));
+                        return;
+                    }
                     match output {
                         Ok(output) => finish_serialized(
                             request,
@@ -246,18 +309,64 @@ impl PublicMcpBackground {
     }
 }
 
+fn resource_allowed(
+    settings: &oxideterm_settings::HostToolsSettings,
+    resource: HostToolResource,
+) -> bool {
+    use HostToolResource::*;
+    match resource {
+        System => settings.monitor_enabled,
+        Processes => settings.processes_enabled,
+        Docker => settings.docker_enabled,
+        Services => settings.services_enabled,
+        Logs => settings.logs_enabled,
+        Tmux => settings.tmux_enabled,
+        Ports => settings.ports_enabled,
+        Filesystems => settings.filesystems_enabled,
+        Packages => settings.packages_enabled,
+        ScheduledTasks => settings.schedules_enabled,
+    }
+}
+
+fn operation_resource(operation: &HostToolOperation) -> HostToolResource {
+    use HostToolOperation::*;
+    match operation {
+        ProcessStop { .. }
+        | ProcessContinue { .. }
+        | ProcessRenice { .. }
+        | ProcessTerminate { .. }
+        | ProcessKill { .. } => HostToolResource::Processes,
+        DockerStart { .. } | DockerStop { .. } | DockerRestart { .. } => HostToolResource::Docker,
+        ServiceStart { .. }
+        | ServiceStop { .. }
+        | ServiceRestart { .. }
+        | ServiceReload { .. }
+        | ServiceEnable { .. }
+        | ServiceDisable { .. } => HostToolResource::Services,
+        TmuxRenameSession { .. }
+        | TmuxRenameWindow { .. }
+        | TmuxKillSession { .. }
+        | TmuxKillWindow { .. }
+        | TmuxKillPane { .. } => HostToolResource::Tmux,
+        ScheduledTaskRun { .. } | ScheduledTaskEnable { .. } | ScheduledTaskDisable { .. } => {
+            HostToolResource::ScheduledTasks
+        }
+    }
+}
+
 fn host_tools_capture_command(
     resource: HostToolResource,
     log_preset: HostToolLogPreset,
     limit: usize,
     os_type: &str,
+    gpu_enabled: bool,
 ) -> Result<String, String> {
     let command = match resource {
         HostToolResource::System => build_sample_command_for(
             os_type,
             ResourceSamplingConfig {
                 system: true,
-                gpu: true,
+                gpu: gpu_enabled,
                 processes: false,
                 docker: false,
                 containers: false,
@@ -303,10 +412,14 @@ fn host_tools_capture_value(
     resource: HostToolResource,
     output: &str,
     limit: usize,
+    gpu_enabled: bool,
 ) -> Result<Value, String> {
     let mut value = match resource {
         HostToolResource::System => {
             let mut metrics = parse_resource_metrics(output, None, unix_time_ms());
+            if !gpu_enabled {
+                metrics.gpus.clear();
+            }
             metrics.top_processes.clear();
             metrics.docker.containers.clear();
             metrics.services.services.clear();
@@ -527,4 +640,33 @@ fn unix_time_ms() -> u64 {
     SystemTime::UNIX_EPOCH
         .elapsed()
         .map_or(0, |elapsed| elapsed.as_millis() as u64)
+}
+
+#[test]
+fn host_tools_system_capture_omits_disabled_gpu_probes_and_late_gpu_rows() {
+    let command = |gpu| {
+        host_tools_capture_command(
+            HostToolResource::System,
+            HostToolLogPreset::All,
+            10,
+            "Linux",
+            gpu,
+        )
+        .unwrap()
+    };
+    let enabled = command(true);
+    assert!(enabled.contains("nvidia-smi"));
+    let disabled = command(false);
+    assert!(disabled.contains("===NPROC==="));
+    assert!(!disabled.contains("nvidia-smi"));
+    assert!(!disabled.contains("===GPUS==="));
+
+    // A command started before revocation may still return both sections.
+    let output = "===GPUS===\n0, NVIDIA L40S, 82, 512, 46068\n===NPROC===\n4\n===END===";
+    let snapshot =
+        |gpu| host_tools_capture_value(HostToolResource::System, output, 10, gpu).unwrap();
+    assert_eq!(snapshot(true)["gpus"][0]["name"], "NVIDIA L40S");
+    let filtered = snapshot(false);
+    assert_eq!(filtered["gpus"], json!([]));
+    assert_eq!(filtered["cpuCores"], 4);
 }

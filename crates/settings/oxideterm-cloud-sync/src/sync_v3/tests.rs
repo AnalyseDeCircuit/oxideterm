@@ -170,6 +170,133 @@ fn et_profile_merges_display_and_transport_edits_with_selected_jumphost_credenti
 }
 
 #[test]
+fn host_tool_overrides_follow_selected_profiles_and_merge_independently() {
+    use oxideterm_settings::{HostToolId, HostToolsSettings};
+    use serde_json::json;
+
+    let view = |name: &str, overrides: serde_json::Value| {
+        let mut view = ConfigurationView::empty();
+        let mut connection = json!({
+            "name": name, "host": "shared.test", "port": 22, "username": "ops",
+            "auth_type": "agent", "proxy_chain": [], "upstream_proxy": {"mode":"use_global"},
+            "created_at": "2026-10-01T00:00:00Z", "tags": [], "agent_forwarding": false,
+            "legacy_ssh_compatibility": false, "options": oxideterm_connections::ConnectionOptions::default()
+        });
+        if !overrides.is_null() {
+            connection["options"]["host_tool_overrides"] = overrides;
+        }
+        view.insert(ResourceKind::Connection, "connection-1", &connection)
+            .unwrap();
+        view.insert(ResourceKind::Connection, "excluded", &connection)
+            .unwrap();
+        view
+    };
+    let baseline = view("Build", json!(null));
+    let selected = baseline.selected(
+        std::iter::empty(),
+        &crate::SyncScope {
+            sync_connections: true,
+            sync_app_settings: false,
+            sync_sensitive_credentials: false,
+            ..Default::default()
+        },
+        &crate::operation::StructuredUploadItemFilter {
+            connection_ids: Some(BTreeSet::from(["connection-1".to_owned()])),
+            ..Default::default()
+        },
+    );
+    let mut left = SyncReplica::new(Uuid::from_u128(1));
+    left.capture_local(&SyncValues::new(), &baseline.values, &selected)
+        .unwrap();
+    let old = left.snapshot();
+    let mut right = SyncReplica::load(old.clone(), Uuid::from_u128(2)).unwrap();
+    let local = view(
+        "Renamed",
+        json!({
+            "monitor": {"interval_secs":30}, "gpu":{"enabled":false}, "logs":{"interval_secs":0}
+        }),
+    );
+    let remote = view("Build", json!({"monitor":{"enabled":true}}));
+    assert_eq!(
+        local.values[&field("configuration")],
+        baseline.values[&field("configuration")]
+    );
+    left.capture_local(&baseline.values, &local.values, &selected)
+        .unwrap();
+    right
+        .capture_local(&baseline.values, &remote.values, &selected)
+        .unwrap();
+    left.merge(right.snapshot()).unwrap();
+    left.merge(old).unwrap();
+    let merged = left.materialize(&SyncValues::new(), &selected).unwrap();
+    let resolved = baseline.resolved_connections(&merged).unwrap();
+    let [profile] = resolved.connections.records.as_slice() else {
+        panic!("Unexpected selected profiles")
+    };
+    assert_eq!(profile.id, "connection-1");
+    assert_eq!(profile.payload.as_ref().unwrap().name, "Renamed");
+    let overrides = &profile.options.as_ref().unwrap().host_tool_overrides;
+    let mut defaults = HostToolsSettings {
+        monitor_enabled: false,
+        monitor_sampling_interval_secs: 15,
+        logs_sampling_interval_secs: 5,
+        ..Default::default()
+    };
+    overrides.apply_to(&mut defaults);
+    assert!(defaults.monitor_enabled);
+    assert_eq!(defaults.monitor_sampling_interval_secs, 30);
+    assert!(!defaults.gpu_enabled);
+    assert_eq!(defaults.logs_sampling_interval_secs, 0);
+
+    // A concurrent reset is a field deletion. It must not erase the power preference.
+    let mut right = SyncReplica::load(left.snapshot(), Uuid::from_u128(2)).unwrap();
+    let interval = field("host_tool:monitor:interval_secs");
+    let mut cleared = merged.clone();
+    cleared.remove(&interval);
+    let mut changed = merged.clone();
+    changed.insert(interval.clone(), FieldValue::encode(&10).unwrap());
+    left.capture_local(&merged, &cleared, &selected).unwrap();
+    right.capture_local(&merged, &changed, &selected).unwrap();
+    left.merge(right.snapshot()).unwrap();
+    let conflicts = left.conflicts().unwrap();
+    let [conflict] = conflicts.as_slice() else {
+        panic!("Expected one interval conflict")
+    };
+    assert_eq!(conflict.field, interval);
+    assert_eq!(left.materialize(&cleared, &selected).unwrap(), cleared);
+    assert_eq!(
+        left.materialize(&SyncValues::new(), &selected).unwrap(),
+        SyncValues::new()
+    );
+    left.resolve(conflict, None).unwrap();
+    right.merge(left.snapshot()).unwrap();
+    let final_values = right.materialize(&changed, &selected).unwrap();
+    let resolved = remote.resolved_connections(&final_values).unwrap();
+    let options = resolved.connections.records[0].options.as_ref().unwrap();
+    let monitor = options.host_tool_overrides.get(HostToolId::Monitor);
+    assert_eq!(monitor.enabled, Some(true));
+    assert_eq!(monitor.interval_secs, None);
+}
+
+#[test]
+fn host_tool_sync_rejects_invalid_fields_and_intervals_before_application() {
+    for (group, value) in [
+        ("host_tool:unknown:enabled", true.into()),
+        ("host_tool:gpu:enabled", serde_json::Value::Null),
+        ("host_tool:tmux:interval_secs", 5.into()),
+        ("host_tool:monitor:interval_secs", 0.into()),
+        ("host_tool:logs:interval_secs", 123.into()),
+    ] {
+        let (mut left, mut right, baseline, selected) = replicas();
+        let mut data = baseline.clone();
+        data.insert(field(group), FieldValue::encode(&value).unwrap());
+        right.capture_local(&baseline, &data, &selected).unwrap();
+        assert!(left.merge(right.snapshot()).is_err(), "{group}");
+        assert_eq!(left.materialize(&baseline, &selected).unwrap(), baseline);
+    }
+}
+
+#[test]
 fn independent_changes_and_repeated_delivery_preserve_both_edits() {
     let (mut left, mut right, baseline, selected) = replicas();
     let local = values("Renamed locally", "original note");

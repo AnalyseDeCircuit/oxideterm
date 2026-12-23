@@ -355,7 +355,6 @@ fn sync_container_list_state(
 }
 
 struct HostContainerPanelSnapshot {
-    connections: Vec<MonitorConnectionOption>,
     selected_connection_id: String,
     instances: Vec<ContainerInstance>,
     instance: Option<ContainerInstance>,
@@ -380,42 +379,50 @@ pub struct HostContainerTextDialogView {
 impl HostToolsEntity {
     // ---- state ----
 
-    /// Background sampling may discover engines before the panel's own
-    /// discovery finishes, so instance selection must use both sources. The
-    /// manual discovery wins when it has rows; an empty manual result is not
-    /// authoritative because it can come from a failed probe.
     fn container_instances(&self) -> Vec<ContainerInstance> {
-        // The panel's discovery can be the only source before a profile is
-        // selected (tests and the first frame); fall back to the connection
-        // that produced it so rows stay selectable.
-        let Some(connection_id) = self
-            .selected_connection_id_owned()
-            .or_else(|| self.host_container.discovery_connection_id.clone())
+        let Some(id) = self
+            .selected_connection_id()
+            .or(self.host_container.discovery_connection_id.as_deref())
         else {
             return Vec::new();
         };
-        let manual = self
-            .host_container
-            .discovery
-            .as_ref()
-            .filter(|_| {
-                self.host_container.discovery_connection_id.as_deref()
-                    == Some(connection_id.as_str())
-            })
-            .map(|discovery| discovery.instances.clone())
-            .filter(|instances| !instances.is_empty());
-        if let Some(instances) = manual {
-            return instances;
-        }
-        self.container_sampling(&connection_id)
-            .map(|sampling| {
-                sampling
-                    .engines
-                    .into_iter()
-                    .map(|engine| engine.instance)
-                    .collect()
-            })
-            .unwrap_or_default()
+        self.instances_for_inventory(id, self.container_sampling(id).as_ref())
+    }
+
+    fn instances_for_inventory(
+        &self,
+        id: &str,
+        sampling: Option<&oxideterm_connection_monitor::container::ContainerSamplingSnapshot>,
+    ) -> Vec<ContainerInstance> {
+        // Once the sampler has answered, an old panel probe must never
+        // resurrect an engine removed by subsequent discovery.
+        let instances = match sampling {
+            Some(sample) => sample
+                .engines
+                .iter()
+                .map(|row| row.instance.clone())
+                .collect(),
+            None => self
+                .host_container
+                .discovery
+                .as_ref()
+                .filter(|_| self.host_container.discovery_connection_id.as_deref() == Some(id))
+                .map(|discovery| discovery.instances.clone())
+                .unwrap_or_default(),
+        };
+        #[cfg(not(target_family = "wasm"))]
+        let mut instances = instances;
+        #[cfg(not(target_family = "wasm"))]
+        instances.retain(|instance| {
+            !self
+                .profiler_registry
+                .sampling_status(
+                    id,
+                    oxideterm_connection_monitor::SamplingTarget::Engine(instance.engine),
+                )
+                .stopped
+        });
+        instances
     }
 
     fn container_sampling(
@@ -446,7 +453,7 @@ impl HostToolsEntity {
     fn container_panel_snapshot(&self) -> Option<HostContainerPanelSnapshot> {
         let selected_connection_id = self.selected_connection_id_owned()?;
         let sampling = self.container_sampling(&selected_connection_id);
-        let instances = self.container_instances();
+        let instances = self.instances_for_inventory(&selected_connection_id, sampling.as_ref());
         let instance = self
             .host_container
             .selected_instance_id
@@ -458,7 +465,14 @@ impl HostToolsEntity {
                     .cloned()
             })
             .or_else(|| {
-                oxideterm_connection_monitor::container::preferred_instance(&instances).cloned()
+                self.host_container
+                    .selected_instance_id
+                    .is_none()
+                    .then(|| {
+                        oxideterm_connection_monitor::container::preferred_instance(&instances)
+                            .cloned()
+                    })
+                    .flatten()
             });
         // Strict (engine, instance) match: a background sample for the default
         // instance must never overwrite the containers of another instance the
@@ -472,7 +486,10 @@ impl HostToolsEntity {
             })
         });
         let snapshot_matches = self.host_container.snapshot_connection_id.as_deref()
-            == Some(selected_connection_id.as_str());
+            == Some(selected_connection_id.as_str())
+            && instance.as_ref().is_some_and(|instance| {
+                self.host_container.selected_instance_id.as_deref() == Some(instance.id().as_str())
+            });
         let snapshot = self
             .host_container
             .snapshot
@@ -480,15 +497,21 @@ impl HostToolsEntity {
             .filter(|_| snapshot_matches);
         let tab = self.host_container.tab;
         let manual = snapshot.map(|snapshot| (&snapshot.status, snapshot.containers.as_slice()));
-        let inventory = if tab == HostContainerTab::Containers {
-            sampled_engine
-                .filter(|engine| {
-                    manual.is_none() || matches!(engine.status, ContainerStatus::Available)
-                })
-                .map(|engine| (&engine.status, engine.containers.as_slice()))
-                .or(manual)
-        } else {
-            manual
+        let inventory = match tab {
+            HostContainerTab::Registries => None,
+            HostContainerTab::Containers => {
+                let sampled =
+                    sampled_engine.map(|engine| (&engine.status, engine.containers.as_slice()));
+                // Keep a manual result visible until a subsequent inventory tick.
+                if self.host_container.snapshot_inventory_at
+                    == sampling.as_ref().map(|sample| sample.sampled_at_ms)
+                {
+                    manual.or(sampled)
+                } else {
+                    sampled.or(manual)
+                }
+            }
+            _ => manual,
         };
         let status = inventory
             .map(|(status, _)| status.clone())
@@ -558,14 +581,23 @@ impl HostToolsEntity {
                 HostContainerTab::Registries | HostContainerTab::Containers => {}
             }
         }
-        let discovery_error = self
-            .host_container
-            .discovery
-            .as_ref()
-            .and_then(|discovery| discovery.error.as_ref())
-            .map(|error| error.message().to_string());
+        let discovery_error = match sampling.as_ref() {
+            Some(sample) => match &sample.status {
+                ContainerStatus::Error { message } => Some(message.clone()),
+                _ => None,
+            },
+            None => self
+                .host_container
+                .discovery
+                .as_ref()
+                .filter(|_| {
+                    self.host_container.discovery_connection_id.as_deref()
+                        == Some(&selected_connection_id)
+                })
+                .and_then(|discovery| discovery.error.as_ref())
+                .map(|error| error.message().to_string()),
+        };
         Some(HostContainerPanelSnapshot {
-            connections: self.monitor_connections(),
             selected_connection_id,
             instances,
             instance,
@@ -681,15 +713,6 @@ impl HostToolsEntity {
             .gap_2()
             .border_b_1()
             .border_color(rgba((tokens.ui.border << 8) | MONITOR_BORDER_ALPHA))
-            .child(self.render_connection_switcher(
-                &panel.connections,
-                &panel.selected_connection_id,
-                self.host_container.snapshot.is_some(),
-                tokens,
-                mono_font_family.clone(),
-                selectable_text,
-                cx,
-            ))
             .child(self.render_container_instance_row(&panel, tokens, i18n, cx))
             .child(self.render_container_tab_bar(&panel, tokens, i18n, cx));
         let body = self.render_container_body(
@@ -723,29 +746,6 @@ impl HostToolsEntity {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = tokens.ui;
-        let connection_id = panel.selected_connection_id.clone();
-        let refresh = host_tools_tooltip_icon_button(
-            tokens,
-            "lucide/refresh-cw.svg",
-            13.0,
-            rgb(theme.text),
-            IconButtonOptions {
-                size: 24.0,
-                has_background: true,
-                background: Some(rgb(theme.bg_hover)),
-                hover_background: Some(rgb(theme.bg_panel)),
-                idle_opacity: 1.0,
-                ..IconButtonOptions::compact(24.0)
-            },
-            i18n.t("sidebar.host_container.actions.refresh"),
-            "host-container-refresh",
-            true,
-            cx.listener(move |host_tools, _event, _window, cx| {
-                host_tools.refresh_host_container(connection_id.clone(), cx);
-                cx.stop_propagation();
-            }),
-        );
-
         let selector: AnyElement = if panel.instances.len() > 1 {
             let mut switcher = oxideterm_gpui_ui::tabs::tabs_list(tokens)
                 .w_full()
@@ -811,13 +811,6 @@ impl HostToolsEntity {
                 .into_any_element()
         };
 
-        let interval_button = self.render_tool_sampling_interval_pill(
-            ContextSidebarTool::Container,
-            &panel.selected_connection_id,
-            tokens,
-            i18n,
-        );
-
         div()
             .w_full()
             .min_w_0()
@@ -826,8 +819,6 @@ impl HostToolsEntity {
             .justify_between()
             .gap_2()
             .child(div().min_w_0().flex_1().child(selector))
-            .children(interval_button)
-            .child(refresh)
             .into_any_element()
     }
 
@@ -980,7 +971,7 @@ impl HostToolsEntity {
         }
         // A missing snapshot means detection/first capture has not resolved
         // yet; showing an empty inventory would wrongly imply the host is empty.
-        if self.host_container.snapshot.is_none()
+        if matches!(panel.status, ContainerStatus::Unknown)
             || (panel.rows.is_empty()
                 && (self.host_container.snapshot_running || self.host_container.discovery_running))
         {
@@ -2958,17 +2949,17 @@ impl HostToolsEntity {
                 ListAlignment::Top,
                 TauriVirtualListSpec::new(px(64.0), 6),
             );
-            // The Containers tab renders the live CPU/memory/PID line, so the
-            // stats capture follows the tab instead of owning one.
-            if tab == HostContainerTab::Containers
-                && let Some(connection_id) = self.selected_connection_id_owned()
+            if let Some(connection_id) = self.selected_connection_id_owned()
+                && let Some(instance) = self.selected_container_instance()
             {
-                self.request_container_stats(connection_id, cx);
-            }
-            if tab == HostContainerTab::Registries
-                && let Some(connection_id) = self.selected_connection_id_owned()
-            {
-                self.request_container_registries(connection_id, cx);
+                self.bind_container_instance(Some(&instance), cx);
+                match tab {
+                    HostContainerTab::Containers => self.request_container_stats(connection_id, cx),
+                    HostContainerTab::Registries => {
+                        self.request_container_registries(connection_id, cx)
+                    }
+                    _ => self.read_container_tab(connection_id, instance, false, cx),
+                }
             }
             cx.notify();
         }
@@ -3009,64 +3000,130 @@ impl HostToolsEntity {
         else {
             return;
         };
-        let changed =
-            self.host_container.selected_instance_id.as_deref() != Some(instance_id.as_str());
-        self.host_container.selected_instance_id = Some(instance_id);
-        if changed {
-            self.host_container.snapshot = None;
-            self.host_container.snapshot_connection_id = None;
-            // Stats and registries belong to the engine that produced them.
-            // A capture still running for the old engine is retired too: its
-            // delivery is dropped by the request's instance guard and must not
-            // keep the new engine's read from starting.
-            self.host_container.stats = None;
-            self.host_container.stats_error = None;
-            self.host_container.stats_running = false;
-            self.host_container.registries = None;
-            self.host_container.registries_error = None;
-            self.host_container.registries_running = false;
-            // Pods only exist on Podman and registry auth is absent from the
-            // WSL container CLI; drop those tabs when the engine changes.
-            if !self.host_container.tab.supported_by(instance.engine) {
-                self.host_container.tab = HostContainerTab::Containers;
-                self.host_container.selected_row = None;
-            }
-            if let Some(connection_id) = self.selected_connection_id_owned() {
-                self.request_container_sampling_refresh(&connection_id);
-                self.request_container_snapshot(connection_id.clone(), instance, cx);
-                // The visible capture tab describes the engine that is gone.
-                match self.host_container.tab {
-                    HostContainerTab::Containers => {
-                        self.request_container_stats(connection_id, cx);
-                    }
-                    HostContainerTab::Registries => {
-                        self.request_container_registries(connection_id, cx);
-                    }
-                    _ => {}
+        if self.bind_container_instance(Some(&instance), cx)
+            && let Some(connection_id) = self.selected_connection_id_owned()
+        {
+            self.read_container_tab(connection_id, instance, false, cx);
+        }
+    }
+
+    /// A disappearing engine can change the effective selection without a
+    /// click. Both paths must retire every capture owned by the old endpoint.
+    fn bind_container_instance(
+        &mut self,
+        instance: Option<&ContainerInstance>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let next = instance.map(ContainerInstance::id);
+        if self.host_container.selected_instance_id == next {
+            return false;
+        }
+        if self.host_container.selected_instance_id.is_some() {
+            self.abort_snapshot_tasks(None, Some(ContextSidebarTool::Container));
+            self.clear_read_slots(Some(ContextSidebarTool::Container), cx);
+            self.dismiss_container_confirm(cx);
+            self.dismiss_container_input_dialog(cx);
+        }
+        let state = &mut self.host_container;
+        state.selected_instance_id = next;
+        state.selected_row = None;
+        state.snapshot = None;
+        state.snapshot_connection_id = None;
+        state.snapshot_inventory_at = None;
+        state.stats = None;
+        state.stats_error = None;
+        state.registries = None;
+        state.registries_error = None;
+        if instance.is_none_or(|instance| !state.tab.supported_by(instance.engine)) {
+            state.tab = HostContainerTab::Containers;
+        }
+        cx.notify();
+        true
+    }
+
+    fn container_read_allowed(&self, id: &str, instance: &ContainerInstance) -> bool {
+        if !self.monitoring.docker_enabled
+            || self.selected_connection_id() != Some(id)
+            || self.host_container.selected_instance_id.as_deref() != Some(instance.id().as_str())
+            || self.waiting_for_transport()
+        {
+            return false;
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            use oxideterm_connection_monitor::SamplingTarget;
+            for target in [
+                SamplingTarget::Containers,
+                SamplingTarget::Engine(instance.engine),
+            ] {
+                let status = self.profiler_registry.sampling_status(id, target);
+                if status.stopped || !status.retry_after.is_zero() {
+                    return false;
                 }
             }
-            cx.notify();
+        }
+        true
+    }
+
+    fn read_container_tab(
+        &mut self,
+        id: String,
+        instance: ContainerInstance,
+        refresh: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.container_read_allowed(&id, &instance) {
+            return;
+        }
+        if self.host_container.tab == HostContainerTab::Registries {
+            if refresh || self.host_container.registries.is_none() {
+                self.request_container_registries(id, cx);
+            }
+            return;
+        }
+        // The sampler already supplies the list on entry. Other tabs share
+        // one on-demand snapshot, and an explicit refresh replaces it once.
+        if !refresh
+            && self.host_container.tab == HostContainerTab::Containers
+            && self.container_sampling(&id).is_some_and(|sample| {
+                sample.engines.iter().any(|row| {
+                    row.instance.id() == instance.id()
+                        && matches!(row.status, ContainerStatus::Available)
+                })
+            })
+        {
+            if self.host_container.stats.is_none() && self.host_container.stats_error.is_none() {
+                self.request_container_stats(id, cx);
+            }
+        } else if refresh || self.host_container.snapshot_connection_id.as_deref() != Some(&id) {
+            self.request_container_snapshot(id, instance, cx);
         }
     }
 
     pub fn request_container_discovery_if_needed(&mut self, cx: &mut Context<Self>) {
-        if !self.monitoring.docker_enabled {
+        if !self.monitoring.docker_enabled || self.waiting_for_transport() {
             return;
         }
         let Some(connection_id) = self.selected_connection_id_owned() else {
             return;
         };
         let same_connection =
-            self.host_container.discovery_connection_id.as_deref() == Some(connection_id.as_str());
-        if same_connection
-            && (self.host_container.discovery.is_some() || self.host_container.discovery_running)
-        {
-            if let Some(instance) = self.selected_container_instance()
-                && self.host_container.snapshot_connection_id.as_deref()
-                    != Some(connection_id.as_str())
-                && !self.host_container.snapshot_running
-            {
-                self.request_container_snapshot(connection_id, instance, cx);
+            self.host_container.discovery_connection_id.as_deref() == Some(&connection_id);
+        if same_connection && self.host_container.discovery_running {
+            return;
+        }
+        // A sampler owns discovery and its retry budget, including the gap
+        // before its first response and the parked state after a failure.
+        let sampled = self.active_tool() == ContextSidebarTool::Container
+            && self.has_container_sampler(&connection_id);
+        if sampled && self.container_sampling(&connection_id).is_none() {
+            return;
+        }
+        if sampled || (same_connection && self.host_container.discovery.is_some()) {
+            let instance = self.selected_container_instance();
+            self.bind_container_instance(instance.as_ref(), cx);
+            if let Some(instance) = instance {
+                self.read_container_tab(connection_id, instance, false, cx);
             }
             return;
         }
@@ -3074,21 +3131,44 @@ impl HostToolsEntity {
             .host_container
             .discovery_failed_connection_id
             .as_deref()
-            == Some(connection_id.as_str())
+            != Some(&connection_id)
         {
-            return;
+            self.request_container_discovery(connection_id, HostSnapshotFeedback::Silent, cx);
         }
-        self.request_container_discovery(connection_id, HostSnapshotFeedback::Silent, cx);
     }
 
     pub(crate) fn refresh_host_container(&mut self, connection_id: String, cx: &mut Context<Self>) {
-        if !self.monitoring.docker_enabled {
+        if !self.monitoring.docker_enabled
+            || self.selected_connection_id() != Some(&connection_id)
+            || self.waiting_for_transport()
+            || self.host_container.discovery_running
+            || self.host_container.snapshot_running
+            || self.host_container.registries_running
+        {
             return;
         }
-        // A manual refresh must also wake the sampler; otherwise the Containers
-        // tab keeps showing the previous background tick.
-        self.request_container_sampling_refresh(&connection_id);
-        self.request_container_discovery(connection_id, HostSnapshotFeedback::Toast, cx);
+        if let Some(instance) = self.selected_container_instance() {
+            self.bind_container_instance(Some(&instance), cx);
+            self.read_container_tab(connection_id, instance, true, cx);
+        } else if self.host_container.tab != HostContainerTab::Registries {
+            if !self.has_container_sampler(&connection_id) {
+                self.request_container_discovery(connection_id, HostSnapshotFeedback::Toast, cx);
+            } else {
+                self.request_container_sampling_refresh(&connection_id);
+            }
+        }
+    }
+
+    fn has_container_sampler(&self, id: &str) -> bool {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.profiler_registry.state(id).is_some()
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = id;
+            false
+        }
     }
 
     pub(crate) fn request_container_discovery(
@@ -3109,15 +3189,27 @@ impl HostToolsEntity {
         if self.host_container.discovery_running
             && self.host_container.discovery_connection_id.as_deref()
                 == Some(connection_id.as_str())
-            && feedback == HostSnapshotFeedback::Silent
         {
             return;
         }
-        // A manual refresh supersedes an automatic probe so the live request
-        // carries the feedback choice that reports its result.
-        if feedback == HostSnapshotFeedback::Toast {
-            self.host_container.discovery = None;
-        }
+        #[cfg(not(target_family = "wasm"))]
+        let command = {
+            use oxideterm_connection_monitor::{SamplingTarget, container};
+            let allowed = container::ContainerEngine::ALL
+                .into_iter()
+                .filter(|engine| {
+                    let status = self
+                        .profiler_registry
+                        .sampling_status(&connection_id, SamplingTarget::Engine(*engine));
+                    !status.stopped && status.retry_after.is_zero()
+                })
+                .collect::<Vec<_>>();
+            if allowed.is_empty() {
+                return;
+            }
+            container::discovery_command_for(&os_type, &allowed)
+        };
+        #[cfg(target_family = "wasm")]
         let command = oxideterm_connection_monitor::container::discovery_command(&os_type);
         // A superseding probe aborts the previous host's capture instead of
         // letting it hold an SSH route for the rest of its 40s timeout.
@@ -3159,7 +3251,9 @@ impl HostToolsEntity {
         instance: ContainerInstance,
         cx: &mut Context<Self>,
     ) {
-        if !self.monitoring.docker_enabled {
+        if self.host_container.snapshot_running
+            || !self.container_read_allowed(&connection_id, &instance)
+        {
             return;
         }
         let Some(runtime) = self.lifecycle_runtime.clone() else {
@@ -3169,7 +3263,7 @@ impl HostToolsEntity {
             return;
         };
         let request = HostContainerCaptureRequest {
-            connection_id: connection_id,
+            connection_id,
             kind: HostContainerCaptureKind::Snapshot(instance.clone()),
             instance_id: Some(instance.id()),
             feedback: HostSnapshotFeedback::Silent,
@@ -3185,6 +3279,10 @@ impl HostToolsEntity {
             match oxideterm_connection_monitor::container::snapshot_command(&os_type, &instance) {
                 Ok(command) => command,
                 Err(message) => {
+                    self.host_container.snapshot_inventory_at = self
+                        .container_sampling(&request.connection_id)
+                        .map(|sample| sample.sampled_at_ms);
+                    self.host_container.snapshot_connection_id = Some(request.connection_id);
                     self.host_container.snapshot =
                         Some(oxideterm_connection_monitor::container::ContainerSnapshot {
                             status: ContainerStatus::Error { message },
@@ -3198,7 +3296,7 @@ impl HostToolsEntity {
         if self.spawn_container_capture(
             command,
             request,
-            Duration::from_secs(30),
+            HOST_CONTAINER_CAPTURE_TIMEOUT,
             HOST_CONTAINER_CAPTURE_MAX_OUTPUT,
             runtime,
         ) {
@@ -3336,13 +3434,16 @@ impl HostToolsEntity {
         // issued for, so a slower old engine cannot overwrite the new one.
         let connection_stale = self.selected_connection_id_owned().as_deref()
             != Some(delivery.request.connection_id.as_str());
-        let engine_stale = matches!(
-            &delivery.request.kind,
-            HostContainerCaptureKind::Stats | HostContainerCaptureKind::Registries
-        ) && delivery.request.instance_id.as_deref().is_some_and(
-            |instance_id| self.host_container.selected_instance_id.as_deref() != Some(instance_id),
-        );
-        let stale = !self.monitoring.docker_enabled || connection_stale || engine_stale;
+        // The old capture cannot release the next instance's busy markers.
+        if delivery
+            .request
+            .instance_id
+            .as_deref()
+            .is_some_and(|id| self.host_container.selected_instance_id.as_deref() != Some(id))
+        {
+            return;
+        }
+        let stale = !self.monitoring.docker_enabled || connection_stale;
         match delivery.request.kind {
             HostContainerCaptureKind::Discovery => {
                 if stale {
@@ -3388,30 +3489,11 @@ impl HostToolsEntity {
                 let discovery = oxideterm_connection_monitor::container::parse_discovery(&text);
                 let connection_id = delivery.request.connection_id.clone();
                 self.host_container.discovery_connection_id = Some(connection_id.clone());
-                // Drop a selection that no longer exists so the panel always
-                // shows the engine its switcher highlights.
-                if let Some(selected) = self.host_container.selected_instance_id.as_deref()
-                    && !discovery
-                        .instances
-                        .iter()
-                        .any(|instance| instance.id() == selected)
-                {
-                    self.host_container.selected_instance_id = None;
-                }
                 self.host_container.discovery = Some(discovery);
-                // A refresh can drop the engine that owned the current tab.
-                if let Some(instance) = self.selected_container_instance()
-                    && !self.host_container.tab.supported_by(instance.engine)
-                {
-                    self.host_container.tab = HostContainerTab::Containers;
-                    self.host_container.selected_row = None;
-                }
-                if let Some(instance) = self.selected_container_instance() {
-                    self.host_container.selected_instance_id = Some(instance.id());
-                    self.request_container_snapshot(connection_id, instance, cx);
-                } else {
-                    self.host_container.snapshot = None;
-                    self.host_container.snapshot_connection_id = None;
+                let instance = self.selected_container_instance();
+                self.bind_container_instance(instance.as_ref(), cx);
+                if let Some(instance) = instance {
+                    self.read_container_tab(connection_id, instance, true, cx);
                 }
                 cx.notify();
             }
@@ -3539,13 +3621,24 @@ impl HostToolsEntity {
                         ..oxideterm_connection_monitor::container::ContainerSnapshot::default()
                     },
                 };
+                self.host_container.snapshot_inventory_at = self
+                    .container_sampling(&delivery.request.connection_id)
+                    .map(|sample| sample.sampled_at_ms);
                 self.host_container.snapshot_connection_id =
                     Some(delivery.request.connection_id.clone());
                 self.host_container.selected_instance_id = Some(instance.id());
                 self.host_container.snapshot = Some(snapshot);
                 // The rows now show sampled CPU/memory, so a fresh inventory
                 // must also refresh the samples that belong to it.
-                if self.host_container.tab == HostContainerTab::Containers {
+                if self.host_container.tab == HostContainerTab::Containers
+                    && self
+                        .host_container
+                        .snapshot
+                        .as_ref()
+                        .is_some_and(|snapshot| {
+                            matches!(snapshot.status, ContainerStatus::Available)
+                        })
+                {
                     self.request_container_stats(delivery.request.connection_id.clone(), cx);
                 }
                 cx.notify();
@@ -3725,6 +3818,16 @@ impl HostToolsEntity {
         request: HostContainerConfirmRequest,
         cx: &mut Context<Self>,
     ) {
+        if !self.visibility.sidebar_is_visible()
+            || self.active_tool() != ContextSidebarTool::Container
+            || self.selected_connection_id() != Some(&request.connection_id)
+            || !self.monitoring.docker_enabled
+            || self
+                .selected_container_instance()
+                .is_none_or(|instance| instance.id() != request.instance.id())
+        {
+            return;
+        }
         let Some(runtime) = self.lifecycle_runtime.clone() else {
             cx.emit(HostToolsEvent::ShowNotice(
                 HostToolsNotice::ContainerConnectionMissing,
@@ -3825,11 +3928,12 @@ impl HostToolsEntity {
         delivery: HostContainerConfirmDelivery,
         cx: &mut Context<Self>,
     ) {
-        self.host_container.action_running = false;
-        let succeeded = delivery
-            .result
-            .as_ref()
-            .is_ok_and(container_action_succeeded);
+        if !std::mem::take(&mut self.host_container.action_running) {
+            return;
+        }
+        let Some(output) = Self::confirmed_action_outcome(delivery.result, cx) else {
+            return;
+        };
         // A completion that arrives after the user moved to another host or
         // engine must not announce or refresh against the new selection.
         let still_selected = self.selected_connection_id_owned().as_deref()
@@ -3841,6 +3945,7 @@ impl HostToolsEntity {
             cx.notify();
             return;
         }
+        let succeeded = container_action_succeeded(&output);
         cx.emit(HostToolsEvent::ShowNotice(
             HostToolsNotice::ContainerActionFinished {
                 description: delivery.request.label.clone(),
@@ -3854,12 +3959,8 @@ impl HostToolsEntity {
             cx.notify();
             return;
         }
-        // Refresh the inventory so the panel never knowingly lies after a
-        // succeeded or partially applied mutation. Wake the sampler first: the
-        // Containers tab consumes its snapshot, not the manual one below.
-        self.request_container_sampling_refresh(&delivery.request.connection_id);
-        if let Some(instance) = self.selected_container_instance() {
-            self.request_container_snapshot(delivery.request.connection_id, instance, cx);
+        if succeeded {
+            self.refresh_host_container(delivery.request.connection_id, cx);
         }
         cx.notify();
     }
@@ -3884,6 +3985,11 @@ impl HostToolsEntity {
         let Some(instance) = self.selected_container_instance() else {
             return;
         };
+        if !instance.engine.supports_registry_auth()
+            || !self.container_read_allowed(&connection_id, &instance)
+        {
+            return;
+        }
         let request = HostContainerCaptureRequest {
             connection_id,
             kind: HostContainerCaptureKind::Registries,
@@ -3933,6 +4039,9 @@ impl HostToolsEntity {
         let Some(instance) = self.selected_container_instance() else {
             return;
         };
+        if !self.container_read_allowed(&connection_id, &instance) {
+            return;
+        }
         let request = HostContainerCaptureRequest {
             connection_id,
             kind: HostContainerCaptureKind::Stats,
@@ -4552,6 +4661,79 @@ mod tests {
             entity.host_container.tab = HostContainerTab::Pods;
             entity.select_container_instance("wslc:cli".to_string(), cx);
             assert_eq!(entity.host_container.tab, HostContainerTab::Containers);
+
+            // Periodic discovery loses the selected engine. Neither the old
+            // manual discovery nor its images can follow the new selection.
+            use oxideterm_connection_monitor::container::{
+                Container, ContainerEngineSnapshot, ContainerSamplingSnapshot, ContainerSnapshot,
+                Image,
+            };
+            entity.select_connection("local".into(), None, cx);
+            entity.select_tool(ContextSidebarTool::Container, cx);
+            entity.host_container.tab = HostContainerTab::Images;
+            entity.host_container.snapshot_connection_id = Some("local".into());
+            entity.host_container.snapshot = Some(ContainerSnapshot {
+                status: ContainerStatus::Available,
+                images: vec![Image {
+                    id: "wsl-only".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+            let podman = entity.host_container.discovery.as_ref().unwrap().instances[0].clone();
+            let tick = |sampled_at_ms| ContainerSamplingSnapshot {
+                sampled_at_ms,
+                status: ContainerStatus::Available,
+                engines: vec![ContainerEngineSnapshot {
+                    instance: podman.clone(),
+                    status: ContainerStatus::Available,
+                    containers: vec![Container {
+                        id: "podman-live".into(),
+                        ..Default::default()
+                    }],
+                }],
+                error: None,
+            };
+            entity.profiler_registry.start("local");
+            assert!(
+                entity
+                    .profiler_registry
+                    .record_containers("local", 0, tick(1))
+            );
+            entity.request_container_discovery_if_needed(cx);
+            let panel = entity.container_panel_snapshot().unwrap();
+            assert_eq!(panel.instance.unwrap().id(), "podman:cli");
+            assert!(
+                panel.rows.is_empty(),
+                "WSL images must not appear on Podman"
+            );
+
+            // A full snapshot wins until the next inventory update.
+            entity.host_container.tab = HostContainerTab::Containers;
+            entity.host_container.snapshot_connection_id = Some("local".into());
+            entity.host_container.snapshot_inventory_at = Some(1);
+            entity.host_container.snapshot = Some(ContainerSnapshot {
+                status: ContainerStatus::Available,
+                containers: vec![Container {
+                    id: "manual".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+            let first_container = |entity: &HostToolsEntity| {
+                let panel = entity.container_panel_snapshot().unwrap();
+                let ContainerRow::Container(row) = &panel.rows[0] else {
+                    panic!("container expected")
+                };
+                row.id.clone()
+            };
+            assert_eq!(first_container(entity), "manual");
+            assert!(
+                entity
+                    .profiler_registry
+                    .record_containers("local", 0, tick(2))
+            );
+            assert_eq!(first_container(entity), "podman-live");
         });
     }
 

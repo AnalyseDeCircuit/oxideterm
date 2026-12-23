@@ -33,6 +33,7 @@ web-time.workspace = true
 [dev-dependencies]
 base64.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
+oxideterm-gpui-shell.workspace = true
 tempfile = "3.23"
 
 [target.'cfg(unix)'.dependencies]

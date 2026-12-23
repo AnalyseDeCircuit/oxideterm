@@ -949,6 +949,9 @@ pub struct PersistedSettings {
     pub diagnostics: DiagnosticsSettings,
     #[serde(default)]
     pub host_tools: HostToolsSettings,
+    // Device-only preferences must stay outside the synchronised hostTools defaults.
+    #[serde(default, skip_serializing_if = "crate::HostToolOverrides::is_empty")]
+    pub local_host_tools: crate::HostToolOverrides,
     #[serde(flatten)]
     pub extra: ExtraFields,
 }
@@ -986,6 +989,7 @@ impl Default for PersistedSettings {
             discovery_sources: Vec::new(),
             diagnostics: DiagnosticsSettings::default(),
             host_tools: HostToolsSettings::default(),
+            local_host_tools: crate::HostToolOverrides::default(),
             extra: ExtraFields::new(),
         }
     }

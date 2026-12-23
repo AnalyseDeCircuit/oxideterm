@@ -69,6 +69,9 @@ impl HostToolsEntity {
         cx: &mut Context<Self>,
     ) {
         use ContextSidebarTool::*;
+        if tool.is_none_or(|t| t == self.active_tool()) {
+            self.reliable_delivery_tx.invalidate_reads();
+        }
         let clear = |candidate| tool.is_none_or(|tool| tool == candidate);
         if clear(Logs) {
             self.host_logs.running = None;
@@ -99,6 +102,8 @@ impl HostToolsEntity {
         if clear(Tmux) {
             self.host_tmux.snapshot_running = None;
             self.host_tmux.snapshot_in_flight = false;
+            crate::multiplexer::MuxPanel::cancel(&mut self.host_tmux.mux.snapshot_task);
+            crate::multiplexer::MuxPanel::cancel(&mut self.host_tmux.mux.detail_task);
             self.host_tmux.mux.snapshot_running = None;
             self.host_tmux.mux.snapshot_pending = None;
             self.host_tmux.mux.detail_running = None;

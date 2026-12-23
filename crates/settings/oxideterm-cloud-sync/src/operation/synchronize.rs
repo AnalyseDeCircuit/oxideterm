@@ -404,13 +404,15 @@ impl PreparedSync {
             .conflicts
             .into_iter()
             .map(|conflict| {
+                let name_field = SyncField {
+                    resource: conflict.field.resource.clone(),
+                    group: "name".into(),
+                };
                 let name = self
                     .local
                     .effective
-                    .get(&SyncField {
-                        resource: conflict.field.resource.clone(),
-                        group: "name".into(),
-                    })
+                    .get(&name_field)
+                    .or(replica.unambiguous_value(&name_field)?)
                     .and_then(|value| value.decode::<String>().ok());
                 let current = conflict.candidates.iter().position(|candidate| {
                     replica.candidate_value(candidate) == self.preview_values.get(&conflict.field)

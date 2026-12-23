@@ -27,10 +27,10 @@ impl HostToolsEntity {
             );
         }
 
-        let selected_connection_id = self.selected_connection_id_owned();
-        let selected_id = selected_connection_id
-            .as_deref()
-            .unwrap_or(connections[0].connection_id.as_str());
+        let Some(selected_connection_id) = self.selected_connection_id_owned() else {
+            return div().into_any_element();
+        };
+        let selected_id = selected_connection_id.as_str();
         let snapshot = self.package_snapshot_for(selected_id);
         let rows = snapshot
             .as_ref()
@@ -71,24 +71,13 @@ impl HostToolsEntity {
                     .gap_2()
                     .border_b_1()
                     .border_color(rgba((tokens.ui.border << 8) | MONITOR_BORDER_ALPHA))
-                    .child(self.render_connection_switcher(
-                        &connections,
-                        selected_id,
-                        !snapshot_in_flight,
-                        tokens,
-                        mono_font_family.clone(),
-                        selectable_text,
-                        cx,
-                    ))
                     .child(self.render_host_package_search(&search_ime, tokens, i18n, cx))
                     .child(self.render_host_package_filter_row(snapshot, tokens, i18n, cx))
                     .child(self.render_host_package_status_row(
                         rows.len(),
-                        selected_id.to_string(),
                         status.clone(),
                         tokens,
                         i18n,
-                        cx,
                     )),
             )
             .child(self.render_host_package_list(
@@ -225,11 +214,9 @@ impl HostToolsEntity {
     fn render_host_package_status_row(
         &self,
         visible_count: usize,
-        selected_id: String,
         status: ResourcePackageStatus,
         tokens: &ThemeTokens,
         i18n: &I18n,
-        cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = tokens.ui;
         let capability_label = match status {
@@ -257,32 +244,6 @@ impl HostToolsEntity {
                 i18n.t("sidebar.host_packages.count_suffix"),
                 capability_label
             )))
-            .child(host_tools_tooltip_icon_button(
-                tokens,
-                "lucide/refresh-cw.svg",
-                13.0,
-                rgb(theme.text),
-                oxideterm_gpui_ui::button::IconButtonOptions {
-                    size: 24.0,
-                    disabled: self.package_snapshot_in_flight(),
-                    has_background: true,
-                    background: Some(rgb(theme.bg_hover)),
-                    hover_background: Some(rgb(theme.bg_panel)),
-                    idle_opacity: 1.0,
-                    ..oxideterm_gpui_ui::button::IconButtonOptions::compact(24.0)
-                },
-                i18n.t("sidebar.host_packages.actions.refresh"),
-                "host-package-refresh",
-                true,
-                cx.listener(move |host_tools, _event, _window, cx| {
-                    host_tools.request_package_snapshot_from_ui(
-                        selected_id.clone(),
-                        HostSnapshotFeedback::Toast,
-                        cx,
-                    );
-                    cx.stop_propagation();
-                }),
-            ))
             .into_any_element()
     }
 
@@ -964,29 +925,6 @@ impl HostToolsEntity {
             self.package_filter() as u8
         );
         self.sync_package_list_signatures(&identity, &signatures);
-    }
-
-    fn request_package_snapshot_from_ui(
-        &mut self,
-        connection_id: String,
-        feedback: HostSnapshotFeedback,
-        cx: &mut Context<Self>,
-    ) {
-        let (Some(runtime), Some(messages)) =
-            (self.lifecycle_runtime.clone(), self.messages.as_ref())
-        else {
-            return;
-        };
-        for notice in self.request_package_snapshot(
-            connection_id,
-            feedback,
-            self.monitoring.packages_enabled,
-            runtime,
-            messages.package_unknown_error.clone(),
-            cx,
-        ) {
-            cx.emit(HostToolsEvent::ShowNotice(notice));
-        }
     }
 
     fn open_package_uninstall_confirm(

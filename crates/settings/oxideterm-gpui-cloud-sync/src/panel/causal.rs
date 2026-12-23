@@ -1,4 +1,5 @@
 use super::*;
+use oxideterm_cloud_sync::sync_v3::HostToolField;
 
 impl CloudSyncPageRenderer {
     pub(super) fn render_causal_preview(
@@ -75,10 +76,26 @@ impl CloudSyncPageRenderer {
         }
         for (index, conflict) in summary.conflicts.iter().enumerate() {
             let preview = previews.get(index);
+            let preference = conflict.field.host_tool_field().ok().flatten();
             let resource_name = preview
                 .and_then(|preview| preview.name.clone())
+                .or_else(|| preference.map(|_| conflict.field.resource.id.clone()))
                 .unwrap_or_else(|| self.i18n.t("plugin.cloud_sync.causal.configuration"));
-            let field_label = if conflict.field.is_presence() {
+            let field_label = if let Some(field) = preference {
+                let (tool, label) = match field {
+                    HostToolField::Enabled(tool) => {
+                        (tool, "sidebar.host_tools_polling.enabled_field")
+                    }
+                    HostToolField::IntervalSecs(tool) => {
+                        (tool, "sidebar.host_tools_polling.interval_field")
+                    }
+                };
+                format!(
+                    "{} · {}",
+                    self.i18n.t(tool.panel_label_key()),
+                    self.i18n.t(label)
+                )
+            } else if conflict.field.is_presence() {
                 self.i18n.t("plugin.cloud_sync.causal.field_presence")
             } else {
                 conflict.field.group.clone()
@@ -119,7 +136,18 @@ impl CloudSyncPageRenderer {
                     .and_then(|preview| preview.candidates.get(candidate))
                     .and_then(|value| value.as_ref())
                     .map(|value| {
-                        if conflict.field.is_presence() {
+                        if preference.is_some() {
+                            match value.as_str() {
+                                "" => self.i18n.t("sidebar.host_tools_polling.inherit"),
+                                "true" => self.i18n.t("common.enabled"),
+                                "false" => self.i18n.t("common.disabled"),
+                                "0" => self.i18n.t("sidebar.host_tools_polling.manual"),
+                                seconds => self.i18n_replace(
+                                    "sidebar.host_tools_polling.interval",
+                                    &[("seconds", seconds.to_owned())],
+                                ),
+                            }
+                        } else if conflict.field.is_presence() {
                             self.i18n.t(if value.as_str() == "true" {
                                 "plugin.cloud_sync.causal.keep"
                             } else {

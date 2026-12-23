@@ -105,6 +105,15 @@ impl SyncReplica {
             .and_then(|digest| self.values.get(digest))
     }
 
+    /// An unresolved new profile lacks a local record, but may already have a unique name.
+    pub(crate) fn unambiguous_value(&self, field: &SyncField) -> Result<Option<&FieldValue>> {
+        let candidates = self.candidates(&field.key()?)?;
+        if distinct_values(&candidates) != 1 {
+            return Ok(None);
+        }
+        Ok(self.candidate_value(&candidates[0]))
+    }
+
     /// Compare against what actually reached the domain stores, not the CRDT's
     /// arbitrary displayed winner. Otherwise retained local conflicts become writes.
     pub fn capture_local(
@@ -348,6 +357,7 @@ impl SyncReplica {
         }
         for key in self.document.keys(ROOT) {
             let field = SyncField::from_key(&key)?;
+            let preference = field.host_tool_field()?;
             for candidate in self.candidates(&key)? {
                 if let Some(digest) = &candidate.value_digest {
                     let value = self
@@ -356,6 +366,8 @@ impl SyncReplica {
                         .ok_or_else(|| anyhow::anyhow!("Cloud sync value is missing"))?;
                     if field.is_presence() {
                         value.decode::<bool>()?;
+                    } else if let Some(preference) = preference {
+                        preference.decode(value)?;
                     }
                 } else if field.is_presence() {
                     bail!("Invalid sync record presence");

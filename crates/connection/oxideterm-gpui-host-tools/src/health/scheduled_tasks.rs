@@ -34,10 +34,10 @@ impl HostToolsEntity {
             );
         }
 
-        let selected_connection_id = self.selected_connection_id_owned();
-        let selected_id = selected_connection_id
-            .as_deref()
-            .unwrap_or(connections[0].connection_id.as_str());
+        let Some(selected_connection_id) = self.selected_connection_id_owned() else {
+            return div().into_any_element();
+        };
+        let selected_id = selected_connection_id.as_str();
         let snapshot = self.schedule_snapshot_for(selected_id);
         let rows = snapshot
             .as_ref()
@@ -77,15 +77,6 @@ impl HostToolsEntity {
                     .gap_2()
                     .border_b_1()
                     .border_color(rgba((tokens.ui.border << 8) | MONITOR_BORDER_ALPHA))
-                    .child(self.render_connection_switcher(
-                        &connections,
-                        selected_id,
-                        !self.schedule_snapshot_in_flight(),
-                        tokens,
-                        mono_font_family.clone(),
-                        selectable_text,
-                        cx,
-                    ))
                     .child(self.render_host_schedule_search(&search_ime, tokens, i18n, cx))
                     .child(self.render_host_schedule_filter_row(tokens, i18n, cx))
                     .child(self.render_host_schedule_status_row(
@@ -305,76 +296,44 @@ impl HostToolsEntity {
                 i18n.t("sidebar.host_schedules.count_suffix"),
                 capability_label
             )))
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(host_tools_tooltip_icon_button(
-                        tokens,
-                        "lucide/terminal.svg",
-                        13.0,
-                        rgb(theme.text),
-                        oxideterm_gpui_ui::button::IconButtonOptions {
-                            size: 24.0,
-                            has_background: true,
-                            background: Some(rgb(theme.bg_hover)),
-                            hover_background: Some(rgb(theme.bg_panel)),
-                            idle_opacity: 1.0,
-                            ..oxideterm_gpui_ui::button::IconButtonOptions::compact(24.0)
-                        },
-                        i18n.t("sidebar.host_schedules.actions.diagnostic"),
-                        "host-schedule-diagnostic",
-                        true,
-                        cx.listener({
-                            let selected_id = selected_id.clone();
-                            let title = i18n.t("sidebar.host_schedules.diagnostic_title");
-                            let opened_notice =
-                                i18n.t("sidebar.host_schedules.toast.diagnostic_opened");
-                            let missing_notice =
-                                i18n.t("sidebar.host_schedules.toast.exec_terminal_missing");
-                            move |host_tools, _event, window, cx| {
-                                host_tools.dispatch_schedule_diagnostic_terminal(
-                                    selected_id.clone(),
-                                    title.clone(),
-                                    opened_notice.clone(),
-                                    missing_notice.clone(),
-                                    window,
-                                    cx,
-                                );
-                                cx.stop_propagation();
-                            }
-                        }),
-                    ))
-                    .child(host_tools_tooltip_icon_button(
-                        tokens,
-                        "lucide/refresh-cw.svg",
-                        13.0,
-                        rgb(theme.text),
-                        oxideterm_gpui_ui::button::IconButtonOptions {
-                            size: 24.0,
-                            disabled: self.schedule_snapshot_in_flight(),
-                            has_background: true,
-                            background: Some(rgb(theme.bg_hover)),
-                            hover_background: Some(rgb(theme.bg_panel)),
-                            idle_opacity: 1.0,
-                            ..oxideterm_gpui_ui::button::IconButtonOptions::compact(24.0)
-                        },
-                        i18n.t("sidebar.host_schedules.actions.refresh"),
-                        "host-schedule-refresh",
-                        true,
-                        cx.listener(move |host_tools, _event, _window, cx| {
-                            // Snapshot refresh is an Entity-owned worker transition.
-                            host_tools.request_schedule_snapshot_from_view(
+            .child(div().flex_none().flex().items_center().gap_1().child(
+                host_tools_tooltip_icon_button(
+                    tokens,
+                    "lucide/terminal.svg",
+                    13.0,
+                    rgb(theme.text),
+                    oxideterm_gpui_ui::button::IconButtonOptions {
+                        size: 24.0,
+                        has_background: true,
+                        background: Some(rgb(theme.bg_hover)),
+                        hover_background: Some(rgb(theme.bg_panel)),
+                        idle_opacity: 1.0,
+                        ..oxideterm_gpui_ui::button::IconButtonOptions::compact(24.0)
+                    },
+                    i18n.t("sidebar.host_schedules.actions.diagnostic"),
+                    "host-schedule-diagnostic",
+                    true,
+                    cx.listener({
+                        let selected_id = selected_id.clone();
+                        let title = i18n.t("sidebar.host_schedules.diagnostic_title");
+                        let opened_notice =
+                            i18n.t("sidebar.host_schedules.toast.diagnostic_opened");
+                        let missing_notice =
+                            i18n.t("sidebar.host_schedules.toast.exec_terminal_missing");
+                        move |host_tools, _event, window, cx| {
+                            host_tools.dispatch_schedule_diagnostic_terminal(
                                 selected_id.clone(),
-                                HostSnapshotFeedback::Toast,
+                                title.clone(),
+                                opened_notice.clone(),
+                                missing_notice.clone(),
+                                window,
                                 cx,
                             );
                             cx.stop_propagation();
-                        }),
-                    )),
-            )
+                        }
+                    }),
+                ),
+            ))
             .into_any_element()
     }
 

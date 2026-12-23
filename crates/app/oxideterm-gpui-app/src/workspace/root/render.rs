@@ -651,7 +651,14 @@ impl WorkspaceApp {
                 cx.stop_propagation();
                 return;
             }
-            if this.audit.read(cx).owns_keyboard(window) {
+            if this.audit.read(cx).owns_keyboard(window)
+                || this
+                    .host_tools_panel
+                    .read(cx)
+                    .toolbar()
+                    .read(cx)
+                    .owns_keyboard(window)
+            {
                 return;
             }
             if this.search_editor_focused(window, cx) {

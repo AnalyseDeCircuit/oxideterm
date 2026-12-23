@@ -87,7 +87,7 @@ impl MuxPanel {
     /// Stops the capture behind one slot when its request is superseded. The
     /// delivery of an aborted task never reaches the panel, so the slot it
     /// held is already free for the replacement request.
-    fn cancel(task: &mut Option<HostCaptureTask>) {
+    pub(crate) fn cancel(task: &mut Option<HostCaptureTask>) {
         if let Some(task) = task.take() {
             task.abort();
         }
@@ -274,7 +274,9 @@ impl HostToolsEntity {
         self.host_tmux.mux.detail_failed.clear();
         MuxPanel::cancel(&mut self.host_tmux.mux.detail_task);
         self.host_tmux.mux.detail_running = None;
+        let success = snapshot.status == MuxStatus::Available;
         self.host_tmux.mux.snapshot = Some(snapshot);
+        self.record_poll_result(ContextSidebarTool::Tmux, &connection_id, success, cx);
         self.host_tmux.mux.sessions_refreshed_ms = Some(mux_now_ms());
         if !keep_expanded {
             self.host_tmux.mux.session = None;
@@ -592,11 +594,15 @@ impl HostToolsEntity {
         self.host_tmux.mux.action_running = None;
         self.host_tmux.mux.action_task = None;
         let MuxActionDelivery { request, result } = delivery;
-        cx.emit(HostToolsEvent::ShowNotice(match result {
-            Ok(true) => HostToolsNotice::MuxActionSucceeded {
+        let Some(succeeded) = Self::confirmed_action_outcome(result, cx) else {
+            return;
+        };
+        cx.emit(HostToolsEvent::ShowNotice(if succeeded {
+            HostToolsNotice::MuxActionSucceeded {
                 target_label: request.target_label,
-            },
-            Ok(false) | Err(()) => HostToolsNotice::MuxActionFailed,
+            }
+        } else {
+            HostToolsNotice::MuxActionFailed
         }));
         // Sample the mutated connection only while this tool is what the user
         // is looking at and still showing that connection; a hidden, switched
@@ -607,7 +613,7 @@ impl HostToolsEntity {
             && self.host_tmux.mux.provider.is_some()
             && self.host_tmux.mux.host == request.connection_id
         {
-            self.refresh_mux_sessions(request.connection_id, HostSnapshotFeedback::Silent, cx);
+            self.request_active_tool_snapshot(HostSnapshotFeedback::Silent, cx);
         }
         cx.notify();
     }

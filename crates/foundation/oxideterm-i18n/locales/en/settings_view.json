@@ -1434,8 +1434,8 @@
         "never": "Never remove automatically"
       },
       "host_tools": {
-        "title": "Host Tools Polling",
-        "description": "Configure polling intervals independently for each host monitor and diagnostic tool. Intervals slow down automatically while the window is inactive.",
+        "title": "Host Tool Defaults",
+        "description": "Choose which tools are enabled by default and how often they refresh. Override these settings per host in the sidebar.",
         "monitor_interval": "System Monitor",
         "monitor_interval_hint": "Sampling interval for CPU, memory, network, and disk usage.",
         "gpu_interval": "GPU / NPU Monitor",
@@ -1443,7 +1443,7 @@
         "processes_interval": "Processes",
         "processes_interval_hint": "Sampling interval for the live process table.",
         "container_interval": "Containers",
-        "container_interval_hint": "Background refresh interval for Docker, Podman, and nerdctl containers.",
+        "container_interval_hint": "Container list refresh interval while the Containers tool is visible.",
         "services_interval": "Services",
         "services_interval_hint": "Optional auto-refresh interval while the Services panel is visible.",
         "logs_interval": "Logs",
@@ -1452,7 +1452,7 @@
         "ports_interval_hint": "Optional auto-refresh interval while the Ports panel is visible.",
         "filesystems_interval": "Filesystems",
         "filesystems_interval_hint": "Optional auto-refresh interval while the Filesystems panel is visible.",
-        "manual": "Off (Manual)",
+        "manual": "Manual",
         "seconds": "Every {{seconds}}s"
       },
       "idle_timeout": {

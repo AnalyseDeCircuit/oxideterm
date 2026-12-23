@@ -933,6 +933,8 @@ pub struct NewConnectionForm {
     pub discovery_origin: Option<oxideterm_discovery::DiscoveryOrigin>,
     #[cfg(not(target_family = "wasm"))]
     pub saved_identity: Option<oxideterm_connections::SavedSshIdentity>,
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) host_tool_source_node: Option<oxideterm_ssh::NodeId>,
     pub tunnel_target_host: String,
     pub tunnel_target_port: String,
     pub shared_credential_id: Option<String>,
@@ -1807,6 +1809,8 @@ impl Default for NewConnectionForm {
             discovery_origin: None,
             #[cfg(not(target_family = "wasm"))]
             saved_identity: None,
+            #[cfg(not(target_family = "wasm"))]
+            host_tool_source_node: None,
             field_focused: true,
             focused_field: NewConnectionField::Name,
             selected_field: None,

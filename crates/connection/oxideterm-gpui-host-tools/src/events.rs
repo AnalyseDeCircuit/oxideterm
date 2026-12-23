@@ -72,17 +72,22 @@ pub enum HostToolsWindowIntent {
     /// Resets the shared confirmation focus before showing an Entity-owned
     /// multiplexer action, so a stale keyboard focus cannot confirm it.
     PrepareMuxConfirm,
-    /// Persists a Host Tools monitoring toggle while the Entity owns its UI.
-    SetMonitoringEnabled {
+    /// A delayed menu action must never be applied to a different connection or owner.
+    UpdatePreference {
+        connection_id: String,
+        config_id: Option<String>,
         tool: ContextSidebarTool,
-        enabled: bool,
+        change: oxideterm_settings::HostToolChange,
     },
-    /// Persists a Host Tools polling interval; the settings observer restarts
-    /// or cancels the corresponding sampler/timer.
-    SetSamplingInterval {
-        tool: ContextSidebarTool,
-        secs: u64,
-    },
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct HostToolRefreshState {
+    pub busy: bool,
+    pub failures: u32,
+    pub retry_after_secs: u64,
+    pub stopped: bool,
+    pub partial_stop: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -94,6 +99,7 @@ pub enum ScheduleActionNoticeKind {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum HostToolsNotice {
+    ActionOutcomeUnknown,
     RedisKeyCopied {
         key: String,
     },
@@ -284,6 +290,26 @@ pub enum HostToolsNotice {
 }
 
 impl EventEmitter<HostToolsEvent> for HostToolsEntity {}
+
+impl HostToolsEntity {
+    // Call only after matching the submitted action and releasing its slot.
+    // A lost response cannot tell us whether the remote command took effect.
+    pub(crate) fn confirmed_action_outcome<T>(
+        result: Result<T, ()>,
+        cx: &mut Context<Self>,
+    ) -> Option<T> {
+        match result {
+            Ok(value) => Some(value),
+            Err(()) => {
+                cx.emit(HostToolsEvent::ShowNotice(
+                    HostToolsNotice::ActionOutcomeUnknown,
+                ));
+                cx.notify();
+                None
+            }
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {

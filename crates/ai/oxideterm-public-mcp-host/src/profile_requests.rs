@@ -21,7 +21,7 @@ impl PublicMcpHost {
         remove: impl FnOnce(&mut ConnectionStore, ConsoleProfile, &str) -> Result<bool, String>,
     ) -> Result<StoreEffect, DomainRequest> {
         let mut changed = false;
-        let refresh = matches!(&request.call, PublicToolCall::SaveConnection(_));
+        let mut refresh = matches!(&request.call, PublicToolCall::SaveConnection(_));
         match &request.call {
             PublicToolCall::SaveConnection(_) => {
                 self.handle_public_mcp_save_connection(request, store, || changed = true)
@@ -32,6 +32,8 @@ impl PublicMcpHost {
                 || changed = true,
                 |store, key| {
                     if let Some(id) = key.strip_prefix(CONNECTION_KEY_SSH_PREFIX) {
+                        // Live nodes retain their tool preferences without the deleted owner.
+                        refresh = true;
                         return store.delete(id).map_err(public_store_error);
                     }
                     if let Some(id) = key.strip_prefix(CONNECTION_KEY_DESKTOP_PREFIX) {

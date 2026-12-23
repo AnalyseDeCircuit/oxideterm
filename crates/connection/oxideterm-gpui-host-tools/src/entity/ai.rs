@@ -1,6 +1,41 @@
 use super::*;
 
 impl HostToolsEntity {
+    fn ai_tool_allowed(&self, id: &str, resource: &str) -> bool {
+        #[cfg(not(target_family = "wasm"))]
+        if let HostBackend::Desktop(host) = &self.backend
+            && !host.connection_allows_host_tools(id)
+        {
+            return false;
+        }
+        let mut settings = self.global_monitoring().clone();
+        if self.selected_connection_id() == Some(id) {
+            settings = self.monitoring.clone();
+        } else if self.is_local_target(id) {
+            self.preferences.local.apply_to(&mut settings);
+        } else {
+            #[cfg(not(target_family = "wasm"))]
+            if let HostBackend::Desktop(host) = &self.backend
+                && let Some((_, overrides)) = host.preferences(id)
+            {
+                overrides.apply_to(&mut settings);
+            }
+        }
+        match resource {
+            "overview" => settings.monitor_enabled,
+            "process" | "processes" => settings.processes_enabled,
+            "service" | "services" => settings.services_enabled,
+            "containers" | "docker" => settings.docker_enabled,
+            "schedule" | "schedules" => settings.schedules_enabled,
+            "logs" => settings.logs_enabled,
+            "ports" => settings.ports_enabled,
+            "filesystems" => settings.filesystems_enabled,
+            "packages" => settings.packages_enabled,
+            "tmux" => settings.tmux_enabled,
+            _ => false,
+        }
+    }
+
     pub fn execute_ai_action(
         &mut self,
         connection_id: String,
@@ -10,6 +45,9 @@ impl HostToolsEntity {
         value: Option<&str>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        if !self.ai_tool_allowed(&connection_id, resource) {
+            return Err("The requested Host Tool is disabled".into());
+        }
         let runtime = self
             .lifecycle_runtime
             .clone()
@@ -187,6 +225,11 @@ impl HostToolsEntity {
     }
 
     pub fn ai_snapshot(&self, connection_id: &str, resource: &str) -> serde_json::Value {
+        if !self.ai_tool_allowed(connection_id, resource)
+            || self.selected_connection_id() != Some(connection_id)
+        {
+            return serde_json::Value::Null;
+        }
         let latest_metrics = self
             .profiler_current(connection_id)
             .and_then(|(metrics, _)| metrics);
@@ -198,7 +241,21 @@ impl HostToolsEntity {
         > = None;
         match resource {
             "overview" => latest_metrics
-                .map(|metrics| serde_json::to_value(metrics).unwrap_or_default())
+                .map(|mut metrics| {
+                    if !self.monitoring.gpu_enabled {
+                        metrics.gpus.clear();
+                    }
+                    if !self.monitoring.docker_enabled {
+                        metrics.docker = Default::default();
+                    }
+                    if !self.monitoring.processes_enabled {
+                        metrics.top_processes.clear();
+                    }
+                    if !self.monitoring.services_enabled {
+                        metrics.services = Default::default();
+                    }
+                    serde_json::to_value(metrics).unwrap_or_default()
+                })
                 .unwrap_or(serde_json::Value::Null),
             "processes" => latest_metrics
                 .map(|metrics| serde_json::to_value(metrics.top_processes).unwrap_or_default())
@@ -294,113 +351,36 @@ impl HostToolsEntity {
         resource: &str,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(runtime) = self.lifecycle_runtime.clone() else {
+        if self.selected_connection_id() != Some(&connection_id)
+            || !self.visibility.sidebar_is_visible()
+            || !self.ai_tool_allowed(&connection_id, resource)
+            || !self.snapshot_allowed(false)
+        {
             return false;
+        }
+        let config = self.effective_sampling_config();
+        use ContextSidebarTool::*;
+        let active = match resource {
+            "overview" => config.system,
+            "docker" => config.docker,
+            "containers" => config.containers,
+            "processes" => config.processes,
+            "services" => self.active_tool() == Services,
+            "tmux" => self.active_tool() == Tmux,
+            "ports" => self.active_tool() == Ports,
+            "filesystems" => self.active_tool() == Filesystems,
+            "packages" => self.active_tool() == Packages,
+            "schedules" => self.active_tool() == Schedules,
+            "logs" => self.active_tool() == Logs,
+            _ => false,
         };
-        let Some(messages) = self.messages.clone() else {
+        if !active {
             return false;
-        };
+        }
         match resource {
-            "containers" | "overview" | "processes" | "docker" => {
-                let config = self.effective_sampling_config();
-                if self.selected_connection_id() != Some(connection_id.as_str())
-                    || !match resource {
-                        "containers" => config.containers,
-                        "processes" => config.processes,
-                        "docker" => config.docker,
-                        _ => config.system,
-                    }
-                {
-                    return false;
-                }
-                if config.containers {
-                    return self.request_container_sampling_refresh(&connection_id);
-                }
-                self.request_profiler_refresh(connection_id, cx);
-            }
-            "services" => {
-                self.request_service_snapshot(
-                    connection_id,
-                    runtime,
-                    messages.service_connection_missing,
-                    messages.service_action_failed,
-                    cx,
-                );
-            }
-            "tmux" => {
-                for notice in self.request_tmux_snapshot(
-                    connection_id,
-                    HostSnapshotFeedback::Silent,
-                    String::new(),
-                    messages.tmux_unknown_error,
-                    messages.tmux_unavailable,
-                    runtime,
-                    cx,
-                ) {
-                    cx.emit(HostToolsEvent::ShowNotice(notice));
-                }
-            }
-            "ports" => {
-                for notice in self.request_port_snapshot(
-                    connection_id,
-                    HostSnapshotFeedback::Silent,
-                    true,
-                    runtime,
-                    messages.port_unknown_error,
-                    cx,
-                ) {
-                    cx.emit(HostToolsEvent::ShowNotice(notice));
-                }
-            }
-            "filesystems" => {
-                for notice in self.request_filesystem_snapshot(
-                    connection_id,
-                    HostSnapshotFeedback::Silent,
-                    true,
-                    runtime,
-                    messages.filesystem_unknown_error,
-                    cx,
-                ) {
-                    cx.emit(HostToolsEvent::ShowNotice(notice));
-                }
-            }
-            "packages" => {
-                for notice in self.request_package_snapshot(
-                    connection_id,
-                    HostSnapshotFeedback::Silent,
-                    true,
-                    runtime,
-                    messages.package_unknown_error,
-                    cx,
-                ) {
-                    cx.emit(HostToolsEvent::ShowNotice(notice));
-                }
-            }
-            "schedules" => {
-                for notice in self.request_schedule_snapshot(
-                    connection_id,
-                    HostSnapshotFeedback::Silent,
-                    true,
-                    runtime,
-                    messages.schedule_unknown_error,
-                    cx,
-                ) {
-                    cx.emit(HostToolsEvent::ShowNotice(notice));
-                }
-            }
-            "logs" => {
-                for notice in self.request_log_snapshot(
-                    connection_id,
-                    HostSnapshotFeedback::Silent,
-                    self.monitoring.logs_enabled,
-                    runtime,
-                    messages.log_unknown_error,
-                    cx,
-                ) {
-                    cx.emit(HostToolsEvent::ShowNotice(notice));
-                }
-            }
-            _ => return false,
+            "containers" => return self.request_container_sampling_refresh(&connection_id),
+            "overview" | "docker" | "processes" => self.request_profiler_refresh(connection_id, cx),
+            _ => self.request_active_tool_snapshot(HostSnapshotFeedback::Silent, cx),
         }
         true
     }

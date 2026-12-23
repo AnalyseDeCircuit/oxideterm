@@ -261,6 +261,47 @@ impl PublicMcpHost {
     }
 }
 
+#[test]
+fn host_tools_partial_ssh_update_preserves_disabled_access_and_tool_preferences() {
+    use oxideterm_settings::{HostToolChange, HostToolId};
+    use serde_json::json;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("connections.json");
+    let mut store = oxideterm_connections::ConnectionStore::load(&path).unwrap();
+    let profile = |tools: serde_json::Value| {
+        serde_json::from_value(json!({
+            "kind": "ssh", "name": "Build", "host": "build.test", "username": "ops",
+            "auth": {"kind": "agent"}, "sshTools": tools,
+        }))
+        .unwrap()
+    };
+    let key = save_profile(&mut store, None, &profile(json!({"host_tools": false}))).unwrap();
+    let id = key.strip_prefix(CONNECTION_KEY_SSH_PREFIX).unwrap();
+    store
+        .set_host_tool_override(id, HostToolId::Gpu, HostToolChange::Enabled(Some(false)))
+        .unwrap();
+    save_profile(&mut store, Some(&key), &profile(json!({"sftp": false}))).unwrap();
+    let tools = store.get(id).unwrap().options.ssh_tools;
+    assert!(!tools.sftp);
+    assert!(!tools.host_tools);
+
+    save_profile(
+        &mut store,
+        Some(&key),
+        &profile(json!({"host_tools": true})),
+    )
+    .unwrap();
+    let persisted = oxideterm_connections::ConnectionStore::load_read_only(&path).unwrap();
+    let options = &persisted.get(id).unwrap().options;
+    assert!(options.ssh_tools.host_tools);
+    assert!(!options.ssh_tools.sftp);
+    assert_eq!(
+        options.host_tool_overrides.get(HostToolId::Gpu).enabled,
+        Some(false)
+    );
+}
+
 fn save_profile(
     store: &mut oxideterm_connections::ConnectionStore,
     existing_key: Option<&str>,
@@ -270,6 +311,9 @@ fn save_profile(
         PublicSavedConnectionProfile::Ssh(profile) => {
             let existing_id = typed_existing_id(existing_key, CONNECTION_KEY_SSH_PREFIX, "ssh")?;
             let existing = existing_id.and_then(|id| store.get(id));
+            let existing_tools = existing
+                .map(|connection| connection.options.ssh_tools)
+                .unwrap_or_default();
             let proxy_chain = profile
                 .proxy_chain
                 .iter()
@@ -351,14 +395,15 @@ fn save_profile(
                     ssh_tools: profile
                         .ssh_tools
                         .map(|tools| oxideterm_connections::ConnectionSshTools {
-                            sftp: tools.sftp,
-                            ide: tools.ide,
-                            port_forwarding: tools.port_forwarding,
-                            drill_down: tools.drill_down,
-                            host_tools: tools.host_tools,
+                            sftp: tools.sftp.unwrap_or(existing_tools.sftp),
+                            ide: tools.ide.unwrap_or(existing_tools.ide),
+                            port_forwarding: tools
+                                .port_forwarding
+                                .unwrap_or(existing_tools.port_forwarding),
+                            drill_down: tools.drill_down.unwrap_or(existing_tools.drill_down),
+                            host_tools: tools.host_tools.unwrap_or(existing_tools.host_tools),
                         })
-                        .or_else(|| existing.map(|connection| connection.options.ssh_tools))
-                        .unwrap_or_default(),
+                        .unwrap_or(existing_tools),
                 },
                 ssh_channel_strategy: match profile.ssh_channel_strategy {
                     PublicSshChannelStrategy::Multiplexed => SshChannelStrategy::Multiplexed,

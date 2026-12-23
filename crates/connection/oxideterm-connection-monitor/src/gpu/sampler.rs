@@ -16,7 +16,11 @@ use tokio::{
     time::Instant,
 };
 
-use crate::{ResourceSampleShell, ResourceSampler, shell_init_command};
+use crate::{
+    ProfilerRegistry, ResourceSampleShell, ResourceSampler,
+    sampling::{Outcome, SamplingSessions, SamplingTarget, SamplingWorker},
+    shell_init_command,
+};
 
 use super::provider::gpu_os_supported;
 use super::{
@@ -25,8 +29,6 @@ use super::{
     build_gpu_sample_command, clamp_gpu_interval_secs, parse_gpu_snapshot,
 };
 
-const GPU_MAX_CONSECUTIVE_FAILURES: u32 = 3;
-
 /// Owns one page-scoped GPU sampler and its cancellation path.
 pub struct GpuSamplingTask {
     interval_secs: u64,
@@ -34,6 +36,7 @@ pub struct GpuSamplingTask {
     stop_tx: Option<oneshot::Sender<()>>,
     background_throttled: Arc<AtomicBool>,
     cadence_wake: Arc<Notify>,
+    sessions: SamplingSessions,
     // Retain the worker handle for exactly as long as the page owns sampling.
     _task: JoinHandle<()>,
 }
@@ -45,6 +48,10 @@ impl GpuSamplingTask {
 
     pub fn interval_secs(&self) -> u64 {
         self.interval_secs
+    }
+
+    pub fn owns_update(&self, update: &GpuUpdate) -> bool {
+        self._task.id() == update.task_id && self.connection_id == update.connection_id
     }
 
     pub fn is_finished(&self) -> bool {
@@ -64,6 +71,8 @@ impl GpuSamplingTask {
 
     fn request_stop(&mut self) {
         if let Some(stop_tx) = self.stop_tx.take() {
+            self.sessions
+                .detach(&self.connection_id, &self.cadence_wake);
             let _ = stop_tx.send(());
         }
     }
@@ -102,36 +111,61 @@ pub fn start_gpu_sampling_on_with_interval(
     update_tx: mpsc::UnboundedSender<GpuUpdate>,
     runtime: Handle,
 ) -> GpuSamplingTask {
-    let interval_secs = clamp_gpu_interval_secs(interval_secs);
-    let (stop_tx, stop_rx) = oneshot::channel();
-    let background_throttled = Arc::new(AtomicBool::new(false));
-    let cadence_wake = Arc::new(Notify::new());
-    let task_connection_id = connection_id.clone();
-    let task_throttled = background_throttled.clone();
-    let task_cadence_wake = cadence_wake.clone();
-    let task = runtime.spawn(async move {
-        sample_loop(
-            task_connection_id,
-            interval_secs,
-            sampler,
-            os_type,
-            update_tx,
-            stop_rx,
-            task_throttled,
-            task_cadence_wake,
-        )
-        .await;
-    });
-    GpuSamplingTask {
-        interval_secs,
+    ProfilerRegistry::new().start_gpu_sampling_on_with_interval(
         connection_id,
-        stop_tx: Some(stop_tx),
-        background_throttled,
-        cadence_wake,
-        _task: task,
+        sampler,
+        os_type,
+        interval_secs,
+        update_tx,
+        runtime,
+    )
+}
+
+impl ProfilerRegistry {
+    pub fn start_gpu_sampling_on_with_interval(
+        &self,
+        connection_id: String,
+        sampler: Arc<dyn ResourceSampler>,
+        os_type: String,
+        interval_secs: u64,
+        update_tx: mpsc::UnboundedSender<GpuUpdate>,
+        runtime: Handle,
+    ) -> GpuSamplingTask {
+        let interval_secs = clamp_gpu_interval_secs(interval_secs);
+        let (stop_tx, stop_rx) = oneshot::channel();
+        let background_throttled = Arc::new(AtomicBool::new(self.background_throttled()));
+        let cadence_wake = Arc::new(Notify::new());
+        let task_connection_id = connection_id.clone();
+        let task_throttled = background_throttled.clone();
+        let worker = self
+            .sampling
+            .attach(&connection_id, SamplingTarget::Gpu, &cadence_wake);
+        let task = runtime.spawn(async move {
+            sample_loop(
+                task_connection_id,
+                interval_secs,
+                sampler,
+                os_type,
+                update_tx,
+                stop_rx,
+                task_throttled,
+                worker,
+            )
+            .await;
+        });
+        GpuSamplingTask {
+            interval_secs,
+            connection_id,
+            stop_tx: Some(stop_tx),
+            background_throttled,
+            cadence_wake,
+            sessions: self.sampling.clone(),
+            _task: task,
+        }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn sample_loop(
     connection_id: String,
     interval_secs: u64,
@@ -140,50 +174,56 @@ async fn sample_loop(
     update_tx: mpsc::UnboundedSender<GpuUpdate>,
     mut stop_rx: oneshot::Receiver<()>,
     background_throttled: Arc<AtomicBool>,
-    cadence_wake: Arc<Notify>,
+    worker: SamplingWorker,
 ) {
-    if !gpu_os_supported(&os_type) {
-        emit_snapshot(
-            &update_tx,
-            &connection_id,
-            GpuSnapshot {
-                timestamp_ms: now_ms(),
-                status: GpuSnapshotStatus::Unsupported,
-                devices: Vec::new(),
-                processes: Vec::new(),
-            },
-        );
-        return;
-    }
-
     let mut shell: Option<Box<dyn ResourceSampleShell>> = None;
     let command = build_gpu_sample_command(&os_type);
-    let interval = Duration::from_secs(interval_secs);
-    let mut consecutive_failures = 0_u32;
+    let interval = || {
+        Duration::from_secs(interval_secs)
+            * if background_throttled.load(Ordering::Acquire) {
+                3
+            } else {
+                1
+            }
+    };
     let mut last_started: Option<Instant> = None;
 
-    'sampling: loop {
-        if let Some(started) = last_started {
-            loop {
-                let base = if background_throttled.load(Ordering::Acquire) {
-                    interval.saturating_mul(3)
-                } else {
-                    interval
-                };
-                let delay = if consecutive_failures == 0 {
-                    base
-                } else {
-                    crate::profiler::retry_delay(base, consecutive_failures)
-                };
-                tokio::select! {
-                    biased;
-                    _ = &mut stop_rx => break 'sampling,
-                    _ = cadence_wake.notified() => continue,
-                    _ = tokio::time::sleep_until(started + delay) => break,
-                }
-            }
+    loop {
+        let normal = last_started.map_or(Duration::ZERO, |started| {
+            interval().saturating_sub(started.elapsed())
+        });
+        let wait = worker.wait(normal);
+        if wait == Duration::MAX {
+            break;
         }
-        last_started = Some(Instant::now());
+        if !wait.is_zero() {
+            tokio::select! {
+                biased;
+                _ = &mut stop_rx => break,
+                _ = worker.wake.notified() => {},
+                _ = tokio::time::sleep(wait) => {},
+            }
+            continue;
+        }
+        if worker.begin(Duration::from_secs(interval_secs)).is_none() {
+            break;
+        }
+        let started = Instant::now();
+        if !gpu_os_supported(&os_type) {
+            if worker.finish(Outcome::Unavailable, interval()).is_some() {
+                emit_snapshot(
+                    &update_tx,
+                    &connection_id,
+                    GpuSnapshot {
+                        timestamp_ms: now_ms(),
+                        status: GpuSnapshotStatus::Unsupported,
+                        devices: Vec::new(),
+                        processes: Vec::new(),
+                    },
+                );
+            }
+            break;
+        }
         // Opening a replacement channel is part of the same retry budget as reading it.
         let attempt = async {
             if shell.is_none() {
@@ -204,35 +244,39 @@ async fn sample_loop(
         let sampled = tokio::select! {
             biased;
             _ = &mut stop_rx => break,
-            result = attempt => result,
+            result = attempt => result.map(|output| parse_gpu_snapshot(&output, now_ms())),
+        };
+        let outcome = match &sampled {
+            Ok(snapshot) => match &snapshot.status {
+                GpuSnapshotStatus::Available => Outcome::Success,
+                GpuSnapshotStatus::Error(message) => Outcome::error(message),
+                GpuSnapshotStatus::Unknown => Outcome::Temporary,
+                _ => Outcome::Unavailable,
+            },
+            Err(error) => Outcome::error(error),
+        };
+        last_started = Some(
+            if outcome == Outcome::Success && started.elapsed() >= interval() {
+                Instant::now()
+            } else {
+                started
+            },
+        );
+        let Some(stopped) = worker.finish(outcome, interval()) else {
+            break;
         };
         match sampled {
-            Ok(output) => {
-                let snapshot = parse_gpu_snapshot(&output, now_ms());
-                let failed = matches!(snapshot.status, GpuSnapshotStatus::Error(_));
-                let complete = matches!(
-                    snapshot.status,
-                    GpuSnapshotStatus::Unavailable | GpuSnapshotStatus::NoDevices
-                );
-                emit_snapshot(&update_tx, &connection_id, snapshot);
-                if complete {
-                    break;
-                }
-                if !failed {
-                    consecutive_failures = 0;
-                    continue;
-                }
-            }
+            Ok(snapshot) => emit_snapshot(&update_tx, &connection_id, snapshot),
             Err(error) => emit_error(&update_tx, &connection_id, &error),
         }
-        consecutive_failures += 1;
-        if consecutive_failures >= GPU_MAX_CONSECUTIVE_FAILURES {
+        if stopped {
             break;
         }
-        if let Some(mut failed) = shell.take() {
+        if outcome != Outcome::Success
+            && let Some(mut failed) = shell.take()
+        {
             let _ = tokio::time::timeout(GPU_SAMPLE_TIMEOUT, failed.close()).await;
         }
-        last_started = Some(Instant::now());
     }
     if let Some(mut shell) = shell {
         let _ = tokio::time::timeout(GPU_SAMPLE_TIMEOUT, shell.close()).await;
@@ -274,6 +318,7 @@ fn emit_snapshot(
     snapshot: GpuSnapshot,
 ) {
     let _ = update_tx.send(GpuUpdate {
+        task_id: tokio::task::id(),
         connection_id: connection_id.to_string(),
         snapshot,
     });
@@ -354,7 +399,8 @@ mod tests {
     async fn repeated_read_errors_close_three_channels_and_stop() {
         let closes = Arc::new(AtomicUsize::new(0));
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let task = start_gpu_sampling_on_with_interval(
+        let registry = ProfilerRegistry::new();
+        let task = registry.start_gpu_sampling_on_with_interval(
             "gpu".into(),
             Arc::new(TestSampler {
                 close_count: closes.clone(),
@@ -367,17 +413,45 @@ mod tests {
             Handle::current(),
         );
         let start = tokio::time::Instant::now();
+        let mut last_update = None;
         for second in [0, 10, 30] {
             let update = rx.recv().await.unwrap();
+            assert!(task.owns_update(&update));
+            last_update = Some(update.clone());
             assert_eq!(
                 update.snapshot.status,
                 GpuSnapshotStatus::Error("closed".into())
             );
             assert_eq!(start.elapsed(), Duration::from_secs(second));
+            assert!(!registry.request_gpu_refresh("gpu"));
         }
         assert!(rx.recv().await.is_none());
         assert!(task.is_finished());
         assert_eq!(closes.load(Ordering::SeqCst), 3);
+        assert!(registry.request_reprobe("gpu", SamplingTarget::Gpu));
+        drop(task);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let task = registry.start_gpu_sampling_on_with_interval(
+            "gpu".into(),
+            Arc::new(TestSampler {
+                close_count: closes.clone(),
+                sample_count: Default::default(),
+                output: available_gpu_output(),
+            }),
+            "Linux".into(),
+            10,
+            tx,
+            Handle::current(),
+        );
+        assert!(!task.owns_update(&last_update.unwrap()));
+        let fresh = rx.recv().await.unwrap();
+        assert!(task.owns_update(&fresh));
+        assert_eq!(fresh.snapshot.status, GpuSnapshotStatus::Available);
+        assert_eq!(
+            registry.sampling_status("gpu", SamplingTarget::Gpu),
+            crate::SamplingStatus::default()
+        );
+        task.stop();
     }
 
     #[tokio::test]

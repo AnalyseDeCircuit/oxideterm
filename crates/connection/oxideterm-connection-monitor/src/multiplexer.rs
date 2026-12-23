@@ -21,7 +21,7 @@ use crate::herdr::{
 use crate::shell::{posix_shell_command, powershell_script, script_arg, windows_encoded_command};
 use zeroize::Zeroizing;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Multiplexer {
     Zellij,
     Herdr,

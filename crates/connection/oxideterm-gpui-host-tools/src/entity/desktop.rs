@@ -3,6 +3,7 @@ use super::*;
 pub(super) struct DesktopHost {
     pub(super) profiler_update_tx: tokio::sync::mpsc::Sender<()>,
     pub(super) registry: SshConnectionRegistry,
+    pub(super) page_transport: Option<(String, oxideterm_ssh::SshTransportIdentity)>,
     pub(super) profiler_transports:
         std::collections::HashMap<String, oxideterm_ssh::SshTransportIdentity>,
     /// Physical transport that should still own the container discovery marker.
@@ -24,6 +25,7 @@ impl DesktopHost {
         Self {
             profiler_update_tx,
             registry,
+            page_transport: None,
             profiler_transports: Default::default(),
             container_discovery_transport: None,
             ssh_consumer_context: None,
@@ -41,6 +43,15 @@ impl DesktopHost {
             managed_key_resolver,
         });
     }
+    pub(super) fn preferences(
+        &self,
+        id: &str,
+    ) -> Option<(Option<String>, oxideterm_settings::HostToolOverrides)> {
+        let router = &self.ssh_consumer_context.as_ref()?.node_router;
+        let node = router.node_id_for_connection(id)?;
+        router.runtime_store().host_tool_preferences(&node)
+    }
+
     pub(super) fn connection_allows_host_tools(&self, connection_id: &str) -> bool {
         connection_id == LOCAL_HOST_CONNECTION_ID
             || self.ssh_consumer_context.as_ref().is_none_or(|context| {

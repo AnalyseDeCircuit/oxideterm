@@ -1434,8 +1434,8 @@
         "never": "从不自动移除"
       },
       "host_tools": {
-        "title": "主机工具轮询",
-        "description": "为各项主机监控与观测工具分别设置轮询间隔；窗口非活跃时自动降频以减少远端探测。",
+        "title": "主机工具默认设置",
+        "description": "设置各工具的默认启用状态和采集间隔。可在侧栏为单台主机单独调整。",
         "monitor_interval": "系统监控",
         "monitor_interval_hint": "CPU、内存、网络与磁盘指标的采样间隔。",
         "gpu_interval": "GPU / NPU 监控",
@@ -1443,7 +1443,7 @@
         "processes_interval": "进程列表",
         "processes_interval_hint": "实时进程列表的采样间隔。",
         "container_interval": "容器列表",
-        "container_interval_hint": "Docker、Podman 与 nerdctl 容器清单的后台刷新间隔。",
+        "container_interval_hint": "容器工具可见时刷新容器清单的间隔。",
         "services_interval": "系统服务",
         "services_interval_hint": "系统服务面板可见时的可选自动轮询间隔。",
         "logs_interval": "系统日志",
@@ -1452,7 +1452,7 @@
         "ports_interval_hint": "端口监听面板可见时的可选自动轮询间隔。",
         "filesystems_interval": "文件系统",
         "filesystems_interval_hint": "文件系统面板可见时的可选自动轮询间隔。",
-        "manual": "关闭（手动刷新）",
+        "manual": "手动",
         "seconds": "每 {{seconds}} 秒"
       },
       "idle_timeout": {
