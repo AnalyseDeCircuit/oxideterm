@@ -22,9 +22,6 @@ impl WorkspaceApp {
         collapsed: bool,
         cx: &mut Context<Self>,
     ) {
-        if !collapsed && self.rails.right.overlay_open() {
-            self.dismiss_sidebar_overlay(cx);
-        }
         let was_collapsed = self.rails.left.collapsed();
         let generation = self.rails.left.set_collapsed(collapsed, &self.tokens);
         if !collapsed {
@@ -123,14 +120,20 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn dismiss_sidebar_overlay(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some((side, generation)) = self.rails.dismiss_overlay(&self.tokens) else {
-            return false;
-        };
-        if self.rails.rail(side).collapsed() {
-            self.schedule_rail_unmount(side, generation, cx);
+        let mut dismissed_any = false;
+        for (side, generation) in self
+            .rails
+            .dismiss_overlays(&self.tokens)
+            .into_iter()
+            .flatten()
+        {
+            dismissed_any = true;
+            if self.rails.rail(side).collapsed() {
+                self.schedule_rail_unmount(side, generation, cx);
+            }
+            self.sidebar_visibility_changed(side, cx);
         }
-        self.sidebar_visibility_changed(side, cx);
-        true
+        dismissed_any
     }
 
     pub(super) fn sidebar_visibility_changed(&mut self, side: RailSide, cx: &mut Context<Self>) {
@@ -176,9 +179,6 @@ impl WorkspaceApp {
     ) {
         if self.onboarding_disclaimer_locked() {
             return;
-        }
-        if self.rails.rail(side.opposite()).overlay_open() {
-            self.dismiss_sidebar_overlay(cx);
         }
         let generation = self.rails.rail_mut(side).toggle_whole(&self.tokens);
         if self.rails.rail(side).collapsed() {
@@ -497,9 +497,6 @@ impl WorkspaceApp {
             return false;
         }
 
-        if self.rails.left.overlay_open() {
-            self.dismiss_sidebar_overlay(cx);
-        }
         self.rails.context_panel = panel;
         self.rails.right.set_collapsed(false, &self.tokens);
         if panel == ContextSidebarPanel::Assistant {

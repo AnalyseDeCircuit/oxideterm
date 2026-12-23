@@ -59,9 +59,6 @@ impl Workspace {
         if close && side == RailSide::Left {
             self.session_sort_menu_open = false;
         }
-        if !close && self.rails.rail(side.opposite()).overlay_open() {
-            self.dismiss_sidebar_overlay(cx);
-        }
         let rail = self.rails.rail_mut(side);
         let generation = rail.set_collapsed(close, &self.tokens);
         if close && rail.mounted() {

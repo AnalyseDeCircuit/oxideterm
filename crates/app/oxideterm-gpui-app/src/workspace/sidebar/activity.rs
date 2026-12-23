@@ -585,9 +585,6 @@ impl ShellHost for WorkspaceApp {
             }
             ShellRequest::Pin(side) => {
                 if !self.settings_store.settings().sidebar_ui.zen_mode {
-                    if self.rails.rail(side.opposite()).overlay_open() {
-                        self.dismiss_sidebar_overlay(cx);
-                    }
                     let was_collapsed = self.rails.rail(side).collapsed();
                     self.rails.rail_mut(side).toggle_pin(&self.tokens);
                     match side {
@@ -682,7 +679,7 @@ mod tests {
             center.right()
         );
         ws.read_with(cx, |ws, _| {
-            assert_eq!(ws.rails.overlay(), Some(RailSide::Right))
+            assert!(ws.rails.left.overlay_open() && ws.rails.right.overlay_open());
         });
         let exit = cx.debug_bounds("zen-exit-tabbar-button").unwrap();
         cx.simulate_click(exit.center(), gpui::Modifiers::default());

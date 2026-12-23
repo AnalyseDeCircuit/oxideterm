@@ -900,10 +900,15 @@ impl WorkspaceRails {
         }
     }
 
-    pub fn dismiss_overlay(&mut self, tokens: &ThemeTokens) -> Option<(RailSide, u64)> {
-        let side = self.overlay()?;
-        let generation = self.rail_mut(side).toggle_whole(tokens);
-        Some((side, generation))
+    pub fn dismiss_overlays(&mut self, tokens: &ThemeTokens) -> [Option<(RailSide, u64)>; 2] {
+        let mut dismissed = [None, None];
+        for (slot, side) in dismissed.iter_mut().zip([RailSide::Left, RailSide::Right]) {
+            if self.rail(side).overlay_open() {
+                let generation = self.rail_mut(side).toggle_whole(tokens);
+                *slot = Some((side, generation));
+            }
+        }
+        dismissed
     }
 
     pub fn rail(&self, side: RailSide) -> &RailState {
@@ -927,7 +932,11 @@ impl WorkspaceRails {
             RailSide::Right => &self.left,
         };
         let reserved = if self.rail(side).floating {
-            0.
+            if other.overlay_open() {
+                other.overlay_width(tokens)
+            } else {
+                0.
+            }
         } else {
             m.min_main_width + other.occupied_width(tokens)
         };
@@ -962,6 +971,28 @@ impl WorkspaceRails {
         } else {
             1.
         };
+        let both_floating_open = self.left.overlay_open() && self.right.overlay_open();
+        let floating_scale = if both_floating_open {
+            let floating_remaining = (viewport - 2. * m.activity_bar_width).max(0.);
+            let floating_total: f32 = [&self.left, &self.right]
+                .into_iter()
+                .map(|rail| {
+                    let bar = if rail.side == RailSide::Left {
+                        m.activity_bar_width
+                    } else {
+                        0.
+                    };
+                    (responsive(rail.side, rail.preferred_width, viewport, tokens) - bar).max(0.)
+                })
+                .sum();
+            if floating_total > 0. {
+                (floating_remaining / floating_total).clamp(0., 1.)
+            } else {
+                1.
+            }
+        } else {
+            1.
+        };
         for rail in [&mut self.left, &mut self.right] {
             let mut width = responsive(rail.side, rail.preferred_width, viewport, tokens);
             let bar = if rail.side == RailSide::Left {
@@ -970,7 +1001,11 @@ impl WorkspaceRails {
                 0.
             };
             if rail.floating {
-                width = width.min((viewport - m.activity_bar_width + bar).max(0.));
+                if both_floating_open {
+                    width = bar + (width - bar) * floating_scale;
+                } else {
+                    width = width.min((viewport - m.activity_bar_width + bar).max(0.));
+                }
             } else if !rail.collapsed() {
                 width = bar + (width - bar) * scale;
             }
@@ -1429,7 +1464,9 @@ mod tests {
         restored.left.end_resize();
         assert_eq!(restored.left.overlay_generation(), Some(first));
         assert_eq!(restored.left.occupied_width(&tokens), 0.);
-        let (dismissed, dismiss_gen) = restored.dismiss_overlay(&tokens).unwrap();
+        let [Some((dismissed, dismiss_gen)), None] = restored.dismiss_overlays(&tokens) else {
+            panic!("expected left overlay to dismiss");
+        };
         assert_eq!(dismissed, RailSide::Left);
         assert_eq!(restored.overlay(), None);
         assert!(restored.left.overlay_mounted() && restored.left.rail_mounted());
@@ -1437,7 +1474,9 @@ mod tests {
         // Reopening mid-exit invalidates the pending unmount timer.
         assert!(!restored.left.finish_collapse(dismiss_gen));
         assert_ne!(restored.left.overlay_generation().unwrap(), first);
-        let (_, close_gen) = restored.dismiss_overlay(&tokens).unwrap();
+        let [Some((_, close_gen)), None] = restored.dismiss_overlays(&tokens) else {
+            panic!("expected left overlay to dismiss");
+        };
         assert!(restored.left.finish_collapse(close_gen));
         assert!(!restored.left.overlay_mounted() && !restored.left.rail_mounted());
         restored.left.toggle_whole(&tokens);
@@ -1449,15 +1488,25 @@ mod tests {
         assert_eq!(restored.overlay(), Some(RailSide::Left));
         restored.left.toggle_pin(&tokens);
         assert_eq!(restored.left.occupied_width(&tokens), 360.);
-        // Global floating toggle preserves per-side pinned collapse preferences.
+        // Global floating toggle preserves per-side pinned collapse preferences,
+        // and both floating overlays can stay open concurrently without overlapping.
         assert!(restored.toggle_floating(&tokens));
         assert!(restored.floating());
         assert_eq!(
             restored.left.occupied_width(&tokens) + restored.right.occupied_width(&tokens),
             0.
         );
+        restored.left.toggle_whole(&tokens);
         restored.right.toggle_whole(&tokens);
-        assert_eq!(restored.overlay(), Some(RailSide::Right));
+        assert!(restored.left.overlay_open() && restored.right.overlay_open());
+        restored.fit(500., &tokens);
+        assert!(
+            restored.left.overlay_width(&tokens) + restored.right.overlay_width(&tokens) <= 500.01
+        );
+        let dismissed = restored.dismiss_overlays(&tokens);
+        assert!(dismissed[0].is_some() && dismissed[1].is_some());
+        assert_eq!(restored.overlay(), None);
+        restored.fit(1400., &tokens);
         assert!(!restored.toggle_floating(&tokens));
         assert!(!restored.floating());
         assert_eq!(restored.left.occupied_width(&tokens), 360.);

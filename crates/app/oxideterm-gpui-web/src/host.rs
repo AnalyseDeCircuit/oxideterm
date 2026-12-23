@@ -588,11 +588,20 @@ impl Workspace {
     }
 
     pub(crate) fn dismiss_sidebar_overlay(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some((side, generation)) = self.rails.dismiss_overlay(&self.tokens) else {
+        let mut dismissed_any = false;
+        for (side, generation) in self
+            .rails
+            .dismiss_overlays(&self.tokens)
+            .into_iter()
+            .flatten()
+        {
+            dismissed_any = true;
+            if self.rails.rail(side).collapsed() {
+                self.schedule_rail_unmount(side, generation, cx);
+            }
+        }
+        if !dismissed_any {
             return false;
-        };
-        if self.rails.rail(side).collapsed() {
-            self.schedule_rail_unmount(side, generation, cx);
         }
         self.context_tools_menu = None;
         self.session_sort_menu_open = false;
@@ -2005,9 +2014,6 @@ impl ShellHost for Workspace {
             ShellRequest::Toggle(side) => {
                 if self.onboarding_locked() {
                     return;
-                }
-                if self.rails.rail(side.opposite()).overlay_open() {
-                    self.dismiss_sidebar_overlay(cx);
                 }
                 let generation = self.rails.rail_mut(side).toggle_whole(&self.tokens);
                 if self.rails.rail(side).collapsed() {
