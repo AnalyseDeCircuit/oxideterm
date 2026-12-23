@@ -35,7 +35,7 @@ OxideTerm es un cliente SSH nativo, gratuito y de código abierto para macOS, Wi
 - **Trae tus hosts contigo.** Importa desde `~/.ssh/config` o desde SecureCRT, Xshell, Termius, MobaXterm, WindTerm, Electerm, FinalShell y XTerminal, con vista previa antes de guardar.
 - **Funciona en todas partes y se conecta a todo.** macOS, Windows y Linux (x64, ARM64, RISC-V, LoongArch64), además de [iOS y Android](https://github.com/AnalyseDeCircuit/OxideTerm-mobile). SSH, SFTP, RDP/VNC/SPICE, Mosh, Eternal Terminal, Docker, serie, Telnet y BLE, desde servidores OpenSSH antiguos hasta KEX poscuántico y SM2/SM3/SM4 (GMSSL).
 - **Mantenimiento activo y actualizaciones frecuentes.**
-- **Poca memoria.** Dibujado en la GPU con [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui), el framework detrás de Zed. Sin Electron, sin WebView, sin GC. Unos 81 MB en reposo en macOS y 24 MB en Windows, con historial del terminal comprimido.
+- **Poca memoria.** Dibujado en la GPU con [GPUI](https://github.com/zed-industries/gpui), el framework detrás de Zed. Sin Electron, sin WebView, sin GC. Unos 81 MB en reposo en macOS y 24 MB en Windows, con historial del terminal comprimido.
 - **A tu gusto.** Temas independientes para la interfaz y el terminal, editor de temas integrado, efecto cristal esmerilado, fondos de imagen y vídeo, y hasta 16 paneles divididos por pestaña.
 - **Funciona sin conexión, IA opcional.** Un interruptor, o la opción `--offline`, desactiva las comprobaciones de actualizaciones, el historial de versiones y las solicitudes a la tienda de plugins, mientras las conexiones locales y de intranet siguen funcionando, ideal para redes aisladas. La IA permanece desactivada hasta que la actives. Sin cuenta ni telemetría, en ningún caso.
 - **Pensado para agentes de programación.** Claude Code y Codex se conectan por ACP, otras CLI de agentes se abren con un clic y, mediante MCP, los agentes pueden leer los terminales abiertos y conectarse a hosts con permisos revocables. Incluye skills `SKILL.md` y un IDE remoto integrado.
@@ -496,7 +496,7 @@ Gracias a todas las personas que ayudan a mejorar OxideTerm.
 OxideTerm utiliza estos proyectos de código abierto:
 
 - [russh](https://github.com/warp-tech/russh) y [aws-lc-rs](https://github.com/aws/aws-lc-rs): SSH y criptografía
-- [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui): interfaz acelerada por GPU de Zed
+- [GPUI](https://github.com/zed-industries/gpui): interfaz acelerada por GPU de Zed
 - [Alacritty](https://github.com/alacritty/alacritty): base de la pantalla, la PTY nativa y las pruebas de referencia del [motor de terminal de OxideTerm](../../crates/terminal/oxideterm-terminal-engine/UPSTREAM.md)
 - [portable-pty](https://github.com/wez/wezterm/tree/main/pty): intérpretes locales con ConPTY en Windows
 - [Tokio](https://tokio.rs): ejecución asíncrona
