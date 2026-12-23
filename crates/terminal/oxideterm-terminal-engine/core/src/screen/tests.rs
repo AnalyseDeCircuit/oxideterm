@@ -324,6 +324,43 @@ fn batch_ascii_lines_match_scalar_scrolling_history_and_style() {
 }
 
 #[test]
+fn rep_matches_literal_input_across_wide_wraps_styles_and_cluster_boundaries() {
+    let size = TermSize::new(7, 3);
+    for (prefix, ch, count) in [
+        ("abc界\r\x1b[4G\x1b[32m", 'x', 31),
+        ("\x1b[58;5;9m", '界', 17),
+        ("\x1b(0", 'q', 12),
+        ("abcde\r\x1b[4h", 'X', 3),
+        ("\x1b[?7l", '界', 9),
+        ("A", '\u{301}', 4),
+        ("", '🇺', 5),
+    ] {
+        let make = || {
+            let config = Config { unicode_width_policy: UnicodeWidthPolicy::Grapheme, ..Config::default() };
+            let mut term = Term::new(config, &size, VoidListener);
+            let mut parser = ansi::Processor::<ansi::StdSyncHandler>::new();
+            parser.advance(&mut term, prefix.as_bytes());
+            (parser, term)
+        };
+        let (mut parser, mut actual) = make();
+        let (_, mut expected) = make();
+        let wire = format!("{ch}\x1b[{count}b");
+        let mut observed = String::new();
+        parser.advance_inner(&mut actual, wire.as_bytes(), Some(&wire), &mut observed);
+        assert_eq!(observed, ch.to_string());
+        for _ in 0..=count { expected.input(ch); }
+        // A subsequent mark must attach to the last repeated glyph.
+        actual.input('\u{301}');
+        expected.input('\u{301}');
+        assert_eq!(actual.grid.cursor, expected.grid.cursor, "{ch:?}");
+        assert_eq!(actual.history_size(), expected.history_size());
+        for i in -(expected.history_size() as i32)..3 {
+            assert_eq!(actual.grid[Line(i)], expected.grid[Line(i)], "{ch:?} row {i}");
+        }
+    }
+}
+
+#[test]
 fn batch_sgr_records_preserve_erase_colors_boundaries_and_rep() {
     // A byte at a time forces the incremental CSI path instead of record lookahead.
     let block = concat!(

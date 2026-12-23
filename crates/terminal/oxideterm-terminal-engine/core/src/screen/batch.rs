@@ -44,6 +44,26 @@ pub(super) fn write_glyph<C: SpanCell>(cells: &mut [C], template: &C, c: char, w
     cells[0] = glyph;
 }
 
+pub(super) fn repeat_glyph(row: &mut crate::grid::Row<Cell>, range: Range<usize>, glyph: &Cell) {
+    fn fill<C: SpanCell>(cells: &mut [C], glyph: C) {
+        if !glyph.flags().contains(Flags::WIDE_CHAR) {
+            cells.fill(glyph);
+            return;
+        }
+        let mut spacer = glyph.clone();
+        spacer.set_glyph(' ', (glyph.flags() - Flags::WIDE_CHAR) | Flags::WIDE_CHAR_SPACER);
+        for pair in cells.chunks_exact_mut(2) {
+            pair[0].clone_from(&glyph);
+            pair[1].clone_from(&spacer);
+        }
+    }
+    if glyph.extra.is_none() && let Some(cells) = row.core_cells_mut(range.clone()) {
+        fill(cells, CellCore::plain(glyph));
+    } else {
+        fill(row.cells_mut(range), glyph.clone());
+    }
+}
+
 // The two stores specialize for inline cells and for cells owning extras.
 // A wide run reuses its spacer template and the decoder's triple-byte proof.
 #[inline]

@@ -99,22 +99,35 @@ impl ByteParser {
     ) -> usize {
         self.start_escape();
         if bytes.get(pos + 1) == Some(&b'[') {
-            let body = &bytes[pos + 2..];
+            let private = bytes.get(pos + 2) == Some(&b'?');
+            let begin = pos + 2 + usize::from(private);
+            let body = &bytes[begin..];
             self.params.clear();
-            let (used, value) = short_fields(&mut self.params, body);
-            let end = pos + 2 + used;
+            let (used, mut value) = short_fields(&mut self.params, body);
+            let mut end = begin + used;
+            // Four-digit DEC modes (including 2026) fit without saturation.
+            // Keep longer numbers and incomplete headers in the ordinary parser.
+            if private && !self.params.is_full()
+                && let Some(&digit @ b'0'..=b'9') = bytes.get(end)
+            {
+                value = value * 10 + (digit - b'0') as u16;
+                end += 1;
+            }
             if let Some(&action @ 0x40..=0x7e) = bytes.get(end) && !self.params.is_full() {
-                self.params.push(value, false);
                 self.state = State::Ground;
-                sink.csi_dispatch(&self.params.completed(), &[], false, action as char);
+                let inter = if private { &b"?"[..] } else { &[] };
+                sink.csi_dispatch(&self.params.finish(&value), inter, false, action as char);
                 let rest = &bytes[end + 1..];
-                if action == b'm' && rest.len() >= MIN_BATCH_LINES_BYTES && !sink.terminated() {
+                if action == b'm' && !private && rest.len() >= MIN_BATCH_LINES_BYTES && !sink.terminated() {
                     return end + 1 + SgrLines::dispatch(sink, rest, 0);
                 }
                 return end + 1;
             }
+            if private {
+                self.collect(b'?');
+            }
             self.value = value;
-            self.state = State::Csi(if used == 0 { Phase::Entry } else { Phase::Parameters });
+            self.state = State::Csi(if used == 0 && !private { Phase::Entry } else { Phase::Parameters });
             end
         } else {
             pos + 1

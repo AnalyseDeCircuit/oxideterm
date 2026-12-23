@@ -15,7 +15,7 @@ impl<T: EventListener> Term<T> {
     }
 
     #[inline]
-    fn last_grapheme_may_continue_with_fast_path_char(&self) -> bool {
+    pub(super) fn last_grapheme_may_continue_with_fast_path_char(&self) -> bool {
         let Some(anchor) = self.last_grapheme_anchor else {
             return false;
         };

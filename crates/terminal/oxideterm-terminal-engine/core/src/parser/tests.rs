@@ -72,6 +72,10 @@ fn split_events_stop_at_sync_without_losing_control_order() {
                     assert!(params.iter().eq([&[0; 32][..]]));
                     self.events.push_str("<overflow>");
                 },
+                (b"?", false, 'l') => {
+                    assert!(params.iter().eq([&[25][..], &[2027], &[65535]]));
+                    self.events.push_str("<reset>");
+                },
                 (b"?", false, 'h') => {
                     assert!(params.iter().eq([&[2026][..]]));
                     self.events.push_str("<sync>");
@@ -110,7 +114,7 @@ fn split_events_stop_at_sync_without_losing_control_order() {
     // scalar starts inside the old four-byte lookahead. Use literal output
     // here: the reference parser advances too far in this case.
     let wire = b"a\xe7\x95\x8c\xc3\xa9 \xf0\x9f\x9a\x80\xd8\x1b[?38:2::9\x08;99999m\x1b[::::::::::::::::::::::::::::::::x\
-                 \x1b[1\x18\x1bP1;2:0|z\x9c\x1b]2;;t\x07\x1b[?2026hNEXT";
+                 \x1b[1\x18\x1bP1;2:0|z\x9c\x1b]2;;t\x07\x1b[?25;2027;99999l\x1b[?2026hNEXT";
     for split in 0..=wire.len() {
         let mut parser = ByteParser::default();
         let mut trace = Trace::default();
@@ -121,7 +125,7 @@ fn split_events_stop_at_sync_without_losing_control_order() {
                 break;
             }
         }
-        assert_eq!(trace.events, "a界é 🚀�\x08<color><overflow>\x18<dcs>z</dcs><osc><sync>", "split {split}");
+        assert_eq!(trace.events, "a界é 🚀�\x08<color><overflow>\x18<dcs>z</dcs><osc><reset><sync>", "split {split}");
         assert_eq!(&wire[consumed..], b"NEXT", "split {split}");
         assert!(parser.at_boundary(), "split {split}");
     }

@@ -111,6 +111,57 @@ impl<T: EventListener> Handler for Term<T> {
         }
     }
 
+    fn repeat_character(&mut self, c: char, mut count: usize) {
+        let mapped = self.grid.cursor.charsets[self.active_charset].map(c);
+        let width = mapped.width().unwrap_or(0);
+        let columns = self.columns();
+        if count <= 1 || !(1..=2).contains(&width) || width > columns
+            || mapped == '\u{10eeee}'
+            || !self.mode.contains(TermMode::LINE_WRAP)
+            || self.mode.contains(TermMode::INSERT)
+            || self.grid.cursor.template.flags.intersects(
+                Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER,
+            )
+            || (self.mode.contains(TermMode::GRAPHEME_CLUSTER)
+                && (!grapheme::is_grapheme_fast_path_safe(mapped)
+                    || !self.pending_grapheme_prepend.is_empty()
+                    || self.last_grapheme_may_continue_with_fast_path_char()))
+        {
+            for _ in 0..count { self.input(c); }
+            return;
+        }
+
+        self.insert_evicted_tail = None;
+        let mut glyph = self.grid.cursor.template.clone();
+        glyph.c = mapped;
+        if width == 2 {
+            glyph.flags.insert(Flags::WIDE_CHAR);
+        }
+        while count != 0 {
+            if self.grid.cursor.input_needs_wrap {
+                self.wrapline();
+            }
+            let point = self.grid.cursor.point;
+            let start = point.column.0;
+            let copies = count.min((columns - start) / width);
+            if copies == 0 {
+                // The scalar writer owns the leading spacer across a wide wrap.
+                self.input(c);
+                count -= 1;
+                continue;
+            }
+            let end = start + copies * width;
+            let (left, right) = self.prepare_overwrite(point.line, start, end);
+            self.erase_sixel(point.line.0, point.line.0 + 1, left, right);
+            self.damage.damage_line(point.line.0 as usize, left, right - 1);
+            batch::repeat_glyph(&mut self.grid[point.line], start..end, &glyph);
+            self.grid.cursor.input_needs_wrap = end == columns;
+            self.grid.cursor.point.column = Column(end.min(columns - 1));
+            self.record_grapheme_anchor(point.line, Column(end - width));
+            count -= copies;
+        }
+    }
+
     /// Write printable text without splitting UTF-8 or losing terminal cell boundaries.
     fn input_text(&mut self, text: &str) {
         if text.is_ascii() {

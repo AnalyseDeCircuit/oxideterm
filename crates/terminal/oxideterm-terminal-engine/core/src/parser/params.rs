@@ -10,6 +10,16 @@ pub struct Params<'a> {
 
 impl<'a> Params<'a> {
     #[inline]
+    pub(crate) fn first(&self) -> u16 {
+        self.values.first().copied().unwrap_or(0)
+    }
+
+    #[inline]
+    pub(crate) fn plain(&self) -> Option<&'a [u16]> {
+        (self.joins == 0).then_some(self.values)
+    }
+
+    #[inline]
     pub fn len(&self) -> usize {
         self.values.len()
     }
@@ -61,6 +71,16 @@ pub struct ParamBuffer {
 }
 
 impl ParamBuffer {
+    #[inline]
+    pub(super) fn finish<'a>(&'a mut self, value: &'a u16) -> Params<'a> {
+        if self.len == 0 {
+            Params { values: std::slice::from_ref(value), joins: 0 }
+        } else {
+            self.push(*value, false);
+            self.completed()
+        }
+    }
+
     #[inline]
     pub(super) fn clear(&mut self) {
         self.joins = 0;

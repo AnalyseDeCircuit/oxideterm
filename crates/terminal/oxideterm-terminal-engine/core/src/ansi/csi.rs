@@ -27,15 +27,108 @@ impl<H: Handler, T: Timeout, O: crate::stream::TextObserver> Performer<'_, H, T,
         has_ignored_intermediates: bool,
         action: char,
     ) {
+        if has_ignored_intermediates || intermediates.len() > 2 {
+            debug!("ignoring invalid CSI header");
+            return;
+        }
+
+        // These actions consume the leading value even when extra fields
+        // follow it. No group iterator is needed for a cursor move or erase.
+        let value = params.first();
+        let count = value.max(1) as usize;
+        let handler = &mut self.handler;
+        match (action, intermediates) {
+            ('@', []) => handler.insert_blank(count),
+            ('A', []) => handler.move_up(count),
+            ('B', []) | ('e', []) => handler.move_down(count),
+            ('b', []) => {
+                if let Some(c) = self.state.preceding_char {
+                    handler.repeat_character(c, count);
+                } else {
+                    debug!("tried to repeat with no preceding char");
+                }
+            },
+            ('C', []) | ('a', []) => handler.move_forward(count),
+            ('D', []) => handler.move_backward(count),
+            ('d', []) => handler.goto_line(count as i32 - 1),
+            ('E', []) => handler.move_down_and_cr(count),
+            ('F', []) => handler.move_up_and_cr(count),
+            ('G', []) | ('`', []) => handler.goto_col(count - 1),
+            ('H', []) | ('f', []) => {
+                let x = match params.plain() {
+                    Some(values) => values.get(1).copied(),
+                    None => params.iter().nth(1).map(|group| group[0]),
+                };
+                handler.goto(count as i32 - 1, x.unwrap_or(1).max(1) as usize - 1);
+            },
+            ('J', []) => {
+                let mode = match value {
+                    0 => ClearMode::Below,
+                    1 => ClearMode::Above,
+                    2 => ClearMode::All,
+                    3 => ClearMode::Saved,
+                    _ => {
+                        debug!("unhandled erase mode");
+                        return;
+                    },
+                };
+
+                handler.clear_screen(mode);
+            },
+            ('K', []) => {
+                let mode = match value {
+                    0 => LineClearMode::Right,
+                    1 => LineClearMode::Left,
+                    2 => LineClearMode::All,
+                    _ => {
+                        debug!("unhandled erase mode");
+                        return;
+                    },
+                };
+
+                handler.clear_line(mode);
+            },
+            ('L', []) => handler.insert_blank_lines(count),
+            ('M', []) => handler.delete_lines(count),
+            ('m', []) => {
+                if params.is_empty() || (value == 0 && params.len() == 1) {
+                    handler.terminal_attribute(Attr::Reset);
+                } else {
+                    attrs_from_sgr_parameters(&mut params.iter(), |attr| handler.terminal_attribute(attr));
+                }
+            },
+            ('P', []) => handler.delete_chars(count),
+            ('S', []) => handler.scroll_up(count),
+            ('T', []) => handler.scroll_down(count),
+            ('X', []) => handler.erase_chars(count),
+            ('Z', []) => handler.move_backward_tabs(count as u16),
+            ('h' | 'l', [b'?']) => {
+                let mut apply = |param| {
+                    if action == 'h' {
+                        if param == NamedPrivateMode::SyncUpdate as u16 {
+                            self.state.sync_state.timeout.set_timeout(SYNC_UPDATE_TIMEOUT);
+                            self.terminated = true;
+                        }
+                        handler.set_private_mode(PrivateMode::new(param));
+                    } else {
+                        handler.unset_private_mode(PrivateMode::new(param));
+                    }
+                };
+                match params.plain() {
+                    Some(&[single]) => apply(single),
+                    Some(values) => values.iter().copied().for_each(apply),
+                    None => params.iter().for_each(|group| apply(group[0])),
+                }
+            },
+            _ => self.interpret_extended_csi(params, intermediates, action),
+        }
+    }
+
+    fn interpret_extended_csi(&mut self, params: &Params<'_>, intermediates: &[u8], action: char) {
         macro_rules! unhandled {
             () => {{
                 debug!("unhandled CSI ({} parameters, {} intermediates)", params.len(), intermediates.len());
             }};
-        }
-
-        if has_ignored_intermediates || intermediates.len() > 2 {
-            unhandled!();
-            return;
         }
 
         let mut params_iter = params.iter();
@@ -47,27 +140,9 @@ impl<H: Handler, T: Timeout, O: crate::stream::TextObserver> Performer<'_, H, T,
         };
 
         match (action, intermediates) {
-            ('@', []) => handler.insert_blank(next_param_or(1) as usize),
-            ('A', []) => handler.move_up(next_param_or(1) as usize),
-            ('B', []) | ('e', []) => handler.move_down(next_param_or(1) as usize),
-            ('b', []) => {
-                if let Some(c) = self.state.preceding_char {
-                    for _ in 0..next_param_or(1) {
-                        handler.input(c);
-                    }
-                } else {
-                    debug!("tried to repeat with no preceding char");
-                }
-            },
-            ('C', []) | ('a', []) => handler.move_forward(next_param_or(1) as usize),
             ('c', intermediates) if next_param_or(0) == 0 => {
                 handler.identify_terminal(intermediates.first().map(|&i| i as char))
             },
-            ('D', []) => handler.move_backward(next_param_or(1) as usize),
-            ('d', []) => handler.goto_line(next_param_or(1) as i32 - 1),
-            ('E', []) => handler.move_down_and_cr(next_param_or(1) as usize),
-            ('F', []) => handler.move_up_and_cr(next_param_or(1) as usize),
-            ('G', []) | ('`', []) => handler.goto_col(next_param_or(1) as usize - 1),
             ('W', [b'?']) if next_param_or(0) == 5 => handler.set_tabs(8),
             ('g', []) => {
                 let mode = match next_param_or(0) {
@@ -81,55 +156,12 @@ impl<H: Handler, T: Timeout, O: crate::stream::TextObserver> Performer<'_, H, T,
 
                 handler.clear_tabs(mode);
             },
-            ('H', []) | ('f', []) => {
-                let y = next_param_or(1) as i32;
-                let x = next_param_or(1) as usize;
-                handler.goto(y - 1, x - 1);
-            },
             ('h', []) => {
                 for param in params_iter.map(|param| param[0]) {
                     handler.set_mode(Mode::new(param))
                 }
             },
-            ('h', [b'?']) => {
-                for param in params_iter.map(|param| param[0]) {
-                    // Handle sync updates opaquely.
-                    if param == NamedPrivateMode::SyncUpdate as u16 {
-                        self.state.sync_state.timeout.set_timeout(SYNC_UPDATE_TIMEOUT);
-                        self.terminated = true;
-                    }
-
-                    handler.set_private_mode(PrivateMode::new(param))
-                }
-            },
             ('I', []) => handler.move_forward_tabs(next_param_or(1)),
-            ('J', []) => {
-                let mode = match next_param_or(0) {
-                    0 => ClearMode::Below,
-                    1 => ClearMode::Above,
-                    2 => ClearMode::All,
-                    3 => ClearMode::Saved,
-                    _ => {
-                        unhandled!();
-                        return;
-                    },
-                };
-
-                handler.clear_screen(mode);
-            },
-            ('K', []) => {
-                let mode = match next_param_or(0) {
-                    0 => LineClearMode::Right,
-                    1 => LineClearMode::Left,
-                    2 => LineClearMode::All,
-                    _ => {
-                        unhandled!();
-                        return;
-                    },
-                };
-
-                handler.clear_line(mode);
-            },
             ('k', [b' ']) => {
                 // SCP control.
                 let char_path = match next_param_or(0) {
@@ -154,23 +186,9 @@ impl<H: Handler, T: Timeout, O: crate::stream::TextObserver> Performer<'_, H, T,
 
                 handler.set_scp(char_path, update_mode);
             },
-            ('L', []) => handler.insert_blank_lines(next_param_or(1) as usize),
             ('l', []) => {
                 for param in params_iter.map(|param| param[0]) {
                     handler.unset_mode(Mode::new(param))
-                }
-            },
-            ('l', [b'?']) => {
-                for param in params_iter.map(|param| param[0]) {
-                    handler.unset_private_mode(PrivateMode::new(param))
-                }
-            },
-            ('M', []) => handler.delete_lines(next_param_or(1) as usize),
-            ('m', []) => {
-                if params.is_empty() {
-                    handler.terminal_attribute(Attr::Reset);
-                } else {
-                    attrs_from_sgr_parameters(&mut params_iter, |attr| handler.terminal_attribute(attr));
                 }
             },
             ('m', [b'>']) => {
@@ -194,7 +212,6 @@ impl<H: Handler, T: Timeout, O: crate::stream::TextObserver> Performer<'_, H, T,
             },
             ('n', []) => handler.device_status(next_param_or(0) as usize),
             ('n', [b'?']) => handler.private_device_status(next_param_or(0) as usize),
-            ('P', []) => handler.delete_chars(next_param_or(1) as usize),
             ('p', [b'$']) => {
                 let mode = next_param_or(0);
                 handler.report_mode(Mode::new(mode));
@@ -228,7 +245,6 @@ impl<H: Handler, T: Timeout, O: crate::stream::TextObserver> Performer<'_, H, T,
 
                 handler.set_scrolling_region(top, bottom);
             },
-            ('S', []) => handler.scroll_up(next_param_or(1) as usize),
             ('S', [b'?']) => {
                 let item = next_param_or(0);
                 let action = next_param_or(0);
@@ -236,7 +252,6 @@ impl<H: Handler, T: Timeout, O: crate::stream::TextObserver> Performer<'_, H, T,
                 handler.graphics_attribute(item, action, value);
             },
             ('s', []) => handler.save_cursor_position(),
-            ('T', []) => handler.scroll_down(next_param_or(1) as usize),
             ('t', []) => match next_param_or(1) as usize {
                 14 => handler.text_area_size_pixels(),
                 18 => handler.text_area_size_chars(),
@@ -264,8 +279,6 @@ impl<H: Handler, T: Timeout, O: crate::stream::TextObserver> Performer<'_, H, T,
                 handler.pop_keyboard_modes(next_param_or(1));
             },
             ('u', []) => handler.restore_cursor_position(),
-            ('X', []) => handler.erase_chars(next_param_or(1) as usize),
-            ('Z', []) => handler.move_backward_tabs(next_param_or(1)),
             _ => unhandled!(),
         }
     }

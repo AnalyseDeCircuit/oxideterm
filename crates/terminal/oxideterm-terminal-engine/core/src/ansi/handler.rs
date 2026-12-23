@@ -57,6 +57,13 @@ pub trait Handler {
     /// A character to be displayed.
     fn input(&mut self, _c: char) {}
 
+    /// REP replays a graphic character, not new bytes on the input stream.
+    fn repeat_character(&mut self, c: char, count: usize) {
+        for _ in 0..count {
+            self.input(c);
+        }
+    }
+
     /// Printable text to display, with scalar behavior retained for existing handlers.
     fn input_text(&mut self, text: &str) {
         for character in text.chars() {
