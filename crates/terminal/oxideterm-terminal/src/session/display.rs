@@ -51,11 +51,23 @@ impl SessionDisplay<'_> {
     /// Return protocol replies in wire order, after releasing the grid lock.
     #[must_use]
     pub(super) fn dispatch(
+        self,
+        engine: &mut TerminalEngine,
+        grid: &FairMutex<Term<LocalEventListener>>,
+        resize: TerminalResize,
+        input: Input<'_>,
+        record: impl FnMut(&[u8]),
+    ) -> Vec<Vec<u8>> {
+        self.dispatch_with_login(engine, grid, resize, input, None, record)
+    }
+
+    pub(super) fn dispatch_with_login(
         mut self,
         engine: &mut TerminalEngine,
         grid: &FairMutex<Term<LocalEventListener>>,
         resize: TerminalResize,
         input: Input<'_>,
+        login: Option<&mut crate::login::Run>,
         mut record: impl FnMut(&[u8]),
     ) -> Vec<Vec<u8>> {
         let size = TerminalSize {
@@ -75,6 +87,9 @@ impl SessionDisplay<'_> {
         let mut replies = Vec::new();
         let mut emit = |event| self.events.push(event);
         let mut delivery = crate::output::Delivery::new(self.triggers, &mut emit);
+        if !matches!(input, Input::Local(_)) {
+            delivery.login = login;
+        }
         let mut term = grid.lock();
         engine.dispatch(
             &mut term,

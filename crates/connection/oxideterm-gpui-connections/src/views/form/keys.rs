@@ -177,6 +177,12 @@ impl ConnectionFormState {
                 | NewConnectionField::UpstreamProxyUsername
         );
 
+        #[cfg(not(target_family = "wasm"))]
+        let focused_field_accepts_ime = focused_field_accepts_ime
+            || matches!(
+                form.focused_field,
+                NewConnectionField::LoginExpect | NewConnectionField::LoginText
+            );
         if uses_text_edit_modifier {
             let mut show_caret = false;
             match key {
@@ -239,6 +245,32 @@ impl ConnectionFormState {
             "enter" => (FormKeyAction::Submit, false),
             "tab" if tunnel_fields.is_some_and(<[_]>::is_empty) => (FormKeyAction::Handled, false),
             "tab" => {
+                #[cfg(not(target_family = "wasm"))]
+                if form.transport == NewConnectionTransport::Ssh
+                    && form.login_editor.enabled
+                    && form.active_drawer == Some(crate::form_state::ConnectionFormDrawer::Terminal)
+                {
+                    use NewConnectionField::*;
+                    let mut fields = vec![
+                        DefaultProjectDirectory,
+                        PreConnectCommand,
+                        PostConnectCommand,
+                        LoginTimeout,
+                        LoginExpect,
+                    ];
+                    if form.login_editor.current().credential_id.is_none() {
+                        fields.push(LoginText);
+                    }
+                    if let Some(i) = fields.iter().position(|f| *f == form.focused_field) {
+                        form.focused_field =
+                            fields[(i + if modifiers.shift { fields.len() - 1 } else { 1 })
+                                % fields.len()];
+                        form.field_focused = true;
+                        clear_connection_selection(form);
+                        cx.notify();
+                        return (FormKeyAction::Handled, true);
+                    }
+                }
                 form.focused_field = if let Some(fields) = tunnel_fields {
                     let index = fields
                         .iter()

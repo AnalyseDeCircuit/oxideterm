@@ -47,6 +47,28 @@
         "invalid_signature": "La signature de la clé de sécurité n’a pas pu être vérifiée."
       }
     },
+    "login_actions": {
+      "title": "Actions de connexion",
+      "wait": "Délai par étape (secondes)",
+      "add": "Ajouter une étape",
+      "remove": "Supprimer l’étape",
+      "expect": "Attendre",
+      "regex": "Expression régulière",
+      "enter": "Appuyer sur Entrée",
+      "text": "Texte",
+      "credential": "Identifiant",
+      "send": "Envoyer",
+      "plain": "Texte non confidentiel uniquement",
+      "credential_hint": "Choisissez un mot de passe d’élévation enregistré pour cette connexion. Confirmez chaque envoi dans le terminal.",
+      "confirm": "Envoyer {{name}}",
+      "progress": "Connexion {{step}} sur {{total}}",
+      "timeout": "Délai dépassé. Continuez manuellement.",
+      "failed": "Actions interrompues. Vérifiez la cible et les identifiants.",
+      "dismiss": "Fermer",
+      "invalid_timeout": "Saisissez un délai de 1 à 300 secondes.",
+      "invalid": "Vérifiez l’invite et la réponse de l’étape {{step}}.",
+      "desktop": "Les actions de connexion nécessitent l’application de bureau."
+    },
     "form": {
       "demo_connection_hint": "Les connexions de démonstration utilisent des hôtes simulés, sans identifiants.",
       "title": "Nouvelle connexion",

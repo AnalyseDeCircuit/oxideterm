@@ -147,6 +147,15 @@ impl ConnectionStore {
         request: super::SaveConnectionRequest<impl super::SftpOnConnectUpdate>,
         expected: Option<SavedSshIdentity>,
     ) -> Result<super::ConnectionInfo> {
+        self.upsert_profile_with_login_actions(request, expected, None)
+    }
+
+    pub fn upsert_profile_with_login_actions(
+        &mut self,
+        request: super::SaveConnectionRequest<impl super::SftpOnConnectUpdate>,
+        expected: Option<SavedSshIdentity>,
+        login_edit: Option<super::LoginActions>,
+    ) -> Result<super::ConnectionInfo> {
         let gate = self.revision.gate.clone();
         let generation = gate.lock();
         self.refresh_for_write(generation.get())?;
@@ -160,7 +169,8 @@ impl ConnectionStore {
                 "Connection identity changed during editing"
             );
         }
-        self.upsert(request)
+        self.upsert_ssh(request, Default::default(), login_edit)
+            .map(|(saved, _)| saved)
     }
 
     pub fn with_confirmed_ssh_identity<T>(

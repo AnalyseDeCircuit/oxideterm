@@ -31,6 +31,7 @@ mod local_shell_integration;
 mod output;
 mod privilege_prompt;
 pub use output::OutputCapture;
+pub mod login;
 mod process;
 mod process_lifecycle;
 mod recording_output;

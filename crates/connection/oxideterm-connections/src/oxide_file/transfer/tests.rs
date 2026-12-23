@@ -491,6 +491,7 @@ mod tests {
                 open_sftp_on_connect: false,
                 disable_sftp_on_connect: false,
                 ssh_channel_strategy: crate::SshChannelStrategy::default(),
+                login_actions: Default::default(),
                 post_connect_command: None,
                 default_project_directory: None,
                 pre_connect_command: None,

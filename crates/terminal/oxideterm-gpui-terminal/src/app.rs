@@ -158,6 +158,7 @@ pub enum TerminalPaneEvent {
     PrivilegePromptStateChanged,
     // The event carries intent only; Workspace resolves any credential in the active scope.
     PrivilegePromptSubmitRequested,
+    LoginCredentialRequested(uuid::Uuid),
     // The requested action remains pane-owned until the active Workspace consumes it.
     ContextActionRequested,
     // Match payloads remain pane-owned; Workspace drains them using the source pane identity.
@@ -579,6 +580,7 @@ pub struct TerminalPane {
     /// IME caret inside `marked_text`, in UTF-16 units; only read while composing.
     marked_text_caret_utf16: Option<usize>,
     privilege_prompt_inline_hint: Option<String>,
+    login_notice: Option<Box<oxideterm_terminal::login::Notice>>,
     privilege_prompt_submit_requested: bool,
     search_query: Option<String>,
     search_options: oxideterm_terminal::TerminalSearchOptions,
@@ -1541,6 +1543,7 @@ impl TerminalPane {
             marked_text: None,
             marked_text_caret_utf16: None,
             privilege_prompt_inline_hint: None,
+            login_notice: None,
             privilege_prompt_submit_requested: false,
             search_query: None,
             search_options: Default::default(),
@@ -2362,6 +2365,15 @@ impl TerminalPane {
     fn input_answers_privilege_prompt(&self, bytes: &[u8]) -> bool {
         self.privilege_prompt_tracker
             .input_answers_prompt(bytes, Instant::now())
+    }
+
+    pub fn login_confirmation(&self, id: uuid::Uuid) -> Option<&oxideterm_terminal::login::Notice> {
+        self.login_notice.as_deref().filter(|notice| {
+            notice.id == id
+                && notice.active()
+                && notice.credential.is_some()
+                && self.terminal_accepts_input()
+        })
     }
 
     pub fn privilege_prompt_snapshot(&self) -> Option<PrivilegePromptSnapshot> {
@@ -4803,6 +4815,10 @@ impl TerminalPane {
                 }
                 TerminalEventEffect::default()
             }
+            TerminalEvent::LoginAction(notice) => {
+                self.login_notice = notice;
+                TerminalEventEffect::notify()
+            }
             TerminalEvent::PrivilegePrompt(event) => {
                 let previous_state_generation = self.privilege_prompt_tracker.state_generation();
                 self.privilege_prompt_tracker
@@ -4873,6 +4889,7 @@ impl TerminalPane {
                 TerminalEventEffect::notify()
             }
             TerminalEvent::SessionRestarted => {
+                self.login_notice = None;
                 self.cancel_search_refresh();
                 self.schedule_search_refresh(cx);
                 tracing::info!(
@@ -4957,6 +4974,7 @@ impl TerminalPane {
                 TerminalEventEffect::notify()
             }
             TerminalEvent::ChildExited(code) => {
+                self.login_notice = None;
                 tracing::info!(
                     session_kind = ?self.session_kind,
                     exit_code = ?code,

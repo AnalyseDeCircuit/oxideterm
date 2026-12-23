@@ -97,6 +97,7 @@ mod composer;
 mod field_controls;
 mod form_modal;
 mod ftp;
+mod login;
 mod proxy_chain_view;
 mod standalone_sftp_modal;
 mod tunnel;

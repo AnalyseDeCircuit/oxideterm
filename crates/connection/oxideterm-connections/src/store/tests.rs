@@ -3974,6 +3974,7 @@ mod tests {
             open_sftp_on_connect: false,
             disable_sftp_on_connect: true,
             ssh_channel_strategy: SshChannelStrategy::DedicatedPerConsumer,
+            login_actions: Default::default(),
             post_connect_command: Some("uname -a".to_string()),
             default_project_directory: Some("/srv/application".into()),
             pre_connect_command: None,
@@ -4289,7 +4290,27 @@ mod tests {
         let mut store = ConnectionStore::load(path.clone()).expect("store should load");
         let mut ssh = request("pre-connect-ssh", SavedAuth::Agent);
         ssh.pre_connect_command = Some("  ~/.config/vpn/up.sh  ".to_string());
-        store.upsert(ssh).unwrap();
+        let login = LoginActions {
+            enabled: true,
+            timeout_secs: 30,
+            steps: vec![
+                LoginStep {
+                    expect: "Select>".into(),
+                    text: "2".into(),
+                    enter: true,
+                    ..Default::default()
+                },
+                LoginStep {
+                    expect: "Password:".into(),
+                    credential_id: Some("portal".into()),
+                    enter: true,
+                    ..Default::default()
+                },
+            ],
+        };
+        store
+            .upsert_profile_with_login_actions(ssh, None, Some(login.clone()))
+            .unwrap();
         let serial = store
             .upsert_serial_profile(SaveSerialProfileRequest {
                 pre_connect_command: Some("   ".to_string()),
@@ -4309,10 +4330,38 @@ mod tests {
             .unwrap();
         let options = record.options.as_mut().unwrap();
         assert_eq!(options.pre_connect_command, None);
+        assert_eq!(
+            reloaded
+                .get("pre-connect-ssh")
+                .unwrap()
+                .options
+                .login_actions
+                .as_ref(),
+            Some(&login)
+        );
+        assert_eq!(options.login_actions, None);
+        options.login_actions = Some(LoginActions {
+            enabled: true,
+            timeout_secs: 10,
+            steps: vec![LoginStep {
+                expect: "$".into(),
+                text: "remote-supplied text".into(),
+                ..Default::default()
+            }],
+        });
         options.pre_connect_command = Some("remote-supplied text".to_owned());
         reloaded
             .apply_saved_connections_snapshot(snapshot, SavedConnectionsConflictStrategy::Replace)
             .unwrap();
+        assert_eq!(
+            reloaded
+                .get("pre-connect-ssh")
+                .unwrap()
+                .options
+                .login_actions
+                .as_ref(),
+            Some(&login)
+        );
         assert_eq!(
             reloaded
                 .get("pre-connect-ssh")

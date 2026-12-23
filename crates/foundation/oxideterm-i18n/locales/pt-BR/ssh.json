@@ -47,6 +47,28 @@
         "invalid_signature": "Não foi possível verificar a assinatura da chave de segurança."
       }
     },
+    "login_actions": {
+      "title": "Ações de login",
+      "wait": "Tempo por etapa (segundos)",
+      "add": "Adicionar etapa",
+      "remove": "Remover etapa",
+      "expect": "Aguardar",
+      "regex": "Expressão regular",
+      "enter": "Pressionar Enter",
+      "text": "Texto",
+      "credential": "Credencial",
+      "send": "Enviar",
+      "plain": "Apenas texto não confidencial",
+      "credential_hint": "Escolha uma senha de elevação salva para esta conexão. Confirme cada envio no terminal.",
+      "confirm": "Enviar {{name}}",
+      "progress": "Login {{step}} de {{total}}",
+      "timeout": "Tempo esgotado. Continue manualmente.",
+      "failed": "Ações interrompidas. Verifique o destino e as credenciais.",
+      "dismiss": "Fechar",
+      "invalid_timeout": "Informe de 1 a 300 segundos.",
+      "invalid": "Confira a solicitação e a resposta na etapa {{step}}.",
+      "desktop": "As ações de login exigem o aplicativo para desktop."
+    },
     "form": {
       "demo_connection_hint": "As conexões de demonstração usam hosts simulados. Não são necessárias credenciais.",
       "title": "Nova conexão",

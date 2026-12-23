@@ -1711,6 +1711,21 @@ impl WorkspaceApp {
             .with_deferred_pty(true)
             .with_runtime(self.forwarding_runtime.clone())
             .with_trzsz_policy(preferences.trzsz_policy.clone());
+        if self
+            .node_router
+            .runtime_store()
+            .discovery_origin(node_id)
+            .is_none()
+            && let Some(saved) = self
+                .ssh_privilege_scope_id_for_node(node_id)
+                .and_then(|id| self.connection_store.get(&id))
+        {
+            return oxideterm_gpui_connections::login_actions::configure(
+                session_config,
+                saved,
+                &self.i18n,
+            );
+        }
         Ok(session_config)
     }
 

@@ -1412,6 +1412,14 @@ fn build_saved_connection_from_sync_payload(
         });
     options.default_project_directory = normalize_optional_text(options.default_project_directory);
     // A remote snapshot can update metadata, never authorize a local process.
+    options.login_actions = existing
+        .filter(|c| {
+            c.id == payload.id
+                && c.host == payload.host
+                && c.port == payload.port
+                && c.username == payload.username
+        })
+        .and_then(|c| c.options.login_actions.clone());
     options.pre_connect_command = existing
         .filter(|connection| connection.id == payload.id)
         .and_then(|connection| connection.options.pre_connect_command.clone());
@@ -2132,6 +2140,7 @@ fn build_saved_connection_sync_record(
     payload.upstream_proxy = portable_upstream_proxy(&payload.upstream_proxy);
     payload.pre_connect_command = None;
     let mut options = connection.options.clone();
+    options.login_actions = None;
     options.pre_connect_command = None;
     Ok(SavedConnectionSyncRecord {
         id: connection.id.clone(),

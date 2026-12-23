@@ -47,6 +47,28 @@
         "invalid_signature": "No se pudo verificar la firma de la llave de seguridad."
       }
     },
+    "login_actions": {
+      "title": "Acciones de inicio de sesión",
+      "wait": "Tiempo por paso (segundos)",
+      "add": "Añadir paso",
+      "remove": "Eliminar paso",
+      "expect": "Esperar a",
+      "regex": "Expresión regular",
+      "enter": "Pulsar Intro",
+      "text": "Texto",
+      "credential": "Credencial",
+      "send": "Enviar",
+      "plain": "Solo texto no confidencial",
+      "credential_hint": "Elige una contraseña de elevación guardada para esta conexión. Confirma cada envío en la terminal.",
+      "confirm": "Enviar {{name}}",
+      "progress": "Inicio de sesión {{step}} de {{total}}",
+      "timeout": "Tiempo agotado. Continúa manualmente.",
+      "failed": "Acciones detenidas. Comprueba el destino y las credenciales.",
+      "dismiss": "Cerrar",
+      "invalid_timeout": "Introduce entre 1 y 300 segundos.",
+      "invalid": "Revisa el aviso y la respuesta del paso {{step}}.",
+      "desktop": "Las acciones de inicio de sesión requieren la aplicación de escritorio."
+    },
     "form": {
       "demo_connection_hint": "Las conexiones de demostración usan hosts simulados. No se necesitan credenciales.",
       "title": "Nueva conexión",

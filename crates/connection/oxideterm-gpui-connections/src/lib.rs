@@ -27,6 +27,8 @@ mod input;
 #[cfg(not(target_family = "wasm"))]
 pub mod launch;
 #[cfg(not(target_family = "wasm"))]
+pub mod login_actions;
+#[cfg(not(target_family = "wasm"))]
 pub mod managed_keys;
 #[cfg(not(target_family = "wasm"))]
 pub mod preflight;

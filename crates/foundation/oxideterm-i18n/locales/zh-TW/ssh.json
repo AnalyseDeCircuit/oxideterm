@@ -47,6 +47,28 @@
         "invalid_signature": "無法驗證安全金鑰的簽章。"
       }
     },
+    "login_actions": {
+      "title": "登入動作",
+      "wait": "每步逾時（秒）",
+      "add": "新增步驟",
+      "remove": "刪除步驟",
+      "expect": "等候提示",
+      "regex": "規則運算式",
+      "enter": "送出 Enter",
+      "text": "文字",
+      "credential": "憑證",
+      "send": "傳送內容",
+      "plain": "僅填寫非敏感文字",
+      "credential_hint": "選擇此連線儲存的密碼型提權憑證。每次傳送都需在終端機確認。",
+      "confirm": "傳送「{{name}}」",
+      "progress": "登入步驟 {{step}} / {{total}}",
+      "timeout": "登入動作逾時，請手動接管。",
+      "failed": "登入動作已停止，請檢查目標和憑證。",
+      "dismiss": "關閉",
+      "invalid_timeout": "每步逾時須為 1 至 300 秒。",
+      "invalid": "請檢查第 {{step}} 步的提示與回覆。",
+      "desktop": "登入動作僅適用於桌面版。"
+    },
     "form": {
       "demo_connection_hint": "示範連線使用模擬主機，不需要憑證。",
       "title": "新增連線",

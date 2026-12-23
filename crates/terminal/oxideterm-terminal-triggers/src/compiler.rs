@@ -235,10 +235,7 @@ fn validate_trigger(trigger: &TerminalTrigger) -> Result<(Regex, String), Termin
         return Err(TerminalTriggerError::InvalidCooldown);
     }
 
-    let (matcher, pattern) = compile_matcher(trigger)?;
-    if matcher.is_match("") {
-        return Err(TerminalTriggerError::EmptyRegexMatch);
-    }
+    let (matcher, pattern) = compile_matcher(&trigger.matcher)?;
     let mut captures = matcher
         .capture_names()
         .flatten()
@@ -250,17 +247,29 @@ fn validate_trigger(trigger: &TerminalTrigger) -> Result<(Regex, String), Termin
     Ok((matcher, pattern))
 }
 
-fn compile_matcher(trigger: &TerminalTrigger) -> Result<(Regex, String), TerminalTriggerError> {
-    let pattern = match trigger.matcher.mode {
-        TerminalTriggerMatchMode::Literal => regex::escape(&trigger.matcher.pattern),
-        TerminalTriggerMatchMode::Regex => trigger.matcher.pattern.clone(),
+pub fn compile_output_pattern(
+    pattern: &crate::TerminalTriggerMatch,
+) -> Result<Regex, TerminalTriggerError> {
+    ensure_required("trigger.match.pattern", &pattern.pattern, MAX_PATTERN_BYTES)?;
+    compile_matcher(pattern).map(|(matcher, _)| matcher)
+}
+
+fn compile_matcher(
+    rule: &crate::TerminalTriggerMatch,
+) -> Result<(Regex, String), TerminalTriggerError> {
+    let pattern = match rule.mode {
+        TerminalTriggerMatchMode::Literal => regex::escape(&rule.pattern),
+        TerminalTriggerMatchMode::Regex => rule.pattern.clone(),
     };
     let matcher = RegexBuilder::new(&pattern)
-        .case_insensitive(!trigger.matcher.case_sensitive)
+        .case_insensitive(!rule.case_sensitive)
         .size_limit(MAX_COMPILED_REGEX_BYTES)
         .build()
         .map_err(|_| TerminalTriggerError::InvalidRegex)?;
-    let candidate_pattern = if trigger.matcher.case_sensitive {
+    if matcher.is_match("") {
+        return Err(TerminalTriggerError::EmptyRegexMatch);
+    }
+    let candidate_pattern = if rule.case_sensitive {
         format!("(?:{pattern})")
     } else {
         format!("(?i:{pattern})")

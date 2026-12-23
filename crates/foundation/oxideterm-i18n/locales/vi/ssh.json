@@ -47,6 +47,28 @@
         "invalid_signature": "Không thể xác minh chữ ký của khóa bảo mật."
       }
     },
+    "login_actions": {
+      "title": "Thao tác đăng nhập",
+      "wait": "Thời gian chờ mỗi bước (giây)",
+      "add": "Thêm bước",
+      "remove": "Xóa bước",
+      "expect": "Chờ lời nhắc",
+      "regex": "Biểu thức chính quy",
+      "enter": "Nhấn Enter",
+      "text": "Văn bản",
+      "credential": "Thông tin xác thực",
+      "send": "Gửi",
+      "plain": "Chỉ nhập văn bản không nhạy cảm",
+      "credential_hint": "Chọn mật khẩu nâng quyền đã lưu cho kết nối này. Xác nhận mỗi lần gửi trong thiết bị đầu cuối.",
+      "confirm": "Gửi {{name}}",
+      "progress": "Đăng nhập {{step}} / {{total}}",
+      "timeout": "Hết thời gian chờ. Hãy tiếp tục thủ công.",
+      "failed": "Đã dừng đăng nhập. Kiểm tra đích và thông tin xác thực.",
+      "dismiss": "Đóng",
+      "invalid_timeout": "Nhập từ 1 đến 300 giây.",
+      "invalid": "Kiểm tra lời nhắc và câu trả lời ở bước {{step}}.",
+      "desktop": "Thao tác đăng nhập yêu cầu ứng dụng máy tính."
+    },
     "form": {
       "demo_connection_hint": "Kết nối demo dùng máy chủ mô phỏng và không cần thông tin xác thực.",
       "title": "Kết nối mới",

@@ -47,6 +47,28 @@
         "invalid_signature": "The security-key signature could not be verified."
       }
     },
+    "login_actions": {
+      "title": "Login actions",
+      "wait": "Step timeout (seconds)",
+      "add": "Add step",
+      "remove": "Remove step",
+      "expect": "Wait for",
+      "regex": "Regular expression",
+      "enter": "Press Enter",
+      "text": "Text",
+      "credential": "Credential",
+      "send": "Send",
+      "plain": "Non-sensitive text only",
+      "credential_hint": "Select a password credential saved for this connection. Confirm each send in the terminal.",
+      "confirm": "Send {{name}}",
+      "progress": "Login {{step}} of {{total}}",
+      "timeout": "Login timed out. Continue manually.",
+      "failed": "Login actions stopped. Check the target and credentials.",
+      "dismiss": "Dismiss",
+      "invalid_timeout": "Enter a timeout from 1 to 300 seconds.",
+      "invalid": "Check the prompt and reply in step {{step}}.",
+      "desktop": "Login actions require the desktop app."
+    },
     "form": {
       "demo_connection_hint": "Demo connections use simulated hosts. No credentials are needed.",
       "title": "New Connection",

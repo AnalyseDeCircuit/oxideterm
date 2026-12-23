@@ -34,6 +34,7 @@ pub(crate) struct SshPtyCore {
     handle: Option<SshPtyHandle>,
     layout_resize_seen: bool,
     post_connect_input_sent: bool,
+    login_echo: Option<crate::login::Echo>,
     output_queue: VecDeque<PendingSshOutput>,
     output_queue_bytes: usize,
 }
@@ -149,6 +150,7 @@ impl SshPtyCore {
             handle: None,
             layout_resize_seen: false,
             post_connect_input_sent: false,
+            login_echo: None,
             output_queue: VecDeque::new(),
             output_queue_bytes: 0,
         };
@@ -291,6 +293,8 @@ impl SshPtyCore {
     }
 
     fn reconnect(&mut self, mut config: SshSessionConfig) -> Result<()> {
+        self.cancel_login();
+        self.login_echo = None;
         // Retire this channel's lease before reacquiring the same consumer identity.
         // The node and any SFTP/forwarding consumers retain their own transport owners.
         self.handle.take();
@@ -394,6 +398,18 @@ impl SshPtyCore {
         if !self.allows_shell_automation() {
             return;
         }
+        if let Some(plan) = self.config.login_actions.take() {
+            self.parser_state.login = Some(crate::login::Run::start(
+                plan,
+                self.activity.clone(),
+                &mut self.parser_state.pending_events,
+            ));
+            return;
+        }
+        self.send_startup_input();
+    }
+
+    fn send_startup_input(&mut self) {
         match self.config.post_connect_input() {
             Ok(Some(payload)) => {
                 let _ = self.send_command(SshTransportCommand::Data(payload));
@@ -402,6 +418,66 @@ impl SshPtyCore {
             Err(error) => {
                 self.parser_state
                     .feed_utf8_terminal_output(format!("\r\n{error}\r\n").as_bytes());
+            }
+        }
+    }
+
+    fn cancel_login(&mut self) {
+        if self.config.login_actions.take().is_some() {
+            self.post_connect_input_sent = true;
+        }
+        if self.parser_state.login.take().is_some() {
+            self.parser_state
+                .pending_events
+                .push(TerminalEvent::LoginAction(None));
+        }
+    }
+
+    fn poll_login(&mut self) {
+        use crate::login::Poll;
+        if self.parser_state.login.is_none() {
+            return;
+        }
+        if !self.lifecycle.is_running()
+            || !self.allows_shell_automation()
+            || self.parser_state.shell_channel_active()
+            || self.parser_state.tmux_display.is_active()
+        {
+            self.cancel_login();
+            return;
+        }
+        let Some(handle) = &self.handle else {
+            self.cancel_login();
+            return;
+        };
+        let boundary = handle.output_rx.boundary_handle();
+        let parser = &mut self.parser_state;
+        let run = parser.login.as_mut().unwrap();
+        match run.poll(
+            self.consumed_sequence,
+            boundary,
+            &mut parser.input_encoder,
+            &mut parser.pending_events,
+        ) {
+            Poll::Continue => {}
+            Poll::Stop => parser.login = None,
+            Poll::Complete => {
+                parser.login = None;
+                self.send_startup_input();
+            }
+            Poll::Write(command, echo) => {
+                if !parser.observed_writer_available()
+                    || parser
+                        .command_tx
+                        .as_ref()
+                        .is_none_or(|tx| tx.try_send(command).is_err())
+                {
+                    if let Some(run) = parser.login.take() {
+                        run.fail(&mut parser.pending_events);
+                    }
+                } else {
+                    self.login_echo = echo;
+                }
             }
         }
     }
@@ -435,6 +511,14 @@ impl SshPtyCore {
         budget: TerminalDrainBudget,
     ) -> TerminalDrainReport {
         let started = Instant::now();
+        self.poll_login();
+        if self
+            .login_echo
+            .as_ref()
+            .is_some_and(|echo| Instant::now() >= echo.deadline)
+        {
+            self.login_echo = None;
+        }
         let mut report = TerminalDrainReport::default();
         if let Some(status) = self
             .handle
@@ -465,6 +549,11 @@ impl SshPtyCore {
             }
 
             if let Some(mut output) = self.output_queue.pop_front() {
+                // The writer may have completed between the initial poll and
+                // receiving the next prompt. Arm its step before parsing it.
+                if self.parser_state.login.is_some() && output.consumed_bytes == 0 {
+                    self.poll_login();
+                }
                 let remaining_budget = budget.max_bytes.saturating_sub(report.drained_bytes);
                 // Never wait for another packet or cross a transport sequence boundary.
                 // Small packets and transfers retain the interactive backpressure bound.
@@ -479,8 +568,18 @@ impl SshPtyCore {
                 let slice_end = output.consumed_bytes.saturating_add(slice_len);
                 report.events_drained += 1;
                 let processing_started = budget.collect_performance_metrics.then(Instant::now);
-                self.parser_state
-                    .feed_transport_output(&output.chunk[output.consumed_bytes..slice_end]);
+                let bytes = &output.chunk[output.consumed_bytes..slice_end];
+                if let Some(echo) = &mut self.login_echo {
+                    let (safe, finished) = echo.filter(bytes);
+                    if finished {
+                        self.login_echo = None;
+                    }
+                    if !safe.is_empty() {
+                        self.parser_state.feed_transport_output(&safe);
+                    }
+                } else {
+                    self.parser_state.feed_transport_output(bytes);
+                }
                 let completed = Instant::now();
                 self.last_parse_completed = Some(completed);
                 report.record_data_chunk(
@@ -496,6 +595,7 @@ impl SshPtyCore {
                     self.output_queue.push_front(output);
                 } else {
                     self.consumed_sequence = output.chunk.sequence();
+                    self.poll_login();
                 }
                 report.mark_changed();
                 continue;
@@ -531,6 +631,8 @@ impl SshPtyCore {
                             self.parser_state.interrupt_recording();
                         }
                         self.lifecycle = TerminalLifecycle::Exited(None);
+                        self.cancel_login();
+                        self.login_echo = None;
                         self.parser_state.finish_transport();
                         let event = if self
                             .handle
@@ -673,6 +775,17 @@ impl TerminalSessionBackend for SshPtyCore {
                     .sync_deadline()
                     .map(|at| at.saturating_duration_since(Instant::now())),
             )
+            .chain(
+                self.parser_state
+                    .login
+                    .as_ref()
+                    .map(|run| run.deadline.saturating_duration_since(Instant::now())),
+            )
+            .chain(
+                self.login_echo
+                    .as_ref()
+                    .map(|echo| echo.deadline.saturating_duration_since(Instant::now())),
+            )
             .min()
     }
 
@@ -699,18 +812,22 @@ impl TerminalSessionBackend for SshPtyCore {
     }
 
     fn write_input(&mut self, bytes: &[u8]) -> Result<()> {
+        self.cancel_login();
         self.parser_state.write_input(bytes)
     }
 
     fn write_protocol_bytes(&mut self, bytes: &[u8]) -> Result<()> {
+        self.cancel_login();
         self.parser_state.write_protocol_bytes(bytes)
     }
 
     fn write_text(&mut self, text: &str) -> Result<()> {
+        self.cancel_login();
         self.parser_state.write_text(text)
     }
 
     fn paste_text(&mut self, text: &str) -> Result<()> {
+        self.cancel_login();
         self.parser_state.paste_text(text)
     }
 
@@ -1109,6 +1226,8 @@ impl TerminalSessionBackend for SshPtyCore {
     }
 
     fn shutdown(&mut self) {
+        self.cancel_login();
+        self.login_echo = None;
         if matches!(self.lifecycle, TerminalLifecycle::Closed) {
             return;
         }

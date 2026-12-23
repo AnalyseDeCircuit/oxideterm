@@ -241,6 +241,12 @@ pub enum NewConnectionField {
     StandaloneSftpSecondaryUpstreamProxyUsername,
     StandaloneSftpSecondaryUpstreamProxyPassword,
     PostConnectCommand,
+    #[cfg(not(target_family = "wasm"))]
+    LoginExpect,
+    #[cfg(not(target_family = "wasm"))]
+    LoginText,
+    #[cfg(not(target_family = "wasm"))]
+    LoginTimeout,
     DefaultProjectDirectory,
     PreConnectCommand,
     ProxyCommand,
@@ -1007,6 +1013,8 @@ pub struct NewConnectionForm {
     pub notes: String,
     pub sftp_initial_remote_path: String,
     pub post_connect_command: String,
+    #[cfg(not(target_family = "wasm"))]
+    pub login_editor: crate::login_actions::LoginEditor,
     pub default_project_directory: String,
     pub pre_connect_command: String,
     pub proxy_command_enabled: bool,
@@ -1736,6 +1744,8 @@ impl Default for NewConnectionForm {
             notes: String::new(),
             sftp_initial_remote_path: String::new(),
             post_connect_command: String::new(),
+            #[cfg(not(target_family = "wasm"))]
+            login_editor: Default::default(),
             default_project_directory: String::new(),
             pre_connect_command: String::new(),
             proxy_command_enabled: false,

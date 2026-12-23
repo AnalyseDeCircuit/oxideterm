@@ -123,6 +123,7 @@ pub enum TerminalEvent {
     /// Classified text only, never used for raw recording or replay.
     PrintableOutput(Vec<u8>),
     TriggerMatched(oxideterm_terminal_triggers::TriggerMatched),
+    LoginAction(Option<Box<crate::login::Notice>>),
     PrivilegePrompt(TerminalPrivilegePromptEvent),
     TitleChanged(String),
     TitleReset,

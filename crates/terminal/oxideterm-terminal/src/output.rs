@@ -77,6 +77,7 @@ impl TriggerInput {
 /// Segment boundaries are also match/cooldown boundaries. Only hold events
 /// that would otherwise overtake a deferred match, for this dispatch alone.
 pub(crate) struct Delivery<'a> {
+    pub(crate) login: Option<&'a mut crate::login::Run>,
     stream: Option<&'a mut TerminalTriggerStream>,
     emit: &'a mut dyn FnMut(TerminalEvent),
     scans: Vec<(usize, Instant, TriggerInput)>,
@@ -91,6 +92,7 @@ impl<'a> Delivery<'a> {
     ) -> Self {
         Self {
             stream: stream.filter(|s| s.has_output_triggers()),
+            login: None,
             emit,
             scans: Vec::new(),
             events: Vec::new(),
@@ -109,8 +111,10 @@ impl<'a> Delivery<'a> {
         }
     }
 
-    pub(crate) fn finish(self) {
-        let Some(stream) = self.stream else { return };
+    pub(crate) fn finish(mut self) {
+        if self.scans.is_empty() {
+            return;
+        }
         let mut events = self.events.into_iter();
         let mut sent = 0;
         for (before, now, input) in self.scans {
@@ -119,7 +123,12 @@ impl<'a> Delivery<'a> {
                 .take(before - sent)
                 .for_each(&mut *self.emit);
             sent = before;
-            input.scan(stream, now, self.emit);
+            if let Some(login) = self.login.as_deref_mut() {
+                login.observe(&input.text);
+            }
+            if let Some(stream) = self.stream.as_deref_mut() {
+                input.scan(stream, now, self.emit);
+            }
         }
         events.for_each(self.emit);
     }
@@ -139,10 +148,8 @@ impl<'a> Observers<'a> {
         printable: bool,
     ) -> Self {
         Self {
-            triggers: delivery
-                .stream
-                .as_ref()
-                .map(|_| (Instant::now(), TriggerInput::default())),
+            triggers: (delivery.stream.is_some() || delivery.login.is_some())
+                .then(|| (Instant::now(), TriggerInput::default())),
             prompts,
             changes: Vec::new(),
             printable: printable.then(Vec::new),

@@ -10,7 +10,9 @@ mod scanner;
 mod store;
 mod template;
 
-pub use compiler::{CompiledTriggerSet, TriggerRuleCache, compile_active, validate_snapshot};
+pub use compiler::{
+    CompiledTriggerSet, TriggerRuleCache, compile_active, compile_output_pattern, validate_snapshot,
+};
 pub use error::TerminalTriggerError;
 pub use model::{
     LocalProcessSpec, SavedConnectionKind, SavedConnectionRef, TERMINAL_TRIGGERS_SCHEMA_VERSION,

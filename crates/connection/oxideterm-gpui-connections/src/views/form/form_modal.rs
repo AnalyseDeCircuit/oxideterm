@@ -1922,7 +1922,10 @@ impl ConnectionFormView {
                                                                 NewConnectionField::PostConnectCommand,
                                                                 false,
                                                                 cx,
-                                                            )),
+                                                            ))
+                                                            .when(mode == NewConnectionFormMode::EditProperties
+                                                                && form.transport == NewConnectionTransport::Ssh && !form.discovery,
+                                                                |body| body.child(self.render_login_actions(cx))),
                                                     )
                                                     .into_any_element(),
                                             ),

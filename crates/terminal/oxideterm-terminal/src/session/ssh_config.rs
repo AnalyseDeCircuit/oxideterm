@@ -26,6 +26,7 @@ pub struct SshSessionConfig {
     runtime: Option<Arc<tokio::runtime::Runtime>>,
     defer_pty_until_resize: bool,
     post_connect_command: Option<String>,
+    login_actions: Option<Box<crate::login::Plan>>,
     default_project_directory: Option<String>,
 }
 
@@ -85,6 +86,7 @@ impl SshSessionConfig {
             runtime: None,
             defer_pty_until_resize: false,
             post_connect_command: None,
+            login_actions: None,
             default_project_directory: None,
         }
     }
@@ -116,6 +118,7 @@ impl SshSessionConfig {
             runtime: None,
             defer_pty_until_resize: false,
             post_connect_command: None,
+            login_actions: None,
             default_project_directory: None,
         }
     }
@@ -200,6 +203,11 @@ impl SshSessionConfig {
         self
     }
 
+    pub fn with_login_actions(mut self, plan: crate::login::Plan) -> Self {
+        self.login_actions = Some(Box::new(plan));
+        self
+    }
+
     pub fn with_default_project_directory(mut self, directory: Option<String>) -> Self {
         self.default_project_directory = directory;
         self
@@ -244,6 +252,7 @@ impl From<oxideterm_ssh::SshConfig> for SshSessionConfig {
             runtime: None,
             defer_pty_until_resize: false,
             post_connect_command,
+            login_actions: None,
             default_project_directory,
         }
     }

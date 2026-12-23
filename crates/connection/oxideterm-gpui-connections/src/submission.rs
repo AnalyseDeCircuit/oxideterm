@@ -356,8 +356,19 @@ impl ConnectionFlowEntity {
             return None;
         }
         let expected = (!duplicate).then_some(form.saved_identity).flatten();
+        let actions = if duplicate {
+            None
+        } else {
+            match form.login_editor.save(i18n) {
+                Ok(plan) => Some(plan),
+                Err(message) => {
+                    self.set_form_feedback(None, Some(message), cx);
+                    return None;
+                }
+            }
+        };
         match prepare_ssh_profile_update(form, store, &source, duplicate, i18n)
-            .and_then(|request| store.upsert_confirmed_profile_edit(request, expected))
+            .and_then(|request| store.upsert_profile_with_login_actions(request, expected, actions))
         {
             Ok(saved) => {
                 let reconnect_node = self

@@ -47,6 +47,28 @@
         "invalid_signature": "无法验证安全密钥的签名。"
       }
     },
+    "login_actions": {
+      "title": "登录动作",
+      "wait": "每步超时（秒）",
+      "add": "添加步骤",
+      "remove": "删除步骤",
+      "expect": "等待提示",
+      "regex": "正则表达式",
+      "enter": "发送回车",
+      "text": "文本",
+      "credential": "凭据",
+      "send": "发送内容",
+      "plain": "仅填写非敏感文本",
+      "credential_hint": "选择此连接保存的密码型提权凭据。每次发送都需在终端中确认。",
+      "confirm": "发送「{{name}}」",
+      "progress": "登录步骤 {{step}} / {{total}}",
+      "timeout": "登录动作已超时，请手动接管。",
+      "failed": "登录动作已停止，请检查目标和凭据。",
+      "dismiss": "关闭",
+      "invalid_timeout": "每步超时须为 1 至 300 秒。",
+      "invalid": "请检查第 {{step}} 步的提示和回复。",
+      "desktop": "登录动作仅在桌面端可用。"
+    },
     "form": {
       "demo_connection_hint": "演示连接使用模拟主机，无需提供凭据。",
       "title": "新建连接",

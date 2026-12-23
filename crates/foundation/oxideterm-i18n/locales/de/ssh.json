@@ -47,6 +47,28 @@
         "invalid_signature": "Die Signatur des Sicherheitsschlüssels konnte nicht geprüft werden."
       }
     },
+    "login_actions": {
+      "title": "Anmeldeschritte",
+      "wait": "Zeitlimit pro Schritt (Sekunden)",
+      "add": "Schritt hinzufügen",
+      "remove": "Schritt löschen",
+      "expect": "Warten auf",
+      "regex": "Regulärer Ausdruck",
+      "enter": "Eingabetaste senden",
+      "text": "Text",
+      "credential": "Zugangsdaten",
+      "send": "Senden",
+      "plain": "Nur nicht vertraulicher Text",
+      "credential_hint": "Wählen Sie ein für diese Verbindung gespeichertes Passwort zur Rechteerhöhung. Bestätigen Sie jede Übertragung im Terminal.",
+      "confirm": "{{name}} senden",
+      "progress": "Anmeldung {{step}} von {{total}}",
+      "timeout": "Zeitlimit erreicht. Fahren Sie manuell fort.",
+      "failed": "Anmeldung gestoppt. Ziel und Zugangsdaten prüfen.",
+      "dismiss": "Schließen",
+      "invalid_timeout": "Geben Sie 1 bis 300 Sekunden ein.",
+      "invalid": "Prüfen Sie Eingabeaufforderung und Antwort in Schritt {{step}}.",
+      "desktop": "Anmeldeschritte erfordern die Desktop-App."
+    },
     "form": {
       "demo_connection_hint": "Demoverbindungen verwenden simulierte Hosts. Zugangsdaten sind nicht erforderlich.",
       "title": "Neue Verbindung",

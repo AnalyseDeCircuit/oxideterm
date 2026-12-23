@@ -210,6 +210,12 @@ pub fn current_connection_field_mut(form: &mut NewConnectionForm) -> &mut String
             &mut form.standalone_sftp_secondary.upstream_proxy_password
         }
         NewConnectionField::PostConnectCommand => &mut form.post_connect_command,
+        #[cfg(not(target_family = "wasm"))]
+        NewConnectionField::LoginExpect => &mut form.login_editor.current_mut().expect,
+        #[cfg(not(target_family = "wasm"))]
+        NewConnectionField::LoginText => &mut form.login_editor.current_mut().text,
+        #[cfg(not(target_family = "wasm"))]
+        NewConnectionField::LoginTimeout => &mut form.login_editor.timeout,
         NewConnectionField::DefaultProjectDirectory => &mut form.default_project_directory,
         NewConnectionField::PreConnectCommand => &mut form.pre_connect_command,
         NewConnectionField::ProxyCommand => &mut form.proxy_command,
@@ -414,6 +420,12 @@ pub fn current_connection_field(form: &NewConnectionForm) -> &str {
             &form.standalone_sftp_secondary.upstream_proxy_password
         }
         NewConnectionField::PostConnectCommand => &form.post_connect_command,
+        #[cfg(not(target_family = "wasm"))]
+        NewConnectionField::LoginExpect => &form.login_editor.current().expect,
+        #[cfg(not(target_family = "wasm"))]
+        NewConnectionField::LoginText => &form.login_editor.current().text,
+        #[cfg(not(target_family = "wasm"))]
+        NewConnectionField::LoginTimeout => &form.login_editor.timeout,
         NewConnectionField::DefaultProjectDirectory => &form.default_project_directory,
         NewConnectionField::PreConnectCommand => &form.pre_connect_command,
         NewConnectionField::ProxyCommand => &form.proxy_command,

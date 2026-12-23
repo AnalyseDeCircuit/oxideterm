@@ -447,8 +447,36 @@ impl ConnectionSshTools {
     }
 }
 
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LoginActions {
+    pub enabled: bool,
+    pub timeout_secs: u64,
+    pub steps: Vec<LoginStep>,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LoginStep {
+    pub expect: String,
+    pub regex: bool,
+    pub text: String,
+    pub credential_id: Option<String>,
+    pub enter: bool,
+}
+
+impl std::fmt::Debug for LoginActions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoginActions")
+            .field("enabled", &self.enabled)
+            .field("steps", &self.steps.len())
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ConnectionOptions {
+    /// Local only: an imported or synchronized profile cannot authorize terminal input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login_actions: Option<LoginActions>,
     #[serde(default, skip_serializing_if = "ConnectionSshTools::is_default")]
     pub ssh_tools: ConnectionSshTools,
     #[serde(

@@ -170,6 +170,7 @@ pub fn form_from_saved_connection(
     form.icon = conn.icon.clone().unwrap_or_default();
     form.tags = conn.tags.clone();
     form.post_connect_command = conn.post_connect_command().unwrap_or_default().to_string();
+    form.login_editor = crate::login_actions::LoginEditor::from_saved(conn);
     form.default_project_directory = conn
         .default_project_directory()
         .unwrap_or_default()

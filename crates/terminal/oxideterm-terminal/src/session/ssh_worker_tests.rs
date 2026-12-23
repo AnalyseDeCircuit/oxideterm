@@ -1221,6 +1221,174 @@ fn ssh_deferred_consumer_close_during_pty_ack_preserves_the_pooled_shell() {
     );
 }
 
+fn login_fixture(steps: Vec<crate::login::Step>, timeout: Duration) -> Fixture {
+    Fixture::with_backend(
+        |config| {
+            SshPtySession::new(
+                config
+                    .with_post_connect_command(Some("after-login".into()))
+                    .with_login_actions(crate::login::Plan {
+                        steps: steps.into(),
+                        timeout,
+                        i18n: oxideterm_i18n::I18n::new(oxideterm_i18n::Locale::En),
+                    }),
+                80,
+                24,
+                GraphicsOptions::default(),
+                TerminalEncoding::Utf8,
+                100,
+            )
+        },
+        |terminal| wait_until(|| terminal.shared.finished.load(Ordering::Acquire)),
+    )
+}
+
+#[test]
+fn ssh_login_actions_require_fresh_prompts_and_separate_credential_approvals() {
+    use crate::login::{Credential, Reply, Step};
+    let password = |id: &str| {
+        Step::new(
+            "Password:",
+            false,
+            Reply::Credential(Credential {
+                id: id.into(),
+                label: id.into(),
+                revision: "1".into(),
+                connection_id: "bastion".into(),
+            }),
+            true,
+        )
+        .unwrap()
+    };
+    let mut f = login_fixture(
+        vec![
+            Step::new(
+                r"Select\s*>",
+                true,
+                Reply::Text(Zeroizing::new("2".into())),
+                false,
+            )
+            .unwrap(),
+            password("portal"),
+            password("target"),
+        ],
+        Duration::from_secs(10),
+    );
+    let next_prompt = |f: &mut Fixture| {
+        let mut prompt = None;
+        wait_until(|| {
+            prompt = f.terminal.take_events().into_iter().find_map(|e| match e {
+                TerminalEvent::LoginAction(Some(n)) if n.credential.is_some() => Some(n),
+                _ => None,
+            });
+            prompt.is_some()
+        });
+        prompt.unwrap()
+    };
+    f.send(b"\x1b[33mSel");
+    f.barrier();
+    f.send(b"ect >\x1b[0m Password:");
+    assert_eq!(
+        f.input.recv_timeout(Duration::from_secs(5)).unwrap().0,
+        b"2"
+    );
+    f.barrier();
+    assert!(
+        !f.terminal
+            .take_events()
+            .iter()
+            .any(|e| matches!(e, TerminalEvent::LoginAction(Some(n)) if n.credential.is_some()))
+    );
+    f.send(b"\r\nPassword:");
+    let first = next_prompt(&mut f);
+    assert_eq!(first.credential.as_ref().unwrap().id, "portal");
+    assert!(f.input.is_empty());
+    first.approve(Zeroizing::new("fixture-one".into()));
+    assert_eq!(
+        f.input.recv_timeout(Duration::from_secs(5)).unwrap().0,
+        b"fixture-one\r"
+    );
+    f.send(b"fixt");
+    f.barrier();
+    f.send(b"ure-one\r\nPassword:");
+    let second = next_prompt(&mut f);
+    assert_eq!(second.credential.as_ref().unwrap().id, "target");
+    assert!(!f.terminal.buffer_text().contains("fixture-one"));
+    first.approve(Zeroizing::new("stale".into()));
+    second.approve(Zeroizing::new("fixture-two".into()));
+    assert_eq!(
+        f.input.recv_timeout(Duration::from_secs(5)).unwrap().0,
+        b"fixture-two\r"
+    );
+    assert_eq!(
+        f.input.recv_timeout(Duration::from_secs(5)).unwrap().0,
+        b"after-login\r"
+    );
+    f.send(b"\r\nPassword:");
+    f.terminal.write_input(b"manual").unwrap();
+    assert_eq!(
+        f.input.recv_timeout(Duration::from_secs(5)).unwrap().0,
+        b"manual"
+    );
+}
+
+#[test]
+fn ssh_login_actions_stop_on_timeout_cancel_or_manual_takeover_without_startup_input() {
+    use crate::login::{Reply, Step};
+    for stop in ["timeout", "cancel", "manual"] {
+        let timeout = if stop == "timeout" {
+            Duration::from_millis(100)
+        } else {
+            Duration::from_secs(10)
+        };
+        let mut f = login_fixture(
+            vec![
+                Step::new(
+                    "Select>",
+                    false,
+                    Reply::Text(Zeroizing::new("5".into())),
+                    true,
+                )
+                .unwrap(),
+            ],
+            timeout,
+        );
+        if stop == "manual" {
+            f.terminal.write_text("manual").unwrap();
+            assert_eq!(
+                f.input.recv_timeout(Duration::from_secs(5)).unwrap().0,
+                b"manual"
+            );
+        } else {
+            wait_until(|| {
+                f.terminal
+                    .take_events()
+                    .into_iter()
+                    .any(|event| match event {
+                        TerminalEvent::LoginAction(Some(n)) if stop == "cancel" => {
+                            n.cancel();
+                            true
+                        }
+                        TerminalEvent::LoginAction(Some(n)) => {
+                            n.message
+                                == oxideterm_i18n::I18n::new(oxideterm_i18n::Locale::En)
+                                    .t("ssh.login_actions.timeout")
+                        }
+                        _ => false,
+                    })
+            });
+        }
+        f.send(b"Select>");
+        f.barrier();
+        f.terminal.write_input(b"handoff").unwrap();
+        assert_eq!(
+            f.input.recv_timeout(Duration::from_secs(5)).unwrap().0,
+            b"handoff",
+            "{stop}"
+        );
+    }
+}
+
 #[test]
 fn ssh_deferred_shell_starts_after_layout_and_closes_without_stale_events() {
     let mut peer = ssh_peer::SshPeer::new();

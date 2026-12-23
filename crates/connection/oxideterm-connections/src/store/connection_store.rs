@@ -308,7 +308,7 @@ impl ConnectionStore {
         &mut self,
         request: SaveConnectionRequest<impl SftpOnConnectUpdate>,
     ) -> Result<(ConnectionInfo, SavedConnectionRuntimeSecrets)> {
-        self.upsert_ssh(request, Default::default())
+        self.upsert_ssh(request, Default::default(), None)
     }
 
     /// A live temporary node changes owners only after its entire profile is durable.
@@ -319,15 +319,16 @@ impl ConnectionStore {
     ) -> Result<(ConnectionInfo, SavedConnectionRuntimeSecrets)> {
         anyhow::ensure!(request.id.is_none(), "Expected a new SSH profile");
         let mut candidate = self.clone();
-        let saved = candidate.upsert_ssh(request, overrides)?;
+        let saved = candidate.upsert_ssh(request, overrides, None)?;
         *self = candidate;
         Ok(saved)
     }
 
-    fn upsert_ssh(
+    pub(super) fn upsert_ssh(
         &mut self,
         request: SaveConnectionRequest<impl SftpOnConnectUpdate>,
         initial_overrides: oxideterm_settings::HostToolOverrides,
+        login_edit: Option<LoginActions>,
     ) -> Result<(ConnectionInfo, SavedConnectionRuntimeSecrets)> {
         let gate = self.revision.gate.clone();
         let generation = gate.lock();
@@ -410,6 +411,15 @@ impl ConnectionStore {
                 // Shared forwarding channels are outside the single-channel contract.
                 options.agent_forwarding = false;
                 options.x11_forwarding = Default::default();
+            }
+            if let Some(actions) = login_edit {
+                options.login_actions = (!actions.steps.is_empty()).then_some(actions);
+            } else if existing.as_ref().is_some_and(|old| {
+                old.host != request.host.trim()
+                    || old.username != request.username.trim()
+                    || old.port != request.port
+            }) {
+                options.login_actions = None;
             }
             options.terminal = request.terminal;
             let (auth, auth_secret) =

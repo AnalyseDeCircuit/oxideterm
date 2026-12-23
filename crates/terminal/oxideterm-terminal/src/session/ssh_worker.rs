@@ -451,6 +451,11 @@ fn run_worker(shared: &Shared, state: WorkerState) -> Option<Park> {
                     next
                 };
                 if let Some(next) = next {
+                    // A paste can be ordered behind unread output. Disarm the
+                    // login sequence before that output can satisfy a step.
+                    if next.order != Order::Output {
+                        core.cancel_login();
+                    }
                     let boundary = next.boundary;
                     control = Some((next, boundary));
                 }
@@ -625,6 +630,8 @@ fn finish_worker(shared: &Shared) {
         core.parser_state.interrupt_recording();
         core.output_queue.clear();
         core.output_queue_bytes = 0;
+        core.cancel_login();
+        core.login_echo = None;
         core.parser_state.retire_transport();
         core.parser_state.pending_events.clear();
         if shared.failed.load(Ordering::Acquire) {
@@ -1030,6 +1037,7 @@ impl TerminalSessionBackend for SshPtySession {
             true
         });
         let mut core = self.shared.core.lock();
+        core.cancel_login();
         core.parser_state
             .write_observed_input(input, text, cancelled, guard)
     }

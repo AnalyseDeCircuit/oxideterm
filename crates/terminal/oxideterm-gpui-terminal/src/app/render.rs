@@ -1162,6 +1162,9 @@ impl Render for TerminalPane {
                 }),
                 |pane, prompt| pane.child(self.render_drop_fallback_confirm(prompt, cx)),
             )
+            .when_some(self.login_notice.as_deref(), |pane, notice| {
+                pane.child(self.render_login_progress(notice, cx))
+            })
             .when_some(self.modem_progress.clone(), |pane, transfer| {
                 pane.child(self.render_modem_progress_overlay(transfer, cx))
             })
@@ -3749,6 +3752,72 @@ edit:Some(self.render_terminal_context_submenu_trigger(
                 this.set_session_encoding(encoding, cx);
                 cx.stop_propagation();
             }),
+        )
+        .into_any_element()
+    }
+
+    fn render_login_progress(
+        &self,
+        notice: &oxideterm_terminal::login::Notice,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use oxideterm_gpui_ui::button::{ButtonTone, button};
+        let tokens = &self.theme.tokens;
+        let id = notice.id;
+        let mut bar = div()
+            .absolute()
+            .right(px(tokens.spacing.three))
+            .top(px(tokens.spacing.three))
+            .max_w(relative(0.95))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .rounded(px(tokens.radii.md))
+            .border_1()
+            .border_color(rgb(tokens.ui.border))
+            .bg(rgb(tokens.ui.bg_elevated))
+            .shadow_lg()
+            .p_2()
+            .text_size(px(tokens.metrics.ui_text_sm))
+            .text_color(rgb(tokens.ui.text))
+            .child(notice.message.clone());
+        if let Some(credential) = &notice.credential {
+            bar = bar.child(
+                button(
+                    tokens,
+                    notice
+                        .i18n
+                        .t("ssh.login_actions.confirm")
+                        .replace("{{name}}", &credential.label),
+                    ButtonTone::Primary,
+                )
+                .id(SharedString::from(format!("login-confirm-{id}")))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.login_confirmation(id).is_some() {
+                        cx.emit(TerminalPaneEvent::LoginCredentialRequested(id));
+                    }
+                    cx.stop_propagation();
+                })),
+            );
+        }
+        let dismiss = if notice.active() {
+            self.preferences.paste_labels.cancel.clone()
+        } else {
+            notice.i18n.t("ssh.login_actions.dismiss")
+        };
+        bar.child(
+            button(tokens, dismiss, ButtonTone::Secondary)
+                .id("login-cancel")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.login_notice.as_ref().is_some_and(|n| n.id == id)
+                        && let Some(n) = this.login_notice.take()
+                    {
+                        n.cancel();
+                        cx.notify();
+                    }
+                    cx.stop_propagation();
+                })),
         )
         .into_any_element()
     }

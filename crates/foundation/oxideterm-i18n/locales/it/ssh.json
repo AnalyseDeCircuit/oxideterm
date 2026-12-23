@@ -47,6 +47,28 @@
         "invalid_signature": "Impossibile verificare la firma della chiave di sicurezza."
       }
     },
+    "login_actions": {
+      "title": "Azioni di accesso",
+      "wait": "Timeout per passo (secondi)",
+      "add": "Aggiungi passo",
+      "remove": "Elimina passo",
+      "expect": "Attendi",
+      "regex": "Espressione regolare",
+      "enter": "Premi Invio",
+      "text": "Testo",
+      "credential": "Credenziale",
+      "send": "Invia",
+      "plain": "Solo testo non riservato",
+      "credential_hint": "Scegli una password di elevazione salvata per questa connessione. Conferma ogni invio nel terminale.",
+      "confirm": "Invia {{name}}",
+      "progress": "Accesso {{step}} di {{total}}",
+      "timeout": "Tempo scaduto. Continua manualmente.",
+      "failed": "Azioni interrotte. Verifica destinazione e credenziali.",
+      "dismiss": "Chiudi",
+      "invalid_timeout": "Inserisci un valore da 1 a 300 secondi.",
+      "invalid": "Verifica la richiesta e la risposta al passo {{step}}.",
+      "desktop": "Le azioni di accesso richiedono l’app desktop."
+    },
     "form": {
       "demo_connection_hint": "Le connessioni demo usano host simulati e non richiedono credenziali.",
       "title": "Nuova connessione",

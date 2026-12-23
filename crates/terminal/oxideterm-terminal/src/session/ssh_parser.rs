@@ -28,8 +28,9 @@ pub(super) struct SshParser {
     recording_sink: Option<oxideterm_audit::RecordingSink>,
     recording_pending: Option<Arc<std::sync::Mutex<crate::recording_output::RecordingOutput>>>,
     trigger_stream: Option<oxideterm_terminal_triggers::TerminalTriggerStream>,
+    pub(super) login: Option<Box<crate::login::Run>>,
     privilege_prompt: TerminalPrivilegePromptStream,
-    input_encoder: TerminalInputEncoder,
+    pub(super) input_encoder: TerminalInputEncoder,
     encoding_detector: EncodingMismatchDetector,
     trzsz_consumer: Option<TrzszConsumer>,
     pub(super) modem_consumer: ModemConsumer,
@@ -134,6 +135,7 @@ impl SshParser {
                 recording_sink: None,
                 recording_pending: None,
                 trigger_stream: None,
+                login: None,
                 privilege_prompt: TerminalPrivilegePromptStream::default(),
                 input_encoder: TerminalInputEncoder::new(encoding),
                 encoding_detector: EncodingMismatchDetector::new(encoding),
@@ -509,18 +511,29 @@ impl SshParser {
             shell: &mut self.shell_integration,
             graphics: &mut self.graphics,
             events: &mut self.pending_events,
-            triggers: self.trigger_stream.as_mut(),
+            triggers: if self.login.is_some() {
+                None
+            } else {
+                self.trigger_stream.as_mut()
+            },
             decoder: Some((&mut self.encoding_detector, &mut self.output_decoder)),
             line_endings: None,
             prompts: Some(&mut self.privilege_prompt),
             recording: self.recording_sink.as_ref(),
             capture: self.output_capture,
         }
-        .dispatch(&mut self.engine, &self.term, self.resize, input, |output| {
-            if let Some(pending) = &self.recording_pending {
-                pending.lock().expect("SSH recording output").output(output);
-            }
-        });
+        .dispatch_with_login(
+            &mut self.engine,
+            &self.term,
+            self.resize,
+            input,
+            self.login.as_deref_mut(),
+            |output| {
+                if let Some(pending) = &self.recording_pending {
+                    pending.lock().expect("SSH recording output").output(output);
+                }
+            },
+        );
         for response in protocol_responses {
             let _ = self.write_protocol_bytes(&response);
         }
