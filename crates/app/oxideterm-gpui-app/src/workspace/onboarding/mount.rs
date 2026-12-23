@@ -211,11 +211,7 @@ impl WorkspaceApp {
             })
             .collect();
 
-        let sidebar_occupied_width = if self.rails.left.collapsed() {
-            self.tokens.metrics.activity_bar_width
-        } else {
-            self.rails.left.width()
-        };
+        let sidebar_occupied_width = self.rails.left.occupied_width(&self.tokens);
 
         OnboardingFrame {
             tokens: self.tokens,

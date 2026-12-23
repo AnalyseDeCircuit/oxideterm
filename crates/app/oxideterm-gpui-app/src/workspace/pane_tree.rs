@@ -1398,6 +1398,9 @@ impl WorkspaceApp {
 }
 
 impl PaneHost for WorkspaceApp {
+    fn overlay_visible(&self) -> bool {
+        self.rails.overlay().is_some()
+    }
     fn mount_pane(
         &mut self,
         _tab: TabId,

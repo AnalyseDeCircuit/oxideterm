@@ -37,13 +37,8 @@ impl WorkspaceApp {
             })
             .collect();
         let settings = self.settings_store.settings();
-        let mut horizontal_chrome_width = self.context_sidebar_occupied_width();
-        if !settings.sidebar_ui.zen_mode {
-            horizontal_chrome_width += self.tokens.metrics.activity_bar_width;
-            if !self.rails.left.collapsed() {
-                horizontal_chrome_width += self.sidebar_panel_width();
-            }
-        }
+        let horizontal_chrome_width = self.rails.left.occupied_width(&self.tokens)
+            + self.rails.right.occupied_width(&self.tokens);
         CatalogEnvironment {
             tunnel_status,
             disabled_tunnels,

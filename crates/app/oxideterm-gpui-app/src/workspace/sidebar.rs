@@ -42,7 +42,6 @@ pub(in crate::workspace) use ai::{
     ai_input_visual_lines,
 };
 use helpers::*;
-pub(in crate::workspace) use oxideterm_gpui_shell::clamp_responsive_sidebar_width;
 
 #[cfg(test)]
 mod sidebar_persistence_tests {

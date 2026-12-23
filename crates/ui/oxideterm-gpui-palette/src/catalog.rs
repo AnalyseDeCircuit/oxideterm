@@ -679,6 +679,8 @@ fn desktop_command(command: palette_catalog::Command) -> Option<PaletteAction> {
         C::NewConnection => PaletteAction::Keybinding("app.newConnection"),
         C::OpenConnectionManager => PaletteAction::OpenSessionManager,
         C::Settings => PaletteAction::Keybinding("app.settings"),
+        C::ToggleNavigationRail => PaletteAction::ToggleRail(oxideterm_gpui_shell::RailSide::Left),
+        C::ToggleToolsRail => PaletteAction::ToggleRail(oxideterm_gpui_shell::RailSide::Right),
         C::ToggleSidebar => PaletteAction::Keybinding("app.toggleSidebar"),
         C::SplitHorizontal => PaletteAction::Keybinding("split.horizontal"),
         C::SplitVertical => PaletteAction::Keybinding("split.vertical"),

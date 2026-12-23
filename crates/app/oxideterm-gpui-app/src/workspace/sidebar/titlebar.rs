@@ -256,9 +256,14 @@ impl WorkspaceApp {
                     }),
                 )
             })
-            .on_mouse_down(
-                MouseButton::Right,
-                Self::sidebar_placement_menu_listener(cx),
+            .when(
+                !self.settings_store.settings().sidebar_ui.zen_mode,
+                |region| {
+                    region.on_mouse_down(
+                        MouseButton::Right,
+                        Self::sidebar_placement_menu_listener(cx),
+                    )
+                },
             )
             .child(content)
             .into_any_element()

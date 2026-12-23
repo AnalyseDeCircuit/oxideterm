@@ -923,6 +923,8 @@ pub enum ConnectionFormDrawer {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TerminalLaunchOrigin {
     Manual,
+    /// Only the originating sidebar may react to a deferred manual launch.
+    Sidebar(u64),
     #[default]
     Other,
 }

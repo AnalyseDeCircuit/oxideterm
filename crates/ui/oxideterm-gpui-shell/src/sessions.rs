@@ -191,7 +191,8 @@ pub fn header(
         .bg(background)
         .border_b_1()
         .border_color(divider)
-        .px(px(10.0))
+        .pl(px(28.0))
+        .pr(px(8.0))
         .gap(px(4.0))
         .child(title)
 }

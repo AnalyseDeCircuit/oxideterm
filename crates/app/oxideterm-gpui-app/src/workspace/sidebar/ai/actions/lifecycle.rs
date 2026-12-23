@@ -49,9 +49,6 @@ impl WorkspaceApp {
         agent_run_id: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if self.settings_store.settings().sidebar_ui.zen_mode {
-            self.toggle_zen_mode(cx);
-        }
         if !self.open_context_sidebar_panel(ContextSidebarPanel::Assistant, cx) {
             return;
         }

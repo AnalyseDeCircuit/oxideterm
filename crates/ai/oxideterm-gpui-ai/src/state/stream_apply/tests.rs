@@ -202,7 +202,9 @@ fn chat_batch_leaves_deliveries_after_the_host_boundary_unapplied(cx: &mut gpui:
             approval_rx.try_recv(),
             Err(tokio::sync::oneshot::error::TryRecvError::Empty)
         );
+        assert!(ai.sidebar_attention());
         assert!(ai.resolve_tool_approval(generation, "approval", false));
+        assert!(!ai.sidebar_attention());
         assert_eq!(approval_rx.try_recv().unwrap(), false);
         assert!(matches!(
             batch.next_window_delivery(ai, &oxideterm_i18n::I18n::default(), |data| data, cx),
@@ -221,6 +223,9 @@ fn chat_batch_leaves_deliveries_after_the_host_boundary_unapplied(cx: &mut gpui:
         );
 
         ai.apply_stream_event_state(generation, &id, "assistant", AiStreamEvent::Done, None);
+        assert!(ai.sidebar_attention());
+        ai.set_sidebar_visible(true);
+        assert!(!ai.sidebar_attention());
         assert!(
             batch
                 .next_window_delivery(ai, &oxideterm_i18n::I18n::default(), |data| data, cx)

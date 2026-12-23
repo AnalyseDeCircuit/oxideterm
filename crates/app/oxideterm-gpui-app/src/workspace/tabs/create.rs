@@ -1267,6 +1267,13 @@ impl WorkspaceApp {
         )
     }
 
+    pub(in crate::workspace) fn manual_sidebar_origin(&self) -> TerminalLaunchOrigin {
+        self.rails
+            .left
+            .overlay_generation()
+            .map_or(TerminalLaunchOrigin::Manual, TerminalLaunchOrigin::Sidebar)
+    }
+
     pub(in crate::workspace) fn try_reuse_active_saved_connection_terminal(
         &mut self,
         saved_connection_id: &str,
@@ -1302,6 +1309,7 @@ impl WorkspaceApp {
         }
         let _ = self.connection_store.mark_used(saved_connection_id);
         self.maybe_open_sftp_after_terminal_open(
+            self.manual_sidebar_origin(),
             &node_id,
             session_id,
             open_sftp_on_connect,
@@ -1847,10 +1855,14 @@ impl WorkspaceApp {
         if let Some(op) = mcp {
             self.bind_public_discovery_terminal(&op, session_id, cx);
             return Ok(session_id);
-        } else if launch_origin == TerminalLaunchOrigin::Manual {
+        } else if matches!(
+            launch_origin,
+            TerminalLaunchOrigin::Manual | TerminalLaunchOrigin::Sidebar(_)
+        ) {
             self.mark_manual_terminal_created(session_id, cx);
         }
         self.maybe_open_sftp_after_terminal_open(
+            launch_origin,
             node_id,
             session_id,
             open_sftp_on_connect,
@@ -1864,13 +1876,34 @@ impl WorkspaceApp {
     /// terminal tab so the user keeps typing where the connection started.
     pub(in crate::workspace) fn maybe_open_sftp_after_terminal_open(
         &mut self,
+        origin: TerminalLaunchOrigin,
         node_id: &NodeId,
         session_id: TerminalSessionId,
         open_sftp_on_connect: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let current = match origin {
+            TerminalLaunchOrigin::Sidebar(generation) => {
+                self.rails.left.overlay_generation() == Some(generation)
+            }
+            _ => self.rails.overlay().is_none(),
+        };
         if !open_sftp_on_connect || !self.node_allows_sftp(node_id) {
+            if current && matches!(origin, TerminalLaunchOrigin::Sidebar(_)) {
+                self.dismiss_sidebar_overlay(cx);
+            }
+            return;
+        }
+        // A late completion can still open an independent tab, but must not
+        // replace the user's newer sidebar or prompt for a stale destination.
+        if !current
+            && self.sftp_presentation_for_node(
+                node_id,
+                self.settings_store.settings().sftp.presentation,
+                cx,
+            ) != oxideterm_settings::SftpPresentationPreference::Tab
+        {
             return;
         }
         let terminal_tab_id = self
@@ -1878,7 +1911,14 @@ impl WorkspaceApp {
             .read(cx)
             .terminal_location(session_id)
             .map(|location| location.tab_id);
-        self.open_sftp_tab(node_id.clone(), window, cx);
+        if current {
+            self.open_sftp_tab(node_id.clone(), window, cx);
+        } else {
+            let path = self
+                .active_ssh_terminal_cwd_path_for_node(node_id, cx)
+                .or_else(|| self.ssh_node_default_project_directory(node_id));
+            self.open_sftp_tab_surface(node_id.clone(), path, cx);
+        }
         if let Some(tab_id) = terminal_tab_id
             && !self.tab_host.read(cx).is_outside_main_window(tab_id)
         {
@@ -2009,6 +2049,7 @@ impl WorkspaceApp {
         )?;
         self.mark_manual_terminal_created(session_id, cx);
         self.maybe_open_sftp_after_terminal_open(
+            self.manual_sidebar_origin(),
             &node_id,
             session_id,
             open_sftp_on_connect,
@@ -2078,6 +2119,7 @@ impl WorkspaceApp {
                     return Ok(());
                 }
                 self.maybe_open_sftp_after_terminal_open(
+                    origin,
                     &node_id,
                     session,
                     open_sftp_on_connect,
@@ -2207,6 +2249,7 @@ impl WorkspaceApp {
                     continue;
                 }
                 self.maybe_open_sftp_after_terminal_open(
+                    request.origin,
                     &request.node_id,
                     session_id,
                     request.open_sftp_on_connect,

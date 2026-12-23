@@ -114,7 +114,6 @@ impl WorkspaceApp {
                 Default::default(),
             ),
         )?;
-        settings_store.settings_mut().sidebar_ui.zen_mode = false;
         if let Err(error) = ensure_bundled_workspace_backgrounds(settings_store.path()) {
             // A background-gallery failure must not prevent the workspace from opening.
             tracing::warn!(
@@ -213,19 +212,13 @@ impl WorkspaceApp {
         );
         let tokens = tokens_from_settings(settings, system_dark);
         let audit = Self::mount_audit(audit_state, tokens, &i18n, cx);
-        let initial_viewport_width = current_window_size(window).0;
-        let initial_sidebar_width = sidebar::clamp_responsive_sidebar_width(
-            settings.sidebar_ui.width as f32,
-            initial_viewport_width,
-            tokens.metrics.sidebar_min_width,
-            tokens.metrics.sidebar_max_width,
-        );
-        let initial_context_sidebar_width = sidebar::clamp_responsive_sidebar_width(
-            settings.sidebar_ui.ai_sidebar_width as f32,
-            initial_viewport_width,
-            AI_SIDEBAR_ABSOLUTE_MIN_WIDTH,
-            AI_SIDEBAR_ABSOLUTE_MAX_WIDTH,
-        );
+        let mut rails =
+            WorkspaceRails::from_settings(&settings.sidebar_ui, settings.ai.enabled, true, &tokens);
+        // Extension panel identities belong to the running plugin registry.
+        if rails.section == SidebarSection::Extensions {
+            rails.section = SidebarSection::Sessions;
+        }
+        rails.fit(current_window_size(window).0, &tokens);
         let overlay_exit_duration = oxideterm_gpui_ui::motion::duration(
             &tokens,
             oxideterm_gpui_ui::motion::MotionDuration::Control,
@@ -553,6 +546,10 @@ impl WorkspaceApp {
                 ssh_consumer_managed_key_resolver.clone(),
             );
             host_tools.set_messages(host_tools_messages);
+            host_tools.select_tool(
+                ContextSidebarTool::from_preference(&settings.sidebar_ui.host_tool),
+                cx,
+            );
             host_tools
         });
         let host_tools_panel = Self::mount_host_tools_panel(host_tools.clone(), cx);
@@ -598,6 +595,7 @@ impl WorkspaceApp {
                     workspace.push_host_tools_notice(notice.clone(), cx);
                 }
                 HostToolsEvent::ToolSelected => {
+                    workspace.persist_sidebar_settings(cx);
                     workspace.clear_ime_selection();
                     workspace.ime_marked_text = None;
                     cx.notify();
@@ -1161,26 +1159,7 @@ impl WorkspaceApp {
             ),
             split_drag: None,
             disclosure_motions: disclosure_motion::DisclosureMotions::default(),
-            rails: WorkspaceRails::new(
-                RailState::new(
-                    RailSide::Left,
-                    initial_sidebar_width,
-                    settings.sidebar_ui.collapsed,
-                    !settings.sidebar_ui.collapsed,
-                    &tokens,
-                ),
-                RailState::new(
-                    RailSide::Right,
-                    initial_context_sidebar_width,
-                    settings.sidebar_ui.ai_sidebar_collapsed,
-                    !settings.sidebar_ui.ai_sidebar_collapsed
-                        && !settings.sidebar_ui.zen_mode
-                        && settings.ai.enabled,
-                    &tokens,
-                ),
-                SidebarSection::from_settings_key(&settings.sidebar_ui.active_section),
-                ContextSidebarPanel::Assistant,
-            ),
+            rails,
             embedded_sftp_sidebar_resizing: false,
             zen_exit: zen_exit::ZenExitAffordance::default(),
             ai: AiWorkspaceViews {
@@ -1346,7 +1325,7 @@ impl WorkspaceApp {
             _overlay_observation: overlay_observation,
         };
         let workspace_window_bounds = cx.observe_window_bounds(window, |this, window, cx| {
-            this.clamp_sidebar_widths_to_viewport(current_window_size(window).0, cx);
+            this.rails.fit(current_window_size(window).0, &this.tokens);
             this.update_ai_sidebar_overlay_for_window_bounds(window, cx);
             this.capture_main_window_state(window, cx);
         });
@@ -1389,7 +1368,13 @@ impl WorkspaceApp {
             this.plugin_entity.read(cx).request_subscription_sample();
         })
         .detach();
-        cx.observe(&workspace.ai.state, |this, _, cx| {
+        let mut attention = workspace.ai.state.read(cx).sidebar_attention();
+        cx.observe(&workspace.ai.state, move |this, ai, cx| {
+            let next = ai.read(cx).sidebar_attention();
+            if attention != next {
+                attention = next;
+                cx.notify();
+            }
             this.plugin_entity.read(cx).request_subscription_sample();
         })
         .detach();

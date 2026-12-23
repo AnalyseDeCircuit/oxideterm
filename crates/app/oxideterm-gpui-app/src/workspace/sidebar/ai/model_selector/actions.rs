@@ -37,7 +37,15 @@ impl WorkspaceApp {
             model_selector_surface: !self.app_lock.locked && model_selector_surface,
             settings_surface,
         };
-        self.ai.state.update(cx, |ai, _| ai.update_picker_visibility(visibility));
+        let visible = self.ai_sidebar_visible()
+            && !self.app_lock.locked
+            && self.window_registry.is_main_window_visible();
+        self.ai.state.update(cx, |ai, cx| {
+            if ai.set_sidebar_visible(visible) {
+                cx.notify();
+            }
+            ai.update_picker_visibility(visibility)
+        });
         if visibility.model_selector_surface {
             self.ensure_ai_model_selector_mount_statuses(cx);
         }

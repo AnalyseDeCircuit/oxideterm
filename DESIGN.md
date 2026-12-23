@@ -79,7 +79,7 @@ Because the primary ground is unified across chrome, sidebars, and main canvas, 
 **Key Characteristics:**
 - **Single monochrome canvas (`2B`)**: Chrome, rails, sidebars, and workspaces share `ui.bg`; selection, input wells (`bg_sunken`), and hover states provide clean neutral stepping.
 - **Single-horizon top chrome (`1A`)**: Window bar, tab strip, and left/right sidebar headers snap to a unified horizontal datum (`34px–36px`) instead of staggered `30px / 36px / 44px` bands.
-- **Dual tool rails retained with quiet grouping**: Left primary activity rail and right context/host-tools rail stay fixed as desktop navigation edges (`42px` width), visually organized via semantic grouping hairlines, calmer idle ink weight, and unmistakable active indicators.
+- **Independent sidebars.** Either sidebar can be hidden together with its icon rail. Visible rails retain their `42px` width, grouping hairlines, subdued idle icons and clear active indicators.
 - **Zero resting noise**: No drop shadows on in-plane panels (`Z = 0`), no hardcoded dark-only status hexes, and no permanent row button walls on dense monitoring lists.
 
 ## Colors
@@ -119,9 +119,12 @@ All color decisions derive from active `ThemeTokens.ui` palettes (`crates/ui/oxi
 
 - **Single-Horizon Top Grid (`1A`)**:
   - Window drag/traffic-light clearance + top workspace chrome snap cleanly to a unified `34px–36px` horizontal header baseline (`tabbar_height: 34.0`, `sidebar_header_height: 34.0`, macOS titlebar seamlessly aligned with side column headers; empty workspace hides redundant multi-tab placeholder noise like `"全部标签 · 0"` unless scope filtering is active).
-- **Fixed Dual Tool Rails (User-Locked Shell)**:
-  - **Left Rail (`42px`)**: Top section icons (`Sessions`, `Connections`, `Runtime`, `Extensions`, `Cloud Sync`, `Knowledge`) + hairline divider + bottom utility stack (`Workspace`, `Files`, `Notifications`, `Settings`).
-  - **Right Rail (`42px`)**: Aligned context collapse toggle header, followed by 11 Host Tools separated into 3 semantic groups (`Telemetry`, `Services & Network`, `Environment`) via centered `16px × 1px` dividers, with `OxideSens AI` and `App Lock` anchored cleanly at the bottom.
+- **Workspace sidebars**
+  - Keep one pair of toggles at the outer ends of the window's tab row, including on the welcome screen and with two tab groups. When Zen mode hides the row, reveal both toggles alongside the exit control at the top edge.
+  - A pinned sidebar can show its rail alone or with its panel. An overlay shows the rail and panel together without resizing the workspace. A fully hidden sidebar reserves no width.
+  - When a hidden rail has pending items, show one steady `ui.accent` dot (about `6px`) at the upper right of its toggle. Opening the rail restores individual indicators without clearing pending items.
+  - **Left rail by default (`42px`).** A hairline divider separates the top icons (`Sessions`, `Connections`, `Runtime`, `Extensions`, `Cloud Sync`, `Knowledge`) from the bottom utilities (`Workspace`, `Files`, `Notifications`, `Settings`).
+  - **Right rail by default (`42px`).** Keep the three host tool groups (`Telemetry`, `Services & Network`, `Environment`) separated by centered `16px × 1px` dividers, with `OxideSens AI` and `App Lock` on the same rail.
 - **Desktop Control Sizing**:
   - Primary inputs & buttons: `32px` height (`ui_control_height: 32.0`, `form_input_height: 32.0`, `form_button_height: 32.0`).
   - Compact toolbar & modal actions: `28px` height (`ui_button_sm_height: 28.0`).
@@ -159,10 +162,10 @@ All color decisions derive from active `ThemeTokens.ui` palettes (`crates/ui/oxi
 ## Do's and Don'ts
 
 ### Do:
-- **Do** align top chrome headers across Left Rail, Left Sidebar, Center Stage/Tabbar, and Right Inspector on a shared `34px–36px` grid (`1A`).
+- **Do** align the sidebar toggles, visible pinned panel headers and tab strip on a shared `34px–36px` grid (`1A`).
 - **Do** keep chrome, rails, sidebars, and workspaces on unified `ui.bg` (`2B`) and distinguish controls through `bg_sunken`, `bg_hover`, hairline dividers, and contrast hierarchy.
 - **Do** derive all colors from `ThemeTokens.ui` and all text sizes from scaled `ThemeTokens.metrics`.
-- **Do** preserve both Left Activity Rail and Right Host-Tools Rail with clear 3-group organization.
+- **Do** keep both sidebar toggles accessible when either rail is hidden. Swapping sides moves each rail's tools and pending indicators with it.
 - **Do** wire `FocusHandle`, `tab_index`, and keyboard focus rings (`tauri_focus_visible_ring`) on interactive primitives.
 
 ### Don't:

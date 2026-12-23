@@ -54,7 +54,7 @@ fn selected_provider<'a>(
 }
 
 pub struct Assistant {
-    state: Entity<AiWorkspaceEntity>,
+    pub(crate) state: Entity<AiWorkspaceEntity>,
     sidebar: Entity<AiAssistantSidebarView>,
     composer: Entity<composer::Composer>,
     message: Entity<composer::Composer>,

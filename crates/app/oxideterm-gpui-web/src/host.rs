@@ -132,7 +132,7 @@ pub struct Workspace {
     actions: Vec<ActionDefinition>,
     display_storage: crate::preferences::DisplayStorage,
     pub layout: BrowserTabs,
-    rails: WorkspaceRails,
+    pub(crate) rails: WorkspaceRails,
     strip: Entity<MeasuredTabStrip>,
     drag: Option<SplitDrag>,
     tab_drop: tab_drop::TabDrop,
@@ -406,6 +406,29 @@ impl Workspace {
                 )
             })
         };
+        let mut attention = false;
+        cx.observe(&assistant.read(cx).state.clone(), move |_, state, cx| {
+            let next = state.read(cx).sidebar_attention();
+            if attention != next {
+                attention = next;
+                cx.notify();
+            }
+        })
+        .detach();
+        let mut rails = WorkspaceRails::from_settings(
+            &sidebar,
+            settings.read(cx).settings(cx).ai.enabled || !demo,
+            demo,
+            &tokens,
+        );
+        if !demo
+            || !matches!(
+                rails.section,
+                SidebarSection::Sessions | SidebarSection::Connections
+            )
+        {
+            rails.section = SidebarSection::Sessions;
+        }
         cx.subscribe(
             &assistant,
             |h, _, notice: &crate::ai::ChatSetupNotice, cx| h.notice(notice.0, cx),
@@ -424,28 +447,7 @@ impl Workspace {
             side,
             actions,
             layout,
-            rails: WorkspaceRails::new(
-                RailState::new(
-                    RailSide::Left,
-                    sidebar.width as f32,
-                    sidebar.collapsed,
-                    !sidebar.collapsed,
-                    &tokens,
-                ),
-                RailState::new(
-                    RailSide::Right,
-                    sidebar.ai_sidebar_width as f32,
-                    sidebar.ai_sidebar_collapsed,
-                    !sidebar.ai_sidebar_collapsed,
-                    &tokens,
-                ),
-                SidebarSection::Sessions,
-                if demo {
-                    ContextSidebarPanel::HostTools
-                } else {
-                    ContextSidebarPanel::Assistant
-                },
-            ),
+            rails,
             strip,
             drag: None,
             tab_drop: Default::default(),
@@ -513,9 +515,7 @@ impl Workspace {
         if self.display_storage.restore_failed {
             self.notice("settings_view.appearance.browser_restore_failed", cx);
         }
-        if self.settings.read(cx).settings(cx).sidebar_ui.zen_mode {
-            self.rails.set_zen_mode(true, true, &self.tokens);
-        }
+        self.restore_host_tool(cx);
         if self.demo {
             // Returning to a browser tab resumes only a cancelled first read.
             // Reopening the drawer is a separate, explicit request to enter the page.
@@ -538,20 +538,49 @@ impl Workspace {
         &self,
         cx: &App,
     ) -> oxideterm_settings_model::browser_preferences::BrowserPreferences {
-        let mut next = self
-            .display_storage
-            .capture(self.settings.read(cx).settings(cx));
-        next.set_rails(
-            (
-                self.rails.left.width().round() as i64,
-                self.rails.left.collapsed(),
-            ),
-            (
-                self.rails.right.width().round() as i64,
-                self.rails.right.collapsed(),
-            ),
-        );
-        next
+        self.display_storage
+            .capture(self.settings.read(cx).settings(cx))
+    }
+
+    fn save_rails(&mut self, cx: &mut Context<Self>) {
+        if self.settings.read(cx).settings(cx).sidebar_ui.zen_mode {
+            return;
+        }
+        let tool = self
+            .tools
+            .monitor
+            .as_ref()
+            .map(|m| oxideterm_settings::HostToolId::from(m.read(cx).active_tool(cx)).as_str());
+        self.settings.update(cx, |s, cx| {
+            s.update_sidebar_layout(cx, |ui| {
+                self.rails.write_settings(ui);
+                if let Some(tool) = tool {
+                    ui.host_tool = tool.into();
+                }
+            })
+        });
+        self.save_display(cx);
+    }
+
+    fn restore_host_tool(&self, cx: &mut Context<Self>) {
+        if let Some(m) = &self.tools.monitor {
+            let tool = ContextSidebarTool::from_preference(
+                &self.settings.read(cx).settings(cx).sidebar_ui.host_tool,
+            );
+            m.read(cx)
+                .graph_controls()
+                .update(cx, |tools, cx| tools.select_tool(tool, cx));
+        }
+    }
+
+    pub(crate) fn dismiss_sidebar_overlay(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.rails.dismiss_overlay(&self.tokens).is_none() {
+            return false;
+        }
+        self.context_tools_menu = None;
+        self.session_sort_menu_open = false;
+        self.changed(cx);
+        true
     }
 
     pub(crate) fn persist_onboarding(&mut self, enable_ai: bool, cx: &App) -> bool {
@@ -662,6 +691,7 @@ impl Workspace {
         self.notifications_notice(self.i18n.t(key), cx);
     }
     pub fn open_page(&mut self, kind: TabKind, key: &'static str, cx: &mut Context<Self>) {
+        self.dismiss_sidebar_overlay(cx);
         if kind == TabKind::SessionManager && self.rails.section == SidebarSection::Connections {
             self.rails
                 .select_section(SidebarSection::Sessions, &self.tokens);
@@ -1047,6 +1077,15 @@ impl Workspace {
         self.fields.view(Field::Marketplace)
     }
     pub fn frame(&mut self, w: &mut Window, cx: &mut Context<Self>) -> ShellContent {
+        self.rails.fit(w.viewport_size().width.into(), &self.tokens);
+        self.rails.remember_focus(w, cx);
+        let visible = self.assistant_visible() && w.is_visible();
+        let ai = self.assistant.read(cx).state.clone();
+        ai.update(cx, |state, cx| {
+            if state.set_sidebar_visible(visible) {
+                cx.notify();
+            }
+        });
         self.remember_file_terminal(cx);
         self.sync_sender_directory(cx);
         let t = self.tokens;
@@ -1054,7 +1093,7 @@ impl Workspace {
         let border = self.chrome_divider();
         let settings = self.settings.read(cx).settings(cx);
         let zen = settings.sidebar_ui.zen_mode;
-        if zen || self.rails.left.collapsed() || self.rails.section != SidebarSection::Sessions {
+        if self.rails.left.collapsed() || self.rails.section != SidebarSection::Sessions {
             self.session_sort_menu_open = false;
             self.session_list.menu = None;
         }
@@ -1088,9 +1127,15 @@ impl Workspace {
         }
         let env = ShellEnvironment {
             swap_sidebars: false,
+            attention: [
+                !self.notifications.dnd_enabled && self.notifications.unread_count > 0,
+                ai.read(cx).sidebar_attention(),
+            ],
+            tab_leading_inset: 0.,
             tokens: t,
             i18n: self.i18n.clone(),
             zen_mode: zen,
+            tabbar_visible,
             chrome_locked: self.form.is_some()
                 || self.fields.renaming.is_some()
                 || self.tools.quick.manager_open()
@@ -1162,7 +1207,18 @@ impl Workspace {
             )
         };
         let center = self.with_sender(center, cx);
-        let top = t.metrics.titlebar_height;
+        let top = if zen || self.onboarding_locked() {
+            0.
+        } else {
+            t.metrics.titlebar_height
+        };
+        let panel_top = |rail: &RailState| {
+            top + if rail.floating() && tabbar_visible {
+                t.metrics.tabbar_height
+            } else {
+                0.
+            }
+        };
         let embedded = self
             .files_navigator_visible(cx)
             .then(|| self.embedded_files(cx))
@@ -1174,10 +1230,13 @@ impl Workspace {
                 None => drawer,
             }
         });
-        let left_panel = self
-            .rails
-            .left
-            .present(left, !self.rails.left.collapsed(), &env, top, cx);
+        let left_panel = self.rails.left.present(
+            left,
+            !self.rails.left.collapsed(),
+            &env,
+            panel_top(&self.rails.left),
+            cx,
+        );
         if let Some(monitor) = &self.tools.monitor {
             let visible = w.is_visible() && self.monitor_drawer_open(cx);
             if monitor.read(cx).visible(cx) != visible {
@@ -1190,10 +1249,13 @@ impl Workspace {
             .mounted()
             .then(|| self.right_drawer(cx))
             .flatten();
-        let right_panel =
-            self.rails
-                .right
-                .present(right, !self.rails.right.collapsed(), &env, top, cx);
+        let right_panel = self.rails.right.present(
+            right,
+            !self.rails.right.collapsed(),
+            &env,
+            panel_top(&self.rails.right),
+            cx,
+        );
         let root = div()
             .id("web-workspace")
             .track_focus(&self.focus)
@@ -1201,6 +1263,17 @@ impl Workspace {
             .text_color(rgb(t.ui.text))
             .bg(bg)
             .capture_key_down(cx.listener(Self::key))
+            .on_key_down(cx.listener(|host, e: &KeyDownEvent, w, cx| {
+                if e.keystroke.key == "escape"
+                    && !host.palette.model.read(cx).is_open()
+                    && host.form.is_none()
+                    && host.dismiss_sidebar_overlay(cx)
+                {
+                    host.rails.restore_focus(&host.focus, w, cx);
+                    w.prevent_default();
+                    cx.stop_propagation();
+                }
+            }))
             .on_mouse_move(cx.listener(|h, e: &MouseMoveEvent, w, cx| {
                 h.resize_sender(Some(e), cx);
                 h.resize_embedded_files(
@@ -1314,6 +1387,7 @@ impl Workspace {
                     px(0.),
                     &env,
                     self.shortcut("app.zenMode", cx).unwrap_or_default(),
+                    &self.rails,
                     cx,
                 )]);
             }
@@ -1350,12 +1424,15 @@ impl Workspace {
                 .window_wallpaper()
                 .and_then(|bg| self.wallpaper_layer(bg)),
             title_row: (!zen && !self.onboarding_locked()).then(|| self.titlebar(w, cx)),
-            left_rail: Some(self.left_activity_rail(&env, cx)),
-            right_rail: Some(self.right_activity_rail(w, &env, cx)),
+            left_rail: (!self.rails.left.hidden()).then(|| self.left_activity_rail(&env, cx)),
+            right_rail: (!self.rails.right.hidden()).then(|| self.right_activity_rail(w, &env, cx)),
             left_panel,
             right_panel,
             center,
-            tab_bar: tabbar_visible.then(|| self.strip.clone().into_any_element()),
+            tab_bar: tabbar_visible.then(|| {
+                self.rails
+                    .tab_row(self.strip.clone().into_any_element(), true, true, &env, cx)
+            }),
             overlays,
             environment: env,
         })
@@ -1453,10 +1530,8 @@ impl Workspace {
         !self.rails.right.collapsed() && self.rails.context_panel == ContextSidebarPanel::Assistant
     }
 
-    fn monitor_drawer_open(&self, cx: &App) -> bool {
-        !self.rails.right.collapsed()
-            && self.rails.context_panel == ContextSidebarPanel::HostTools
-            && !self.settings.read(cx).settings(cx).sidebar_ui.zen_mode
+    fn monitor_drawer_open(&self, _cx: &App) -> bool {
+        !self.rails.right.collapsed() && self.rails.context_panel == ContextSidebarPanel::HostTools
     }
 
     fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
@@ -1627,6 +1702,8 @@ impl Workspace {
                     || v.handle_file_manager_key(e, file, preview, cx)
             })
         }) {
+        } else if e.keystroke.key == "escape" && self.dismiss_sidebar_overlay(cx) {
+            self.rails.restore_focus(&self.focus, w, cx);
         } else if TerminalCtrlKeys::forwards(&e.keystroke, w, cx) {
             return;
         } else {
@@ -1876,9 +1953,28 @@ impl ShellHost for Workspace {
                 self.zen_exit.set_pill_hovered(hovered);
                 self.zen_hover(hovered, cx);
             }
+            ShellRequest::DismissOverlay => {
+                self.dismiss_sidebar_overlay(cx);
+                return;
+            }
+            ShellRequest::Pin(side) => {
+                if self.settings.read(cx).settings(cx).sidebar_ui.zen_mode {
+                    return;
+                }
+                self.rails.rail_mut(side).toggle_pin(&self.tokens);
+                self.save_rails(cx);
+            }
             ShellRequest::Toggle(side) => {
-                let close = !self.rails.rail_mut(side).collapsed();
-                self.collapse(side, close, cx);
+                if self.onboarding_locked() {
+                    return;
+                }
+                if self.rails.rail(side.opposite()).overlay_open() {
+                    self.dismiss_sidebar_overlay(cx);
+                }
+                self.rails.rail_mut(side).toggle_whole(&self.tokens);
+                if !self.rails.rail(side).floating() {
+                    self.save_rails(cx);
+                }
             }
             ShellRequest::Select(section) => {
                 if section == SidebarSection::Connections
@@ -1903,9 +1999,9 @@ impl ShellHost for Workspace {
                 }
                 self.collapse(RailSide::Left, close, cx);
             }
-            ShellRequest::BeginResize(side, _) => {
+            ShellRequest::BeginResize(side) => {
                 let rail = self.rails.rail_mut(side);
-                rail.begin_resize(rail.width(), &self.tokens);
+                rail.begin_resize(&self.tokens);
             }
             ShellRequest::DragResize(x) => {
                 if let Some(side) = self.rails.resizing_side() {
@@ -1914,21 +2010,11 @@ impl ShellHost for Workspace {
                         w.viewport_size().width.into(),
                         self.tokens.metrics.activity_bar_width,
                     );
-                    let (min, max) = match side {
-                        RailSide::Left => (
-                            self.tokens.metrics.sidebar_min_width,
-                            self.tokens.metrics.sidebar_max_width,
-                        ),
-                        RailSide::Right => (
-                            oxideterm_settings::AI_SIDEBAR_ABSOLUTE_MIN_WIDTH,
-                            oxideterm_settings::AI_SIDEBAR_ABSOLUTE_MAX_WIDTH,
-                        ),
-                    };
-                    let width = clamp_responsive_sidebar_width(
+                    let width = self.rails.width_for_drag(
+                        side,
                         width,
                         w.viewport_size().width.into(),
-                        min,
-                        max,
+                        &self.tokens,
                     );
                     self.rails
                         .rail_mut(side)
@@ -1938,7 +2024,7 @@ impl ShellHost for Workspace {
             ShellRequest::EndResize => {
                 if let Some(side) = self.rails.resizing_side() {
                     self.rails.rail_mut(side).end_resize();
-                    self.save_display(cx);
+                    self.save_rails(cx);
                 } else {
                     return;
                 }
@@ -1952,6 +2038,9 @@ impl ShellHost for Workspace {
     }
 }
 impl PaneHost for Workspace {
+    fn overlay_visible(&self) -> bool {
+        self.rails.overlay().is_some()
+    }
     fn mount_pane(
         &mut self,
         _: TabId,

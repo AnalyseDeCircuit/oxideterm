@@ -360,6 +360,21 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         use oxideterm_gpui_connections::preflight::{RoutePreflight, SshPreflightPlan};
+        let mut intent = intent;
+        let origin = match &mut intent {
+            SshConnectionIntent::Connect(options)
+            | SshConnectionIntent::DrillDown {
+                terminal_options: options,
+                ..
+            } => Some(&mut options.origin),
+            SshConnectionIntent::ConnectSaved { origin, .. } => Some(origin),
+            _ => None,
+        };
+        if let Some(origin) = origin
+            && *origin == TerminalLaunchOrigin::Manual
+        {
+            *origin = self.manual_sidebar_origin();
+        }
         let discovery = config.discovery_origin.is_some();
 
         let Some((event, plan)) = self.connections.plan_terminal_open(

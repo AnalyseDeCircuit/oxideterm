@@ -16,4 +16,5 @@ web-time.workspace = true
 oxideterm-workspace.workspace = true
 oxideterm-gpui-ui.workspace = true
 oxideterm-theme.workspace = true
+oxideterm-settings.workspace = true
 oxideterm-i18n.workspace = true

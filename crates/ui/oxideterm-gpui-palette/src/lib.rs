@@ -63,6 +63,7 @@ pub enum PaletteAction {
     OpenRemoteDesktopPreview(RemoteDesktopProtocol),
     OpenRemoteDesktopConnection(RemoteDesktopConnectionProfile),
     Sidebar(SidebarSection),
+    ToggleRail(oxideterm_gpui_shell::RailSide),
     OpenSftp,
     OpenSftpConsole,
     OpenSavedConnections,

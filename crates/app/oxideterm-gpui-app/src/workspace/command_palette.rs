@@ -494,6 +494,7 @@ impl WorkspaceApp {
             PaletteAction::OpenRemoteDesktopConnection(profile) => {
                 self.open_remote_desktop_connection_tab(profile, None, window, cx);
             }
+            PaletteAction::ToggleRail(side) => self.toggle_whole_sidebar(side, cx),
             PaletteAction::Sidebar(section) => {
                 self.request(ShellRequest::Select(section), window, cx)
             }

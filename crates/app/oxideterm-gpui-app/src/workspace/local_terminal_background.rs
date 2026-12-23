@@ -247,6 +247,7 @@ impl WorkspaceApp {
         if self.detached_local_terminals.is_empty() {
             self.detached_local_terminals_popover_open = false;
         }
+        self.dismiss_sidebar_overlay(cx);
         pane.update(cx, |pane, cx| pane.focus(window, cx));
         self.reveal_active_tab(window, cx);
         self.push_command_palette_toast(

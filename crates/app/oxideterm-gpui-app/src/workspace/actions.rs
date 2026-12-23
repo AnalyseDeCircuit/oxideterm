@@ -1271,13 +1271,10 @@ impl WorkspaceApp {
         let settings = self.settings_store.settings_mut();
         let entering = !settings.sidebar_ui.zen_mode;
         settings.sidebar_ui.zen_mode = entering;
-        // The exit affordance belongs to zen mode only; both directions reset it
-        // so a pending hover hide can never resurrect it after leaving.
         self.zen_exit.reset();
-        let right_available =
-            self.rails.context_panel == ContextSidebarPanel::HostTools || settings.ai.enabled;
-        self.rails
-            .set_zen_mode(entering, right_available, &self.tokens);
+        self.dismiss_sidebar_overlay(cx);
+        self.restore_sidebar_layout(cx);
+        self.persist_sidebar_settings_store(cx);
         if entering {
             self.clear_ai_sidebar_keyboard_focus(cx);
             const ZEN_HINT_TTL: Duration = Duration::from_millis(2500);

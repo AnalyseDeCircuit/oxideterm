@@ -61,7 +61,7 @@ impl WorkspaceApp {
                         .settings_mut()
                         .sidebar_ui
                         .session_sort_order = order;
-                    this.persist_sidebar_settings(cx);
+                    this.persist_sidebar_settings_store(cx);
                 }
             },
             cx,
@@ -363,7 +363,7 @@ impl WorkspaceApp {
             open_sftp_on_connect_override,
         );
         self.queue_ssh_terminal_tab_for_node_with_mark_used(
-            TerminalLaunchOrigin::Manual,
+            self.manual_sidebar_origin(),
             node_id,
             crate::workspace::tabs::SshOpenPreflight::SessionTree,
             post_connect_command,
@@ -687,7 +687,7 @@ impl SessionPanelHost for WorkspaceApp {
                 ) {
                     sidebar.session_manual_order = order;
                     sidebar.session_sort_order = SessionSortOrder::Default;
-                    self.persist_sidebar_settings(cx);
+                    self.persist_sidebar_settings_store(cx);
                     cx.notify();
                 }
             }
@@ -713,13 +713,16 @@ impl SessionPanelHost for WorkspaceApp {
                 self.remove_local_profile_session(&id, window, cx);
             }
             Focus(id) => {
-                self.focus_terminal_session(id, window, cx);
+                if self.focus_terminal_session(id, window, cx) {
+                    self.dismiss_sidebar_overlay(cx);
+                }
             }
             Close(id) => {
                 self.close_terminal_session(id, window, cx);
             }
             OpenDesktop(id) => {
                 self.set_active_tab(id, window, cx);
+                self.dismiss_sidebar_overlay(cx);
             }
             Standalone(id, action) => match action {
                 SessionNodeRowAction::Disconnect => {

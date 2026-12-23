@@ -126,7 +126,10 @@ impl Workspace {
             tab_active,
         );
         match preference {
-            Presentation::Tab => self.open_node_files_tab(node, path, cx),
+            Presentation::Tab => {
+                self.open_node_files_tab(node, path, cx);
+                self.dismiss_sidebar_overlay(cx);
+            }
             Presentation::Sidebar => {
                 self.open_files_sidebar(node, cx);
                 if let Some(path) = path
