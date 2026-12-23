@@ -231,6 +231,20 @@
       }
     },
     "host_container": {
+      "sudo": {
+        "denied": "Docker detectado · Acesso ao soquete negado",
+        "daemon": "Daemon do Docker inacessível",
+        "missing": "CLI do Docker não encontrada",
+        "failed": "Não foi possível monitorar o Docker. Verifique o daemon e as permissões.",
+        "retry": "Tentar com sudo",
+        "prompt": "Use sudo para consultar os contêineres Docker e o uso de recursos deste host. A senha não será salva.",
+        "password": "Senha do sudo do host remoto",
+        "active": "Docker · sudo · Somente leitura",
+        "auth_failed": "A autorização do sudo falhou ou foi cancelada. Verifique se o host permite sudo sem terminal.",
+        "expired": "A autorização do sudo expirou. Atualização pausada.",
+        "reauthorize": "Autorizar novamente",
+        "stop": "Parar monitoramento com sudo"
+      },
       "sampling": {
         "interval": "{{seconds}} s",
         "interval_tooltip": "Atualiza os contêineres a cada {{seconds}} segundos. Clique para alterar."

@@ -12,6 +12,31 @@
 use crate::container::engine::ContainerEngine;
 use crate::container::instance::ContainerInstance;
 
+/// Only the unprivileged parent reads refresh requests. Keep all sudo calls
+/// under that same parent for non-PTY timestamps; never elevate a shell, read
+/// a command from stdin or inherit an endpoint chosen by discovery.
+#[cfg(not(target_family = "wasm"))]
+pub fn docker_monitor_command(nonce: u128) -> String {
+    let script = r#"LC_ALL=C; export LC_ALL
+sudo -S -p 'oxide-password-NONCE' -- docker -H unix:///var/run/docker.sock version --format '{{.Server.Version}}' >/dev/null || exit 41
+while :; do
+  echo '===CONTAINER==='
+  sudo -n -- docker -H unix:///var/run/docker.sock ps -a --no-trunc --format 'CTR\t{"ID":{{json .ID}},"Names":{{json .Names}},"Image":{{json .Image}},"Status":{{json .Status}},"Ports":{{json .Ports}}}' </dev/null || exit 42
+  echo '===CONTAINER_END==='
+  echo '===CONTAINER_STATS==='
+  sudo -n -- docker -H unix:///var/run/docker.sock stats --no-stream --format 'STAT\tFIELDS' </dev/null || exit 43
+  echo '===CONTAINER_STATS_END==='
+  echo 'oxide-end-NONCE'
+  IFS= read -r request && [ "$request" = refresh ] || exit 0
+done"#;
+    crate::shell::posix_shell_command(
+        &script
+            .replace("NONCE", &nonce.to_string())
+            .replace("FIELDS", super::stats::DOCKER_STATS_FIELDS)
+            .replace("\\t", "\t"),
+    )
+}
+
 pub fn snapshot_command(os_type: &str, instance: &ContainerInstance) -> Result<String, String> {
     let prefix = instance.cli_prefix()?;
     let posix = posix_snapshot(instance, &prefix);
@@ -277,6 +302,61 @@ mod tests {
         assert!(!script.contains("pod ps"));
         assert!(script.contains("UNAVAILABLE"));
         assert!(script.contains("===CONTAINER_END==="));
+    }
+
+    #[cfg(all(unix, not(target_family = "wasm")))]
+    #[test]
+    fn docker_monitor_limits_sudo_to_discovery_and_read_only_refreshes() {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+
+        // Exercise the actual remote loop. Only the external sudo executable
+        // is replaced, so the test cannot touch a local daemon or sudo cache.
+        let script = crate::shell::decoded_posix_script(&docker_monitor_command(42));
+        let fixture = r#"
+sudo() {
+    case "$*" in
+        '-S -p oxide-password-42 -- docker -H unix:///var/run/docker.sock version --format {{.Server.Version}}')
+            echo prompt >&2
+            IFS= read -r reply && [ "$reply" = 'test input' ] || return 1 ;;
+        '-n -- docker -H unix:///var/run/docker.sock ps -a --no-trunc --format CTR'*)
+            printf 'CTR\t{"ID":"abc123","Names":"web","Image":"nginx","Status":"Up 2 hours"}\n' ;;
+        '-n -- docker -H unix:///var/run/docker.sock stats --no-stream --format STAT'*)
+            printf 'STAT\tabc123\tweb\t3.5%%\t42MiB / 1GiB\t4%%\t0B\t0B\t2\n' ;;
+        *) echo forbidden >&2; return 1 ;;
+    esac
+}
+"#;
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", &format!("{fixture}{script}")])
+            .env_clear()
+            .env("PATH", "/nonexistent")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"test input\nrefresh\necho forbidden\nrefresh\n")
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stderr, b"prompt\n");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let frames = stdout
+            .split_terminator("oxide-end-42\n")
+            .collect::<Vec<_>>();
+        assert_eq!(frames.len(), 2);
+        for frame in frames {
+            let inventory = crate::container::parse_snapshot(frame);
+            assert_eq!(inventory.containers[0].name, "web");
+            let stats = crate::container::parse_stats(frame).unwrap();
+            assert_eq!(stats[0].cpu_percent, "3.5%");
+            assert_eq!(stats[0].mem_usage, "42MiB / 1GiB");
+        }
     }
 
     #[test]

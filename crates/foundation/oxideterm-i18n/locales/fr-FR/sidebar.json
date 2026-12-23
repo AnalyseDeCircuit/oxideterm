@@ -231,6 +231,20 @@
       }
     },
     "host_container": {
+      "sudo": {
+        "denied": "Docker détecté · Accès au socket refusé",
+        "daemon": "Démon Docker inaccessible",
+        "missing": "CLI Docker introuvable",
+        "failed": "Supervision Docker indisponible. Vérifiez le démon et les autorisations.",
+        "retry": "Réessayer avec sudo",
+        "prompt": "Utilisez sudo pour consulter les conteneurs Docker et leur consommation de ressources sur cet hôte. Le mot de passe ne sera pas enregistré.",
+        "password": "Mot de passe sudo de l’hôte distant",
+        "active": "Docker · sudo · Lecture seule",
+        "auth_failed": "Autorisation sudo refusée ou annulée. Vérifiez que sudo est autorisé sans terminal.",
+        "expired": "Autorisation sudo expirée. Actualisation suspendue.",
+        "reauthorize": "Autoriser à nouveau",
+        "stop": "Arrêter le suivi avec sudo"
+      },
       "sampling": {
         "interval": "{{seconds}} s",
         "interval_tooltip": "Actualise les conteneurs toutes les {{seconds}} secondes. Cliquez pour changer."

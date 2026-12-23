@@ -22,6 +22,8 @@ use audit::{AuditCaptureKind, HostAudit};
 #[cfg(not(target_family = "wasm"))]
 mod desktop;
 #[cfg(not(target_family = "wasm"))]
+pub(crate) mod docker_monitor;
+#[cfg(not(target_family = "wasm"))]
 use desktop::DesktopHost;
 
 struct PendingHostCapture {
@@ -271,6 +273,8 @@ impl HostToolsEntity {
         }
     }
     pub(crate) fn stop_page_sampling(&mut self) {
+        #[cfg(not(target_family = "wasm"))]
+        self.stop_docker_monitor();
         self.stop_profiler_sampling();
         match &self.backend {
             HostBackend::Bridge(b) => {
@@ -590,6 +594,7 @@ impl HostToolsEntity {
         {
             let throttled = !active;
             self.profiler_registry.set_background_throttled(throttled);
+            self.sync_docker_monitor();
             if let Some(task) = self.host_gpu.sampling_task.as_ref() {
                 task.set_background_throttled(throttled);
             }

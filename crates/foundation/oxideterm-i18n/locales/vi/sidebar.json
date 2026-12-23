@@ -231,6 +231,20 @@
       }
     },
     "host_container": {
+      "sudo": {
+        "denied": "Đã phát hiện Docker · Không có quyền truy cập socket",
+        "daemon": "Không kết nối được với Docker daemon",
+        "missing": "Không tìm thấy Docker CLI",
+        "failed": "Không thể giám sát Docker. Kiểm tra daemon và quyền truy cập.",
+        "retry": "Thử lại với sudo",
+        "prompt": "Dùng sudo để đọc danh sách container Docker và mức sử dụng tài nguyên trên máy này. Mật khẩu sẽ không được lưu.",
+        "password": "Mật khẩu sudo của máy từ xa",
+        "active": "Docker · sudo · Chỉ đọc",
+        "auth_failed": "Cấp quyền sudo thất bại hoặc đã hủy. Kiểm tra xem máy từ xa có cho phép sudo khi không có thiết bị đầu cuối không.",
+        "expired": "Quyền sudo đã hết hạn. Đã tạm dừng làm mới.",
+        "reauthorize": "Cấp quyền lại",
+        "stop": "Dừng giám sát bằng sudo"
+      },
       "sampling": {
         "interval": "{{seconds}} giây",
         "interval_tooltip": "Làm mới danh sách container mỗi {{seconds}} giây. Nhấp để đổi khoảng thời gian."

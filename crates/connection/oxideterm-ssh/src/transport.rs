@@ -1070,6 +1070,7 @@ mod latency;
 pub use latency::{SSH_LATENCY_TIMEOUT, SshLatencyMonitor, SshLatencySnapshot};
 
 include!("transport/connection.rs");
+pub(crate) mod docker_monitor;
 include!("transport/signers.rs");
 include!("transport/security_key.rs");
 include!("transport/output.rs");

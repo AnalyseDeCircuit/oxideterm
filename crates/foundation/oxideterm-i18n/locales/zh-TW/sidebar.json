@@ -231,6 +231,20 @@
       }
     },
     "host_container": {
+      "sudo": {
+        "denied": "已偵測到 Docker，但無權存取通訊端",
+        "daemon": "無法連線至 Docker 常駐程式",
+        "missing": "找不到 Docker 命令列工具",
+        "failed": "無法監控 Docker，請檢查常駐程式和存取權限。",
+        "retry": "使用 sudo 重試",
+        "prompt": "使用 sudo 讀取此主機的 Docker 容器清單及資源用量。不會儲存密碼。",
+        "password": "遠端主機的 sudo 密碼",
+        "active": "Docker · sudo 唯讀監控",
+        "auth_failed": "sudo 授權失敗或已取消。請確認遠端主機允許在無終端機時使用 sudo。",
+        "expired": "sudo 授權已過期，已暫停重新整理。",
+        "reauthorize": "重新授權",
+        "stop": "停止 sudo 監控"
+      },
       "sampling": {
         "interval": "{{seconds}} 秒",
         "interval_tooltip": "容器清單每 {{seconds}} 秒重新整理，點擊切換間隔。"

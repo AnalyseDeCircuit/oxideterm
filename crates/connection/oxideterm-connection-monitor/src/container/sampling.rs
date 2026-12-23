@@ -29,6 +29,9 @@ pub struct ContainerEngineSnapshot {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContainerSamplingSnapshot {
+    /// Local panel diagnostic, never part of the plugin or AI inventory.
+    #[serde(skip)]
+    pub docker_issue: Option<super::DockerIssue>,
     pub sampled_at_ms: u64,
     pub status: ContainerStatus,
     #[serde(default)]
@@ -61,6 +64,7 @@ impl ContainerSamplingSnapshot {
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn unavailable(sampled_at_ms: u64, status: ContainerStatus) -> Self {
         Self {
+            docker_issue: None,
             sampled_at_ms,
             status: status.clone(),
             engines: Vec::new(),

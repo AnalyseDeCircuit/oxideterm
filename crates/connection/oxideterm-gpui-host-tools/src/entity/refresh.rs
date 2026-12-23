@@ -221,6 +221,11 @@ impl HostToolsEntity {
             return state;
         };
         #[cfg(not(target_family = "wasm"))]
+        if let Some(session) = self.docker_monitor() {
+            state.busy = session.sample.as_ref().is_none_or(Result::is_err);
+            return state;
+        }
+        #[cfg(not(target_family = "wasm"))]
         if let Some(target) = self.sampler_target() {
             let status = self.profiler_registry.sampling_status(id, target);
             state.stopped = status.stopped;

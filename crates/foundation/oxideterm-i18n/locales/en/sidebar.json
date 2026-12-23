@@ -231,6 +231,20 @@
       }
     },
     "host_container": {
+      "sudo": {
+        "denied": "Docker detected · Socket access denied",
+        "daemon": "Docker daemon unreachable",
+        "missing": "Docker CLI not found",
+        "failed": "Docker monitoring unavailable. Check the daemon and permissions.",
+        "retry": "Retry with sudo",
+        "prompt": "Use sudo to read the Docker container list and resource usage on this host. The password is not saved.",
+        "password": "Remote sudo password",
+        "active": "Docker · sudo · Read-only",
+        "auth_failed": "sudo authorization failed or was canceled. Check whether this host allows sudo without a terminal.",
+        "expired": "sudo authorization expired. Refresh paused.",
+        "reauthorize": "Authorize again",
+        "stop": "Stop sudo monitoring"
+      },
       "sampling": {
         "interval": "{{seconds}}s",
         "interval_tooltip": "Refresh containers every {{seconds}} seconds. Click to change."

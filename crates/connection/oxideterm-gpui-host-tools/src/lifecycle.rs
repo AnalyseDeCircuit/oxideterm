@@ -29,6 +29,8 @@ impl HostToolsEntity {
     }
 
     pub(crate) fn reset_container_connection_state(&mut self, cx: &mut Context<Self>) {
+        #[cfg(not(target_family = "wasm"))]
+        self.stop_docker_monitor();
         self.host_container.capture_epoch = self.host_container.capture_epoch.wrapping_add(1);
         self.clear_container_discovery_state(cx);
         self.host_container.snapshot = None;
@@ -417,6 +419,10 @@ impl HostToolsEntity {
             return;
         }
         let selected = self.selected_connection_id_owned();
+        #[cfg(not(target_family = "wasm"))]
+        if self.sync_docker_monitor() {
+            return;
+        }
         let config = self.effective_sampling_config();
         for id in self.profiler_connection_ids() {
             if selected.as_deref() != Some(id.as_str())

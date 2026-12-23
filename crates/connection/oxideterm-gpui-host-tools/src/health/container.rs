@@ -7,8 +7,8 @@
 use super::*;
 
 use oxideterm_connection_monitor::container::{
-    ContainerCapture, ContainerInstance, ContainerStatus, container_action_availability,
-    pod_action_availability,
+    ContainerCapture, ContainerInstance, ContainerStatus, DockerIssue,
+    container_action_availability, pod_action_availability,
 };
 use oxideterm_gpui_ui::button::IconButtonOptions;
 
@@ -355,6 +355,8 @@ fn sync_container_list_state(
 }
 
 struct HostContainerPanelSnapshot {
+    docker_issue: Option<DockerIssue>,
+    read_only: bool,
     selected_connection_id: String,
     instances: Vec<ContainerInstance>,
     instance: Option<ContainerInstance>,
@@ -441,6 +443,10 @@ impl HostToolsEntity {
     }
 
     fn selected_container_instance(&self) -> Option<ContainerInstance> {
+        #[cfg(not(target_family = "wasm"))]
+        if self.docker_monitor().is_some() {
+            return None;
+        }
         let instances = self.container_instances();
         if let Some(selected) = self.host_container.selected_instance_id.as_deref()
             && let Some(instance) = instances.iter().find(|instance| instance.id() == selected)
@@ -452,7 +458,43 @@ impl HostToolsEntity {
 
     fn container_panel_snapshot(&self) -> Option<HostContainerPanelSnapshot> {
         let selected_connection_id = self.selected_connection_id_owned()?;
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(session) = self.docker_monitor() {
+            let sample = session
+                .sample
+                .as_ref()
+                .and_then(|result| result.as_ref().ok());
+            return Some(HostContainerPanelSnapshot {
+                read_only: true,
+                docker_issue: None,
+                selected_connection_id,
+                instances: Vec::new(),
+                instance: None,
+                discovery_error: None,
+                status: if sample.is_some() {
+                    ContainerStatus::Available
+                } else {
+                    ContainerStatus::Unknown
+                },
+                tab: HostContainerTab::Containers,
+                rows: sample
+                    .map(|sample| self.container_rows(&sample.containers, &sample.stats))
+                    .unwrap_or_default(),
+            });
+        }
         let sampling = self.container_sampling(&selected_connection_id);
+        let docker_issue = match sampling.as_ref() {
+            Some(sample) => sample.docker_issue,
+            None => self
+                .host_container
+                .discovery
+                .as_ref()
+                .filter(|_| {
+                    self.host_container.discovery_connection_id.as_deref()
+                        == Some(&selected_connection_id)
+                })
+                .and_then(|discovery| discovery.docker_issue()),
+        };
         let instances = self.instances_for_inventory(&selected_connection_id, sampling.as_ref());
         let instance = self
             .host_container
@@ -516,22 +558,16 @@ impl HostToolsEntity {
         let status = inventory
             .map(|(status, _)| status.clone())
             .unwrap_or_default();
-        let query = self.ui.host_container_search_query.trim().to_lowercase();
         let mut rows = Vec::new();
         if tab == HostContainerTab::Containers {
             if let Some((_, source)) = inventory {
-                let mut containers = source
-                    .iter()
-                    .filter(|container| container.matches_query(&query))
-                    .cloned()
-                    .collect::<Vec<_>>();
-                if let Some(sort) = self.host_container.container_sort {
-                    let stats = self.host_container.stats.as_deref().unwrap_or_default();
-                    sort_containers(&mut containers, sort, stats);
-                }
-                rows.extend(containers.into_iter().map(ContainerRow::Container));
+                rows = self.container_rows(
+                    source,
+                    self.host_container.stats.as_deref().unwrap_or_default(),
+                );
             }
         } else if let Some(snapshot) = snapshot {
+            let query = self.ui.host_container_search_query.trim().to_lowercase();
             let matches = |value: &str| query.is_empty() || value.to_lowercase().contains(&query);
             match tab {
                 HostContainerTab::Images => {
@@ -598,6 +634,8 @@ impl HostToolsEntity {
                 .map(|error| error.message().to_string()),
         };
         Some(HostContainerPanelSnapshot {
+            docker_issue,
+            read_only: false,
             selected_connection_id,
             instances,
             instance,
@@ -606,6 +644,26 @@ impl HostToolsEntity {
             tab,
             rows,
         })
+    }
+
+    fn container_rows(
+        &self,
+        source: &[oxideterm_connection_monitor::container::Container],
+        stats: &[oxideterm_connection_monitor::container::ContainerStat],
+    ) -> Vec<ContainerRow> {
+        let query = self.ui.host_container_search_query.trim().to_lowercase();
+        let mut containers = source
+            .iter()
+            .filter(|container| container.matches_query(&query))
+            .cloned()
+            .collect::<Vec<_>>();
+        if let Some(sort) = self.host_container.container_sort {
+            sort_containers(&mut containers, sort, stats);
+        }
+        containers
+            .into_iter()
+            .map(ContainerRow::Container)
+            .collect()
     }
 
     pub fn container_text_dialog(&self) -> Option<HostContainerTextDialogView> {
@@ -701,6 +759,8 @@ impl HostToolsEntity {
                 cx,
             );
         };
+        let access = self.render_docker_access(&panel, tokens, i18n, cx);
+        let diagnostic_only = access.is_some() && panel.instance.is_none() && !panel.read_only;
         let header = div()
             .flex_none()
             .w_full()
@@ -713,17 +773,25 @@ impl HostToolsEntity {
             .gap_2()
             .border_b_1()
             .border_color(rgba((tokens.ui.border << 8) | MONITOR_BORDER_ALPHA))
-            .child(self.render_container_instance_row(&panel, tokens, i18n, cx))
-            .child(self.render_container_tab_bar(&panel, tokens, i18n, cx));
-        let body = self.render_container_body(
-            &panel,
-            &search_ime,
-            tokens,
-            i18n,
-            mono_font_family,
-            selectable_text,
-            cx,
-        );
+            .children(access)
+            .when(!panel.read_only && !diagnostic_only, |header| {
+                header
+                    .child(self.render_container_instance_row(&panel, tokens, i18n, cx))
+                    .child(self.render_container_tab_bar(&panel, tokens, i18n, cx))
+            });
+        let body = (!diagnostic_only
+            && (!panel.read_only || panel.status == ContainerStatus::Available))
+            .then(|| {
+                self.render_container_body(
+                    &panel,
+                    &search_ime,
+                    tokens,
+                    i18n,
+                    mono_font_family,
+                    selectable_text,
+                    cx,
+                )
+            });
         div()
             .id("host-container-panel")
             .w_full()
@@ -734,8 +802,96 @@ impl HostToolsEntity {
             .flex_col()
             .overflow_hidden()
             .child(header)
-            .child(body)
+            .children(body)
             .into_any_element()
+    }
+
+    fn render_docker_access(
+        &self,
+        panel: &HostContainerPanelSnapshot,
+        tokens: &ThemeTokens,
+        i18n: &I18n,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let message = match panel.docker_issue {
+            Some(DockerIssue::SocketDenied) => i18n.t("sidebar.host_container.sudo.denied"),
+            Some(DockerIssue::DaemonUnavailable) if panel.instances.is_empty() => {
+                i18n.t("sidebar.host_container.sudo.daemon")
+            }
+            Some(DockerIssue::CliMissing) if panel.instances.is_empty() => {
+                i18n.t("sidebar.host_container.sudo.missing")
+            }
+            Some(DockerIssue::ProbeFailed) if panel.instances.is_empty() => {
+                i18n.t("sidebar.host_container.sudo.failed")
+            }
+            #[cfg(not(target_family = "wasm"))]
+            None if panel.read_only => {
+                use oxideterm_ssh::DockerMonitorError::*;
+                match &self.docker_monitor()?.sample {
+                    None => i18n.t("sidebar.host_container.loading"),
+                    Some(Ok(_)) => i18n.t("sidebar.host_container.sudo.active"),
+                    Some(Err(Authorization)) => i18n.t("sidebar.host_container.sudo.auth_failed"),
+                    Some(Err(Expired)) => i18n.t("sidebar.host_container.sudo.expired"),
+                    Some(Err(Unavailable)) => i18n.t("sidebar.host_container.sudo.failed"),
+                }
+            }
+            _ => return None,
+        };
+        let banner = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .text_size(px(tokens.metrics.ui_text_xs))
+            .text_color(rgb(tokens.ui.text))
+            .child(message);
+        #[cfg(target_family = "wasm")]
+        let _ = cx;
+        #[cfg(not(target_family = "wasm"))]
+        let banner = {
+            use oxideterm_gpui_ui::button::{ButtonTone, button};
+            let mut banner = banner;
+            let retry = self
+                .docker_monitor()
+                .is_some_and(|s| matches!(s.sample, Some(Err(_))));
+            if (panel.docker_issue == Some(DockerIssue::SocketDenied) || retry)
+                && let Some(owner) = self.docker_monitor_owner()
+            {
+                let label = if retry {
+                    i18n.t("sidebar.host_container.sudo.reauthorize")
+                } else {
+                    i18n.t("sidebar.host_container.sudo.retry")
+                };
+                let i18n = i18n.clone();
+                banner = banner.child(
+                    button(tokens, label, ButtonTone::Primary)
+                        .id("docker-sudo-retry")
+                        .on_click(cx.listener(move |tools, _, _, cx| {
+                            tools.start_docker_monitor(owner.clone(), &i18n, cx);
+                            cx.stop_propagation();
+                        })),
+                );
+            }
+            if panel.read_only {
+                banner = banner.child(
+                    button(
+                        tokens,
+                        i18n.t("sidebar.host_container.sudo.stop"),
+                        ButtonTone::Secondary,
+                    )
+                    .id("docker-sudo-stop")
+                    .on_click(cx.listener(|tools, _, _, cx| {
+                        tools.stop_docker_monitor();
+                        tools.sync_selected_sampling(cx);
+                        cx.notify();
+                        cx.stop_propagation();
+                    })),
+                );
+            }
+            banner
+        };
+        Some(banner.into_any_element())
     }
 
     fn render_container_instance_row(
@@ -913,7 +1069,7 @@ impl HostToolsEntity {
         selectable_text: &HostToolsText,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if panel.instance.is_none() {
+        if panel.instance.is_none() && !panel.read_only {
             return match panel.discovery_error.as_deref() {
                 Some(error) => host_tools_center_state(
                     "lucide/alert-triangle.svg",
@@ -1180,6 +1336,7 @@ impl HostToolsEntity {
             ContainerCountAction,
         )> = Vec::new();
         match panel.tab {
+            HostContainerTab::Containers if panel.read_only => {}
             HostContainerTab::Containers => actions.extend([
                 (
                     "lucide/play.svg",
@@ -1562,9 +1719,10 @@ impl HostToolsEntity {
             );
         }
         let identity = format!(
-            "host-container:{}:{:?}:{}:{:?}:{:?}:{}",
+            "host-container:{}:{:?}:{}:{}:{:?}:{:?}:{}",
             panel.selected_connection_id,
             panel.tab,
+            panel.read_only,
             self.ui.host_container_search_query,
             self.host_container.container_sort,
             self.host_container.image_sort,
@@ -1669,6 +1827,130 @@ impl HostToolsEntity {
     }
 
     #[allow(clippy::too_many_arguments)]
+    fn render_container_summary(
+        shell: gpui::Div,
+        container: &oxideterm_connection_monitor::container::Container,
+        stats: &[oxideterm_connection_monitor::container::ContainerStat],
+        stats_error: Option<&str>,
+        tokens: &ThemeTokens,
+        i18n: &I18n,
+        mono_font_family: SharedString,
+    ) -> gpui::Div {
+        let theme = tokens.ui;
+        let status = if container.status.is_empty() {
+            i18n.t(
+                oxideterm_connection_monitor::container::container_state_label_key(
+                    &container.state,
+                ),
+            )
+        } else {
+            container.status.clone()
+        };
+        // CPU, memory and the host PID share one muted line: they are
+        // sampled, so a separate column per value would read as a table
+        // that also moves the rows on every refresh.
+        let stat = container_stat_for(stats, &container.id);
+        // A failed sample read keeps its reason in the row instead of
+        // showing dashes that would read like "not running".
+        let (stats_line, stats_color) = match stats_error {
+            Some(error) => (error.to_string(), MONITOR_RED),
+            None => (
+                format!(
+                    "{} {} · {} {} · {} {}",
+                    i18n.t("sidebar.host_container.columns.cpu"),
+                    stat.map(|stat| stat.cpu_percent.as_str())
+                        .filter(|value| !value.is_empty())
+                        .unwrap_or("—"),
+                    i18n.t("sidebar.host_container.columns.memory"),
+                    stat.map(|stat| stat.mem_usage.as_str())
+                        .filter(|value| !value.is_empty())
+                        .unwrap_or("—"),
+                    i18n.t("sidebar.host_container.columns.pid"),
+                    container
+                        .pid
+                        .map(|pid| pid.to_string())
+                        .unwrap_or_else(|| "—".to_string()),
+                ),
+                theme.text_muted,
+            ),
+        };
+        // Info and actions are separate lines: a single row let the
+        // action strip squeeze the container name out of the panel.
+        shell
+            .flex_col()
+            .items_stretch()
+            .gap(px(3.0))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_none()
+                            .size(px(7.0))
+                            .rounded_full()
+                            .bg(rgb(container_state_color(tokens, &container.state))),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(tokens.metrics.ui_text_xs))
+                            .text_color(rgb(theme.text))
+                            .child(container.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .max_w(px(110.0))
+                            .truncate()
+                            .text_size(px(tokens.metrics.ui_text_2xs))
+                            .text_color(rgb(theme.text_muted))
+                            .child(status),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(mono_font_family)
+                            .text_size(px(tokens.metrics.ui_text_2xs))
+                            .text_color(rgb(theme.text_muted))
+                            .child(container.image.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .max_w(px(120.0))
+                            .truncate()
+                            .text_size(px(tokens.metrics.ui_text_2xs))
+                            .text_color(rgb(theme.text_muted))
+                            .child(container.ports.clone().unwrap_or_default()),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(tokens.metrics.ui_text_2xs))
+                    .text_color(rgb(stats_color))
+                    .child(stats_line),
+            )
+    }
+
     fn render_container_row(
         &self,
         row: Option<ContainerRow>,
@@ -1698,6 +1980,22 @@ impl HostToolsEntity {
         match row {
             ContainerRow::Container(container) => {
                 let Some(instance) = instance else {
+                    #[cfg(not(target_family = "wasm"))]
+                    if self.selected_connection_id() == Some(connection_id)
+                        && let Some(Ok(sample)) =
+                            self.docker_monitor().and_then(|s| s.sample.as_ref())
+                    {
+                        return Self::render_container_summary(
+                            shell,
+                            &container,
+                            &sample.stats,
+                            None,
+                            tokens,
+                            i18n,
+                            mono_font_family,
+                        )
+                        .into_any_element();
+                    }
                     return shell.into_any_element();
                 };
                 let availability = container_action_availability(&container.state);
@@ -2044,134 +2342,27 @@ impl HostToolsEntity {
                         },
                     );
                 }
-                let status = if container.status.is_empty() {
-                    i18n.t(
-                        oxideterm_connection_monitor::container::container_state_label_key(
-                            &container.state,
-                        ),
-                    )
-                } else {
-                    container.status.clone()
-                };
-                // CPU, memory and the host PID share one muted line: they are
-                // sampled, so a separate column per value would read as a table
-                // that also moves the rows on every refresh.
-                let stat = container_stat_for(
+                Self::render_container_summary(
+                    shell.when(selected, |row| row.bg(rgb(theme.bg_hover))),
+                    &container,
                     self.host_container.stats.as_deref().unwrap_or_default(),
-                    &container.id,
-                );
-                // A failed sample read keeps its reason in the row instead of
-                // showing dashes that would read like "not running".
-                let (stats_line, stats_color) = match self.host_container.stats_error.as_deref() {
-                    Some(error) => (error.to_string(), MONITOR_RED),
-                    None => (
-                        format!(
-                            "{} {} · {} {} · {} {}",
-                            i18n.t("sidebar.host_container.columns.cpu"),
-                            stat.map(|stat| stat.cpu_percent.as_str())
-                                .filter(|value| !value.is_empty())
-                                .unwrap_or("—"),
-                            i18n.t("sidebar.host_container.columns.memory"),
-                            stat.map(|stat| stat.mem_usage.as_str())
-                                .filter(|value| !value.is_empty())
-                                .unwrap_or("—"),
-                            i18n.t("sidebar.host_container.columns.pid"),
-                            container
-                                .pid
-                                .map(|pid| pid.to_string())
-                                .unwrap_or_else(|| "—".to_string()),
-                        ),
-                        theme.text_muted,
-                    ),
-                };
-                // Info and actions are separate lines: a single row let the
-                // action strip squeeze the container name out of the panel.
-                shell
-                    .when(selected, |row| row.bg(rgb(theme.bg_hover)))
-                    .flex_col()
-                    .items_stretch()
-                    .gap(px(3.0))
-                    .child(
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .size(px(7.0))
-                                    .rounded_full()
-                                    .bg(rgb(container_state_color(tokens, &container.state))),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(px(tokens.metrics.ui_text_xs))
-                                    .text_color(rgb(theme.text))
-                                    .child(container.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .max_w(px(110.0))
-                                    .truncate()
-                                    .text_size(px(tokens.metrics.ui_text_2xs))
-                                    .text_color(rgb(theme.text_muted))
-                                    .child(status),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .font_family(mono_font_family)
-                                    .text_size(px(tokens.metrics.ui_text_2xs))
-                                    .text_color(rgb(theme.text_muted))
-                                    .child(container.image.clone()),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .max_w(px(120.0))
-                                    .truncate()
-                                    .text_size(px(tokens.metrics.ui_text_2xs))
-                                    .text_color(rgb(theme.text_muted))
-                                    .child(container.ports.clone().unwrap_or_default()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(tokens.metrics.ui_text_2xs))
-                            .text_color(rgb(stats_color))
-                            .child(stats_line),
-                    )
-                    .when(selected, |row| row.child(actions))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener({
-                            let row_id = container.id.clone();
-                            move |host_tools, _event, _window, cx| {
-                                host_tools.toggle_container_row_selection(row_id.clone(), cx);
-                                cx.stop_propagation();
-                            }
-                        }),
-                    )
-                    .into_any_element()
+                    self.host_container.stats_error.as_deref(),
+                    tokens,
+                    i18n,
+                    mono_font_family,
+                )
+                .when(selected, |row| row.child(actions))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener({
+                        let row_id = container.id.clone();
+                        move |host_tools, _event, _window, cx| {
+                            host_tools.toggle_container_row_selection(row_id.clone(), cx);
+                            cx.stop_propagation();
+                        }
+                    }),
+                )
+                .into_any_element()
             }
 
             ContainerRow::Image(image) => {
@@ -3101,6 +3292,10 @@ impl HostToolsEntity {
     }
 
     pub fn request_container_discovery_if_needed(&mut self, cx: &mut Context<Self>) {
+        #[cfg(not(target_family = "wasm"))]
+        if self.docker_monitor().is_some() {
+            return;
+        }
         if !self.monitoring.docker_enabled || self.waiting_for_transport() {
             return;
         }
@@ -3138,6 +3333,13 @@ impl HostToolsEntity {
     }
 
     pub(crate) fn refresh_host_container(&mut self, connection_id: String, cx: &mut Context<Self>) {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(session) = self.docker_monitor() {
+            if self.selected_connection_id() == Some(&connection_id) {
+                session.refresh();
+            }
+            return;
+        }
         if !self.monitoring.docker_enabled
             || self.selected_connection_id() != Some(&connection_id)
             || self.waiting_for_transport()
@@ -4682,6 +4884,7 @@ mod tests {
             });
             let podman = entity.host_container.discovery.as_ref().unwrap().instances[0].clone();
             let tick = |sampled_at_ms| ContainerSamplingSnapshot {
+                docker_issue: None,
                 sampled_at_ms,
                 status: ContainerStatus::Available,
                 engines: vec![ContainerEngineSnapshot {

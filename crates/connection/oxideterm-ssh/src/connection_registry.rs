@@ -572,6 +572,7 @@ pub struct SshConnectionHandle {
 }
 
 /// Identifies a physical transport without keeping it alive across reconnects.
+#[derive(Clone)]
 pub struct SshTransportIdentity(Weak<dyn Any + Send + Sync>);
 
 impl PartialEq for SshTransportIdentity {

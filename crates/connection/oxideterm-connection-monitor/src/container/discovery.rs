@@ -26,7 +26,42 @@ pub struct ContainerDiscovery {
     pub error: Option<ContainerDiscoveryError>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DockerIssue {
+    SocketDenied,
+    DaemonUnavailable,
+    CliMissing,
+    ProbeFailed,
+}
+
 impl ContainerDiscovery {
+    pub fn docker_issue(&self) -> Option<DockerIssue> {
+        let unavailable = self
+            .unavailable
+            .iter()
+            .find(|u| u.engine == ContainerEngine::Docker)?;
+        let detail = unavailable
+            .detail
+            .as_deref()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        Some(if detail == "docker cli not found" {
+            DockerIssue::CliMissing
+        } else if detail.contains("permission denied")
+            && (detail.contains("/var/run/docker.sock") || detail.contains("docker daemon socket"))
+        {
+            DockerIssue::SocketDenied
+        } else if detail.contains("cannot connect")
+            || detail.contains("connection refused")
+            || detail.contains("no such file")
+            || detail.contains("is the docker daemon running")
+        {
+            DockerIssue::DaemonUnavailable
+        } else {
+            DockerIssue::ProbeFailed
+        })
+    }
+
     /// Keep remote CLI stderr out of the shared background inventory.
     #[cfg(not(target_family = "wasm"))]
     pub(super) fn unavailable_summary(&self) -> String {
@@ -131,7 +166,7 @@ fn posix_discovery(engines: &[ContainerEngine]) -> String {
          if [ \"$oxide_rc\" -eq 0 ] && [ -n \"$oxide_v\" ]; then \
          printf 'INST\\tDOCKER\\tCLI\\t\\t%s\\t0\\n' \"$oxide_v\"; \
          else \
-         oxide_detail=$(oxide_probe docker version 2>&1 >/dev/null | head -n 1 | tr '\\t' ' '); \
+         oxide_detail=$(LC_ALL=C oxide_probe docker -H unix:///var/run/docker.sock version 2>&1 >/dev/null | head -n 1 | tr '\\t' ' '); \
          printf 'UNAVAILABLE\\tDOCKER\\t%s\\n' \"${oxide_detail:-docker version did not answer}\"; \
          fi; \
          fi; \

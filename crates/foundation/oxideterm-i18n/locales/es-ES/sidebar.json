@@ -231,6 +231,20 @@
       }
     },
     "host_container": {
+      "sudo": {
+        "denied": "Docker detectado · Acceso al socket denegado",
+        "daemon": "No se puede conectar al demonio de Docker",
+        "missing": "No se encontró la CLI de Docker",
+        "failed": "No se puede supervisar Docker. Comprueba el demonio y los permisos.",
+        "retry": "Reintentar con sudo",
+        "prompt": "Usa sudo para consultar los contenedores de Docker y el uso de recursos de este host. La contraseña no se guardará.",
+        "password": "Contraseña de sudo del host remoto",
+        "active": "Docker · sudo · Solo lectura",
+        "auth_failed": "La autorización de sudo falló o se canceló. Comprueba si se permite sudo sin terminal.",
+        "expired": "La autorización de sudo ha caducado. Actualización en pausa.",
+        "reauthorize": "Volver a autorizar",
+        "stop": "Detener supervisión con sudo"
+      },
       "sampling": {
         "interval": "{{seconds}} s",
         "interval_tooltip": "Actualiza los contenedores cada {{seconds}} segundos. Haz clic para cambiar."

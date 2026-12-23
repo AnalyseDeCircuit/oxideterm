@@ -22,6 +22,18 @@ pub struct DedicatedNodeResourceSampler {
 }
 
 impl DedicatedNodeResourceSampler {
+    pub(crate) async fn acquire(&self) -> Result<DedicatedConnectionLease, String> {
+        self.router
+            .acquire_dedicated_connection(
+                &self.node_id,
+                ConnectionConsumer::Monitor(uuid::Uuid::new_v4().to_string()),
+                self.prompt_handler.clone(),
+                self.managed_key_resolver.clone(),
+            )
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     pub fn new(
         router: NodeRouter,
         node_id: NodeId,
@@ -44,18 +56,7 @@ impl ResourceSampler for DedicatedNodeResourceSampler {
         timeout: Duration,
     ) -> ResourceSamplerFuture<'a, Result<Box<dyn ResourceSampleShell>, String>> {
         Box::pin(async move {
-            let consumer = ConnectionConsumer::Monitor(uuid::Uuid::new_v4().to_string());
-            let lease = Arc::new(
-                self.router
-                    .acquire_dedicated_connection(
-                        &self.node_id,
-                        consumer,
-                        self.prompt_handler.clone(),
-                        self.managed_key_resolver.clone(),
-                    )
-                    .await
-                    .map_err(|error| error.to_string())?,
-            );
+            let lease = Arc::new(self.acquire().await?);
             let connection = lease.handle().clone();
             // Dedicated connections do not run remote_env probing themselves; consult the
             // node's existing shared connection so Fish login shells avoid non-PTY stdin

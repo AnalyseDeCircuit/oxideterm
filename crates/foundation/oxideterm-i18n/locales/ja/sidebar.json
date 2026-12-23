@@ -231,6 +231,20 @@
       }
     },
     "host_container": {
+      "sudo": {
+        "denied": "Docker を検出しましたが、ソケットへのアクセスが拒否されました",
+        "daemon": "Docker デーモンに接続できません",
+        "missing": "Docker CLI が見つかりません",
+        "failed": "Docker を監視できません。デーモンと権限を確認してください。",
+        "retry": "sudo で再試行",
+        "prompt": "sudo でこのホストの Docker コンテナ一覧とリソース使用量を読み取ります。パスワードは保存されません。",
+        "password": "リモートホストの sudo パスワード",
+        "active": "Docker · sudo · 読み取り専用",
+        "auth_failed": "sudo の認証に失敗したか、キャンセルされました。端末なしで sudo を使用できるか確認してください。",
+        "expired": "sudo の認証期限が切れたため更新を一時停止しました。",
+        "reauthorize": "再認証",
+        "stop": "sudo による監視を停止"
+      },
       "sampling": {
         "interval": "{{seconds}} 秒",
         "interval_tooltip": "コンテナ一覧を {{seconds}} 秒ごとに更新します。クリックで間隔を変更。"

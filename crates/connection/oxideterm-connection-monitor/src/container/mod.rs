@@ -37,8 +37,8 @@ pub use command::{
     volume_action_command,
 };
 pub use discovery::{
-    ContainerDiscovery, ContainerDiscoveryError, ContainerUnavailable, discovery_command,
-    discovery_command_for, parse_discovery,
+    ContainerDiscovery, ContainerDiscoveryError, ContainerUnavailable, DockerIssue,
+    discovery_command, discovery_command_for, parse_discovery,
 };
 pub use engine::ContainerEngine;
 pub use instance::{ContainerInstance, dedupe_instances, preferred_instance};
@@ -54,13 +54,15 @@ pub use registries::{
 };
 mod sampling;
 #[cfg(not(target_family = "wasm"))]
-pub use sampler::sample_container_inventory_once;
-#[cfg(not(target_family = "wasm"))]
 pub(crate) use sampler::start_container_sampling_on;
+#[cfg(not(target_family = "wasm"))]
+pub use sampler::{effective_interval, sample_container_inventory_once};
 pub use sampling::{
     CONTAINER_SAMPLING_INTERVALS, ContainerEngineSnapshot, ContainerSamplingSnapshot,
     DEFAULT_CONTAINER_SAMPLING_INTERVAL_SECS, clamp_interval, clamp_interval_secs,
 };
+#[cfg(not(target_family = "wasm"))]
+pub use snapshot::docker_monitor_command;
 pub use snapshot::{containers_command, snapshot_command};
 pub use stats::{ContainerStat, parse_stats, stats_command};
 pub use terminal::{ContainerTerminalOp, terminal_command};

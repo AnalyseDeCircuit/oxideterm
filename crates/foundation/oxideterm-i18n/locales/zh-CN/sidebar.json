@@ -231,6 +231,20 @@
       }
     },
     "host_container": {
+      "sudo": {
+        "denied": "已检测到 Docker，但无权访问套接字",
+        "daemon": "无法连接 Docker 守护进程",
+        "missing": "未找到 Docker 命令行工具",
+        "failed": "无法监控 Docker，请检查守护进程和访问权限。",
+        "retry": "使用 sudo 重试",
+        "prompt": "使用 sudo 读取此主机的 Docker 容器列表和资源用量。密码不会保存。",
+        "password": "远程主机的 sudo 密码",
+        "active": "Docker · sudo 只读监控",
+        "auth_failed": "sudo 授权失败或已取消。请确认远程主机允许在无终端的情况下使用 sudo。",
+        "expired": "sudo 授权已过期，已暂停刷新。",
+        "reauthorize": "重新授权",
+        "stop": "停止 sudo 监控"
+      },
       "sampling": {
         "interval": "{{seconds}} 秒",
         "interval_tooltip": "容器列表每 {{seconds}} 秒刷新一次，点击切换间隔。"

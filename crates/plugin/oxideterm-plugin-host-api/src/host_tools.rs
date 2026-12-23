@@ -871,6 +871,7 @@ mod tests {
         use oxideterm_connection_monitor::container::{ContainerSamplingSnapshot, ContainerStatus};
 
         let containers = ContainerSamplingSnapshot {
+            docker_issue: None,
             sampled_at_ms: 42,
             status: ContainerStatus::Unavailable {
                 detail: Some("password=private".into()),

@@ -1,6 +1,7 @@
 use super::*;
 
 pub(super) struct DesktopHost {
+    pub(super) docker_monitor: Option<super::docker_monitor::MonitorSession>,
     pub(super) profiler_update_tx: tokio::sync::mpsc::Sender<()>,
     pub(super) registry: SshConnectionRegistry,
     pub(super) page_transport: Option<(String, oxideterm_ssh::SshTransportIdentity)>,
@@ -23,6 +24,7 @@ impl DesktopHost {
         profiler_update_tx: tokio::sync::mpsc::Sender<()>,
     ) -> Self {
         Self {
+            docker_monitor: None,
             profiler_update_tx,
             registry,
             page_transport: None,
@@ -74,6 +76,20 @@ impl DesktopHost {
         handle: oxideterm_ssh::SshConnectionHandle,
         node: Option<NodeId>,
     ) -> Arc<dyn ResourceSampler> {
+        if let Some(sampler) = self.dedicated_sampler(node) {
+            return Arc::new(sampler);
+        }
+        Arc::new(handle)
+    }
+
+    pub(super) fn prompt_handler(&self) -> Option<Arc<dyn SshPromptHandler>> {
+        Some(self.ssh_consumer_context.as_ref()?.prompt_handler.clone())
+    }
+
+    pub(super) fn dedicated_sampler(
+        &self,
+        node: Option<NodeId>,
+    ) -> Option<oxideterm_ssh::DedicatedNodeResourceSampler> {
         if let Some(context) = self.ssh_consumer_context.as_ref()
             && let Some(node_id) = node
             && context
@@ -86,14 +102,14 @@ impl DesktopHost {
                         .requires_dedicated_consumers()
                 })
         {
-            return Arc::new(oxideterm_ssh::DedicatedNodeResourceSampler::new(
+            return Some(oxideterm_ssh::DedicatedNodeResourceSampler::new(
                 context.node_router.clone(),
                 node_id,
                 context.prompt_handler.clone(),
                 context.managed_key_resolver.clone(),
             ));
         }
-        Arc::new(handle)
+        None
     }
 
     pub(super) fn monitor_connections(

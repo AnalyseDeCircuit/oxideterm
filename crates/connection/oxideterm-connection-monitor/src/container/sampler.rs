@@ -105,6 +105,7 @@ async fn run_sampling(
 ) {
     let mut shell: Option<Box<dyn ResourceSampleShell>> = None;
     let mut known: Vec<ContainerInstance> = Vec::new();
+    let mut docker_issue = None;
     let mut ticks_since_discovery = DISCOVERY_EVERY_TICKS;
     let mut last_finished: Option<tokio::time::Instant> = None;
     let cadence = || effective_interval(registry.background_throttled(), interval);
@@ -188,6 +189,9 @@ async fn run_sampling(
                     known.clear();
                 }
                 Ok(discovery) => {
+                    if allowed.contains(&ContainerEngine::Docker) {
+                        docker_issue = discovery.docker_issue();
+                    }
                     // A missing row is inconclusive. Only explicit absence or denial
                     // stops an engine immediately. Successful discovery alone cannot
                     // clear a failed inventory read.
@@ -328,6 +332,7 @@ async fn run_sampling(
                 );
             }
         }
+        snapshot.docker_issue = docker_issue;
         let Some(stopped) = worker.finish(outcome, cadence()) else {
             break;
         };
@@ -344,7 +349,7 @@ async fn run_sampling(
     tracing::debug!(connection_id, "container sampling stopped");
 }
 
-fn effective_interval(throttled: bool, interval: Duration) -> Duration {
+pub fn effective_interval(throttled: bool, interval: Duration) -> Duration {
     if throttled {
         interval.saturating_mul(BACKGROUND_INTERVAL_MULTIPLIER)
     } else {
@@ -526,6 +531,7 @@ fn aggregate(
         .or_else(|| engines.first().map(|engine| engine.status.clone()))
         .unwrap_or_else(|| ContainerStatus::Unavailable { detail: None });
     ContainerSamplingSnapshot {
+        docker_issue: None,
         sampled_at_ms,
         status,
         engines,
@@ -721,7 +727,7 @@ mod tests {
                         assert!(command.contains("command -v podman"));
                         assert_eq!(command.contains("command -v docker"), matches!(round, 0 | 3));
                         let docker = match round {
-                            0 => "UNAVAILABLE\tDOCKER\tpermission denied\n",
+                            0 => "UNAVAILABLE\tDOCKER\tpermission denied while trying to connect to unix:///var/run/docker.sock\n",
                             3 => "INST\tDOCKER\tCLI\t\t28.0.1\t0\n",
                             _ => "",
                         };
@@ -875,6 +881,10 @@ mod tests {
             assert_eq!(snapshot.engines[0].instance.engine, ContainerEngine::Podman);
             assert_eq!(snapshot.engines[0].containers[0].name, "web");
             assert!(registry.sampling_status("conn", docker).stopped);
+            assert_eq!(
+                snapshot.docker_issue,
+                Some(crate::container::DockerIssue::SocketDenied)
+            );
         }
         assert_eq!(sampler.discovery_calls.load(Ordering::SeqCst), 3);
         assert!(registry.request_reprobe("conn", docker));
@@ -882,6 +892,7 @@ mod tests {
         assert_eq!(sampler.discovery_calls.load(Ordering::SeqCst), 4);
         assert!(!registry.sampling_status("conn", docker).stopped);
         let snapshot = registry.container_snapshot("conn").unwrap();
+        assert_eq!(snapshot.docker_issue, None);
         assert!(
             snapshot
                 .engines

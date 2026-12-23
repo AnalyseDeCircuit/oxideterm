@@ -103,6 +103,7 @@ pub use session_tree_plan::{
     NativeSessionTreeConnectEndpoint, NativeSessionTreeConnectPlan, NativeSessionTreeConnectStep,
 };
 pub use shared_auth::SharedLoginAuth;
+pub use transport::docker_monitor::{DockerMonitor, DockerMonitorError, DockerMonitorSample};
 pub use transport::kerberos_credentials_available;
 pub use transport::{
     BoxedSshForwardStream, KeyboardInteractivePrompt, KeyboardInteractivePromptRequest,

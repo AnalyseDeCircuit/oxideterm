@@ -231,6 +231,20 @@
       }
     },
     "host_container": {
+      "sudo": {
+        "denied": "Docker erkannt · Kein Zugriff auf den Socket",
+        "daemon": "Docker-Daemon nicht erreichbar",
+        "missing": "Docker-CLI nicht gefunden",
+        "failed": "Docker-Überwachung nicht verfügbar. Daemon und Berechtigungen prüfen.",
+        "retry": "Mit sudo erneut versuchen",
+        "prompt": "sudo liest die Docker-Containerliste und die Ressourcennutzung dieses Hosts. Das Passwort wird nicht gespeichert.",
+        "password": "sudo-Passwort des Remotehosts",
+        "active": "Docker · sudo · Nur Lesen",
+        "auth_failed": "sudo-Autorisierung abgebrochen oder fehlgeschlagen. Prüfen Sie, ob sudo ohne Terminal erlaubt ist.",
+        "expired": "sudo-Autorisierung abgelaufen. Aktualisierung pausiert.",
+        "reauthorize": "Erneut autorisieren",
+        "stop": "sudo-Überwachung beenden"
+      },
       "sampling": {
         "interval": "Alle {{seconds}} s",
         "interval_tooltip": "Container-Liste alle {{seconds}} Sekunden aktualisieren. Klicken zum Ändern."
