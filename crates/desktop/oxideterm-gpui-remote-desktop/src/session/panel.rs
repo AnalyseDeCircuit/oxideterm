@@ -277,26 +277,11 @@ impl DesktopChrome<'_> {
                 )
             })
             .when(session.keys_menu.open, |surface| {
-                let focus_left = self.window_action.clone();
-                let focus_right = self.window_action.clone();
+                let dismiss = self.keys_menu_action(keys_menu::KeysMenuAction::Dismiss, cx);
                 surface.child(
                     context_menu_backdrop()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, window, cx| {
-                                this.close_keys_menu(cx);
-                                focus_left(DesktopWindowAction::FocusKeyboard(tab_id), window, cx);
-                                cx.stop_propagation();
-                            }),
-                        )
-                        .on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(move |this, _, window, cx| {
-                                this.close_keys_menu(cx);
-                                focus_right(DesktopWindowAction::FocusKeyboard(tab_id), window, cx);
-                                cx.stop_propagation();
-                            }),
-                        )
+                        .on_mouse_down(MouseButton::Left, dismiss.clone())
+                        .on_mouse_down(MouseButton::Right, dismiss)
                         .child(self.render_remote_desktop_keys_menu(session, window, cx)),
                 )
             })

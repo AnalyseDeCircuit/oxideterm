@@ -1037,6 +1037,69 @@ mod clipboard_tests {
     }
 
     #[gpui::test]
+    fn send_keys_menu_outside_click_restores_focus_and_syncs_lock_keys(cx: &mut TestAppContext) {
+        struct PanelRoot(Entity<RemoteDesktopPanelView>);
+        impl Render for PanelRoot {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.0.clone()
+            }
+        }
+
+        let (session, rx) = keyboard_session(cx, RemoteDesktopProtocol::Rdp);
+        let desktops = cx.new(|_| RemoteDesktopWorkspaceEntity::new());
+        let handle = session.read_with(cx, |session, _| session.window_handle);
+        let mut window = gpui::VisualTestContext::from_window(handle, cx);
+        window.update(|window, app| {
+            let target = session.downgrade();
+            RemoteDesktopPanelView::mount(
+                &session,
+                &desktops,
+                |_| {
+                    Some(RemoteDesktopPanelAppearance {
+                        tokens: oxideterm_theme::default_tokens(),
+                        i18n: oxideterm_i18n::I18n::new(oxideterm_i18n::Locale::En),
+                        has_background: false,
+                    })
+                },
+                |_| SharedString::default(),
+                move |action, _, app| {
+                    if let DesktopWindowAction::FocusKeyboard(tab_id) = action {
+                        // The workspace synchronously updates the same session on focus.
+                        target
+                            .update(app, |session, _| {
+                                assert_eq!(tab_id, session.tab_id);
+                                assert!(!session.keys_menu.open);
+                                session.sync_lock_keys(gpui::Capslock { on: true });
+                            })
+                            .unwrap();
+                    }
+                },
+                app,
+            );
+            session.update(app, |session, cx| session.toggle_keys_menu(cx));
+            let panel = session.read(app).panel().unwrap();
+            window.replace_root(app, |_, _| PanelRoot(panel));
+        });
+        window.run_until_parked();
+        assert!(session.read_with(cx, |session, _| session.keys_menu.open));
+        window.simulate_mouse_down(
+            gpui::point(px(8.0), px(8.0)),
+            gpui::MouseButton::Left,
+            gpui::Modifiers::default(),
+        );
+        assert_eq!(
+            rx.try_iter()
+                .filter_map(|request| match request {
+                    RemoteDesktopHelperRequest::SynchronizeLockKeys { keys } =>
+                        Some(keys.caps_lock),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            [true]
+        );
+    }
+
+    #[gpui::test]
     fn rdp_paste_sends_one_clipboard_transaction_and_respects_text_permission(
         cx: &mut TestAppContext,
     ) {

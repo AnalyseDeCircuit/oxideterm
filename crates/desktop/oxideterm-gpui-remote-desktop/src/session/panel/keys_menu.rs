@@ -7,7 +7,51 @@ const REMOTE_DESKTOP_KEYS_MENU_WIDTH: f32 = 284.0;
 const REMOTE_DESKTOP_KEYS_MENU_GAP: f32 = 4.0;
 const REMOTE_DESKTOP_KEYS_MENU_VIEWPORT_PADDING: f32 = 8.0;
 
+#[derive(Clone, Copy)]
+pub(super) enum KeysMenuAction {
+    Dismiss,
+    ReleaseAll,
+    Preset(&'static [&'static str]),
+    SendCustom,
+}
+
 impl DesktopChrome<'_> {
+    pub(super) fn keys_menu_action(
+        &self,
+        action: KeysMenuAction,
+        cx: &Context<RemoteDesktopSessionEntity>,
+    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + Clone + 'static {
+        let owner = cx.weak_entity();
+        let window_action = self.window_action.clone();
+        move |_, window, cx| {
+            let closed = owner.update(cx, |session, cx| {
+                if !session.keys_menu.open {
+                    return None;
+                }
+                match action {
+                    KeysMenuAction::Dismiss => {}
+                    KeysMenuAction::ReleaseAll => session.release_inputs(),
+                    KeysMenuAction::Preset(codes) => {
+                        session.send_key_chord(codes);
+                    }
+                    KeysMenuAction::SendCustom => {
+                        let codes = session.keys_menu.custom_codes();
+                        if !session.send_key_chord(&codes) {
+                            return None;
+                        }
+                    }
+                }
+                session.close_keys_menu(cx);
+                Some(session.tab_id)
+            });
+            // Restoring focus synchronizes lock keys through another update of this session.
+            if let Ok(Some(tab_id)) = closed {
+                window_action(DesktopWindowAction::FocusKeyboard(tab_id), window, cx);
+            }
+            cx.stop_propagation();
+        }
+    }
+
     pub(super) fn render_remote_desktop_keys_control(
         &self,
         tab_id: TabId,
@@ -87,7 +131,6 @@ impl DesktopChrome<'_> {
             return div().into_any_element();
         };
         let protocol = session.profile.protocol;
-        let tab_id = session.tab_id;
         let state = session.keys_menu;
         let viewport = window.viewport_size();
         let estimated_height = self.estimate_keys_menu_height(state.page);
@@ -102,31 +145,26 @@ impl DesktopChrome<'_> {
         );
 
         let content = match state.page {
-            RemoteDesktopKeysMenuPage::Main => self.render_keys_main_page(tab_id, protocol, cx),
+            RemoteDesktopKeysMenuPage::Main => self.render_keys_main_page(protocol, cx),
             RemoteDesktopKeysMenuPage::Windows => self.render_keys_category_page(
-                tab_id,
                 protocol,
                 SpecialKeyCategory::Windows,
                 self.i18n.t("remote_desktop.keys_category_windows"),
                 cx,
             ),
             RemoteDesktopKeysMenuPage::LinuxTty => self.render_keys_category_page(
-                tab_id,
                 protocol,
                 SpecialKeyCategory::LinuxTty,
                 self.i18n.t("remote_desktop.keys_category_linux_tty"),
                 cx,
             ),
             RemoteDesktopKeysMenuPage::Special => self.render_keys_category_page(
-                tab_id,
                 protocol,
                 SpecialKeyCategory::Special,
                 self.i18n.t("remote_desktop.keys_category_special"),
                 cx,
             ),
-            RemoteDesktopKeysMenuPage::Custom => {
-                self.render_keys_custom_page(tab_id, protocol, state, cx)
-            }
+            RemoteDesktopKeysMenuPage::Custom => self.render_keys_custom_page(protocol, state, cx),
         };
 
         deferred(
@@ -161,7 +199,6 @@ impl DesktopChrome<'_> {
 
     fn render_keys_main_page(
         &self,
-        tab_id: TabId,
         protocol: RemoteDesktopProtocol,
         cx: &mut Context<RemoteDesktopSessionEntity>,
     ) -> gpui::Div {
@@ -178,7 +215,7 @@ impl DesktopChrome<'_> {
             .iter()
             .filter(|preset| preset.category == SpecialKeyCategory::Common)
         {
-            menu = menu.child(self.render_preset_row(tab_id, protocol, *preset, cx));
+            menu = menu.child(self.render_preset_row(protocol, *preset, cx));
         }
 
         menu = menu
@@ -204,33 +241,24 @@ impl DesktopChrome<'_> {
                 RemoteDesktopKeysMenuPage::Custom,
                 cx,
             ))
-            .child({
-                let action = self.window_action.clone();
-                menu_action(
-                    dropdown_menu_item(
-                        self.tokens,
-                        self.i18n.t("remote_desktop.keys_release_all"),
-                        DropdownMenuItemKind::Plain,
-                        false,
-                        false,
-                    ),
+            .child(menu_action(
+                dropdown_menu_item(
+                    self.tokens,
+                    self.i18n.t("remote_desktop.keys_release_all"),
+                    DropdownMenuItemKind::Plain,
                     false,
                     false,
-                    ContextMenuActionableStyle::default(),
-                    cx.listener(move |this, _event, window, cx| {
-                        this.release_inputs();
-                        this.close_keys_menu(cx);
-                        action(DesktopWindowAction::FocusKeyboard(tab_id), window, cx);
-                        cx.stop_propagation();
-                    }),
-                )
-            });
+                ),
+                false,
+                false,
+                ContextMenuActionableStyle::default(),
+                self.keys_menu_action(KeysMenuAction::ReleaseAll, cx),
+            ));
         menu
     }
 
     fn render_keys_category_page(
         &self,
-        tab_id: TabId,
         protocol: RemoteDesktopProtocol,
         category: SpecialKeyCategory,
         title: String,
@@ -246,7 +274,7 @@ impl DesktopChrome<'_> {
             .iter()
             .filter(|preset| preset.category == category)
         {
-            menu = menu.child(self.render_preset_row(tab_id, protocol, *preset, cx));
+            menu = menu.child(self.render_preset_row(protocol, *preset, cx));
         }
         menu
     }
@@ -325,7 +353,6 @@ impl DesktopChrome<'_> {
 
     fn render_preset_row(
         &self,
-        tab_id: TabId,
         protocol: RemoteDesktopProtocol,
         preset: SpecialKeyPreset,
         cx: &mut Context<RemoteDesktopSessionEntity>,
@@ -351,19 +378,12 @@ impl DesktopChrome<'_> {
         );
 
         if supported {
-            let action = self.window_action.clone();
-            let codes = preset.codes;
             menu_action(
                 row,
                 false,
                 false,
                 ContextMenuActionableStyle::default(),
-                cx.listener(move |this, _event, window, cx| {
-                    this.send_key_chord(codes);
-                    this.close_keys_menu(cx);
-                    action(DesktopWindowAction::FocusKeyboard(tab_id), window, cx);
-                    cx.stop_propagation();
-                }),
+                self.keys_menu_action(KeysMenuAction::Preset(preset.codes), cx),
             )
             .into_any_element()
         } else {
@@ -395,7 +415,6 @@ impl DesktopChrome<'_> {
 
     fn render_keys_custom_page(
         &self,
-        tab_id: TabId,
         protocol: RemoteDesktopProtocol,
         state: RemoteDesktopKeysMenuState,
         cx: &mut Context<RemoteDesktopSessionEntity>,
@@ -622,7 +641,6 @@ impl DesktopChrome<'_> {
             self.render_keycaps(&custom_keycaps, !can_send)
         };
 
-        let send_action = self.window_action.clone();
         let send_button = self.workspace_toolbar_action_button(
             self.i18n.t("remote_desktop.keys_send"),
             None,
@@ -638,14 +656,7 @@ impl DesktopChrome<'_> {
                 font_size: Some(self.tokens.metrics.ui_text_xs),
                 ..ToolbarButtonOptions::default()
             },
-            cx.listener(move |this, _event, window, cx| {
-                let codes = this.keys_menu.custom_codes();
-                if this.send_key_chord(&codes) {
-                    this.close_keys_menu(cx);
-                    send_action(DesktopWindowAction::FocusKeyboard(tab_id), window, cx);
-                }
-                cx.stop_propagation();
-            }),
+            self.keys_menu_action(KeysMenuAction::SendCustom, cx),
         );
 
         context_menu_event_boundary(
