@@ -189,6 +189,22 @@ Paths below are relative to [Engine Core](core/).
   Plain ASCII records need only the ASCII prompt delimiter check.
 - A complete SGR record reaches observers as borrowed spans. Empty graphics
   event queues skip locking while preserving the order of committed changes.
+- Cursor addressing and reports share origin-relative coordinates. LF, VT
+  and FF respect LNM, SUB emits a replacement, and DECST8C resets stops.
+  DEC 47/1047/1048/1049 distinguish buffer selection, erasure and cursor
+  state. Graphics consumers receive the clear decision with the screen change.
+- DA, DSR, DECRQM and XTVERSION use the peer reply channel. DCS status and
+  capability requests commit only on ST; raw unhook timing is unchanged.
+  Only recognized queries allocate a bounded payload, outside the text path.
+- OxideTerm implements DECSTR, DECLRMM and DECSLRM in the screen handler.
+  A partial-width scroll moves cells and graphics inside the margins without
+  pushing unrelated columns into history. Full-width output keeps the batch path.
+- OSC 22 keeps a bounded pointer stack per screen. DECNKM shares the
+  application keypad flag with DECKPAM. The terminal view maps host keys.
+- SGR 5/6/25, 51/54 and 53/55 use shared cell extras. The view owns
+  blink clocks, not the parser. OSC 9/99/777 requests carry no remote text
+  to the desktop; permission is checked by the owning workspace.
+  See [CONTROL_SEQUENCES.md](CONTROL_SEQUENCES.md) for the supported subsets.
 - Damage reset establishes the cursor baseline even after a full capture
   without a preceding damage query, so the next edit includes its first cell.
 - Kitty keyboard mode pushes evict the oldest keyboard mode at the depth limit,
