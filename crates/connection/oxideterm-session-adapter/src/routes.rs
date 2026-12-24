@@ -226,6 +226,7 @@ fn refresh_saved_node_credentials(
     config
         .pre_connect_command
         .clone_from(&requested.pre_connect_command);
+    config.disable_remote_env_detection = requested.disable_remote_env_detection;
     config.pre_connect_completed = requested.pre_connect_completed;
     copy_host_key_policy(&mut config, requested);
     let action_config = config.clone();
@@ -291,6 +292,7 @@ pub fn ssh_config_from_proxy_hop(hop: ProxyHopConfig, target: &SshConfig) -> Ssh
         strict_host_key_checking,
         trust_host_key,
         expected_host_key_fingerprint,
+        disable_remote_env_detection: target.disable_remote_env_detection,
         ..SshConfig::default()
     }
 }

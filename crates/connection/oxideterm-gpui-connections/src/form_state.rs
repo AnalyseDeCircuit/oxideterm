@@ -1085,6 +1085,7 @@ pub struct NewConnectionForm {
     pub keep_alive_count_max: u32,
     pub keep_alive_count_max_text: String,
     pub dedicated_new_terminal_connection: bool,
+    pub remote_env_detection: bool,
     pub sftp_on_connect_policy: form_model::ConnectionSftpOnConnectPolicy,
     pub ssh_tools: form_model::ConnectionSshTools,
     pub ssh_channel_strategy: SshChannelStrategy,
@@ -1649,6 +1650,7 @@ impl fmt::Debug for NewConnectionForm {
                 "dedicated_new_terminal_connection",
                 &self.dedicated_new_terminal_connection,
             )
+            .field("remote_env_detection", &self.remote_env_detection)
             .field("ssh_channel_strategy", &self.ssh_channel_strategy)
             .field("x11_forwarding", &self.x11_forwarding)
             .field("macos_xquartz_status", &self.macos_xquartz_status)
@@ -1809,6 +1811,7 @@ impl Default for NewConnectionForm {
             keep_alive_count_max: DEFAULT_SSH_KEEP_ALIVE_COUNT_MAX,
             keep_alive_count_max_text: DEFAULT_SSH_KEEP_ALIVE_COUNT_MAX.to_string(),
             dedicated_new_terminal_connection: false,
+            remote_env_detection: true,
             sftp_on_connect_policy: Default::default(),
             ssh_tools: Default::default(),
             ssh_channel_strategy: SshChannelStrategy::default(),

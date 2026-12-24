@@ -484,6 +484,7 @@ mod tests {
                 ssh_channel_strategy: crate::SshChannelStrategy::default(),
                 post_connect_command: None,
                 default_project_directory: None,
+                disable_remote_env_detection: false,
                 terminal: ConnectionTerminalOptions::default(),
             })
             .unwrap();

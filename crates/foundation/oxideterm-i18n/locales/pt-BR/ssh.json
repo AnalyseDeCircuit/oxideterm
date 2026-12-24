@@ -120,6 +120,8 @@
       "terminal_bell_tab_highlight": "Destacar aba",
       "dedicated_new_terminal_connection": "Autenticar cada novo terminal separadamente",
       "dedicated_new_terminal_connection_hint": "Usa uma conexão SSH separada para cada terminal adicional. Ative somente se o servidor rejeitar sessões compartilhadas ou exigir nova aprovação da chave de hardware.",
+      "remote_env_detection": "Detectar ambiente remoto automaticamente",
+      "remote_env_detection_hint": "Executa uma sondagem oculta após conectar para identificar o sistema operacional, a arquitetura e o shell remotos. Desative em servidores que proíbem canais ou comandos extras.",
       "single_channel_mode": "Compatibilidade com servidor de canal único",
       "single_channel_mode_hint": "Usa uma conexão SSH separada para cada terminal, operação SFTP ou tarefa de monitoramento. Ative para servidores ou dispositivos que permitem apenas um canal por conexão. O encaminhamento de Agent, X11 e portas não fica disponível neste modo.",
       "single_channel_forwarding_unavailable": "O encaminhamento de portas não está disponível no modo de compatibilidade com servidor de canal único.",

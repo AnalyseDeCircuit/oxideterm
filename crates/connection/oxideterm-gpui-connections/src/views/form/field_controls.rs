@@ -9180,6 +9180,7 @@ impl ConnectionFormView {
             windows_x11_check_pending,
             ssh_channel_strategy,
             dedicated_new_terminal_connection,
+            remote_env_detection,
             gssapi_enabled,
             gssapi_server_identity,
             gssapi_delegate_credentials,
@@ -9199,6 +9200,7 @@ impl ConnectionFormView {
                 form.windows_x11_check_pending,
                 form.ssh_channel_strategy,
                 form.dedicated_new_terminal_connection,
+                form.remote_env_detection,
                 form.gssapi_enabled,
                 form.gssapi_server_identity.clone(),
                 form.gssapi_delegate_credentials,
@@ -9520,6 +9522,17 @@ impl ConnectionFormView {
                     form.dedicated_new_terminal_connection =
                         !form.dedicated_new_terminal_connection;
                 },
+                cx,
+            ))
+            .child(self.form_hairline())
+            .child(self.render_connection_switch_row_with_help(
+                "new-connection-remote-env-detection-help",
+                "new-connection-remote-env-detection",
+                "ssh.form.remote_env_detection",
+                "ssh.form.remote_env_detection_hint",
+                remote_env_detection,
+                false,
+                |form| form.remote_env_detection = !form.remote_env_detection,
                 cx,
             ))
             .child(self.form_hairline())

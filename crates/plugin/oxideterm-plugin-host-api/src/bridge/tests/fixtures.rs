@@ -198,6 +198,7 @@ pub(super) fn test_connection_store_with_agent_connection(
             x11_forwarding: oxideterm_connections::ConnectionX11ForwardingOptions::default(),
             post_connect_command: None,
             default_project_directory: None,
+            disable_remote_env_detection: false,
             terminal: oxideterm_connections::ConnectionTerminalOptions::default(),
         })
         .unwrap();

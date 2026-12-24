@@ -133,6 +133,8 @@
       "terminal_bell_tab_highlight": "标签高亮提醒",
       "dedicated_new_terminal_connection": "每个新终端单独认证",
       "dedicated_new_terminal_connection_hint": "为每个新增终端建立独立 SSH 连接。仅当服务器拒绝共享会话或要求重新批准硬件密钥时启用。",
+      "remote_env_detection": "自动探测远端环境",
+      "remote_env_detection_hint": "连接后执行一次隐藏探测，获取远端系统、架构和 Shell 信息。若服务器禁止额外通道或命令，可关闭此选项。",
       "single_channel_mode": "单通道服务器兼容模式",
       "single_channel_mode_hint": "为每个终端、SFTP 操作或监控任务建立独立 SSH 连接。仅用于每条连接只允许一个通道的服务器或设备。此模式下不可使用 Agent、X11 和端口转发。",
       "single_channel_forwarding_unavailable": "单通道服务器兼容模式下不可使用端口转发。",

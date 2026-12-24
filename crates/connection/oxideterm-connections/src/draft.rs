@@ -141,6 +141,7 @@ pub struct ConnectionDraft {
     pub post_connect_command: String,
     pub default_project_directory: Option<String>,
     pub pre_connect_command: String,
+    pub disable_remote_env_detection: bool,
     pub terminal: ConnectionTerminalOptions,
 }
 
@@ -334,6 +335,7 @@ pub fn save_request_from_draft(
         default_project_directory: crate::store::normalize_optional_text(
             draft.default_project_directory,
         ),
+        disable_remote_env_detection: draft.disable_remote_env_detection,
         terminal: draft.terminal,
     })
 }
@@ -796,6 +798,7 @@ mod tests {
             post_connect_command: String::new(),
             default_project_directory: None,
             pre_connect_command: String::new(),
+            disable_remote_env_detection: false,
             terminal: ConnectionTerminalOptions::default(),
         };
 

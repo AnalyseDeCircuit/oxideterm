@@ -182,6 +182,7 @@ mod tests {
             ssh_channel_strategy: SshChannelStrategy::default(),
             post_connect_command: None,
             default_project_directory: None,
+            disable_remote_env_detection: false,
             terminal: ConnectionTerminalOptions::default(),
         }
     }
@@ -1221,9 +1222,15 @@ mod tests {
                 .is_none()
         );
         assert!(default_options.get("ssh_channel_strategy").is_none());
+        assert!(
+            default_options
+                .get("disable_remote_env_detection")
+                .is_none()
+        );
 
         let options = ConnectionOptions {
             dedicated_new_terminal_connection: true,
+            disable_remote_env_detection: true,
             ssh_channel_strategy: SshChannelStrategy::DedicatedPerConsumer,
             terminal: ConnectionTerminalOptions {
                 encoding: Some(ConnectionTerminalEncoding::Utf8),
@@ -1247,6 +1254,7 @@ mod tests {
         );
         assert_eq!(serialized["terminal"]["sessionLogPolicy"], "automatic");
         assert_eq!(serialized["dedicated_new_terminal_connection"], true);
+        assert_eq!(serialized["disable_remote_env_detection"], true);
         assert_eq!(serialized["ssh_channel_strategy"], "dedicated_per_consumer");
         assert_eq!(
             serde_json::to_value(ConnectionTerminalEncoding::EucJp).unwrap(),
@@ -1260,6 +1268,7 @@ mod tests {
         let decoded: ConnectionOptions = serde_json::from_value(serialized).unwrap();
         assert_eq!(decoded.terminal, options.terminal);
         assert!(decoded.dedicated_new_terminal_connection);
+        assert!(decoded.disable_remote_env_detection);
         assert_eq!(
             decoded.ssh_channel_strategy,
             SshChannelStrategy::DedicatedPerConsumer
@@ -1272,6 +1281,7 @@ mod tests {
         );
         assert!(legacy.terminal.inherits_application_defaults());
         assert!(!legacy.dedicated_new_terminal_connection);
+        assert!(!legacy.disable_remote_env_detection);
         assert_eq!(legacy.ssh_channel_strategy, SshChannelStrategy::Multiplexed);
         assert_eq!(
             legacy.x11_forwarding,
@@ -3978,6 +3988,7 @@ mod tests {
             post_connect_command: Some("uname -a".to_string()),
             default_project_directory: Some("/srv/application".into()),
             pre_connect_command: None,
+            disable_remote_env_detection: true,
             terminal: ConnectionTerminalOptions::default(),
         };
         source.save().unwrap();
@@ -4000,6 +4011,7 @@ mod tests {
         assert_eq!(imported.color.as_deref(), Some("#123456"));
         assert_eq!(imported.icon.as_deref(), Some("server"));
         assert_eq!(imported.tags, vec!["prod", "critical"]);
+        assert!(imported.options.disable_remote_env_detection);
         assert_eq!(
             imported.options.ssh_tools,
             crate::ConnectionSshTools {

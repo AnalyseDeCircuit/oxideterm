@@ -86,6 +86,15 @@ impl WorkspaceRuntimeEntity {
         force_install: bool,
     ) -> bool {
         use settings::RemoteShellIntegrationFailure;
+        // The remote environment gate supplies HOME and the login shell, which
+        // are unavailable when this profile disables post-connect detection.
+        if self
+            .node_router
+            .node_runtime_snapshot(&node_id)
+            .is_some_and(|snapshot| snapshot.config.disable_remote_env_detection)
+        {
+            return false;
+        }
         if !force_install
             && self
                 .remote_shell_integration_host_key(&node_id)

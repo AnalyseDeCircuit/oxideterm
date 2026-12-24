@@ -462,6 +462,7 @@ impl ConnectionStore {
             options.pre_connect_command = normalize_optional_text(request.pre_connect_command);
             options.default_project_directory =
                 normalize_optional_text(request.default_project_directory);
+            options.disable_remote_env_detection = request.disable_remote_env_detection;
             let connection = SavedConnection {
                 id: id.clone(),
                 version: existing

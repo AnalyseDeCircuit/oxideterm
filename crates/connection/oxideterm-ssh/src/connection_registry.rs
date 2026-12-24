@@ -726,6 +726,10 @@ impl SshConnectionHandle {
         self.entry.remote_env()
     }
 
+    pub fn remote_env_detection_enabled(&self) -> bool {
+        !self.entry.config.disable_remote_env_detection
+    }
+
     pub fn remote_login_shell_is_fish(&self) -> bool {
         self.remote_env()
             .and_then(|env| env.shell)
@@ -1405,6 +1409,9 @@ impl SshConnectionRegistry {
     }
 
     fn maybe_spawn_remote_env_detection(&self, entry: Arc<ConnectionEntry>) {
+        if entry.config.disable_remote_env_detection {
+            return;
+        }
         let runtime = self
             .inner
             .idle_task_runtime
@@ -2357,6 +2364,9 @@ pub(crate) fn is_fish_login_shell(shell: &str) -> bool {
 }
 
 pub(crate) async fn detect_remote_env_for_handle(handle: &SshConnectionHandle) -> RemoteEnvInfo {
+    if !handle.remote_env_detection_enabled() {
+        return RemoteEnvInfo::unknown();
+    }
     let timeouts = remote_env_timeouts_for_rtt(handle.recent_rtt(REMOTE_ENV_RTT_MAX_AGE));
     let env = tokio::time::timeout(
         timeouts.total,
@@ -3177,6 +3187,38 @@ mod tests {
         assert_eq!(handle.remote_env(), None);
         assert!(!handle.remote_env_detection_running());
         assert!(handle.entry.try_begin_remote_env_detection());
+    }
+
+    #[tokio::test]
+    async fn disabled_remote_env_detection_skips_registry_and_lazy_probes() {
+        let registry = SshConnectionRegistry::default();
+        let mut config = SshConfig::password("host", 22, "me", "pw");
+        config.disable_remote_env_detection = true;
+        let handle = registry.acquire(config, ConnectionConsumer::Terminal("a".into()));
+
+        assert!(!handle.remote_env_detection_enabled());
+        assert_eq!(
+            registry.mark_visible_terminal_ready(handle.connection_id()),
+            Some(true)
+        );
+        registry.retry_remote_env_detection(handle.connection_id());
+        assert!(!handle.remote_env_detection_running());
+        assert!(
+            !handle
+                .entry
+                .remote_env_detection_started
+                .load(Ordering::Acquire)
+        );
+        let env = detect_remote_env_for_handle(&handle).await;
+        assert_eq!(env.os_type, "Unknown");
+        assert!(env.shell.is_none());
+        assert!(env.home.is_none());
+        assert!(
+            !handle
+                .entry
+                .remote_env_detection_started
+                .load(Ordering::Acquire)
+        );
     }
 
     #[test]

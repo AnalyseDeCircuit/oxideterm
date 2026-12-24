@@ -428,6 +428,8 @@ fn save_profile(
                 default_project_directory: profile.default_project_directory.clone().or_else(
                     || existing.and_then(|saved| saved.options.default_project_directory.clone()),
                 ),
+                disable_remote_env_detection: existing
+                    .is_some_and(|connection| connection.options.disable_remote_env_detection),
                 // ConnectionManage does not authorize writing a host-local command.
                 pre_connect_command: existing
                     .and_then(|connection| connection.options.pre_connect_command.clone()),

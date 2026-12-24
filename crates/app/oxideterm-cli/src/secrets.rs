@@ -582,6 +582,7 @@ fn write_connection_secret(
             x11_forwarding: connection.options.x11_forwarding,
             post_connect_command,
             default_project_directory,
+            disable_remote_env_detection: connection.options.disable_remote_env_detection,
             terminal: connection.options.terminal,
         })
         .map_err(|error| runtime_error(error, json))?;

@@ -133,6 +133,8 @@
       "terminal_bell_tab_highlight": "分頁高亮提醒",
       "dedicated_new_terminal_connection": "每個新終端機個別驗證",
       "dedicated_new_terminal_connection_hint": "為每個新增終端機建立獨立 SSH 連線。僅在伺服器拒絕共用工作階段或要求重新核准硬體金鑰時啟用。",
+      "remote_env_detection": "自動偵測遠端環境",
+      "remote_env_detection_hint": "連線後執行一次隱藏探測，取得遠端系統、架構與 Shell 資訊。若伺服器禁止額外通道或命令，可關閉此選項。",
       "single_channel_mode": "單通道伺服器相容模式",
       "single_channel_mode_hint": "為每個終端機、SFTP 操作或監控工作建立獨立 SSH 連線。僅用於每條連線只允許一個通道的伺服器或裝置。此模式下無法使用 Agent、X11 與連接埠轉送。",
       "single_channel_forwarding_unavailable": "單通道伺服器相容模式下無法使用連接埠轉送。",

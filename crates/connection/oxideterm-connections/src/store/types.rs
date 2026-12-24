@@ -534,6 +534,9 @@ pub struct ConnectionOptions {
     /// Local command that must succeed before this profile opens a transport.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pre_connect_command: Option<String>,
+    /// Suppresses the hidden post-connect OS, shell, and home environment probe.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub disable_remote_env_detection: bool,
     /// Terminal protocol behavior is host-specific; absent values inherit the
     /// application defaults so existing saved connections remain compatible.
     #[serde(
@@ -2985,6 +2988,7 @@ pub struct SaveConnectionRequest<Sftp = bool> {
     pub post_connect_command: Option<String>,
     pub default_project_directory: Option<String>,
     pub pre_connect_command: Option<String>,
+    pub disable_remote_env_detection: bool,
     pub terminal: ConnectionTerminalOptions,
 }
 
