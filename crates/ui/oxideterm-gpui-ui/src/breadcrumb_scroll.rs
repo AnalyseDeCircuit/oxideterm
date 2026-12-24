@@ -10,7 +10,10 @@ pub fn scroll_breadcrumb_by_wheel(
     if max_scroll <= 0.0 {
         return None;
     }
-    let delta = event.delta.pixel_delta(line_height);
+    let width = scroll_handle.bounds().size.width;
+    let delta = event
+        .delta
+        .pixel_delta_for_viewport(line_height, gpui::size(width, width));
     let wheel_delta = dominant_wheel_delta(f32::from(delta.x), f32::from(delta.y));
     if wheel_delta == 0.0 {
         return None;

@@ -58,7 +58,8 @@ pub(super) fn remote_desktop_wheel_delta_from_scroll(
             f32::from(point.x),
             f32::from(point.y),
         ),
-        gpui::ScrollDelta::Lines(point) => {
+        // Forward detents, not the number of lines in the local viewport.
+        gpui::ScrollDelta::Lines(point) | gpui::ScrollDelta::Pages(point) => {
             *pixel_remainder = remote_desktop_empty_wheel_delta();
             remote_desktop_nonzero_wheel_delta(RemoteDesktopWheelDelta {
                 x: point.x * REMOTE_DESKTOP_SCROLL_LINE,

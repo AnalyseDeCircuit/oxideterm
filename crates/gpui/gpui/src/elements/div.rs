@@ -2306,6 +2306,8 @@ pub struct Interactivity {
     pub(crate) tracked_scroll_handle: Option<ScrollHandle>,
     pub(crate) scroll_anchor: Option<ScrollAnchor>,
     pub(crate) scroll_offset: Option<Rc<RefCell<Point<Pixels>>>>,
+    pub(crate) page_row_height: Pixels,
+    pub(crate) scroll_max: Point<Pixels>,
     pub(crate) ongoing_scroll: Option<Rc<RefCell<OngoingScroll>>>,
     pub(crate) group: Option<SharedString>,
     /// The base style of the element, before any modifications are applied
@@ -2639,7 +2641,7 @@ impl Interactivity {
     }
 
     fn clamp_scroll_position(
-        &self,
+        &mut self,
         bounds: Bounds<Pixels>,
         style: &Style,
         window: &mut Window,
@@ -2689,6 +2691,7 @@ impl Interactivity {
             let scroll_max = Point::from(padded_content_size - bounds.size)
                 .map(round_to_two_decimals)
                 .max(&Default::default());
+            self.scroll_max = scroll_max;
             // Clamp scroll offset in case scroll max is smaller now (e.g., if children
             // were removed or the bounds became larger).
             let mut scroll_offset = scroll_offset.borrow_mut();
@@ -3561,13 +3564,28 @@ impl Interactivity {
             let allow_concurrent_scroll = style.allow_concurrent_scroll;
             let restrict_scroll_to_axis = style.restrict_scroll_to_axis;
             let line_height = window.line_height();
+            let row_height = if self.page_row_height > Pixels::ZERO {
+                self.page_row_height
+            } else {
+                line_height
+            };
+            let scroll_max = self.scroll_max;
             let hitbox = hitbox.clone();
             let current_view = window.current_view();
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
                     let mut scroll_offset = scroll_offset.borrow_mut();
                     let old_scroll_offset = *scroll_offset;
-                    let mut delta = event.delta.pixel_delta(line_height);
+                    let pages = matches!(event.delta, crate::ScrollDelta::Pages(_));
+                    if pages && window.default_prevented() {
+                        return;
+                    }
+                    // Resolve axes before converting a page: a vertical wheel
+                    // over a horizontal strip must use its width, not its height.
+                    let mut delta =
+                        event
+                            .delta
+                            .pixel_delta(if pages { px(1.) } else { line_height });
 
                     if restrict_scroll_to_axis
                         && event.delta.precise()
@@ -3603,8 +3621,23 @@ impl Interactivity {
                             delta_x = Pixels::ZERO;
                         }
                     }
-                    scroll_offset.y += delta_y;
-                    scroll_offset.x += delta_x;
+                    if pages {
+                        let viewport = hitbox.bounds.intersect(&hitbox.content_mask.bounds).size;
+                        let step = crate::ScrollDelta::page_step;
+                        scroll_offset.x = (scroll_offset.x
+                            + step(viewport.width, line_height) * f32::from(delta_x))
+                        .clamp(-scroll_max.x, Pixels::ZERO);
+                        scroll_offset.y = (scroll_offset.y
+                            + step(viewport.height, row_height) * f32::from(delta_y))
+                        .clamp(-scroll_max.y, Pixels::ZERO);
+                        if *scroll_offset != old_scroll_offset {
+                            // Ancestor menu/anchor listeners still need the event.
+                            window.prevent_default();
+                        }
+                    } else {
+                        scroll_offset.y += delta_y;
+                        scroll_offset.x += delta_x;
+                    }
                     if *scroll_offset != old_scroll_offset {
                         cx.notify(current_view);
                     }

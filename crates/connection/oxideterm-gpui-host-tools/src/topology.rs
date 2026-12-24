@@ -156,7 +156,7 @@ impl HostToolsEntity {
         let should_zoom = event.modifiers.platform
             || event.modifiers.control
             || event.modifiers.alt
-            || matches!(event.delta, ScrollDelta::Lines(_));
+            || matches!(event.delta, ScrollDelta::Lines(_) | ScrollDelta::Pages(_));
 
         if should_zoom {
             let delta = event.delta.pixel_delta(px(24.0));

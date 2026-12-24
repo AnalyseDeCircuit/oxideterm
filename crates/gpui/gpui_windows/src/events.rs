@@ -38,6 +38,22 @@ pub(crate) const WM_GPUI_PRESENTABILITY_CHANGED: u32 = WM_USER + 14;
 
 const SIZE_MOVE_LOOP_TIMER_ID: usize = 1;
 
+fn wheel_delta(detents: f32, amount: u32, horizontal: bool) -> ScrollDelta {
+    let axis = |value| {
+        if horizontal {
+            point(value, 0.)
+        } else {
+            point(0., value)
+        }
+    };
+    // SPI_GETWHEELSCROLLLINES returns WHEEL_PAGESCROLL (UINT_MAX), not a line count.
+    if amount == u32::MAX {
+        ScrollDelta::Pages(axis(detents))
+    } else {
+        ScrollDelta::Lines(axis(detents * amount as f32))
+    }
+}
+
 fn pressed_mouse_button(flags: MODIFIERKEYS_FLAGS) -> Option<MouseButton> {
     if flags.contains(MK_LBUTTON) {
         Some(MouseButton::Left)
@@ -753,8 +769,7 @@ impl WindowsWindowInner {
                 .get(),
         };
 
-        let wheel_distance =
-            (wparam.signed_hiword() as f32 / WHEEL_DELTA as f32) * wheel_scroll_amount as f32;
+        let detents = wparam.signed_hiword() as f32 / WHEEL_DELTA as f32;
         let mut cursor_point = POINT {
             x: lparam.signed_loword().into(),
             y: lparam.signed_hiword().into(),
@@ -762,16 +777,7 @@ impl WindowsWindowInner {
         unsafe { ScreenToClient(handle, &mut cursor_point).ok().log_err() };
         let input = PlatformInput::Scroll(ScrollEvent {
             position: logical_point(cursor_point.x as f32, cursor_point.y as f32, scale_factor),
-            delta: ScrollDelta::Lines(match modifiers.shift {
-                true => Point {
-                    x: wheel_distance,
-                    y: 0.0,
-                },
-                false => Point {
-                    y: wheel_distance,
-                    x: 0.0,
-                },
-            }),
+            delta: wheel_delta(detents, wheel_scroll_amount, modifiers.shift),
             modifiers,
             touch_phase: TouchPhase::Moved,
             source: ScrollSource::Pointer,
@@ -798,8 +804,7 @@ impl WindowsWindowInner {
             .wheel_scroll_chars
             .get();
 
-        let wheel_distance =
-            (-wparam.signed_hiword() as f32 / WHEEL_DELTA as f32) * wheel_scroll_chars as f32;
+        let detents = -wparam.signed_hiword() as f32 / WHEEL_DELTA as f32;
         let mut cursor_point = POINT {
             x: lparam.signed_loword().into(),
             y: lparam.signed_hiword().into(),
@@ -807,10 +812,7 @@ impl WindowsWindowInner {
         unsafe { ScreenToClient(handle, &mut cursor_point).ok().log_err() };
         let event = PlatformInput::Scroll(ScrollEvent {
             position: logical_point(cursor_point.x as f32, cursor_point.y as f32, scale_factor),
-            delta: ScrollDelta::Lines(Point {
-                x: wheel_distance,
-                y: 0.0,
-            }),
+            delta: wheel_delta(detents, wheel_scroll_chars, true),
             modifiers: current_modifiers(),
             touch_phase: TouchPhase::Moved,
             source: ScrollSource::Pointer,
@@ -2114,6 +2116,19 @@ mod tests {
         right: 900,
         bottom: 800,
     };
+
+    #[test]
+    fn page_wheel_preserves_detents_until_the_viewport_is_known() {
+        use gpui::{point, px, size};
+        let pixels = |ticks, amount, horizontal| {
+            super::wheel_delta(ticks, amount, horizontal)
+                .pixel_delta_for_viewport(px(20.), size(px(310.), px(107.)))
+        };
+        assert_eq!(pixels(-1., u32::MAX, false), point(px(0.), px(-80.)));
+        assert_eq!(pixels(0.5, u32::MAX, true), point(px(140.), px(0.)));
+        assert_eq!(pixels(0.5, 3, false), point(px(0.), px(30.)));
+        assert_eq!(pixels(1., 0, false), point(px(0.), px(0.)));
+    }
 
     #[test]
     fn windows_message_frame_requests_yield_during_draw() {

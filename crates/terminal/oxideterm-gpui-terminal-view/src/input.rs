@@ -205,7 +205,7 @@ impl TerminalMouseButtonCode {
     fn from_scroll(event: &ScrollEvent) -> Self {
         let is_positive = match event.delta {
             ScrollDelta::Pixels(pixels) => pixels.y > px(0.0),
-            ScrollDelta::Lines(lines) => lines.y > 0.0,
+            ScrollDelta::Lines(lines) | ScrollDelta::Pages(lines) => lines.y > 0.0,
         };
 
         if is_positive {

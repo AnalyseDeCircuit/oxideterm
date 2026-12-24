@@ -456,7 +456,11 @@ impl Render for MeasuredTabStrip {
                 let max = (this.content_width
                     - f32::from(this.state.scroll_handle.bounds().size.width))
                 .max(0.);
-                let d = event.delta.pixel_delta(px(tokens.metrics.tabbar_height));
+                let width = this.state.scroll_handle.bounds().size.width;
+                let d = event.delta.pixel_delta_for_viewport(
+                    px(tokens.metrics.tabbar_height),
+                    gpui::size(width, width),
+                );
                 let delta = tabbar_wheel_scroll_delta(f32::from(d.x), f32::from(d.y));
                 let current = f32::from(-this.state.scroll_handle.offset().x);
                 let next = if max <= 1. {

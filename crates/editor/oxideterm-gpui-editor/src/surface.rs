@@ -1425,7 +1425,15 @@ impl TextEditorView {
 
     fn handle_scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         self.scroll_origin = EditorScrollOrigin::User;
-        let delta = event.delta.pixel_delta(px(self.metrics.line_height));
+        let width = px(self.horizontal_viewport_width_px());
+        let height = if event.modifiers.shift {
+            width
+        } else {
+            px(self.viewport.height_px)
+        };
+        let delta = event
+            .delta
+            .pixel_delta_for_viewport(px(self.metrics.line_height), gpui::size(width, height));
         let dx = if event.modifiers.shift {
             -f32::from(delta.y)
         } else {

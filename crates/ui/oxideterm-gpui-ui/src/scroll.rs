@@ -174,6 +174,10 @@ pub trait ScrollableElement: InteractiveElement + Styled + ParentElement + Eleme
     {
         let scroll_handle = scroll_handle.clone();
         self.on_scroll(move |event, window, cx| {
+            if matches!(event.delta, gpui::ScrollDelta::Pages(_)) {
+                // Div already clamps page units and consumes them only on movement.
+                return;
+            }
             // Div's built-in scroll listener updates the offset first in bubble
             // phase without clamping; clamp immediately so boundary ticks do not
             // overshoot and only consume the event when movement stayed inside bounds.
@@ -761,6 +765,30 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(inner.offset().y, px(-35.0));
         assert_eq!(outer.scroll_px_offset_for_scrollbar().y, outer_after_chain);
+
+        // A page can reach the edge, but only the following detent may
+        // scroll the outer list. Its 160px viewport has seven 20px steps.
+        view.update(cx, |this, cx| {
+            // Leave more than one page of outer content beyond the viewport.
+            this.outer.reset(3);
+            this.inner_content_height = px(460.);
+            this.inner.set_offset(point(px(0.), px(-399.)));
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let center = cx.debug_bounds("nested-scroll-viewport").unwrap().center();
+        for expected in [0., -140.] {
+            cx.simulate_event(gpui::ScrollEvent {
+                position: center,
+                delta: gpui::ScrollDelta::Pages(point(0., -1.)),
+                modifiers: Modifiers::default(),
+                touch_phase: gpui::TouchPhase::Moved,
+                source: gpui::ScrollSource::Pointer,
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert_eq!(inner.offset().y, px(-400.));
+            assert_eq!(outer.scroll_px_offset_for_scrollbar().y, px(expected));
+        }
     }
 
     struct BidirectionalLogModal;

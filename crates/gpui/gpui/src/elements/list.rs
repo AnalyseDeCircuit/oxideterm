@@ -861,6 +861,7 @@ impl StateInner {
         scroll_top: &ListOffset,
         height: Pixels,
         delta: Point<Pixels>,
+        page: bool,
         current_view: EntityId,
         window: &mut Window,
         cx: &mut App,
@@ -874,9 +875,18 @@ impl StateInner {
         let padding = self.last_padding.unwrap_or_default();
         let scroll_max =
             (self.items.summary().height + padding.top + padding.bottom - height).max(px(0.));
-        let new_scroll_top = (self.scroll_top(scroll_top) - delta.y)
-            .max(px(0.))
-            .min(scroll_max);
+        let mut top = self.scroll_top(scroll_top);
+        if page {
+            // A bottom-aligned list can anchor at item_count (past the last row).
+            top = top.clamp(px(0.), scroll_max);
+        }
+        let new_scroll_top = (top - delta.y).max(px(0.)).min(scroll_max);
+        if page {
+            if new_scroll_top == top {
+                return;
+            }
+            window.prevent_default();
+        }
 
         if self.alignment == ListAlignment::Bottom && new_scroll_top == scroll_max {
             self.set_scroll_anchor(None);
@@ -1607,19 +1617,27 @@ impl Element for List {
         let height = bounds.size.height;
         let scroll_top = prepaint.layout.scroll_top;
         let hitbox_id = prepaint.hitbox.id;
+        let viewport = bounds.intersect(&prepaint.hitbox.content_mask.bounds).size;
         let mut accumulated_scroll_delta = ScrollDelta::default();
         window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
             if phase == DispatchPhase::Bubble && hitbox_id.should_handle_scroll(window) {
-                accumulated_scroll_delta = accumulated_scroll_delta.coalesce(event.delta);
-                let pixel_delta = accumulated_scroll_delta.pixel_delta(px(20.));
-                list_state.0.borrow_mut().scroll(
-                    &scroll_top,
-                    height,
-                    pixel_delta,
-                    current_view,
-                    window,
-                    cx,
-                )
+                let page = matches!(event.delta, ScrollDelta::Pages(_));
+                if page && window.default_prevented() {
+                    return;
+                }
+                let mut state = list_state.0.borrow_mut();
+                // Page detents act on the latest offset, including earlier
+                // wheel ticks delivered before the next layout.
+                let (start, pixel_delta) = if page {
+                    (
+                        state.logical_scroll_top(),
+                        event.delta.pixel_delta_for_viewport(px(20.), viewport),
+                    )
+                } else {
+                    accumulated_scroll_delta = accumulated_scroll_delta.coalesce(event.delta);
+                    (scroll_top, accumulated_scroll_delta.pixel_delta(px(20.)))
+                };
+                state.scroll(&start, height, pixel_delta, page, current_view, window, cx)
             }
         });
 

@@ -257,7 +257,9 @@ pub fn ai_tool_pre(
             move |event: &ScrollEvent, window, cx| {
                 let old_offset = scroll_handle.offset();
                 let max_offset = scroll_handle.max_offset();
-                let delta = event.delta.pixel_delta(window.line_height());
+                let delta = event
+                    .delta
+                    .pixel_delta_for_viewport(window.line_height(), scroll_handle.bounds().size);
                 let mut next_offset = old_offset;
 
                 if max_offset.x > px(0.0) {

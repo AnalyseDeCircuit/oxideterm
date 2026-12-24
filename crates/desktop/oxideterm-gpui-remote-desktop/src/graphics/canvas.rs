@@ -109,7 +109,7 @@ pub(super) fn vnc_button_mask(button: gpui::MouseButton) -> u8 {
 pub(super) fn vnc_scroll_masks(delta: &ScrollDelta) -> Vec<u8> {
     let y_delta = match delta {
         ScrollDelta::Pixels(point) => f32::from(point.y),
-        ScrollDelta::Lines(point) => point.y * VNC_SCROLL_LINE,
+        ScrollDelta::Lines(point) | ScrollDelta::Pages(point) => point.y * VNC_SCROLL_LINE,
     };
     if y_delta.abs() < f32::EPSILON {
         return Vec::new();

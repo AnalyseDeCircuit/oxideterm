@@ -356,7 +356,9 @@ impl OxideDialogs {
                         .clone();
                     let session_manager = self.session_manager.clone();
                     move |event: &ScrollEvent, _window, cx| {
-                        let delta = event.delta.pixel_delta(px(20.0));
+                        let delta = event
+                            .delta
+                            .pixel_delta_for_viewport(px(20.0), list_state.viewport_bounds().size);
                         let scroll_distance = -f32::from(delta.y);
                         if scroll_distance.abs() < 0.01 {
                             return;

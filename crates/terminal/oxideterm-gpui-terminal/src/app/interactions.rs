@@ -655,8 +655,19 @@ impl TerminalPane {
             return;
         }
         let mode = self.terminal.lock().mode();
-        let scroll_multiplier = if mouse_mode(mode, event.modifiers.shift) {
+        let report_mouse = mouse_mode(mode, event.modifiers.shift);
+        let alternate = mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL)
+            && !event.modifiers.shift;
+        // Mouse reporting and alternate scroll forward wheel steps to the
+        // application. Never turn one page into a burst of protocol writes.
+        let scroll_multiplier = if report_mouse {
             1.0
+        } else if matches!(event.delta, gpui::ScrollDelta::Pages(_)) {
+            if alternate {
+                1.0
+            } else {
+                self.snapshot.rows.saturating_sub(1).max(1) as f32
+            }
         } else {
             TERMINAL_SCROLL_MULTIPLIER
         };
@@ -666,7 +677,7 @@ impl TerminalPane {
         self.pending_search_reveal = false;
         self.search_navigation_needs_viewport_anchor = true;
 
-        if mouse_mode(mode, event.modifiers.shift) {
+        if report_mouse {
             self.clear_smooth_scroll_animation();
             let rows = scroll_delta.rows;
             if rows == 0 {
@@ -682,9 +693,7 @@ impl TerminalPane {
             return;
         }
 
-        if mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL)
-            && !event.modifiers.shift
-        {
+        if alternate {
             self.clear_smooth_scroll_animation();
             if scroll_delta.rows == 0 {
                 return;
@@ -784,7 +793,10 @@ impl TerminalPane {
             return false;
         }
 
-        let delta = event.delta.pixel_delta(self.metrics.line_height);
+        let width = self.bounds.map_or(px(0.), |bounds| bounds.size.width);
+        let delta = event
+            .delta
+            .pixel_delta_for_viewport(self.metrics.line_height, gpui::size(width, width));
         let delta_x = f32::from(delta.x);
         let delta_y = f32::from(delta.y);
         let requested_delta = if delta_x.abs() > delta_y.abs() {

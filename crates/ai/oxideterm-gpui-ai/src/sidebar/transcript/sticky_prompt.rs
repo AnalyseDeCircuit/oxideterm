@@ -161,7 +161,12 @@ impl AiAssistantSidebarView {
                 .border_color(self.workspace_chrome_divider())
                 .occlude()
                 .on_scroll(cx.listener(move |_, event: &gpui::ScrollEvent, _, cx| {
-                    wheel_state.scroll_by(-event.delta.pixel_delta(px(20.0)).y);
+                    wheel_state.scroll_by(
+                        -event
+                            .delta
+                            .pixel_delta_for_viewport(px(20.0), wheel_state.viewport_bounds().size)
+                            .y,
+                    );
                     cx.notify();
                     cx.stop_propagation();
                 }))

@@ -584,6 +584,8 @@ pub enum ScrollDelta {
     Pixels(Point<Pixels>),
     /// An inexact scroll delta in lines.
     Lines(Point<f32>),
+    /// Wheel detents in pages. Only the receiving viewport knows the page size.
+    Pages(Point<f32>),
 }
 
 impl Default for ScrollDelta {
@@ -634,15 +636,41 @@ impl ScrollDelta {
     pub fn precise(&self) -> bool {
         match self {
             ScrollDelta::Pixels(_) => true,
-            ScrollDelta::Lines(_) => false,
+            ScrollDelta::Lines(_) | ScrollDelta::Pages(_) => false,
         }
     }
 
-    /// Converts this scroll event into exact pixels.
+    /// One page of complete rows with a single row of overlap when possible.
+    pub fn page_step(extent: Pixels, line_height: Pixels) -> Pixels {
+        if extent <= Pixels::ZERO || line_height <= Pixels::ZERO {
+            return extent.max(Pixels::ZERO);
+        }
+        let rows = (extent / line_height).floor();
+        (line_height * (rows - 1.).max(1.)).min(extent)
+    }
+
+    /// Resolve page units against the consumer, not the native window.
+    pub fn pixel_delta_for_viewport(
+        &self,
+        line_height: Pixels,
+        viewport: crate::Size<Pixels>,
+    ) -> Point<Pixels> {
+        match self {
+            Self::Pages(delta) => point(
+                Self::page_step(viewport.width, line_height) * delta.x,
+                Self::page_step(viewport.height, line_height) * delta.y,
+            ),
+            _ => self.pixel_delta(line_height),
+        }
+    }
+
+    /// For controls without a viewport (e.g. zoom), a page is one wheel step.
     pub fn pixel_delta(&self, line_height: Pixels) -> Point<Pixels> {
         match self {
             ScrollDelta::Pixels(delta) => *delta,
-            ScrollDelta::Lines(delta) => point(line_height * delta.x, line_height * delta.y),
+            ScrollDelta::Lines(delta) | ScrollDelta::Pages(delta) => {
+                point(line_height * delta.x, line_height * delta.y)
+            }
         }
     }
 
@@ -668,7 +696,8 @@ impl ScrollDelta {
                 ScrollDelta::Pixels(point(x, y))
             }
 
-            (ScrollDelta::Lines(a), ScrollDelta::Lines(b)) => {
+            (ScrollDelta::Lines(a), ScrollDelta::Lines(b))
+            | (ScrollDelta::Pages(a), ScrollDelta::Pages(b)) => {
                 let x = if a.x.signum() == b.x.signum() {
                     a.x + b.x
                 } else {
@@ -681,7 +710,11 @@ impl ScrollDelta {
                     b.y
                 };
 
-                ScrollDelta::Lines(point(x, y))
+                if matches!(self, Self::Pages(_)) {
+                    Self::Pages(point(x, y))
+                } else {
+                    Self::Lines(point(x, y))
+                }
             }
 
             _ => other,

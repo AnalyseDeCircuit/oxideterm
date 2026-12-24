@@ -400,14 +400,22 @@ impl TerminalView {
             TouchPhase::Started | TouchPhase::Moved => {}
         }
         let height = self.metrics.line_height;
-        self.pointer.scroll_remainder += event.delta.pixel_delta(height).y;
+        let mode = self.mode();
+        let report_mouse = mouse_mode(mode, event.modifiers.shift);
+        let alternate = mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL)
+            && !event.modifiers.shift;
+        self.pointer.scroll_remainder += match event.delta {
+            gpui::ScrollDelta::Pages(pages) if !report_mouse && !alternate => {
+                height * (pages.y * self.size.rows.saturating_sub(1).max(1) as f32)
+            }
+            _ => event.delta.pixel_delta(height).y,
+        };
         let rows = (self.pointer.scroll_remainder / height) as i32;
         if rows == 0 {
             return;
         }
         self.pointer.scroll_remainder -= height * rows as f32;
-        let mode = self.mode();
-        if mouse_mode(mode, event.modifiers.shift) {
+        if report_mouse {
             if let Some(point) = self.point_at(event.position)
                 && let Some(bytes) = mouse_scroll_report(point, event, mode)
             {
@@ -415,9 +423,7 @@ impl TerminalView {
                     bytes.repeat(rows.unsigned_abs() as usize),
                 ));
             }
-        } else if mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL)
-            && !event.modifiers.shift
-        {
+        } else if alternate {
             cx.emit(TerminalViewEvent::SendBytes(alt_scroll(rows)));
         } else {
             self.scroll_grid(rows, cx);
