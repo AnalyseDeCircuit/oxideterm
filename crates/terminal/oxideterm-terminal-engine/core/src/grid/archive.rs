@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 use parking_lot::Mutex;
 
-use super::{CellView, Dimensions, Grid, GridCell, Row};
+use super::{CellView, Dimensions, Grid, GridCell, HistoryStorage, Row};
 use crate::index::{Column, Line, Point};
 use crate::screen::cell::Flags;
 
@@ -42,87 +42,140 @@ struct Summary {
 }
 
 impl Summary {
-    fn measure<T: GridCell>(rows: &[Row<T>]) -> Self {
-        let mut result = Self {
+    fn empty() -> Self {
+        Self {
             heads: 0..=0, longest: 0, groups: 0, widths: Vec::new(),
             simple: true, placeholders: false, wide: Vec::new(),
-        };
-        let (mut low, mut high) = (usize::MAX, 0);
+        }
+    }
+
+    fn measure<T: GridCell>(rows: &[Row<T>]) -> Self {
+        let mut summary = Self::empty();
         let mut prefix = 0;
-        for row in rows.iter().rev() {
-            if prefix == 0 {
-                low = low.min(row.identity());
-                high = high.max(row.identity());
-            }
-            if row.ascii_prefix().is_none() {
-                let mut wide = false;
-                for (i, cell) in row.iter().take(row.stored_columns()).enumerate() {
-                    result.placeholders |= cell.is_graphics_placeholder();
-                    if !result.simple { continue; }
-                    let flags = *cell.flags();
-                    if flags.contains(Flags::WIDE_CHAR_SPACER) != wide {
-                        result.simple = false;
-                        continue;
-                    }
-                    wide = flags.contains(Flags::WIDE_CHAR);
-                    if wide {
-                        result.add_wide(prefix + i);
-                    }
-                }
-                result.simple &= !wide;
-            }
-            if wraps(row) {
-                let spacer = row.last().unwrap().flags().contains(Flags::LEADING_WIDE_CHAR_SPACER);
-                prefix += row.len() - usize::from(spacer);
+        for row in rows.iter().rev() { prefix = summary.observe(row, prefix); }
+        summary.finish(rows.len())
+    }
+
+    fn observe_utf8(&mut self, text: &str, mut column: usize) {
+        const KITTY: char = '\u{10eeee}';
+        let bytes = text.as_bytes();
+        let mut start = 0;
+        // Both markers start at scalar boundaries. No column count is
+        // needed for an ordinary narrow record or for the final suffix.
+        while self.simple {
+            let Some(offset) = memchr::memchr2(0, 0xf4, &bytes[start..]) else { return };
+            let at = start + offset;
+            column += text[start..at].chars().count();
+            if bytes[at] == 0xf4 {
+                self.placeholders |= text[at..].starts_with(KITTY);
+                start = at + 4;
+                column += 1;
                 continue;
             }
-            let used = if row.last().is_some_and(|cell| !cell.is_empty()) {
-                row.len()
-            } else {
-                let stored = row.stored_columns();
-                (0..stored).rev().find(|&i| !row.cell(Column(i)).is_empty()).map_or(0, |i| i + 1)
-            };
-            // A completely blank continuation can disappear when widening.
-            let width = (prefix + used).max(1);
-            result.simple &= width <= u16::MAX as usize && (prefix == 0 || used != 0);
-            if result.simple {
-                if result.groups != 0 && result.longest != width && result.widths.is_empty() {
-                    result.widths.resize(result.groups, result.longest as u16);
-                }
-                if !result.widths.is_empty() {
-                    result.widths.push(width as u16);
-                }
+            // NUL is the second column of a wide cell in compact history.
+            self.add_wide(column - 1);
+            start = at + 1;
+            column += 1;
+            // A dense CJK band has one three-byte scalar and one spacer
+            // per pair. Avoid restarting the byte search for every cell.
+            while matches!(bytes.get(start), Some(0xe0..=0xef))
+                && bytes.get(start + 3) == Some(&0) && self.simple
+            {
+                self.add_wide(column);
+                start += 4;
+                column += 2;
             }
-            result.longest = result.longest.max(width);
-            if result.wide.len() > 1 {
-                let split = result.wide.len() - 1;
-                let (previous, last) = result.wide.split_at_mut(split);
-                let prev = &mut previous[split - 1];
-                let tail = &last[0];
-                if prev.last as usize + 1 == tail.first as usize
-                    && prev.start == tail.start && prev.end == tail.end
-                {
-                    prev.last = tail.last;
-                    result.wide.pop();
-                }
-            }
-            result.groups += 1;
-            prefix = 0;
         }
-        if !result.simple {
-            result.widths = Vec::new();
-            result.wide = Vec::new();
-            if result.groups != rows.len() {
+        // Complex rows use full reflow but still participate in graphics lookup.
+        if !self.placeholders {
+            self.placeholders = memchr::memchr_iter(0xf4, &bytes[start..])
+                .any(|i| text[start + i..].starts_with(KITTY));
+        }
+    }
+
+    fn observe<T: GridCell>(&mut self, row: &Row<T>, prefix: usize) -> usize {
+        if prefix == 0 {
+            self.heads = if *self.heads.end() == 0 { row.identity()..=row.identity() } else {
+                (*self.heads.start()).min(row.identity())..=(*self.heads.end()).max(row.identity())
+            };
+        }
+        let plain = row.archive_text();
+        if let Some((text, utf8)) = plain {
+            if utf8 {
+                self.observe_utf8(text, prefix);
+            }
+        } else if row.ascii_prefix().is_none() {
+            let mut wide = false;
+            for (i, cell) in row.iter().take(row.stored_columns()).enumerate() {
+                self.placeholders |= cell.is_graphics_placeholder();
+                if !self.simple { continue; }
+                let flags = *cell.flags();
+                if flags.contains(Flags::WIDE_CHAR_SPACER) != wide {
+                    self.simple = false;
+                    continue;
+                }
+                wide = flags.contains(Flags::WIDE_CHAR);
+                if wide {
+                    self.add_wide(prefix + i);
+                }
+            }
+            self.simple &= !wide;
+        }
+        if plain.is_none() && wraps(row) {
+            let spacer = row.last().unwrap().flags().contains(Flags::LEADING_WIDE_CHAR_SPACER);
+            return prefix + row.len() - usize::from(spacer);
+        }
+        let used = if let Some((text, _)) = plain {
+            let tail = text.len() - text.trim_end_matches([' ', '\t']).len();
+            if tail == 0 { row.len() } else { row.stored_columns() - tail }
+        } else if row.last().is_some_and(|cell| !cell.is_empty()) {
+            row.len()
+        } else {
+            let stored = row.stored_columns();
+            (0..stored).rev().find(|&i| !row.cell(Column(i)).is_empty()).map_or(0, |i| i + 1)
+        };
+        // A completely blank continuation can disappear when widening.
+        let width = (prefix + used).max(1);
+        self.simple &= width <= u16::MAX as usize && (prefix == 0 || used != 0);
+        if self.simple {
+            if self.groups != 0 && self.longest != width && self.widths.is_empty() {
+                self.widths.resize(self.groups, self.longest as u16);
+            }
+            if !self.widths.is_empty() {
+                self.widths.push(width as u16);
+            }
+        }
+        self.longest = self.longest.max(width);
+        if self.wide.len() > 1 {
+            let split = self.wide.len() - 1;
+            let (previous, last) = self.wide.split_at_mut(split);
+            let prev = &mut previous[split - 1];
+            let tail = &last[0];
+            if prev.last as usize + 1 == tail.first as usize
+                && prev.start == tail.start && prev.end == tail.end
+            {
+                prev.last = tail.last;
+                self.wide.pop();
+            }
+        }
+        self.groups += 1;
+        0
+    }
+
+    fn finish(mut self, count: usize) -> Self {
+        if !self.simple {
+            self.widths = Vec::new();
+            self.wide = Vec::new();
+            if self.groups != count {
                 // A blank continuation on an exact margin can remain a separate
                 // row. Resolve these uncommon layouts with the actual reflow.
-                result.longest = usize::MAX;
+                self.longest = usize::MAX;
             }
-        } else if result.wide.is_empty() {
+        } else if self.wide.is_empty() {
             // Without wide pairs only the distribution of lengths matters.
-            result.widths.sort_unstable();
+            self.widths.sort_unstable();
         }
-        result.heads = low..=high;
-        result
+        self
     }
 
     fn add_wide(&mut self, column: usize) {
@@ -186,6 +239,60 @@ impl Summary {
     }
 }
 
+// Preparation is bounded to the small writable ring. A long unterminated
+// line can outgrow that ring; it uses the normal hard-break fallback.
+#[derive(Debug, Default)]
+pub(super) struct Drafts {
+    pages: VecDeque<Draft>,
+    spare: Vec<(usize, u64)>,
+    rows: usize,
+}
+
+impl Clone for Drafts {
+    fn clone(&self) -> Self { Self::default() }
+}
+
+#[derive(Debug)]
+struct Draft {
+    summary: Summary,
+    prefix: usize,
+    versions: Vec<(usize, u64)>,
+}
+
+impl Drafts {
+    fn push<T: GridCell>(&mut self, row: &Row<T>) {
+        if self.pages.back().is_none_or(|d| d.versions.len() >= PAGE_ROWS && d.prefix == 0) {
+            let mut versions = mem::take(&mut self.spare);
+            versions.reserve_exact(PAGE_ROWS);
+            self.pages.push_back(Draft { summary: Summary::empty(), prefix: 0, versions });
+        }
+        let draft = self.pages.back_mut().unwrap();
+        draft.prefix = draft.summary.observe(row, draft.prefix);
+        draft.versions.push((row.identity(), row.revision()));
+        self.rows += 1;
+    }
+
+    fn take<T: GridCell>(&mut self, rows: &[Row<T>], columns: usize) -> Option<Summary> {
+        let draft = self.pages.pop_front()?;
+        self.rows -= draft.versions.len();
+        let valid = draft.prefix == 0 && draft.versions.len() == rows.len()
+            && rows.iter().rev().zip(&draft.versions).all(|(r, v)| {
+                r.len() == columns && (r.identity(), r.revision()) == *v
+            });
+        self.spare = draft.versions;
+        self.spare.clear();
+        valid.then(|| draft.summary.finish(rows.len()))
+    }
+
+    pub(super) fn bytes(&self) -> usize {
+        mem::size_of::<Self>() + self.pages.capacity() * mem::size_of::<Draft>()
+            + self.spare.capacity() * mem::size_of::<(usize, u64)>()
+            + self.pages.iter().map(|p| p.versions.capacity() * mem::size_of::<(usize, u64)>()
+                + p.summary.widths.capacity() * mem::size_of::<u16>()
+                + p.summary.wide.capacity() * mem::size_of::<WideBand>()).sum::<usize>()
+    }
+}
+
 type Reflow<T> = fn(Vec<Row<T>>, usize) -> Vec<Row<T>>;
 
 #[derive(Debug)]
@@ -213,6 +320,10 @@ impl<T: GridCell> Clone for Page<T> {
 impl<T: GridCell> Page<T> {
     fn new(start: usize, rows: Vec<Row<T>>, reflow: Reflow<T>) -> Self {
         let summary = Summary::measure(&rows);
+        Self::with_summary(start, rows, reflow, summary)
+    }
+
+    fn with_summary(start: usize, rows: Vec<Row<T>>, reflow: Reflow<T>, summary: Summary) -> Self {
         Self {
             start, count: rows.len(), columns: rows[0].len(), summary: Some(summary),
             heap: OnceLock::from(Self::row_bytes(&rows)), current: OnceLock::from(rows),
@@ -268,6 +379,9 @@ impl<T: GridCell> Page<T> {
 #[derive(Clone, Debug)]
 pub(super) struct Archive<T: GridCell> {
     pages: VecDeque<Page<T>>,
+    // At most one retired page and one page of writer buffers per grid.
+    spare_rows: Vec<Row<T>>,
+    pub(super) segments: Vec<std::sync::Arc<OnceLock<String>>>,
     first: usize,
     end: usize,
 }
@@ -298,7 +412,10 @@ impl<T: GridCell> Archive<T> {
     }
 
     pub(super) fn bytes(&self) -> usize {
-        mem::size_of::<Self>() + self.pages.capacity() * mem::size_of::<Page<T>>()
+        mem::size_of::<Self>() + self.segments.capacity() * mem::size_of::<std::sync::Arc<OnceLock<String>>>()
+            + self.segments.iter().map(|p| mem::size_of::<OnceLock<String>>() + p.get().map_or(0, String::capacity)).sum::<usize>()
+            + self.spare_rows.capacity() * mem::size_of::<Row<T>>()
+            + self.pages.capacity() * mem::size_of::<Page<T>>()
             + self.pages.iter().map(|page| {
                 let metadata = page.summary.as_ref().map_or(0, |s| {
                     s.widths.capacity() * mem::size_of::<u16>()
@@ -315,6 +432,21 @@ impl<T: GridCell> Archive<T> {
 }
 
 impl<T: GridCell> Grid<T> {
+    pub(super) fn observe_history(&mut self, added: usize) {
+        let hot = self.raw.len() - self.lines;
+        if !T::REFLOW_HISTORY || self.max_scroll_limit < PAGE_ROWS * 2 || hot > PAGE_ROWS * 4 {
+            self.drafts = None;
+            return;
+        }
+        let drafts = self.drafts.get_or_insert_with(Default::default);
+        if drafts.rows + added != hot {
+            **drafts = Drafts::default();
+        }
+        for distance in (1..=hot - drafts.rows).rev() {
+            drafts.push(&self.raw[Line(-(distance as i32))]);
+        }
+    }
+
     #[inline]
     pub(super) fn hot_top(&self) -> i32 {
         self.lines as i32 - self.raw.len() as i32
@@ -326,7 +458,26 @@ impl<T: GridCell> Grid<T> {
         let removed = count.min(archive.len());
         archive.first += removed;
         while archive.pages.front().is_some_and(|p| p.start + p.count <= archive.first) {
-            archive.pages.pop_front();
+            let page = archive.pages.pop_front().unwrap();
+            // Never materialize a deferred reflow just to recycle its storage.
+            if let Some(mut rows) = page.current.into_inner()
+                && rows.capacity() <= PAGE_ROWS * 2
+            {
+                // Rows can span two directory pages. Only the final owner may
+                // recycle the backing segment, never a clone or pinned reader.
+                for row in &mut rows {
+                    if let Some(mut page) = row.take_history().and_then(HistoryStorage::into_page)
+                        && archive.segments.len() < PAGE_ROWS
+                        && let Some(bytes) = std::sync::Arc::get_mut(&mut page).and_then(OnceLock::get_mut)
+                        && bytes.capacity() <= 256 * 1024
+                    {
+                        bytes.clear();
+                        archive.segments.push(page);
+                    }
+                }
+                rows.clear();
+                archive.spare_rows = rows;
+            }
         }
         if archive.pages.is_empty() { self.archive = None; }
         removed
@@ -442,11 +593,16 @@ impl<T: GridCell + Default> Grid<T> {
             let Some(count) = std::iter::once(PAGE_ROWS).chain(tail..=history - PAGE_ROWS)
                 .find(|&n| !wraps(&self.raw[Line(-((history - n + 1) as i32))]))
             else { break };
-            let rows = self.raw.detach_oldest(count);
             let archive = self.archive.get_or_insert_with(|| Box::new(Archive {
-                pages: VecDeque::new(), first: 0, end: 0,
+                pages: VecDeque::new(), first: 0, end: 0, spare_rows: Vec::new(),
+                segments: Vec::new(),
             }));
-            archive.pages.push_back(Page::new(archive.end, rows, Self::reflow_page));
+            let rows = self.raw.detach_oldest(count, self.columns, mem::take(&mut archive.spare_rows));
+            // A resize, restore, row edit or delayed hard break may invalidate
+            // the draft. Only this exceptional case re-reads the page text.
+            let summary = self.drafts.as_deref_mut().and_then(|d| d.take(&rows, self.columns))
+                .unwrap_or_else(|| Summary::measure(&rows));
+            archive.pages.push_back(Page::with_summary(archive.end, rows, Self::reflow_page, summary));
             archive.end += count;
         }
     }

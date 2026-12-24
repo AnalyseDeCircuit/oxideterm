@@ -258,13 +258,19 @@ impl<T: GridCell> Storage<T> {
         self.zero = 0;
     }
 
-    /// Only the small writable ring is normalized, never the archived prefix.
-    pub(super) fn detach_oldest(&mut self, count: usize) -> Vec<Row<T>> {
-        self.rezero();
+    /// Move the retiring slots in logical order without rotating the live ring.
+    pub(super) fn detach_oldest(&mut self, count: usize, columns: usize, mut out: Vec<Row<T>>) -> Vec<Row<T>>
+    where T: Default {
+        debug_assert!(out.is_empty());
+        out.reserve_exact(count);
+        self.sample.take();
         let end = self.len;
         self.len -= count;
-        self.sample.take();
-        self.inner.drain(self.len..end).collect()
+        for slot in self.len..end {
+            let index = (self.zero + slot) % self.inner.len();
+            out.push(mem::replace(&mut self.inner[index], Row::spare(columns)));
+        }
+        out
     }
 
     pub(super) fn restore_oldest(&mut self, rows: Vec<Row<T>>) {

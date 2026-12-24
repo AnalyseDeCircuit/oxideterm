@@ -20,6 +20,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
     {
         self.history_revision = self.history_revision.wrapping_add(1);
         self.history_edits = self.history_edits.wrapping_add(1);
+        self.drafts = None;
         // Use empty template cell for resetting cells due to resize.
         let template = mem::take(&mut self.cursor.template);
 

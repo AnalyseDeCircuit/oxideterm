@@ -177,7 +177,18 @@ impl PackedHistory {
             History::Ascii { text, fg: Color::Named(NamedColor::Foreground), flags, .. }
                 if flags.is_empty() => Some((text, false)),
             History::Utf8 { text, .. } => Some((text, true)),
+            History::Page(row, _, utf8) => Some((row.text(), *utf8)),
             _ => None,
+        }
+    }
+
+    // Editing a single archived row must not copy or mutate its neighbors.
+    fn detach_page(&mut self) {
+        if let History::Page(row, cols, utf8) = &self.0 {
+            let text = Box::<str>::from(row.text());
+            self.0 = if *utf8 { History::Utf8 { text, cols: *cols } } else {
+                History::Ascii { text, fg: Color::Named(NamedColor::Foreground), flags: Flags::empty(), padded: false }
+            };
         }
     }
 
@@ -500,6 +511,21 @@ impl PackedHistory {
     }
 
     #[inline]
+    pub(crate) fn page_ascii(writer: &mut PageWriter, text: &str, padded: bool) -> Option<Self> {
+        writer.append(text.len() + usize::from(padded), false, |out| {
+            out.push_str(text);
+            if padded { out.push(' '); }
+            true
+        })
+    }
+
+    pub(crate) fn page_utf8(writer: &mut PageWriter, line: crate::unicode::MeasuredLine<'_>, padded: bool) -> Option<Self> {
+        writer.append(line.cols + usize::from(padded), true, |out| {
+            TextHistory::append_utf8(out, line, padded);
+            true
+        })
+    }
+
     pub(crate) fn from_ascii(text: &str, style: &Cell, tail: Option<&Cell>, reuse: Option<Self>) -> Self {
         if style.extra.is_none() && plain_flags(style.flags) && !style.flags.contains(Flags::WRAPLINE)
             && style.bg == Color::Named(NamedColor::Background)
@@ -545,9 +571,71 @@ impl PackedHistory {
     }
 }
 
+// All rows crossing into history in one scroll share a write segment.
+// The exclusive grid borrow spans the entire batch; only the populated
+// length is read by memory accounting before the segment is published.
+type SharedText = Arc<std::sync::OnceLock<String>>;
+
+#[derive(Default)]
+pub struct PageWriter {
+    page: Option<SharedText>,
+    text: String,
+    rows: usize,
+}
+
+impl PageWriter {
+    pub(crate) fn begin(mut page: Option<SharedText>, rows: usize) -> Self {
+        // A cloned archive may still own a reference to a recycled segment.
+        let Some(text) = page.as_mut().and_then(Arc::get_mut).and_then(|v| v.take()) else {
+            return Self { rows, ..Self::default() };
+        };
+        debug_assert!(text.is_empty());
+        Self { page, text, rows }
+    }
+
+    fn append(&mut self, cols: usize, utf8: bool, write: impl FnOnce(&mut String) -> bool) -> Option<PackedHistory> {
+        let start = self.text.len();
+        if !write(&mut self.text) || self.text.len() > u32::MAX as usize {
+            self.text.truncate(start);
+            return None;
+        }
+        if start == 0 && self.rows > 1 {
+            // Use the first record as a bounded hint, not the viewport width.
+            let extra = self.text.len().saturating_mul(self.rows - 1).min(256 * 1024);
+            self.text.reserve_exact(extra);
+        }
+        let bytes = self.page.get_or_insert_with(Default::default).clone();
+        let utf8 = utf8 && self.text.len() - start != cols;
+        Some(PackedHistory(History::Page(PageText {
+            bytes, start: start as u32, end: self.text.len() as u32,
+        }, cols as u32, utf8)))
+    }
+
+    pub(crate) fn publish(mut self) {
+        if let Some(page) = self.page.take() {
+            // Do not retain a previous workload's oversized allocation.
+            if self.text.capacity() > self.text.len() + self.text.len() / 4 { self.text.shrink_to_fit(); }
+            assert!(page.set(self.text).is_ok());
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct PageText {
+    bytes: SharedText,
+    start: u32,
+    end: u32,
+}
+
+impl PageText {
+    fn text(&self) -> &str { &self.bytes.get().expect("published history segment")[self.start as usize..self.end as usize] }
+}
+
 #[derive(Clone, Debug)]
 enum History {
     Blank,
+    // Keep the column count and UTF-8 tag beside the discriminant to avoid padding the row.
+    Page(PageText, u32, bool),
     Ascii { text: Box<str>, fg: Color, flags: Flags, padded: bool },
     // Default attributes only. One UTF-8 scalar per column, including NUL spacers.
     Utf8 { text: Box<str>, cols: u32 },
@@ -806,9 +894,14 @@ impl IndexedHistory {
 
 impl HistoryStorage<Cell> for PackedHistory {
     type Iter<'a> = HistoryIter<'a>;
+    fn archive_text(&self) -> Option<(&str, bool)> { self.default_text() }
+    fn into_page(self) -> Option<SharedText> {
+        if let History::Page(row, ..) = self.0 { Some(row.bytes) } else { None }
+    }
     fn iter_cells(&self) -> Self::Iter<'_> {
         HistoryIter(match &self.0 {
             History::Text(text) => HistoryIterInner::Text(text.view().iter()),
+            History::Page(row, cols, true) => HistoryIterInner::Text(TextView::unstyled(row.text(), *cols).iter()),
             History::Utf8 { text, cols } => HistoryIterInner::Text(TextView::unstyled(text, *cols).iter()),
             _ => HistoryIterInner::Indexed(IndexedIter { stored: self, range: 0..self.len() }),
         })
@@ -840,6 +933,19 @@ impl HistoryStorage<Cell> for PackedHistory {
         Self::encode_source(&cells[..keep], reuse).or_else(|| {
             (keep < cells.len()).then(|| Self(History::Core(cells[..keep].into())))
         })
+    }
+
+    fn pack_cells(cells: &[Cell], out: &mut PageWriter) -> Option<Self> {
+        if cells.iter().any(|c| c.extra.is_some()) { return None; }
+        out.append(cells.len(), true, |buf| Self::append_unstyled(cells, buf))
+    }
+
+    fn pack_page(&self, occ: usize, out: &mut PageWriter) -> Option<Self> {
+        let cells = self.cores()?;
+        let tail = cells.last()?;
+        let keep = cells[..occ.min(cells.len() - 1)].iter()
+            .rposition(|cell| cell != tail).map_or(1, |i| i + 2);
+        out.append(keep, true, |buf| Self::append_unstyled(&cells[..keep], buf))
     }
 
     fn dense_fallback(source: &[Cell]) -> Option<Self> {
@@ -886,6 +992,7 @@ impl HistoryStorage<Cell> for PackedHistory {
     fn len(&self) -> usize {
         match &self.0 {
             History::Blank => 1,
+            History::Page(_, cols, _) => *cols as usize,
             History::Utf8 { cols, .. } => *cols as usize,
             History::Ascii { text, .. } => text.len(),
             History::Bands(line) => line.text.len(),
@@ -900,6 +1007,7 @@ impl HistoryStorage<Cell> for PackedHistory {
         (match &self.0 {
             History::Ascii { text, .. } | History::Utf8 { text, .. } => text.len(),
             History::Blank => 0,
+            History::Page(row, ..) => (row.end - row.start) as usize,
             History::Bands(line) => std::mem::size_of::<BandedAscii>() + line.text.len()
                 + std::mem::size_of_val(&*line.runs),
             History::Colors { bytes, .. } => bytes.len(),
@@ -917,6 +1025,11 @@ impl HistoryStorage<Cell> for PackedHistory {
     #[inline(always)]
     fn cell_with_cursor(&self, index: usize, cursor: &mut HistoryCursor) -> CellRef<'_> {
         match &self.0 {
+            History::Page(row, cols, true) => TextView::unstyled(row.text(), *cols).cell(index, cursor),
+            History::Page(row, ..) => CellRef {
+                c: char::from(row.text().as_bytes()[index]), fg: Color::Named(NamedColor::Foreground),
+                bg: Color::Named(NamedColor::Background), flags: Flags::empty(), extra: None,
+            },
             History::Blank => CellRef {
                 c: ' ', fg: Color::Named(NamedColor::Foreground),
                 bg: Color::Named(NamedColor::Background), flags: Flags::empty(), extra: None,
@@ -952,6 +1065,7 @@ impl HistoryStorage<Cell> for PackedHistory {
     }
     fn ascii_prefix(&self) -> Option<&str> {
         match &self.0 {
+            History::Page(row, _, false) => Some(row.text()),
             History::Ascii { text, .. } => Some(text),
             History::Bands(line) => Some(&line.text),
             History::Text(text) => text.ascii_prefix(),
@@ -960,13 +1074,16 @@ impl HistoryStorage<Cell> for PackedHistory {
     }
     fn decode(&self, range: std::ops::Range<usize>) -> Vec<Cell> {
         match &self.0 {
+            History::Page(row, cols, true) => TextView::unstyled(row.text(), *cols).decode(range),
             History::Text(text) => text.view().decode(range),
             History::Utf8 { text, cols } => TextView::unstyled(text, *cols).decode(range),
             _ => range.map(|i| self.cell(i).into_owned()).collect(),
         }
     }
     fn truncate(&mut self, len: usize) {
+        self.detach_page();
         match &mut self.0 {
+            History::Page(..) => unreachable!(),
             History::Blank => {},
             History::Utf8 { text, cols } => {
                 if len >= *cols as usize { return; }
@@ -1036,7 +1153,9 @@ impl HistoryStorage<Cell> for PackedHistory {
                 *cells = owned.into_boxed_slice();
             }
         }
+        self.detach_page();
         match &mut self.0 {
+            History::Page(..) => unreachable!(),
             History::Utf8 { text, cols } => {
                 if len <= *cols as usize { return; }
                 let mut value = String::from(std::mem::take(text));
@@ -1059,7 +1178,9 @@ impl HistoryStorage<Cell> for PackedHistory {
         }
     }
     fn push(&mut self, value: Cell) -> bool {
+        self.detach_page();
         match &mut self.0 {
+            History::Page(..) => unreachable!(),
             History::Utf8 { text, cols } => {
                 if value != Cell::default() { return false; }
                 let Some(next) = cols.checked_add(1) else { return false };

@@ -190,6 +190,10 @@ impl TextHistory {
     pub(super) fn write_utf8(out: &mut String, line: crate::unicode::MeasuredLine<'_>, padded: bool) {
         out.clear();
         out.reserve_exact(line.text().len() + line.wide_count + usize::from(padded));
+        Self::append_utf8(out, line, padded);
+    }
+
+    pub(super) fn append_utf8(out: &mut String, line: crate::unicode::MeasuredLine<'_>, padded: bool) {
         line.runs(|run| match run {
             crate::unicode::Run::Narrow(text) => out.push_str(text),
             crate::unicode::Run::Wide(wide) => wide.append(out),

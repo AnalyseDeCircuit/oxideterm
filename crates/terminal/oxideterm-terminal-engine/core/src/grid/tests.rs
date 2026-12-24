@@ -253,8 +253,26 @@ fn paged_reflow_keeps_pinned_heads_wide_pairs_and_partial_evictions() {
         }
         grid[Line(0)].cell_mut(Column(4)).flags.insert(Flags::WIDE_CHAR);
         grid[Line(0)].cell_mut(Column(5)).flags.insert(Flags::WIDE_CHAR_SPACER);
+        if i == 2 {
+            // The four narrow columns occupy ten bytes. The two following
+            // wide pairs must still wrap at columns four and six.
+            for (col, c) in "éΩЖ\u{10eeee}".chars().enumerate() {
+                grid[Line(0)].cell_mut(Column(col)).c = c;
+            }
+            *grid[Line(0)].cell_mut(Column(6)) = cell('好');
+            grid[Line(0)].cell_mut(Column(6)).flags.insert(Flags::WIDE_CHAR);
+            *grid[Line(0)].cell_mut(Column(7)) = cell(' ');
+            grid[Line(0)].cell_mut(Column(7)).flags.insert(Flags::WIDE_CHAR_SPACER);
+        } else if i == 257 {
+            // Another F4 scalar in a different page is not a Kitty marker.
+            grid[Line(0)].cell_mut(Column(0)).c = '\u{100000}';
+        }
         grid.scroll_up(&region, 1);
     }
+    let mut candidates = Vec::new();
+    grid.visit_placeholder_rows(|line| candidates.push(line));
+    assert!(candidates.contains(&-1022));
+    assert!(!candidates.contains(&-767));
     grid.scroll_display(Scroll::Top);
     let oldest = grid[Line(-1024)].identity();
     let text = |grid: &Grid<Cell>, i| grid[Line(i)].iter().map(|c| c.c).collect::<String>();
@@ -264,6 +282,7 @@ fn paged_reflow_keeps_pinned_heads_wide_pairs_and_partial_evictions() {
     assert_eq!(grid[Line(-2048)].identity(), oldest);
     assert!(grid[Line(-2048)].cell(Column(4)).flags.contains(Flags::LEADING_WIDE_CHAR_SPACER));
     assert_eq!(text(&grid, -2047), "界 xy ");
+    assert_eq!(text(&grid, -2043), "界 好  ");
 
     // An unread page must survive multiple widths without stale row coordinates.
     grid.resize(true, 2, 8);

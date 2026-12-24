@@ -41,6 +41,12 @@ pub trait HistoryStorage<T: GridCell>: Clone + Debug {
     fn encode(cells: &[T], reuse: Option<Self>) -> Option<Self>;
     // Cell types with a smaller writable representation can recycle it across scrolls.
     fn spare() -> Option<Self> { None }
+    // Only independent, unstyled text may be pooled. Other representations
+    // keep their own storage and all original attributes.
+    fn archive_text(&self) -> Option<(&str, bool)> { None }
+    fn into_page(self) -> Option<std::sync::Arc<std::sync::OnceLock<String>>> { None }
+    fn pack_cells(_cells: &[T], _out: &mut super::PageWriter) -> Option<Self> { None }
+    fn pack_page(&self, _occ: usize, _out: &mut super::PageWriter) -> Option<Self> { None }
     fn screen(_columns: usize) -> Option<Self> { None }
     fn screen_from_cells(_cells: &[T]) -> Option<Self> { None }
     fn reset_screen(&mut self, _occ: usize, _template: &T) {}
