@@ -50,14 +50,6 @@ pub enum AsciicastEventKind {
 }
 
 impl AsciicastEventKind {
-    fn from_char(kind: char) -> Self {
-        match kind {
-            'i' => Self::Input,
-            'r' => Self::Resize,
-            _ => Self::Output,
-        }
-    }
-
     pub fn as_char(&self) -> char {
         match self {
             Self::Output => 'o',
@@ -74,13 +66,35 @@ pub struct AsciicastEvent {
     pub data: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
+pub struct AsciicastMarker {
+    pub at: f64,
+    pub label: String,
+}
+
+#[derive(Clone)]
 pub struct AsciicastRecording {
     pub file_name: String,
     pub width: usize,
     pub height: usize,
     pub duration: f64,
     pub events: Vec<AsciicastEvent>,
+    // Keep metadata out of the terminal replay and output search paths.
+    pub markers: Vec<AsciicastMarker>,
+    pub exit_status: Option<i32>,
+}
+
+impl std::fmt::Debug for AsciicastRecording {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AsciicastRecording")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("duration", &self.duration)
+            .field("event_count", &self.events.len())
+            .field("marker_count", &self.markers.len())
+            .field("exit_status", &self.exit_status)
+            .finish_non_exhaustive()
+    }
 }
 
 impl AsciicastRecording {
@@ -94,45 +108,76 @@ impl AsciicastRecording {
             .get("version")
             .and_then(|value| value.as_u64())
             .unwrap_or(1);
-        let width = header
-            .get("width")
-            .and_then(|value| value.as_u64())
-            .unwrap_or(80) as usize;
-        let height = header
-            .get("height")
-            .and_then(|value| value.as_u64())
-            .unwrap_or(24) as usize;
+        let (width, height) = if version == 3 {
+            let dimension = |key: &str| {
+                // Do not echo arbitrary header strings in the file-open error.
+                let value = header["term"][key].as_u64();
+                serde_json::from_value::<std::num::NonZeroU16>(value.into())
+                    .map(|size| usize::from(size.get()))
+                    .map_err(|error| error.to_string())
+            };
+            (dimension("cols")?, dimension("rows")?)
+        } else {
+            (
+                header["width"].as_u64().unwrap_or(80) as usize,
+                header["height"].as_u64().unwrap_or(24) as usize,
+            )
+        };
         let mut events = Vec::new();
-        if version == 2 {
+        let mut markers = Vec::new();
+        let mut exit_status = None;
+        let mut duration = 0.0;
+        if matches!(version, 2 | 3) {
+            let mut elapsed = Duration::ZERO;
             for line in lines {
+                let line = line.trim();
+                if line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
                 let value: serde_json::Value =
                     serde_json::from_str(line).map_err(|error| error.to_string())?;
-                let Some(array) = value.as_array() else {
+                let serde_json::Value::Array(mut array) = value else {
                     continue;
                 };
-                let Some(at) = array.first().and_then(|value| value.as_f64()) else {
+                let Some(time) = array.first().and_then(|value| value.as_f64()) else {
                     continue;
                 };
-                let kind = array
-                    .get(1)
-                    .and_then(|value| value.as_str())
-                    .and_then(|value| value.chars().next())
-                    .map(AsciicastEventKind::from_char)
-                    .unwrap_or(AsciicastEventKind::Output);
-                let data = array
-                    .get(2)
-                    .and_then(|value| value.as_str())
-                    .unwrap_or_default()
-                    .to_string();
+                // Even ignored events advance the v3 clock. Sum intervals before
+                // converting to absolute seconds so seeks include exact boundaries.
+                let at = if version == 3 {
+                    let delta = Duration::try_from_secs_f64(time).map_err(|e| e.to_string())?;
+                    elapsed = elapsed.saturating_add(delta);
+                    elapsed.as_secs_f64()
+                } else {
+                    time
+                };
+                duration = at;
+                let data = match array.get_mut(2).map(serde_json::Value::take) {
+                    Some(serde_json::Value::String(text)) => text,
+                    _ => String::new(),
+                };
+                let kind = match array.get(1).and_then(serde_json::Value::as_str) {
+                    Some("o") => AsciicastEventKind::Output,
+                    Some("i") => AsciicastEventKind::Input,
+                    Some("r") => AsciicastEventKind::Resize,
+                    Some("m") => {
+                        markers.push(AsciicastMarker { at, label: data });
+                        continue;
+                    }
+                    Some("x") if version == 3 => {
+                        exit_status = data.parse().ok();
+                        continue;
+                    }
+                    _ => continue,
+                };
                 events.push(AsciicastEvent { at, kind, data });
             }
         } else if let Some(stdout) = header.get("stdout").and_then(|value| value.as_array()) {
-            let mut at = 0.0;
             for item in stdout {
                 let Some(array) = item.as_array() else {
                     continue;
                 };
-                at += array
+                duration += array
                     .first()
                     .and_then(|value| value.as_f64())
                     .unwrap_or(0.0);
@@ -142,16 +187,15 @@ impl AsciicastRecording {
                     .unwrap_or_default()
                     .to_string();
                 events.push(AsciicastEvent {
-                    at,
+                    at: duration,
                     kind: AsciicastEventKind::Output,
                     data,
                 });
             }
         }
-        let duration = header
-            .get("duration")
-            .and_then(|value| value.as_f64())
-            .unwrap_or_else(|| events.last().map(|event| event.at).unwrap_or(0.0));
+        if version != 3 {
+            duration = header["duration"].as_f64().unwrap_or(duration);
+        }
 
         Ok(Self {
             file_name,
@@ -159,6 +203,8 @@ impl AsciicastRecording {
             height,
             duration,
             events,
+            markers,
+            exit_status,
         })
     }
 }
@@ -563,20 +609,68 @@ mod tests {
     fn parses_and_searches_asciicast_playback() {
         let cast = concat!(
             "{\"version\":2,\"width\":80,\"height\":24,\"duration\":2.0}\n",
+            "[0.25,\"m\",\"chapter one\"]\n",
             "[0.5,\"o\",\"hello world\"]\n",
+            "[0.75,\"other\",\"not terminal output\"]\n",
             "[1.0,\"r\",\"100x30\"]\n"
         );
         let recording = AsciicastRecording::parse("demo.cast", cast).unwrap();
         assert_eq!(recording.file_name, "demo.cast");
         assert_eq!(recording.width, 80);
         assert_eq!(recording.height, 24);
+        assert_eq!(recording.markers[0].at, 0.25);
+        assert_eq!(recording.markers[0].label, "chapter one");
 
         let mut playback = TerminalRecordingPlayback::new(recording);
         assert_eq!(playback.search("world")[0].at, 0.5);
+        assert!(playback.search("chapter").is_empty());
         playback.seek_ratio(0.5);
         let events = playback.take_due_events();
         assert_eq!(events.len(), 2);
         assert!(matches!(events[0].kind, AsciicastEventKind::Output));
         assert_eq!(parse_cast_resize(&events[1].data), Some((100, 30)));
+    }
+
+    #[test]
+    fn asciicast_v3_seek_counts_non_rendered_intervals_and_exit() {
+        let cast = r##"{"version":3,"term":{"cols":132,"rows":43,"type":"xterm-256color"}}
+# No comment or blank line consumes an interval.
+[0.1,"o","first"]
+[0.2,"i","hidden input"]
+
+[0.1,"m","hidden chapter"]
+[0.1,"other","hidden extension"]
+[0.25,"r","110x33"]
+[0.25,"o","# 结果"]
+[0.5,"x","7"]
+"##;
+        let recording = AsciicastRecording::parse("demo.cast", cast).unwrap();
+        assert_eq!((recording.width, recording.height), (132, 43));
+        assert_eq!(recording.markers[0].at, 0.4);
+        assert_eq!(recording.markers[0].label, "hidden chapter");
+        assert_eq!(recording.exit_status, Some(7));
+        assert_eq!(recording.duration, 1.5);
+
+        let mut playback = TerminalRecordingPlayback::new(recording);
+        assert!(playback.search("hidden").is_empty());
+        assert_eq!(playback.search("结果")[0].at, 1.0);
+        playback.seek_ratio(1.0);
+        let events = playback.take_due_slice();
+        assert_eq!(
+            events
+                .iter()
+                .map(|e| (e.at, e.kind.as_char(), e.data.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (0.1, 'o', "first"),
+                (0.3, 'i', "hidden input"),
+                (0.75, 'r', "110x33"),
+                (1.0, 'o', "# 结果")
+            ]
+        );
+        playback.seek_ratio(0.5);
+        let events = playback.take_due_slice();
+        assert_eq!(events.len(), 3);
+        assert_eq!(parse_cast_resize(&events[2].data), Some((110, 33)));
     }
 }
