@@ -631,6 +631,21 @@ fn scroll_snapshot_reuses_overlapping_viewport_rows() {
 
     assert!(Arc::ptr_eq(&previous.lines[0].cells, &next.lines[1].cells));
     assert_snapshot_content_eq(&next, &full);
+
+    // Compare the archived display against the original screen, not a
+    // second call through the same packed-history conversion.
+    let mut term = Term::new(Config::default(), &size, VoidListener);
+    let mut parser = TerminalParser::new();
+    parser.advance(&mut term, "a界b\r\nplain".as_bytes());
+    let palette = TerminalPalette::default();
+    let screen = snapshot_consuming_damage(&mut term, size, &graphics, &palette);
+    parser.advance(&mut term, b"\r\nrow3\r\nrow4\r\nrow5");
+    let history =
+        snapshot_from_term_with_display_offset(&term, size, &graphics, &palette, 2, 3, None);
+    assert_eq!(history.lines[0].cells, screen.lines[0].cells);
+    assert_eq!(history.lines[1].cells, screen.lines[1].cells);
+    assert!(history.lines[0].cells[1].wide);
+    assert_eq!(history.lines[0].cells[3].ch, 'b');
 }
 
 #[test]

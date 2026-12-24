@@ -33,11 +33,97 @@ pub struct TerminalSnapshot {
 /// Copy-on-write at both viewport and cell granularity. A paint-only
 /// snapshot owns a single reference, not one reference per row.
 #[derive(Clone, Debug, Default)]
-pub struct SnapshotRows(Arc<Vec<TerminalRow>>);
+pub struct SnapshotRows(Arc<RowStorage>);
+
+#[derive(Clone, Debug, Default)]
+struct RowStorage {
+    rows: Vec<TerminalRow>,
+    layout: std::sync::OnceLock<(std::ops::Range<usize>, u64)>,
+    // One predecessor digest, never a chain of frames or cell buffers.
+    edit: Option<(u64, std::ops::Range<usize>)>,
+}
+
+impl SnapshotRows {
+    pub(crate) fn record_edit(&mut self, previous: &Self, edit: std::ops::Range<usize>) {
+        let Some((visible, signature)) = previous.0.layout.get() else {
+            return;
+        };
+        if edit.is_empty()
+            || edit.len() * 2 >= visible.len()
+            || edit.start < visible.start
+            || edit.end > visible.end
+            || previous.len() != self.len()
+            || *visible != (0..self.len())
+        {
+            return;
+        }
+        // A wrap at either edge would also affect a neighboring row's
+        // classification. Those edits use the full logical-line index.
+        let neighbors = edit.start.saturating_sub(1)..edit.end;
+        if previous[neighbors.clone()]
+            .iter()
+            .chain(&self[neighbors])
+            .any(|r| r.wrapped)
+        {
+            return;
+        }
+        if let Some(storage) = Arc::get_mut(&mut self.0) {
+            storage.edit = Some((*signature, edit));
+        }
+    }
+
+    pub fn layout_edit(
+        &self,
+        visible: &std::ops::Range<usize>,
+    ) -> Option<(u64, std::ops::Range<usize>)> {
+        if *visible != (0..self.len()) {
+            return None;
+        }
+        self.0.edit.clone()
+    }
+
+    /// Cache only the first viewport, not every clip requested during scrolling.
+    /// A mutable borrow invalidates the digest even on a synthetic snapshot.
+    pub fn layout_signature(&self, visible: std::ops::Range<usize>) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let compute = || {
+            let mut start = visible.start.min(self.len());
+            let mut end = visible.end.min(self.len());
+            while start > 0 && self[start - 1].wrapped {
+                start -= 1;
+            }
+            while end > start && end < self.len() && self[end - 1].wrapped {
+                end += 1;
+            }
+            let mut hash = DefaultHasher::new();
+            (start, end).hash(&mut hash);
+            for row in &self[start..end] {
+                row.source_id.hash(&mut hash);
+                if row.source_id == 0 {
+                    row.line_id.hash(&mut hash);
+                }
+                row.signature.hash(&mut hash);
+                row.wrapped.hash(&mut hash);
+                row.active_input.hash(&mut hash);
+            }
+            hash.finish()
+        };
+        let (range, signature) = self.0.layout.get_or_init(|| (visible.clone(), compute()));
+        if *range == visible {
+            *signature
+        } else {
+            compute()
+        }
+    }
+}
 
 impl From<Vec<TerminalRow>> for SnapshotRows {
     fn from(rows: Vec<TerminalRow>) -> Self {
-        Self(Arc::new(rows))
+        Self(Arc::new(RowStorage {
+            rows,
+            layout: Default::default(),
+            edit: None,
+        }))
     }
 }
 
@@ -50,13 +136,16 @@ impl FromIterator<TerminalRow> for SnapshotRows {
 impl std::ops::Deref for SnapshotRows {
     type Target = Vec<TerminalRow>;
     fn deref(&self) -> &Self::Target {
-        &self.0
+        &self.0.rows
     }
 }
 
 impl std::ops::DerefMut for SnapshotRows {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        Arc::make_mut(&mut self.0)
+        let storage = Arc::make_mut(&mut self.0);
+        storage.layout.take();
+        storage.edit = None;
+        &mut storage.rows
     }
 }
 
@@ -80,7 +169,7 @@ impl IntoIterator for SnapshotRows {
     type Item = TerminalRow;
     type IntoIter = std::vec::IntoIter<TerminalRow>;
     fn into_iter(self) -> Self::IntoIter {
-        Arc::unwrap_or_clone(self.0).into_iter()
+        Arc::unwrap_or_clone(self.0).rows.into_iter()
     }
 }
 
@@ -124,6 +213,18 @@ pub struct TerminalLogicalContextRow {
     pub columns: Arc<Vec<(usize, usize)>>,
 }
 
+impl TerminalLogicalContext {
+    /// Folded and clipped views can start in the middle of a context.
+    /// Verify identity before using the common aligned-row shortcut.
+    pub fn columns_for(&self, offset: usize, source_id: usize) -> Option<&[(usize, usize)]> {
+        self.rows
+            .get(offset)
+            .filter(|row| row.source_id == source_id)
+            .or_else(|| self.rows.iter().find(|row| row.source_id == source_id))
+            .map(|row| row.columns.as_slice())
+    }
+}
+
 impl TerminalLogicalContextRow {
     pub fn mapping_signature(rows: &[Self]) -> u64 {
         use std::hash::{DefaultHasher, Hash, Hasher};
@@ -164,6 +265,10 @@ impl TerminalSnapshot {
     }
 
     pub fn logical_context_for_row(&self, row: usize) -> Option<&TerminalLogicalContext> {
+        self.logical_context_arc_for_row(row).map(Arc::as_ref)
+    }
+
+    pub fn logical_context_arc_for_row(&self, row: usize) -> Option<&Arc<TerminalLogicalContext>> {
         let source = self.lines.get(row)?.source_id;
         if source == 0 {
             return None;
@@ -171,7 +276,6 @@ impl TerminalSnapshot {
         self.logical_context
             .iter()
             .find(|context| context.rows.iter().any(|row| row.source_id == source))
-            .map(AsRef::as_ref)
     }
 
     pub fn with_generation(mut self, generation: u64) -> Self {

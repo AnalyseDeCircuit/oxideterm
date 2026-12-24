@@ -151,7 +151,11 @@ impl std::ops::Deref for TerminalLogicalText {
     }
 }
 
-pub(crate) fn capture<T: EventListener>(term: &Term<T>, snapshot: &mut TerminalSnapshot) {
+pub(crate) fn capture<T: EventListener>(
+    term: &Term<T>,
+    snapshot: &mut TerminalSnapshot,
+    prior: Option<&TerminalSnapshot>,
+) {
     let history = term.grid().history_size() as i32;
     let screen_end = term.screen_lines() as i32;
     let visible_start = -(snapshot.display_offset as i32);
@@ -161,27 +165,29 @@ pub(crate) fn capture<T: EventListener>(term: &Term<T>, snapshot: &mut TerminalS
             .last()
             .is_some_and(|cell| cell.flags.contains(Flags::WRAPLINE))
     };
-    let previous = std::mem::take(&mut snapshot.logical_context);
+    let previous = prior.map_or(&[][..], |frame| frame.logical_context.as_slice());
     // A wrapped line may extend through thousands of archived rows. Only
     // skip immutable history, never the writable rows of the preceding frame.
-    let anchor = snapshot.row_reuse.as_deref().and_then(|old| {
-        if old.history.0 != term.history_identity()
-            || old.history.1 != term.history_switches()
-            || old.prefix != term.grid().history_prefix_stamp()
-            || old.history_len > history as usize
-            || old.history_len == 0
-        {
-            return None;
-        }
-        previous
-            .iter()
-            .find(|c| {
-                c.cols == snapshot.cols
-                    && c.start_line < old.history_len
-                    && c.end_line >= old.history_len
-            })
-            .map(|c| (old.history_len as i32 - history, c))
-    });
+    let anchor = prior
+        .and_then(|frame| frame.row_reuse.as_deref())
+        .and_then(|old| {
+            if old.history.0 != term.history_identity()
+                || old.history.1 != term.history_switches()
+                || old.prefix != term.grid().history_prefix_stamp()
+                || old.history_len > history as usize
+                || old.history_len == 0
+            {
+                return None;
+            }
+            previous
+                .iter()
+                .find(|c| {
+                    c.cols == snapshot.cols
+                        && c.start_line < old.history_len
+                        && c.end_line >= old.history_len
+                })
+                .map(|c| (old.history_len as i32 - history, c))
+        });
     let mut contexts = Vec::new();
     let mut current = visible_start;
     while current < visible_end {
@@ -220,87 +226,117 @@ pub(crate) fn capture<T: EventListener>(term: &Term<T>, snapshot: &mut TerminalS
                     member.source_id == row.identity() && member.revision == row.revision()
                 })
         });
-        let (text, signature) = if let Some(context) = reusable {
-            (context.text.clone(), context.signature)
-        } else {
-            let mut text = prefix.map_or_else(TerminalLogicalText::default, |(old, count)| {
+        let first = (history + start) as usize;
+        let last = (history + end - 1) as usize;
+        let active = (start..end).contains(&term.grid().cursor.point.line.0);
+        let stop = end.min(visible_end);
+        let visible_count = (stop - current) as usize;
+        if let Some(context) = reusable
+            && context.start_line == first
+            && context.end_line == last
+            && context.active_input == active
+            && context.rows.len() == visible_count
+            && context
+                .rows
+                .iter()
+                .zip(current..stop)
+                .all(|(mapped, line)| mapped.source_id == term.grid()[Line(line)].identity())
+        {
+            contexts.push(Arc::clone(context));
+            current = end;
+            continue;
+        }
+
+        let mut rows = Vec::with_capacity(visible_count);
+        let mut built = reusable.is_none().then(|| {
+            prefix.map_or_else(TerminalLogicalText::default, |(old, count)| {
                 TerminalLogicalText::prefix(&old.text, count)
-            });
-            let mut byte_start = prefix.map_or(0, |(old, count)| old.text.member(count).byte_start);
-            for line in start + skipped as i32..end {
-                let row = &term.grid()[Line(line)];
+            })
+        });
+        let begin = if reusable.is_some() {
+            current
+        } else {
+            start + skipped as i32
+        };
+        let limit = if reusable.is_some() { stop } else { end };
+        let mut offset = prefix.map_or(0, |(old, count)| old.text.member(count).byte_start);
+        for line in begin..limit {
+            let row = &term.grid()[Line(line)];
+            let source_id = row.identity();
+            if let Some(context) = reusable {
+                if let Some(mapped) = context.rows.iter().find(|m| m.source_id == source_id) {
+                    rows.push(mapped.clone());
+                    continue;
+                }
+                offset = context.text.member((line - start) as usize).byte_start;
+            }
+            let mut bytes = built.as_mut().map(|text| {
                 text.start_row(TerminalLogicalMember {
-                    source_id: row.identity(),
+                    source_id,
                     revision: row.revision(),
-                    byte_start,
+                    byte_start: offset,
                 });
-                let bytes = &mut text.tail.bytes;
-                let before = bytes.len();
-                for cell in row.iter().take(snapshot.cols) {
-                    if cell
-                        .flags
-                        .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
-                    {
-                        continue;
+                &mut text.tail.bytes
+            });
+            // Only visible members need column maps. Record offsets as we
+            // append the original scalars, never by decoding the row twice.
+            let visible = (current..stop).contains(&line);
+            let mut columns = if visible {
+                Vec::with_capacity(snapshot.cols)
+            } else {
+                Vec::new()
+            };
+            for (col, cell) in row.iter().enumerate().take(snapshot.cols) {
+                if cell
+                    .flags
+                    .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+                {
+                    continue;
+                }
+                let mut append = |ch: char| {
+                    if visible {
+                        columns.push((offset, col));
                     }
-                    bytes.push(if cell.c == '\0' { ' ' } else { cell.c });
-                    if let Some(extra) = cell.zerowidth() {
-                        bytes.extend(extra.iter().copied());
+                    if let Some(text) = bytes.as_mut() {
+                        text.push(ch);
+                    }
+                    offset += ch.len_utf8();
+                };
+                append(if cell.c == '\0' { ' ' } else { cell.c });
+                if let Some(extra) = cell.zerowidth() {
+                    for &ch in extra {
+                        append(ch);
                     }
                 }
-                byte_start += bytes.len() - before;
             }
+            if visible {
+                let mut hash = DefaultHasher::new();
+                columns.hash(&mut hash);
+                rows.push(TerminalLogicalContextRow {
+                    source_id,
+                    column_signature: hash.finish(),
+                    columns: Arc::new(columns),
+                });
+            }
+        }
+        let (text, signature) = if let Some(mut text) = built {
             text.tail.finish(text.frozen.last().map(Arc::as_ref));
             let mut hash = DefaultHasher::new();
             text.tail.signature.hash(&mut hash);
             start_at_history_boundary.hash(&mut hash);
             (Arc::new(text), hash.finish())
+        } else {
+            let old = reusable.expect("a borrowed context owns the unchanged text");
+            (old.text.clone(), old.signature)
         };
-        let rows = (current..end.min(visible_end))
-            .map(|line| {
-                let row = &term.grid()[Line(line)];
-                let member = text.member((line - start) as usize);
-                if let Some(context) = reusable
-                    && let Some(mapped) =
-                        context.rows.iter().find(|m| m.source_id == row.identity())
-                {
-                    return mapped.clone();
-                }
-                let mut byte = member.byte_start;
-                let mut columns = Vec::new();
-                for (col, cell) in row.iter().enumerate().take(snapshot.cols) {
-                    if cell
-                        .flags
-                        .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
-                    {
-                        continue;
-                    }
-                    columns.push((byte, col));
-                    byte += if cell.c == '\0' { 1 } else { cell.c.len_utf8() };
-                    if let Some(extra) = cell.zerowidth() {
-                        for &ch in extra {
-                            columns.push((byte, col));
-                            byte += ch.len_utf8();
-                        }
-                    }
-                }
-                let mut hash = DefaultHasher::new();
-                columns.hash(&mut hash);
-                TerminalLogicalContextRow {
-                    source_id: row.identity(),
-                    column_signature: hash.finish(),
-                    columns: Arc::new(columns),
-                }
-            })
-            .collect::<Vec<_>>();
         contexts.push(Arc::new(TerminalLogicalContext {
             text,
             signature,
             mapping_signature: TerminalLogicalContextRow::mapping_signature(&rows),
             cols: snapshot.cols,
-            start_line: (history + start) as usize,
-            end_line: (history + end - 1) as usize,
-            active_input: (start..end).contains(&term.grid().cursor.point.line.0),
+            start_line: first,
+            end_line: last,
+            active_input: active,
             start_at_history_boundary,
             rows,
         }));
