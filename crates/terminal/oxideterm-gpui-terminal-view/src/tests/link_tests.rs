@@ -204,6 +204,21 @@ fn path_links_resolve_and_percent_encode_file_urls() {
 
 #[test]
 fn wrapped_urls_and_paths_resolve_full_target_across_rows_without_merging_hard_breaks() {
+    let mut split = multirow_snapshot(&["htt", "ps:", "//a"]);
+    split.cols = 3;
+    for row in 0..2 {
+        split.lines[row].wrapped = true;
+        split.lines[row].refresh_signature();
+    }
+    let links = persistent_link_ranges_for_rows(&split, 1..2);
+    assert_eq!(
+        links
+            .iter()
+            .map(|l| (l.row, l.start_col, l.end_col, l.target.as_ref()))
+            .collect::<Vec<_>>(),
+        [(1, 0, 3, "https://a")]
+    );
+
     let mut wrapped_url =
         multirow_snapshot(&["'https://example.com", "/very/long/path?a=1&", "b=2'"]);
     wrapped_url.cols = 20;

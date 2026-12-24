@@ -293,7 +293,7 @@ fn stable_line_identity_keeps_layout_keys_across_grid_movement() {
         original.logical_highlight_cache_key_with_logical_line(original_line, None),
         moved.logical_highlight_cache_key_with_logical_line(moved_line, None)
     );
-    assert_eq!(original.row_link_cache_key(0), moved.row_link_cache_key(0));
+    assert_eq!(original_line.link_key, moved_line.link_key);
 }
 
 #[test]

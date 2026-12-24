@@ -6,7 +6,7 @@ use std::{
 };
 
 use gpui::SharedString;
-use oxideterm_terminal_emulator::{TerminalCell, TerminalSnapshot};
+use oxideterm_terminal_emulator::{HttpProbe, TerminalCell, TerminalSnapshot};
 use zeroize::Zeroizing;
 
 #[derive(Clone, Copy)]
@@ -128,9 +128,17 @@ pub fn detect_link_ranges_for_rows(
         };
         let line_links_start = links.len();
         let mut osc8_ranges = Vec::new();
+        let context = snapshot.logical_context_for_row(line_range.start);
+        let mut probe = HttpProbe::default();
         for r in line_range.clone() {
             if let Some(row) = snapshot.lines.get(r) {
-                osc8_ranges.extend(detect_osc8_ranges(r, row));
+                collect_explicit_links(
+                    r,
+                    row,
+                    snapshot.cols,
+                    &mut osc8_ranges,
+                    (context.is_none() && archive_path.is_none()).then_some(&mut probe),
+                );
             }
         }
         for link in &osc8_ranges {
@@ -139,6 +147,12 @@ pub fn detect_link_ranges_for_rows(
             }
         }
 
+        // File-path hover must still run without a scheme. OSC 8 does not
+        // require URL-shaped labels and has already been handled above.
+        if archive_path.is_none() && !context.map_or(probe.found(), |c| c.text.may_have_url()) {
+            row_index = line_range.end.max(row_index + 1);
+            continue;
+        }
         let link_text = link_text_for_logical_line(snapshot, line_range.clone(), &requested_rows);
         let url_ranges = detect_url_ranges(&link_text, &osc8_ranges);
         links.extend(url_ranges);
@@ -333,9 +347,44 @@ pub fn detect_osc8_ranges(
     terminal_row: &oxideterm_terminal_emulator::TerminalRow,
 ) -> Vec<TerminalLinkRange> {
     let mut ranges = Vec::new();
+    collect_explicit_links(
+        row,
+        terminal_row,
+        terminal_row.cells.len(),
+        &mut ranges,
+        None,
+    );
+    ranges
+}
+
+fn collect_explicit_links(
+    row: usize,
+    terminal_row: &oxideterm_terminal_emulator::TerminalRow,
+    cols: usize,
+    ranges: &mut Vec<TerminalLinkRange>,
+    mut probe: Option<&mut HttpProbe>,
+) {
+    let mut skip_wide_spacer = false;
+    let mut observe = |col: usize| {
+        let cell = &terminal_row.cells[col];
+        if let Some(probe) = probe.as_deref_mut()
+            && col < cols
+            && !probe.found()
+            && !std::mem::take(&mut skip_wide_spacer)
+            && !cell.style_origin.leading_wide_spacer()
+        {
+            probe.push(cell.ch);
+            for ch in cell.zerowidth().chars() {
+                probe.push(ch);
+            }
+            skip_wide_spacer = cell.wide;
+        }
+    };
     let mut col = 0;
     while col < terminal_row.cells.len() {
-        let Some(uri) = terminal_row.cells[col].hyperlink() else {
+        let cell = &terminal_row.cells[col];
+        observe(col);
+        let Some(uri) = cell.hyperlink() else {
             col += 1;
             continue;
         };
@@ -343,6 +392,7 @@ pub fn detect_osc8_ranges(
         let start_col = col;
         col += 1;
         while col < terminal_row.cells.len() && terminal_row.cells[col].hyperlink() == Some(uri) {
+            observe(col);
             col += 1;
         }
 
@@ -355,7 +405,6 @@ pub fn detect_osc8_ranges(
             detected_path_row_signature: None,
         });
     }
-    ranges
 }
 
 pub fn terminal_link_kind_for_target(target: &str) -> TerminalLinkKind {

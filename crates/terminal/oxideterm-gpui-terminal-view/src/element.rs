@@ -423,22 +423,12 @@ struct TerminalRowOffsetRect {
     color: Hsla,
 }
 
-struct TerminalRowLinkLayout {
-    ranges: Vec<TerminalRelativeLinkRange>,
-}
-
-struct TerminalRelativeLinkRange {
-    start_col: usize,
-    end_col: usize,
-    target: SharedString,
-    kind: TerminalLinkKind,
-}
-
 // Wrapped rows share highlight and semantic metadata. Build that metadata once per frame instead
 // of walking and hashing the complete logical line again for every visible physical row.
 struct TerminalLogicalLine {
     range: Range<usize>,
     signature: u64,
+    link_key: TerminalLogicalLinkCacheKey,
 }
 
 struct TerminalLogicalLineIndex {
@@ -466,7 +456,7 @@ struct TerminalLogicalHighlightCacheKey {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-struct TerminalRowLinkCacheKey {
+struct TerminalLogicalLinkCacheKey {
     signature: u64,
 }
 
@@ -572,7 +562,7 @@ pub struct TerminalLayoutCache {
     >,
     semantic_span_count: usize,
     highlights: RecentCache<TerminalLogicalHighlightCacheKey, Arc<TerminalLogicalHighlightLayout>>,
-    links: RecentCache<TerminalRowLinkCacheKey, Arc<TerminalRowLinkLayout>>,
+    links: RecentCache<TerminalLogicalLinkCacheKey, Arc<Vec<TerminalLinkRange>>>,
     timestamps: RecentCache<(SharedString, u64), Arc<TerminalTextRunCache>>,
     performance: TerminalLayoutPerformance,
     cache_hits: u64,
@@ -724,10 +714,10 @@ impl TerminalLayoutCache {
 
     fn get_or_insert_links_with(
         &mut self,
-        key: TerminalRowLinkCacheKey,
+        key: TerminalLogicalLinkCacheKey,
         collect_performance_metrics: bool,
-        build: impl FnOnce() -> TerminalRowLinkLayout,
-    ) -> Arc<TerminalRowLinkLayout> {
+        build: impl FnOnce() -> Vec<TerminalLinkRange>,
+    ) -> Arc<Vec<TerminalLinkRange>> {
         let (layout, hit) = self.links.get_or_insert_with(key, || Arc::new(build()));
         self.record_cache_access(hit, collect_performance_metrics);
         layout
