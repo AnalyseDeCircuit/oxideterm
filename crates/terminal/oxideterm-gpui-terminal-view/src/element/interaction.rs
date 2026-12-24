@@ -220,7 +220,13 @@ impl<H: 'static> TerminalElement<H> {
         {
             return vec![];
         }
-        let persistent = persistent_link_ranges_for_rows(&self.snapshot, link.row..link.row + 1);
+        let persistent = if let Some(cache) = &self.layout_cache {
+            cache
+                .borrow_mut()
+                .persistent_at_row(&self.snapshot, link.row)
+        } else {
+            persistent_link_ranges_for_rows(&self.snapshot, link.row..link.row + 1)
+        };
         let visual = self
             .bidi_enabled
             .then(|| visual_line_for_row_if_bidi(row))

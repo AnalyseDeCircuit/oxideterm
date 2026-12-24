@@ -19,6 +19,17 @@ impl<H: 'static> TerminalElement<H> {
         let link_ranges = &link_ranges[row_links_start..row_links_end];
         let mut backgrounds = Vec::new();
         let mut text_runs = Vec::new();
+        let mut previous_runs = previous
+            .into_iter()
+            .flat_map(|row| row.text_runs.iter())
+            .peekable();
+        let mut emit_run = |run: PendingTerminalRowTextRun| {
+            while previous_runs.peek().is_some_and(|old| old.col < run.col) {
+                previous_runs.next();
+            }
+            text_runs.push(run.finish(previous_runs.peek().copied()));
+        };
+        let mut remaining_links = link_ranges;
         let mut current_background: Option<TerminalRowRect> = None;
         let mut current_run: Option<PendingTerminalRowTextRun> = None;
         let mut current_run_is_drawing = false;
@@ -35,12 +46,11 @@ impl<H: 'static> TerminalElement<H> {
                 resolve_cell_background(cell, &self.theme, terminal_background, transition_colors);
             let cell_width = if cell.wide { 2 } else { 1 };
 
+            let foreground = highlight_layout.foreground_for_cell(row_index, col_index);
             let cutout = powerline_background_cutout(
                 cell,
                 self.transparent_background,
-                highlight_layout
-                    .foreground_for_cell(row_index, col_index)
-                    .is_some(),
+                foreground.is_some(),
             );
             let emits_background_rect = bg_key != TerminalTransitionColorKey::TerminalBackground
                 && (bg != terminal_background
@@ -91,27 +101,37 @@ impl<H: 'static> TerminalElement<H> {
 
             if cutout.is_some() || cell.ch == '\u{10eeee}' {
                 if let Some(run) = current_run.take() {
-                    text_runs.push(run);
+                    emit_run(run);
                 }
                 continue;
             }
             if cell.ch != ' ' || !cell.zerowidth().is_empty() {
-                let (fg, fg_key) = resolve_cell_foreground(
-                    cell,
-                    highlight_layout.foreground_for_cell(row_index, col_index),
-                    transition_colors,
-                );
+                let (fg, fg_key) = resolve_cell_foreground(cell, foreground, transition_colors);
+                // Cached ranges are non-overlapping and ordered by logical column.
+                // Pointer-only overrides in standalone layouts keep explicit-link precedence.
                 let link = (cell.hyperlink().is_some() || is_link_stylable_cell(cell))
-                    && link_should_be_styled(link_ranges, inline_hover, row_index, col_index);
+                    && if inline_hover.is_some() {
+                        link_should_be_styled(link_ranges, inline_hover, row_index, col_index)
+                    } else {
+                        while remaining_links
+                            .first()
+                            .is_some_and(|l| l.end_col <= col_index)
+                        {
+                            remaining_links = &remaining_links[1..];
+                        }
+                        remaining_links.first().is_some_and(|l| {
+                            l.start_col <= col_index && l.kind == TerminalLinkKind::Url
+                        })
+                    };
                 let style_key = CellTextRunStyleKey::for_cell(cell, fg, link, &self.metrics.font);
                 let custom_underline = custom_underline_for_cell(cell, fg, link);
                 let is_drawing =
                     cell.zerowidth().is_empty() && cell_drawing::is_cell_drawing(cell.ch);
                 if cell.zerowidth().is_empty() && powerline_separator(cell.ch).is_some() {
                     if let Some(run) = current_run.take() {
-                        text_runs.push(run);
+                        emit_run(run);
                     }
-                    text_runs.push(PendingTerminalRowTextRun {
+                    emit_run(PendingTerminalRowTextRun {
                         col: col_index,
                         simple_han: false,
                         text: cell_text(cell),
@@ -144,7 +164,7 @@ impl<H: 'static> TerminalElement<H> {
                 }
 
                 if let Some(run) = current_run.take() {
-                    text_runs.push(run);
+                    emit_run(run);
                 }
                 current_run_is_drawing = is_drawing;
                 current_run_style_key = Some(style_key);
@@ -162,7 +182,7 @@ impl<H: 'static> TerminalElement<H> {
                     transition_key: fg_key,
                 });
             } else if let Some(run) = current_run.take() {
-                text_runs.push(run);
+                emit_run(run);
             }
         }
 
@@ -177,7 +197,7 @@ impl<H: 'static> TerminalElement<H> {
                 transition_colors,
                 self.transparent_background,
                 highlight_layout,
-                &mut text_runs,
+                &mut emit_run,
             );
         }
 
@@ -185,29 +205,9 @@ impl<H: 'static> TerminalElement<H> {
             backgrounds.push(rect);
         }
         if let Some(run) = current_run.take() {
-            text_runs.push(run);
+            emit_run(run);
         }
 
-        let mut previous_runs = previous
-            .into_iter()
-            .flat_map(|row| row.text_runs.iter())
-            .peekable();
-        let text_runs = text_runs
-            .into_iter()
-            .map(|run| {
-                while previous_runs
-                    .peek()
-                    .is_some_and(|previous| previous.col < run.col)
-                {
-                    previous_runs.next();
-                }
-                let previous = previous_runs
-                    .peek()
-                    .copied()
-                    .filter(|previous| previous.col == run.col);
-                run.finish(previous)
-            })
-            .collect();
         TerminalRowLayout {
             backgrounds,
             text_runs,
@@ -242,7 +242,6 @@ impl<H: 'static> TerminalElement<H> {
         self.transparent_background.hash(&mut hasher);
         self.bidi_enabled.hash(&mut hasher);
         self.highlight_rules_signature.hash(&mut hasher);
-        self.transient_command_highlight_signature.hash(&mut hasher);
         hasher
     }
 
@@ -540,7 +539,7 @@ fn push_visual_text_runs(
     transition_colors: Option<&TerminalTransitionColors>,
     transparent_background: bool,
     highlight_layout: &TerminalHighlightLayout,
-    text_runs: &mut Vec<PendingTerminalRowTextRun>,
+    emit_run: &mut impl FnMut(PendingTerminalRowTextRun),
 ) {
     let mut current_run: Option<PendingTerminalRowTextRun> = None;
     let mut current_run_is_drawing = false;
@@ -551,30 +550,21 @@ fn push_visual_text_runs(
         };
         if (cell.ch == ' ' && cell.zerowidth().is_empty()) || cell.ch == '\u{10eeee}' {
             if let Some(run) = current_run.take() {
-                text_runs.push(run);
+                emit_run(run);
             }
             continue;
         }
 
-        if powerline_background_cutout(
-            cell,
-            transparent_background,
-            highlight_layout
-                .foreground_for_cell(source_row_index, cluster.logical_col)
-                .is_some(),
-        )
-        .is_some()
+        let foreground =
+            highlight_layout.foreground_for_cell(source_row_index, cluster.logical_col);
+        if powerline_background_cutout(cell, transparent_background, foreground.is_some()).is_some()
         {
             if let Some(run) = current_run.take() {
-                text_runs.push(run);
+                emit_run(run);
             }
             continue;
         }
-        let (fg, fg_key) = resolve_cell_foreground(
-            cell,
-            highlight_layout.foreground_for_cell(source_row_index, cluster.logical_col),
-            transition_colors,
-        );
+        let (fg, fg_key) = resolve_cell_foreground(cell, foreground, transition_colors);
         let link = (cell.hyperlink().is_some() || is_link_stylable_cell(cell))
             && link_should_be_styled(
                 link_ranges,
@@ -587,9 +577,9 @@ fn push_visual_text_runs(
         let is_drawing = cell.zerowidth().is_empty() && cell_drawing::is_cell_drawing(cell.ch);
         if cell.zerowidth().is_empty() && powerline_separator(cell.ch).is_some() {
             if let Some(run) = current_run.take() {
-                text_runs.push(run);
+                emit_run(run);
             }
-            text_runs.push(PendingTerminalRowTextRun {
+            emit_run(PendingTerminalRowTextRun {
                 col: cluster.visual_col,
                 simple_han: false,
                 text: cluster.text.clone(),
@@ -626,7 +616,7 @@ fn push_visual_text_runs(
         }
 
         if let Some(run) = current_run.take() {
-            text_runs.push(run);
+            emit_run(run);
         }
         let run = PendingTerminalRowTextRun {
             col: cluster.visual_col,
@@ -642,7 +632,7 @@ fn push_visual_text_runs(
             transition_key: fg_key,
         };
         if wide && !simple_han {
-            text_runs.push(run);
+            emit_run(run);
         } else {
             current_run_is_drawing = is_drawing;
             current_run_style_key = Some(style_key);
@@ -651,7 +641,7 @@ fn push_visual_text_runs(
     }
 
     if let Some(run) = current_run.take() {
-        text_runs.push(run);
+        emit_run(run);
     }
 }
 
@@ -660,6 +650,11 @@ pub(super) fn map_rects_to_visual(
     bidi_enabled: bool,
     rects: Vec<TerminalRect>,
 ) -> Vec<TerminalRect> {
+    if !bidi_enabled {
+        let mut rects = rects;
+        rects.retain(|rect| rect.row < snapshot.lines.len());
+        return rects;
+    }
     let mut mapped = Vec::with_capacity(rects.len());
     visit_visual_rects(
         snapshot,

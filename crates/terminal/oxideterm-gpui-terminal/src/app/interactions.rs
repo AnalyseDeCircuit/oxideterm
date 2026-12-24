@@ -1514,20 +1514,17 @@ impl TerminalPane {
             .get(point.row)
             .and_then(|row| row.cells.get(point.col))?;
 
-        // Pointer hover needs links only for the row under the cursor. Scanning the full
-        // viewport here repeats URL and path detection for every mouse-move event.
-        display_link_ranges_for_rows_with_path_detection(
+        if cell.hyperlink().is_none() && !is_link_interactive_cell(cell) {
+            return None;
+        }
+        self.layout_cache.borrow_mut().link_at(
             self.displayed_snapshot(),
-            point.row..point.row.saturating_add(1),
-            self.settings.detect_file_paths_as_links,
+            point.row,
+            point.col,
+            self.settings
+                .detect_file_paths_as_links
+                .then_some(oxideterm_environment::archive::is_archive_path),
         )
-        .into_iter()
-        .find(|link| {
-            link.row == point.row
-                && point.col >= link.start_col
-                && point.col < link.end_col
-                && (cell.hyperlink().is_some() || is_link_interactive_cell(cell))
-        })
     }
 
     fn show_scrollbar(&mut self, cx: &mut Context<Self>) {

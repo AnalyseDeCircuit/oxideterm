@@ -4,7 +4,6 @@
 use crate::CommandMarkAnnotation;
 use std::ops::Range;
 
-use foldhash::{HashSet, HashSetExt};
 use oxideterm_terminal_emulator::{TerminalAttrs, TerminalSnapshot};
 use oxideterm_terminal_semantic::{
     CompiledSemanticScheme, SemanticClass, SemanticLineRole, SemanticShellDialect, SemanticSpan,
@@ -16,9 +15,7 @@ use oxideterm_terminal_semantic::{
 };
 
 use crate::element::{TerminalRect, to_hsla};
-use crate::highlight::{
-    TerminalHighlightForeground, TerminalHighlightLayout, build_logical_line, logical_line_range,
-};
+use crate::highlight::{LogicalLine, TerminalHighlightForeground, TerminalHighlightLayout};
 #[cfg(test)]
 use crate::theme::TerminalUiTheme;
 use crate::theme::{
@@ -37,25 +34,40 @@ pub(super) fn append_terminal_semantics_for_rows(
     layout: &mut TerminalHighlightLayout,
     cached_spans: Option<&[SemanticSpan]>,
 ) {
-    append_terminal_semantics_with_palette(
-        snapshot,
-        command_marks,
-        rows,
-        theme.tokens.terminal,
-        theme.tokens.ui.error,
-        theme.tokens.ui.warning,
-        semantic_scheme,
-        semantic_shell,
-        layout,
-        cached_spans,
-    );
+    let mut row = rows.start;
+    while row < rows.end {
+        let Some(range) = crate::highlight::logical_line_range(snapshot, row) else {
+            break;
+        };
+        row = range.end;
+        let context = snapshot.logical_context_for_row(range.start);
+        let visible = context
+            .is_none()
+            .then(|| crate::highlight::build_logical_line(snapshot, range.clone()));
+        append_terminal_semantics_with_palette(
+            snapshot,
+            semantic_line_role_for_rows(snapshot, command_marks, range.clone()),
+            range,
+            context,
+            visible.as_ref(),
+            theme.tokens.terminal,
+            theme.tokens.ui.error,
+            theme.tokens.ui.warning,
+            semantic_scheme,
+            semantic_shell,
+            layout,
+            cached_spans,
+        );
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn append_terminal_semantics_with_palette(
     snapshot: &TerminalSnapshot,
-    command_marks: &[CommandMarkAnnotation],
-    rows: Range<usize>,
+    role: SemanticLineRole,
+    line_range: Range<usize>,
+    context: Option<&oxideterm_terminal_emulator::TerminalLogicalContext>,
+    fallback: Option<&LogicalLine>,
     terminal_palette: oxideterm_theme::TerminalTheme,
     ui_error: u32,
     ui_warning: u32,
@@ -64,104 +76,86 @@ pub(super) fn append_terminal_semantics_with_palette(
     layout: &mut TerminalHighlightLayout,
     cached_spans: Option<&[SemanticSpan]>,
 ) {
-    let mut seen_lines = HashSet::new();
-    for row in rows {
-        let Some(line_range) = logical_line_range(snapshot, row) else {
-            continue;
+    let text = context
+        .map(|context| context.text.as_str())
+        .unwrap_or_else(|| fallback.as_ref().unwrap().text.as_str());
+    let classified;
+    let spans = if let Some(spans) = cached_spans {
+        spans
+    } else {
+        classified = classify_line_with_compiled_scheme_and_shell(
+            text,
+            role,
+            semantic_scheme,
+            semantic_shell,
+        );
+        &classified
+    };
+    if spans.is_empty() {
+        return;
+    }
+    let mapped =
+        context.map(|ctx| crate::highlight::WrappedColumns::new(snapshot, line_range.clone(), ctx));
+    if let Some(emphasis) = semantic_line_emphasis(text, role)
+        && spans.iter().any(|span| span.class == emphasis)
+    {
+        append_semantic_line_band(snapshot, line_range, ui_error, ui_warning, emphasis, layout);
+    }
+    for span in spans {
+        let option_prefix_end = span.range.start
+            + text[span.range.clone()]
+                .bytes()
+                .take_while(|&b| b == b'-')
+                .count();
+        let foreground = semantic_foreground_for_variant_in_palette(
+            terminal_palette,
+            span.class,
+            span.style_variant,
+            semantic_scheme,
+        );
+        let operator_foreground =
+            matches!(span.class, SemanticClass::Timestamp | SemanticClass::Option).then(|| {
+                semantic_foreground_in_palette(
+                    terminal_palette,
+                    SemanticClass::Operator,
+                    semantic_scheme,
+                )
+            });
+        let mut paint = |byte: usize, row: usize, col: usize| {
+            let ch = text[byte..].chars().next().unwrap();
+            let class = semantic_component_class(span.class, ch, byte < option_prefix_end);
+            let key = (row - layout.origin, col);
+            if layout.foregrounds.contains_key(&key) {
+                return;
+            }
+            let Some(cell) = snapshot.lines.get(row).and_then(|row| row.cells.get(col)) else {
+                return;
+            };
+            // Semantic colors fill only genuinely unstyled terminal text.
+            if cell.style_origin.foreground_explicit()
+                || cell.style_origin.background_explicit()
+                || cell.attrs != TerminalAttrs::default()
+            {
+                return;
+            }
+            layout.foregrounds.insert(
+                key,
+                if class == span.class {
+                    foreground
+                } else {
+                    operator_foreground.unwrap_or(foreground)
+                },
+            );
         };
-        if !seen_lines.insert(line_range.clone()) {
-            continue;
-        }
-        let role = semantic_line_role_for_rows(snapshot, command_marks, line_range.clone());
-        let context = snapshot.logical_context_for_row(line_range.start);
-        let fallback = context
-            .is_none()
-            .then(|| build_logical_line(snapshot, line_range.clone()));
-        let text = context
-            .map(|context| context.text.as_str())
-            .unwrap_or_else(|| fallback.as_ref().unwrap().text.as_str());
-        let mut columns = Vec::new();
-        if let Some(context) = context {
-            for row in line_range.clone() {
-                if let Some(mapped) = context
-                    .rows
-                    .iter()
-                    .find(|mapped| mapped.source_id == snapshot.lines[row].source_id)
-                {
-                    columns.extend(mapped.columns.iter().map(|&(byte, col)| (byte, row, col)));
+        if let Some(mapped) = &mapped {
+            for (row, columns) in mapped.matching(span.range.clone()) {
+                for &(byte, col) in columns {
+                    paint(byte, row, col);
                 }
             }
-        } else {
-            columns.extend(
-                text.char_indices()
-                    .zip(&fallback.as_ref().unwrap().map)
-                    .map(|((byte, _), cell)| (byte, cell.row, cell.col)),
-            );
-        }
-        let classified;
-        let spans = if let Some(spans) = cached_spans {
-            spans
-        } else {
-            classified = classify_line_with_compiled_scheme_and_shell(
-                text,
-                role,
-                semantic_scheme,
-                semantic_shell,
-            );
-            &classified
-        };
-        if let Some(emphasis) = semantic_line_emphasis(text, role)
-            && spans.iter().any(|span| span.class == emphasis)
-        {
-            append_semantic_line_band(snapshot, line_range, ui_error, ui_warning, emphasis, layout);
-        }
-        for span in spans {
-            let start = columns.partition_point(|&(byte, _, _)| byte < span.range.start);
-            let end = columns.partition_point(|&(byte, _, _)| byte < span.range.end);
-            let option_prefix_end = span.range.start
-                + text[span.range.clone()]
-                    .bytes()
-                    .take_while(|&b| b == b'-')
-                    .count();
-            let foreground = semantic_foreground_for_variant_in_palette(
-                terminal_palette,
-                span.class,
-                span.style_variant,
-                semantic_scheme,
-            );
-            let operator_foreground =
-                matches!(span.class, SemanticClass::Timestamp | SemanticClass::Option).then(|| {
-                    semantic_foreground_in_palette(
-                        terminal_palette,
-                        SemanticClass::Operator,
-                        semantic_scheme,
-                    )
-                });
-            for &(byte, row, col) in &columns[start..end] {
-                let ch = text[byte..].chars().next().unwrap();
-                let class = semantic_component_class(span.class, ch, byte < option_prefix_end);
-                let key = (row, col);
-                if layout.foregrounds.contains_key(&key) {
-                    continue;
-                }
-                let Some(cell) = snapshot.lines.get(row).and_then(|row| row.cells.get(col)) else {
-                    continue;
-                };
-                // Semantic colors fill only genuinely unstyled terminal text.
-                if cell.style_origin.foreground_explicit()
-                    || cell.style_origin.background_explicit()
-                    || cell.attrs != TerminalAttrs::default()
-                {
-                    continue;
-                }
-                layout.foregrounds.insert(
-                    key,
-                    if class == span.class {
-                        foreground
-                    } else {
-                        operator_foreground.unwrap_or(foreground)
-                    },
-                );
+        } else if let Some(line) = fallback {
+            for cell in line.bytes(span.range.clone()) {
+                paint(cell.byte, cell.row, cell.col);
             }
         }
     }
@@ -224,7 +218,20 @@ pub fn semantic_line_role_for_rows(
     command_marks: &[CommandMarkAnnotation],
     rows: Range<usize>,
 ) -> SemanticLineRole {
-    let context = snapshot.logical_context_for_row(rows.start);
+    semantic_role_with_context(
+        snapshot,
+        command_marks,
+        rows.clone(),
+        snapshot.logical_context_for_row(rows.start),
+    )
+}
+
+pub(super) fn semantic_role_with_context(
+    snapshot: &TerminalSnapshot,
+    command_marks: &[CommandMarkAnnotation],
+    rows: Range<usize>,
+    context: Option<&oxideterm_terminal_emulator::TerminalLogicalContext>,
+) -> SemanticLineRole {
     if context.is_some_and(|context| context.active_input)
         || snapshot
             .lines

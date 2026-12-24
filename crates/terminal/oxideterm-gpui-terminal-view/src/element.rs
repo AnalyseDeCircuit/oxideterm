@@ -9,7 +9,7 @@ use std::{
 };
 
 use foldhash::{
-    HashMap as FastHashMap, HashMapExt, HashSet as FastHashSet, HashSetExt,
+    HashMap as FastHashMap, HashMapExt,
     quality::{FoldHasher, RandomState as CacheKeyHasherState},
 };
 use gpui::{
@@ -31,8 +31,8 @@ use unicode_width::UnicodeWidthStr;
 use zeroize::Zeroizing;
 
 use crate::highlight::{
-    TerminalHighlightForeground, TerminalHighlightLayout, logical_line_overlaps_transient_output,
-    terminal_highlights_for_rows,
+    RuntimeHighlightRule, TerminalHighlightForeground, TerminalHighlightLayout, append_highlights,
+    build_line_with_context, build_runtime_rules, logical_line_overlaps_transient_output,
 };
 use crate::links::*;
 use crate::selection::TerminalSelection;
@@ -121,6 +121,7 @@ pub struct TerminalElement<H> {
     selected_command_mark_id: Option<String>,
     hovered_command_mark_id: Option<String>,
     highlight_rules: Arc<[TerminalHighlightRule]>,
+    compiled_rules: Option<Arc<[RuntimeHighlightRule]>>,
     highlight_rules_signature: u64,
     transient_command_highlight: Option<TransientCommandHighlight>,
     transient_command_highlight_signature: u64,
@@ -366,31 +367,29 @@ struct PendingTerminalRowTextRun {
 impl PendingTerminalRowTextRun {
     fn finish(self, previous: Option<&TerminalRowTextRun>) -> TerminalRowTextRun {
         let double_cell = self.simple_han && self.cells > 2;
-        let cache = previous
-            .filter(|run| {
-                // `TerminalTextRunCache.layout` depends only on glyph shaping inputs;
-                // `DecorationRun` colors are supplied at paint time and keyed inside `LinePaintCache`.
-                run.col == self.col
-                    && run.cache.double_cell == double_cell
-                    && run.cells == self.cells
-                    && run.text.as_ref() == self.text
-                    && run.style.len == self.style.len
-                    && run.style.font == self.style.font
-                    && run.style.letter_spacing == self.style.letter_spacing
-                    && run.style.underline == self.style.underline
-                    && run.style.strikethrough == self.style.strikethrough
+        let matched = previous.filter(|run| {
+            // `TerminalTextRunCache.layout` depends only on glyph shaping inputs;
+            // `DecorationRun` colors are supplied at paint time and keyed inside `LinePaintCache`.
+            run.col == self.col
+                && run.cache.double_cell == double_cell
+                && run.cells == self.cells
+                && run.text.as_ref() == self.text
+                && run.style.len == self.style.len
+                && run.style.font == self.style.font
+                && run.style.letter_spacing == self.style.letter_spacing
+                && run.style.underline == self.style.underline
+                && run.style.strikethrough == self.style.strikethrough
+        });
+        let cache = matched.map(|run| run.cache.clone()).unwrap_or_else(|| {
+            Arc::new(TerminalTextRunCache {
+                double_cell,
+                braille: paint::BrailleRunCache::for_text(&self.text, self.cells),
+                ..Default::default()
             })
-            .map(|run| run.cache.clone())
-            .unwrap_or_else(|| {
-                Arc::new(TerminalTextRunCache {
-                    double_cell,
-                    braille: paint::BrailleRunCache::for_text(&self.text, self.cells),
-                    ..Default::default()
-                })
-            });
+        });
         TerminalRowTextRun {
             col: self.col,
-            text: SharedString::from(self.text),
+            text: matched.map_or_else(|| SharedString::from(self.text), |run| run.text.clone()),
             cells: self.cells,
             style: self.style,
             custom_underline: self.custom_underline,
@@ -409,24 +408,12 @@ struct CursorOverlay {
     ime_cursor_bounds: Option<Bounds<Pixels>>,
 }
 
-struct TerminalLogicalHighlightLayout {
-    backgrounds: Vec<TerminalRowOffsetRect>,
-    underlines: Vec<TerminalRowOffsetRect>,
-    outlines: Vec<TerminalRowOffsetRect>,
-    foregrounds: FastHashMap<(usize, usize), TerminalHighlightForeground>,
-}
-
-struct TerminalRowOffsetRect {
-    row_offset: usize,
-    col: usize,
-    cells: usize,
-    color: Hsla,
-}
-
 // Wrapped rows share highlight and semantic metadata. Build that metadata once per frame instead
 // of walking and hashing the complete logical line again for every visible physical row.
 struct TerminalLogicalLine {
     range: Range<usize>,
+    context: Option<Arc<oxideterm_terminal_emulator::TerminalLogicalContext>>,
+    transient: bool,
     signature: u64,
     link_key: TerminalLogicalLinkCacheKey,
 }
@@ -546,7 +533,22 @@ where
     }
 }
 
+struct PointerLine {
+    stamp: u64,
+    range: Range<usize>,
+    links: Arc<Vec<TerminalLinkRange>>,
+    paths: Option<(fn(&str) -> bool, Vec<TerminalLinkRange>)>,
+}
+
+struct RuleSet {
+    source: Arc<[TerminalHighlightRule]>,
+    compiled: Arc<[RuntimeHighlightRule]>,
+    signature: u64,
+}
+
 pub struct TerminalLayoutCache {
+    rules: Option<RuleSet>,
+    pointer: Option<PointerLine>,
     paint: Option<Box<PanePaintCache>>,
     cursor_row: Weak<Vec<TerminalCell>>,
     cursor_columns: Vec<Option<usize>>,
@@ -561,7 +563,7 @@ pub struct TerminalLayoutCache {
         Arc<Vec<oxideterm_terminal_semantic::SemanticSpan>>,
     >,
     semantic_span_count: usize,
-    highlights: RecentCache<TerminalLogicalHighlightCacheKey, Arc<TerminalLogicalHighlightLayout>>,
+    highlights: RecentCache<TerminalLogicalHighlightCacheKey, Arc<TerminalHighlightLayout>>,
     links: RecentCache<TerminalLogicalLinkCacheKey, Arc<Vec<TerminalLinkRange>>>,
     timestamps: RecentCache<(SharedString, u64), Arc<TerminalTextRunCache>>,
     performance: TerminalLayoutPerformance,
@@ -573,6 +575,8 @@ impl Default for TerminalLayoutCache {
     fn default() -> Self {
         Self {
             last_frame: None,
+            rules: None,
+            pointer: None,
             paint: None,
             cursor_row: Weak::new(),
             cursor_columns: Vec::new(),
@@ -647,7 +651,7 @@ impl TerminalLayoutCache {
         key: TerminalRowLayoutCacheKey,
         row_id: u64,
         collect_performance_metrics: bool,
-        build: impl FnOnce(Option<&TerminalRowLayout>) -> TerminalRowLayout,
+        build: impl FnOnce(&mut Self, Option<&TerminalRowLayout>) -> TerminalRowLayout,
     ) -> Arc<TerminalRowLayout> {
         if let Some(layout) = self.rows.entries.get(&key).cloned() {
             self.record_cache_access(true, collect_performance_metrics);
@@ -659,9 +663,8 @@ impl TerminalLayoutCache {
             .flatten()
             .and_then(|key| self.rows.entries.get(key))
             .cloned();
-        let (layout, _) = self
-            .rows
-            .get_or_insert_with(key.clone(), || Arc::new(build(previous.as_deref())));
+        let layout = Arc::new(build(self, previous.as_deref()));
+        self.rows.insert(key.clone(), layout.clone());
         if row_id != 0 {
             if let Some(previous_key) = self.recent_row_keys.entries.get_mut(&row_id) {
                 *previous_key = key;
@@ -703,8 +706,8 @@ impl TerminalLayoutCache {
         &mut self,
         key: TerminalLogicalHighlightCacheKey,
         collect_performance_metrics: bool,
-        build: impl FnOnce() -> TerminalLogicalHighlightLayout,
-    ) -> Arc<TerminalLogicalHighlightLayout> {
+        build: impl FnOnce() -> TerminalHighlightLayout,
+    ) -> Arc<TerminalHighlightLayout> {
         let (layout, hit) = self
             .highlights
             .get_or_insert_with(key, || Arc::new(build()));
@@ -779,6 +782,8 @@ impl TerminalLayoutCache {
         self.semantic_spans.clear();
         self.semantic_span_count = 0;
         self.links.clear();
+        self.pointer = None;
+        self.rules = None;
         self.timestamps.clear();
         self.performance = TerminalLayoutPerformance::default();
         self.cache_hits = 0;
@@ -894,6 +899,7 @@ impl<H: 'static> TerminalElement<H> {
             selected_command_mark_id: None,
             hovered_command_mark_id: None,
             highlight_rules: Arc::from([]),
+            compiled_rules: None,
             highlight_rules_signature: 0,
             transient_command_highlight: None,
             transient_command_highlight_signature: 0,
@@ -941,8 +947,32 @@ impl<H: 'static> TerminalElement<H> {
     }
 
     pub fn highlight_rules(mut self, rules: impl Into<Arc<[TerminalHighlightRule]>>) -> Self {
-        self.highlight_rules = rules.into();
-        self.highlight_rules_signature = terminal_highlight_rules_signature(&self.highlight_rules);
+        let rules = rules.into();
+        if rules.is_empty() && self.highlight_rules.is_empty() {
+            return self;
+        }
+        let mut cache = self.layout_cache.as_ref().map(|c| c.borrow_mut());
+        if let Some(hit) = cache
+            .as_ref()
+            .and_then(|c| c.rules.as_ref())
+            .filter(|set| Arc::ptr_eq(&set.source, &rules))
+        {
+            self.compiled_rules = Some(hit.compiled.clone());
+            self.highlight_rules_signature = hit.signature;
+        } else {
+            let compiled: Arc<[RuntimeHighlightRule]> = build_runtime_rules(&rules).into();
+            self.highlight_rules_signature = terminal_highlight_rules_signature(&rules);
+            if let Some(cache) = cache.as_mut() {
+                cache.rules = Some(RuleSet {
+                    source: rules.clone(),
+                    compiled: compiled.clone(),
+                    signature: self.highlight_rules_signature,
+                });
+            }
+            self.compiled_rules = Some(compiled);
+        }
+        self.highlight_rules = rules;
+        drop(cache);
         self
     }
 

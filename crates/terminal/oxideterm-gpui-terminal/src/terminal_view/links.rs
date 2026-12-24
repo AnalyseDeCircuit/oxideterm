@@ -6,6 +6,7 @@ use oxideterm_terminal::TerminalSnapshot;
 
 pub(crate) use links::*;
 
+#[cfg(test)]
 pub(crate) fn display_link_ranges_for_rows_with_path_detection(
     snapshot: &TerminalSnapshot,
     rows: Range<usize>,

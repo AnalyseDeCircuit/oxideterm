@@ -1,5 +1,154 @@
 use super::*;
 
+impl TerminalLogicalLine {
+    fn new(snapshot: &TerminalSnapshot, range: Range<usize>) -> Self {
+        let mut hasher = new_cache_key_hasher();
+        range.len().hash(&mut hasher);
+        snapshot.cols.hash(&mut hasher);
+        for row in &snapshot.lines[range.clone()] {
+            hash_row_content(row, &mut hasher);
+            row.wrapped.hash(&mut hasher);
+            row.active_input.hash(&mut hasher);
+        }
+        let context = snapshot.logical_context_arc_for_row(range.start).cloned();
+        if let Some(ctx) = &context {
+            ctx.signature.hash(&mut hasher);
+            ctx.active_input.hash(&mut hasher);
+            ctx.mapping_signature.hash(&mut hasher);
+        }
+        let signature = hasher.finish();
+        Self {
+            range,
+            signature,
+            context,
+            transient: false,
+            link_key: TerminalLogicalLinkCacheKey { signature },
+        }
+    }
+}
+
+impl TerminalLayoutCache {
+    fn persistent_for_line(
+        &mut self,
+        snapshot: &TerminalSnapshot,
+        line: &TerminalLogicalLine,
+        metrics: bool,
+    ) -> Arc<Vec<TerminalLinkRange>> {
+        self.get_or_insert_links_with(line.link_key.clone(), metrics, || {
+            let mut links = links_for_line(snapshot, line.range.clone(), line.context.as_deref());
+            for link in &mut links {
+                link.row -= line.range.start;
+            }
+            links
+        })
+    }
+
+    // Keep only the pointed line's optional filesystem matches. Moving the
+    // pointer within a stable viewport does not re-tokenize its contents.
+    fn pointer_line(
+        &mut self,
+        snapshot: &TerminalSnapshot,
+        row: usize,
+    ) -> Option<&mut PointerLine> {
+        snapshot.lines.get(row)?;
+        let mut key = new_cache_key_hasher();
+        snapshot.cols.hash(&mut key);
+        snapshot
+            .lines
+            .layout_signature(0..snapshot.lines.len())
+            .hash(&mut key);
+        if let Some(ctx) = snapshot.logical_context_for_row(row) {
+            ctx.signature.hash(&mut key);
+            ctx.mapping_signature.hash(&mut key);
+            ctx.active_input.hash(&mut key);
+        }
+        let stamp = key.finish();
+        if self
+            .pointer
+            .as_ref()
+            .is_none_or(|cached| cached.stamp != stamp || !cached.range.contains(&row))
+        {
+            let range = crate::highlight::logical_line_range(snapshot, row)?;
+            let line = TerminalLogicalLine::new(snapshot, range.clone());
+            let links = self.persistent_for_line(snapshot, &line, false);
+            self.pointer = Some(PointerLine {
+                stamp,
+                range,
+                links,
+                paths: None,
+            });
+        }
+        self.pointer.as_mut()
+    }
+
+    pub fn link_at(
+        &mut self,
+        snapshot: &TerminalSnapshot,
+        row: usize,
+        col: usize,
+        archive: Option<fn(&str) -> bool>,
+    ) -> Option<TerminalLinkRange> {
+        let line = self.pointer_line(snapshot, row)?;
+        let first = line.range.start;
+        let matches = |link: &&TerminalLinkRange| {
+            link.row + first == row && (link.start_col..link.end_col).contains(&col)
+        };
+        if let Some(link) = line.links.iter().find(matches) {
+            let result = TerminalLinkRange {
+                row,
+                ..link.clone()
+            };
+            return should_display_link(snapshot, &result).then_some(result);
+        }
+        let archive = archive?;
+        let context = snapshot.logical_context_for_row(row);
+        if snapshot.lines[row].active_input || context.is_some_and(|ctx| ctx.active_input) {
+            return None;
+        }
+        if line
+            .paths
+            .as_ref()
+            .is_none_or(|(policy, _)| !std::ptr::fn_addr_eq(*policy, archive))
+        {
+            let persistent = line
+                .links
+                .iter()
+                .map(|link| TerminalLinkRange {
+                    row: first + link.row,
+                    ..link.clone()
+                })
+                .collect::<Vec<_>>();
+            let paths = paths_for_line(snapshot, line.range.clone(), context, &persistent, archive);
+            line.paths = Some((archive, paths));
+        }
+        line.paths
+            .as_ref()?
+            .1
+            .iter()
+            .find(|link| link.row == row && (link.start_col..link.end_col).contains(&col))
+            .cloned()
+    }
+
+    pub(super) fn persistent_at_row(
+        &mut self,
+        snapshot: &TerminalSnapshot,
+        row: usize,
+    ) -> Vec<TerminalLinkRange> {
+        let Some(line) = self.pointer_line(snapshot, row) else {
+            return Vec::new();
+        };
+        line.links
+            .iter()
+            .filter(|link| line.range.start + link.row == row)
+            .map(|link| TerminalLinkRange {
+                row,
+                ..link.clone()
+            })
+            .filter(|link| should_display_link(snapshot, link))
+            .collect()
+    }
+}
+
 impl<H: 'static> TerminalElement<H> {
     pub(super) fn painted_row_limit(&self) -> usize {
         let overscan_rows = if f32::from(self.scroll_y_offset).abs() > f32::EPSILON {
@@ -67,7 +216,8 @@ impl<H: 'static> TerminalElement<H> {
         cache: Option<&mut TerminalLayoutCache>,
     ) -> TerminalElementLayout {
         let overlay = self.cursor_overlay(visible_rows.clone());
-        let mut layout = self.base_layout_for_rows(visible_rows.clone(), cache);
+        let mut layout =
+            self.base_layout_for_rows(visible_rows.clone(), cache, self.row_layout_style_hasher());
         let mut layers = InteractionLayers::default();
         layers.update(self, visible_rows, true);
         layout.selections = layers.selections;
@@ -99,6 +249,7 @@ impl<H: 'static> TerminalElement<H> {
         &self,
         visible_rows: Range<usize>,
         mut cache: Option<&mut TerminalLayoutCache>,
+        row_style_hasher: CacheKeyHasher,
     ) -> TerminalElementLayout {
         if let Some(cache) = cache.as_deref_mut() {
             // A top-to-bottom frame would otherwise evict every next entry in a tall viewport.
@@ -135,20 +286,24 @@ impl<H: 'static> TerminalElement<H> {
         #[cfg(feature = "bench")]
         let highlights_started = Instant::now();
         // Empty highlight results need neither per-line cache keys nor cache lookups.
-        let (mut highlight_layout, cached_highlights) = if !self.semantic_coloring
+        let (highlight_layout, cached_highlights) = if !self.semantic_coloring
             && self.transient_command_highlight.is_none()
-            && !self.highlight_rules.iter().any(|rule| rule.enabled)
+            && self
+                .compiled_rules
+                .as_deref()
+                .unwrap_or_default()
+                .is_empty()
         {
             (TerminalHighlightLayout::empty(), Vec::new())
         } else if let Some(cache) = cache.as_deref_mut() {
             self.cached_highlight_layout_for_rows(&logical_lines, &semantic_roles, cache)
         } else {
             (
-                self.highlight_layout_for_logical_lines(&logical_lines),
+                self.highlight_layout_for_logical_lines(&logical_lines, &semantic_roles),
                 Vec::new(),
             )
         };
-        let mut foreground_lines = FastHashSet::new();
+        let mut line_links: Option<(usize, Arc<Vec<TerminalLinkRange>>)> = None;
         #[cfg(feature = "bench")]
         if let Some(cache) = cache.as_deref_mut() {
             cache.performance.highlights_micros = duration_micros(highlights_started.elapsed());
@@ -189,10 +344,10 @@ impl<H: 'static> TerminalElement<H> {
         let terminal_background = terminal_background(&self.theme);
         #[cfg(feature = "bench")]
         let links_started = Instant::now();
-        let mut link_ranges = if let Some(cache) = cache.as_deref_mut() {
-            self.cached_link_ranges_for_rows(visible_rows.clone(), &logical_lines, cache)
-        } else {
+        let mut link_ranges = if cache.is_none() {
             persistent_link_ranges_for_rows(&self.snapshot, visible_rows.clone())
+        } else {
+            Vec::new()
         };
         // Paths are hit-tested by the pointer handlers, not by the frame layout.
         // Keep persistent links first so an explicit hyperlink still wins.
@@ -222,7 +377,6 @@ impl<H: 'static> TerminalElement<H> {
             .map_or(terminal_background, |transition| {
                 transition.target_background_hsla
             });
-        let row_style_hasher = self.row_layout_style_hasher();
         let timestamp_style_signature = self
             .row_timestamps
             .is_some()
@@ -246,28 +400,36 @@ impl<H: 'static> TerminalElement<H> {
                     key,
                     row.line_id,
                     self.performance_metrics_enabled,
-                    |previous| {
-                        // Cached rows already contain their resolved text colors. Materialize a logical
-                        // line's foreground lookup only if one of its rows actually needs rebuilding.
-                        if !cached_highlights.is_empty()
-                            && foreground_lines.insert(logical_line.range.start)
-                            && let Some((start_row, relative)) = cached_highlights
-                                .iter()
-                                .find(|(start, _)| *start == logical_line.range.start)
-                        {
-                            highlight_layout.foregrounds.extend(
-                                relative
-                                    .foregrounds
-                                    .iter()
-                                    .map(|((row, col), color)| ((start_row + row, *col), *color)),
+                    |cache, previous| {
+                        // Only a row miss consumes links or foreground colors. Keep both
+                        // in logical coordinates through shaping, even after a scroll.
+                        let start = logical_line.range.start;
+                        if line_links.as_ref().is_none_or(|(last, _)| *last != start) {
+                            #[cfg(feature = "bench")]
+                            let started = Instant::now();
+                            let links = cache.persistent_for_line(
+                                &self.snapshot,
+                                logical_line,
+                                self.performance_metrics_enabled,
                             );
+                            line_links = Some((start, links));
+                            #[cfg(feature = "bench")]
+                            {
+                                cache.performance.links_micros +=
+                                    duration_micros(started.elapsed());
+                            }
                         }
+                        let line_index = logical_lines.line_for_visible_row
+                            [row_index - logical_lines.visible_rows.start];
+                        let highlights = cached_highlights
+                            .get(line_index)
+                            .map_or(&highlight_layout, |(_, cached)| cached.as_ref());
                         self.row_layout(
-                            row_index,
+                            row_index - start,
                             row,
-                            &highlight_layout,
-                            &link_ranges,
-                            inline_hover,
+                            highlights,
+                            line_links.as_ref().unwrap().1.as_slice(),
+                            None,
                             row_terminal_background,
                             previous,
                         )
@@ -389,8 +551,11 @@ impl<H: 'static> TerminalElement<H> {
         })
     }
 
-    fn frame_layout_cache_key(&self, visible_rows: &Range<usize>) -> u64 {
-        let mut hasher = self.row_layout_style_hasher();
+    fn frame_layout_dependencies(
+        &self,
+        visible_rows: &Range<usize>,
+        mut hasher: CacheKeyHasher,
+    ) -> CacheKeyHasher {
         visible_rows.start.hash(&mut hasher);
         visible_rows.end.hash(&mut hasher);
         self.viewport_rows.hash(&mut hasher);
@@ -423,26 +588,7 @@ impl<H: 'static> TerminalElement<H> {
         self.snapshot.rows.hash(&mut hasher);
         self.snapshot.lines.len().hash(&mut hasher);
 
-        // Include wrapped neighbors outside `visible_rows` so clipped logical-line edits
-        // invalidate semantic/highlight layout even when synthetic snapshots reuse generation.
-        let mut content_start = visible_rows.start.min(self.snapshot.lines.len());
-        while content_start > 0 && self.snapshot.lines[content_start - 1].wrapped {
-            content_start -= 1;
-        }
-        let mut content_end = visible_rows.end.min(self.snapshot.lines.len());
-        while content_end > content_start
-            && content_end < self.snapshot.lines.len()
-            && self.snapshot.lines[content_end - 1].wrapped
-        {
-            content_end += 1;
-        }
-        content_start.hash(&mut hasher);
-        content_end.hash(&mut hasher);
-        for row in &self.snapshot.lines[content_start..content_end] {
-            hash_row_content(row, &mut hasher);
-            row.wrapped.hash(&mut hasher);
-            row.active_input.hash(&mut hasher);
-        }
+        self.transient_command_highlight_signature.hash(&mut hasher);
 
         self.command_marks.len().hash(&mut hasher);
         if !self.command_marks.is_empty() {
@@ -496,9 +642,10 @@ impl<H: 'static> TerminalElement<H> {
         }
         rotation_acc.hash(&mut hasher);
 
-        self.highlight_rules
-            .iter()
-            .any(|rule| rule.enabled)
+        self.compiled_rules
+            .as_deref()
+            .unwrap_or_default()
+            .is_empty()
             .hash(&mut hasher);
         self.transient_command_highlight.is_some().hash(&mut hasher);
         self.semantic_coloring.hash(&mut hasher);
@@ -577,7 +724,7 @@ impl<H: 'static> TerminalElement<H> {
             false.hash(&mut hasher);
         }
 
-        hasher.finish()
+        hasher
     }
 
     pub(super) fn cached_layout_for_bounds(
@@ -585,10 +732,21 @@ impl<H: 'static> TerminalElement<H> {
         bounds: Bounds<Pixels>,
     ) -> Arc<TerminalElementLayout> {
         let Some(cache) = &self.layout_cache else {
-            return Arc::new(self.base_layout_for_rows(self.visible_rows_for_bounds(bounds), None));
+            return Arc::new(self.base_layout_for_rows(
+                self.visible_rows_for_bounds(bounds),
+                None,
+                self.row_layout_style_hasher(),
+            ));
         };
         let visible_rows = self.visible_rows_for_bounds(bounds);
-        let frame_key = self.frame_layout_cache_key(&visible_rows);
+        let style = self.row_layout_style_hasher();
+        let dependencies = self.frame_layout_dependencies(&visible_rows, style.clone());
+        let frame_key_for = |signature: u64| {
+            let mut hasher = dependencies.clone();
+            signature.hash(&mut hasher);
+            hasher.finish()
+        };
+        let frame_key = frame_key_for(self.snapshot.lines.layout_signature(visible_rows.clone()));
         let mut cache = cache.borrow_mut();
         if let Some((cached_key, layout)) = &cache.last_frame
             && *cached_key == frame_key
@@ -609,7 +767,43 @@ impl<H: 'static> TerminalElement<H> {
             );
             return layout;
         }
-        let layout = Arc::new(self.base_layout_for_rows(visible_rows, Some(&mut cache)));
+        // Only patch a direct predecessor with identical non-text dependencies.
+        // Reads may skip frames; generation proximity alone is not sufficient.
+        let edit = self
+            .snapshot
+            .lines
+            .layout_edit(&visible_rows)
+            .filter(|(before, _)| {
+                self.row_timestamps.is_none()
+                    && self.rendered_images.is_empty()
+                    && cache.last_frame.as_ref().is_some_and(|(key, layout)| {
+                        *key == frame_key_for(*before)
+                            && layout.cached_rows.len() == visible_rows.len()
+                    })
+            });
+        let layout = if let Some((_, range)) = edit {
+            let patch = self.base_layout_for_rows(range.clone(), Some(&mut cache), style);
+            let (_, mut frame) = cache.last_frame.take().unwrap();
+            let layout = Arc::make_mut(&mut frame);
+            for row in patch.cached_rows {
+                let index = row.row;
+                layout.cached_rows[index] = row;
+            }
+            let replace = |dest: &mut Vec<TerminalRect>, items: Vec<TerminalRect>| {
+                dest.retain(|rect| !range.contains(&rect.row));
+                dest.extend(items);
+            };
+            replace(
+                &mut layout.highlight_backgrounds,
+                patch.highlight_backgrounds,
+            );
+            replace(&mut layout.highlight_underlines, patch.highlight_underlines);
+            replace(&mut layout.highlight_outlines, patch.highlight_outlines);
+            layout.command_mark_overlays = patch.command_mark_overlays;
+            frame
+        } else {
+            Arc::new(self.base_layout_for_rows(visible_rows, Some(&mut cache), style))
+        };
         if self.performance_metrics_enabled {
             cache.performance.text_frames_built += 1;
         }
@@ -624,7 +818,7 @@ impl<H: 'static> TerminalElement<H> {
         cache: &mut TerminalLayoutCache,
     ) -> (
         TerminalHighlightLayout,
-        Vec<(usize, Arc<TerminalLogicalHighlightLayout>)>,
+        Vec<(usize, Arc<TerminalHighlightLayout>)>,
     ) {
         let mut layout = TerminalHighlightLayout::empty();
         let mut cached = Vec::new();
@@ -638,7 +832,7 @@ impl<H: 'static> TerminalElement<H> {
                 layout
             } else {
                 // Classification is only needed when the visible layout cannot be reused.
-                let spans = self.snapshot.logical_context_for_row(logical_line.range.start)
+                let spans = logical_line.context.as_deref()
                     .filter(|_| self.semantic_coloring)
                     .map(|context| {
                         let role = semantic_role.unwrap_or(SemanticLineRole::Unknown);
@@ -652,11 +846,12 @@ impl<H: 'static> TerminalElement<H> {
                         )
                     });
                 cache.get_or_insert_highlight_with(key, self.performance_metrics_enabled, || {
-                    let line_layout = self.highlight_layout_for_rows_with_spans(
-                        logical_line.range.clone(),
+                    self.highlight_layout_for_rows_with_spans(
+                        logical_line,
+                        logical_line.range.start,
+                        semantic_role,
                         spans.as_deref().map(Vec::as_slice),
-                    );
-                    relative_highlight_layout(logical_line.range.start, line_layout)
+                    )
                 })
             };
             append_relative_highlight_layout(
@@ -664,9 +859,7 @@ impl<H: 'static> TerminalElement<H> {
                 &relative_layout,
                 &mut layout,
             );
-            if !relative_layout.foregrounds.is_empty() {
-                cached.push((logical_line.range.start, relative_layout));
-            }
+            cached.push((logical_line.range.start, relative_layout));
         }
 
         (layout, cached)
@@ -675,20 +868,22 @@ impl<H: 'static> TerminalElement<H> {
     fn highlight_layout_for_logical_lines(
         &self,
         logical_lines: &TerminalLogicalLineIndex,
+        roles: &FastHashMap<Range<usize>, SemanticLineRole>,
     ) -> TerminalHighlightLayout {
         let mut layout = TerminalHighlightLayout::empty();
         for logical_line in &logical_lines.lines {
-            let mut line_layout = self.highlight_layout_for_rows(logical_line.range.clone());
+            let mut line_layout = self.highlight_layout_for_rows_with_spans(
+                logical_line,
+                0,
+                roles.get(&logical_line.range).copied(),
+                None,
+            );
             layout.backgrounds.append(&mut line_layout.backgrounds);
             layout.underlines.append(&mut line_layout.underlines);
             layout.outlines.append(&mut line_layout.outlines);
             layout.foregrounds.extend(line_layout.foregrounds);
         }
         layout
-    }
-
-    fn highlight_layout_for_rows(&self, rows: Range<usize>) -> TerminalHighlightLayout {
-        self.highlight_layout_for_rows_with_spans(rows, None)
     }
 
     fn highlight_ui_colors(&self) -> (u32, u32) {
@@ -700,22 +895,41 @@ impl<H: 'static> TerminalElement<H> {
 
     fn highlight_layout_for_rows_with_spans(
         &self,
-        rows: Range<usize>,
+        line: &TerminalLogicalLine,
+        origin: usize,
+        role: Option<SemanticLineRole>,
         spans: Option<&[oxideterm_terminal_semantic::SemanticSpan]>,
     ) -> TerminalHighlightLayout {
         let (ui_error, ui_warning) = self.highlight_ui_colors();
-        let transient = self.transient_command_highlight.as_ref().map(|highlight| {
-            (
-                highlight,
-                rgba((ui_warning << 8) | TRANSIENT_COMMAND_HIGHLIGHT_ALPHA).into(),
-            )
+        let transient = self
+            .transient_command_highlight
+            .as_ref()
+            .filter(|_| line.transient)
+            .map(|highlight| {
+                (
+                    highlight,
+                    rgba((ui_warning << 8) | TRANSIENT_COMMAND_HIGHLIGHT_ALPHA).into(),
+                )
+            });
+        let mut layout = TerminalHighlightLayout::empty();
+        layout.origin = origin;
+        let custom = !self
+            .compiled_rules
+            .as_deref()
+            .unwrap_or_default()
+            .is_empty()
+            || transient.is_some();
+        let visible = (custom || (self.semantic_coloring && line.context.is_none())).then(|| {
+            build_line_with_context(&self.snapshot, line.range.clone(), line.context.as_deref())
         });
-        let mut layout = terminal_highlights_for_rows(
-            &self.snapshot,
-            &self.highlight_rules,
-            transient,
-            rows.clone(),
-        );
+        if custom && let Some(text) = visible.as_ref() {
+            append_highlights(
+                text,
+                self.compiled_rules.as_deref().unwrap_or_default(),
+                transient,
+                &mut layout,
+            );
+        }
         if self.semantic_coloring {
             let terminal_palette = self
                 .transition_colors
@@ -725,8 +939,10 @@ impl<H: 'static> TerminalElement<H> {
                 });
             append_terminal_semantics_with_palette(
                 &self.snapshot,
-                &self.command_marks,
-                rows,
+                role.unwrap_or(SemanticLineRole::Unknown),
+                line.range.clone(),
+                line.context.as_deref(),
+                visible.as_ref(),
                 terminal_palette,
                 ui_error,
                 ui_warning,
@@ -739,40 +955,6 @@ impl<H: 'static> TerminalElement<H> {
         layout
     }
 
-    fn cached_link_ranges_for_rows(
-        &self,
-        visible_rows: Range<usize>,
-        logical_lines: &TerminalLogicalLineIndex,
-        cache: &mut TerminalLayoutCache,
-    ) -> Vec<TerminalLinkRange> {
-        let mut ranges = Vec::new();
-        for line in &logical_lines.lines {
-            let start = line.range.start;
-            // Cache the complete wrapped range, including negative results.
-            // Clip only after mapping the cached offsets into this viewport.
-            let links = cache.get_or_insert_links_with(
-                line.link_key.clone(),
-                self.performance_metrics_enabled,
-                || {
-                    let mut links =
-                        persistent_link_ranges_for_rows(&self.snapshot, line.range.clone());
-                    for link in &mut links {
-                        link.row -= start;
-                    }
-                    links
-                },
-            );
-            ranges.extend(links.iter().filter_map(|link| {
-                let row = start + link.row;
-                visible_rows.contains(&row).then(|| TerminalLinkRange {
-                    row,
-                    ..link.clone()
-                })
-            }));
-        }
-        ranges
-    }
-
     pub(super) fn logical_highlight_cache_key_with_logical_line(
         &self,
         logical_line: &TerminalLogicalLine,
@@ -781,11 +963,13 @@ impl<H: 'static> TerminalElement<H> {
         let mut hasher = new_cache_key_hasher();
         self.snapshot.cols.hash(&mut hasher);
         self.highlight_rules_signature.hash(&mut hasher);
-        self.transient_command_highlight_signature.hash(&mut hasher);
+        if logical_line.transient {
+            self.transient_command_highlight_signature.hash(&mut hasher);
+        }
         // UI colors affect the cached line bands, not token classifications or row glyphs.
         if self.semantic_coloring {
             self.highlight_ui_colors().hash(&mut hasher);
-        } else if self.transient_command_highlight.is_some() {
+        } else if logical_line.transient {
             self.highlight_ui_colors().1.hash(&mut hasher);
         }
         self.hash_semantic_layout(logical_line.range.clone(), semantic_role, &mut hasher);
@@ -827,36 +1011,20 @@ impl<H: 'static> TerminalElement<H> {
             else {
                 break;
             };
-            let mut hasher = new_cache_key_hasher();
-            range.len().hash(&mut hasher);
-            self.snapshot.cols.hash(&mut hasher);
-            for row in self.snapshot.lines.get(range.clone()).unwrap_or(&[]) {
-                hash_row_content(row, &mut hasher);
-                row.active_input.hash(&mut hasher);
-            }
-            if let Some(context) = self.snapshot.logical_context_for_row(range.start) {
-                context.signature.hash(&mut hasher);
-                context.active_input.hash(&mut hasher);
-                context.mapping_signature.hash(&mut hasher);
-            }
-            let link_key = TerminalLogicalLinkCacheKey {
-                signature: hasher.finish(),
-            };
-            if let Some(highlight) = &self.transient_command_highlight {
-                logical_line_overlaps_transient_output(&self.snapshot, range.clone(), highlight)
-                    .hash(&mut hasher);
-            }
+            let mut line = TerminalLogicalLine::new(&self.snapshot, range.clone());
+            line.transient = self
+                .transient_command_highlight
+                .as_ref()
+                .is_some_and(|highlight| {
+                    logical_line_overlaps_transient_output(&self.snapshot, range.clone(), highlight)
+                });
             let line_index = lines.len();
             let mapped_start = range.start.max(visible_rows.start);
             let mapped_end = range.end.min(visible_rows.end);
             for mapped_row in mapped_start..mapped_end {
                 line_for_visible_row[mapped_row - visible_rows.start] = line_index;
             }
-            lines.push(TerminalLogicalLine {
-                range: range.clone(),
-                link_key,
-                signature: hasher.finish(),
-            });
+            lines.push(line);
             row_index = range.end.max(row_index + 1);
         }
 
@@ -896,15 +1064,17 @@ impl<H: 'static> TerminalElement<H> {
         // the same logical line for each physical row in the viewport.
         for line in &logical_lines.lines {
             let classify = || {
-                semantic_line_role_for_rows(&self.snapshot, &self.command_marks, line.range.clone())
+                crate::semantic::semantic_role_with_context(
+                    &self.snapshot,
+                    &self.command_marks,
+                    line.range.clone(),
+                    line.context.as_deref(),
+                )
             };
-            let role = if let Some(cache) = cache.as_deref_mut().filter(|_| {
-                !self.command_marks.is_empty()
-                    && self
-                        .snapshot
-                        .logical_context_for_row(line.range.start)
-                        .is_none()
-            }) {
+            let role = if let Some(cache) = cache
+                .as_deref_mut()
+                .filter(|_| !self.command_marks.is_empty() && line.context.is_none())
+            {
                 let active_input = self
                     .snapshot
                     .lines
@@ -927,77 +1097,22 @@ impl<H: 'static> TerminalElement<H> {
     }
 }
 
-fn relative_highlight_layout(
-    start_row: usize,
-    layout: TerminalHighlightLayout,
-) -> TerminalLogicalHighlightLayout {
-    TerminalLogicalHighlightLayout {
-        backgrounds: relative_highlight_rects(start_row, layout.backgrounds),
-        underlines: relative_highlight_rects(start_row, layout.underlines),
-        outlines: relative_highlight_rects(start_row, layout.outlines),
-        foregrounds: layout
-            .foregrounds
-            .into_iter()
-            .filter_map(|((row, col), color)| {
-                row.checked_sub(start_row)
-                    .map(|row_offset| ((row_offset, col), color))
-            })
-            .collect(),
-    }
-}
-
-fn relative_highlight_rects(
-    start_row: usize,
-    rects: Vec<TerminalRect>,
-) -> Vec<TerminalRowOffsetRect> {
-    rects
-        .into_iter()
-        .filter_map(|rect| {
-            rect.row
-                .checked_sub(start_row)
-                .map(|row_offset| TerminalRowOffsetRect {
-                    row_offset,
-                    col: rect.col,
-                    cells: rect.cells,
-                    color: rect.color,
-                })
-        })
-        .collect()
-}
-
 fn append_relative_highlight_layout(
     start_row: usize,
-    relative: &TerminalLogicalHighlightLayout,
+    cached: &TerminalHighlightLayout,
     layout: &mut TerminalHighlightLayout,
 ) {
-    layout.backgrounds.extend(
-        relative
-            .backgrounds
-            .iter()
-            .map(|rect| absolute_highlight_rect(start_row, rect)),
-    );
-    layout.underlines.extend(
-        relative
-            .underlines
-            .iter()
-            .map(|rect| absolute_highlight_rect(start_row, rect)),
-    );
-    layout.outlines.extend(
-        relative
-            .outlines
-            .iter()
-            .map(|rect| absolute_highlight_rect(start_row, rect)),
-    );
-}
-
-fn absolute_highlight_rect(start_row: usize, rect: &TerminalRowOffsetRect) -> TerminalRect {
-    TerminalRect {
-        row: start_row + rect.row_offset,
-        col: rect.col,
-        cells: rect.cells,
-        color: rect.color,
-        powerline_cutout: None,
-    }
+    let mapped = |rect: &TerminalRect| TerminalRect {
+        row: start_row + (rect.row - cached.origin),
+        ..rect.clone()
+    };
+    layout
+        .backgrounds
+        .extend(cached.backgrounds.iter().map(mapped));
+    layout
+        .underlines
+        .extend(cached.underlines.iter().map(mapped));
+    layout.outlines.extend(cached.outlines.iter().map(mapped));
 }
 
 fn hash_highlight_rules(rules: &[TerminalHighlightRule], hasher: &mut impl Hasher) {

@@ -591,6 +591,36 @@ fn cached_foreground_colors_survive_a_mixed_hit_and_miss_frame() {
             );
         }
     }
+    // The lowercase expansion of U+0130 must not shift the two matches.
+    view.snapshot.lines[1] = row_with_text_and_cursor(1, "İaA", 3);
+    view = view.transient_command_highlight(Some(TransientCommandHighlight {
+        command_id: "command".into(),
+        query: "a".into(),
+        case_sensitive: false,
+        output_start_global_line: 1,
+        output_end_global_line: Some(1),
+    }));
+    let marked = view.layout_for_rows(0..2, Some(&mut cache));
+    let mut cells = marked
+        .highlight_backgrounds
+        .iter()
+        .filter(|rect| rect.row == 1)
+        .flat_map(|rect| rect.col..rect.col + rect.cells)
+        .collect::<Vec<_>>();
+    cells.sort_unstable();
+    assert_eq!(cells, [1, 2]);
+    view = view.transient_command_highlight(None);
+    let cleared = view.layout_for_rows(0..2, Some(&mut cache));
+    assert!(Arc::ptr_eq(
+        &marked.cached_rows[0].layout,
+        &cleared.cached_rows[0].layout
+    ));
+    assert!(
+        cleared
+            .highlight_backgrounds
+            .iter()
+            .all(|rect| rect.row != 1)
+    );
 }
 
 #[test]
@@ -991,6 +1021,50 @@ fn frame_layout_cache_reuses_unchanged_frames_and_invalidates_on_layout_changes(
     cache.borrow_mut().clear();
     let after_clear = view.cached_layout_for_bounds(bounds);
     assert!(!Arc::ptr_eq(&edited, &after_clear));
+
+    // A sparse edit must keep the old frame readable and must not carry
+    // an earlier frame forward if a producer update skipped painting.
+    let mut terminal = crate::tests::emulator(16, 6);
+    let _ = terminal.feed_bytes(b"keep\r\nold\r\ntail\x1b[2;1H");
+    let mut pane = element(terminal.snapshot())
+        .layout_cache(Rc::new(RefCell::new(TerminalLayoutCache::default())));
+    let bounds = Bounds::new(point(px(0.), px(0.)), size(px(320.), px(400.)));
+    let original = pane.cached_layout_for_bounds(bounds);
+    let _ = terminal.feed_bytes(b"new");
+    pane.snapshot = terminal.incremental_snapshot(&pane.snapshot);
+    assert_eq!(
+        pane.snapshot
+            .lines
+            .layout_edit(&(0..6))
+            .map(|(_, rows)| rows),
+        Some(1..2)
+    );
+    let current = pane.cached_layout_for_bounds(bounds);
+    assert_eq!(
+        original.cached_rows[1].layout.text_runs[0].text.as_ref(),
+        "old"
+    );
+    assert_eq!(
+        current.cached_rows[1].layout.text_runs[0].text.as_ref(),
+        "new"
+    );
+    assert!(Arc::ptr_eq(
+        &original.cached_rows[0].layout,
+        &current.cached_rows[0].layout
+    ));
+    let _ = terminal.feed_bytes(b"\x1b[1;1Hmark");
+    let skipped = terminal.incremental_snapshot(&pane.snapshot);
+    let _ = terminal.feed_bytes(b"\x1b[3;1HDONE");
+    pane.snapshot = terminal.incremental_snapshot(&skipped);
+    let latest = pane.cached_layout_for_bounds(bounds);
+    assert_eq!(
+        latest.cached_rows[0].layout.text_runs[0].text.as_ref(),
+        "mark"
+    );
+    assert_eq!(
+        latest.cached_rows[2].layout.text_runs[0].text.as_ref(),
+        "DONE"
+    );
 }
 
 #[test]

@@ -147,6 +147,27 @@ fn active_input_paths_are_hidden_while_completed_output_paths_remain_visible() {
             .collect::<Vec<_>>(),
         vec![(3, "./completed.log")]
     );
+    let mut cache = crate::element::TerminalLayoutCache::default();
+    assert!(
+        cache
+            .link_at(&snapshot, 0, 4, Some(is_archive_path))
+            .is_none()
+    );
+    assert!(cache.link_at(&snapshot, 3, 2, None).is_none());
+    assert_eq!(
+        cache
+            .link_at(&snapshot, 3, 2, Some(is_archive_path))
+            .unwrap()
+            .target
+            .as_ref(),
+        "./completed.log"
+    );
+    snapshot.lines[3].active_input = true;
+    assert!(
+        cache
+            .link_at(&snapshot, 3, 2, Some(is_archive_path))
+            .is_none()
+    );
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -374,10 +395,20 @@ fn wrapped_url_after_resize_and_viewport_scroll_preserves_full_target_and_cache_
         "continuation row of wrapped URL should be underlined"
     );
 
+    assert_eq!(
+        cache
+            .borrow_mut()
+            .link_at(&resized, 1, 3, None)
+            .unwrap()
+            .target
+            .as_ref(),
+        expected_url
+    );
     let mut broken = resized;
     broken.lines[0].cells_mut()[0].ch = 'x';
     broken.lines[0].refresh_signature();
     broken.logical_context.clear();
+    assert!(cache.borrow_mut().link_at(&broken, 1, 3, None).is_none());
     let after_layout = TerminalElement::<()>::new(
         broken,
         None,

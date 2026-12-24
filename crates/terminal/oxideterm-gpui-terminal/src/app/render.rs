@@ -926,6 +926,7 @@ impl Render for TerminalPane {
             command_mark_ui_visible,
             self.command_fold_marker_rotations(now),
         )
+        .layout_cache(self.layout_cache.clone())
         .highlight_rules(self.preferences.highlight_rules.clone())
         .transient_command_highlight(
             self.command_context_highlighting_enabled
@@ -972,8 +973,7 @@ impl Render for TerminalPane {
             view.selection_spans_for_display(view.selection.filter(|_| self.has_selection()))
         }))
         .performance_metrics_enabled(performance_metrics_enabled)
-        .command_mark_gutter_width(self.command_mark_gutter_width())
-        .layout_cache(self.layout_cache.clone());
+        .command_mark_gutter_width(self.command_mark_gutter_width());
         let terminal_element = match display_hits {
             Some((hits, selected)) => terminal_element.display_search_matches(hits, selected),
             None => terminal_element,

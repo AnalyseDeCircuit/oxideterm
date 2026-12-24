@@ -993,7 +993,40 @@ fn reconcile_snapshot_line_ids_from_sources(
     previous_sources: &[&TerminalSnapshot],
     next_line_id: &mut u64,
 ) {
-    if snapshot.lines.iter().all(|row| row.line_id != 0) {
+    let Some(missing) = snapshot.lines.iter().position(|row| row.line_id == 0) else {
+        return;
+    };
+    // A one-row scroll normally exposes just the last row. Resolve that
+    // single identity without building two viewport maps and a used-ID set.
+    if let [previous] = previous_sources
+        && snapshot.lines[missing + 1..]
+            .iter()
+            .all(|row| row.line_id != 0)
+    {
+        let next = &snapshot.lines[missing];
+        let moved = (next.source_id != 0)
+            .then(|| {
+                previous
+                    .lines
+                    .iter()
+                    .rev()
+                    .find(|old| old.line_id != 0 && old.source_id == next.source_id)
+            })
+            .flatten()
+            .filter(|old| old.absolute_line > next.absolute_line);
+        let inherited = moved
+            .or_else(|| {
+                previous
+                    .lines
+                    .iter()
+                    .rev()
+                    .find(|old| old.line_id != 0 && old.absolute_line == next.absolute_line)
+                    .filter(|old| old.source_id == next.source_id)
+            })
+            .map(|old| old.line_id)
+            .filter(|id| !snapshot.lines.iter().any(|row| row.line_id == *id));
+        snapshot.lines[missing].line_id =
+            inherited.unwrap_or_else(|| take_snapshot_line_id(next_line_id));
         return;
     }
 
