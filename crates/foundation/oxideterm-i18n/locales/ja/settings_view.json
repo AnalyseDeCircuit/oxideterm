@@ -2374,6 +2374,8 @@
       "format_undo": "元に戻す",
       "format_redo": "やり直す",
       "format_heading": "見出し",
+      "format_list": "リスト",
+      "format_insert": "挿入",
       "format_bold": "太字",
       "format_italic": "斜体",
       "format_strike": "取り消し線",

@@ -2374,6 +2374,8 @@
       "format_undo": "Rückgängig",
       "format_redo": "Wiederholen",
       "format_heading": "Überschrift",
+      "format_list": "Liste",
+      "format_insert": "Einfügen",
       "format_bold": "Fett",
       "format_italic": "Kursiv",
       "format_strike": "Durchgestrichen",

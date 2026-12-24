@@ -1,7 +1,25 @@
 use super::*;
 use oxideterm_gpui_editor::{EditorScrollAnchor, EditorScrollOrigin, EditorViewportChanged};
 use oxideterm_gpui_markdown::scroll_sync::SourceAnchor;
-use oxideterm_gpui_ui::ScrollableElement;
+use oxideterm_gpui_ui::{
+    ScrollableElement,
+    context_menu::{
+        clamp_context_menu_position, context_menu_action, context_menu_event_boundary,
+        context_menu_item_height_estimate, context_menu_separator_height_estimate,
+    },
+    dropdown_menu::{
+        DropdownMenuItemKind, dropdown_menu_content, dropdown_menu_item,
+        dropdown_menu_item_with_icon, dropdown_menu_separator, dropdown_menu_shortcut,
+    },
+    modal::{TAURI_POPOVER_LAYER_PRIORITY, overlay_content_boundary, popover_backdrop},
+    select::select_anchor_probe,
+};
+
+const KNOWLEDGE_FORMAT_MENU_GAP: f32 = 4.0;
+const KNOWLEDGE_FORMAT_MENU_VIEWPORT_PADDING: f32 = 8.0;
+const KNOWLEDGE_FORMAT_HEADING_MENU_WIDTH: f32 = 180.0;
+const KNOWLEDGE_FORMAT_LIST_MENU_WIDTH: f32 = 184.0;
+const KNOWLEDGE_FORMAT_INSERT_MENU_WIDTH: f32 = 196.0;
 
 impl KnowledgeDocumentEditor {
     pub fn set_cache_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
@@ -9,6 +27,9 @@ impl KnowledgeDocumentEditor {
             return;
         }
         self.cache_visible = visible;
+        if !visible {
+            self.format_menu = None;
+        }
         self.sync_render_caches(cx);
     }
 
@@ -31,7 +52,7 @@ impl KnowledgeDocumentEditor {
     pub(super) fn render_source_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
         div()
             .w_full()
-            .h(px(self.tokens.metrics.ui_button_lg_height))
+            .h(px(KNOWLEDGE_FORMAT_TOOLBAR_HEIGHT))
             .flex_none()
             .min_w_0()
             .overflow_x_scrollbar()
@@ -43,126 +64,77 @@ impl KnowledgeDocumentEditor {
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(px(4.0))
-                    .px(px(16.0))
+                    .gap(px(2.0))
+                    .px(px(12.0))
                     .child(self.render_format_button(
                         "knowledge-format-undo",
-                        KnowledgeFormatGlyph::Icon(LucideIcon::RotateCcw),
+                        LucideIcon::Undo2,
                         self.labels.format_undo.clone(),
                         KnowledgeFormatAction::Undo,
                         cx,
                     ))
                     .child(self.render_format_button(
                         "knowledge-format-redo",
-                        KnowledgeFormatGlyph::Icon(LucideIcon::RefreshCw),
+                        LucideIcon::Redo2,
                         self.labels.format_redo.clone(),
                         KnowledgeFormatAction::Redo,
                         cx,
                     ))
                     .child(self.render_format_separator())
-                    .child(self.render_format_button(
-                        "knowledge-format-heading-1",
-                        KnowledgeFormatGlyph::Text("H1"),
-                        format!("{} 1", self.labels.format_heading),
-                        KnowledgeFormatAction::Heading(1),
-                        cx,
-                    ))
-                    .child(self.render_format_button(
-                        "knowledge-format-heading-2",
-                        KnowledgeFormatGlyph::Text("H2"),
-                        format!("{} 2", self.labels.format_heading),
-                        KnowledgeFormatAction::Heading(2),
-                        cx,
-                    ))
-                    .child(self.render_format_button(
-                        "knowledge-format-heading-3",
-                        KnowledgeFormatGlyph::Text("H3"),
-                        format!("{} 3", self.labels.format_heading),
-                        KnowledgeFormatAction::Heading(3),
-                        cx,
-                    ))
-                    .child(self.render_format_button(
-                        "knowledge-format-heading-4",
-                        KnowledgeFormatGlyph::Text("H4"),
-                        format!("{} 4", self.labels.format_heading),
-                        KnowledgeFormatAction::Heading(4),
-                        cx,
-                    ))
-                    .child(self.render_format_button(
-                        "knowledge-format-heading-5",
-                        KnowledgeFormatGlyph::Text("H5"),
-                        format!("{} 5", self.labels.format_heading),
-                        KnowledgeFormatAction::Heading(5),
-                        cx,
-                    ))
-                    .child(self.render_format_button(
-                        "knowledge-format-heading-6",
-                        KnowledgeFormatGlyph::Text("H6"),
-                        format!("{} 6", self.labels.format_heading),
-                        KnowledgeFormatAction::Heading(6),
+                    .child(self.render_format_dropdown_trigger(
+                        "knowledge-format-heading-menu",
+                        KnowledgeFormatMenu::Heading,
+                        LucideIcon::Heading,
+                        self.labels.format_heading.clone(),
                         cx,
                     ))
                     .child(self.render_format_separator())
                     .child(self.render_format_button(
                         "knowledge-format-bold",
-                        KnowledgeFormatGlyph::Text("B"),
+                        LucideIcon::Bold,
                         self.labels.format_bold.clone(),
                         KnowledgeFormatAction::Bold,
                         cx,
                     ))
                     .child(self.render_format_button(
                         "knowledge-format-italic",
-                        KnowledgeFormatGlyph::Text("I"),
+                        LucideIcon::Italic,
                         self.labels.format_italic.clone(),
                         KnowledgeFormatAction::Italic,
                         cx,
                     ))
                     .child(self.render_format_button(
                         "knowledge-format-strike",
-                        KnowledgeFormatGlyph::Text("S"),
+                        LucideIcon::Strikethrough,
                         self.labels.format_strike.clone(),
                         KnowledgeFormatAction::Strike,
                         cx,
                     ))
                     .child(self.render_format_button(
                         "knowledge-format-code",
-                        KnowledgeFormatGlyph::Text("<>"),
+                        LucideIcon::Code,
                         self.labels.format_inline_code.clone(),
                         KnowledgeFormatAction::InlineCode,
                         cx,
                     ))
                     .child(self.render_format_separator())
+                    .child(self.render_format_dropdown_trigger(
+                        "knowledge-format-list-menu",
+                        KnowledgeFormatMenu::List,
+                        LucideIcon::List,
+                        self.labels.format_list.clone(),
+                        cx,
+                    ))
                     .child(self.render_format_button(
                         "knowledge-format-quote",
-                        KnowledgeFormatGlyph::Text("”"),
+                        LucideIcon::Quote,
                         self.labels.format_quote.clone(),
                         KnowledgeFormatAction::Quote,
                         cx,
                     ))
                     .child(self.render_format_button(
-                        "knowledge-format-bullets",
-                        KnowledgeFormatGlyph::Text("•"),
-                        self.labels.format_bullet_list.clone(),
-                        KnowledgeFormatAction::BulletList,
-                        cx,
-                    ))
-                    .child(self.render_format_button(
-                        "knowledge-format-ordered",
-                        KnowledgeFormatGlyph::Text("1."),
-                        self.labels.format_ordered_list.clone(),
-                        KnowledgeFormatAction::OrderedList,
-                        cx,
-                    ))
-                    .child(self.render_format_button(
-                        "knowledge-format-task",
-                        KnowledgeFormatGlyph::Icon(LucideIcon::ListChecks),
-                        self.labels.format_task_list.clone(),
-                        KnowledgeFormatAction::TaskList,
-                        cx,
-                    ))
-                    .child(self.render_format_button(
                         "knowledge-format-code-block",
-                        KnowledgeFormatGlyph::Icon(LucideIcon::Code2),
+                        LucideIcon::SquareCode,
                         self.labels.format_code_block.clone(),
                         KnowledgeFormatAction::CodeBlock,
                         cx,
@@ -170,49 +142,306 @@ impl KnowledgeDocumentEditor {
                     .child(self.render_format_separator())
                     .child(self.render_format_button(
                         "knowledge-format-link",
-                        KnowledgeFormatGlyph::Icon(LucideIcon::Link2),
+                        LucideIcon::Link2,
                         self.labels.format_link.clone(),
                         KnowledgeFormatAction::Link,
                         cx,
                     ))
                     .child(self.render_format_button(
                         "knowledge-format-image",
-                        KnowledgeFormatGlyph::Icon(LucideIcon::Image),
+                        LucideIcon::Image,
                         self.labels.format_image.clone(),
                         KnowledgeFormatAction::Image,
                         cx,
                     ))
-                    .child(self.render_format_button(
-                        "knowledge-format-table",
-                        KnowledgeFormatGlyph::Icon(LucideIcon::FileSpreadsheet),
-                        self.labels.format_table.clone(),
-                        KnowledgeFormatAction::Table,
-                        cx,
-                    ))
-                    .child(self.render_format_button(
-                        "knowledge-format-horizontal-rule",
-                        KnowledgeFormatGlyph::Text("—"),
-                        self.labels.format_horizontal_rule.clone(),
-                        KnowledgeFormatAction::HorizontalRule,
-                        cx,
-                    ))
-                    .child(self.render_format_separator())
-                    .child(self.render_format_button(
-                        "knowledge-format-inline-math",
-                        KnowledgeFormatGlyph::Text("$"),
-                        self.labels.format_inline_math.clone(),
-                        KnowledgeFormatAction::InlineMath,
-                        cx,
-                    ))
-                    .child(self.render_format_button(
-                        "knowledge-format-display-math",
-                        KnowledgeFormatGlyph::Text("$$"),
-                        self.labels.format_display_math.clone(),
-                        KnowledgeFormatAction::DisplayMath,
+                    .child(self.render_format_dropdown_trigger(
+                        "knowledge-format-insert-menu",
+                        KnowledgeFormatMenu::Insert,
+                        LucideIcon::Plus,
+                        self.labels.format_insert.clone(),
                         cx,
                     )),
             )
             .into_any_element()
+    }
+
+    fn render_format_dropdown_trigger(
+        &self,
+        id: &'static str,
+        menu: KnowledgeFormatMenu,
+        icon: LucideIcon,
+        tooltip: String,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tokens = self.tokens;
+        let open = self.format_menu == Some(menu);
+        let icon_color = rgb(if open {
+            tokens.ui.accent
+        } else {
+            tokens.ui.text_muted
+        });
+        let hover_bg = if open {
+            rgba((tokens.ui.accent << 8) | 0x24)
+        } else {
+            rgba((tokens.ui.bg_hover << 8) | 0x99)
+        };
+        let surface = cx.entity().downgrade();
+        let trigger = div()
+            .id(id)
+            .h(px(KNOWLEDGE_FORMAT_BUTTON_SIZE))
+            .px(px(5.0))
+            .rounded(px(tokens.radii.sm))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(2.0))
+            .cursor_pointer()
+            .role(gpui::Role::Button)
+            .aria_label(tooltip.clone())
+            .when(open, |button| {
+                button.bg(rgba((tokens.ui.accent << 8) | 0x1a))
+            })
+            .hover(move |style| style.bg(hover_bg))
+            .tooltip(move |_window, cx| {
+                oxideterm_gpui_ui::tooltip::tooltip_view(tokens, tooltip.clone(), None, cx)
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _event, _window, cx| {
+                    this.toggle_format_menu(menu, cx);
+                    cx.stop_propagation();
+                }),
+            )
+            .child(
+                svg()
+                    .path(icon.path())
+                    .size(px(KNOWLEDGE_FORMAT_ICON_SIZE))
+                    .text_color(icon_color),
+            )
+            .child(
+                svg()
+                    .path(LucideIcon::ChevronDown.path())
+                    .size(px(10.0))
+                    .text_color(icon_color),
+            );
+
+        // Keep trigger bounds warm so each dropdown anchors accurately on first click.
+        select_anchor_probe(menu.anchor_id(), trigger, move |anchor, _window, cx| {
+            let _ = surface.update(cx, |this, cx| {
+                let slot = &mut this.format_menu_anchors[menu.index()];
+                if slot.replace(anchor) != Some(anchor) && this.format_menu == Some(menu) {
+                    cx.notify();
+                }
+            });
+        })
+        .into_any_element()
+    }
+
+    pub(super) fn render_format_menu_overlay(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let menu = self.format_menu?;
+        if !self.is_markdown || self.mode == KnowledgeEditorMode::Preview {
+            return None;
+        }
+        let anchor = self.format_menu_anchors[menu.index()]?;
+        let item_h = context_menu_item_height_estimate(&self.tokens);
+        let sep_h = context_menu_separator_height_estimate(&self.tokens);
+        let pad = self.tokens.metrics.ui_menu_padding * 2.0;
+
+        let (width, estimated_height, content, motion_id) = match menu {
+            KnowledgeFormatMenu::Heading => (
+                KNOWLEDGE_FORMAT_HEADING_MENU_WIDTH,
+                item_h * 6.0 + pad + 4.0,
+                self.render_heading_format_menu(cx),
+                "knowledge-format-heading-popover",
+            ),
+            KnowledgeFormatMenu::List => (
+                KNOWLEDGE_FORMAT_LIST_MENU_WIDTH,
+                item_h * 3.0 + pad + 4.0,
+                self.render_list_format_menu(cx),
+                "knowledge-format-list-popover",
+            ),
+            KnowledgeFormatMenu::Insert => (
+                KNOWLEDGE_FORMAT_INSERT_MENU_WIDTH,
+                item_h * 4.0 + sep_h + pad + 4.0,
+                self.render_insert_format_menu(cx),
+                "knowledge-format-insert-popover",
+            ),
+        };
+
+        let viewport = window.viewport_size();
+        let placement = clamp_context_menu_position(
+            f32::from(anchor.bounds.left()),
+            f32::from(anchor.bounds.bottom()) + KNOWLEDGE_FORMAT_MENU_GAP,
+            f32::from(viewport.width),
+            f32::from(viewport.height),
+            width,
+            estimated_height,
+            KNOWLEDGE_FORMAT_MENU_VIEWPORT_PADDING,
+        );
+
+        Some(
+            popover_backdrop()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _event, window, cx| {
+                        this.close_format_menu(window, cx);
+                        cx.stop_propagation();
+                    }),
+                )
+                .child(
+                    gpui::deferred(
+                        gpui::anchored()
+                            .anchor(gpui::Corner::TopLeft)
+                            .position(gpui::point(px(placement.x), px(placement.y)))
+                            .position_mode(gpui::AnchoredPositionMode::Window)
+                            .child(oxideterm_gpui_ui::motion::popover_zoom_enter(
+                                &self.tokens,
+                                motion_id,
+                                div().child(overlay_content_boundary(content)),
+                                -4.0,
+                                gpui::point(0.5, 0.0),
+                            )),
+                    )
+                    .with_priority(TAURI_POPOVER_LAYER_PRIORITY),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn render_heading_format_menu(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let mut content = context_menu_event_boundary(
+            dropdown_menu_content(&self.tokens).w(px(KNOWLEDGE_FORMAT_HEADING_MENU_WIDTH)),
+        );
+        for level in 1..=6u8 {
+            let label = format!("{} {level}", self.labels.format_heading);
+            let marker = "#".repeat(usize::from(level));
+            let row = dropdown_menu_item(
+                &self.tokens,
+                label,
+                DropdownMenuItemKind::Plain,
+                false,
+                false,
+            )
+            .font_weight(match level {
+                1 | 2 => gpui::FontWeight::SEMIBOLD,
+                3 | 4 => gpui::FontWeight::MEDIUM,
+                _ => gpui::FontWeight::NORMAL,
+            })
+            .child(dropdown_menu_shortcut(&self.tokens, marker));
+            content = content.child(context_menu_action(
+                row,
+                false,
+                false,
+                cx.listener(move |this, _event, window, cx| {
+                    this.apply_format_action(KnowledgeFormatAction::Heading(level), window, cx);
+                    cx.stop_propagation();
+                }),
+            ));
+        }
+        content
+    }
+
+    fn render_list_format_menu(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let items = [
+            (
+                LucideIcon::List,
+                self.labels.format_bullet_list.clone(),
+                "-",
+                KnowledgeFormatAction::BulletList,
+            ),
+            (
+                LucideIcon::ListOrdered,
+                self.labels.format_ordered_list.clone(),
+                "1.",
+                KnowledgeFormatAction::OrderedList,
+            ),
+            (
+                LucideIcon::ListChecks,
+                self.labels.format_task_list.clone(),
+                "[ ]",
+                KnowledgeFormatAction::TaskList,
+            ),
+        ];
+        let mut content = context_menu_event_boundary(
+            dropdown_menu_content(&self.tokens).w(px(KNOWLEDGE_FORMAT_LIST_MENU_WIDTH)),
+        );
+        for (icon, label, hint, action) in items {
+            let row = dropdown_menu_item_with_icon(&self.tokens, icon.path(), label, false, false)
+                .child(dropdown_menu_shortcut(&self.tokens, hint));
+            content = content.child(context_menu_action(
+                row,
+                false,
+                false,
+                cx.listener(move |this, _event, window, cx| {
+                    this.apply_format_action(action, window, cx);
+                    cx.stop_propagation();
+                }),
+            ));
+        }
+        content
+    }
+
+    fn render_insert_format_menu(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let mut content = context_menu_event_boundary(
+            dropdown_menu_content(&self.tokens).w(px(KNOWLEDGE_FORMAT_INSERT_MENU_WIDTH)),
+        );
+        let render_item = |icon: LucideIcon,
+                           label: String,
+                           hint: Option<&'static str>,
+                           action: KnowledgeFormatAction,
+                           cx: &mut Context<Self>| {
+            let mut row =
+                dropdown_menu_item_with_icon(&self.tokens, icon.path(), label, false, false);
+            if let Some(hint) = hint {
+                row = row.child(dropdown_menu_shortcut(&self.tokens, hint));
+            }
+            context_menu_action(
+                row,
+                false,
+                false,
+                cx.listener(move |this, _event, window, cx| {
+                    this.apply_format_action(action, window, cx);
+                    cx.stop_propagation();
+                }),
+            )
+        };
+
+        content = content
+            .child(render_item(
+                LucideIcon::Table,
+                self.labels.format_table.clone(),
+                None,
+                KnowledgeFormatAction::Table,
+                cx,
+            ))
+            .child(render_item(
+                LucideIcon::Minus,
+                self.labels.format_horizontal_rule.clone(),
+                Some("---"),
+                KnowledgeFormatAction::HorizontalRule,
+                cx,
+            ))
+            .child(dropdown_menu_separator(&self.tokens))
+            .child(render_item(
+                LucideIcon::Sigma,
+                self.labels.format_inline_math.clone(),
+                Some("$"),
+                KnowledgeFormatAction::InlineMath,
+                cx,
+            ))
+            .child(render_item(
+                LucideIcon::Sigma,
+                self.labels.format_display_math.clone(),
+                Some("$$"),
+                KnowledgeFormatAction::DisplayMath,
+                cx,
+            ));
+        content
     }
     pub(super) fn initialize_preview(
         &mut self,

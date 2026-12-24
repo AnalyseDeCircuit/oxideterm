@@ -2374,6 +2374,8 @@
       "format_undo": "Deshacer",
       "format_redo": "Rehacer",
       "format_heading": "Encabezado",
+      "format_list": "Lista",
+      "format_insert": "Insertar",
       "format_bold": "Negrita",
       "format_italic": "Cursiva",
       "format_strike": "Tachado",

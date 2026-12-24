@@ -2374,6 +2374,8 @@
       "format_undo": "撤销",
       "format_redo": "重做",
       "format_heading": "标题",
+      "format_list": "列表",
+      "format_insert": "插入",
       "format_bold": "粗体",
       "format_italic": "斜体",
       "format_strike": "删除线",

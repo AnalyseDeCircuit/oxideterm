@@ -2374,6 +2374,8 @@
       "format_undo": "실행 취소",
       "format_redo": "다시 실행",
       "format_heading": "제목",
+      "format_list": "목록",
+      "format_insert": "삽입",
       "format_bold": "굵게",
       "format_italic": "기울임꼴",
       "format_strike": "취소선",

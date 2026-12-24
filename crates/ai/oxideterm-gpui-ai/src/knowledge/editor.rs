@@ -15,6 +15,7 @@ use oxideterm_gpui_ui::{
     ToolbarButtonOptions,
     button::{ButtonRadius, ButtonVariant, IconButtonOptions, icon_button},
     icons::LucideIcon,
+    select::{OverlayAnchor, SelectAnchorId},
 };
 use oxideterm_theme::ThemeTokens;
 
@@ -23,6 +24,9 @@ mod preview;
 const KNOWLEDGE_PREVIEW_PADDING: f32 = 24.0;
 const KNOWLEDGE_MODE_BUTTON_SIZE: f32 = 26.0;
 const KNOWLEDGE_MODE_ICON_SIZE: f32 = 14.0;
+const KNOWLEDGE_FORMAT_TOOLBAR_HEIGHT: f32 = 32.0;
+const KNOWLEDGE_FORMAT_BUTTON_SIZE: f32 = 24.0;
+const KNOWLEDGE_FORMAT_ICON_SIZE: f32 = 14.0;
 const KNOWLEDGE_AUTOSAVE_DELAY: Duration = Duration::from_millis(1_200);
 const KNOWLEDGE_INDEX_STATE_POLL_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -86,10 +90,29 @@ fn knowledge_format_wrap(action: KnowledgeFormatAction) -> Option<(&'static str,
     }
 }
 
-#[derive(Clone, Copy)]
-enum KnowledgeFormatGlyph {
-    Text(&'static str),
-    Icon(LucideIcon),
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum KnowledgeFormatMenu {
+    Heading,
+    List,
+    Insert,
+}
+
+impl KnowledgeFormatMenu {
+    fn index(self) -> usize {
+        match self {
+            Self::Heading => 0,
+            Self::List => 1,
+            Self::Insert => 2,
+        }
+    }
+
+    fn anchor_id(self) -> SelectAnchorId {
+        match self {
+            Self::Heading => SelectAnchorId::KnowledgeFormatHeading,
+            Self::List => SelectAnchorId::KnowledgeFormatList,
+            Self::Insert => SelectAnchorId::KnowledgeFormatInsert,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -114,6 +137,8 @@ pub struct KnowledgeEditorLabels {
     format_undo: String,
     format_redo: String,
     format_heading: String,
+    format_list: String,
+    format_insert: String,
     format_bold: String,
     format_italic: String,
     format_strike: String,
@@ -168,6 +193,8 @@ impl KnowledgeEditorLabels {
             format_undo: i18n.t("settings_view.knowledge.format_undo"),
             format_redo: i18n.t("settings_view.knowledge.format_redo"),
             format_heading: i18n.t("settings_view.knowledge.format_heading"),
+            format_list: i18n.t("settings_view.knowledge.format_list"),
+            format_insert: i18n.t("settings_view.knowledge.format_insert"),
             format_bold: i18n.t("settings_view.knowledge.format_bold"),
             format_italic: i18n.t("settings_view.knowledge.format_italic"),
             format_strike: i18n.t("settings_view.knowledge.format_strike"),
@@ -263,6 +290,8 @@ pub struct KnowledgeDocumentEditor {
     preview_leads: bool,
     pending_preview_anchor: Option<oxideterm_gpui_markdown::scroll_sync::SourceAnchor>,
     _viewport_subscription: Option<Subscription>,
+    format_menu: Option<KnowledgeFormatMenu>,
+    format_menu_anchors: [Option<OverlayAnchor>; 3],
 }
 
 impl KnowledgeDocumentEditor {
@@ -438,6 +467,8 @@ impl KnowledgeDocumentEditor {
             preview_leads: false,
             pending_preview_anchor: None,
             _viewport_subscription: None,
+            format_menu: None,
+            format_menu_anchors: [None; 3],
         }
     }
 
@@ -513,6 +544,7 @@ impl KnowledgeDocumentEditor {
 
     fn set_mode(&mut self, mode: KnowledgeEditorMode, window: &mut Window, cx: &mut Context<Self>) {
         if self.mode != mode {
+            self.format_menu = None;
             self.mode = mode;
             self.sync_render_caches(cx);
             self.editor.update(cx, |editor, _cx| {
@@ -798,7 +830,13 @@ impl KnowledgeDocumentEditor {
             .into_any_element()
     }
 
-    fn apply_format_action(&mut self, action: KnowledgeFormatAction, cx: &mut Context<Self>) {
+    fn apply_format_action(
+        &mut self,
+        action: KnowledgeFormatAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.format_menu = None;
         let editor = match self.mode {
             KnowledgeEditorMode::Source | KnowledgeEditorMode::Split => Some(self.editor.clone()),
             KnowledgeEditorMode::Preview => None,
@@ -835,57 +873,65 @@ impl KnowledgeDocumentEditor {
             KnowledgeFormatAction::OrderedList => editor.prefix_selected_lines_external("1. ", cx),
             KnowledgeFormatAction::TaskList => editor.prefix_selected_lines_external("- [ ] ", cx),
         });
+        window.focus(&self.editor.read(cx).focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    fn toggle_format_menu(&mut self, menu: KnowledgeFormatMenu, cx: &mut Context<Self>) {
+        self.format_menu = if self.format_menu == Some(menu) {
+            None
+        } else {
+            Some(menu)
+        };
+        cx.notify();
+    }
+
+    fn close_format_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.format_menu.take().is_none() {
+            return false;
+        }
+        if self.mode != KnowledgeEditorMode::Preview {
+            window.focus(&self.editor.read(cx).focus_handle(cx), cx);
+        }
+        cx.notify();
+        true
     }
 
     fn render_format_button(
         &self,
         id: &'static str,
-        glyph: KnowledgeFormatGlyph,
+        icon: LucideIcon,
         tooltip: String,
         action: KnowledgeFormatAction,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let tokens = self.tokens;
-        let (label, icon, show_label) = match glyph {
-            KnowledgeFormatGlyph::Text(label) => (label.to_string(), None, true),
-            KnowledgeFormatGlyph::Icon(icon) => (
-                String::new(),
-                Some(
-                    svg()
-                        .path(icon.path())
-                        .size(px(15.0))
-                        .text_color(rgb(self.tokens.ui.text_muted))
-                        .into_any_element(),
-                ),
-                false,
-            ),
-        };
-        let mut options = ToolbarButtonOptions::compact_text_min_width(
-            ButtonVariant::Ghost,
-            ButtonRadius::Sm,
-            28.0,
-            30.0,
-            6.0,
-            self.tokens.metrics.ui_text_sm,
-        );
-        options.show_label = show_label;
-        options.text_color = Some(rgb(self.tokens.ui.text_muted));
-        options.hover_text_color = Some(rgb(self.tokens.ui.text));
-        oxideterm_gpui_ui::toolbar_button(&self.tokens, label, icon, options)
-            .id(id)
-            .flex_none()
-            .cursor_pointer()
-            .tooltip(move |_window, cx| {
-                oxideterm_gpui_ui::tooltip::tooltip_view(tokens, tooltip.clone(), None, cx)
-            })
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |surface, _event, _window, cx| {
-                    surface.apply_format_action(action, cx);
-                    cx.stop_propagation();
-                }),
-            )
-            .into_any_element()
+        let options =
+            IconButtonOptions::opaque_toolbar(KNOWLEDGE_FORMAT_BUTTON_SIZE, ButtonRadius::Sm);
+        icon_button(
+            &tokens,
+            svg()
+                .path(icon.path())
+                .size(px(KNOWLEDGE_FORMAT_ICON_SIZE))
+                .text_color(rgb(tokens.ui.text_muted))
+                .into_any_element(),
+            options,
+        )
+        .id(id)
+        .flex_none()
+        .role(gpui::Role::Button)
+        .aria_label(tooltip.clone())
+        .tooltip(move |_window, cx| {
+            oxideterm_gpui_ui::tooltip::tooltip_view(tokens, tooltip.clone(), None, cx)
+        })
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |surface, _event, window, cx| {
+                surface.apply_format_action(action, window, cx);
+                cx.stop_propagation();
+            }),
+        )
+        .into_any_element()
     }
 
     fn render_format_separator(&self) -> AnyElement {
@@ -893,7 +939,7 @@ impl KnowledgeDocumentEditor {
             &self.tokens,
             oxideterm_gpui_ui::separator::SeparatorOrientation::Vertical,
         )
-        .h(px(18.0))
+        .h(px(14.0))
         .mx(px(4.0))
         .flex_none()
         .into_any_element()
@@ -903,7 +949,7 @@ impl KnowledgeDocumentEditor {
 impl EventEmitter<KnowledgeDocumentEditorEvent> for KnowledgeDocumentEditor {}
 
 impl Render for KnowledgeDocumentEditor {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let source = self.mode != KnowledgeEditorMode::Preview;
         let preview = self.mode != KnowledgeEditorMode::Source;
         let conflict = matches!(self.save_state, KnowledgeDocumentSaveState::Conflict);
@@ -920,6 +966,7 @@ impl Render for KnowledgeDocumentEditor {
             options = options.with_source_path(path);
         }
         let preview_id = format!("knowledge-document-preview-{}", self.document_id);
+        let format_menu_overlay = self.render_format_menu_overlay(window, cx);
         div()
             .size_full()
             .min_w_0()
@@ -927,6 +974,14 @@ impl Render for KnowledgeDocumentEditor {
             .flex()
             .flex_col()
             .overflow_hidden()
+            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if this.format_menu.is_some()
+                    && event.keystroke.key.eq_ignore_ascii_case("escape")
+                    && this.close_format_menu(window, cx)
+                {
+                    cx.stop_propagation();
+                }
+            }))
             .child(
                 div()
                     .h(px(self.tokens.metrics.ui_button_lg_height))
@@ -1148,6 +1203,7 @@ impl Render for KnowledgeDocumentEditor {
                         ),
                     ),
             )
+            .when_some(format_menu_overlay, |root, overlay| root.child(overlay))
     }
 }
 

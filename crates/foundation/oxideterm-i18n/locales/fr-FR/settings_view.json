@@ -2374,6 +2374,8 @@
       "format_undo": "Annuler",
       "format_redo": "Rétablir",
       "format_heading": "Titre",
+      "format_list": "Liste",
+      "format_insert": "Insérer",
       "format_bold": "Gras",
       "format_italic": "Italique",
       "format_strike": "Barré",

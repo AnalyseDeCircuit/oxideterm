@@ -34,6 +34,7 @@ lucide_assets! {
     "battery-full.svg" => BATTERY_FULL,
     "bell.svg" => BELL,
     "bluetooth.svg" => BLUETOOTH,
+    "bold.svg" => BOLD,
     "book-open.svg" => BOOK_OPEN,
     "bot.svg" => BOT,
     "brain.svg" => BRAIN,
@@ -48,6 +49,7 @@ lucide_assets! {
     "circle.svg" => CIRCLE,
     "clock.svg" => CLOCK,
     "cloud.svg" => CLOUD,
+    "code.svg" => CODE,
     "code-2.svg" => CODE_2,
     "container.svg" => CONTAINER,
     "copy.svg" => COPY,
@@ -88,12 +90,14 @@ lucide_assets! {
     "gpu.svg" => GPU,
     "hash.svg" => HASH,
     "hard-drive.svg" => HARD_DRIVE,
+    "heading.svg" => HEADING,
     "help-circle.svg" => HELP_CIRCLE,
     "history.svg" => HISTORY,
     "home.svg" => HOME,
     "image.svg" => IMAGE,
     "info.svg" => INFO,
     "inbox.svg" => INBOX,
+    "italic.svg" => ITALIC,
     "key.svg" => KEY,
     "key-round.svg" => KEY_ROUND,
     "keyboard.svg" => KEYBOARD,
@@ -105,8 +109,11 @@ lucide_assets! {
     "lock.svg" => LOCK,
     "message-square.svg" => MESSAGE_SQUARE,
     "list-tree.svg" => LIST_TREE,
+    "list.svg" => LIST,
     "list-checks.svg" => LIST_CHECKS,
     "list-filter.svg" => LIST_FILTER,
+    "list-ordered.svg" => LIST_ORDERED,
+    "minus.svg" => MINUS,
     "more-horizontal.svg" => MORE_HORIZONTAL,
     "more-vertical.svg" => MORE_VERTICAL,
     "monitor.svg" => MONITOR,
@@ -126,7 +133,9 @@ lucide_assets! {
     "plus.svg" => PLUS,
     "power.svg" => POWER,
     "puzzle.svg" => PUZZLE,
+    "quote.svg" => QUOTE,
     "radio.svg" => RADIO,
+    "redo-2.svg" => REDO_2,
     "refresh-ccw.svg" => REFRESH_CCW,
     "refresh-cw.svg" => REFRESH_CW,
     "rotate-ccw.svg" => ROTATE_CCW,
@@ -142,17 +151,22 @@ lucide_assets! {
     "shield-check.svg" => SHIELD_CHECK,
     "shield-off.svg" => SHIELD_OFF,
     "shield-question.svg" => SHIELD_QUESTION,
+    "sigma.svg" => SIGMA,
     "sparkles.svg" => SPARKLES,
+    "square-code.svg" => SQUARE_CODE,
     "square-split-horizontal.svg" => SQUARE_SPLIT_HORIZONTAL,
     "square-split-vertical.svg" => SQUARE_SPLIT_VERTICAL,
     "square.svg" => SQUARE,
     "square-activity.svg" => SQUARE_ACTIVITY,
     "star.svg" => STAR,
     "circle-stop.svg" => CIRCLE_STOP,
+    "strikethrough.svg" => STRIKETHROUGH,
     "sun.svg" => SUN,
+    "table.svg" => TABLE,
     "terminal.svg" => TERMINAL,
     "thermometer.svg" => THERMOMETER,
     "trash-2.svg" => TRASH_2,
+    "undo-2.svg" => UNDO_2,
     "upload.svg" => UPLOAD,
     "user-round.svg" => USER_ROUND,
     "wifi.svg" => WIFI,
@@ -348,3 +362,17 @@ const SHIELD_ALERT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24"
 const SHIELD_CHECK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>"#;
 const CIRCLE_STOP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><rect width="6" height="6" x="9" y="9"/></svg>"#;
 const WRENCH: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94z"/></svg>"#;
+const BOLD: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12h9a4 4 0 0 1 0 8H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h7a4 4 0 0 1 0 8"/></svg>"#;
+const CODE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>"#;
+const HEADING: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12h12"/><path d="M6 20V4"/><path d="M18 20V4"/></svg>"#;
+const ITALIC: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" x2="10" y1="4" y2="4"/><line x1="14" x2="5" y1="20" y2="20"/><line x1="15" x2="9" y1="4" y2="20"/></svg>"#;
+const LIST: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/></svg>"#;
+const LIST_ORDERED: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 12h11"/><path d="M10 18h11"/><path d="M10 6h11"/><path d="M4 10h2"/><path d="M4 6h1v4"/><path d="M6 18H4c0-1 2-2 2-3s-1-1.5-2-1"/></svg>"#;
+const MINUS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/></svg>"#;
+const QUOTE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"/><path d="M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"/></svg>"#;
+const REDO_2: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13"/></svg>"#;
+const SIGMA: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 7V5a1 1 0 0 0-1-1H6.5a.5.5 0 0 0-.4.8l4.5 6a2 2 0 0 1 0 2.4l-4.5 6a.5.5 0 0 0 .4.8H17a1 1 0 0 0 1-1v-2"/></svg>"#;
+const SQUARE_CODE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 9.5 8 12l2 2.5"/><path d="m14 9.5 2 2.5-2 2.5"/><rect width="18" height="18" x="3" y="3" rx="2"/></svg>"#;
+const STRIKETHROUGH: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4H9a3 3 0 0 0-2.83 4"/><path d="M14 12a4 4 0 0 1 0 8H6"/><line x1="4" x2="20" y1="12" y2="12"/></svg>"#;
+const TABLE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/></svg>"#;
+const UNDO_2: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>"#;

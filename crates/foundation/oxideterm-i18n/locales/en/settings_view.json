@@ -2374,6 +2374,8 @@
       "format_undo": "Undo",
       "format_redo": "Redo",
       "format_heading": "Heading",
+      "format_list": "List",
+      "format_insert": "Insert",
       "format_bold": "Bold",
       "format_italic": "Italic",
       "format_strike": "Strikethrough",
