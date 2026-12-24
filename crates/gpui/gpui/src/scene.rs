@@ -678,6 +678,47 @@ impl Scene {
             bounds.intersect(&effective_mask.bounds) == bounds
         });
         let glyph_opacity = opacity.clamp(0.0, 1.0);
+        // A homogeneous run draws in insertion order (stable atlas sort).
+        // Grouping its bounds is conservative for all subsequent primitives.
+        let group = if fully_visible
+            && self.scale_stack.is_empty()
+            && batch.polychrome.is_empty()
+            && !self
+                .visibility_groups
+                .iter()
+                .any(|g| g.orders.end == u32::MAX)
+        {
+            let (glyphs, kind, start) = if batch.subpixel.is_empty() {
+                (
+                    &batch.monochrome,
+                    PrimitiveKind::MonochromeSprite,
+                    self.monochrome_sprites.len(),
+                )
+            } else {
+                (
+                    &batch.subpixel,
+                    PrimitiveKind::SubpixelSprite,
+                    self.subpixel_sprites.len(),
+                )
+            };
+            (glyphs.len() >= 4
+                && (batch.monochrome.is_empty() || batch.subpixel.is_empty())
+                && glyphs
+                    .iter()
+                    .all(|g| g.tile.texture_id == glyphs[0].tile.texture_id))
+            .then(|| {
+                (
+                    start,
+                    self.primitive_bounds.insert(
+                        batch.bounds().unwrap() + origin,
+                        kind,
+                        kind.max_shared_kind(),
+                    ),
+                )
+            })
+        } else {
+            None
+        };
         for glyph in &batch.monochrome {
             let color = color_override.unwrap_or(glyph.color);
             let mut sprite = MonochromeSprite {
@@ -705,10 +746,15 @@ impl Scene {
                 }
                 clipped
             };
-            sprite.order = self.primitive_bounds.insert(
-                clipped_bounds,
-                PrimitiveKind::MonochromeSprite,
-                PrimitiveKind::MonochromeSprite.max_shared_kind(),
+            sprite.order = group.map_or_else(
+                || {
+                    self.primitive_bounds.insert(
+                        clipped_bounds,
+                        PrimitiveKind::MonochromeSprite,
+                        PrimitiveKind::MonochromeSprite.max_shared_kind(),
+                    )
+                },
+                |(_, order)| order,
             );
             self.monochrome_sprites.push(sprite);
         }
@@ -739,10 +785,15 @@ impl Scene {
                 }
                 clipped
             };
-            sprite.order = self.primitive_bounds.insert(
-                clipped_bounds,
-                PrimitiveKind::SubpixelSprite,
-                PrimitiveKind::SubpixelSprite.max_shared_kind(),
+            sprite.order = group.map_or_else(
+                || {
+                    self.primitive_bounds.insert(
+                        clipped_bounds,
+                        PrimitiveKind::SubpixelSprite,
+                        PrimitiveKind::SubpixelSprite.max_shared_kind(),
+                    )
+                },
+                |(_, order)| order,
             );
             self.subpixel_sprites.push(sprite);
         }
@@ -775,6 +826,7 @@ impl Scene {
         }
         self.paint_operations
             .push(PaintOperation::PreparedGlyphBatch {
+                instance_start: group.map(|(start, _)| start),
                 batch,
                 origin,
                 content_mask,
@@ -811,20 +863,77 @@ impl Scene {
                     self.insert_braille_batch(strips.clone(), *origin, *content_mask, *color);
                 }
                 PaintOperation::PreparedGlyphBatch {
+                    instance_start,
                     batch,
                     origin,
                     content_mask,
                     opacity,
                     enhance_glyph_edges,
                     color_override,
-                } => self.insert_prepared_glyph_batch_with_color(
-                    batch.clone(),
-                    *origin,
-                    *content_mask,
-                    *opacity,
-                    *enhance_glyph_edges,
-                    *color_override,
-                ),
+                } => {
+                    if let Some(start) = *instance_start
+                        && self.scale_stack.is_empty()
+                        && !self
+                            .visibility_groups
+                            .iter()
+                            .any(|g| g.orders.end == u32::MAX)
+                    {
+                        // Reuse expanded instances, not an extra per-pane texture
+                        // or a duplicate glyph buffer. Only draw order is local.
+                        self.flush_layers();
+                        let bounds = batch.bounds().unwrap() + *origin;
+                        let next = if batch.subpixel.is_empty() {
+                            let kind = PrimitiveKind::MonochromeSprite;
+                            let order =
+                                self.primitive_bounds
+                                    .insert(bounds, kind, kind.max_shared_kind());
+                            let next = self.monochrome_sprites.len();
+                            let src = &prev_scene.monochrome_sprites
+                                [start..start + batch.monochrome.len()];
+                            self.monochrome_sprites.extend_from_slice(src);
+                            if src[0].order != order {
+                                for sprite in &mut self.monochrome_sprites[next..] {
+                                    sprite.order = order;
+                                }
+                            }
+                            next
+                        } else {
+                            let kind = PrimitiveKind::SubpixelSprite;
+                            let order =
+                                self.primitive_bounds
+                                    .insert(bounds, kind, kind.max_shared_kind());
+                            let next = self.subpixel_sprites.len();
+                            let src =
+                                &prev_scene.subpixel_sprites[start..start + batch.subpixel.len()];
+                            self.subpixel_sprites.extend_from_slice(src);
+                            if src[0].order != order {
+                                for sprite in &mut self.subpixel_sprites[next..] {
+                                    sprite.order = order;
+                                }
+                            }
+                            next
+                        };
+                        self.paint_operations
+                            .push(PaintOperation::PreparedGlyphBatch {
+                                instance_start: Some(next),
+                                batch: batch.clone(),
+                                origin: *origin,
+                                content_mask: *content_mask,
+                                opacity: *opacity,
+                                enhance_glyph_edges: *enhance_glyph_edges,
+                                color_override: *color_override,
+                            });
+                    } else {
+                        self.insert_prepared_glyph_batch_with_color(
+                            batch.clone(),
+                            *origin,
+                            *content_mask,
+                            *opacity,
+                            *enhance_glyph_edges,
+                            *color_override,
+                        );
+                    }
+                }
                 PaintOperation::BeginVisibility(hidden) => self.begin_visibility(hidden.clone()),
                 PaintOperation::EndVisibility => self.end_visibility(),
                 PaintOperation::StartLayer => self.push_layer(),
@@ -840,12 +949,16 @@ impl Scene {
         sort_in_place(&mut self.quads, keys, |quad| (quad.order, 0));
         self.paths.sort_by_key(|path| path.order);
         sort_in_place(&mut self.underlines, keys, |underline| (underline.order, 0));
-        sort_in_place(&mut self.monochrome_sprites, keys, |sprite| {
+        if sort_in_place(&mut self.monochrome_sprites, keys, |sprite| {
             (sprite.order, sprite.tile.texture_id.index)
-        });
-        sort_in_place(&mut self.subpixel_sprites, keys, |sprite| {
+        }) {
+            self.remap_instances(keys, false);
+        }
+        if sort_in_place(&mut self.subpixel_sprites, keys, |sprite| {
             (sprite.order, sprite.tile.texture_id.index)
-        });
+        }) {
+            self.remap_instances(keys, true);
+        }
         sort_in_place(&mut self.polychrome_sprites, keys, |sprite| {
             (sprite.order, sprite.tile.texture_id.index)
         });
@@ -896,6 +1009,20 @@ impl Scene {
             .retain(|native_view| first_painted.contains(&(native_view.id, native_view.hitbox_id)));
     }
 
+    fn remap_instances(&mut self, keys: &[(u64, u32)], subpixel: bool) {
+        for op in &mut self.paint_operations {
+            if let PaintOperation::PreparedGlyphBatch {
+                batch,
+                instance_start: Some(start),
+                ..
+            } = op
+                && subpixel != batch.subpixel.is_empty()
+            {
+                *start = keys[*start].0 as usize;
+            }
+        }
+    }
+
     #[cfg_attr(
         all(
             any(target_os = "linux", target_os = "freebsd"),
@@ -939,9 +1066,9 @@ fn sort_in_place<T: Copy>(
     primitives: &mut [T],
     keys: &mut Vec<(u64, u32)>,
     key: impl Fn(&T) -> (u32, u32),
-) {
+) -> bool {
     if primitives.is_sorted_by_key(&key) {
-        return;
+        return false;
     }
     keys.clear();
     keys.extend(primitives.iter().enumerate().map(|(index, primitive)| {
@@ -949,6 +1076,12 @@ fn sort_in_place<T: Copy>(
         ((major as u64) << 32 | minor as u64, index as u32)
     }));
     keys.sort_unstable();
+
+    // The sort key is dead; retain the inverse permutation in its storage.
+    for target in 0..keys.len() {
+        let source = keys[target].1 as usize;
+        keys[source].0 = target as u64;
+    }
 
     // `keys[target].1` is the source index for `target`. Follow each cycle of that
     // permutation, marking visited slots by pointing them at themselves.
@@ -969,6 +1102,7 @@ fn sort_in_place<T: Copy>(
             target = source;
         }
     }
+    true
 }
 
 /// The depth step between consecutive quads in a frame with `quad_count` quads.
@@ -1043,6 +1177,7 @@ pub(crate) enum PaintOperation {
         color: crate::Hsla,
     },
     PreparedGlyphBatch {
+        instance_start: Option<usize>,
         batch: Arc<PreparedGlyphBatch>,
         origin: Point<ScaledPixels>,
         content_mask: ContentMask<ScaledPixels>,
@@ -2780,6 +2915,43 @@ mod tests {
         replayed.replay(0..scene.len(), &scene);
         assert_eq!(replayed.monochrome_sprites[0].color, expected);
         assert_eq!(replayed.subpixel_sprites[0].color, expected);
+    }
+
+    #[test]
+    fn prepared_glyph_batch_replay_uses_sorted_source_and_new_layer_order() {
+        let mut scene = Scene::default();
+        for (x, atlas) in [(0., 2), (50., 1)] {
+            let mut bounds = full_bounds();
+            bounds.size.width = sp(8.);
+            let mut glyph = prepared_monochrome_glyph(bounds);
+            glyph.tile.texture_id.index = atlas;
+            scene.insert_prepared_glyph_batch(
+                Arc::new(PreparedGlyphBatch {
+                    monochrome: vec![glyph; 4],
+                    ..Default::default()
+                }),
+                point(sp(x), sp(0.)),
+                mask(),
+                0.5,
+                GlyphEdgeEnhancement::None,
+            );
+        }
+        scene.finish();
+        assert_eq!(scene.monochrome_sprites[0].tile.texture_id.index, 1);
+        let mut replayed = Scene::default();
+        replayed.raise_order_floor();
+        replayed.raise_order_floor();
+        replayed.replay(0..1, &scene);
+        assert_eq!(
+            replayed
+                .monochrome_sprites
+                .iter()
+                .map(|s| s.tile.texture_id.index)
+                .collect::<Vec<_>>(),
+            [2; 4]
+        );
+        assert_eq!(replayed.monochrome_sprites[0].bounds.origin.x, sp(0.));
+        assert!(replayed.monochrome_sprites[0].order > scene.monochrome_sprites[4].order);
     }
 
     #[test]

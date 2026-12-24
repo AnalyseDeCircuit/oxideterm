@@ -544,6 +544,13 @@ Only use this for balanced, static paint. The caller validates geometry,
 colors, text and interaction damage and keeps its own input handling live.
 Images, callbacks, cursor visibility and animated paths stay outside segments.
 
+Fully visible, unscaled monochrome or subpixel runs on one atlas texture
+can share a conservative bounds-tree entry. The scene retains the first
+instance index, remapped through the stable sort. Replay copies the contiguous
+instances from the preceding scene and recomputes draw order. Mixed textures,
+clipped runs, transforms and visibility groups use normal glyph insertion.
+No second instance store, render target or platform shader changes are needed.
+
 The terminal view's split-pane scene regression checks the actual clipped
 underline and row paint/replay counts across hover, leave and text edits.
 
