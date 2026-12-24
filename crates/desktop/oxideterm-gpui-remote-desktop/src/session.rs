@@ -51,6 +51,7 @@ mod interaction;
 mod lifecycle;
 mod panel;
 mod public_mcp;
+mod special_keys;
 mod spice;
 mod tunnel;
 mod vendor_files;
@@ -62,6 +63,7 @@ pub use input::{DesktopShortcutMatcher, desktop_shortcut_matches};
 pub use interaction::remote_desktop_keyboard_capture;
 pub use panel::{DesktopWindowAction, RemoteDesktopPanelAppearance, RemoteDesktopPanelView};
 pub use public_mcp::RemoteDesktopPublicClipboardSnapshot;
+use special_keys::*;
 use spice::RemoteDesktopSpiceRuntimeState;
 use vendor_files::*;
 
@@ -402,6 +404,9 @@ pub struct RemoteDesktopSessionEntity {
     automatic_reconnect_task: Option<Task<()>>,
     window_handle: AnyWindowHandle,
     resize_anchor: Option<oxideterm_gpui_ui::select::OverlayAnchor>,
+    pub(super) keys_anchor: Option<oxideterm_gpui_ui::select::OverlayAnchor>,
+    pub(super) keys_menu: RemoteDesktopKeysMenuState,
+    keys_menu_escape_held: bool,
     last_viewport_size: Option<RemoteDesktopSize>,
     last_sent_resize: Option<RemoteDesktopResizeRequestState>,
     last_viewport_scale_factor: Option<u32>,
@@ -506,6 +511,9 @@ impl RemoteDesktopSessionEntity {
             automatic_reconnect_task: None,
             window_handle,
             resize_anchor: None,
+            keys_anchor: None,
+            keys_menu: RemoteDesktopKeysMenuState::default(),
+            keys_menu_escape_held: false,
             last_viewport_size: None,
             last_sent_resize: None,
             last_viewport_scale_factor: None,

@@ -43,6 +43,20 @@ impl RemoteDesktopSessionEntity {
         matcher: DesktopShortcutMatcher,
         cx: &mut Context<Self>,
     ) {
+        if self.keys_menu.open {
+            if event.keystroke.key == "escape" {
+                self.close_keys_menu(cx);
+                self.keys_menu_escape_held = true;
+            }
+            return;
+        }
+        // Dismissal owns the repeats and key-up even after the menu disappears.
+        if self.keys_menu_escape_held && event.keystroke.key == "escape" {
+            if event.is_held {
+                return;
+            }
+            self.keys_menu_escape_held = false;
+        }
         self.interrupt_gesture();
         if self.pointer_is_captured() && event.keystroke.key == "escape" {
             // The grab locks the local pointer, so Escape is reserved to release it.
@@ -74,6 +88,12 @@ impl RemoteDesktopSessionEntity {
         overrides: &serde_json::Map<String, serde_json::Value>,
         matcher: DesktopShortcutMatcher,
     ) {
+        if event.keystroke.key == "escape" && std::mem::take(&mut self.keys_menu_escape_held) {
+            return;
+        }
+        if self.keys_menu.open {
+            return;
+        }
         self.interrupt_gesture();
         if !desktop_shortcut_matches(&event.keystroke, "remoteDesktop.paste", overrides, matcher)
             && !desktop_shortcut_matches(&event.keystroke, "remoteDesktop.copy", overrides, matcher)
@@ -463,8 +483,12 @@ impl RemoteDesktopSessionEntity {
     }
 
     pub fn sync_modifiers(&mut self, modifiers: gpui::Modifiers) {
-        self.interrupt_gesture();
         let next = RemoteDesktopModifierState::from_gpui(modifiers);
+        // GPUI reports modifiers separately. Only allow clearing prior remote state for a chord.
+        if self.keys_menu.open && next != RemoteDesktopModifierState::default() {
+            return;
+        }
+        self.interrupt_gesture();
         let previous = std::mem::replace(&mut self.last_input_modifiers, next);
         if previous == next {
             return;
@@ -475,6 +499,9 @@ impl RemoteDesktopSessionEntity {
     }
 
     pub fn sync_lock_keys(&mut self, capslock: gpui::Capslock) {
+        if self.keys_menu.open {
+            return;
+        }
         let previous = self.last_lock_keys;
         let next = remote_desktop_lock_keys_with_capslock(previous, capslock);
         self.last_lock_keys = Some(next);
@@ -840,6 +867,173 @@ mod clipboard_tests {
         fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
             div()
         }
+    }
+
+    fn keyboard_session(
+        cx: &mut TestAppContext,
+        protocol: RemoteDesktopProtocol,
+    ) -> (
+        Entity<RemoteDesktopSessionEntity>,
+        mpsc::Receiver<RemoteDesktopHelperRequest>,
+    ) {
+        let window = cx.add_window(|_, _| ClipboardTestWindow);
+        let (tx, rx) = mpsc::channel();
+        // SPICE has no bundled preview. Only the session's request channel runs here.
+        use oxideterm_remote_desktop::builtin_preview_provider_manifest;
+        let provider = match protocol {
+            RemoteDesktopProtocol::Spice => RemoteDesktopProviderManifest {
+                protocol,
+                id: protocol.provider_id().into(),
+                ..builtin_preview_provider_manifest(RemoteDesktopProtocol::Rdp).unwrap()
+            },
+            _ => builtin_preview_provider_manifest(protocol).unwrap(),
+        };
+        let session = cx.new(|_| {
+            let mut session = RemoteDesktopSessionEntity::new(
+                TabId(73),
+                preview_remote_desktop_profile(protocol),
+                provider,
+                None,
+                PathBuf::new(),
+                RemoteDesktopFrameDeliverySlot::new(),
+                window.into(),
+            );
+            session.worker = Some(RemoteDesktopWorkerOwner::new(tx, thread::spawn(|| {})));
+            session.state.apply_event(RemoteDesktopHelperEvent::Status {
+                status: RemoteDesktopSessionStatus::Connected,
+                message: None,
+            });
+            session
+        });
+        (session, rx)
+    }
+
+    #[gpui::test]
+    fn send_keys_isolates_chords_and_rejects_unavailable_input(cx: &mut TestAppContext) {
+        use RemoteDesktopKeyState::{Pressed, Released};
+        use RemoteDesktopProtocol::{Rdp, Spice, Vnc};
+        use RemoteDesktopSessionStatus::{Connecting, Disconnected, Failed, Idle, Reconnecting};
+
+        let key = |code: &str, state, ctrl, alt| RemoteDesktopHelperRequest::Key {
+            key: RemoteDesktopKey {
+                code: code.into(),
+                text: None,
+                ctrl,
+                alt,
+                shift: false,
+                meta: false,
+            },
+            state,
+        };
+        let preset = SPECIAL_KEY_PRESETS
+            .iter()
+            .find(|p| p.id == "ctrl_alt_del")
+            .unwrap();
+        for protocol in [Vnc, Rdp, Spice] {
+            let (session, rx) = keyboard_session(cx, protocol);
+            session.update(cx, |session, _| {
+                session.sync_modifiers(gpui::Modifiers {
+                    shift: true,
+                    ..Default::default()
+                });
+                session.keys_menu.toggle();
+                assert!(!session.send_key_chord(&[]));
+                assert!(!session.send_key_chord(&["ControlLeft", "Unknown"]));
+                session.profile.read_only = true;
+                assert!(!session.send_key_chord(preset.codes));
+                session.profile.read_only = false;
+                assert_eq!(
+                    rx.try_iter().collect::<Vec<_>>(),
+                    [key("ShiftLeft", Pressed, false, false)],
+                    "{protocol:?}: rejected input must not release local modifiers"
+                );
+
+                assert!(session.send_key_chord(preset.codes));
+                assert_eq!(
+                    rx.try_iter().collect::<Vec<_>>(),
+                    [
+                        key("ShiftLeft", Released, false, false),
+                        key("ControlLeft", Pressed, true, false),
+                        key("AltLeft", Pressed, true, true),
+                        key("Delete", Pressed, true, true),
+                        key("Delete", Released, true, true),
+                        key("AltLeft", Released, true, false),
+                        key("ControlLeft", Released, false, false),
+                    ],
+                    "{protocol:?}"
+                );
+                assert_eq!(
+                    session.last_input_modifiers,
+                    RemoteDesktopModifierState::default()
+                );
+
+                assert_eq!(session.send_key_chord(&["Pause"]), protocol == Vnc);
+                if protocol == Vnc {
+                    assert_eq!(
+                        rx.try_iter().collect::<Vec<_>>(),
+                        [
+                            key("Pause", Pressed, false, false),
+                            key("Pause", Released, false, false)
+                        ]
+                    );
+                } else {
+                    assert!(rx.try_recv().is_err(), "{protocol:?}: Pause leaked");
+                }
+                for status in [Idle, Connecting, Disconnected, Reconnecting, Failed] {
+                    session.state.apply_event(RemoteDesktopHelperEvent::Status {
+                        status,
+                        message: None,
+                    });
+                    assert!(
+                        !session.send_key_chord(preset.codes),
+                        "{protocol:?} {status:?}"
+                    );
+                    assert!(rx.try_recv().is_err(), "{protocol:?} {status:?}");
+                }
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn send_keys_menu_blocks_keyboard_and_consumes_escape_dismissal(cx: &mut TestAppContext) {
+        let (session, rx) = keyboard_session(cx, RemoteDesktopProtocol::Vnc);
+        session.update(cx, |session, cx| {
+            let overrides = serde_json::Map::new();
+            let down = |key: &str| KeyDownEvent {
+                keystroke: gpui::Keystroke::parse(key).unwrap(),
+                is_held: false,
+                prefer_character_input: false,
+            };
+            session.keys_menu.toggle();
+            session
+                .keys_menu
+                .set_page(RemoteDesktopKeysMenuPage::Custom);
+            session.sync_modifiers(gpui::Modifiers {
+                shift: true,
+                ..Default::default()
+            });
+            session.sync_lock_keys(gpui::Capslock { on: true });
+            for name in ["a", "escape"] {
+                let event = down(name);
+                session.forward_key_down(&event, &overrides, test_shortcut, cx);
+                session.forward_key_up(
+                    &KeyUpEvent {
+                        keystroke: event.keystroke,
+                    },
+                    &overrides,
+                    test_shortcut,
+                );
+                assert_eq!(session.keys_menu.open, name != "escape");
+                assert!(rx.try_recv().is_err(), "menu leaked input for {name}");
+            }
+            assert_eq!(session.keys_menu.page, RemoteDesktopKeysMenuPage::Main);
+            session.forward_key_down(&down("escape"), &overrides, test_shortcut, cx);
+            assert!(matches!(
+                rx.try_recv().unwrap(),
+                RemoteDesktopHelperRequest::Key { key, state: RemoteDesktopKeyState::Pressed }
+                    if key.code == "escape"
+            ));
+        });
     }
 
     #[gpui::test]

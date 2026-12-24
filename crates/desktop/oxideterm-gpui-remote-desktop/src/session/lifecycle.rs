@@ -46,6 +46,7 @@ impl RemoteDesktopSessionEntity {
             self.provider = provider;
             true
         } else {
+            self.reset_keys_menu();
             self.state.apply_event(RemoteDesktopHelperEvent::Status {
                 status: RemoteDesktopSessionStatus::Disconnected,
                 message: None,
@@ -141,6 +142,7 @@ impl RemoteDesktopSessionEntity {
         if window_changed {
             self.clipboard_activation = None;
             self.resize_anchor = None;
+            self.reset_keys_menu();
         }
         if window_changed && let Some(worker_wake) = self.worker_wake.as_ref() {
             // A wake may have targeted the old window during handoff. Store
@@ -150,6 +152,7 @@ impl RemoteDesktopSessionEntity {
     }
 
     pub(super) fn shutdown_worker(&mut self) {
+        self.reset_keys_menu();
         self.audio_routing_lease.release();
         self.interrupt_gesture();
         self.last_synced_clipboard = None;
@@ -717,6 +720,9 @@ impl RemoteDesktopSessionEntity {
         }
 
         if changed {
+            if self.state.status() != RemoteDesktopSessionStatus::Connected {
+                self.reset_keys_menu();
+            }
             cx.notify();
         }
         RemoteDesktopDeliveryOutcome {

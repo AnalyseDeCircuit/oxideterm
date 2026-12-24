@@ -55,6 +55,7 @@ impl RemoteDesktopSessionEntity {
         self.spice.usb_menu_open = !self.spice.usb_menu_open;
         if self.spice.usb_menu_open {
             self.spice.display_menu_open = false;
+            self.keys_menu.close();
         }
         cx.notify();
     }
@@ -63,6 +64,7 @@ impl RemoteDesktopSessionEntity {
         self.spice.display_menu_open = !self.spice.display_menu_open;
         if self.spice.display_menu_open {
             self.spice.usb_menu_open = false;
+            self.keys_menu.close();
         }
         cx.notify();
     }

@@ -338,6 +338,7 @@ pub enum SelectAnchorId {
     TerminalProjectMenu,
     TerminalCastSeekbar,
     RemoteDesktopResizeMenu(u64),
+    RemoteDesktopKeysMenu(u64),
     SessionManagerViewMode,
     SessionManagerSort,
     SessionManagerSidebarSort,
