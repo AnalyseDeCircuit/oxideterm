@@ -126,6 +126,8 @@ pub(crate) struct LocalGraphicsEventLoop<U: EventListener> {
     read_ahead: Option<read_ahead::PtyReadAhead>,
     #[cfg(target_os = "macos")]
     read_ahead_unavailable: bool,
+    parse_slice: usize,
+    pub(crate) published_mode: Arc<std::sync::atomic::AtomicU32>,
     pty: tty::Pty,
     process_tree: Arc<crate::LocalPtyProcessTree>,
     rx: PeekableReceiver<LocalGraphicsMsg>,
@@ -170,12 +172,15 @@ where
     ) -> io::Result<Self> {
         let (tx, rx) = mpsc::channel();
         let poll = Arc::new(Poller::new()?);
+        let initial_mode = terminal.lock().mode().bits();
         Ok(Self {
             poll,
             #[cfg(target_os = "macos")]
             read_ahead: None,
             #[cfg(target_os = "macos")]
             read_ahead_unavailable: false,
+            parse_slice: LOCAL_PTY_READ_BUFFER_BYTES,
+            published_mode: Arc::new(std::sync::atomic::AtomicU32::new(initial_mode)),
             pty,
             process_tree,
             rx: PeekableReceiver::new(rx),
@@ -204,6 +209,7 @@ where
         bytes: &[u8],
         lock_wait: &mut Duration,
         expire_sync: bool,
+        checked: Option<crate::output::ScannedText<'_>>,
     ) -> (usize, bool) {
         for kind in state
             .magic_scan
@@ -225,10 +231,12 @@ where
         let input = if expire_sync {
             Input::Flush
         } else {
-            state.engine.prepare_input(bytes)
+            crate::output::prepare_output(&mut state.engine, bytes, checked)
         };
         let prepared = matches!(&input, Input::Prepared(_)).then(|| {
-            let (hint, valid) = state.encoding_detector.observe_checked(bytes);
+            let (hint, valid) = state
+                .encoding_detector
+                .observe_with_text(bytes, checked.map(crate::output::ScannedText::text));
             if let Some(hint) = hint {
                 delivery.emit(TerminalEvent::EncodingHint(hint));
             }
@@ -333,6 +341,8 @@ where
                 .send(TerminalGraphicsEvent::Batch(graphics_events));
         }
 
+        self.published_mode
+            .store(terminal.mode().bits(), std::sync::atomic::Ordering::Release);
         drop(guard);
         delivery.finish();
         state.push_priority_writes(priority_writes);
@@ -343,6 +353,7 @@ where
         &self,
         state: &mut LocalGraphicsState,
         bytes: &[u8],
+        checked: Option<crate::output::ScannedText<'_>>,
         lock_wait: &mut Duration,
     ) -> (usize, bool) {
         let processed_output = state.process_output(bytes);
@@ -351,7 +362,8 @@ where
         let mut parsed = 0;
         let mut changed = false;
         for bytes in guarded.chunks() {
-            let (count, next_changed) = self.advance_guarded_bytes(state, bytes, lock_wait, false);
+            let (count, next_changed) =
+                self.advance_guarded_bytes(state, bytes, lock_wait, false, checked);
             parsed += count;
             changed |= next_changed;
         }
@@ -383,7 +395,7 @@ where
         } else {
             bytes
         };
-        let (events, csi_only) = state.modem_consumer.filter_with_csi_hint(bytes);
+        let (events, csi_only, checked) = state.modem_consumer.filter_with_scan(bytes);
         if let Some(events) = events {
             self.handle_modem_consumer_events(state, events, lock_wait)
         } else if csi_only
@@ -394,7 +406,7 @@ where
         {
             // Only the untouched wire slice is certified. Keep the reader's
             // budget in raw bytes even when a transform changes its length.
-            let (_, changed) = self.advance_plain_output(state, bytes, lock_wait);
+            let (_, changed) = self.advance_plain_output(state, bytes, checked, lock_wait);
             (bytes.len(), changed)
         } else {
             self.advance_tmux_output(state, bytes, lock_wait)
@@ -426,7 +438,8 @@ where
         let result = controller.advance(
             bytes,
             |terminal_bytes| {
-                let (_, changed) = self.advance_plain_output(state, terminal_bytes, lock_wait);
+                let (_, changed) =
+                    self.advance_plain_output(state, terminal_bytes, None, lock_wait);
                 graphics_changed |= changed;
             },
             capture,
@@ -498,7 +511,7 @@ where
     fn flush_synchronized(&self, state: &mut LocalGraphicsState, eof: bool) {
         if state.engine.sync_due(eof) {
             let mut wait = Duration::ZERO;
-            self.advance_guarded_bytes(state, &[], &mut wait, true);
+            self.advance_guarded_bytes(state, &[], &mut wait, true, None);
         }
         if let Some(controller) = &mut state.tmux_controller
             && controller
@@ -727,8 +740,12 @@ where
                         // The protocol terminator and next prompt can arrive in
                         // one PTY read, so render bytes the worker did not consume.
                         let mut lock_wait = Duration::ZERO;
-                        let (parsed_bytes, graphics_changed) =
-                            self.advance_plain_output(state, &trailing_output, &mut lock_wait);
+                        let (parsed_bytes, graphics_changed) = self.advance_plain_output(
+                            state,
+                            &trailing_output,
+                            None,
+                            &mut lock_wait,
+                        );
                         if graphics_changed || parsed_bytes > 0 {
                             self.event_proxy.send_event(Event::Wakeup);
                         }
@@ -752,7 +769,7 @@ where
     fn pty_read(
         &mut self,
         state: &mut LocalGraphicsState,
-        buf: &mut [u8],
+        buf: &mut Vec<u8>,
         #[cfg(target_os = "macos")] exiting: bool,
     ) -> io::Result<LocalPtyReadReport> {
         if !state.flush_recording() {
@@ -795,24 +812,31 @@ where
             } else {
                 None
             };
-            #[cfg(target_os = "macos")]
-            let read = if let Some(batch) = &batch {
-                let remaining = LOCAL_MAX_LOCKED_PARSE_BYTES - raw_bytes;
-                let budget = if state.shell_channel.is_some()
-                    || state.modem_consumer.active_transfer().is_some()
+            // Keep a full turn bounded even when control traffic produces no text.
+            let remaining = LOCAL_MAX_LOCKED_PARSE_BYTES - raw_bytes;
+            let budget = remaining.min(
+                if state.shell_channel.is_some() || state.modem_consumer.active_transfer().is_some()
                 {
-                    remaining.min(LOCAL_PTY_READ_BUFFER_BYTES)
+                    LOCAL_PTY_READ_BUFFER_BYTES
                 } else {
-                    // Give keyboard traffic an admission point inside a large read-ahead batch.
-                    remaining.min(2 * LOCAL_PTY_READ_BUFFER_BYTES)
-                };
-                Ok(batch.prefix(budget))
-            } else {
-                let limit = buf.len().min(LOCAL_MAX_LOCKED_PARSE_BYTES - raw_bytes);
-                self.pty.reader().read(&mut buf[..limit]).map(|n| &buf[..n])
-            };
+                    self.parse_slice
+                },
+            );
+            #[cfg(target_os = "macos")]
+            let buffered = batch.as_ref().map(|b| b.prefix(budget));
             #[cfg(not(target_os = "macos"))]
-            let read = self.pty.reader().read(buf).map(|n| &buf[..n]);
+            let buffered: Option<&[u8]> = None;
+            let read = if let Some(bytes) = buffered {
+                Ok(bytes)
+            } else {
+                if buf.len() < budget {
+                    buf.resize(budget, 0);
+                }
+                self.pty
+                    .reader()
+                    .read(&mut buf[..budget])
+                    .map(|n| &buf[..n])
+            };
             let bytes = match read {
                 Ok([]) => {
                     self.read_eof = true;
@@ -844,7 +868,7 @@ where
                     .unwrap()
                     .consume(batch, chunk_bytes);
             } else {
-                buf[..chunk_bytes].zeroize();
+                read_ahead::clear_consumed(&mut buf[..chunk_bytes]);
                 // Sparse prompts stay on the event loop. Only sustained output
                 // warrants a second reader and its bounded four-slot pool.
                 if !exiting
@@ -867,8 +891,18 @@ where
                     }
                 }
             }
+            #[cfg(not(target_os = "macos"))]
+            buf[..chunk_bytes].zeroize();
             terminal_lock_wait_duration += lock_wait;
-            output_processing_duration += processing_started.elapsed().saturating_sub(lock_wait);
+            let cost = processing_started.elapsed();
+            output_processing_duration += cost.saturating_sub(lock_wait);
+            self.parse_slice = crate::backpressure::next_parse_slice(
+                self.parse_slice,
+                chunk_bytes,
+                cost,
+                LOCAL_PTY_READ_BUFFER_BYTES,
+                LOCAL_MAX_LOCKED_PARSE_BYTES,
+            );
             max_data_chunk_bytes = max_data_chunk_bytes.max(chunk_bytes);
             graphics_changed |= changed;
 
@@ -882,8 +916,8 @@ where
                 || budget_used >= LOCAL_MAX_LOCKED_PARSE_BYTES
                 || output_processing_duration + terminal_lock_wait_duration >= PARSER_TURN_BUDGET
                 || self.rx.peek().is_some()
-                || (cfg!(target_os = "macos")
-                    && (raw_bytes >= LOCAL_MAX_LOCKED_PARSE_BYTES || state.needs_write()))
+                || raw_bytes >= LOCAL_MAX_LOCKED_PARSE_BYTES
+                || state.needs_write()
             {
                 budget_exhausted = true;
                 break;
@@ -924,8 +958,13 @@ where
 
         let mut terminal_lock_wait_duration = Duration::ZERO;
         let processing_started = Instant::now();
-        let (processed, graphics_changed) =
-            self.advance_guarded_bytes(state, &residual, &mut terminal_lock_wait_duration, false);
+        let (processed, graphics_changed) = self.advance_guarded_bytes(
+            state,
+            &residual,
+            &mut terminal_lock_wait_duration,
+            false,
+            None,
+        );
         let output_processing_duration = processing_started
             .elapsed()
             .saturating_sub(terminal_lock_wait_duration);
@@ -1137,7 +1176,7 @@ where
                 }
                 let mut child_exited = false;
                 let mut trailing_flushed = false;
-                let mut buf = [0u8; LOCAL_PTY_READ_BUFFER_BYTES];
+                let mut buf = Zeroizing::new(vec![0u8; LOCAL_PTY_READ_BUFFER_BYTES]);
                 let poll_opts = PollMode::Level;
                 let mut interest = PollingEvent::readable(0);
 

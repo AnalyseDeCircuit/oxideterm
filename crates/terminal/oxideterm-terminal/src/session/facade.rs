@@ -991,6 +991,8 @@ impl TerminalSession {
         Ok(())
     }
 
+    pub fn maintenance_mode(&self) -> TermMode { self.backend.maintenance_mode() }
+
     pub fn mode(&self) -> TermMode {
         self.backend.mode()
     }

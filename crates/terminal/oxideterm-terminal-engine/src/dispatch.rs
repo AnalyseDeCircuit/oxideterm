@@ -157,6 +157,14 @@ impl TerminalEngine {
         }
     }
 
+    pub fn prepare_prescanned<'a>(&mut self, proof: Verbatim<'a>) -> Input<'a> {
+        if !proof.bytes().is_empty() && self.ingress.accepts_prescanned_text() {
+            Input::Prepared(PreparedText(proof))
+        } else {
+            self.prepare_input(proof.bytes())
+        }
+    }
+
     pub fn display_revision(&self) -> u64 {
         self.display_revision
     }

@@ -773,11 +773,7 @@ impl<T: EventListener> Term<T> {
         // belong to this batch; ordinary CSI will revisit the remainder.
         if let Some(observer) = observer {
             for (range, _) in &records {
-                for (text, _) in &spans[range.clone()] {
-                    observer.text(text, true);
-                }
-                observer.control(b'\r');
-                observer.control(b'\n');
+                observer.styled_line(&spans[range.clone()]);
             }
         }
         let first = at(0);

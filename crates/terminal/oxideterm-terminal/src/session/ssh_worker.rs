@@ -304,7 +304,7 @@ impl Drop for SshPtySession {
 #[derive(Default)]
 struct WorkerState {
     control: Option<(Control, u64)>,
-    slow_parser: bool,
+    slice_bytes: usize,
     last_background_redraw: Option<Instant>,
     redraw_pending: bool,
 }
@@ -374,7 +374,7 @@ async fn drive_worker(shared: Arc<Shared>, wake: TerminalActivityReceiver, runti
 fn run_worker(shared: &Shared, state: WorkerState) -> Option<Park> {
     let WorkerState {
         mut control,
-        mut slow_parser,
+        mut slice_bytes,
         mut last_background_redraw,
         mut redraw_pending,
     } = state;
@@ -515,10 +515,14 @@ fn run_worker(shared: &Shared, state: WorkerState) -> Option<Park> {
                     let at_boundary = control.as_ref().is_some_and(|(_, boundary)| {
                         boundary.saturating_sub(core.consumed_sequence) <= 1
                     });
-                    let max_bytes = if at_boundary || slow_parser {
+                    let max_bytes = if at_boundary {
                         SSH_OUTPUT_PARSE_SLICE_BYTES
                     } else {
-                        SSH_OUTPUT_BULK_SLICE_BYTES
+                        if slice_bytes == 0 {
+                            4 * SSH_OUTPUT_PARSE_SLICE_BYTES
+                        } else {
+                            slice_bytes
+                        }
                     };
                     if core.parser_state.trigger_stream.is_some()
                         && core.parser_state.login.is_none()
@@ -577,13 +581,14 @@ fn run_worker(shared: &Shared, state: WorkerState) -> Option<Park> {
                         resolved.append(&mut core.parser_state.pending_events);
                         core.parser_state.pending_events = resolved;
                     }
-                    // Recover bulk reads only when the observed rate can handle a
-                    // whole bulk slice. Tiny packets are not a throughput sample.
-                    if report.drained_bytes >= SSH_OUTPUT_PARSE_SLICE_BYTES {
-                        slow_parser = report.output_processing_duration.as_nanos()
-                            * SSH_OUTPUT_BULK_SLICE_BYTES as u128
-                            > crate::backpressure::PARSER_TURN_BUDGET.as_nanos()
-                                * report.drained_bytes as u128;
+                    if !at_boundary {
+                        slice_bytes = crate::backpressure::next_parse_slice(
+                            max_bytes,
+                            report.drained_bytes,
+                            report.output_processing_duration + report.terminal_lock_wait_duration,
+                            SSH_OUTPUT_PARSE_SLICE_BYTES,
+                            SSH_OUTPUT_BULK_SLICE_BYTES,
+                        );
                     }
                     progress |= report.changed || report.drained_bytes > 0;
                     drained = Some(report);
@@ -660,7 +665,7 @@ fn run_worker(shared: &Shared, state: WorkerState) -> Option<Park> {
         return Some(Park {
             state: WorkerState {
                 control,
-                slow_parser,
+                slice_bytes,
                 last_background_redraw,
                 redraw_pending,
             },
@@ -801,7 +806,16 @@ fn publish(shared: &Shared, core: &mut SshPtyCore) -> bool {
         let mut events = shared.events.lock().expect("SSH parser events");
         let mut prompts = 0u64;
         for event in core.take_events() {
-            urgent |= !matches!(event, TerminalEvent::Wakeup);
+            if crate::output::merge_trim(events.last_mut(), &event) {
+                continue;
+            }
+            urgent |= !matches!(
+                event,
+                TerminalEvent::Wakeup
+                    | TerminalEvent::CommandMark(
+                        crate::TerminalCommandMarkEvent::HistoryTrimmed { .. }
+                    )
+            );
             if matches!(event, TerminalEvent::PrivilegePrompt(_)) {
                 prompts += 1;
             }

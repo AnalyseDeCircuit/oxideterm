@@ -58,7 +58,7 @@ impl SessionDisplay<'_> {
         input: Input<'_>,
         record: impl FnMut(&[u8]),
     ) -> Vec<Vec<u8>> {
-        self.dispatch_with_login(engine, grid, resize, input, None, None, record)
+        self.dispatch_with_login(engine, grid, resize, input, None, None, None, record)
     }
 
     pub(super) fn dispatch_with_login(
@@ -67,6 +67,7 @@ impl SessionDisplay<'_> {
         grid: &FairMutex<Term<LocalEventListener>>,
         resize: TerminalResize,
         input: Input<'_>,
+        checked: Option<crate::output::ScannedText<'_>>,
         login: Option<&mut crate::login::Run>,
         deferred: Option<&mut crate::output::PendingScans>,
         mut record: impl FnMut(&[u8]),
@@ -96,11 +97,12 @@ impl SessionDisplay<'_> {
         // the ingress proof and decode it before contending with the renderer.
         let mut prepared = None;
         let input = if let Input::Bytes(bytes) = input {
-            let input = engine.prepare_input(bytes);
+            let input = crate::output::prepare_output(engine, bytes, checked);
             if matches!(input, Input::Prepared(_))
                 && let Some((detector, decoder)) = &mut self.decoder
             {
-                let (hint, checked) = detector.observe_checked(bytes);
+                let (hint, checked) = detector
+                    .observe_with_text(bytes, checked.map(crate::output::ScannedText::text));
                 if let Some(hint) = hint {
                     delivery.emit(TerminalEvent::EncodingHint(hint));
                 }

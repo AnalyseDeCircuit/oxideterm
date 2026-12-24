@@ -279,6 +279,7 @@ impl TerminalShellIntegration {
         printable: bool,
         delivery: &mut crate::output::Delivery<'_>,
     ) -> Vec<u8> {
+        let prompts = prompts.filter(|p| !p.idle() || !parser.independent_log_lines(input));
         let mut observers = crate::output::Observers::new(delivery, prompts, printable);
         let mut emit = |event| delivery.emit(event);
         if !oxideterm_terminal_engine::stream::TextObserver::enabled(&observers) {

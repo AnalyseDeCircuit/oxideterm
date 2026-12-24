@@ -76,6 +76,7 @@ struct State {
 #[derive(Default)]
 struct Events {
     state: Mutex<State>,
+    queued: AtomicBool,
     placeholders: AtomicBool,
     visible_mask: AtomicU64,
     anchored: AtomicBool,
@@ -270,7 +271,9 @@ impl GraphicsGridEvents {
             .unwrap_or(Color::Named(NamedColor::Background))
     }
     pub fn drain(&self) -> Vec<GraphicsGridChange> {
+        if !self.0.queued.load(Ordering::Acquire) { return Vec::new(); }
         let mut state = self.0.state.lock();
+        self.0.queued.store(false, Ordering::Release);
         state.queued_bytes = 0;
         std::mem::take(&mut state.changes)
     }
@@ -464,6 +467,7 @@ impl GraphicsGridEvents {
             state.queued_bytes += extra;
             state.changes.push(change);
         }
+        self.0.queued.store(true, Ordering::Release);
     }
 
     pub(super) fn anchors(&self, alternate: bool) -> Vec<(u64, Point)> {

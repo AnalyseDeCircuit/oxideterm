@@ -1,5 +1,5 @@
 const SSH_OUTPUT_PARSE_SLICE_BYTES: usize = 4 * 1024;
-const SSH_OUTPUT_BULK_SLICE_BYTES: usize = 4 * SSH_OUTPUT_PARSE_SLICE_BYTES;
+const SSH_OUTPUT_BULK_SLICE_BYTES: usize = 16 * SSH_OUTPUT_PARSE_SLICE_BYTES;
 
 struct PendingSshOutput {
     chunk: SshOutputChunk,

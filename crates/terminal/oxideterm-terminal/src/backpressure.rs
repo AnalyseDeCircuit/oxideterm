@@ -13,6 +13,22 @@ pub(crate) const LOCAL_PTY_READ_BUFFER_BYTES: usize = 8 * 1024;
 pub(crate) const LOCAL_MAX_LOCKED_PARSE_BYTES: usize = 64 * 1024;
 /// A soft turn budget; yield only between complete parser slices.
 pub(crate) const PARSER_TURN_BUDGET: Duration = Duration::from_millis(2);
+/// Target half a turn per slice, leaving room for an input or control
+/// message. Grow gradually and shrink immediately on a slow parse.
+pub(crate) fn next_parse_slice(
+    current: usize,
+    bytes: usize,
+    cost: Duration,
+    min: usize,
+    max: usize,
+) -> usize {
+    if bytes < min {
+        return current;
+    }
+    let estimate = bytes as u128 * PARSER_TURN_BUDGET.as_nanos() / (2 * cost.as_nanos().max(1));
+    estimate.clamp(min as u128, max.min(current * 2) as u128) as usize
+}
+
 pub(crate) const UTF8_RESIDUAL_MAX_BYTES: usize = 4;
 
 // Keep enough transport output for several normal drains while placing a

@@ -43,6 +43,10 @@ impl<T: Timeout> Processor<T> {
         self.advance_inner(handler, bytes, None, &mut ());
     }
 
+    pub(crate) fn at_text_boundary(&self) -> bool {
+        self.parser.at_boundary() && !self.state.sync_state.timeout.pending_timeout()
+    }
+
     /// A frame captured by shell integration can bypass byte assembly only
     /// between controls. Never apply it ahead of a pending synchronized update.
     pub(crate) fn advance_osc<H: Handler>(&mut self, handler: &mut H, raw: &[u8], payload: &[u8], observer: &mut impl TextObserver) {

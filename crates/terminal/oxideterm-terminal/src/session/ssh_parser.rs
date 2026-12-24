@@ -371,7 +371,7 @@ impl SshParser {
     }
 
     fn feed_transport_output_to_terminal(&mut self, bytes: &[u8]) {
-        let (events, csi_only) = self.modem_consumer.filter_with_csi_hint(bytes);
+        let (events, csi_only, checked) = self.modem_consumer.filter_with_scan(bytes);
         if let Some(events) = events {
             self.handle_modem_consumer_events(events);
         } else if csi_only
@@ -384,10 +384,10 @@ impl SshParser {
             // hint past plugin transforms or into the graphics parser.
             if self.encoding.is_utf8() {
                 for chunk in self.utf8_guard.push(bytes).chunks() {
-                    self.feed_normal_transport_output_to_terminal(chunk);
+                    self.feed_normal_transport_output_to_terminal(chunk, checked);
                 }
             } else {
-                self.feed_normal_transport_output_to_terminal(bytes);
+                self.feed_normal_transport_output_to_terminal(bytes, checked);
             }
         } else {
             self.feed_plain_transport_output_to_terminal(bytes);
@@ -432,7 +432,7 @@ impl SshParser {
         };
         let result = controller.advance(
             bytes,
-            |terminal_bytes| self.feed_normal_transport_output_to_terminal(terminal_bytes),
+            |terminal_bytes| self.feed_normal_transport_output_to_terminal(terminal_bytes, None),
             capture,
             |event| {
                 if let TerminalEvent::Output(bytes) = &event {
@@ -465,7 +465,11 @@ impl SshParser {
         }
     }
 
-    fn feed_normal_transport_output_to_terminal(&mut self, bytes: &[u8]) {
+    fn feed_normal_transport_output_to_terminal(
+        &mut self,
+        bytes: &[u8],
+        checked: Option<crate::output::ScannedText<'_>>,
+    ) {
         // In-band protocols own raw transport bytes. Plugin output transforms
         // are applied only after modem/trzsz consumers release display data.
         let processed_output = self.process_terminal_output(bytes);
@@ -473,7 +477,7 @@ impl SshParser {
         for kind in self.magic_scan.subscribed(self.output_capture.magic, bytes) {
             self.pending_events.push(TerminalEvent::MagicDetected(kind));
         }
-        self.advance_display(Input::Bytes(bytes));
+        self.advance_display(Input::Bytes(bytes), checked);
     }
 
     pub(super) fn sync_deadline(&self) -> Option<Instant> {
@@ -491,7 +495,7 @@ impl SshParser {
     pub(super) fn flush_synchronized(&mut self, eof: bool) -> bool {
         let mut changed = self.engine.sync_due(eof);
         if changed {
-            self.advance_display(Input::Flush);
+            self.advance_display(Input::Flush, None);
         }
         if let Some(controller) = &mut self.tmux_controller
             && controller
@@ -527,7 +531,11 @@ impl SshParser {
         changed
     }
 
-    fn advance_display(&mut self, input: Input<'_>) {
+    fn advance_display(
+        &mut self,
+        input: Input<'_>,
+        checked: Option<crate::output::ScannedText<'_>>,
+    ) {
         let protocol_responses = SessionDisplay {
             shell: &mut self.shell_integration,
             graphics: &mut self.graphics,
@@ -548,6 +556,7 @@ impl SshParser {
             &self.term,
             self.resize,
             input,
+            checked,
             self.login.as_deref_mut(),
             self.deferred_scans.as_mut(),
             |output| {

@@ -27,6 +27,16 @@ const GATHER_BUDGET: Duration = Duration::from_millis(3);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(2);
 type Buffer = Zeroizing<Box<[u8]>>;
 
+// Clear each consumed range immediately, including partial reads. Darwin's
+// non-elidable bulk clear avoids a volatile store per byte on large bursts.
+pub(super) fn clear_consumed(bytes: &mut [u8]) {
+    let len = bytes.len();
+    // SAFETY: the slice is exclusively owned and both lengths are exactly its size.
+    if unsafe { libc::memset_s(bytes.as_mut_ptr().cast(), len, 0, len) } != 0 {
+        bytes.zeroize();
+    }
+}
+
 fn read_buffer(size: usize) -> Buffer {
     Zeroizing::new(vec![0; size].into_boxed_slice())
 }
@@ -212,7 +222,7 @@ impl PtyReadAhead {
 
     pub(super) fn consume(&mut self, mut batch: Batch, count: usize) {
         let end = batch.offset + count;
-        batch.buffer[batch.offset..end].zeroize();
+        clear_consumed(&mut batch.buffer[batch.offset..end]);
         batch.offset = end;
         if end == batch.len {
             let _ = self.spare.try_send(batch.buffer);

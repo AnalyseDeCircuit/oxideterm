@@ -174,6 +174,21 @@ Paths below are relative to [Engine Core](core/).
   grapheme-aware path. The append writer consumes even short uniform ASCII
   and wide runs once, and accepts adjacent two-byte spacing letters without
   a separate width pass. Grapheme and right-margin fallbacks remain in place.
+- Default ASCII and UTF-8 rows append directly into shared history segments
+  published once per scroll. Edits detach only their row; eviction recycles
+  only unshared storage. Width and placeholder summaries accumulate as rows
+  enter history. Sealing checks row identities, revisions and width before
+  reuse; reflow or edits can require a fresh measurement. UTF-8 summaries
+  locate wide spacers and possible Kitty markers by byte, counting columns
+  only between hits. Styled cells retain the general packing path. The ring
+  moves only retiring rows. On 64-bit targets parser threads reserve blocks of
+  globally unique row identities instead of updating a shared counter per row.
+- Local PTY and SSH consumers reuse the transport's UTF-8 and escape
+  classification for the original slice only. Private or partial CSI, pending
+  graphics state, and transformed input still go through normal ingress.
+  Plain ASCII records need only the ASCII prompt delimiter check.
+- A complete SGR record reaches observers as borrowed spans. Empty graphics
+  event queues skip locking while preserving the order of committed changes.
 - Damage reset establishes the cursor baseline even after a full capture
   without a preceding damage query, so the next edit includes its first cell.
 - Kitty keyboard mode pushes evict the oldest keyboard mode at the depth limit,

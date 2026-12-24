@@ -86,6 +86,14 @@ impl Default for TerminalPrivilegePromptStream {
 }
 
 impl TerminalPrivilegePromptStream {
+    pub(crate) fn idle(&self) -> bool {
+        !self.prompt_visible
+            && self.current_line.is_empty()
+            && !self.pending_carriage_return
+            && self.emitted_line.is_none()
+            && !self.retry_pending
+    }
+
     /// Controls and text have already been separated. Only prompt delimiters
     /// need inspection, and a completed ordinary line needs no retained copy.
     pub(crate) fn push_printable(
@@ -100,12 +108,7 @@ impl TerminalPrivilegePromptStream {
             self.pending_carriage_return = false;
         }
         while !text.is_empty() {
-            let end = if ascii {
-                memchr::memchr(b':', text.as_bytes())
-            } else {
-                text.find([':', '：'])
-            };
-            let Some(end) = end else {
+            let Some(end) = prompt_colon(text, ascii, false) else {
                 if ascii {
                     self.append_printable_ascii(text);
                 } else {
@@ -132,7 +135,7 @@ impl TerminalPrivilegePromptStream {
         ascii: bool,
         events: &mut Vec<TerminalPrivilegePromptEvent>,
     ) {
-        if !self.prompt_visible && !text.contains(':') && (ascii || !text.contains('：')) {
+        if !self.prompt_visible && prompt_colon(text, ascii, false).is_none() {
             self.current_line.clear();
             self.pending_carriage_return = false;
             self.emitted_line = None;
@@ -151,13 +154,54 @@ impl TerminalPrivilegePromptStream {
         ascii: bool,
         events: &mut Vec<TerminalPrivilegePromptEvent>,
     ) {
-        if !self.prompt_visible && !line.contains(':') && (ascii || !line.contains('：')) {
+        // A complete, independent record can be rejected while borrowed.
+        // Never discard partial prefixes, retries or dismissal transitions.
+        if !self.prompt_visible
+            && prompt_colon(line, ascii, true).is_none_or(|last| {
+                self.current_line.is_empty()
+                    && !contains_password_prompt_candidate(&line[..last], ascii)
+            })
+        {
             self.current_line.clear();
             self.pending_carriage_return = false;
             self.emitted_line = None;
             return;
         }
         self.push_printable(line, ascii, events);
+        self.push_control(b'\n', events);
+    }
+
+    pub(crate) fn push_styled_line(
+        &mut self,
+        spans: &[(&str, oxideterm_terminal_engine::screen::cell::Cell)],
+        events: &mut Vec<TerminalPrivilegePromptEvent>,
+    ) {
+        if let [(text, _)] = spans {
+            self.push_line(text, true, events);
+            return;
+        }
+        if !self.prompt_visible {
+            // SGR records contain only ASCII. Locate the last possible prompt
+            // once and check labels across style boundaries without joining spans.
+            let Some((end, colon)) =
+                spans.iter().enumerate().rev().find_map(|(i, (s, _))| {
+                    memchr::memrchr(b':', s.as_bytes()).map(|col| (i, col))
+                })
+            else {
+                self.current_line.clear();
+                self.pending_carriage_return = false;
+                self.emitted_line = None;
+                return;
+            };
+            if self.idle() && !styled_candidate(&spans[..=end], colon) {
+                return;
+            }
+        }
+        // Labels can straddle SGR boundaries. Even a rejected record can
+        // dismiss a previous prompt, so replay active transitions in order.
+        for (text, _) in spans {
+            self.push_printable(text, true, events);
+        }
         self.push_control(b'\n', events);
     }
 
@@ -311,7 +355,7 @@ pub fn detect_terminal_privilege_prompt(line: &str) -> Option<TerminalPrivilegeP
     let line = line.trim();
     if line.is_empty()
         || strip_prompt_colon(line).is_none()
-        || !contains_password_prompt_candidate(line)
+        || !contains_password_prompt_candidate(line, false)
     {
         return None;
     }
@@ -337,27 +381,98 @@ pub fn detect_terminal_privilege_prompt(line: &str) -> Option<TerminalPrivilegeP
     (!looks_like_password_result(line)).then_some(prompt)
 }
 
-fn contains_password_prompt_candidate(line: &str) -> bool {
-    let bytes = line.as_bytes();
-    bytes.iter().enumerate().any(|(index, byte)| {
-        let remaining = &bytes[index..];
-        match byte.to_ascii_lowercase() {
-            b'p' => {
-                starts_with_ascii_case_insensitive(remaining, b"password")
-                    || starts_with_ascii_case_insensitive(remaining, b"passwort")
-            }
-            b'c' => starts_with_ascii_case_insensitive(remaining, b"contra"),
-            b's' => starts_with_ascii_case_insensitive(remaining, b"senha"),
-            b'm' => starts_with_ascii_case_insensitive(remaining, b"mot de passe"),
-            0xd0 => remaining.starts_with("пароль".as_bytes()),
-            0xe3 => remaining.starts_with("パスワード".as_bytes()),
-            // Chinese prompt labels may contain spaces between their characters.
-            0xe5 => {
-                remaining.starts_with("密".as_bytes()) || remaining.starts_with("口".as_bytes())
-            }
-            0xec => remaining.starts_with("암호".as_bytes()),
-            _ => false,
+// EF may start many different UTF-8 scalars; only EF BC 9A is a fullwidth colon.
+fn prompt_colon(text: &str, ascii: bool, last: bool) -> Option<usize> {
+    let bytes = text.as_bytes();
+    if ascii {
+        return if last {
+            memchr::memrchr(b':', bytes)
+        } else {
+            memchr::memchr(b':', bytes)
+        };
+    }
+    let mut candidates = memchr::memchr2_iter(b':', 0xef, bytes);
+    let is_colon = |&i: &usize| bytes[i] == b':' || bytes[i..].starts_with("：".as_bytes());
+    if last {
+        candidates.rfind(is_colon)
+    } else {
+        candidates.find(is_colon)
+    }
+}
+
+fn styled_candidate(
+    spans: &[(&str, oxideterm_terminal_engine::screen::cell::Cell)],
+    colon: usize,
+) -> bool {
+    let end = spans.len() - 1;
+    for (i, (s, _)) in spans.iter().enumerate() {
+        let text = if i == end { &s[..colon] } else { *s };
+        if contains_password_prompt_candidate(text, true) {
+            return true;
         }
+        if i == end {
+            break;
+        }
+        // A label split across color changes must start in the last
+        // (longest label - 1) bytes of this span. No scratch string is needed.
+        for &(label, _) in ASCII_LABELS {
+            let n = text.len().min(label.len() - 1);
+            for cut in 1..=n {
+                if text.as_bytes()[text.len() - cut..].eq_ignore_ascii_case(&label[..cut])
+                    && spans[i + 1..=end]
+                        .iter()
+                        .flat_map(|(s, _)| s.bytes())
+                        .take(label.len() - cut)
+                        .map(|b| b.to_ascii_lowercase())
+                        .eq(label[cut..].iter().copied())
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+// Each offset identifies the first ASCII 'a' in a candidate label.
+const ASCII_LABELS: &[(&[u8], usize)] = &[
+    (b"password", 1),
+    (b"passwort", 1),
+    (b"contra", 5),
+    (b"senha", 4),
+    (b"mot de passe", 8),
+];
+
+fn contains_password_prompt_candidate(line: &str, ascii: bool) -> bool {
+    let bytes = line.as_bytes();
+    // All Latin labels contain an A. Probe only those positions rather than
+    // folding every byte of timestamps, JSON keys and console output.
+    if bytes.len() >= 5
+        && memchr::memchr2_iter(b'a', b'A', bytes).any(|i| {
+            if i == 0 {
+                return false;
+            }
+            let before = bytes[i - 1].to_ascii_lowercase();
+            ASCII_LABELS.iter().any(|&(label, anchor)| {
+                i >= anchor
+                    && before == label[anchor - 1]
+                    && starts_with_ascii_case_insensitive(&bytes[i - anchor..], label)
+            })
+        })
+    {
+        return true;
+    }
+    if ascii {
+        return false;
+    }
+    // Chinese labels also allow intervening whitespace.
+    memchr::memchr2_iter(0xe5, 0xe3, bytes).any(|i| {
+        let rest = &bytes[i..];
+        rest.starts_with("密".as_bytes())
+            || rest.starts_with("口".as_bytes())
+            || rest.starts_with("パスワード".as_bytes())
+    }) || memchr::memchr2_iter(0xd0, 0xec, bytes).any(|i| {
+        bytes[i..].starts_with("пароль".as_bytes()) || bytes[i..].starts_with("암호".as_bytes())
     })
 }
 
@@ -624,6 +739,26 @@ mod tests {
             },
             retry,
         };
+        let mut styled = TerminalPrivilegePromptStream::default();
+        let mut events = Vec::new();
+        let cell = oxideterm_terminal_engine::screen::cell::Cell::default();
+        for (left, right) in [
+            ("12:34", " INFO"),
+            ("Pass", "word:"),
+            ("Sorry,", " try again."),
+            ("P", "assword:"),
+            ("done", "!"),
+        ] {
+            styled.push_styled_line(&[(left, cell.clone()), (right, cell.clone())], &mut events);
+        }
+        assert_eq!(
+            events,
+            [
+                visible(false),
+                visible(true),
+                TerminalPrivilegePromptEvent::Dismissed
+            ]
+        );
         for chunk_size in [1, 7, 1024, output.len()] {
             let mut stream = Feed::default();
             let events: Vec<_> = output
@@ -720,13 +855,54 @@ mod tests {
     }
 
     #[test]
-    fn stream_ignores_colon_heavy_non_prompt_output() {
+    fn stream_ignores_colon_heavy_logs_and_preserves_localized_prompts() {
         let mut stream = Feed::default();
         assert!(
             stream
                 .observe(b"time:12:34:56 level:info module:terminal message:healthy\n")
                 .is_empty()
         );
+        for label in [
+            "PASSWORD",
+            "Passwort",
+            "Contraseña",
+            "SENHA",
+            "Mot de passe",
+            "пароль",
+            "密 码",
+            "口令",
+            "パスワード",
+            "암호",
+        ] {
+            let prompt = format!("{label}：");
+            let record = format!("12:34:56 Ａ：日志\r\n{prompt}\r\n");
+            let mut events = Vec::new();
+            TerminalPrivilegePromptStream::default().push_lines(
+                &record,
+                &["12:34:56 Ａ：日志\r\n".len(), record.len()],
+                false,
+                &mut events,
+            );
+            // The existing Korean suffix rule accepts an omitted sudo username.
+            let expected = if label == "암호" {
+                TerminalPrivilegePrompt::Sudo {
+                    username: None,
+                    prompt_text: prompt,
+                }
+            } else {
+                TerminalPrivilegePrompt::GenericPassword {
+                    prompt_text: prompt,
+                }
+            };
+            assert_eq!(
+                events,
+                [TerminalPrivilegePromptEvent::Visible {
+                    prompt: expected,
+                    retry: false,
+                }],
+                "{label}"
+            );
+        }
     }
 
     #[test]

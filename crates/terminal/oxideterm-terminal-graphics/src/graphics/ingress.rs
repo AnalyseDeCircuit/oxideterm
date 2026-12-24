@@ -280,6 +280,12 @@ impl GraphicsIngress {
         self.sync_deadline = deadline;
     }
 
+    /// A complete UTF-8 block with no graphics or sync introducers leaves
+    /// Ground unchanged. Never bypass a continuation held by this stream.
+    pub fn accepts_prescanned_text(&self) -> bool {
+        self.sync_buffer.is_none() && self.utf8_remaining == 0 && matches!(self.state, ParserState::Ground)
+    }
+
     /// Advance the ingress state for a verbatim text chunk without touching the grid.
     /// On success the caller must apply queued grid changes before and after parsing it.
     pub fn prepare_verbatim<'a>(

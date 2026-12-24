@@ -119,6 +119,20 @@ impl TerminalParser {
         }
     }
 
+    /// Only plain, committed records can bypass the prompt observer. The
+    /// last LF proves that no candidate prefix survives for a later packet.
+    pub fn independent_log_lines(&self, input: ShellInput<'_>) -> bool {
+        input.bytes.last() == Some(&b'\n')
+            && matches!(self.shell, ShellState::Idle)
+            && self.visibility == crate::stream::Visibility::Text
+            && self.ansi.at_text_boundary()
+            && input.valid.is_some_and(|text| match input.verbatim {
+                Some(scan) if scan.escape => false,
+                Some(scan) if scan.ascii => memchr::memchr(b':', input.bytes).is_none(),
+                _ => memchr::memchr3(0x1b, b':', 0xc2, input.bytes).is_none() && !text.contains('：'),
+            })
+    }
+
     /// Return whether the stream contained a complete or partial OSC boundary.
     /// Only the optional recording sink receives the non-private wire bytes.
     pub fn advance_shell<T: EventListener>(

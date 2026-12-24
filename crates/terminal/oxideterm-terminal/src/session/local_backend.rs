@@ -194,6 +194,8 @@ impl TerminalSessionBackend for LocalPtySession {
         LocalPtySession::finish_modem_transfer(self);
     }
 
+    fn maintenance_mode(&self) -> TermMode { LocalPtySession::maintenance_mode(self) }
+
     fn mode(&self) -> TermMode {
         LocalPtySession::mode(self)
     }

@@ -330,6 +330,8 @@ pub trait TerminalSessionBackend: Send {
     fn interrupt_modem_transfer(&mut self) {}
     fn finish_modem_transfer(&mut self) {}
     fn mode(&self) -> TermMode;
+    /// Scheduling only. Input encoding and authorization read the live terminal.
+    fn maintenance_mode(&self) -> TermMode { self.mode() }
     fn begin_tmux_pane_selection(&mut self, col: usize, row: usize) -> Result<Option<bool>> {
         self.select_tmux_pane_at(col, row).map(Some)
     }
