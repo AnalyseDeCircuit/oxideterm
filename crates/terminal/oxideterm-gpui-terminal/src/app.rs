@@ -1958,19 +1958,30 @@ impl TerminalPane {
             self.long_line_view.anchor = oxideterm_terminal::LogicalViewportAnchor::FollowBottom;
         }
         self.sync_selection_from_range(selection);
-        let backend_reused_rows = snapshot.lines.iter().any(|row| row.line_id != 0);
-        if let Some(cached) = &self.smooth_scroll_snapshot_cache {
-            reconcile_snapshot_line_ids_from_sources(
-                &mut snapshot,
-                &[&self.snapshot, &cached.snapshot],
-                &mut self.next_snapshot_line_id,
-            );
-        } else {
-            reconcile_snapshot_line_ids_from_sources(
-                &mut snapshot,
-                &[&self.snapshot],
-                &mut self.next_snapshot_line_id,
-            );
+        // Only the live renderer can retire an assigned viewport. Its
+        // in-place edits preserve line IDs; synthesized views still reconcile.
+        let retired = self.snapshot.lines.is_empty()
+            && snapshot.generation != 0
+            && snapshot.generation == self.snapshot.generation
+            && snapshot
+                .lines
+                .layout_edit(&(0..snapshot.lines.len()))
+                .is_some();
+        let backend_reused_rows = retired || snapshot.lines.iter().any(|row| row.line_id != 0);
+        if !retired {
+            if let Some(cached) = &self.smooth_scroll_snapshot_cache {
+                reconcile_snapshot_line_ids_from_sources(
+                    &mut snapshot,
+                    &[&self.snapshot, &cached.snapshot],
+                    &mut self.next_snapshot_line_id,
+                );
+            } else {
+                reconcile_snapshot_line_ids_from_sources(
+                    &mut snapshot,
+                    &[&self.snapshot],
+                    &mut self.next_snapshot_line_id,
+                );
+            }
         }
         // Raw backend snapshots are stateless; the pane owns frame generation
         // so future render caches can invalidate without changing backends.
@@ -1979,7 +1990,7 @@ impl TerminalPane {
             // snapshots still receive the equality fallback used by reset and resize paths.
             snapshot.reuse_unchanged_rows_from(&self.snapshot);
         }
-        self.record_snapshot_row_timestamps(&snapshot);
+        self.record_snapshot_row_timestamps(&snapshot, retired);
         self.snapshot_generation = self.snapshot_generation.wrapping_add(1);
         if self.snapshot_generation == 0 {
             self.snapshot_generation = 1;
@@ -1987,12 +1998,22 @@ impl TerminalPane {
         snapshot.with_generation(self.snapshot_generation)
     }
 
-    fn record_snapshot_row_timestamps(&mut self, snapshot: &TerminalSnapshot) {
+    fn record_snapshot_row_timestamps(&mut self, snapshot: &TerminalSnapshot, retired: bool) {
         // Match iTerm-style semantics: a row label is the time that row was
         // last modified, not the time it first became visible in the viewport.
         let now = chrono::Local::now();
         let millis = now.num_seconds_from_midnight() * 1_000 + now.timestamp_subsec_millis();
-        record_timestampable_snapshot_rows(&mut self.row_timestamps, snapshot, millis);
+        if retired && let Some(edit) = snapshot.lines.layout_edit(&(0..snapshot.lines.len())) {
+            for range in edit.ranges.iter() {
+                oxideterm_gpui_terminal_view::timestamps::record_timestampable_rows(
+                    &mut self.row_timestamps,
+                    &snapshot.lines[range.clone()],
+                    millis,
+                );
+            }
+        } else {
+            record_timestampable_snapshot_rows(&mut self.row_timestamps, snapshot, millis);
+        }
         self.trim_row_timestamps(snapshot);
     }
 

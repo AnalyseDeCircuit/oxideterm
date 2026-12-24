@@ -1541,9 +1541,9 @@ impl TerminalSessionBackend for SshPtySession {
         Ok(None)
     }
 
-    fn try_render_snapshot(
+    fn try_render_from(
         &self,
-        previous: &TerminalSnapshot,
+        source: oxideterm_terminal_emulator::convert::SnapshotSource<'_>,
         allow_defer: bool,
     ) -> Option<(
         TerminalSnapshot,
@@ -1574,11 +1574,7 @@ impl TerminalSessionBackend for SshPtySession {
         };
         // The parser and its graphics placements cannot advance while these
         // three parts of the render snapshot are captured together.
-        let snapshot = (
-            core.snapshot_incremental(previous),
-            core.selection(),
-            core.mode(),
-        );
+        let snapshot = (core.render_from(source), core.selection(), core.mode());
         // The visible frame acknowledges these bytes before a delayed activity delivery
         // can classify them against a different active tab. The core lock excludes new output.
         self.shared

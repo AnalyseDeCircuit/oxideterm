@@ -1176,6 +1176,14 @@ impl TerminalSession {
         self.backend.try_render_snapshot(previous, allow_defer)
     }
 
+    /// On success the caller must install the returned frame: its predecessor's
+    /// row storage may have moved. A deferred capture never consumes the source.
+    pub fn try_replace_render_snapshot(
+        &self, previous: &mut TerminalSnapshot, allow_defer: bool,
+    ) -> Option<(TerminalSnapshot, Option<crate::TerminalSelectionRange>, TermMode)> {
+        self.backend.try_render_from(oxideterm_terminal_emulator::convert::SnapshotSource::Retiring(previous), allow_defer)
+    }
+
     pub fn capture_logical_viewport(
         &self,
         request: crate::LogicalViewportRequest,

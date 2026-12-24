@@ -53,7 +53,40 @@ pub fn incremental_snapshot_from_term<T: EventListener>(
     palette: &TerminalPalette,
     previous: &TerminalSnapshot,
 ) -> TerminalSnapshot {
-    update_snapshot(term, size, graphics, palette, previous, Request::Output)
+    update_snapshot(
+        term,
+        size,
+        graphics,
+        palette,
+        SnapshotSource::Shared(previous),
+        Request::Output,
+    )
+}
+
+/// A redraw may retire its old viewport after selection and damage validation.
+/// Read-only captures (including history and tmux panes) always keep their rows.
+pub enum SnapshotSource<'a> {
+    Shared(&'a TerminalSnapshot),
+    Retiring(&'a mut TerminalSnapshot),
+}
+
+impl SnapshotSource<'_> {
+    pub fn previous(&self) -> &TerminalSnapshot {
+        match self {
+            Self::Shared(snapshot) => snapshot,
+            Self::Retiring(snapshot) => snapshot,
+        }
+    }
+}
+
+pub fn render_snapshot_from_term<T: EventListener>(
+    term: &mut Term<T>,
+    size: TerminalSize,
+    graphics: &TerminalGraphicsState,
+    palette: &TerminalPalette,
+    source: SnapshotSource<'_>,
+) -> TerminalSnapshot {
+    update_snapshot(term, size, graphics, palette, source, Request::Output)
 }
 
 pub fn scroll_snapshot_from_term<T: EventListener>(
@@ -69,7 +102,7 @@ pub fn scroll_snapshot_from_term<T: EventListener>(
         size,
         graphics,
         palette,
-        previous,
+        SnapshotSource::Shared(previous),
         Request::Scroll(delta),
     )
 }
@@ -79,9 +112,10 @@ fn update_snapshot<T: EventListener>(
     size: TerminalSize,
     graphics: &TerminalGraphicsState,
     palette: &TerminalPalette,
-    previous: &TerminalSnapshot,
+    source: SnapshotSource<'_>,
     request: Request,
 ) -> TerminalSnapshot {
+    let previous = source.previous();
     let basis = FrameBasis {
         cols: previous.cols,
         rows: previous.rows,
@@ -161,6 +195,20 @@ fn update_snapshot<T: EventListener>(
         }
         FrameUpdate::Rows(rows) => rows,
     };
+    // Move the viewport only for in-place output edits. Deferred renders,
+    // scrolling and resets must leave the published source intact.
+    let mut revisions = None;
+    let (lines, previous): (_, &TerminalSnapshot) = match source {
+        SnapshotSource::Retiring(previous) if !dirty_rows.is_empty() => {
+            if let Some(metadata) = previous.row_reuse.as_mut().and_then(Arc::get_mut) {
+                revisions = Some(std::mem::take(&mut metadata.revisions));
+            }
+            (std::mem::take(&mut previous.lines), previous)
+        }
+        SnapshotSource::Shared(old) => (old.lines.clone(), old),
+        SnapshotSource::Retiring(old) => (old.lines.clone(), old),
+    };
+    let reuse = previous.row_reuse.as_deref();
     let mut snapshot = TerminalSnapshot {
         generation: previous.generation,
         cols: size.cols,
@@ -168,7 +216,7 @@ fn update_snapshot<T: EventListener>(
         cursor_row: previous.cursor_row,
         cursor_col: previous.cursor_col,
         cursor_shape: previous.cursor_shape,
-        lines: previous.lines.clone(),
+        lines,
         display_offset,
         scrollback_lines,
         row_reuse: None,
@@ -219,64 +267,145 @@ fn update_snapshot<T: EventListener>(
         resolve_sixel_backgrounds(&mut snapshot.images, palette, term.colors());
         return snapshot;
     }
+    let cursor = term.renderable_content().cursor;
+    let next_row = (cursor.point.line.0 + display_offset as i32).max(0) as usize;
+    let next_col = cursor.point.column.0;
+    let history = history_stamp(term);
+    let old = reuse.expect("row updates require a compatible frame");
+    let local = display_offset == 0
+        && old.history.0 == history.0
+        && old.history.1 == history.1
+        && old.prefix == term.grid().history_prefix_stamp()
+        && !dirty_rows.is_empty();
+    let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+    if local {
+        // A cursor transition also changes prompt/path styling. Include both
+        // active lines even when neither contains a modified cell.
+        let mut include = |row: usize| {
+            if row < size.rows {
+                ranges.push(row..row + 1);
+            }
+        };
+        for damage in &dirty_rows {
+            include(damage.line);
+        }
+        if next_row != snapshot.cursor_row
+            || (next_col < size.cols) != (snapshot.cursor_col < size.cols)
+        {
+            include(snapshot.cursor_row);
+            include(next_row);
+        }
+        ranges.sort_unstable_by_key(|r| r.start);
+        let joined = |i: usize| {
+            snapshot.lines[i].wrapped
+                || term.grid()[Line(i as i32)]
+                    .last()
+                    .is_some_and(|c| c.flags.contains(Flags::WRAPLINE))
+        };
+        let mut count = 0;
+        for index in 0..ranges.len() {
+            let mut span = ranges[index].clone();
+            if count > 0 && span.start < ranges[count - 1].end {
+                continue;
+            }
+            while span.start > 0 && joined(span.start - 1) {
+                span.start -= 1;
+            }
+            while span.end < size.rows && joined(span.end - 1) {
+                span.end += 1;
+            }
+            if count > 0 && span.start <= ranges[count - 1].end {
+                ranges[count - 1].end = span.end;
+            } else {
+                ranges[count] = span;
+                count += 1;
+            }
+        }
+        ranges.truncate(count);
+    }
+    let edit = snapshot.lines.begin_edit(&ranges);
     let mut blank_cells = None;
-    let mut edit = size.rows..0;
     for damage in dirty_rows {
         let row = damage.line;
-        edit.start = edit.start.min(row);
-        edit.end = edit.end.max(row + 1);
         let source = &term.grid()[Line(row as i32 - display_offset as i32)];
-        let old = &previous.lines[row];
-        // Cover both halves of wide characters at either edge. Recycled
-        // rows and broad edits still use the compact full-row converter.
+        let target = &mut snapshot.lines[row];
+        // Cover the partner cells of wide glyphs at both cuts. The row's
+        // width and wrap bit are part of the signature's fixed header.
         let left = damage.left.saturating_sub(2);
         let end = damage.right.saturating_add(3).min(size.cols);
-        if old.source_id != 0
-            && old.source_id == source.identity()
-            && old.absolute_line == row as i64 - display_offset as i64
+        if target.source_id != 0
+            && target.source_id == source.identity()
+            && target.absolute_line == row as i64 - display_offset as i64
             && left < end
-            && end - left < size.cols / 2
-            && old.cells.len() == size.cols
+            && (end - left < size.cols / 2 || Arc::get_mut(&mut target.cells).is_some())
+            && target.cells.len() == size.cols
             && source.len() == size.cols
+            && target.wrapped
+                == source
+                    .last()
+                    .is_some_and(|c| c.flags.contains(Flags::WRAPLINE))
         {
-            let mut cells = Vec::with_capacity(size.cols);
-            cells.extend_from_slice(&old.cells[..left]);
-            append_styled_cells(
-                &mut cells,
-                (left..end).map(|i| source.cell(Column(i))),
-                palette,
-                term.colors(),
-            );
-            cells.extend_from_slice(&old.cells[end..]);
-            let target = &mut snapshot.lines[row];
-            target.cells = Arc::new(cells);
-            target.wrapped = source
-                .last()
-                .is_some_and(|c| c.flags.contains(Flags::WRAPLINE));
-            target.refresh_signature();
-            continue;
+            target.replace_columns(left..end, |cells| {
+                let mut destinations = cells.iter_mut();
+                visit_styled_cells(
+                    (left..end).map(|i| source.cell(Column(i))),
+                    palette,
+                    term.colors(),
+                    |cell| *destinations.next().unwrap() = cell,
+                );
+            });
+        } else {
+            let mut next =
+                snapshot_row_from_term(term, size, palette, display_offset, row, &mut blank_cells);
+            next.line_id = target.line_id;
+            *target = next;
         }
-        let line_id = snapshot.lines[row].line_id;
-        let mut next_row =
-            snapshot_row_from_term(term, size, palette, display_offset, row, &mut blank_cells);
-        next_row.line_id = line_id;
-        snapshot.lines[row] = next_row;
     }
-    refresh_snapshot_metadata(
-        &mut snapshot,
-        term,
-        size,
-        graphics,
-        palette,
-        display_offset,
-        Some(previous),
-    );
-    if snapshot.cursor_row == previous.cursor_row
-        && (snapshot.cursor_col < size.cols) == (previous.cursor_col < size.cols)
-        && snapshot.display_offset == previous.display_offset
-        && snapshot.scrollback_lines == previous.scrollback_lines
-    {
-        snapshot.lines.record_edit(&previous.lines, edit);
+    if local {
+        snapshot.cursor_row = next_row;
+        snapshot.cursor_col = next_col;
+        snapshot.cursor_shape = cursor.shape.into();
+        let active = if next_row < size.rows && next_col < size.cols {
+            active_input_row_range(&snapshot.lines, next_row)
+        } else {
+            0..0
+        };
+        let mut revisions = revisions.unwrap_or_else(|| old.revisions.clone());
+        for index in ranges.iter().cloned().flatten() {
+            let row = &mut snapshot.lines[index];
+            row.set_active_input(active.contains(&index));
+            revisions[index] = if row.source_id == 0 {
+                0
+            } else {
+                term.grid()[Line(index as i32)].revision()
+            };
+        }
+        snapshot.row_reuse = Some(Arc::new(crate::snapshot::TerminalSnapshotRowReuse {
+            history,
+            revisions,
+            prefix: old.prefix,
+            history_len: old.history_len,
+            palette: old.palette,
+            overrides: old.overrides,
+        }));
+        crate::logical_context::capture_edits(term, &mut snapshot, previous, &ranges);
+        snapshot.images = graphics.view().visible_images(display_offset, size.rows);
+        resolve_sixel_backgrounds(&mut snapshot.images, palette, term.colors());
+        if let Some(edit) = edit {
+            snapshot
+                .lines
+                .finish_edit(edit, previous.context_signature(), ranges);
+        }
+    } else {
+        refresh_snapshot_metadata(
+            &mut snapshot,
+            term,
+            size,
+            graphics,
+            palette,
+            display_offset,
+            Some(previous),
+        );
     }
     snapshot
 }
@@ -539,6 +668,15 @@ pub(crate) fn append_styled_cells<'a>(
     palette: &TerminalPalette,
     overrides: &Colors,
 ) -> bool {
+    visit_styled_cells(source, palette, overrides, |cell| cells.push(cell))
+}
+
+fn visit_styled_cells<'a>(
+    source: impl Iterator<Item = oxideterm_terminal_engine::screen::cell::CellRef<'a>>,
+    palette: &TerminalPalette,
+    overrides: &Colors,
+    mut emit: impl FnMut(TerminalCell),
+) -> bool {
     let mut recent_styles = [None, None];
     let mut next_style_slot = 0;
     let mut previous_extra = None;
@@ -592,7 +730,7 @@ pub(crate) fn append_styled_cells<'a>(
         let mut snapshot_cell = TerminalCell::new(ch, fg, bg, attrs, style_origin);
         snapshot_cell.wide = !spacer && cell.flags.contains(Flags::WIDE_CHAR);
         if spacer {
-            cells.push(snapshot_cell);
+            emit(snapshot_cell);
             continue;
         }
         let zerowidth = cell.zerowidth().unwrap_or_default();
@@ -622,7 +760,7 @@ pub(crate) fn append_styled_cells<'a>(
                 ));
             }
         }
-        cells.push(snapshot_cell);
+        emit(snapshot_cell);
     }
     wrapped
 }

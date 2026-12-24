@@ -23,11 +23,12 @@ impl<H: 'static> TerminalElement<H> {
             .into_iter()
             .flat_map(|row| row.text_runs.iter())
             .peekable();
-        let mut emit_run = |run: PendingTerminalRowTextRun| {
+        let mut spare = String::new();
+        let mut emit_run = |run: PendingTerminalRowTextRun, spare: &mut String| {
             while previous_runs.peek().is_some_and(|old| old.col < run.col) {
                 previous_runs.next();
             }
-            text_runs.push(run.finish(previous_runs.peek().copied()));
+            text_runs.push(run.finish(previous_runs.peek().copied(), spare));
         };
         let mut remaining_links = link_ranges;
         let mut current_background: Option<TerminalRowRect> = None;
@@ -101,7 +102,7 @@ impl<H: 'static> TerminalElement<H> {
 
             if cutout.is_some() || cell.ch == '\u{10eeee}' {
                 if let Some(run) = current_run.take() {
-                    emit_run(run);
+                    emit_run(run, &mut spare);
                 }
                 continue;
             }
@@ -129,21 +130,24 @@ impl<H: 'static> TerminalElement<H> {
                     cell.zerowidth().is_empty() && cell_drawing::is_cell_drawing(cell.ch);
                 if cell.zerowidth().is_empty() && powerline_separator(cell.ch).is_some() {
                     if let Some(run) = current_run.take() {
-                        emit_run(run);
+                        emit_run(run, &mut spare);
                     }
-                    emit_run(PendingTerminalRowTextRun {
-                        col: col_index,
-                        simple_han: false,
-                        text: cell_text(cell),
-                        cells: cell_width,
-                        style: style_key.into_text_run(
-                            cell_text_len(cell),
-                            &self.metrics.font,
-                            self.metrics.letter_spacing,
-                        ),
-                        custom_underline,
-                        transition_key: fg_key,
-                    });
+                    emit_run(
+                        PendingTerminalRowTextRun {
+                            col: col_index,
+                            simple_han: false,
+                            text: cell_text(cell, &mut spare),
+                            cells: cell_width,
+                            style: style_key.into_text_run(
+                                cell_text_len(cell),
+                                &self.metrics.font,
+                                self.metrics.letter_spacing,
+                            ),
+                            custom_underline,
+                            transition_key: fg_key,
+                        },
+                        &mut spare,
+                    );
                     continue;
                 }
                 let simple_han = is_simple_han(cell);
@@ -164,14 +168,14 @@ impl<H: 'static> TerminalElement<H> {
                 }
 
                 if let Some(run) = current_run.take() {
-                    emit_run(run);
+                    emit_run(run, &mut spare);
                 }
                 current_run_is_drawing = is_drawing;
                 current_run_style_key = Some(style_key);
                 current_run = Some(PendingTerminalRowTextRun {
                     col: col_index,
                     simple_han,
-                    text: cell_text(cell),
+                    text: cell_text(cell, &mut spare),
                     cells: cell_width,
                     style: style_key.into_text_run(
                         cell_text_len(cell),
@@ -182,11 +186,11 @@ impl<H: 'static> TerminalElement<H> {
                     transition_key: fg_key,
                 });
             } else if let Some(run) = current_run.take() {
-                emit_run(run);
+                emit_run(run, &mut spare);
             }
         }
 
-        if let Some(visual_line) = visual_line.as_ref() {
+        if let Some(visual_line) = visual_line {
             push_visual_text_runs(
                 row_index,
                 row,
@@ -197,7 +201,7 @@ impl<H: 'static> TerminalElement<H> {
                 transition_colors,
                 self.transparent_background,
                 highlight_layout,
-                &mut emit_run,
+                &mut |run| emit_run(run, &mut spare),
             );
         }
 
@@ -205,7 +209,7 @@ impl<H: 'static> TerminalElement<H> {
             backgrounds.push(rect);
         }
         if let Some(run) = current_run.take() {
-            emit_run(run);
+            emit_run(run, &mut spare);
         }
 
         TerminalRowLayout {
@@ -253,9 +257,9 @@ impl<H: 'static> TerminalElement<H> {
         style_hasher: &CacheKeyHasher,
     ) -> TerminalRowLayoutCacheKey {
         let mut hasher = style_hasher.clone();
-        if let Some(row) = self.snapshot.lines.get(row_index) {
-            hash_row_content(row, &mut hasher);
-        }
+        // The logical signature already covers every member's identity,
+        // content and wrapping. Only its relative position distinguishes rows.
+        (row_index - logical_line.range.start).hash(&mut hasher);
         logical_line.signature.hash(&mut hasher);
         self.hash_semantic_layout(logical_line.range.clone(), semantic_role, &mut hasher);
         TerminalRowLayoutCacheKey {
@@ -532,7 +536,7 @@ fn resolve_cell_foreground(
 fn push_visual_text_runs(
     source_row_index: usize,
     row: &oxideterm_terminal_emulator::TerminalRow,
-    visual_line: &TerminalVisualLine,
+    visual_line: TerminalVisualLine,
     link_ranges: &[TerminalLinkRange],
     hovered_link: Option<&TerminalLinkRange>,
     metrics: &TerminalMetrics,
@@ -544,7 +548,8 @@ fn push_visual_text_runs(
     let mut current_run: Option<PendingTerminalRowTextRun> = None;
     let mut current_run_is_drawing = false;
     let mut current_run_style_key: Option<CellTextRunStyleKey> = None;
-    for cluster in &visual_line.clusters {
+    for cluster in visual_line.clusters {
+        let bytes = cluster.text.len();
         let Some(cell) = row.cells.get(cluster.logical_col) else {
             continue;
         };
@@ -566,12 +571,20 @@ fn push_visual_text_runs(
         }
         let (fg, fg_key) = resolve_cell_foreground(cell, foreground, transition_colors);
         let link = (cell.hyperlink().is_some() || is_link_stylable_cell(cell))
-            && link_should_be_styled(
-                link_ranges,
-                hovered_link,
-                source_row_index,
-                cluster.logical_col,
-            );
+            && if hovered_link.is_none() {
+                // Visual order need not be logical order for bidi clusters.
+                let at = link_ranges.partition_point(|l| l.end_col <= cluster.logical_col);
+                link_ranges.get(at).is_some_and(|l| {
+                    l.start_col <= cluster.logical_col && l.kind == TerminalLinkKind::Url
+                })
+            } else {
+                link_should_be_styled(
+                    link_ranges,
+                    hovered_link,
+                    source_row_index,
+                    cluster.logical_col,
+                )
+            };
         let style_key = CellTextRunStyleKey::for_cell(cell, fg, link, &metrics.font);
         let custom_underline = custom_underline_for_cell(cell, fg, link);
         let is_drawing = cell.zerowidth().is_empty() && cell_drawing::is_cell_drawing(cell.ch);
@@ -582,13 +595,9 @@ fn push_visual_text_runs(
             emit_run(PendingTerminalRowTextRun {
                 col: cluster.visual_col,
                 simple_han: false,
-                text: cluster.text.clone(),
+                text: cluster.text,
                 cells: cluster.cells,
-                style: style_key.into_text_run(
-                    cluster.text.len(),
-                    &metrics.font,
-                    metrics.letter_spacing,
-                ),
+                style: style_key.into_text_run(bytes, &metrics.font, metrics.letter_spacing),
                 custom_underline,
                 transition_key: fg_key,
             });
@@ -621,13 +630,9 @@ fn push_visual_text_runs(
         let run = PendingTerminalRowTextRun {
             col: cluster.visual_col,
             simple_han,
-            text: cluster.text.clone(),
+            text: cluster.text,
             cells: cluster.cells,
-            style: style_key.into_text_run(
-                cluster.text.len(),
-                &metrics.font,
-                metrics.letter_spacing,
-            ),
+            style: style_key.into_text_run(bytes, &metrics.font, metrics.letter_spacing),
             custom_underline,
             transition_key: fg_key,
         };
@@ -708,8 +713,9 @@ fn is_simple_han(cell: &oxideterm_terminal_emulator::TerminalCell) -> bool {
         && cell.zerowidth().is_empty()
 }
 
-fn cell_text(cell: &oxideterm_terminal_emulator::TerminalCell) -> String {
-    let mut text = String::with_capacity(cell_text_len(cell));
+fn cell_text(cell: &oxideterm_terminal_emulator::TerminalCell, spare: &mut String) -> String {
+    let mut text = std::mem::take(spare);
+    text.reserve(cell_text_len(cell));
     push_cell_text(&mut text, cell);
     text
 }

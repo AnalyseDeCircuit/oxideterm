@@ -32,10 +32,10 @@ pub use search::{TerminalSearchMatch, TerminalSearchRange};
 pub use selection::TerminalSelectionRange;
 pub use size::TerminalSize;
 pub use snapshot::{
-    GraphicsOptions, KittyFileTransmissionControl, KittyFileTransmissionPrompt, SnapshotRows,
-    TerminalAttrs, TerminalCell, TerminalColor, TerminalCursorShape, TerminalImageAnimationState,
-    TerminalImageData, TerminalImageFrame, TerminalImageId, TerminalImageProtocol,
-    TerminalImageSnapshot, TerminalLogicalContext, TerminalLogicalContextRow,
-    TerminalLogicalMember, TerminalRow, TerminalSnapshot, TerminalSnapshotRowReuse,
-    TerminalStyleOrigin, TerminalUnderlineStyle,
+    GraphicsOptions, KittyFileTransmissionControl, KittyFileTransmissionPrompt, LayoutEdit,
+    SnapshotRows, TerminalAttrs, TerminalCell, TerminalColor, TerminalCursorShape,
+    TerminalImageAnimationState, TerminalImageData, TerminalImageFrame, TerminalImageId,
+    TerminalImageProtocol, TerminalImageSnapshot, TerminalLogicalContext,
+    TerminalLogicalContextRow, TerminalLogicalMember, TerminalRow, TerminalSnapshot,
+    TerminalSnapshotRowReuse, TerminalStyleOrigin, TerminalUnderlineStyle,
 };

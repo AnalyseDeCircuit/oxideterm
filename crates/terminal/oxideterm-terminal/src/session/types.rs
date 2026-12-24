@@ -441,9 +441,21 @@ pub trait TerminalSessionBackend: Send {
         Option<crate::TerminalSelectionRange>,
         TermMode,
     )> {
+        self.try_render_from(oxideterm_terminal_emulator::convert::SnapshotSource::Shared(previous), allow_defer)
+    }
+
+    fn try_render_from(
+        &self,
+        source: oxideterm_terminal_emulator::convert::SnapshotSource<'_>,
+        allow_defer: bool,
+    ) -> Option<(
+        TerminalSnapshot,
+        Option<crate::TerminalSelectionRange>,
+        TermMode,
+    )> {
         let _ = allow_defer;
         Some((
-            self.snapshot_incremental(previous),
+            self.snapshot_incremental(source.previous()),
             self.selection(),
             self.mode(),
         ))

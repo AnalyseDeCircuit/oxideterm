@@ -40,46 +40,75 @@ struct RowStorage {
     rows: Vec<TerminalRow>,
     layout: std::sync::OnceLock<(std::ops::Range<usize>, u64)>,
     // One predecessor digest, never a chain of frames or cell buffers.
-    edit: Option<(u64, std::ops::Range<usize>)>,
+    edit: Option<LayoutEdit>,
+}
+
+#[derive(Clone, Debug)]
+pub struct LayoutEdit {
+    pub previous_rows: u64,
+    pub previous_context: u64,
+    pub ranges: Arc<[std::ops::Range<usize>]>,
 }
 
 impl SnapshotRows {
-    pub(crate) fn record_edit(&mut self, previous: &Self, edit: std::ops::Range<usize>) {
-        let Some((visible, signature)) = previous.0.layout.get() else {
-            return;
-        };
-        if edit.is_empty()
-            || edit.len() * 2 >= visible.len()
-            || edit.start < visible.start
-            || edit.end > visible.end
-            || previous.len() != self.len()
-            || *visible != (0..self.len())
-        {
-            return;
+    fn digest(&self, rows: std::ops::Range<usize>) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        rows.fold(0, |digest, index| {
+            let row = &self[index];
+            let mut hash = DefaultHasher::new();
+            index.hash(&mut hash);
+            row.source_id.hash(&mut hash);
+            if row.source_id == 0 {
+                row.line_id.hash(&mut hash);
+            }
+            row.signature.hash(&mut hash);
+            row.wrapped.hash(&mut hash);
+            row.active_input.hash(&mut hash);
+            digest ^ hash.finish()
+        })
+    }
+
+    pub(crate) fn begin_edit(&self, ranges: &[std::ops::Range<usize>]) -> Option<(u64, u64)> {
+        let (visible, signature) = self.0.layout.get()?;
+        let count: usize = ranges.iter().map(|range| range.len()).sum();
+        if *visible != (0..self.len()) || count == 0 || count * 2 >= self.len() {
+            return None;
         }
-        // A wrap at either edge would also affect a neighboring row's
-        // classification. Those edits use the full logical-line index.
-        let neighbors = edit.start.saturating_sub(1)..edit.end;
-        if previous[neighbors.clone()]
+        Some((
+            *signature,
+            ranges
+                .iter()
+                .fold(*signature, |s, r| s ^ self.digest(r.clone())),
+        ))
+    }
+
+    // The removed terms and replacement terms cover the same logical rows,
+    // including both sides of a newly joined or split wrap boundary.
+    pub(crate) fn finish_edit(
+        &mut self,
+        (previous_rows, unchanged): (u64, u64),
+        previous_context: u64,
+        ranges: Vec<std::ops::Range<usize>>,
+    ) {
+        let signature = ranges
             .iter()
-            .chain(&self[neighbors])
-            .any(|r| r.wrapped)
-        {
-            return;
-        }
+            .fold(unchanged, |s, r| s ^ self.digest(r.clone()));
+        let visible = 0..self.len();
         if let Some(storage) = Arc::get_mut(&mut self.0) {
-            storage.edit = Some((*signature, edit));
+            storage.layout = std::sync::OnceLock::from((visible, signature));
+            storage.edit = Some(LayoutEdit {
+                previous_rows,
+                previous_context,
+                ranges: ranges.into(),
+            });
         }
     }
 
-    pub fn layout_edit(
-        &self,
-        visible: &std::ops::Range<usize>,
-    ) -> Option<(u64, std::ops::Range<usize>)> {
+    pub fn layout_edit(&self, visible: &std::ops::Range<usize>) -> Option<&LayoutEdit> {
         if *visible != (0..self.len()) {
             return None;
         }
-        self.0.edit.clone()
+        self.0.edit.as_ref()
     }
 
     /// Cache only the first viewport, not every clip requested during scrolling.
@@ -97,16 +126,7 @@ impl SnapshotRows {
             }
             let mut hash = DefaultHasher::new();
             (start, end).hash(&mut hash);
-            for row in &self[start..end] {
-                row.source_id.hash(&mut hash);
-                if row.source_id == 0 {
-                    row.line_id.hash(&mut hash);
-                }
-                row.signature.hash(&mut hash);
-                row.wrapped.hash(&mut hash);
-                row.active_input.hash(&mut hash);
-            }
-            hash.finish()
+            hash.finish() ^ self.digest(start..end)
         };
         let (range, signature) = self.0.layout.get_or_init(|| (visible.clone(), compute()));
         if *range == visible {
@@ -255,6 +275,17 @@ impl TerminalSnapshot {
     }
 
     /// The grid position is independent of blink phase and cursor shape.
+    pub fn context_signature(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut key = DefaultHasher::new();
+        for context in &self.logical_context {
+            context.signature.hash(&mut key);
+            context.active_input.hash(&mut key);
+            context.mapping_signature.hash(&mut key);
+        }
+        key.finish()
+    }
+
     pub fn cursor_at(&self, row: usize, col: usize) -> bool {
         self.cursor_row == row
             && self.cursor_col == col

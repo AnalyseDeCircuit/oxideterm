@@ -378,7 +378,7 @@ impl Render for TerminalPane {
                 });
             let next = session.and_then(|terminal| {
                 terminal
-                    .try_render_snapshot(&self.snapshot, true)
+                    .try_replace_render_snapshot(&mut self.snapshot, true)
                     .or_else(|| {
                         // Never spend the shared retry on an uncontended lock. The focused
                         // pane keeps its deadline; a late sibling cannot starve indefinitely.
@@ -388,7 +388,7 @@ impl Render for TerminalPane {
                                 || wait >= MAX_SNAPSHOT_DEFER_DURATION * 2
                                 || claim_secondary_snapshot_retry(window, cx))
                         {
-                            terminal.try_render_snapshot(&self.snapshot, false)
+                            terminal.try_replace_render_snapshot(&mut self.snapshot, false)
                         } else {
                             None
                         }

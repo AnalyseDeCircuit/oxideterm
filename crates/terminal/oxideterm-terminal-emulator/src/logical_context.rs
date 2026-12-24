@@ -156,10 +156,59 @@ pub(crate) fn capture<T: EventListener>(
     snapshot: &mut TerminalSnapshot,
     prior: Option<&TerminalSnapshot>,
 ) {
+    let mut contexts = Vec::new();
+    capture_window(
+        term,
+        snapshot,
+        prior,
+        0..snapshot.lines.len(),
+        &mut contexts,
+    );
+    snapshot.logical_context = contexts;
+}
+
+/// Ranges start and end at logical boundaries in both frames. The caller
+/// verified the history prefix, viewport and source geometry before reuse.
+pub(crate) fn capture_edits<T: EventListener>(
+    term: &Term<T>,
+    snapshot: &mut TerminalSnapshot,
+    prior: &TerminalSnapshot,
+    ranges: &[std::ops::Range<usize>],
+) {
+    let history = snapshot.scrollback_lines;
+    let mut retained = prior.logical_context.iter().peekable();
+    let mut contexts = Vec::with_capacity(prior.logical_context.len());
+    for range in ranges {
+        while retained
+            .peek()
+            .is_some_and(|c| c.end_line < history + range.start)
+        {
+            contexts.push(Arc::clone(retained.next().unwrap()));
+        }
+        while retained
+            .peek()
+            .is_some_and(|c| c.start_line < history + range.end)
+        {
+            retained.next();
+        }
+        capture_window(term, snapshot, Some(prior), range.clone(), &mut contexts);
+    }
+    contexts.extend(retained.cloned());
+    snapshot.logical_context = contexts;
+}
+
+fn capture_window<T: EventListener>(
+    term: &Term<T>,
+    snapshot: &TerminalSnapshot,
+    prior: Option<&TerminalSnapshot>,
+    range: std::ops::Range<usize>,
+    contexts: &mut Vec<Arc<TerminalLogicalContext>>,
+) {
     let history = term.grid().history_size() as i32;
     let screen_end = term.screen_lines() as i32;
-    let visible_start = -(snapshot.display_offset as i32);
-    let visible_end = (visible_start + snapshot.lines.len() as i32).min(screen_end);
+    let offset = snapshot.display_offset as i32;
+    let visible_start = range.start as i32 - offset;
+    let visible_end = (range.end as i32 - offset).min(screen_end);
     let wraps = |line: i32| {
         term.grid()[Line(line)]
             .last()
@@ -188,7 +237,6 @@ pub(crate) fn capture<T: EventListener>(
                 })
                 .map(|c| (old.history_len as i32 - history, c))
         });
-    let mut contexts = Vec::new();
     let mut current = visible_start;
     while current < visible_end {
         if !wraps(current) && (current == -history || !wraps(current - 1)) {
@@ -342,5 +390,4 @@ pub(crate) fn capture<T: EventListener>(
         }));
         current = end;
     }
-    snapshot.logical_context = contexts;
 }

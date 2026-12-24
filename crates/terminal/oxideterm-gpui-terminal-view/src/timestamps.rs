@@ -68,7 +68,15 @@ pub fn record_timestampable_snapshot_rows(
     snapshot: &TerminalSnapshot,
     millis: u32,
 ) {
-    for row in &snapshot.lines {
+    record_timestampable_rows(store, &snapshot.lines, millis);
+}
+
+pub fn record_timestampable_rows(
+    store: &mut TerminalRowTimestampStore,
+    rows: &[TerminalRow],
+    millis: u32,
+) {
+    for row in rows {
         let key = terminal_row_timestamp_identity(row);
         if key == 0 {
             continue;

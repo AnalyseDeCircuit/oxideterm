@@ -173,6 +173,8 @@ pub struct TerminalElementLayout {
     pub cursor: Option<TerminalCursor>,
     pub scrollbar: Option<TerminalScrollbar>,
     cached_rows: Vec<CachedTerminalRowLayout>,
+    frame_key: Option<u64>,
+    patch: Option<(u64, Arc<[Range<usize>]>)>,
 }
 
 impl TerminalElementLayout {
@@ -365,7 +367,11 @@ struct PendingTerminalRowTextRun {
 }
 
 impl PendingTerminalRowTextRun {
-    fn finish(self, previous: Option<&TerminalRowTextRun>) -> TerminalRowTextRun {
+    fn finish(
+        mut self,
+        previous: Option<&TerminalRowTextRun>,
+        spare: &mut String,
+    ) -> TerminalRowTextRun {
         let double_cell = self.simple_han && self.cells > 2;
         let matched = previous.filter(|run| {
             // `TerminalTextRunCache.layout` depends only on glyph shaping inputs;
@@ -387,9 +393,18 @@ impl PendingTerminalRowTextRun {
                 ..Default::default()
             })
         });
+        // Only new glyph strings need ownership. Reuse the comparison
+        // buffer across unchanged words of the same edited row.
+        let text = if let Some(run) = matched {
+            self.text.clear();
+            *spare = self.text;
+            run.text.clone()
+        } else {
+            SharedString::from(self.text)
+        };
         TerminalRowTextRun {
             col: self.col,
-            text: matched.map_or_else(|| SharedString::from(self.text), |run| run.text.clone()),
+            text,
             cells: self.cells,
             style: self.style,
             custom_underline: self.custom_underline,
@@ -1306,7 +1321,29 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
         }
         let interaction = &mut layers.interaction;
         let previous_hover = interaction.hover.as_ref().map(|link| link.row);
+        // A layout can be computed without ever being painted. Only the
+        // actual painted predecessor can authorize indexed scene updates.
+        let patch = layout
+            .patch
+            .as_ref()
+            .filter(|(previous, _)| {
+                !same_frame
+                    && Some(*previous) == layers.frame_key
+                    && layers.rows.len() == layout.cached_rows.len()
+            })
+            .map(|(_, ranges)| ranges.as_ref());
+        layers.frame_key = layout.frame_key;
+        let had_overlays = !interaction.selections.is_empty()
+            || !interaction.selection_matches.is_empty()
+            || !interaction.search.rects.is_empty();
         interaction.update(self, visible, !same_frame);
+        let simple_patch = patch.filter(|_| {
+            !had_overlays
+                && interaction.selections.is_empty()
+                && interaction.selection_matches.is_empty()
+                && interaction.search.rects.is_empty()
+                && layout.command_mark_overlays.is_empty()
+        });
         let mut replayed = 0;
         if let Some(input) = &self.input {
             input.sync_viewport(bounds, window);
@@ -1362,7 +1399,31 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
         let same_geometry = layers.geometry == Some(geometry) && self.transition_colors.is_none();
         let stable = same_frame && same_geometry;
         layers.geometry = self.transition_colors.is_none().then_some(geometry);
-        let previous_edges = if glyph_edge_mode != gpui::GlyphEdgeEnhancement::None
+        let edge_patch = simple_patch.filter(|_| {
+            same_geometry
+                && layers.edges.len() == self.snapshot.lines.len()
+                && glyph_edge_mode != gpui::GlyphEdgeEnhancement::None
+        });
+        let previous_edges = if let Some(ranges) = edge_patch {
+            let cols = self.snapshot.cols;
+            for row in ranges.iter().cloned().flatten() {
+                let mask = &mut layers.edges[row];
+                mask.clear();
+                for rect in &layout.cached_rows[row].layout.backgrounds {
+                    mask.resize(cols, false);
+                    mask[rect.col.min(cols)..(rect.col + rect.cells).min(cols)].fill(true);
+                }
+            }
+            for rect in &layout.highlight_backgrounds {
+                let i = ranges.partition_point(|range| range.end <= rect.row);
+                if ranges.get(i).is_some_and(|range| range.start <= rect.row) {
+                    let mask = &mut layers.edges[rect.row];
+                    mask.resize(cols, false);
+                    mask[rect.col.min(cols)..(rect.col + rect.cells).min(cols)].fill(true);
+                }
+            }
+            None
+        } else if glyph_edge_mode != gpui::GlyphEdgeEnhancement::None
             && (!stable || interaction.damage.iter().any(|&dirty| dirty))
         {
             let next = layout.glyph_edge_exclusions(
@@ -1377,7 +1438,23 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
         };
         // A content edit in another row need not evict this row's scene.
         // The base row identity covers shaping/style and its active-input origin.
-        if same_geometry && !same_frame {
+        if let Some(ranges) = simple_patch.filter(|_| {
+            same_geometry
+                && (glyph_edge_mode == gpui::GlyphEdgeEnhancement::None || edge_patch.is_some())
+        }) {
+            interaction.damage.fill(false);
+            for range in ranges {
+                interaction.damage[range.clone()].fill(true);
+            }
+            for row in previous_hover
+                .into_iter()
+                .chain(interaction.hover.as_ref().map(|link| link.row))
+            {
+                if let Some(dirty) = interaction.damage.get_mut(row) {
+                    *dirty = true;
+                }
+            }
+        } else if same_geometry && !same_frame {
             for (i, row) in layout.cached_rows.iter().enumerate() {
                 interaction.damage[row.row] = previous_hover == Some(row.row)
                     || interaction
@@ -1393,7 +1470,11 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                         .is_some_and(|old| old.get(row.row) != layers.edges.get(row.row));
             }
         }
-        if !same_frame {
+        if let Some(ranges) = patch {
+            for i in ranges.iter().cloned().flatten() {
+                layers.rows[i] = Arc::downgrade(&layout.cached_rows[i].layout);
+            }
+        } else if !same_frame {
             layers.rows.clear();
             layers.rows.extend(
                 layout

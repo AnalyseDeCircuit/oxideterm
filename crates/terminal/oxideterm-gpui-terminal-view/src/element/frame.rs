@@ -90,10 +90,14 @@ impl TerminalLayoutCache {
     ) -> Option<TerminalLinkRange> {
         let line = self.pointer_line(snapshot, row)?;
         let first = line.range.start;
-        let matches = |link: &&TerminalLinkRange| {
-            link.row + first == row && (link.start_col..link.end_col).contains(&col)
-        };
-        if let Some(link) = line.links.iter().find(matches) {
+        let pos = line
+            .links
+            .partition_point(|link| (link.row + first, link.end_col) <= (row, col));
+        if let Some(link) = line
+            .links
+            .get(pos)
+            .filter(|l| l.row + first == row && l.start_col <= col)
+        {
             let result = TerminalLinkRange {
                 row,
                 ..link.clone()
@@ -110,22 +114,20 @@ impl TerminalLayoutCache {
             .as_ref()
             .is_none_or(|(policy, _)| !std::ptr::fn_addr_eq(*policy, archive))
         {
-            let persistent = line
-                .links
-                .iter()
-                .map(|link| TerminalLinkRange {
-                    row: first + link.row,
-                    ..link.clone()
-                })
-                .collect::<Vec<_>>();
-            let paths = paths_for_line(snapshot, line.range.clone(), context, &persistent, archive);
+            let paths = paths_for_line(
+                snapshot,
+                line.range.clone(),
+                context,
+                (&line.links, first),
+                archive,
+            );
             line.paths = Some((archive, paths));
         }
-        line.paths
-            .as_ref()?
-            .1
-            .iter()
-            .find(|link| link.row == row && (link.start_col..link.end_col).contains(&col))
+        let paths = &line.paths.as_ref()?.1;
+        let pos = paths.partition_point(|l| (l.row, l.end_col) <= (row, col));
+        paths
+            .get(pos)
+            .filter(|l| l.row == row && l.start_col <= col)
             .cloned()
     }
 
@@ -137,9 +139,12 @@ impl TerminalLayoutCache {
         let Some(line) = self.pointer_line(snapshot, row) else {
             return Vec::new();
         };
-        line.links
+        let start = line
+            .links
+            .partition_point(|l| line.range.start + l.row < row);
+        line.links[start..]
             .iter()
-            .filter(|link| line.range.start + link.row == row)
+            .take_while(|link| line.range.start + link.row == row)
             .map(|link| TerminalLinkRange {
                 row,
                 ..link.clone()
@@ -502,6 +507,8 @@ impl<H: 'static> TerminalElement<H> {
             cursor: None,
             scrollbar: None,
             cached_rows,
+            frame_key: None,
+            patch: None,
         }
     }
 
@@ -573,13 +580,8 @@ impl<H: 'static> TerminalElement<H> {
             .hash(&mut hasher);
         self.highlight_ui_colors().hash(&mut hasher);
 
-        // Generation also advances for cursor-only output. Hash the actual
-        // dependencies, including wrapped context and unfinished command spans.
-        for context in &self.snapshot.logical_context {
-            context.signature.hash(&mut hasher);
-            context.active_input.hash(&mut hasher);
-            context.mapping_signature.hash(&mut hasher);
-        }
+        // Wrapped text is keyed separately so a patch can authenticate its
+        // predecessor without treating changed context as a style change.
         if !self.command_marks.is_empty() {
             self.snapshot.cursor_row.hash(&mut hasher);
         }
@@ -741,12 +743,16 @@ impl<H: 'static> TerminalElement<H> {
         let visible_rows = self.visible_rows_for_bounds(bounds);
         let style = self.row_layout_style_hasher();
         let dependencies = self.frame_layout_dependencies(&visible_rows, style.clone());
-        let frame_key_for = |signature: u64| {
+        let frame_key_for = |signature: u64, context: u64| {
             let mut hasher = dependencies.clone();
             signature.hash(&mut hasher);
+            context.hash(&mut hasher);
             hasher.finish()
         };
-        let frame_key = frame_key_for(self.snapshot.lines.layout_signature(visible_rows.clone()));
+        let frame_key = frame_key_for(
+            self.snapshot.lines.layout_signature(visible_rows.clone()),
+            self.snapshot.context_signature(),
+        );
         let mut cache = cache.borrow_mut();
         if let Some((cached_key, layout)) = &cache.last_frame
             && *cached_key == frame_key
@@ -773,36 +779,47 @@ impl<H: 'static> TerminalElement<H> {
             .snapshot
             .lines
             .layout_edit(&visible_rows)
-            .filter(|(before, _)| {
+            .filter(|edit| {
                 self.row_timestamps.is_none()
                     && self.rendered_images.is_empty()
                     && cache.last_frame.as_ref().is_some_and(|(key, layout)| {
-                        *key == frame_key_for(*before)
+                        *key == frame_key_for(edit.previous_rows, edit.previous_context)
                             && layout.cached_rows.len() == visible_rows.len()
                     })
             });
-        let layout = if let Some((_, range)) = edit {
-            let patch = self.base_layout_for_rows(range.clone(), Some(&mut cache), style);
-            let (_, mut frame) = cache.last_frame.take().unwrap();
+        let layout = if let Some(edit) = edit {
+            let (before, mut frame) = cache.last_frame.take().unwrap();
             let layout = Arc::make_mut(&mut frame);
-            for row in patch.cached_rows {
-                let index = row.row;
-                layout.cached_rows[index] = row;
-            }
-            let replace = |dest: &mut Vec<TerminalRect>, items: Vec<TerminalRect>| {
-                dest.retain(|rect| !range.contains(&rect.row));
-                dest.extend(items);
+            layout.frame_key = Some(frame_key);
+            layout.patch = Some((before, edit.ranges.clone()));
+            let retain = |rect: &TerminalRect| {
+                let i = edit.ranges.partition_point(|r| r.end <= rect.row);
+                edit.ranges.get(i).is_none_or(|r| r.start > rect.row)
             };
-            replace(
-                &mut layout.highlight_backgrounds,
-                patch.highlight_backgrounds,
-            );
-            replace(&mut layout.highlight_underlines, patch.highlight_underlines);
-            replace(&mut layout.highlight_outlines, patch.highlight_outlines);
-            layout.command_mark_overlays = patch.command_mark_overlays;
+            layout.highlight_backgrounds.retain(retain);
+            layout.highlight_underlines.retain(retain);
+            layout.highlight_outlines.retain(retain);
+            for range in edit.ranges.iter() {
+                let patch =
+                    self.base_layout_for_rows(range.clone(), Some(&mut cache), style.clone());
+                for row in patch.cached_rows {
+                    let index = row.row;
+                    layout.cached_rows[index] = row;
+                }
+                layout
+                    .highlight_backgrounds
+                    .extend(patch.highlight_backgrounds);
+                layout
+                    .highlight_underlines
+                    .extend(patch.highlight_underlines);
+                layout.highlight_outlines.extend(patch.highlight_outlines);
+                layout.command_mark_overlays = patch.command_mark_overlays;
+            }
             frame
         } else {
-            Arc::new(self.base_layout_for_rows(visible_rows, Some(&mut cache), style))
+            let mut layout = self.base_layout_for_rows(visible_rows, Some(&mut cache), style);
+            layout.frame_key = Some(frame_key);
+            Arc::new(layout)
         };
         if self.performance_metrics_enabled {
             cache.performance.text_frames_built += 1;
@@ -1021,9 +1038,9 @@ impl<H: 'static> TerminalElement<H> {
             let line_index = lines.len();
             let mapped_start = range.start.max(visible_rows.start);
             let mapped_end = range.end.min(visible_rows.end);
-            for mapped_row in mapped_start..mapped_end {
-                line_for_visible_row[mapped_row - visible_rows.start] = line_index;
-            }
+            line_for_visible_row
+                [mapped_start - visible_rows.start..mapped_end - visible_rows.start]
+                .fill(line_index);
             lines.push(line);
             row_index = range.end.max(row_index + 1);
         }

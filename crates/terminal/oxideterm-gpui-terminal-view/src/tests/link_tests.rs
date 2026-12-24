@@ -240,6 +240,18 @@ fn wrapped_urls_and_paths_resolve_full_target_across_rows_without_merging_hard_b
         [(1, 0, 3, "https://a")]
     );
 
+    // A conflict on the final row cancels the already mapped prefix too.
+    split.lines[2].cells_mut()[2].set_hyperlink(Some("https://explicit".to_owned()));
+    split.lines[2].refresh_signature();
+    let links = persistent_link_ranges_for_rows(&split, 0..3);
+    assert_eq!(
+        links
+            .iter()
+            .map(|l| (l.row, l.start_col, l.end_col, l.target.as_ref()))
+            .collect::<Vec<_>>(),
+        [(2, 2, 3, "https://explicit")]
+    );
+
     let mut wrapped_url =
         multirow_snapshot(&["'https://example.com", "/very/long/path?a=1&", "b=2'"]);
     wrapped_url.cols = 20;

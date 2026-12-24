@@ -6,6 +6,7 @@ use std::ops::Range;
 #[derive(Default)]
 pub(super) struct PanePaintCache {
     pub base: Weak<TerminalElementLayout>,
+    pub frame_key: Option<u64>,
     pub interaction: InteractionLayers,
     pub rows: Vec<Weak<TerminalRowLayout>>,
     pub geometry: Option<(

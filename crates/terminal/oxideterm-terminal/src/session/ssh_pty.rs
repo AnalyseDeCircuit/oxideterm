@@ -40,6 +40,31 @@ pub(crate) struct SshPtyCore {
 }
 
 impl SshPtyCore {
+    fn render_from(&self, source: oxideterm_terminal_emulator::convert::SnapshotSource<'_>) -> TerminalSnapshot {
+        let size = TerminalSize {
+            cols: self.parser_state.resize.cols,
+            rows: self.parser_state.resize.rows,
+            cell_width: self.parser_state.resize.cell_width,
+            cell_height: self.parser_state.resize.cell_height,
+        };
+        if let Some(snapshot) = self
+            .parser_state
+            .tmux_display
+            .snapshot(size, Some(source.previous()))
+        {
+            return snapshot;
+        }
+        let term = self.parser_state.display_term();
+        let mut term = term.lock();
+        oxideterm_terminal_emulator::convert::render_snapshot_from_term(
+            &mut term,
+            size,
+            &self.parser_state.graphics,
+            &self.parser_state.palette,
+            source,
+        )
+    }
+
     pub fn new(
         config: SshSessionConfig,
         cols: usize,
@@ -1151,28 +1176,7 @@ impl TerminalSessionBackend for SshPtyCore {
     }
 
     fn snapshot_incremental(&self, previous: &TerminalSnapshot) -> TerminalSnapshot {
-        let size = TerminalSize {
-            cols: self.parser_state.resize.cols,
-            rows: self.parser_state.resize.rows,
-            cell_width: self.parser_state.resize.cell_width,
-            cell_height: self.parser_state.resize.cell_height,
-        };
-        if let Some(snapshot) = self
-            .parser_state
-            .tmux_display
-            .snapshot(size, Some(previous))
-        {
-            return snapshot;
-        }
-        let term = self.parser_state.display_term();
-        let mut term = term.lock();
-        incremental_snapshot_from_term(
-            &mut term,
-            size,
-            &self.parser_state.graphics,
-            &self.parser_state.palette,
-            previous,
-        )
+        self.render_from(oxideterm_terminal_emulator::convert::SnapshotSource::Shared(previous))
     }
 
     fn capture_logical_viewport(

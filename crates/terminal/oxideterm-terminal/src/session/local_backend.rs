@@ -346,16 +346,16 @@ impl TerminalSessionBackend for LocalPtySession {
         LocalPtySession::snapshot_incremental(self, previous)
     }
 
-    fn try_render_snapshot(
+    fn try_render_from(
         &self,
-        previous: &TerminalSnapshot,
+        source: oxideterm_terminal_emulator::convert::SnapshotSource<'_>,
         allow_defer: bool,
     ) -> Option<(
         TerminalSnapshot,
         Option<crate::TerminalSelectionRange>,
         TermMode,
     )> {
-        LocalPtySession::try_render_snapshot(self, previous, allow_defer)
+        LocalPtySession::try_render_from(self, source, allow_defer)
     }
 
     fn capture_logical_viewport(

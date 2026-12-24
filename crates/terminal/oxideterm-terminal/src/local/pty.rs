@@ -1157,13 +1157,25 @@ impl LocalPtySession {
         Option<crate::TerminalSelectionRange>,
         TermMode,
     )> {
+        self.try_render_from(oxideterm_terminal_emulator::convert::SnapshotSource::Shared(previous), allow_defer)
+    }
+
+    pub(crate) fn try_render_from(
+        &self,
+        source: oxideterm_terminal_emulator::convert::SnapshotSource<'_>,
+        allow_defer: bool,
+    ) -> Option<(
+        TerminalSnapshot,
+        Option<crate::TerminalSelectionRange>,
+        TermMode,
+    )> {
         if self.resize_pending() {
             return None;
         }
         // The tmux compositor owns multiple grids and retains its existing snapshot contract.
         if self.tmux_display.is_active() {
             return Some((
-                self.snapshot_incremental(previous),
+                self.snapshot_incremental(source.previous()),
                 self.selection(),
                 self.mode(),
             ));
@@ -1173,12 +1185,12 @@ impl LocalPtySession {
         } else {
             self.term.lock()
         };
-        let snapshot = incremental_snapshot_from_term(
+        let snapshot = oxideterm_terminal_emulator::convert::render_snapshot_from_term(
             &mut term,
             self.size,
             &self.graphics,
             &self.palette,
-            previous,
+            source,
         );
         // Selection coordinates must describe this grid revision, without a second blocking lock.
         let selection = crate::selection::term_selection(&term);

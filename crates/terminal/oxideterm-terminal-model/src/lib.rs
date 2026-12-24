@@ -390,8 +390,48 @@ impl TerminalRow {
     pub fn compute_signature(&self) -> u64 {
         let mut hasher = ROW_SIGNATURE_HASHER.build_hasher();
         self.wrapped.hash(&mut hasher);
-        self.cells.hash(&mut hasher);
-        hasher.finish() ^ u64::from(self.active_input)
+        self.cells.len().hash(&mut hasher);
+        hasher.finish() ^ u64::from(self.active_input) ^ self.cell_digest(0..self.cells.len())
+    }
+
+    // Position is part of each block hash: moving or swapping identical-sized
+    // runs must not cancel out. No persistent per-column index is required.
+    const SIGNATURE_BLOCK: usize = 16;
+
+    fn cell_digest(&self, columns: std::ops::Range<usize>) -> u64 {
+        const BLOCK: usize = TerminalRow::SIGNATURE_BLOCK;
+        let first = columns.start / BLOCK;
+        let end = (columns.end.div_ceil(BLOCK) * BLOCK).min(self.cells.len());
+        self.cells[first * BLOCK..end]
+            .chunks(BLOCK)
+            .enumerate()
+            .fold(0, |sum, (offset, block)| {
+                let mut hash = ROW_SIGNATURE_HASHER.build_hasher();
+                (first + offset).hash(&mut hash);
+                block.hash(&mut hash);
+                sum ^ hash.finish()
+            })
+    }
+
+    /// Patch a fixed-width row without hashing or copying unaffected cells
+    /// when the previous frame has already been released by its readers.
+    pub fn replace_columns(
+        &mut self,
+        columns: std::ops::Range<usize>,
+        replace: impl FnOnce(&mut [TerminalCell]),
+    ) {
+        // Cursor travel can span a full row even for a short edit. When
+        // touching most blocks, one complete hash costs less than two deltas.
+        if (columns.end.div_ceil(Self::SIGNATURE_BLOCK) - columns.start / Self::SIGNATURE_BLOCK) * 2
+            >= self.cells.len().div_ceil(Self::SIGNATURE_BLOCK)
+        {
+            replace(&mut Arc::make_mut(&mut self.cells)[columns]);
+            self.refresh_signature();
+        } else {
+            let before = self.cell_digest(columns.clone());
+            replace(&mut Arc::make_mut(&mut self.cells)[columns.clone()]);
+            self.signature ^= before ^ self.cell_digest(columns);
+        }
     }
 
     /// Active-input semantics can change with no change to the cell buffer.
@@ -533,5 +573,17 @@ mod tests {
         row.refresh_signature();
 
         assert_ne!(first, row.signature);
+
+        // A wide viewport uses the delta path even when the edit straddles
+        // a block boundary. Swapping distinct cells must not cancel out.
+        row.cells_mut().resize(120, test_cell('a'));
+        row.cells_mut()[15].ch = 'b';
+        row.refresh_signature();
+        let before = row.clone();
+        row.replace_columns(15..17, |pair| pair.swap(0, 1));
+        assert_eq!((row.cells[15].ch, row.cells[16].ch), ('a', 'b'));
+        assert_eq!((before.cells[15].ch, before.cells[16].ch), ('b', 'a'));
+        assert_ne!(row.signature, before.signature);
+        assert_eq!(row.signature, row.compute_signature());
     }
 }

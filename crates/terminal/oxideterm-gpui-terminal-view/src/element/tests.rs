@@ -1036,8 +1036,8 @@ fn frame_layout_cache_reuses_unchanged_frames_and_invalidates_on_layout_changes(
         pane.snapshot
             .lines
             .layout_edit(&(0..6))
-            .map(|(_, rows)| rows),
-        Some(1..2)
+            .map(|edit| edit.ranges.as_ref()),
+        Some(&[1..2][..])
     );
     let current = pane.cached_layout_for_bounds(bounds);
     assert_eq!(
@@ -1051,6 +1051,24 @@ fn frame_layout_cache_reuses_unchanged_frames_and_invalidates_on_layout_changes(
     assert!(Arc::ptr_eq(
         &original.cached_rows[0].layout,
         &current.cached_rows[0].layout
+    ));
+    // Two distant edits must not invalidate the intervening row, even if
+    // the cursor finishes on the original active line.
+    let _ = terminal.feed_bytes(b"\x1b[1;1HKEPT\x1b[5;1Hfive\x1b[2;4H");
+    pane.snapshot = terminal.incremental_snapshot(&pane.snapshot);
+    let sparse = pane.cached_layout_for_bounds(bounds);
+    assert_eq!(sparse.patch.as_ref().unwrap().1.as_ref(), &[0..1, 4..5]);
+    assert_eq!(
+        sparse.cached_rows[0].layout.text_runs[0].text.as_ref(),
+        "KEPT"
+    );
+    assert_eq!(
+        sparse.cached_rows[4].layout.text_runs[0].text.as_ref(),
+        "five"
+    );
+    assert!(Arc::ptr_eq(
+        &current.cached_rows[1].layout,
+        &sparse.cached_rows[1].layout
     ));
     let _ = terminal.feed_bytes(b"\x1b[1;1Hmark");
     let skipped = terminal.incremental_snapshot(&pane.snapshot);

@@ -182,6 +182,37 @@ fn incremental_snapshot_keeps_wrapped_history_and_repairs_local_wide_edits() {
     parser.advance(&mut term, b"?");
     let changed = incremental_snapshot_from_term(&mut term, size, &graphics, &palette, &edited);
     assert_eq!(changed.logical_context[0].text.as_bytes()[32 * 76], b'X');
+
+    // The live pane can retire an unshared row, but a concurrent reader
+    // must retain the old glyphs. Cross a signature block boundary.
+    let mut current = changed;
+    let cells = current.lines[2].cells.as_ptr();
+    parser.advance(&mut term, b"\x1b[3;16HAB");
+    let mut next = render_snapshot_from_term(
+        &mut term,
+        size,
+        &graphics,
+        &palette,
+        SnapshotSource::Retiring(&mut current),
+    );
+    assert_eq!(next.lines[2].cells.as_ptr(), cells);
+    assert_eq!(next.lines[2].cells[15].ch, 'A');
+    assert_snapshot_content_eq(&next, &snapshot_from_term(&term, size, &graphics, &palette));
+    let reader = next.clone();
+    parser.advance(&mut term, b"\x1b[3;16HCD");
+    let after = render_snapshot_from_term(
+        &mut term,
+        size,
+        &graphics,
+        &palette,
+        SnapshotSource::Retiring(&mut next),
+    );
+    assert_eq!(reader.lines[2].cells[15].ch, 'A');
+    assert_eq!(after.lines[2].cells[15].ch, 'C');
+    assert_snapshot_content_eq(
+        &after,
+        &snapshot_from_term(&term, size, &graphics, &palette),
+    );
 }
 
 fn assert_snapshot_content_eq(actual: &TerminalSnapshot, expected: &TerminalSnapshot) {
@@ -470,6 +501,31 @@ fn incremental_snapshot_reuses_undamaged_rows() {
     for (old, new) in next.lines.iter().zip(&erased.lines) {
         assert!(Arc::ptr_eq(&old.cells, &new.cells));
     }
+    // Splitting one wrapped line must not reclassify a separate wrapped
+    // URL, and the incremental digest must match a newly captured viewport.
+    let wide_size = TerminalSize { rows: 10, ..size };
+    let mut wrapped = Term::new(Config::default(), &wide_size, VoidListener);
+    parser.advance(&mut wrapped, b"12345678A\x1b[6;1Hhttps://a\x1b[1;1H");
+    let base = snapshot_consuming_damage(&mut wrapped, wide_size, &graphics, &palette);
+    let _ = base.lines.layout_signature(0..10);
+    parser.advance(&mut wrapped, b"\x1b[2KZ");
+    let split = incremental_snapshot_from_term(&mut wrapped, wide_size, &graphics, &palette, &base);
+    let fresh = snapshot_from_term(&wrapped, wide_size, &graphics, &palette);
+    assert_snapshot_content_eq(&split, &fresh);
+    assert_eq!(
+        split.lines.layout_signature(0..10),
+        fresh.lines.layout_signature(0..10)
+    );
+    assert_eq!(
+        split.lines.layout_edit(&(0..10)).unwrap().ranges.as_ref(),
+        &[0..2]
+    );
+    assert_eq!(split.logical_context[0].text.trim_end(), "https://a");
+    assert!(Arc::ptr_eq(
+        &base.logical_context[1],
+        &split.logical_context[0]
+    ));
+
     let mut changed = palette;
     changed.background.r ^= 0xff;
     let recolored = incremental_snapshot_from_term(&mut term, size, &graphics, &changed, &erased);
