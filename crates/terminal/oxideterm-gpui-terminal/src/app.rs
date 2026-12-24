@@ -404,6 +404,19 @@ enum TerminalSchedulerWake {
     Maintenance,
 }
 
+fn background_drain(kind: TerminalSessionKind) -> bool {
+    matches!(
+        kind,
+        TerminalSessionKind::Serial
+            | TerminalSessionKind::Ble
+            | TerminalSessionKind::Telnet
+            | TerminalSessionKind::Mosh
+            | TerminalSessionKind::ContainerExec
+            | TerminalSessionKind::Et
+            | TerminalSessionKind::SftpConsole
+    )
+}
+
 fn terminal_output_coalescing_delay(
     kind: TerminalSessionKind,
     wake: TerminalSchedulerWake,
@@ -1429,9 +1442,41 @@ impl TerminalPane {
                     _ => backend_activity_closed,
                 };
 
+                // One bounded turn per pane. Await it before consuming its
+                // events or taking another wake; never keep an idle session alive.
+                let drained = if background_drain(session_kind) {
+                    let Ok((session, budget)) = weak.update(cx, |this, _| {
+                        (Arc::downgrade(&this.terminal), this.next_drain_budget())
+                    }) else {
+                        break;
+                    };
+                    cx.background_executor()
+                        .spawn(async move {
+                            let owner = session.upgrade()?;
+                            let mut terminal = owner.lock();
+                            let generation = terminal.backend_generation();
+                            let report = terminal.read_pending_with_budget(budget);
+                            Some((session, generation, report))
+                        })
+                        .await
+                } else {
+                    None
+                };
                 let Ok((next_maintenance_interval, next_activity_receiver)) =
                     weak.update(cx, |this, cx| {
-                        this.tick(cx);
+                        if let Some((owner, generation, report)) = drained {
+                            if owner.as_ptr() == Arc::as_ptr(&this.terminal)
+                                && generation == this.terminal.lock().backend_generation()
+                            {
+                                this.finish_tick(report, cx);
+                            } else {
+                                this.wake_terminal_scheduler();
+                            }
+                        } else if background_drain(session_kind) {
+                            this.wake_terminal_scheduler();
+                        } else {
+                            this.tick(cx);
+                        }
                         let listen_for_backend = backend_activity_enabled
                             && !backend_activity_closed
                             && (!this.terminal_exited
@@ -4305,11 +4350,15 @@ impl TerminalPane {
     }
 
     fn tick(&mut self, cx: &mut Context<Self>) {
-        let now = Instant::now();
         let budget = self.next_drain_budget();
-        let (report, events, mode) = {
+        let report = self.terminal.lock().read_pending_with_budget(budget);
+        self.finish_tick(report, cx);
+    }
+
+    fn finish_tick(&mut self, report: TerminalDrainReport, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let (events, mode) = {
             let mut terminal = self.terminal.lock();
-            let report = terminal.read_pending_with_budget(budget);
             if self.session_kind == TerminalSessionKind::LocalPty
                 && report.drained_bytes > 0
                 && let Some(file) = terminal.take_local_history_file()
@@ -4318,7 +4367,7 @@ impl TerminalPane {
             }
             let events = terminal.take_events();
             let mode = terminal.mode();
-            (report, events, mode)
+            (events, mode)
         };
         self.last_drain_budget_exhausted = report.budget_exhausted;
         self.apply_terminal_drain_activity(&report, now, cx);
@@ -5305,7 +5354,9 @@ impl TerminalPane {
         let _ = self.terminal.lock().set_focused(focused);
         self.reset_cursor_blink(cx);
         // Focus changes must consume already queued output instead of waiting for an old deadline.
-        self.tick(cx);
+        if !background_drain(self.session_kind) {
+            self.tick(cx);
+        }
         self.wake_terminal_scheduler();
         cx.notify();
     }
