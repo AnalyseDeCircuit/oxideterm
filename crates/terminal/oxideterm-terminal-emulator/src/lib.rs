@@ -19,6 +19,7 @@ pub use grid_text::{
     GridTextExtractMode, GridTextExtractRequest, GridTextExtractResult, TerminalRetainedBounds,
     extract_grid_text_from_term, retained_grid_bounds_from_term,
 };
+pub use logical_context::{HttpProbe, TerminalLogicalText};
 pub use logical_viewport::{
     LogicalDisplayRow, LogicalPhysicalSegment, LogicalRowKind, LogicalViewport,
     LogicalViewportAnchor, LogicalViewportRequest, MAX_LOGICAL_CHAIN_SEGMENTS,

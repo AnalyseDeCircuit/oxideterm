@@ -131,8 +131,8 @@ fn predecessor_wrap_changes_invalidate_an_unchanged_logical_line() {
         &after.logical_context[0].text
     ));
     assert_eq!(
-        before.logical_context[0].members[0].revision,
-        after.logical_context[0].members[1].revision
+        before.logical_context[0].text.member(0).revision,
+        after.logical_context[0].text.member(1).revision
     );
 }
 
@@ -148,11 +148,17 @@ fn incremental_snapshot_keeps_wrapped_history_and_repairs_local_wide_edits() {
     let mut parser = TerminalParser::new();
     let graphics = TerminalGraphicsState::default();
     let palette = TerminalPalette::default();
-    let prefix = "a".repeat(32 * 80);
+    let mut prefix = "a".repeat(32 * 80);
+    prefix.replace_range(32 * 64 - 3..32 * 64 + 5, "https://");
     parser.advance(&mut term, prefix.as_bytes());
     let before = snapshot_consuming_damage(&mut term, size, &graphics, &palette);
     parser.advance(&mut term, "xyz界last".as_bytes());
     let appended = incremental_snapshot_from_term(&mut term, size, &graphics, &palette, &before);
+    assert!(appended.logical_context[0].text.may_have_url());
+    assert!(std::ptr::eq(
+        before.logical_context[0].text.member(0),
+        appended.logical_context[0].text.member(0),
+    ));
     assert_eq!(
         appended.logical_context[0].text.trim_end(),
         format!("{prefix}xyz界last")

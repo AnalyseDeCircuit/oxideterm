@@ -13,8 +13,143 @@ use oxideterm_terminal_engine::{
 use std::{
     collections::hash_map::DefaultHasher,
     hash::{Hash, Hasher},
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
+use zeroize::Zeroizing;
+
+// Freeze groups of rows instead of retaining chains of previous snapshots.
+// A short logical line only uses the inline tail.
+const SEGMENT_ROWS: usize = 64;
+
+/// Incremental URL candidate check across physical rows and history segments.
+#[derive(Clone, Copy, Default)]
+pub struct HttpProbe(u8);
+
+impl HttpProbe {
+    pub fn found(&self) -> bool {
+        self.0 == 8
+    }
+
+    pub fn push(&mut self, ch: char) {
+        if self.found() {
+            return;
+        }
+        // The optional s joins the same colon transition for both schemes.
+        self.0 = match (self.0, ch) {
+            (0, 'h') => 1,
+            (1, 't') => 2,
+            (2, 't') => 3,
+            (3, 'p') => 4,
+            (4, 's') => 5,
+            (4 | 5, ':') => 6,
+            (6, '/') => 7,
+            (7, '/') => 8,
+            (_, 'h') => 1,
+            _ => 0,
+        };
+    }
+}
+
+#[derive(Default)]
+struct Segment {
+    bytes: Zeroizing<String>,
+    members: Vec<TerminalLogicalMember>,
+    signature: u64,
+    probe: HttpProbe,
+}
+
+impl Segment {
+    fn finish(&mut self, previous: Option<&Self>) {
+        let mut hash = DefaultHasher::new();
+        if let Some(previous) = previous {
+            previous.signature.hash(&mut hash);
+            self.probe = previous.probe;
+        }
+        self.bytes.hash(&mut hash);
+        self.signature = hash.finish();
+        // Carry a partial scheme over the seam without joining archived text.
+        if !self.probe.found() && (self.probe.0 != 0 || self.bytes.contains('h')) {
+            for ch in self.bytes.chars() {
+                self.probe.push(ch);
+                if self.probe.found() {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// Immutable row groups and one lazily materialized view shared by consumers.
+#[derive(Default)]
+pub struct TerminalLogicalText {
+    frozen: Vec<Arc<Segment>>,
+    tail: Segment,
+    joined: OnceLock<Zeroizing<String>>,
+}
+
+impl TerminalLogicalText {
+    fn segment(&self, index: usize) -> &Segment {
+        self.frozen.get(index).map_or(&self.tail, Arc::as_ref)
+    }
+
+    pub fn member(&self, row: usize) -> &TerminalLogicalMember {
+        &self.segment(row / SEGMENT_ROWS).members[row % SEGMENT_ROWS]
+    }
+
+    fn rows(&self) -> usize {
+        self.frozen.len() * SEGMENT_ROWS + self.tail.members.len()
+    }
+
+    fn prefix(old: &Self, rows: usize) -> Self {
+        let complete = rows / SEGMENT_ROWS;
+        let mut next = Self {
+            frozen: old.frozen[..complete].to_vec(),
+            ..Self::default()
+        };
+        let count = rows % SEGMENT_ROWS;
+        if count != 0 {
+            let last = old.segment(complete);
+            let bytes = old.member(rows).byte_start - last.members[0].byte_start;
+            next.tail.bytes.push_str(&last.bytes[..bytes]);
+            next.tail.members.extend_from_slice(&last.members[..count]);
+        }
+        next
+    }
+
+    fn start_row(&mut self, member: TerminalLogicalMember) {
+        if self.tail.members.len() == SEGMENT_ROWS {
+            self.tail.finish(self.frozen.last().map(Arc::as_ref));
+            self.frozen.push(Arc::new(std::mem::take(&mut self.tail)));
+        }
+        self.tail.members.push(member);
+    }
+
+    pub fn may_have_url(&self) -> bool {
+        self.tail.probe.found()
+    }
+
+    pub fn as_str(&self) -> &str {
+        if self.frozen.is_empty() {
+            return &self.tail.bytes;
+        }
+        self.joined.get_or_init(|| {
+            let len = self.tail.members[0].byte_start + self.tail.bytes.len();
+            let mut text = Zeroizing::new(String::with_capacity(len));
+            for segment in &self.frozen {
+                text.push_str(&segment.bytes);
+            }
+            text.push_str(&self.tail.bytes);
+            text
+        })
+    }
+}
+
+impl std::ops::Deref for TerminalLogicalText {
+    type Target = str;
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
 
 pub(crate) fn capture<T: EventListener>(term: &Term<T>, snapshot: &mut TerminalSnapshot) {
     let history = term.grid().history_size() as i32;
@@ -78,40 +213,29 @@ pub(crate) fn capture<T: EventListener>(term: &Term<T>, snapshot: &mut TerminalS
             context.cols == snapshot.cols
                 && prefix.is_none_or(|(old, _)| Arc::ptr_eq(old, context))
                 && context.start_at_history_boundary == start_at_history_boundary
-                && context.members.len() == (end - start) as usize
-                && context
-                    .members
-                    .iter()
-                    .skip(skipped)
-                    .zip(start + skipped as i32..end)
-                    .all(|(member, line)| {
-                        let row = &term.grid()[Line(line)];
-                        member.source_id == row.identity() && member.revision == row.revision()
-                    })
+                && context.text.rows() == (end - start) as usize
+                && (start + skipped as i32..end).all(|line| {
+                    let member = context.text.member((line - start) as usize);
+                    let row = &term.grid()[Line(line)];
+                    member.source_id == row.identity() && member.revision == row.revision()
+                })
         });
-        let (text, members, signature) = if let Some(context) = reusable {
-            (
-                context.text.clone(),
-                context.members.clone(),
-                context.signature,
-            )
+        let (text, signature) = if let Some(context) = reusable {
+            (context.text.clone(), context.signature)
         } else {
-            // Snapshot-owned text is zeroized when the last reader releases it.
-            let mut text = zeroize::Zeroizing::new(String::new());
-            let mut members = Vec::with_capacity((end - start) as usize);
-            if let Some((old, count)) = prefix {
-                let bytes = old.members[count].byte_start;
-                text.reserve(bytes + (end - start - count as i32) as usize * snapshot.cols);
-                text.push_str(&old.text[..bytes]);
-                members.extend_from_slice(&old.members[..count]);
-            }
+            let mut text = prefix.map_or_else(TerminalLogicalText::default, |(old, count)| {
+                TerminalLogicalText::prefix(&old.text, count)
+            });
+            let mut byte_start = prefix.map_or(0, |(old, count)| old.text.member(count).byte_start);
             for line in start + skipped as i32..end {
                 let row = &term.grid()[Line(line)];
-                members.push(TerminalLogicalMember {
+                text.start_row(TerminalLogicalMember {
                     source_id: row.identity(),
                     revision: row.revision(),
-                    byte_start: text.len(),
+                    byte_start,
                 });
+                let bytes = &mut text.tail.bytes;
+                let before = bytes.len();
                 for cell in row.iter().take(snapshot.cols) {
                     if cell
                         .flags
@@ -119,58 +243,60 @@ pub(crate) fn capture<T: EventListener>(term: &Term<T>, snapshot: &mut TerminalS
                     {
                         continue;
                     }
-                    text.push(if cell.c == '\0' { ' ' } else { cell.c });
+                    bytes.push(if cell.c == '\0' { ' ' } else { cell.c });
                     if let Some(extra) = cell.zerowidth() {
-                        text.extend(extra.iter().copied());
+                        bytes.extend(extra.iter().copied());
                     }
                 }
+                byte_start += bytes.len() - before;
             }
-            let mut hasher = DefaultHasher::new();
-            text.hash(&mut hasher);
-            start_at_history_boundary.hash(&mut hasher);
-            (Arc::new(text), Arc::new(members), hasher.finish())
+            text.tail.finish(text.frozen.last().map(Arc::as_ref));
+            let mut hash = DefaultHasher::new();
+            text.tail.signature.hash(&mut hash);
+            start_at_history_boundary.hash(&mut hash);
+            (Arc::new(text), hash.finish())
         };
         let rows = (current..end.min(visible_end))
             .map(|line| {
                 let row = &term.grid()[Line(line)];
-                let columns = reusable
-                    .and_then(|context| {
-                        context
-                            .rows
-                            .iter()
-                            .find(|mapped| mapped.source_id == row.identity())
-                    })
-                    .map(|mapped| mapped.columns.clone())
-                    .unwrap_or_else(|| {
-                        let mut byte = members[(line - start) as usize].byte_start;
-                        let mut columns = Vec::new();
-                        for (col, cell) in row.iter().enumerate().take(snapshot.cols) {
-                            if cell.flags.intersects(
-                                Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER,
-                            ) {
-                                continue;
-                            }
+                let member = text.member((line - start) as usize);
+                if let Some(context) = reusable
+                    && let Some(mapped) =
+                        context.rows.iter().find(|m| m.source_id == row.identity())
+                {
+                    return mapped.clone();
+                }
+                let mut byte = member.byte_start;
+                let mut columns = Vec::new();
+                for (col, cell) in row.iter().enumerate().take(snapshot.cols) {
+                    if cell
+                        .flags
+                        .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+                    {
+                        continue;
+                    }
+                    columns.push((byte, col));
+                    byte += if cell.c == '\0' { 1 } else { cell.c.len_utf8() };
+                    if let Some(extra) = cell.zerowidth() {
+                        for &ch in extra {
                             columns.push((byte, col));
-                            byte += if cell.c == '\0' { 1 } else { cell.c.len_utf8() };
-                            if let Some(extra) = cell.zerowidth() {
-                                for &ch in extra {
-                                    columns.push((byte, col));
-                                    byte += ch.len_utf8();
-                                }
-                            }
+                            byte += ch.len_utf8();
                         }
-                        Arc::new(columns)
-                    });
+                    }
+                }
+                let mut hash = DefaultHasher::new();
+                columns.hash(&mut hash);
                 TerminalLogicalContextRow {
                     source_id: row.identity(),
-                    columns,
+                    column_signature: hash.finish(),
+                    columns: Arc::new(columns),
                 }
             })
-            .collect();
+            .collect::<Vec<_>>();
         contexts.push(Arc::new(TerminalLogicalContext {
             text,
-            members,
             signature,
+            mapping_signature: TerminalLogicalContextRow::mapping_signature(&rows),
             cols: snapshot.cols,
             start_line: (history + start) as usize,
             end_line: (history + end - 1) as usize,

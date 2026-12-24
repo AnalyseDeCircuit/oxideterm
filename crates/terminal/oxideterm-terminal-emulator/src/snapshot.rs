@@ -98,10 +98,10 @@ pub struct TerminalSnapshotRowReuse {
 /// Only wrapped lines need off-screen context; rendering still uses viewport coordinates.
 #[derive(Clone)]
 pub struct TerminalLogicalContext {
-    pub text: Arc<zeroize::Zeroizing<String>>,
+    pub text: Arc<crate::TerminalLogicalText>,
     pub signature: u64,
+    pub mapping_signature: u64,
     pub cols: usize,
-    pub members: Arc<Vec<TerminalLogicalMember>>,
     pub start_line: usize,
     pub end_line: usize,
     pub active_input: bool,
@@ -119,8 +119,21 @@ pub struct TerminalLogicalMember {
 #[derive(Clone, Debug)]
 pub struct TerminalLogicalContextRow {
     pub source_id: usize,
+    pub(crate) column_signature: u64,
     /// UTF-8 offsets in the full logical text, paired with physical columns.
     pub columns: Arc<Vec<(usize, usize)>>,
+}
+
+impl TerminalLogicalContextRow {
+    pub fn mapping_signature(rows: &[Self]) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        for row in rows {
+            row.source_id.hash(&mut hash);
+            row.column_signature.hash(&mut hash);
+        }
+        hash.finish()
+    }
 }
 
 impl std::fmt::Debug for TerminalLogicalContext {
