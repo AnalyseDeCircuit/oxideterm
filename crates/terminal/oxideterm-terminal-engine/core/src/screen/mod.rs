@@ -490,6 +490,9 @@ impl<T> Term<T> {
 
     /// Resets the terminal damage information.
     pub fn reset_damage(&mut self) {
+        // A full snapshot may reset damage without first calling damage().
+        // The next batched write starts at this cursor, not the last queried one.
+        self.damage.last_cursor = self.grid.cursor.point;
         self.damage.reset(self.columns());
     }
 

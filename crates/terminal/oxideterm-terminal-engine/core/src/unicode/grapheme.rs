@@ -101,7 +101,7 @@ pub(crate) fn is_hangul_l(c: char) -> bool {
 
 /// Returns `true` ONLY for characters proven under UAX #29 to never join a
 /// preceding ordinary (non-ZWJ, non-Prepend, non-Hangul-L) cell and never start
-/// a non-zero-width continuation (ASCII, Latin, Greek and Cyrillic letters, CJK ideographs,
+/// a non-zero-width continuation (ASCII, selected two-byte spacing letters, CJK ideographs,
 /// non-combining Kana, and precomposed Hangul syllables).
 ///
 /// Shared identically by scalar `may_continue_grapheme`, `input_mixed_text`,

@@ -140,6 +140,22 @@ impl Row<Cell> {
         self.compact_reusing(reuse)
     }
 
+    /// Read plain history directly in display order without expanding the
+    /// encoded text into styled cells. Nonblank repeated tails and clipped
+    /// rows require the general iterator to preserve the final column.
+    pub fn plain_history_cells(&self, limit: usize) -> Option<impl Iterator<Item = (char, bool)> + '_> {
+        let RowData::Packed(stored) = &self.data else { return None };
+        let (text, wide) = stored.default_text()?;
+        if limit < self.len() || (stored.len() < self.len() && !text.ends_with(' ')) {
+            return None;
+        }
+        let text = text.trim_end_matches(' ');
+        Some(text.char_indices().map(move |(i, ch)| {
+            let paired = wide && ch != '\0' && text.as_bytes().get(i + ch.len_utf8()) == Some(&0);
+            (if ch == '\0' { ' ' } else { ch }, paired)
+        }))
+    }
+
     /// Keep the iterator that located the last painted cell. An implicit
     /// default tail can be discarded at once, but styled blanks and wrap
     /// spacers are real content even outside the last edited column.

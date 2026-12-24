@@ -170,6 +170,17 @@ fn storage_budget(columns: usize) -> usize {
 pub struct PackedHistory(History);
 
 impl PackedHistory {
+    // Only these two representations have no per-cell attributes. The flag
+    // distinguishes encoded wide spacers from plain ASCII data.
+    pub(crate) fn default_text(&self) -> Option<(&str, bool)> {
+        match &self.0 {
+            History::Ascii { text, fg: Color::Named(NamedColor::Foreground), flags, .. }
+                if flags.is_empty() => Some((text, false)),
+            History::Utf8 { text, .. } => Some((text, true)),
+            _ => None,
+        }
+    }
+
     fn color_limit(first: CellRef<'_>, cols: usize) -> usize {
         ColorStride::layout(first).map_or(cols * 8, |s| cols * s as usize)
     }

@@ -14,9 +14,26 @@ pub use grapheme::UnicodeWidthPolicy;
 
 // Spacing characters with two-byte UTF-8 encodings, independent after an
 // ordinary base. Keep the scalar, mixed and record paths on one classification.
+// A lead byte selects a mask and the continuation selects a bit. Only
+// independent spacing letters are admitted; marks and prepend characters
+// must remain with the grapheme cursor.
+const NARROW_PAIRS: [u64; 32] = {
+    let mut masks = [0; 32];
+    let mut code = 0;
+    while code < 0x800 {
+        if matches!(code, 0x00c0..=0x024f | 0x0391..=0x03a1 | 0x03a3..=0x03ce
+            | 0x0400..=0x045f | 0x05d0..=0x05ea | 0x0621..=0x063a | 0x0641..=0x064a)
+        {
+            masks[code >> 6] |= 1u64 << (code & 63);
+        }
+        code += 1;
+    }
+    masks
+};
+
 #[inline]
 fn simple_narrow(code: u32) -> bool {
-    matches!(code, 0x00c0..=0x024f | 0x0391..=0x03a1 | 0x03a3..=0x03ce | 0x0400..=0x045f)
+    code < 0x800 && NARROW_PAIRS[(code >> 6) as usize] & (1u64 << (code & 63)) != 0
 }
 
 #[inline(always)]
@@ -54,6 +71,16 @@ pub(crate) fn simple_wide_triple(lead: u8, second: u8) -> bool {
 // words per span, without increasing the scratch space for either layout.
 const RANGE_WORDS: usize = if usize::BITS >= 64 { 6 } else { 4 };
 
+// Keep the bounded record batch the same size when carrying the final width.
+bitflags::bitflags! {
+    #[derive(Clone, Copy)]
+    struct LineHints: u8 {
+        const COMPACT_SPANS = 1;
+        const WIDE_TRIPLES = 2;
+        const ENDS_WIDE = 4;
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct MeasuredLine<'a> {
     text: &'a str,
@@ -63,8 +90,7 @@ pub(crate) struct MeasuredLine<'a> {
     // Number of wide scalars before an unindexed suffix. Zero for complete maps.
     covered_wide: u16,
     tail: TailWidths,
-    triples: bool,
-    short: bool,
+    hints: LineHints,
 }
 
 #[derive(Clone, Copy)]
@@ -148,6 +174,13 @@ impl TailWidths {
 impl<'a> MeasuredLine<'a> {
     pub fn text(self) -> &'a str { self.text }
 
+    // Only the screen path needs the anchor. History trimming happens
+    // after the original display width has been consumed.
+    #[inline]
+    pub fn final_width(self) -> usize {
+        1 + usize::from(self.hints.contains(LineHints::ENDS_WIDE))
+    }
+
     pub fn trim_spaces(mut self) -> Self {
         let trimmed = self.text.trim_end_matches(' ');
         self.cols -= self.text.len() - trimmed.len();
@@ -157,7 +190,8 @@ impl<'a> MeasuredLine<'a> {
 
     #[inline]
     pub fn runs(self, mut emit: impl FnMut(Run<'a>)) {
-        let wide = |text| Run::Wide(WideRun { text, triples: self.triples });
+        let short = self.hints.contains(LineHints::COMPACT_SPANS);
+        let wide = |text| Run::Wide(WideRun { text, triples: self.hints.contains(LineHints::WIDE_TRIPLES) });
         if self.wide_count == 0 {
             return emit(Run::Narrow(self.text));
         }
@@ -165,8 +199,8 @@ impl<'a> MeasuredLine<'a> {
             return emit(wide(self.text));
         }
         let mut offset = 0;
-        for words in self.spans.chunks_exact(if self.short { 1 } else { 2 }) {
-            let (start, end) = if self.short {
+        for words in self.spans.chunks_exact(if short { 1 } else { 2 }) {
+            let (start, end) = if short {
                 (words[0] & 0xff, words[0] >> 8)
             } else {
                 (words[0], words[1])
@@ -258,9 +292,9 @@ fn ascii_chunk(bytes: &[u8], remaining: usize) -> usize {
 fn narrow_pairs(bytes: &[u8], remaining: usize) -> Option<usize> {
     let mut count = 0;
     for pair in bytes.chunks_exact(2).take(remaining) {
-        if !(0xc3..=0xd1).contains(&pair[0]) { break; }
-        let code = (u32::from(pair[0] & 31) << 6) | u32::from(pair[1] & 63);
-        if !simple_narrow(code) { break; }
+        if !(0xc3..=0xd9).contains(&pair[0]) { break; }
+        let mask = NARROW_PAIRS[usize::from(pair[0] & 31)];
+        if mask & (1u64 << (pair[1] & 63)) == 0 { break; }
         count += 1;
     }
     (count != 0).then_some(count)
@@ -327,7 +361,7 @@ pub(crate) fn measure_utf8_prefix(
             let n = ascii_chunk(&bytes[i..], columns - cols);
             cols += n;
             i += n;
-        } else if byte <= 0xd1 && let Some(n) = narrow_pairs(&bytes[i..], columns - cols) {
+        } else if byte <= 0xd9 && let Some(n) = narrow_pairs(&bytes[i..], columns - cols) {
             cols += n;
             i += 2 * n;
         } else if let Some(n) = simple_wide_span(&line[i..], columns - cols) {
@@ -396,5 +430,9 @@ pub(crate) fn measure_utf8_prefix(
             spans[count + 1] = i as u16;
         }
     }
-    MeasuredLine { text: &line[..i], cols, wide_count, spans, covered_wide, tail, triples, short }
+    let mut hints = LineHints::empty();
+    hints.set(LineHints::COMPACT_SPANS, short);
+    hints.set(LineHints::WIDE_TRIPLES, triples);
+    hints.set(LineHints::ENDS_WIDE, in_wide);
+    MeasuredLine { text: &line[..i], cols, wide_count, spans, covered_wide, tail, hints }
 }

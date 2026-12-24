@@ -166,6 +166,14 @@ Paths below are relative to [Engine Core](core/).
   restores writable rows and compacts completed history rows during reflow.
 - Terminal snapshot, text extraction, search, and line-length readers use logical
   row iteration instead of assuming that history is a contiguous cell slice.
+- Plain ASCII and UTF-8 history can supply display characters and wide-cell
+  markers directly. Styled, clipped, and repeated nonblank rows retain general
+  cell decoding. The line measurement retains the final glyph width for
+  grapheme anchoring. Two-byte spacing letters share a mask lookup across
+  the byte and scalar paths; marks and prepend characters stay on the
+  grapheme-aware path.
+- Damage reset establishes the cursor baseline even after a full capture
+  without a preceding damage query, so the next edit includes its first cell.
 - Kitty keyboard mode pushes evict the oldest keyboard mode at the depth limit,
   independently of the title stack. Both stacks keep their original limits.
 - `src/history/mod.rs` adds eight-byte history cells (character, all flags,

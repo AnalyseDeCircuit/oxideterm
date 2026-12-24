@@ -576,6 +576,7 @@ fn batch_utf8_lines_match_scalar_scrolling_history_and_style() {
         "INFO: 服务器收到新的连接请求 host=1\r\n",
         "A一二三四五六七八9九十甲乙丙丁戊己\r\n",
         "WARN 载入用户配置发生错误，正在重试 🚀\r\n",
+        "שלום العربية test界\u{301}\r\nש\u{05b0}ب\u{064e}界\r\n",
         "中文连续八个汉字e\u{301}\r\n",
         "0\r\n1\r\n2\r\n3\r\n",
         "é中文🚀é字  \r\na中b文c字d\r\n全角宽度 mixed end   \r\n",
