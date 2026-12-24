@@ -100,6 +100,25 @@ pub struct SettingsSurfaceView {
 
 #[cfg(not(target_family = "wasm"))]
 impl SettingsSurfaceView {
+    pub fn handle_scroll_key(
+        &self,
+        key: &gpui::Keystroke,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let settings = self.settings.read(cx);
+        if !self.navigation.scroll_key(
+            key,
+            settings.settings_search_open(),
+            settings.section_list.state(),
+            window,
+        ) {
+            return false;
+        }
+        cx.notify();
+        true
+    }
+
     pub fn follow_knowledge_progress<T: 'static>(
         &self,
         source: &Entity<T>,
@@ -142,10 +161,35 @@ impl SettingsSurfaceView {
 
 #[derive(Default)]
 struct NavigationState {
+    sidebar_active: Rc<std::cell::Cell<bool>>,
     nav_scroll: ScrollHandle,
     search_scroll: ScrollHandle,
     motion: UserSegmentedControlMotionState,
     tasks: HashMap<&'static str, Task<()>>,
+}
+
+impl NavigationState {
+    fn scroll_key(
+        &self,
+        key: &gpui::Keystroke,
+        search: bool,
+        list: &gpui::ListState,
+        window: &Window,
+    ) -> bool {
+        let Some(key) = oxideterm_gpui_ui::scroll::ScrollKey::from_keystroke(key) else {
+            return false;
+        };
+        let sidebar = if search {
+            &self.search_scroll
+        } else {
+            &self.nav_scroll
+        };
+        if self.sidebar_active.get() && sidebar.max_offset().y > px(0.) {
+            key.scroll_handle(sidebar, window.line_height())
+        } else {
+            key.scroll_list(list, window.line_height())
+        }
+    }
 }
 
 trait SettingsRouteOwner: Sized + 'static {
@@ -450,7 +494,14 @@ impl Render for SettingsSurfaceView {
                 }
             },
         );
-        settings_layout(&tokens, has_background, navigation, content).into_any_element()
+        settings_layout(
+            &tokens,
+            has_background,
+            &self.navigation,
+            navigation,
+            content,
+        )
+        .into_any_element()
     }
 }
 
@@ -545,10 +596,13 @@ fn settings_content(
 fn settings_layout(
     tokens: &ThemeTokens,
     has_background: bool,
+    state: &NavigationState,
     navigation: AnyElement,
     content: AnyElement,
 ) -> gpui::Div {
+    let sidebar_active = state.sidebar_active.clone();
     div()
+        .capture_any_mouse_down(move |_, _, _| sidebar_active.set(false))
         .size_full()
         .relative()
         .flex()

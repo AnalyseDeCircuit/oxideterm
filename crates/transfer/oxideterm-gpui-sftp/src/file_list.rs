@@ -435,6 +435,9 @@ impl Render for SftpFileListView {
         let loading = data.loading;
         let list = div()
             .id(("sftp-file-list-scroll", pane as u64))
+            // Only the embedded list owns a separate focus target. The
+            // sidebar toolbar and text fields keep their own key handling.
+            .when(compact, |list| list.track_focus(&self.frame.focus))
             .relative()
             .flex_1()
             .min_h(px(0.0))

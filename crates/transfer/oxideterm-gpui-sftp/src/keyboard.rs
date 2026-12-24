@@ -326,23 +326,21 @@ impl SftpWorkspaceEntity {
                 self.clear_input_focus(cx);
                 Handled
             }
-            "up" | "arrowup" | "down" | "arrowdown" => {
-                let delta = if matches!(key, "up" | "arrowup") {
-                    -1
-                } else {
-                    1
+            _ => {
+                // Preserve Shift+arrow navigation; page keys require no modifiers.
+                let nav = match key {
+                    "up" | "arrowup" => ScrollKey::Up,
+                    "down" | "arrowdown" => ScrollKey::Down,
+                    _ => match ScrollKey::from_keystroke(keystroke) {
+                        Some(nav) => nav,
+                        None => return Ignored,
+                    },
                 };
-                let changed = if tree {
-                    self.move_tree_selection(delta)
-                } else {
-                    self.move_selection(pane, delta)
-                };
-                if changed {
+                if self.navigate_files(pane, nav, tree) {
                     cx.notify();
                 }
                 Handled
             }
-            _ => Ignored,
         }
     }
 

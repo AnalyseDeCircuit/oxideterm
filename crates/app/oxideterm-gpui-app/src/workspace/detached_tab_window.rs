@@ -393,6 +393,15 @@ impl Render for DetachedTabWindow {
                             }
                             return session.handle_settings_input_key(event, cx);
                         }
+                        if kind == Some(TabKind::Settings)
+                            && detached.focus_handle.is_focused(window)
+                            && session.open_settings_select.is_none()
+                            && session.settings_views.surface.update(cx, |surface, cx| {
+                                surface.handle_scroll_key(&event.keystroke, window, cx)
+                            })
+                        {
+                            return true;
+                        }
                         if kind == Some(TabKind::CloudSync)
                             && session.handle_cloud_sync_select_key(event, cx)
                         {
@@ -401,7 +410,12 @@ impl Render for DetachedTabWindow {
                     }
                     if kind == Some(TabKind::FileManager)
                         && (session.file_manager.read(cx).focused_input.is_some()
-                            || session.file_manager.read(cx).dialog.is_some())
+                            || session.file_manager.read(cx).dialog.is_some()
+                            || (detached.focus_handle.is_focused(window)
+                                && oxideterm_gpui_ui::scroll::ScrollKey::from_keystroke(
+                                    &event.keystroke,
+                                )
+                                .is_some()))
                     {
                         if let Some(handled) =
                             handle_detached_ime_text_keys(session, event, window, cx)

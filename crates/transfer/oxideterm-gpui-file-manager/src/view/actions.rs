@@ -199,6 +199,42 @@ impl FileManagerView {
         if self.file_manager.read(cx).dialog.is_some() {
             return false;
         }
+        if file_action.is_none()
+            && let Some(key) =
+                oxideterm_gpui_ui::scroll::ScrollKey::from_keystroke(&event.keystroke)
+        {
+            self.file_manager.update(cx, |state, cx| {
+                if state.loading || state.context_menu.is_some() {
+                    return;
+                }
+                let files = state.sorted_files();
+                let current = state
+                    .last_selected
+                    .as_ref()
+                    .filter(|name| state.selected.contains(*name))
+                    .and_then(|name| files.iter().position(|file| &file.name == name))
+                    .or_else(|| {
+                        files
+                            .iter()
+                            .position(|file| state.selected.contains(&file.name))
+                    });
+                if let Some(next) = key.navigate_rows(
+                    &state.list_scroll,
+                    file_manager_list_virtual_spec(),
+                    current,
+                    files.len(),
+                    false,
+                ) {
+                    state.select_entry(
+                        files[next].name.clone(),
+                        gpui::Modifiers::default(),
+                        &files,
+                    );
+                    cx.notify();
+                }
+            });
+            return true;
+        }
         let command = match file_action {
             Some("fileManager.selectAll") => {
                 self.select_all_file_manager_files(cx);

@@ -162,7 +162,9 @@ impl<T: SettingsRouteOwner> Sidebar<'_, T> {
         let settings_nav_scroll = self.state.nav_scroll.clone();
         let settings_nav_width = frame.tokens.metrics.settings_nav_width;
         let navigation_groups = &frame.groups;
+        let sidebar_active = self.state.sidebar_active.clone();
         let mut nav = div()
+            .capture_any_mouse_down(move |_, _, _| sidebar_active.set(true))
             .w(px(settings_nav_width))
             .min_w(px(settings_nav_width))
             .max_w(px(settings_nav_width))

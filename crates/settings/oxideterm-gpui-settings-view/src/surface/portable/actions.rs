@@ -604,6 +604,17 @@ impl PageState {
             }
         } else if self.editor.is_some() && key == "escape" {
             self.editor_action(ThemeEditorRequest::Close, cx);
+        } else if self.editor.is_none()
+            && self.focus.is_focused(window)
+            && self.navigation.scroll_key(
+                &event.keystroke,
+                self.search_open,
+                self.list.state(),
+                window,
+            )
+        {
+            window.prevent_default();
+            cx.notify();
         } else {
             return;
         }

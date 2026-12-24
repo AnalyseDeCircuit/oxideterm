@@ -984,6 +984,18 @@ impl WorkspaceApp {
                 let _ = this.handle_ai_sidebar_key(event, cx);
                 window.prevent_default();
                 cx.stop_propagation();
+            } else if active_ime_target.is_none()
+                && this.focus_handle.is_focused(window)
+                && this
+                    .active_content_tab(cx)
+                    .is_some_and(|tab| tab.kind == TabKind::Settings)
+                && this.open_settings_select.is_none()
+                && this.settings_views.surface.update(cx, |surface, cx| {
+                    surface.handle_scroll_key(&event.keystroke, window, cx)
+                })
+            {
+                window.prevent_default();
+                cx.stop_propagation();
             }
         }))
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {

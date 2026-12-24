@@ -1135,7 +1135,7 @@ impl Render for PortableSettingsSurface {
         );
         let owner = self.state.clone();
         let picker = self.picker.clone();
-        let root = settings_layout(&tokens, has_background, nav, content)
+        let root = settings_layout(&tokens, has_background, &state.navigation, nav, content)
             .id("portable-settings")
             .min_h_0()
             .font_family(ui_font)

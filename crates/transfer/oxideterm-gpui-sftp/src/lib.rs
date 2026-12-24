@@ -50,9 +50,7 @@ use oxideterm_gpui_terminal::{TerminalNotice, TerminalNoticeVariant};
 mod notice;
 #[cfg(target_family = "wasm")]
 pub use notice::{TerminalNotice, TerminalNoticeVariant};
-use oxideterm_gpui_ui::virtual_list::{
-    TauriVirtualScrollAlign, scroll_tauri_virtual_list_to_index, uniform_list_edge_autoscroll,
-};
+use oxideterm_gpui_ui::{scroll::ScrollKey, virtual_list::uniform_list_edge_autoscroll};
 use oxideterm_local_files::PathCompletionCandidate;
 use oxideterm_preview::{
     AudioPreviewBackend, AudioPreviewCommand, AudioPreviewState, PreviewAssetOwner, TextLineEnding,
