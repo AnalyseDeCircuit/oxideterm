@@ -171,7 +171,9 @@ Paths below are relative to [Engine Core](core/).
   cell decoding. The line measurement retains the final glyph width for
   grapheme anchoring. Two-byte spacing letters share a mask lookup across
   the byte and scalar paths; marks and prepend characters stay on the
-  grapheme-aware path.
+  grapheme-aware path. The append writer consumes even short uniform ASCII
+  and wide runs once, and accepts adjacent two-byte spacing letters without
+  a separate width pass. Grapheme and right-margin fallbacks remain in place.
 - Damage reset establishes the cursor baseline even after a full capture
   without a preceding damage query, so the next edit includes its first cell.
 - Kitty keyboard mode pushes evict the oldest keyboard mode at the depth limit,

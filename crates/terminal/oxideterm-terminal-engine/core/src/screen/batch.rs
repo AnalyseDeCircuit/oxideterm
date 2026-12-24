@@ -222,6 +222,18 @@ pub(super) fn write_mixed_prefix<const GRAPHEME: bool>(
                 *chars = rest[len..].chars();
                 continue;
             }
+            // Validated two-byte spacing letters cannot extend a cluster.
+            // Keep marks, controls and split glyphs on the normal boundary path.
+            let bytes = rest.as_bytes();
+            if bytes.len() >= 4 && (0xc3..=0xd9).contains(&bytes[0])
+                && (0xc3..=0xd9).contains(&bytes[2])
+                && let Some(count) = crate::unicode::narrow_pairs(bytes, cells.len() - used)
+            {
+                used += narrow(&mut cells[used..], template, &rest[..count * 2], false);
+                if GRAPHEME { *last_width = 1; }
+                *chars = rest[count * 2..].chars();
+                continue;
+            }
             let c = chars.next().unwrap();
             let width = match char_width_fast(c) {
                 Some(w @ (1 | 2)) if c != '\u{10eeee}' => w,

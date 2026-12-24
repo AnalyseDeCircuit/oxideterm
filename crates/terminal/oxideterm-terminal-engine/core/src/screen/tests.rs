@@ -261,6 +261,10 @@ fn wide_pair_overwrite_repairs_both_neighbors_and_wraps_combining_text() {
 fn batch_input_preserves_complex_terminal_state() {
     let size = TermSize::new(8, 3);
     assert_batch_input_matches_scalar(&size, "ASCII中文e\u{301}", |_| {});
+    for cols in [3, 7, 80] {
+        let size = TermSize::new(cols, 4);
+        assert_batch_input_matches_scalar(&size, "[INFO] 服务器 web-01 已连接，延迟 12ms שלום بَيت 한글e\u{301}", |_| {});
+    }
     for text in ["jklmnop", "jk中語"] {
         assert_batch_input_matches_scalar(&size, text, |term| {
             term.configure_charset(

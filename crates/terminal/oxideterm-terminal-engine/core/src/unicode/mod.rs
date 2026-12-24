@@ -247,21 +247,19 @@ impl<'a> MeasuredLine<'a> {
     }
 }
 
-/// Resume homogeneous stores inside an alternating span. Probe only when
-/// the first two glyphs could belong to a run; leave short tails in the
-/// one-pass writer. The caller has already excluded pending graphemes.
+/// Consume the full prefix once, even for short log fields. Reject single
+/// glyphs before scanning; the mixed writer already handles alternating pairs.
 #[inline]
 pub(crate) fn uniform_prefix(text: &str, columns: usize) -> Option<(Run<'_>, usize)> {
     let bytes = text.as_bytes();
-    if columns < 8 || bytes.len() < 8 { return None; }
-    if bytes[0].is_ascii() && bytes[1].is_ascii() && bytes[0] != 0 {
+    if columns < 2 || bytes.len() < 2 { return None; }
+    if bytes[0].is_ascii() && bytes[1].is_ascii() && bytes[0] != 0 && bytes[1] != 0 {
         let len = ascii_chunk(bytes, columns);
-        if len >= 8 { return Some((Run::Narrow(&text[..len]), len)); }
+        return Some((Run::Narrow(&text[..len]), len));
     }
-    if bytes.len() >= 24 && columns >= 16
-        && matches!(bytes[0], 0xe4..=0xed) && matches!(bytes[3], 0xe4..=0xed)
+    if bytes.len() >= 6 && columns >= 4
+        && simple_wide_triple(bytes[0], bytes[1]) && simple_wide_triple(bytes[3], bytes[4])
         && let Some(n) = simple_wide_span(text, columns)
-        && n >= 8
     {
         let len = n * 3;
         return Some((Run::Wide(WideRun { text: &text[..len], triples: true }), len));
@@ -289,7 +287,7 @@ fn ascii_chunk(bytes: &[u8], remaining: usize) -> usize {
 }
 
 #[inline]
-fn narrow_pairs(bytes: &[u8], remaining: usize) -> Option<usize> {
+pub(crate) fn narrow_pairs(bytes: &[u8], remaining: usize) -> Option<usize> {
     let mut count = 0;
     for pair in bytes.chunks_exact(2).take(remaining) {
         if !(0xc3..=0xd9).contains(&pair[0]) { break; }
