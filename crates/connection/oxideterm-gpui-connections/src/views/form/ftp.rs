@@ -1,4 +1,5 @@
 use super::*;
+use crate::form_model::FtpPassiveMode;
 
 impl ConnectionFormView {
     pub(super) fn render_ftp_form_branch(
@@ -11,6 +12,45 @@ impl ConnectionFormView {
         let Some(form) = self.connection_form_state(cx).form.as_ref() else {
             return div().into_any_element();
         };
+        if form.ftp_login_prompt {
+            let (empty, remember, pending) =
+                (form.empty_password, form.save_password, form.pending);
+            return div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(self.render_connection_secret_field(
+                    self.i18n.t("ssh.form.password"),
+                    self.i18n.t("ssh.form.password"),
+                    NewConnectionField::Password,
+                    cx,
+                ))
+                .child(self.render_connection_switch_row(
+                    "ftp-empty-password",
+                    self.i18n.t("ssh.form.use_empty_password"),
+                    empty,
+                    pending,
+                    |form| {
+                        form.empty_password = !form.empty_password;
+                        form.password.zeroize();
+                        form.field_focused = !form.empty_password;
+                        form.password_visible = false;
+                        clear_connection_selection(form);
+                        form.error = None;
+                    },
+                    cx,
+                ))
+                .child(self.render_connection_switch_row(
+                    "ftp-save-password",
+                    self.i18n.t("ssh.form.save_password"),
+                    remember,
+                    pending,
+                    |form| form.save_password = !form.save_password,
+                    cx,
+                ))
+                .into_any_element();
+        }
+        let passive_mode = form.ftp_passive_mode;
         let (
             name,
             host,
@@ -101,6 +141,8 @@ impl ConnectionFormView {
                     .child(self.form_hairline())
                     .child(timeout_row)
                     .child(self.form_hairline())
+                    .child(self.render_ftp_passive_mode(passive_mode, cx))
+                    .child(self.form_hairline())
                     .child(self.render_upstream_proxy_policy_section(false, cx))
                     .into_any_element()
             }
@@ -150,8 +192,9 @@ impl ConnectionFormView {
                 };
                 let path_trimmed = path.trim();
                 let route_highlighted = !path_trimmed.is_empty()
+                    || passive_mode != FtpPassiveMode::Auto
                     || upstream_proxy_policy != NewConnectionUpstreamProxyPolicy::UseGlobal;
-                let route_summary = if !path_trimmed.is_empty() {
+                let mut route_summary = if !path_trimmed.is_empty() {
                     path_trimmed.to_string()
                 } else {
                     match upstream_proxy_policy {
@@ -166,6 +209,10 @@ impl ConnectionFormView {
                         }
                     }
                 };
+                if passive_mode != FtpPassiveMode::Auto {
+                    route_summary =
+                        format!("{} · {route_summary}", self.ftp_mode_label(passive_mode));
+                }
                 let notes_trimmed = notes.trim();
                 let notes_highlighted = !notes_trimmed.is_empty() || appearance_customized;
                 let notes_summary = if !notes_trimmed.is_empty() {
@@ -245,5 +292,51 @@ impl ConnectionFormView {
                     .into_any_element()
             }
         }
+    }
+
+    fn ftp_mode_label(&self, mode: FtpPassiveMode) -> String {
+        self.i18n.t(match mode {
+            FtpPassiveMode::Auto => "modals.new_connection.ftp_mode_auto",
+            FtpPassiveMode::Epsv => "modals.new_connection.ftp_mode_epsv",
+            FtpPassiveMode::Pasv => "modals.new_connection.ftp_mode_pasv",
+        })
+    }
+
+    fn render_ftp_passive_mode(
+        &self,
+        selected: FtpPassiveMode,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tabs = [
+            FtpPassiveMode::Auto,
+            FtpPassiveMode::Epsv,
+            FtpPassiveMode::Pasv,
+        ]
+        .into_iter()
+        .map(|mode| {
+            self.render_sunken_segmented_tab(
+                SharedString::from(format!("ftp-mode-{mode:?}")),
+                self.ftp_mode_label(mode),
+                mode == selected,
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _event, _window, cx| {
+                    this.update_connection_form_state(cx, |state| {
+                        if let Some(form) = state.form.as_mut() {
+                            form.ftp_passive_mode = mode;
+                            form.error = None;
+                        }
+                    });
+                    this.close_new_connection_select(cx);
+                    cx.notify();
+                }),
+            )
+        });
+        form_field(
+            &self.tokens,
+            self.i18n.t("modals.new_connection.ftp_passive_mode"),
+            self.render_sunken_segmented_track().children(tabs),
+        )
     }
 }

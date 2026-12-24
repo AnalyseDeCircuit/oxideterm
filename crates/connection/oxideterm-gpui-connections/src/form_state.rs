@@ -988,6 +988,8 @@ pub struct NewConnectionForm {
     pub telnet_output_line_ending: form_model::SerialLineEnding,
     pub ftp_profile_id: Option<String>,
     pub ftp_tls: bool,
+    pub ftp_passive_mode: form_model::FtpPassiveMode,
+    pub ftp_login_prompt: bool,
     #[cfg(not(target_family = "wasm"))]
     pub ftp_attempt: Option<(uuid::Uuid, tokio_util::sync::CancellationToken)>,
     /// Identifies an independent SFTP asset without creating a NodeRouter node.
@@ -1723,6 +1725,8 @@ impl Default for NewConnectionForm {
             telnet_output_line_ending: Default::default(),
             ftp_profile_id: None,
             ftp_tls: true,
+            ftp_passive_mode: Default::default(),
+            ftp_login_prompt: false,
             #[cfg(not(target_family = "wasm"))]
             ftp_attempt: None,
             standalone_sftp_profile_id: None,

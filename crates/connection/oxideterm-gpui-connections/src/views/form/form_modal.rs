@@ -17,6 +17,7 @@ struct ConnectionFormModalSnapshot {
     remote_desktop_profile_id: Option<String>,
     mosh_profile_id: Option<String>,
     et_edit_mode: bool,
+    ftp_login_prompt: bool,
     et_jumphost_enabled: bool,
     et_options_customized: bool,
     standalone_sftp_profile_id: Option<String>,
@@ -99,6 +100,7 @@ impl ConnectionFormModalSnapshot {
             remote_desktop_profile_id: form.remote_desktop_profile_id.clone(),
             mosh_profile_id: form.mosh_profile_id.clone(),
             et_edit_mode: form.et_profile_id.is_some(),
+            ftp_login_prompt: form.ftp_login_prompt,
             et_jumphost_enabled: form.et_jumphost_enabled,
             et_options_customized: form.et_port != crate::form_model::ET_DEFAULT_PORT_TEXT
                 || form.et_server_executable != crate::form_model::ET_DEFAULT_SERVER_EXECUTABLE
@@ -375,7 +377,7 @@ impl ConnectionFormView {
                 .t("modals.new_connection.transport_local_terminal")
         } else if drill_down_mode {
             self.i18n.t("ssh.drill_down.title")
-        } else if prompt_mode || form.discovery {
+        } else if prompt_mode || form.ftp_login_prompt || form.discovery {
             self.i18n
                 .t("sessionManager.connect_prompt.title")
                 .replace("{{name}}", &form.name)
@@ -415,7 +417,7 @@ impl ConnectionFormView {
                 .replace("{{host}}", &parent_host)
                 .replace("<host>", "")
                 .replace("</host>", "")
-        } else if prompt_mode || form.discovery {
+        } else if prompt_mode || form.ftp_login_prompt || form.discovery {
             format!("{}@{}:{}", form.username, form.host, form.port)
         } else if duplicate_mode {
             self.i18n
@@ -518,7 +520,9 @@ impl ConnectionFormView {
                 && connect_timeout_valid
                 && ssh_keepalive_valid
         };
-        let primary_disabled = form.pending || !has_required_fields;
+        let primary_disabled = form.pending
+            || !has_required_fields
+            || (form.ftp_login_prompt && !form.password_present && !form.empty_password);
         // Editing a saved BLE profile can persist metadata changes without a
         // live scan because the stored device identity is reused on save; a
         // container profile keeps its stored address the same way.
@@ -532,7 +536,7 @@ impl ConnectionFormView {
             // Drill-down renders 4 footer actions (Cancel, Save, Connect,
             // Save & Connect); 640px fits verbose European labels on one row.
             (640.0_f32.min(max_w), None)
-        } else if prompt_mode {
+        } else if prompt_mode || form.ftp_login_prompt {
             let max_w = (f32::from(window.viewport_size().width) - viewport_margin * 2.0).max(0.0);
             (520.0_f32.min(max_w), None)
         } else {
@@ -2101,7 +2105,7 @@ impl ConnectionFormView {
                                         == Some(SavedConnectionPromptAction::Test)
                                     {
                                         self.i18n.t("ssh.form.test")
-                                    } else if self.connection_form_state(cx).saved_connection_prompt_action
+                                    } else if form.ftp_login_prompt || self.connection_form_state(cx).saved_connection_prompt_action
                                         == Some(SavedConnectionPromptAction::Connect)
                                     {
                                         self.i18n.t("ssh.form.connect")
@@ -2119,6 +2123,7 @@ impl ConnectionFormView {
                                     },
                                     true,
                                     if (edit_properties_mode || saved_profile_edit_mode)
+                                        && !form.ftp_login_prompt
                                         && self.connection_form_state(cx).saved_connection_prompt_action.is_none()
                                     {
                                         ConnectionButtonAction::Save

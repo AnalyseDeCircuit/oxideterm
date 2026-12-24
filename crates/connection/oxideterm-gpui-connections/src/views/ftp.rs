@@ -70,6 +70,7 @@ impl ConnectionFlowEntity {
         form.transport = NewConnectionTransport::Ftp;
         form.ftp_profile_id = Some(profile.id);
         form.ftp_tls = profile.security == FtpSecurity::ExplicitTls;
+        form.ftp_passive_mode = profile.passive_mode;
         form.name = profile.name;
         form.host = profile.host;
         form.port = profile.port.to_string();

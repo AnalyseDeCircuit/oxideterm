@@ -20,6 +20,13 @@ pub enum Security {
     ExplicitTls,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PassiveMode {
+    Auto,
+    Epsv,
+    Pasv,
+}
+
 /// A phase identifies a group of commands when the transport executes them atomically.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConnectStage {
@@ -56,6 +63,7 @@ pub struct ConnectOptions {
     pub username: String,
     pub password: Zeroizing<String>,
     pub security: Security,
+    pub passive_mode: PassiveMode,
     pub timeout: Duration,
     pub proxy: Option<UpstreamProxyConfig>,
 }
@@ -139,6 +147,13 @@ impl FtpSession {
             )
             .await
             .map_err(|_| Error::Protocol)?;
+            // A proxy's address family says nothing about its destination. Never
+            // resolve a proxied hostname locally just to decide on a fallback.
+            let target_ipv4 = if options.proxy.is_some() {
+                options.host.parse::<std::net::Ipv4Addr>().is_ok()
+            } else {
+                tcp.peer_addr().is_ok_and(|addr| addr.is_ipv4())
+            };
             let target_host = options.host.clone();
             let proxy = options.proxy.clone();
             let seconds = options.timeout.as_secs().max(1);
@@ -194,26 +209,32 @@ impl FtpSession {
             }
             stage = ConnectStage::Binary;
             stream.transfer_type(FileType::Binary).await?;
-            stage = ConnectStage::Passive;
-            // Probe EPSV before data commands so an unsupported command can be
-            // retried safely without replaying RETR or STOR.
-            match stream
-                .custom_command("EPSV", &[suppaftp::Status::ExtendedPassiveMode])
-                .await
-            {
-                Ok(_) => stream.set_mode(Mode::ExtendedPassive),
-                Err(FtpError::UnexpectedResponse(r))
-                    if matches!(r.status as u32, 500 | 501 | 502 | 504 | 522) =>
+            if options.passive_mode == PassiveMode::Pasv {
+                stream.set_mode(Mode::Passive);
+            } else {
+                stage = ConnectStage::Passive;
+                // Only the initial probe can fall back. Never replay a data command
+                // or reinterpret a 550 from a file operation as an EPSV failure.
+                match stream
+                    .custom_command("EPSV", &[suppaftp::Status::ExtendedPassiveMode])
+                    .await
                 {
-                    tracing::debug!(
-                        host = %options.host,
-                        port = options.port,
-                        status = r.status as u32,
-                        "FTP server does not support EPSV; falling back to PASV"
-                    );
-                    stream.set_mode(Mode::Passive)
+                    Ok(_) => stream.set_mode(Mode::ExtendedPassive),
+                    Err(FtpError::UnexpectedResponse(r))
+                        if options.passive_mode == PassiveMode::Auto
+                            && (matches!(r.status as u32, 500 | 501 | 502 | 504 | 522)
+                                || (target_ipv4 && r.status as u32 == 550)) =>
+                    {
+                        tracing::debug!(
+                            host = %options.host,
+                            port = options.port,
+                            status = r.status as u32,
+                            "FTP server rejected EPSV; falling back to PASV"
+                        );
+                        stream.set_mode(Mode::Passive)
+                    }
+                    Err(error) => return Err(Error::from(error)),
                 }
-                Err(error) => return Err(Error::from(error)),
             }
             stage = ConnectStage::Features;
             let machine_listing = match stream.feat().await {

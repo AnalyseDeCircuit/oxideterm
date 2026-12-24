@@ -31,6 +31,7 @@ pub enum PortableProtocolDraft {
         username: String,
         password: PortableCredential,
         tls: bool,
+        passive_mode: FtpPassiveMode,
         save_password: bool,
         initial_remote_path: String,
         timeout_seconds: u64,
@@ -475,6 +476,7 @@ impl PortableConnectionDraft {
                             f.saved_password_keychain_id.is_some() && !f.empty_password,
                         ),
                         tls: f.ftp_tls,
+                        passive_mode: f.ftp_passive_mode,
                         save_password: f.save_password,
                         initial_remote_path: f.sftp_initial_remote_path.clone(),
                         timeout_seconds: f

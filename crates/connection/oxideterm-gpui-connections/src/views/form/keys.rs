@@ -73,6 +73,14 @@ impl ConnectionFormState {
         let Some(form) = self.form.as_mut() else {
             return (FormKeyAction::NotHandled, false);
         };
+        // The saved FTP prompt has no other editable fields. Never let Tab
+        // move secret input into an invisible host or path field.
+        if form.ftp_login_prompt && key == "tab" {
+            form.field_focused = !form.empty_password;
+            form.focused_field = NewConnectionField::Password;
+            cx.notify();
+            return (FormKeyAction::Handled, form.field_focused);
+        }
         if !form.field_focused {
             return match key {
                 "escape" if form.transport_picker_open || form.appearance_popover_open => {

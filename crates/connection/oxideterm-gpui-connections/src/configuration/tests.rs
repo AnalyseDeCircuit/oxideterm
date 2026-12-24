@@ -425,6 +425,48 @@ fn save_request_moves_all_visible_password_allocations_and_redacts_debug() {
 }
 
 #[test]
+fn ftp_saved_profile_prompts_before_login_and_keeps_temporary_password_out_of_storage() {
+    use crate::{form_state::NewConnectionSubmitAction as Action, submission::prepare_ftp_form};
+    use oxideterm_connections::FtpPassiveMode;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("connections.json");
+    let mut store = ConnectionStore::load(&path).unwrap();
+    let i18n = oxideterm_i18n::I18n::default();
+    let settings = PersistedSettings::default();
+    let mut form = base_form();
+    form.transport = NewConnectionTransport::Ftp;
+    form.port = "21".into();
+    form.ftp_tls = false;
+    form.ftp_passive_mode = FtpPassiveMode::Pasv;
+    let (profile, _, _) =
+        prepare_ftp_form(&mut form, &mut store, &i18n, Action::Save, &settings).unwrap();
+    let mut connect = |form: &mut NewConnectionForm| {
+        prepare_ftp_form(form, &mut store, &i18n, Action::Connect, &settings)
+    };
+    assert!(connect(&mut form).is_none());
+    assert!(form.ftp_login_prompt && form.field_focused && !form.pending);
+    assert_eq!(form.focused_field, crate::NewConnectionField::Password);
+    assert!(connect(&mut form).is_none());
+    assert_eq!(
+        form.error,
+        Some(i18n.t("sessionManager.edit_properties.password_required"))
+    );
+    form.password = "temporary-ftp-secret".into();
+    let (_, options, _) = connect(&mut form).unwrap();
+    assert!(options.password.as_str() == "temporary-ftp-secret" && form.password.is_empty());
+    assert_eq!(options.passive_mode, oxideterm_ftp::PassiveMode::Pasv);
+    let reloaded = ConnectionStore::load_read_only(path).unwrap();
+    let saved = reloaded.get_ftp_profile(&profile.id).unwrap();
+    assert_eq!(saved.passive_mode, FtpPassiveMode::Pasv);
+    assert!(saved.password_keychain_id.is_none());
+    form.pending = false;
+    form.empty_password = true;
+    let (_, options, _) = connect(&mut form).expect("explicit empty login");
+    assert!(options.password.is_empty());
+}
+
+#[test]
 fn ftp_missing_saved_password_stops_submission_but_allows_explicit_empty_login() {
     use crate::{form_state::NewConnectionSubmitAction, submission::prepare_ftp_form};
     use oxideterm_i18n::I18n;

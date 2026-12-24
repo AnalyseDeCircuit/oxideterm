@@ -9,11 +9,12 @@ pub use et::{PreparedEtConnect, SavedEtOpen, prepare_saved_et_open};
 use gpui::Context;
 use oxideterm_ble::BleAdapterGuard;
 use oxideterm_connections::{
-    ConnectionStore, ConnectionTerminalOptions, FtpProfile, FtpSecurity, RemoteDesktopProfile,
-    SaveBleProfileRequest, SaveContainerProfileRequest, SaveFtpProfileRequest,
-    SaveMoshProfileRequest, SaveRemoteDesktopProfileRequest, SaveSerialProfileRequest,
-    SaveStandaloneSftpProfileRequest, SaveTelnetProfileRequest, SavedProxyHop,
-    SavedUpstreamProxyAuth, SavedUpstreamProxyPolicy, SecretString, StandaloneSftpTransferMode,
+    ConnectionStore, ConnectionTerminalOptions, FtpPassiveMode, FtpProfile, FtpSecurity,
+    RemoteDesktopProfile, SaveBleProfileRequest, SaveContainerProfileRequest,
+    SaveFtpProfileRequest, SaveMoshProfileRequest, SaveRemoteDesktopProfileRequest,
+    SaveSerialProfileRequest, SaveStandaloneSftpProfileRequest, SaveTelnetProfileRequest,
+    SavedProxyHop, SavedUpstreamProxyAuth, SavedUpstreamProxyPolicy, SecretString,
+    StandaloneSftpTransferMode,
 };
 use oxideterm_i18n::I18n;
 use oxideterm_remote_desktop::{
@@ -131,7 +132,9 @@ impl ConnectionFlowEntity {
 impl ConnectionFlowEntity {
     pub fn default_submit_action(&self) -> NewConnectionSubmitAction {
         if self.form.form.as_ref().is_some_and(|form| {
-            form.standalone_connection_id.is_some() || form.discovery_origin.is_some()
+            form.standalone_connection_id.is_some()
+                || form.discovery_origin.is_some()
+                || form.ftp_login_prompt
         }) {
             NewConnectionSubmitAction::Connect
         } else {
@@ -2368,17 +2371,40 @@ pub fn prepare_ftp_form(
     if form.pending {
         return None;
     }
-    let mut prepare = || -> Result<_, String> {
+    let existing = form
+        .ftp_profile_id
+        .as_deref()
+        .and_then(|id| store.get_ftp_profile(id))
+        .cloned();
+    // Opening a saved profile is not consent to try the account with an empty
+    // password. Leave explicit empty logins from the connection editor intact.
+    if action == NewConnectionSubmitAction::Connect
+        && !form.ftp_login_prompt
+        && form.password.is_empty()
+        && form.saved_password_keychain_id.is_none()
+        && existing
+            .as_ref()
+            .is_some_and(|profile| profile.password_keychain_id.is_none())
+    {
+        form.ftp_login_prompt = true;
+        form.focused_field = crate::NewConnectionField::Password;
+        form.field_focused = true;
+        form.empty_password = false;
+        form.save_password = false;
+        form.error = None;
+        crate::form_state::clear_connection_selection(form);
+        return None;
+    }
+    let prepare = || -> Result<_, String> {
         let security = if form.ftp_tls {
             FtpSecurity::ExplicitTls
         } else {
             FtpSecurity::Plain
         };
         let mut profile = match form.ftp_profile_id.as_deref() {
-            Some(id) => store
-                .get_ftp_profile(id)
-                .cloned()
-                .ok_or_else(|| i18n.t("modals.new_connection.ftp_profile_missing"))?,
+            Some(_) => {
+                existing.ok_or_else(|| i18n.t("modals.new_connection.ftp_profile_missing"))?
+            }
             None => FtpProfile::new(
                 form.name.clone(),
                 form.host.clone(),
@@ -2386,31 +2412,50 @@ pub fn prepare_ftp_form(
                 security,
             ),
         };
-        profile.name = form.name.clone();
-        profile.host = form.host.trim().into();
-        profile.username = form.username.trim().into();
-        profile.security = security;
-        profile.port = form
+        let port = form
             .port
             .trim()
             .parse::<u16>()
             .map_err(|_| i18n.t("modals.new_connection.ftp_invalid"))?;
-        profile.connect_timeout_seconds =
-            form.connect_timeout_seconds_text
+        if form.ftp_login_prompt {
+            // A password-only prompt cannot edit a profile or follow a changed target.
+            if profile.host != form.host
+                || profile.port != port
+                || profile.username != form.username
+                || profile.security != security
+                || profile.password_keychain_id != form.saved_password_keychain_id
+            {
+                return Err(i18n.t("modals.new_connection.ftp_profile_changed"));
+            }
+            if form.empty_password {
+                form.password.zeroize();
+            } else if form.password.is_empty() {
+                return Err(i18n.t("sessionManager.edit_properties.password_required"));
+            }
+        } else {
+            profile.name = form.name.clone();
+            profile.host = form.host.trim().into();
+            profile.username = form.username.trim().into();
+            profile.security = security;
+            profile.passive_mode = form.ftp_passive_mode;
+            profile.port = port;
+            profile.connect_timeout_seconds = form
+                .connect_timeout_seconds_text
                 .trim()
                 .parse::<u64>()
                 .map_err(|_| i18n.t("ssh.form.connect_timeout_invalid"))?;
-        profile.group =
-            if form.group.trim().is_empty() || form.group == i18n.t("ssh.form.ungrouped") {
-                None
-            } else {
-                Some(form.group.clone())
-            };
-        profile.notes = Some(form.notes.clone());
-        profile.initial_path = form.sftp_initial_remote_path.clone();
-        profile.icon = Some(form.icon.clone());
-        profile.color = Some(form.color.clone());
-        profile.icon_background_color = Some(form.icon_background_color.clone());
+            profile.group =
+                if form.group.trim().is_empty() || form.group == i18n.t("ssh.form.ungrouped") {
+                    None
+                } else {
+                    Some(form.group.clone())
+                };
+            profile.notes = Some(form.notes.clone());
+            profile.initial_path = form.sftp_initial_remote_path.clone();
+            profile.icon = Some(form.icon.clone());
+            profile.color = Some(form.color.clone());
+            profile.icon_background_color = Some(form.icon_background_color.clone());
+        }
         profile
             .validate()
             .map_err(|_| i18n.t("modals.new_connection.ftp_invalid"))?;
@@ -2435,16 +2480,20 @@ pub fn prepare_ftp_form(
         {
             return Err(unavailable());
         }
-        let reuse = form.password.is_empty() && profile.password_keychain_id.is_some();
+        let reuse = !form.ftp_login_prompt
+            && form.password.is_empty()
+            && profile.password_keychain_id.is_some();
         let saved = (reuse && connecting)
             .then(|| read_password(store, &profile))
             .transpose()?;
         // Do not consume a typed proxy password until the saved FTP secret is available.
-        profile.upstream_proxy = saved_upstream_proxy_policy_from_form(form)
-            .map_err(|_| i18n.t("modals.new_connection.ftp_proxy_failed"))?;
+        if !form.ftp_login_prompt {
+            profile.upstream_proxy = saved_upstream_proxy_policy_from_form(form)
+                .map_err(|_| i18n.t("modals.new_connection.ftp_proxy_failed"))?;
+        }
         let mut password =
             saved.unwrap_or_else(|| SecretString::from(std::mem::take(&mut form.password)));
-        if should_save {
+        if should_save && (!form.ftp_login_prompt || form.save_password) {
             let replace = form.save_password && !reuse;
             profile = store
                 .upsert_ftp_profile(SaveFtpProfileRequest {
@@ -2470,6 +2519,11 @@ pub fn prepare_ftp_form(
             port: profile.port,
             username: profile.username.clone(),
             password: password.into_zeroizing(),
+            passive_mode: match profile.passive_mode {
+                FtpPassiveMode::Auto => oxideterm_ftp::PassiveMode::Auto,
+                FtpPassiveMode::Epsv => oxideterm_ftp::PassiveMode::Epsv,
+                FtpPassiveMode::Pasv => oxideterm_ftp::PassiveMode::Pasv,
+            },
             security: if security == FtpSecurity::ExplicitTls {
                 oxideterm_ftp::Security::ExplicitTls
             } else {

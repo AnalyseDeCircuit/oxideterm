@@ -13,7 +13,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
-use crate::{ConnectOptions, Error, FtpSession, Security};
+use crate::{ConnectOptions, Error, FtpSession, PassiveMode, Security};
 
 trait Socket: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Socket for T {}
@@ -41,7 +41,7 @@ impl Server {
         Self::configured(legacy, None).await
     }
 
-    async fn configured(legacy: bool, reject: Option<&'static str>) -> Self {
+    async fn configured(legacy: bool, reject: Option<(&'static str, u16)>) -> Self {
         let certified = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
         let certificate = certified.cert.der().clone();
         let key =
@@ -101,6 +101,7 @@ impl Server {
             username: "test".into(),
             password: Zeroizing::new("test-password".into()),
             security,
+            passive_mode: PassiveMode::Auto,
             timeout: Duration::from_secs(3),
             proxy: None,
         }
@@ -114,7 +115,7 @@ async fn serve(
     requests: Arc<Mutex<Vec<String>>>,
     directories: Arc<Mutex<HashSet<String>>>,
     legacy: bool,
-    reject: Option<&str>,
+    reject: Option<(&str, u16)>,
 ) -> std::io::Result<()> {
     let mut socket: BufReader<Box<dyn Socket>> = BufReader::new(Box::new(socket));
     socket.write_all(b"220 test server\r\n").await?;
@@ -134,7 +135,13 @@ async fn serve(
         // Record only command names, never credentials or arbitrary command text.
         requests.lock().unwrap().push(command.to_string());
         // Model servers that insist on login first, separately from a permanent rejection.
-        if reject == Some(command) || (!logged_in && matches!(command, "PBSZ" | "PROT")) {
+        if let Some((_, code)) = reject.filter(|(name, _)| *name == command) {
+            socket
+                .write_all(format!("{code} private-reply-marker\r\n").as_bytes())
+                .await?;
+            continue;
+        }
+        if !logged_in && matches!(command, "PBSZ" | "PROT") {
             socket.write_all(b"530 private-reply-marker\r\n").await?;
             continue;
         }
@@ -364,6 +371,44 @@ async fn ftp_and_ftps_browse_transfer_and_replace_after_completion() {
 }
 
 #[tokio::test]
+async fn ftp_epsv_550_fallback_respects_forced_modes() {
+    let cancel = CancellationToken::new();
+    for mode in [PassiveMode::Auto, PassiveMode::Epsv, PassiveMode::Pasv] {
+        let server = Server::configured(false, Some(("EPSV", 550))).await;
+        let mut options = server.options(Security::Plain);
+        options.passive_mode = mode;
+        let result = FtpSession::connect(&options, &cancel).await;
+        if mode == PassiveMode::Epsv {
+            assert!(matches!(result, Err(Error::Connection {
+                stage: crate::ConnectStage::Passive, source
+            }) if matches!(*source, Error::Server(550))));
+            assert_eq!(
+                *server.requests.lock().unwrap(),
+                ["USER", "PASS", "TYPE", "EPSV"]
+            );
+            continue;
+        }
+        let mut session = result.unwrap();
+        assert_eq!(
+            session.read("/note.txt", 1024, &cancel).await.unwrap(),
+            b"original remote content"
+        );
+        let requests = server.requests.lock().unwrap();
+        let data_commands = requests
+            .iter()
+            .map(String::as_str)
+            .filter(|command| matches!(*command, "EPSV" | "PASV" | "RETR"))
+            .collect::<Vec<_>>();
+        let expected: &[&str] = if mode == PassiveMode::Auto {
+            &["EPSV", "PASV", "RETR"]
+        } else {
+            &["PASV", "RETR"]
+        };
+        assert_eq!(data_commands, expected, "{mode:?}");
+    }
+}
+
+#[tokio::test]
 async fn legacy_pasv_listing_and_directory_transfer() {
     let server = Server::with_legacy_listing(true).await;
     let cancel = CancellationToken::new();
@@ -484,7 +529,7 @@ async fn ftp_530_distinguishes_protection_login_and_post_login_failures() {
             &["USER", "PASS", "TYPE"],
         ),
     ] {
-        let server = Server::configured(false, Some(command)).await;
+        let server = Server::configured(false, Some((command, 530))).await;
         let error = FtpSession::connect_with_tls(
             &server.options(security),
             &CancellationToken::new(),

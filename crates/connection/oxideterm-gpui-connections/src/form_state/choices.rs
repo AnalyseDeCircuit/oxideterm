@@ -9,6 +9,14 @@ pub const RDP_DEFAULT_PORT_TEXT: &str = "3389";
 pub const VNC_DEFAULT_PORT_TEXT: &str = "5900";
 pub const SPICE_DEFAULT_PORT_TEXT: &str = "5900";
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum FtpPassiveMode {
+    #[default]
+    Auto,
+    Epsv,
+    Pasv,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConnectionTransport {
     LocalTerminal,

@@ -6,6 +6,21 @@ pub enum FtpSecurity {
     ExplicitTls,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FtpPassiveMode {
+    #[default]
+    Auto,
+    Epsv,
+    Pasv,
+}
+
+impl FtpPassiveMode {
+    fn is_auto(&self) -> bool {
+        *self == Self::Auto
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FtpProfile {
@@ -15,6 +30,8 @@ pub struct FtpProfile {
     pub port: u16,
     pub username: String,
     pub security: FtpSecurity,
+    #[serde(default, skip_serializing_if = "FtpPassiveMode::is_auto")]
+    pub passive_mode: FtpPassiveMode,
     pub initial_path: String,
     pub connect_timeout_seconds: u64,
     pub upstream_proxy: SavedUpstreamProxyPolicy,
@@ -39,6 +56,7 @@ impl FtpProfile {
             port: 21,
             username,
             security,
+            passive_mode: FtpPassiveMode::Auto,
             initial_path: String::new(),
             connect_timeout_seconds: 30,
             upstream_proxy: SavedUpstreamProxyPolicy::Direct,

@@ -76,7 +76,7 @@ pub use store::{
     CredentialOwner, CredentialSlot, CredentialSyncSelection, CredentialTarget,
     DEFAULT_SSH_CONNECT_TIMEOUT_SECONDS, DEFAULT_SSH_KEEP_ALIVE_COUNT_MAX,
     DEFAULT_SSH_KEEP_ALIVE_INTERVAL_SECONDS, DEFAULT_X11_UNTRUSTED_TIMEOUT_SECONDS,
-    DeletedConnectionTombstone, EtIpFamily, EtProfilesSyncSnapshot, FtpProfile,
+    DeletedConnectionTombstone, EtIpFamily, EtProfilesSyncSnapshot, FtpPassiveMode, FtpProfile,
     FtpProfilesSyncSnapshot, FtpSecurity, GLOBAL_UPSTREAM_PROXY_PASSWORD_KEYCHAIN_ID,
     GenerateManagedSshKeyRequest, GeneratedSshKeyMaterial, LOCAL_SHELL_PRIVILEGE_CONNECTION_ID,
     LocalSyncMetadata, LocalTerminalProfile, ManagedSshKeyInfo, ManagedSshKeyOrigin,

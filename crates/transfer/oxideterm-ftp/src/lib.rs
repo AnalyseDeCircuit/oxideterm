@@ -6,7 +6,7 @@ mod session;
 mod transfer;
 
 pub use listing::{Entry, EntryKind};
-pub use session::{ConnectOptions, ConnectStage, FtpSession, Security};
+pub use session::{ConnectOptions, ConnectStage, FtpSession, PassiveMode, Security};
 pub use transfer::TransferProgress;
 
 #[derive(Debug, thiserror::Error)]
