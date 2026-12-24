@@ -35,7 +35,7 @@ O OxideTerm é um cliente SSH nativo, gratuito e de código aberto para macOS, W
 - **Traga seus hosts com você.** Importe de `~/.ssh/config` ou do SecureCRT, Xshell, Termius, MobaXterm, WindTerm, Electerm, FinalShell e XTerminal, com pré-visualização antes de salvar.
 - **Roda em todo lugar, conecta a tudo.** macOS, Windows e Linux (x64, ARM64, RISC-V, LoongArch64), além de [iOS e Android](https://github.com/AnalyseDeCircuit/OxideTerm-mobile). SSH, SFTP, RDP/VNC/SPICE, Mosh, Eternal Terminal, Docker, serial, Telnet e BLE, de servidores OpenSSH antigos a KEX pós-quântico e SM2/SM3/SM4 (GMSSL).
 - **Manutenção ativa e atualizações frequentes.**
-- **Leve na memória.** Desenhado na GPU com [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui), o framework por trás do Zed. Sem Electron, sem WebView, sem GC. Cerca de 81 MB em repouso no macOS e 24 MB no Windows, com histórico do terminal comprimido.
+- **Leve na memória.** Desenhado na GPU com [GPUI](https://gpui.rs/), o framework por trás do Zed. Sem Electron, sem WebView, sem GC. Cerca de 81 MB em repouso no macOS e 24 MB no Windows, com histórico do terminal comprimido.
 - **Do seu jeito.** Temas separados para o app e o terminal, editor de temas integrado, efeito de vidro fosco, fundos de imagem e vídeo e até 16 painéis divididos por aba.
 - **Pronto para offline, IA opcional.** Um botão, ou a opção `--offline`, desativa verificações de atualização, histórico de versões e solicitações à loja de plugins, enquanto conexões locais e de intranet continuam funcionando, ideal para redes isoladas. A IA fica desligada até você ativá-la. Sem conta e sem telemetria, em qualquer caso.
 - **Feito para agentes de programação.** Claude Code e Codex se conectam via ACP, outras CLIs de agentes abrem com um clique e, via MCP, os agentes podem ler os terminais abertos e se conectar a hosts, com permissões revogáveis. Inclui skills `SKILL.md` e um IDE remoto integrado.
@@ -496,7 +496,7 @@ Obrigado a todos que ajudam a tornar o OxideTerm melhor.
 OxideTerm utiliza estes projetos de código aberto:
 
 - [russh](https://github.com/warp-tech/russh) e [aws-lc-rs](https://github.com/aws/aws-lc-rs): SSH e criptografia
-- [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui): framework de interface GPU do Zed
+- [GPUI](https://gpui.rs/): framework de interface GPU do Zed
 - [Alacritty](https://github.com/alacritty/alacritty): base do gerenciamento de tela, do PTY nativo e dos testes de referência do [motor de terminal do OxideTerm](../../crates/terminal/oxideterm-terminal-engine/UPSTREAM.md)
 - [portable-pty](https://github.com/wez/wezterm/tree/main/pty): shells locais com ConPTY no Windows
 - [Tokio](https://tokio.rs): runtime assíncrono

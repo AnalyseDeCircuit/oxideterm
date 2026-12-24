@@ -35,7 +35,7 @@ OxideTerm is a free, open-source native SSH client for macOS, Windows and Linux.
 - **Bring your hosts with you.** Import from `~/.ssh/config` or from SecureCRT, Xshell, Termius, MobaXterm, WindTerm, Electerm, FinalShell and XTerminal. You preview everything before it's saved.
 - **Runs everywhere, connects to anything.** macOS, Windows and Linux (x64, ARM64, RISC-V, LoongArch64), plus [iOS & Android](https://github.com/AnalyseDeCircuit/OxideTerm-mobile). SSH, SFTP, RDP/VNC/SPICE, Mosh, Eternal Terminal, Docker, Serial, Telnet and BLE, from legacy OpenSSH servers to post-quantum KEX and SM2/SM3/SM4 (GMSSL).
 - **Actively maintained and regularly updated.**
-- **Light on memory.** Drawn on the GPU with [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui), the framework behind Zed. No Electron, no WebView, no GC. About 81 MB idle on macOS and 24 MB on Windows, with compressed scrollback.
+- **Light on memory.** Drawn on the GPU with [GPUI](https://gpui.rs/), the framework behind Zed. No Electron, no WebView, no GC. About 81 MB idle on macOS and 24 MB on Windows, with compressed scrollback.
 - **Make it yours.** Separate app and terminal themes, a built-in theme editor, frosted glass, image and video backgrounds, and up to 16 split panes in one tab.
 - **Offline-ready, AI optional.** One switch, or the `--offline` flag, turns off update checks, version history and plugin marketplace requests, while local and intranet connections keep working, so it fits air-gapped networks. AI stays off until you turn it on. No account and no telemetry either way.
 - **Built for coding agents.** Claude Code and Codex connect over ACP, other agent CLIs launch in one click, and MCP lets agents read your open terminals and connect to hosts, with permissions you can revoke. `SKILL.md` skills and a built-in remote IDE come with it.
@@ -490,7 +490,7 @@ Thanks to everyone who helps make OxideTerm better.
 OxideTerm is built on these open source projects:
 
 - [russh](https://github.com/warp-tech/russh) and [aws-lc-rs](https://github.com/aws/aws-lc-rs): SSH protocol and cryptography
-- [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui): GPU-accelerated UI framework from the Zed editor
+- [GPUI](https://gpui.rs/): GPU-accelerated UI framework from the Zed editor
 - [Alacritty](https://github.com/alacritty/alacritty): source of the screen, native PTY and reference tests adapted for the [OxideTerm terminal engine](crates/terminal/oxideterm-terminal-engine/UPSTREAM.md)
 - [portable-pty](https://github.com/wez/wezterm/tree/main/pty): local shells, using ConPTY on Windows
 - [Tokio](https://tokio.rs): async runtime
