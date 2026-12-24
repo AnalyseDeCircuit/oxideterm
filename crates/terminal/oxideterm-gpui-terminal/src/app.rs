@@ -147,6 +147,7 @@ pub enum TerminalPaneEvent {
     OutputActivity,
     // Connection-level Bell notifications highlight background tabs when opted in.
     BellActivity,
+    NotificationRequested,
     // CWD payloads stay pane-owned; Workspace only recomputes the active metadata key.
     CurrentDirectoryChanged,
     CommandCompleted,
@@ -4974,6 +4975,13 @@ impl TerminalPane {
             TerminalEvent::TitleReset => {
                 self.title = SharedString::from("OxideTerm");
                 TerminalEventEffect::notify()
+            }
+            TerminalEvent::Notification(when) => {
+                let visible = self.is_presented() && self.window_active;
+                if when.allows(visible, visible && self.focused) {
+                    cx.emit(TerminalPaneEvent::NotificationRequested);
+                }
+                TerminalEventEffect::default()
             }
             TerminalEvent::Bell => {
                 if self.preferences.bell_policy == TerminalBellPolicy::Silent {

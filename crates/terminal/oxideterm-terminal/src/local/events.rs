@@ -128,6 +128,7 @@ pub enum TerminalEvent {
     TitleChanged(String),
     TitleReset,
     Bell,
+    Notification(oxideterm_terminal_engine::event::NotificationWhen),
     Wakeup,
     BlinkChanged(bool),
     ChildExited(Option<i32>),

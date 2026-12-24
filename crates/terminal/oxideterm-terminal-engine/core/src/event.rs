@@ -7,6 +7,23 @@ use std::sync::Arc;
 use crate::screen::ClipboardType;
 use crate::attributes::Rgb;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum NotificationWhen {
+    Always,
+    Unfocused,
+    Invisible,
+}
+
+impl NotificationWhen {
+    pub fn allows(self, visible: bool, focused: bool) -> bool {
+        match self {
+            Self::Always => true,
+            Self::Unfocused => !focused,
+            Self::Invisible => !visible && !focused,
+        }
+    }
+}
+
 /// Terminal event.
 ///
 /// These events instruct the UI over changes that can't be handled by the terminal emulation layer
@@ -55,6 +72,9 @@ pub enum Event {
     /// Terminal bell ring.
     Bell,
 
+    /// Untrusted requests carry no text and grant no permission.
+    Notification(NotificationWhen),
+
     /// Shutdown request.
     Exit,
 
@@ -77,6 +97,7 @@ impl Debug for Event {
             Event::ResetTitle => write!(f, "ResetTitle"),
             Event::Wakeup => write!(f, "Wakeup"),
             Event::Bell => write!(f, "Bell"),
+            Event::Notification(_) => write!(f, "Notification"),
             Event::Exit => write!(f, "Exit"),
             Event::ChildExit(status) => write!(f, "ChildExit({status:?})"),
         }

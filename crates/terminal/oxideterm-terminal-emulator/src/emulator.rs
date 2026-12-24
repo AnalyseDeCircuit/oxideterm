@@ -62,6 +62,7 @@ impl Listener {
                 Event::Title(text) => Output::Title(Zeroizing::new(text)),
                 Event::ResetTitle => Output::ResetTitle,
                 Event::Bell => Output::Bell,
+                Event::Notification(_) => continue,
                 Event::CursorBlinkingChange => Output::CursorBlinkingChange,
                 Event::ClipboardStore(target, text) => {
                     Output::ClipboardStore(target, Zeroizing::new(text))

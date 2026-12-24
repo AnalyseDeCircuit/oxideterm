@@ -215,6 +215,8 @@ pub struct Term<T> {
     scroll_region: Range<Line>,
     horizontal: Range<usize>,
     mouse_shapes: [Vec<&'static str>; 2],
+    last_notification: Option<web_time::Instant>,
+    pending_notifications: Vec<(zeroize::Zeroizing<Vec<u8>>, crate::event::NotificationWhen)>,
 
     /// Modified terminal colors.
     colors: Colors,
@@ -465,6 +467,8 @@ impl<T> Term<T> {
             scroll_region,
             horizontal: 0..num_cols,
             mouse_shapes: Default::default(),
+            last_notification: None,
+            pending_notifications: Vec::new(),
             event_proxy,
             damage,
             resize_generation: 0,

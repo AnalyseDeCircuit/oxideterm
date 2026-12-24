@@ -515,6 +515,10 @@ impl MoshTerminalSession {
                     .push(TerminalEvent::TitleChanged(self.title.clone()));
                 false
             }
+            AlacEvent::Notification(when) => {
+                self.pending_events.push(TerminalEvent::Notification(when));
+                false
+            }
             AlacEvent::Bell => {
                 self.pending_events.push(TerminalEvent::Bell);
                 false

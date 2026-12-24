@@ -166,6 +166,8 @@ pub trait Handler {
     /// Hopefully this is never implemented.
     fn bell(&mut self) {}
 
+    fn request_notification(&mut self, _id: &[u8], _when: crate::event::NotificationWhen, _done: bool, _content: bool) {}
+
     /// Substitute char under cursor.
     fn substitute(&mut self) {}
 

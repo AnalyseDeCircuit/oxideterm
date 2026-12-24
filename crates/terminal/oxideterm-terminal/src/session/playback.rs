@@ -131,6 +131,7 @@ impl PlaybackTerminalSession {
                 AlacEvent::Bell => {
                     self.pending_events.push(TerminalEvent::Bell);
                 }
+                AlacEvent::Notification(_) => {},
                 AlacEvent::Wakeup => {
                     self.pending_events.push(TerminalEvent::Wakeup);
                     changed = true;

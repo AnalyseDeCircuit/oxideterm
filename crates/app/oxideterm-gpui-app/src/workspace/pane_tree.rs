@@ -441,6 +441,33 @@ impl WorkspaceApp {
             }
             // TabHost consumes BellActivity for background tab highlighting.
             TerminalPaneEvent::BellActivity => {}
+            TerminalPaneEvent::NotificationRequested => {
+                if self.app_lock.locked
+                    || self.privacy_mode
+                    || self.notification_center.notifications.dnd_enabled
+                    || !self.settings_store.settings().terminal.osc_notifications
+                {
+                    return;
+                }
+                let tabs = self.tab_host.read(cx);
+                let Some(pane) = tabs.panes().get(&pane_id) else {
+                    return;
+                };
+                if tabs.terminal_session_id_for_pane(pane_id) != Some(session_id)
+                    || self
+                        .plugin_entity
+                        .read(cx)
+                        .discovery_terminal(&pane.read(cx).shared_session())
+                {
+                    return;
+                }
+                cx.show_system_notification(gpui::SystemNotification {
+                    tag: "oxideterm-terminal-attention".into(),
+                    title: "OxideTerm".into(),
+                    body: self.i18n.t("settings_view.terminal.osc_attention").into(),
+                    actions: Vec::new(),
+                });
+            }
             TerminalPaneEvent::HoverTooltipChanged => {
                 let id = format!("terminal-timestamp-{}", pane_id.0);
                 let tooltip = self

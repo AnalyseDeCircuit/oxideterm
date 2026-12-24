@@ -122,6 +122,32 @@ fn horizontal_margins_scroll_only_the_rectangle_and_decstr_preserves_cells() {
 }
 
 #[test]
+fn osc_notifications_filter_controls_and_keep_chunk_visibility_until_completion() {
+    use crate::event::NotificationWhen;
+    #[derive(Default)]
+    struct Requests(std::cell::RefCell<Vec<NotificationWhen>>);
+    impl EventListener for Requests {
+        fn send_event(&self, event: Event) {
+            if let Event::Notification(when) = event { self.0.borrow_mut().push(when); }
+        }
+    }
+    for (bytes, expected) in [
+        (b"\x1b]9;ready\x07".as_slice(), NotificationWhen::Always),
+        (b"\x1b]777;notify;title;body\x1b\\", NotificationWhen::Always),
+        (b"\x1b]99;i=a:o=invisible:d=0;title\x07\x1b]99;i=a:p=body;done\x07", NotificationWhen::Invisible),
+        (b"\x1b]99;o=unfocused;title\x07", NotificationWhen::Unfocused),
+    ] {
+        let mut term = Term::new(Config::default(), &TermSize::new(8, 3), Requests::default());
+        let mut parser = ansi::Processor::<ansi::StdSyncHandler>::new();
+        parser.advance(&mut term, b"\x1b]9;4;1;80\x07\x1b]99;p=icon;abc\x07\x1b]777;other;abc\x07");
+        assert!(term.event_proxy.0.borrow().is_empty());
+        for part in bytes.chunks(2) { parser.advance(&mut term, part); }
+        parser.advance(&mut term, b"\x1bc\x1b]9;duplicate\x07");
+        assert_eq!(*term.event_proxy.0.borrow(), [expected]);
+    }
+}
+
+#[test]
 fn keyboard_input_modes_negotiate_report_and_reset() {
     let mut term = Term::new(Config::default(), &TermSize::new(80, 24), Replies(Default::default()));
     let mut parser = ansi::Processor::<ansi::StdSyncHandler>::new();

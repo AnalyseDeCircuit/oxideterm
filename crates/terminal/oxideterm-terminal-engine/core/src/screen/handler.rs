@@ -1134,6 +1134,7 @@ impl<T: EventListener> Handler for Term<T> {
     /// Reset all important fields in the term struct.
     #[inline]
     fn reset_state(&mut self) {
+        self.pending_notifications.clear();
         self.mouse_shapes = Default::default();
         self.record_graphics_change(graphics::GraphicsGridChange::Reset);
         if self.mode.contains(TermMode::ALT_SCREEN) {
@@ -1179,6 +1180,30 @@ impl<T: EventListener> Handler for Term<T> {
     }
 
     #[inline]
+    fn request_notification(&mut self, id: &[u8], mut when: crate::event::NotificationWhen, done: bool, content: bool) {
+        let pending = &mut self.pending_notifications;
+        if let Some(index) = pending.iter().position(|(key, _)| key.as_slice() == id) {
+            when = when.max(pending[index].1);
+            if !done {
+                pending[index].1 = when;
+                return;
+            }
+            pending.remove(index);
+        } else if !content {
+            return;
+        } else if !done {
+            if pending.len() == 16 { pending.remove(0); }
+            pending.push((zeroize::Zeroizing::new(id.to_vec()), when));
+            return;
+        }
+        // Limit the producer before queuing UI work. RIS must not reset this budget.
+        if self.last_notification.is_some_and(|last| last.elapsed().as_secs() < 5) {
+            return;
+        }
+        self.last_notification = Some(web_time::Instant::now());
+        self.event_proxy.send_event(Event::Notification(when));
+    }
+
     fn set_mouse_cursor_icon(&mut self, icon: crate::ansi::CursorIcon) {
         self.mouse_pointer(icon.name());
     }

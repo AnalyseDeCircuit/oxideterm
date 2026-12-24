@@ -84,6 +84,7 @@ pub(super) fn parse_number(input: &[u8]) -> Option<u8> {
 
 #[inline]
 pub(super) fn dispatch(handler: &mut impl Handler, params: &[&[u8]], bell_terminated: bool) {
+    use crate::event::NotificationWhen;
     let terminator = if bell_terminated { "\x07" } else { "\x1b\\" };
 
     // OSC payloads can contain clipboard text, tokens or private URLs.
@@ -96,6 +97,37 @@ pub(super) fn dispatch(handler: &mut impl Handler, params: &[&[u8]], bell_termin
     }
 
     match params[0] {
+        // Never forward remote text, identifiers, links or buttons to the desktop.
+        b"9" if params.len() >= 2 && !params[1].is_empty() => {
+            // Numeric subcommands belong to ConEmu (e.g. OSC 9;4 progress).
+            if params.len() == 2 || !params[1].iter().all(u8::is_ascii_digit) {
+                handler.request_notification(&[], NotificationWhen::Always, true, true);
+            }
+        },
+        b"777" if params.get(1) == Some(&b"notify".as_slice()) && params[2..].iter().any(|field| !field.is_empty()) => {
+            handler.request_notification(&[], NotificationWhen::Always, true, true);
+        },
+        b"99" if params.len() >= 3 && params[1].len() <= 1024 => {
+            let mut when = NotificationWhen::Always;
+            let mut id = &[][..];
+            let mut done = true;
+            for field in params[1].split(|b| *b == b':') {
+                match field {
+                    b"p=title" | b"p=body" | b"d=1" | b"o=always" => (),
+                    b"o=unfocused" => when = when.max(NotificationWhen::Unfocused),
+                    b"o=invisible" => when = NotificationWhen::Invisible,
+                    b"d=0" => done = false,
+                    _ if field.starts_with(b"i=") => {
+                        id = &field[2..];
+                        if id.len() > 64 { return; }
+                    },
+                    // Only the final title/body chunk may trigger attention.
+                    _ if field.starts_with(b"p=") || field.starts_with(b"d=") || field.starts_with(b"o=") => return,
+                    _ => (),
+                }
+            }
+            handler.request_notification(id, when, done, params[2..].iter().any(|field| !field.is_empty()));
+        },
         // Set window title.
         b"0" | b"2" => {
             if params.len() >= 2 {

@@ -59,6 +59,10 @@ pub fn set_osc52_clipboard(settings: &mut PersistedSettings, value: bool) {
     settings.terminal.osc52_clipboard = value;
 }
 
+pub fn set_osc_notifications(settings: &mut PersistedSettings, value: bool) {
+    settings.terminal.osc_notifications = value;
+}
+
 pub fn set_osc52_clipboard_read(settings: &mut PersistedSettings, value: bool) {
     settings.terminal.osc52_clipboard_read = value;
 }

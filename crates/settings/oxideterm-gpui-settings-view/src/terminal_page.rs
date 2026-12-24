@@ -789,6 +789,20 @@ impl SettingsControls<'_> {
                         cx,
                     ));
                 }
+                if cfg!(target_family = "wasm") {
+                    rows.push(self.web_unavailable_terminal_row(
+                        "settings_view.terminal.osc_notifications",
+                        cx,
+                    ));
+                } else {
+                    rows.push(self.bool_row(
+                        "settings_view.terminal.osc_notifications",
+                        "settings_view.terminal.osc_notifications_hint",
+                        settings.terminal.osc_notifications,
+                        set_osc_notifications,
+                        cx,
+                    ));
+                }
                 if !cfg!(target_os = "macos") {
                     rows.push(self.bool_row(
                         "settings_view.terminal.smart_copy",
