@@ -5792,7 +5792,7 @@ mod tests {
             cursor_shape: TerminalCursorShape::Block,
             display_offset: 0,
             scrollback_lines: 0,
-            lines,
+            lines: lines.into(),
             images: Vec::new(),
         }
     }

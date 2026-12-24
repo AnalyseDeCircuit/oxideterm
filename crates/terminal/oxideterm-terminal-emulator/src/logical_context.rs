@@ -27,6 +27,26 @@ pub(crate) fn capture<T: EventListener>(term: &Term<T>, snapshot: &mut TerminalS
             .is_some_and(|cell| cell.flags.contains(Flags::WRAPLINE))
     };
     let previous = std::mem::take(&mut snapshot.logical_context);
+    // A wrapped line may extend through thousands of archived rows. Only
+    // skip immutable history, never the writable rows of the preceding frame.
+    let anchor = snapshot.row_reuse.as_deref().and_then(|old| {
+        if old.history.0 != term.history_identity()
+            || old.history.1 != term.history_switches()
+            || old.prefix != term.grid().history_prefix_stamp()
+            || old.history_len > history as usize
+            || old.history_len == 0
+        {
+            return None;
+        }
+        previous
+            .iter()
+            .find(|c| {
+                c.cols == snapshot.cols
+                    && c.start_line < old.history_len
+                    && c.end_line >= old.history_len
+            })
+            .map(|c| (old.history_len as i32 - history, c))
+    });
     let mut contexts = Vec::new();
     let mut current = visible_start;
     while current < visible_end {
@@ -35,7 +55,16 @@ pub(crate) fn capture<T: EventListener>(term: &Term<T>, snapshot: &mut TerminalS
             continue;
         }
         let mut start = current;
+        let mut prefix = None;
         while start > -history && wraps(start - 1) {
+            if let Some((limit, context)) = anchor
+                && start == limit
+            {
+                let head = context.start_line as i32 - history;
+                prefix = Some((context, (start - head) as usize));
+                start = head;
+                break;
+            }
             start -= 1;
         }
         let mut end = current + 1;
@@ -43,16 +72,18 @@ pub(crate) fn capture<T: EventListener>(term: &Term<T>, snapshot: &mut TerminalS
             end += 1;
         }
         let start_at_history_boundary = start == -history;
-        // Validate the current boundaries and every member, including off-screen rows.
-        // Display coordinates and cursor roles are intentionally not reused.
+        // Validate every member not already certified by the grid's history stamp.
+        let skipped = prefix.map_or(0, |(_, count)| count);
         let reusable = previous.iter().find(|context| {
             context.cols == snapshot.cols
+                && prefix.is_none_or(|(old, _)| Arc::ptr_eq(old, context))
                 && context.start_at_history_boundary == start_at_history_boundary
                 && context.members.len() == (end - start) as usize
                 && context
                     .members
                     .iter()
-                    .zip(start..end)
+                    .skip(skipped)
+                    .zip(start + skipped as i32..end)
                     .all(|(member, line)| {
                         let row = &term.grid()[Line(line)];
                         member.source_id == row.identity() && member.revision == row.revision()
@@ -68,7 +99,13 @@ pub(crate) fn capture<T: EventListener>(term: &Term<T>, snapshot: &mut TerminalS
             // Snapshot-owned text is zeroized when the last reader releases it.
             let mut text = zeroize::Zeroizing::new(String::new());
             let mut members = Vec::with_capacity((end - start) as usize);
-            for line in start..end {
+            if let Some((old, count)) = prefix {
+                let bytes = old.members[count].byte_start;
+                text.reserve(bytes + (end - start - count as i32) as usize * snapshot.cols);
+                text.push_str(&old.text[..bytes]);
+                members.extend_from_slice(&old.members[..count]);
+            }
+            for line in start + skipped as i32..end {
                 let row = &term.grid()[Line(line)];
                 members.push(TerminalLogicalMember {
                     source_id: row.identity(),

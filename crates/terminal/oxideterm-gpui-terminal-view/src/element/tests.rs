@@ -48,7 +48,7 @@ fn snapshot(display_offset: usize, lines: Vec<TerminalRow>) -> TerminalSnapshot 
         cursor_shape: TerminalCursorShape::Block,
         display_offset,
         scrollback_lines: display_offset,
-        lines,
+        lines: lines.into(),
         images: Vec::new(),
     }
 }

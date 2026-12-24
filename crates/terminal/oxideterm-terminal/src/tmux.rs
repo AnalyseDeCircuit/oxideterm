@@ -693,7 +693,7 @@ impl TmuxDisplay {
             cursor_shape,
             display_offset,
             scrollback_lines,
-            lines,
+            lines: lines.into(),
             images,
         };
         if let Some(previous) = previous {

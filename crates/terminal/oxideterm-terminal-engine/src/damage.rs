@@ -5,7 +5,7 @@ use crate::{
     TerminalSize,
     event::EventListener,
     grid::{Dimensions, Scroll},
-    screen::{Term, TermDamage},
+    screen::{LineDamageBounds, Term, TermDamage},
 };
 
 /// Geometry of the actual published frame, not the last requested resize.
@@ -25,7 +25,7 @@ pub enum Request {
 
 pub enum FrameUpdate {
     Full,
-    Rows(Vec<usize>),
+    Rows(Vec<LineDamageBounds>),
     ScrollUp { lines: usize, rebuild: Vec<bool> },
     Viewport(ViewportShift),
 }
@@ -82,16 +82,15 @@ pub fn take_update<T: EventListener>(
         let update = match damage {
             TermDamage::Partial(entries) if compatible && previous.scrollback_lines == history => {
                 let rows = entries
-                    .map(|entry| entry.line)
                     // The core also tracks cursor travel for legacy consumers and
                     // selection checks. Only changed source rows need cell conversion.
-                    .filter(|&row| row < size.rows && row_changed(term, row));
+                    .filter(|entry| entry.line < size.rows && row_changed(term, entry.line));
                 match request {
                     Request::Output => FrameUpdate::Rows(rows.collect()),
                     Request::Scroll(_) => {
                         let mut dirty = vec![false; size.rows];
                         for row in rows {
-                            dirty[row] = true;
+                            dirty[row.line] = true;
                         }
                         FrameUpdate::Viewport(ViewportShift {
                             previous_offset: offset,

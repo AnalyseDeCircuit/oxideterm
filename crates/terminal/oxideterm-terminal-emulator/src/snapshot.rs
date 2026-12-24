@@ -22,7 +22,7 @@ pub struct TerminalSnapshot {
     pub cursor_shape: TerminalCursorShape,
     pub display_offset: usize,
     pub scrollback_lines: usize,
-    pub lines: Vec<TerminalRow>,
+    pub lines: SnapshotRows,
     /// Cache provenance for raw emulator rows; composed or synthetic snapshots have none.
     #[doc(hidden)]
     pub row_reuse: Option<Arc<TerminalSnapshotRowReuse>>,
@@ -30,8 +30,65 @@ pub struct TerminalSnapshot {
     pub images: Vec<TerminalImageSnapshot>,
 }
 
+/// Copy-on-write at both viewport and cell granularity. A paint-only
+/// snapshot owns a single reference, not one reference per row.
+#[derive(Clone, Debug, Default)]
+pub struct SnapshotRows(Arc<Vec<TerminalRow>>);
+
+impl From<Vec<TerminalRow>> for SnapshotRows {
+    fn from(rows: Vec<TerminalRow>) -> Self {
+        Self(Arc::new(rows))
+    }
+}
+
+impl FromIterator<TerminalRow> for SnapshotRows {
+    fn from_iter<I: IntoIterator<Item = TerminalRow>>(iter: I) -> Self {
+        Vec::from_iter(iter).into()
+    }
+}
+
+impl std::ops::Deref for SnapshotRows {
+    type Target = Vec<TerminalRow>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for SnapshotRows {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+impl<'a> IntoIterator for &'a SnapshotRows {
+    type Item = &'a TerminalRow;
+    type IntoIter = std::slice::Iter<'a, TerminalRow>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut SnapshotRows {
+    type Item = &'a mut TerminalRow;
+    type IntoIter = std::slice::IterMut<'a, TerminalRow>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter_mut()
+    }
+}
+
+impl IntoIterator for SnapshotRows {
+    type Item = TerminalRow;
+    type IntoIter = std::vec::IntoIter<TerminalRow>;
+    fn into_iter(self) -> Self::IntoIter {
+        Arc::unwrap_or_clone(self.0).into_iter()
+    }
+}
+
 #[derive(Debug)]
 pub struct TerminalSnapshotRowReuse {
+    pub(crate) history: (u64, u64, u64),
+    pub(crate) prefix: (u64, u64, usize),
+    pub(crate) history_len: usize,
     pub(crate) palette: crate::TerminalPalette,
     pub(crate) overrides: [Option<Rgb>; COUNT],
     pub(crate) revisions: Vec<u64>,
@@ -39,6 +96,7 @@ pub struct TerminalSnapshotRowReuse {
 
 /// Immutable text captured under the same emulator lock as the visible rows.
 /// Only wrapped lines need off-screen context; rendering still uses viewport coordinates.
+#[derive(Clone)]
 pub struct TerminalLogicalContext {
     pub text: Arc<zeroize::Zeroizing<String>>,
     pub signature: u64,
@@ -58,7 +116,7 @@ pub struct TerminalLogicalMember {
     pub byte_start: usize,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct TerminalLogicalContextRow {
     pub source_id: usize,
     /// UTF-8 offsets in the full logical text, paired with physical columns.
@@ -75,6 +133,13 @@ impl std::fmt::Debug for TerminalLogicalContext {
 }
 
 impl TerminalSnapshot {
+    /// Search covers retained history as well as the viewport. Synthetic
+    /// snapshots cannot certify a content hit from visible cells alone.
+    pub fn shares_content_with(&self, previous: &Self) -> bool {
+        matches!((&self.row_reuse, &previous.row_reuse),
+            (Some(next), Some(old)) if next.history == old.history)
+    }
+
     /// The grid position is independent of blink phase and cursor shape.
     pub fn cursor_at(&self, row: usize, col: usize) -> bool {
         self.cursor_row == row
@@ -200,7 +265,7 @@ mod tests {
             cursor_shape: TerminalCursorShape::Block,
             display_offset: 0,
             scrollback_lines: 0,
-            lines: vec![previous_row],
+            lines: vec![previous_row].into(),
             images: Vec::new(),
         };
         for (ch, expected_reused) in [('a', 1), ('b', 0)] {
@@ -255,7 +320,7 @@ mod tests {
             cursor_shape: TerminalCursorShape::Block,
             display_offset: 1,
             scrollback_lines: 1,
-            lines: vec![first_row, second_row],
+            lines: vec![first_row, second_row].into(),
             images: Vec::new(),
         };
 
@@ -290,7 +355,7 @@ mod tests {
             cursor_shape: TerminalCursorShape::Block,
             display_offset: 0,
             scrollback_lines: 1,
-            lines: vec![moved_row, new_bottom_row],
+            lines: vec![moved_row, new_bottom_row].into(),
             images: Vec::new(),
         };
 

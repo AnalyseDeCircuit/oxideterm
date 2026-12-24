@@ -518,7 +518,7 @@ impl LogicalViewport {
             display_offset: (self.physical_top_line.saturating_neg().max(0) as usize)
                 .min(self.history_size),
             scrollback_lines: self.history_size,
-            lines,
+            lines: lines.into(),
             row_reuse: None,
             logical_context: Vec::new(),
             images: Vec::new(),

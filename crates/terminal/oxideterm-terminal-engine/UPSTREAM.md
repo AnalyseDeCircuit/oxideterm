@@ -103,6 +103,12 @@ Paths below are relative to [Engine Core](core/).
   the interpreter owns defaults and grouped parameter semantics. Styled
   records write one row at a time. Damage tracks the touched row interval;
   snapshot reuse across scroll checks the original row and its revision.
+- T5–T9: the screen exposes a display stamp distinct from transport activity.
+  Partial damage preserves inclusive column bounds through snapshot planning.
+  Grid history tracks direct edits and reflow separately from append-only
+  growth, allowing the emulator to reuse a wrapped prefix without walking
+  the archived cells. Cursor-only updates retain the row revision table.
+  The session and GPUI layers own scheduling and replay, not the grid.
 - `src/screen/handler.rs` reports saved-history clears at semantic dispatch,
   not via an independent raw CSI search. Indexed CRLF batches feed one scroll
   writer for ASCII and Unicode. E17 shares the measured prefix with fresh

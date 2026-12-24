@@ -148,6 +148,8 @@ pub struct Grid<T: GridCell> {
     scrolled_out_lines: usize,
     // Independent of viewport damage: read-only history observers never consume this state.
     history_revision: u64,
+    // Appending screen rows preserves the historical prefix; direct edits do not.
+    history_edits: u64,
     history_cleared: u64,
 }
 
@@ -177,6 +179,7 @@ impl<'de, T: GridCell + Default + Deserialize<'de>> Deserialize<'de> for Grid<T>
             archive: None,
             scrolled_out_lines: 0,
             history_revision: 0,
+            history_edits: 0,
             history_cleared: 0,
         })
     }
@@ -190,6 +193,7 @@ impl<T: GridCell + Default> Grid<T> {
             max_scroll_limit,
             scrolled_out_lines: 0,
             history_revision: 0,
+            history_edits: 0,
             history_cleared: 0,
             display_offset: 0,
             saved_cursor: Cursor::default(),
@@ -532,6 +536,10 @@ impl<T: GridCell> Grid<T> {
         self.history_revision
     }
 
+    pub fn history_prefix_stamp(&self) -> (u64, u64, usize) {
+        (self.history_edits, self.history_cleared, self.scrolled_out_lines)
+    }
+
     pub fn history_cleared(&self) -> u64 {
         self.history_cleared
     }
@@ -658,6 +666,9 @@ impl<T: GridCell> IndexMut<Line> for Grid<T> {
     #[inline]
     fn index_mut(&mut self, index: Line) -> &mut Row<T> {
         self.history_revision = self.history_revision.wrapping_add(1);
+        if index.0 < 0 {
+            self.history_edits = self.history_edits.wrapping_add(1);
+        }
         if index.0 < self.hot_top() {
             let distance = (self.hot_top() - index.0) as usize;
             return self.archive.as_mut().unwrap().row_mut(distance);

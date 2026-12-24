@@ -7,7 +7,7 @@ fn wide_snapshot(text: &str) -> TerminalSnapshot {
     let mut snapshot = test_snapshot(0, 0);
     snapshot.cols = row.cells.len().max(40);
     snapshot.rows = 1;
-    snapshot.lines = vec![row];
+    snapshot.lines = vec![row].into();
     snapshot
 }
 
@@ -90,7 +90,7 @@ fn word_selection_covers_shell_tokens_urls_and_soft_wrapped_rows() {
     let mut row1 = row_from_text_with_wide_spacers("好d");
     row1.absolute_line = 1;
     row1.refresh_signature();
-    wrapped_wide.lines = vec![row0, row1];
+    wrapped_wide.lines = vec![row0, row1].into();
     let selection = word_selection_at_point(&wrapped_wide, TerminalPoint { row: 1, col: 1 })
         .expect("wrapped leading-wide spacer word selection");
     assert_eq!(
@@ -150,7 +150,7 @@ fn free_type_matching_pair_handles_nesting_escaping_width_and_wrapping() {
     let mut row1 = row_from_text_with_wide_spacers("好)");
     row1.absolute_line = 1;
     row1.refresh_signature();
-    wrapped_pair.lines = vec![row0, row1];
+    wrapped_pair.lines = vec![row0, row1].into();
     let selection =
         matching_pair_selection_at_point(&wrapped_pair, TerminalPoint { row: 1, col: 0 })
             .expect("wrapped leading-wide spacer matching pair selection");

@@ -356,7 +356,7 @@ mod tests {
             cursor_shape: TerminalCursorShape::Block,
             display_offset: 0,
             scrollback_lines: 0,
-            lines: vec![row],
+            lines: vec![row].into(),
             images: Vec::new(),
         }
     }

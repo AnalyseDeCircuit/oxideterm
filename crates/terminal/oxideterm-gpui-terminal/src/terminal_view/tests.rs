@@ -32,7 +32,8 @@ fn open_command_mark_overlay_uses_transient_prompt_boundary() {
         row_from_text("file-b", snapshot.cols),
         row_from_text("   ~ ··············· lips@host 15:16:05", snapshot.cols),
         row_from_text("❯", snapshot.cols),
-    ];
+    ]
+    .into();
     let mut mark = test_command_mark("cmd-1", 0, None, None);
     mark.command = Some("ls".to_string());
     mark.duration_ms = None;
@@ -73,7 +74,8 @@ fn command_mark_overlays_preserve_boundaries_and_distinguish_selection_from_hove
         row_from_text("err", snapshot.cols),
         row_from_text("more err", snapshot.cols),
         row_from_text("❯", snapshot.cols),
-    ];
+    ]
+    .into();
     let success = test_command_mark("cmd-success", 0, Some(1), Some(0));
     let failure = test_command_mark("cmd-failure", 2, Some(4), Some(1));
 

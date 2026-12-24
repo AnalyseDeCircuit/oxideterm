@@ -218,7 +218,7 @@ fn terminal_element_shapes_combining_marks_and_wide_grapheme_clusters() {
 #[test]
 fn bidi_text_runs_preserve_content_start_and_wide_cell_geometry() {
     let mut mixed = selection_snapshot("");
-    mixed.lines = vec![row_from_text_with_wide_spacers("中文a\u{05fc}")];
+    mixed.lines = vec![row_from_text_with_wide_spacers("中文a\u{05fc}")].into();
     for (case, snapshot, expected) in [
         (
             "Arabic",
@@ -746,7 +746,8 @@ fn cursor_snapshot() -> TerminalSnapshot {
                 Default::default(),
             ),
         ]),
-    }];
+    }]
+    .into();
     for row in &mut snapshot.lines {
         row.refresh_signature();
     }

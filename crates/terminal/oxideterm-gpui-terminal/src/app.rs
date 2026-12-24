@@ -4288,11 +4288,15 @@ impl TerminalPane {
         now: Instant,
         cx: &mut Context<Self>,
     ) {
-        if report.changed {
+        if report.changed || report.drained_bytes > 0 {
             self.last_terminal_activity = now;
             self.terminal_output_generation = self.terminal_output_generation.wrapping_add(1);
+        }
+        if report.changed {
             self.snapshot_dirty = true;
-            self.mark_terminal_content_changed(cx);
+            if !self.is_presented() {
+                self.mark_terminal_content_changed(cx);
+            }
         }
         // Focus, resize, and cursor changes invalidate rendering without receiving output.
         if report.drained_bytes > 0 && !report.output_presented {
@@ -8125,7 +8129,7 @@ mod tests {
             cursor_shape: TerminalCursorShape::Block,
             display_offset: 0,
             scrollback_lines: 0,
-            lines: vec![row],
+            lines: vec![row].into(),
             images: Vec::new(),
         }
     }
@@ -8150,7 +8154,7 @@ mod tests {
             cursor_shape: TerminalCursorShape::Block,
             display_offset: 0,
             scrollback_lines: 0,
-            lines: previous_lines,
+            lines: previous_lines.into(),
             images: Vec::new(),
         };
         let mut next = previous.clone();
@@ -8158,7 +8162,8 @@ mod tests {
             previous.lines[1].clone(),
             previous.lines[2].clone(),
             previous.lines[0].clone(),
-        ];
+        ]
+        .into();
         for (index, row) in next.lines.iter_mut().enumerate() {
             row.line_id = 0;
             row.absolute_line = index as i64;

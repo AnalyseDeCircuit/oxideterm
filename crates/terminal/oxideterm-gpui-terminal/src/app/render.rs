@@ -375,6 +375,9 @@ impl Render for TerminalPane {
                 }
                 #[cfg(feature = "bench")]
                 let snapshot_state_started = Instant::now();
+                if !snapshot.shares_content_with(&self.snapshot) {
+                    self.mark_terminal_content_changed(cx);
+                }
                 self.snapshot = self.stamp_snapshot_with_selection(snapshot, selection);
                 self.recover_terminal_autosuggest_input();
                 #[cfg(feature = "bench")]

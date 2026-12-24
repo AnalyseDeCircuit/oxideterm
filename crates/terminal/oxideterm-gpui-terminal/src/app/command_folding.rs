@@ -497,7 +497,7 @@ impl TerminalPane {
             let before = result.lines.len();
             result
                 .lines
-                .extend(segment.lines.into_iter().skip(skip).take(count));
+                .extend(segment.lines.iter().skip(skip).take(count).cloned());
             let added = result.lines.len() - before;
             if added == 0 {
                 break;

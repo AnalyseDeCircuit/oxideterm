@@ -136,6 +136,48 @@ fn predecessor_wrap_changes_invalidate_an_unchanged_logical_line() {
     );
 }
 
+#[test]
+fn incremental_snapshot_keeps_wrapped_history_and_repairs_local_wide_edits() {
+    let size = TerminalSize {
+        cols: 32,
+        rows: 3,
+        cell_width: 8,
+        cell_height: 16,
+    };
+    let mut term = Term::new(Config::default(), &size, VoidListener);
+    let mut parser = TerminalParser::new();
+    let graphics = TerminalGraphicsState::default();
+    let palette = TerminalPalette::default();
+    let prefix = "a".repeat(32 * 80);
+    parser.advance(&mut term, prefix.as_bytes());
+    let before = snapshot_consuming_damage(&mut term, size, &graphics, &palette);
+    parser.advance(&mut term, "xyz界last".as_bytes());
+    let appended = incremental_snapshot_from_term(&mut term, size, &graphics, &palette, &before);
+    assert_eq!(
+        appended.logical_context[0].text.trim_end(),
+        format!("{prefix}xyz界last")
+    );
+    parser.advance(&mut term, b"\x1b[3;5H");
+    let moved = incremental_snapshot_from_term(&mut term, size, &graphics, &palette, &appended);
+    // CUP addresses the spacer, but the visible cursor covers the wide glyph.
+    assert_eq!(term.grid().cursor.point.column, Column(4));
+    assert_eq!((moved.cursor_row, moved.cursor_col), (2, 3));
+    assert_eq!(appended.lines.as_ptr(), moved.lines.as_ptr());
+    parser.advance(&mut term, b"!");
+    let edited = incremental_snapshot_from_term(&mut term, size, &graphics, &palette, &moved);
+    assert_eq!(edited.lines[2].cells[3].ch, ' ');
+    assert_eq!(edited.lines[2].cells[4].ch, '!');
+    assert_eq!(appended.lines[2].cells[3].ch, '界');
+    assert_snapshot_content_eq(
+        &edited,
+        &snapshot_from_term(&term, size, &graphics, &palette),
+    );
+    term.grid_mut()[Line(-2)].cell_mut(Column(0)).c = 'X';
+    parser.advance(&mut term, b"?");
+    let changed = incremental_snapshot_from_term(&mut term, size, &graphics, &palette, &edited);
+    assert_eq!(changed.logical_context[0].text.as_bytes()[32 * 76], b'X');
+}
+
 fn assert_snapshot_content_eq(actual: &TerminalSnapshot, expected: &TerminalSnapshot) {
     assert_eq!(actual.cols, expected.cols);
     assert_eq!(actual.rows, expected.rows);
