@@ -140,9 +140,10 @@ impl<H: Handler, T: Timeout, O: crate::stream::TextObserver> Performer<'_, H, T,
         };
 
         match (action, intermediates) {
-            ('c', intermediates) if next_param_or(0) == 0 => {
+            ('c', [] | [b'>'] | [b'=']) if params.plain() == Some(&[0]) => {
                 handler.identify_terminal(intermediates.first().map(|&i| i as char))
             },
+            ('q', [b'>']) if params.plain() == Some(&[0]) => handler.report_version(),
             ('W', [b'?']) if next_param_or(0) == 5 => handler.set_tabs(8),
             ('g', []) => {
                 let mode = match next_param_or(0) {
@@ -210,13 +211,18 @@ impl<H: Handler, T: Timeout, O: crate::stream::TextObserver> Performer<'_, H, T,
             ('n', [b'>']) if params.len() == 1 && params.iter().next() == Some(&[4]) => {
                 handler.set_modify_other_keys(ModifyOtherKeys::Reset);
             },
-            ('n', []) => handler.device_status(next_param_or(0) as usize),
-            ('n', [b'?']) => handler.private_device_status(next_param_or(0) as usize),
-            ('p', [b'$']) => {
+            ('n', []) if params.len() == 1 => handler.device_status(next_param_or(0) as usize),
+            ('n', [b'?']) => match params.plain() {
+                Some([63]) => handler.report_macro_checksum(0),
+                Some([63, request]) => handler.report_macro_checksum(*request),
+                Some([status]) => handler.private_device_status(usize::from(*status)),
+                _ => unhandled!(),
+            },
+            ('p', [b'$']) if params.len() == 1 => {
                 let mode = next_param_or(0);
                 handler.report_mode(Mode::new(mode));
             },
-            ('p', [b'?', b'$']) => {
+            ('p', [b'?', b'$']) if params.len() == 1 => {
                 let mode = next_param_or(0);
                 handler.report_private_mode(PrivateMode::new(mode));
             },
@@ -251,7 +257,15 @@ impl<H: Handler, T: Timeout, O: crate::stream::TextObserver> Performer<'_, H, T,
                 let value = [next_param_or(0), next_param_or(0)];
                 handler.graphics_attribute(item, action, value);
             },
-            ('s', []) => handler.save_cursor_position(),
+            ('p', [b'!']) if params.plain() == Some(&[0]) => {
+                self.state.preceding_char = None;
+                handler.soft_reset();
+            },
+            ('s', []) => match params.plain() {
+                Some([left]) => handler.save_or_set_margins(*left as usize, None),
+                Some([left, right]) => handler.save_or_set_margins(*left as usize, Some(*right as usize)),
+                _ => unhandled!(),
+            },
             ('t', []) => match next_param_or(1) as usize {
                 14 => handler.text_area_size_pixels(),
                 18 => handler.text_area_size_chars(),

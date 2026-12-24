@@ -223,6 +223,38 @@ fn yazi_kgp_old_sequence_anchors_image_at_moved_cursor_in_snapshot() {
 }
 
 #[test]
+fn device_queries_survive_graphics_framing_without_becoming_images() {
+    let size = TerminalSize {
+        cols: 40,
+        rows: 10,
+        cell_width: 8,
+        cell_height: 16,
+    };
+    for chunk in [1, 7, 128] {
+        let mut emulator = crate::TerminalEmulator::new(size, GraphicsOptions::default());
+        let bytes = b"\x1b[32m\x1bP$qm\x1b\\\x1bP+q544e\x1b\\\x1b[?6n";
+        let mut replies = Vec::new();
+        for piece in bytes.chunks(chunk) {
+            for event in emulator.feed_bytes(piece) {
+                if let crate::TerminalEmulatorEvent::PtyWrite(bytes) = event {
+                    replies.push(bytes.to_vec());
+                }
+            }
+        }
+        assert_eq!(
+            replies,
+            [
+                b"\x1bP1$r0;32m\x1b\\".as_slice(),
+                b"\x1bP1+r544e=787465726D2D323536636F6C6F72\x1b\\",
+                b"\x1b[?1;1R",
+            ],
+            "chunk size {chunk}"
+        );
+        assert!(emulator.snapshot().images.is_empty());
+    }
+}
+
+#[test]
 fn kitty_synchronized_redraw_commits_pixels_at_the_frame_cursor() {
     let size = TerminalSize {
         cols: 20,
@@ -484,6 +516,39 @@ fn sixel_preserves_text_and_tracks_grid_lifecycle() {
         size,
     );
     assert!(graphics.view().images.is_empty());
+    feed_kitty_grid(
+        &mut ingress,
+        &term,
+        &mut parser,
+        &mut graphics,
+        b"\x1b[?47h\x1b[H\x1bP9;1q#2;2;0;100;0~\x1b\\\x1b[?47l\x1b[?1047h",
+        size,
+    );
+    assert_eq!(
+        graphics.view().visible_images(0, 6)[0]
+            .data
+            .as_ref()
+            .unwrap()
+            .rgba[..4],
+        [0, 255, 0, 255]
+    );
+    feed_kitty_grid(
+        &mut ingress,
+        &term,
+        &mut parser,
+        &mut graphics,
+        b"\x1b[?1047l\x1b[?47h",
+        size,
+    );
+    assert!(graphics.view().visible_images(0, 6).is_empty());
+    feed_kitty_grid(
+        &mut ingress,
+        &term,
+        &mut parser,
+        &mut graphics,
+        b"\x1b[?47l",
+        size,
+    );
     feed_kitty_grid(
         &mut ingress,
         &term,
@@ -874,6 +939,12 @@ fn sixel_text_commands_update_only_the_affected_cells() {
             b"\x1b[4hX",
             &[(0, 1, 0, 8), (1, 2, 0, 2), (1, 2, 3, 8), (2, 3, 0, 8)],
             "ijXklmno",
+        ),
+        (
+            "scroll-inside-horizontal-margins",
+            b"\x1b[?69h\x1b[3;6s\x1b[S",
+            &[(0, 2, 2, 6), (0, 3, 0, 2), (0, 3, 6, 8)],
+            "ijstuvop",
         ),
         ("cursor-only", b"\t\x08\r\n", &[(0, 3, 0, 8)], "ijklmnop"),
     ];

@@ -37,6 +37,9 @@ pub trait EventSink {
     fn hook(&mut self, _params: &Params<'_>, _intermediates: &[u8], _ignore: bool, _action: char) {}
     fn put(&mut self, _byte: u8) {}
     fn unhook(&mut self) {}
+    /// Unlike unhook, this waits for both bytes of ST and distinguishes
+    /// cancellation. Raw observers keep their original callback ordering.
+    fn finish_dcs(&mut self, _complete: bool) {}
 
     /// Only CSI can transfer ownership of the remaining bytes to sync mode.
     #[inline]

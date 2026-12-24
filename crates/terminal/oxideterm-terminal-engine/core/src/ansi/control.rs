@@ -13,7 +13,7 @@ pub(super) fn execute(handler: &mut impl Handler, byte: u8) {
         C0::HT => handler.put_tab(1),
         C0::BS => handler.backspace(),
         C0::CR => handler.carriage_return(),
-        C0::LF | C0::VT | C0::FF => handler.linefeed(),
+        C0::LF | C0::VT | C0::FF => handler.newline(),
         C0::BEL => handler.bell(),
         C0::SUB => handler.substitute(),
         C0::SI => handler.set_active_charset(CharsetIndex::G0),

@@ -248,11 +248,15 @@ impl Row<Cell> {
     }
 
     pub(crate) fn shift_cells(&mut self, start: usize, count: usize, insert: bool, blank: Cell) {
+        self.shift_range(start..self.len(), count, insert, blank);
+    }
+
+    pub(crate) fn shift_range(&mut self, range: std::ops::Range<usize>, count: usize, insert: bool, blank: Cell) {
         if count == 0 {
             return;
         }
-        let len = self.len() - start;
-        if let Some(cells) = self.core_cells_mut(start..self.len()) {
+        let len = range.len();
+        if let Some(cells) = self.core_cells_mut(range.clone()) {
             let blank = CellCore::plain(&blank);
             if insert {
                 cells.copy_within(..len - count, count);
@@ -263,7 +267,7 @@ impl Row<Cell> {
             }
         } else {
             // Rotation moves each owned extra with its cell, including overlapping edits.
-            let cells = &mut self.as_mut_slice()[start..];
+            let cells = &mut self.as_mut_slice()[range];
             if insert {
                 cells.rotate_right(count);
                 cells[..count].fill(blank);

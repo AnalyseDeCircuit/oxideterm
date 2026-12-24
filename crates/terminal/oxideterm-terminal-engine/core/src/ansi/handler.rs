@@ -125,11 +125,17 @@ pub trait Handler {
     /// Identify the terminal (should write back to the pty stream).
     fn identify_terminal(&mut self, _intermediate: Option<char>) {}
 
+    fn report_version(&mut self) {}
+    fn request_status_string(&mut self, _selector: &[u8]) {}
+    fn request_termcap(&mut self, _names: &[u8]) {}
+
     /// Report device status.
     fn device_status(&mut self, _: usize) {}
 
     /// Report DEC private device status.
     fn private_device_status(&mut self, _: usize) {}
+
+    fn report_macro_checksum(&mut self, _request: u16) {}
 
     /// Move cursor forward `cols`.
     fn move_forward(&mut self, _col: usize) {}
@@ -164,7 +170,7 @@ pub trait Handler {
     fn substitute(&mut self) {}
 
     /// Newline.
-    fn newline(&mut self) {}
+    fn newline(&mut self) { self.linefeed(); }
 
     /// Set current position as a tabstop.
     fn set_horizontal_tabstop(&mut self) {}
@@ -219,6 +225,12 @@ pub trait Handler {
 
     /// Reset terminal state.
     fn reset_state(&mut self) {}
+
+    fn soft_reset(&mut self) {}
+
+    fn save_or_set_margins(&mut self, left: usize, _right: Option<usize>) {
+        if left == 0 { self.save_cursor_position(); }
+    }
 
     /// Reverse Index.
     ///
@@ -307,6 +319,12 @@ pub trait Handler {
 
     /// Set mouse cursor icon.
     fn set_mouse_cursor_icon(&mut self, _: CursorIcon) {}
+
+    fn mouse_pointer(&mut self, value: &str) {
+        if let Ok(icon) = value.parse() {
+            self.set_mouse_cursor_icon(icon);
+        }
+    }
 
     /// Report current keyboard mode.
     fn report_keyboard_mode(&mut self) {}

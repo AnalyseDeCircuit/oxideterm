@@ -17,8 +17,23 @@ pub(super) struct ProcessorState<T: Timeout> {
     /// Last processed character for repetition.
     pub(super) preceding_char: Option<char>,
 
+    // Only recognized queries allocate storage. Never retain opaque DCS
+    // data or include untrusted payloads in diagnostic output.
+    query: Option<Box<DeviceQuery>>,
+
     /// State for synchronized terminal updates.
     pub(super) sync_state: SyncState<T>,
+}
+
+struct DeviceQuery {
+    status: bool,
+    data: zeroize::Zeroizing<Vec<u8>>,
+}
+
+impl std::fmt::Debug for DeviceQuery {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DeviceQuery")
+    }
 }
 
 /// Interprets byte-parser callbacks against a borrowed terminal screen.
@@ -164,8 +179,38 @@ where
         control::execute(self.handler, byte);
     }
 
-    // Graphics ingress owns supported DCS payloads. The default EventSink
-    // hooks discard unsupported DCS without logging private terminal bytes.
+    fn hook(&mut self, params: &Params<'_>, intermediates: &[u8], ignore: bool, action: char) {
+        self.state.query = None;
+        if ignore || action != 'q' || params.plain() != Some(&[0]) {
+            return;
+        }
+        if matches!(intermediates, b"$" | b"+") {
+            self.state.query = Some(Box::new(DeviceQuery {
+                status: intermediates == b"$",
+                data: zeroize::Zeroizing::new(Vec::new()),
+            }));
+        }
+    }
+
+    fn put(&mut self, byte: u8) {
+        let Some(query) = self.state.query.as_mut() else { return };
+        if query.data.len() == 1024 || !(b' '..=b'~').contains(&byte) {
+            self.state.query = None;
+            return;
+        }
+        query.data.push(byte);
+    }
+
+    fn finish_dcs(&mut self, complete: bool) {
+        let Some(query) = self.state.query.take() else { return };
+        if !complete { return; }
+        if query.status {
+            self.handler.request_status_string(&query.data);
+        } else {
+            self.handler.request_termcap(&query.data);
+        }
+    }
+
     #[inline]
     fn osc_dispatch(&mut self, params: &[&[u8]], bell_terminated: bool) {
         osc::dispatch(self.handler, params, bell_terminated);
@@ -185,6 +230,9 @@ where
 
     #[inline]
     fn esc_dispatch(&mut self, intermediates: &[u8], _ignore: bool, byte: u8) {
+        if intermediates.is_empty() && byte == b'c' {
+            self.state.preceding_char = None;
+        }
         if intermediates.is_empty() && byte == b'\\' {
             self.observer.control(0x9c);
         }

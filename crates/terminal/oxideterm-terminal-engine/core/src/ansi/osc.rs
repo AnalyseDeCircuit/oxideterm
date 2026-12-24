@@ -5,11 +5,11 @@
 // project (https://github.com/alacritty/alacritty).
 // Adapted by OxideTerm from vte 0.15.0, src/ansi.rs. See ../../NOTICE.
 
-use std::str::{self, FromStr};
+use std::str;
 
 use log::debug;
 
-use super::{CursorIcon, CursorShape, Handler, NamedColor, Rgb};
+use super::{CursorShape, Handler, NamedColor, Rgb};
 
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub struct Hyperlink {
@@ -213,10 +213,8 @@ pub(super) fn dispatch(handler: &mut impl Handler, params: &[&[u8]], bell_termin
 
         // Set mouse cursor shape.
         b"22" if params.len() == 2 => {
-            let shape = String::from_utf8_lossy(params[1]);
-            match CursorIcon::from_str(&shape) {
-                Ok(cursor_icon) => handler.set_mouse_cursor_icon(cursor_icon),
-                Err(_) => debug!("unrecognized OSC 22 cursor shape"),
+            if let Ok(shape) = str::from_utf8(params[1]) {
+                handler.mouse_pointer(shape);
             }
         },
 

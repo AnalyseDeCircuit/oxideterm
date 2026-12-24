@@ -27,6 +27,12 @@ impl GraphicsIngress {
         events: &mut Vec<TerminalGraphicsEvent>,
     ) {
         match *change {
+            GraphicsGridChange::ScrollRect { alternate, top, bottom, left, right, delta } => {
+                self.edit_sixel_cells(alternate, SixelCellRect {
+                    top, bottom, left: left as i64, right: right as i64,
+                }, (0, delta), grid, events);
+                return;
+            }
             GraphicsGridChange::Erase {
                 alternate,
                 top,
@@ -42,7 +48,7 @@ impl GraphicsIngress {
                         left: left as i64,
                         right: right as i64,
                     },
-                    0,
+                    (0, 0),
                     grid,
                     events,
                 );
@@ -63,7 +69,7 @@ impl GraphicsIngress {
                         left: start as i64,
                         right: end as i64,
                     },
-                    i64::from(delta),
+                    (i64::from(delta), 0),
                     grid,
                     events,
                 );
@@ -76,7 +82,7 @@ impl GraphicsIngress {
                 change,
                 GraphicsGridChange::Reset
                     | GraphicsGridChange::DropImages { .. }
-                    | GraphicsGridChange::Screen { alternate: true }
+                    | GraphicsGridChange::Screen { clear_alternate: true, .. }
                     | GraphicsGridChange::Clear { .. }
                     | GraphicsGridChange::TrimHistory { .. }
                     | GraphicsGridChange::Scroll { .. }
@@ -104,7 +110,7 @@ impl GraphicsIngress {
             let mut remove = false;
             match change {
                 GraphicsGridChange::Reset | GraphicsGridChange::DropImages { .. } => remove = true,
-                GraphicsGridChange::Screen { alternate: true } if p.alternate_screen => {
+                GraphicsGridChange::Screen { clear_alternate: true, .. } if p.alternate_screen => {
                     remove = true
                 }
                 GraphicsGridChange::Clear { alternate, .. } if p.alternate_screen == *alternate => {
@@ -233,7 +239,7 @@ impl GraphicsIngress {
         &mut self,
         alternate: bool,
         area: SixelCellRect,
-        delta: i64,
+        delta: (i64, i32),
         grid: &GraphicsGridEvents,
         events: &mut Vec<TerminalGraphicsEvent>,
     ) {
@@ -248,7 +254,8 @@ impl GraphicsIngress {
         for p in std::mem::take(&mut self.sixel_placements) {
             let visible = SixelCellRect::visible(&p);
             let overlap = visible.intersection(area);
-            if p.alternate_screen != alternate || overlap.is_none() {
+            if p.alternate_screen != alternate || overlap.is_none()
+                || (delta.1 != 0 && p.sixel.as_ref().is_some_and(|s| s.fixed)) {
                 updated.push(p);
                 continue;
             }
@@ -277,12 +284,13 @@ impl GraphicsIngress {
                     ..visible
                 },
             ];
-            let moved = (delta != 0)
+            let moved = (delta != (0, 0))
                 .then(|| {
                     let target = SixelCellRect {
-                        left: overlap.left + delta,
-                        right: overlap.right + delta,
-                        ..overlap
+                        left: overlap.left + delta.0,
+                        right: overlap.right + delta.0,
+                        top: overlap.top.saturating_add(delta.1),
+                        bottom: overlap.bottom.saturating_add(delta.1),
                     };
                     target.intersection(area)
                 })
@@ -290,7 +298,7 @@ impl GraphicsIngress {
             let mut retained = false;
             for (rect, shift) in outside
                 .into_iter()
-                .map(|r| (r, 0))
+                .map(|r| (r, (0, 0)))
                 .chain(moved.map(|r| (r, delta)))
             {
                 if rect.top >= rect.bottom || rect.left >= rect.right {
@@ -302,7 +310,8 @@ impl GraphicsIngress {
                     s.serial = self.next_placement_serial;
                     self.next_placement_serial += 1;
                 }
-                s.column_offset += shift;
+                s.column_offset += shift.0;
+                fragment.line = fragment.line.saturating_add(shift.1);
                 let origin = fragment.col as i64 + s.column_offset;
                 s.clip_top = rect.top.saturating_sub(fragment.line) as usize;
                 s.clip_bottom = fragment

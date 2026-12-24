@@ -31,7 +31,16 @@ impl GraphicsIngress {
                 change => change,
             };
             self.synchronize_sixel_grid(&change, &grid, &mut events);
+            let mut columns = None;
+            let change = match change {
+                GraphicsGridChange::ScrollRect { alternate, top, bottom, left, right, delta } => {
+                    columns = Some(left..right);
+                    GraphicsGridChange::Scroll { alternate, start: top, end: bottom, delta, topmost: 0, history: false }
+                }
+                other => other,
+            };
             match change {
+                GraphicsGridChange::ScrollRect { .. } => unreachable!(),
                 GraphicsGridChange::Erase { .. } | GraphicsGridChange::ShiftColumns { .. } => {}
                 GraphicsGridChange::SixelPaletteReset => {
                     if let Some(state) = &mut self.sixel_state {
@@ -107,9 +116,9 @@ impl GraphicsIngress {
                         }
                     });
                 }
-                GraphicsGridChange::Screen { alternate } => {
+                GraphicsGridChange::Screen { alternate, clear_alternate } => {
                     self.alternate_screen = alternate;
-                    if alternate {
+                    if clear_alternate {
                         self.placeholder_rows.retain(|(screen, _), runs| {
                             if *screen {
                                 for run in runs {
@@ -166,9 +175,12 @@ impl GraphicsIngress {
                     topmost,
                     history,
                 } => {
-                    self.scroll_placeholders(alternate, start, end, delta, topmost, history);
+                    if columns.is_none() {
+                        self.scroll_placeholders(alternate, start, end, delta, topmost, history);
+                    }
                     self.kitty_placements.retain_mut(|p| {
                         if p.alternate_screen != alternate
+                            || columns.as_ref().is_some_and(|cols| !cols.contains(&p.col))
                             || p.kitty
                                 .as_ref()
                                 .is_some_and(|k| k.virtual_placement || k.parent.is_some())

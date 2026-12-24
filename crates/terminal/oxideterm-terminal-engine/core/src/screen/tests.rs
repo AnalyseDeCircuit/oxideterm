@@ -11,16 +11,117 @@ use crate::screen::cell::{Cell, Flags};
 use crate::screen::test::TermSize;
 use crate::ansi::{self, CharsetIndex, Handler, StandardCharset};
 
-#[test]
-fn keyboard_input_modes_negotiate_report_and_reset() {
-    struct Replies(std::cell::RefCell<Vec<String>>);
-    impl EventListener for Replies {
-        fn send_event(&self, event: Event) {
-            if let Event::PtyWrite(reply) = event {
-                self.0.borrow_mut().push(reply);
-            }
+#[derive(Default)]
+struct Replies(std::cell::RefCell<Vec<String>>);
+
+impl EventListener for Replies {
+    fn send_event(&self, event: Event) {
+        if let Event::PtyWrite(reply) = event {
+            self.0.borrow_mut().push(reply);
         }
     }
+}
+
+#[test]
+fn origin_relative_motion_and_reports_use_the_same_margins() {
+    let mut term = Term::new(Config::default(), &TermSize::new(80, 24), Replies::default());
+    let mut parser = ansi::Processor::<ansi::StdSyncHandler>::new();
+    parser.advance(&mut term, b"\x1b[5;20r\x1b[?6h\x1b[3;2H\x1b[B\x1b[7G\x1b[6n\x1b[?6n");
+    assert_eq!(term.grid.cursor.point, Point::new(Line(7), Column(6)));
+    parser.advance(&mut term, b"\x1b[300A\x1b[6n\x1b[300B\x1b[6n\x1b[3F\x1b[E\x1b[6n");
+    parser.advance(&mut term, b"\x1b[2d\x1b[?6$p\x1b[6n\x1b[?6l\x1b[6n\x1b[5n");
+    assert_eq!(*term.event_proxy.0.borrow(), [
+        "\x1b[4;7R", "\x1b[?4;7R", "\x1b[1;7R", "\x1b[16;7R", "\x1b[14;1R",
+        "\x1b[?6;1$y", "\x1b[2;1R", "\x1b[1;1R", "\x1b[0n",
+    ]);
+    parser.advance(&mut term, b"\x1b[2;3H\x1b[9A\x1b[99;100r\x1b[?6h");
+    assert_eq!(term.grid.cursor.point, Point::new(Line(4), Column(0)));
+}
+
+#[test]
+fn line_endings_substitution_and_tab_reset_obey_wire_controls() {
+    let mut term = Term::new(Config::default(), &TermSize::new(32, 10), Replies::default());
+    let mut parser = ansi::Processor::<ansi::StdSyncHandler>::new();
+    parser.advance(&mut term, b"abc\x1b[20h\nA\x0bB\x0cC\x1b[20$p\x1b[20l\nD\x1a");
+    for (row, col, ch) in [(1, 0, 'A'), (2, 0, 'B'), (3, 0, 'C'), (4, 1, 'D'), (4, 2, '\u{fffd}')] {
+        assert_eq!(term.grid[Line(row)].cell(Column(col)).c, ch);
+    }
+    parser.advance(&mut term, b"\x1b[3g\x1b[4G\x1bH\r\t\x1b[6n\x1b[?5W\r\x1b[2I\x1b[6n\x1b[Z\x1b[6n");
+    assert_eq!(*term.event_proxy.0.borrow(), ["\x1b[20;1$y", "\x1b[5;4R", "\x1b[5;17R", "\x1b[5;9R"]);
+}
+
+#[test]
+fn alternate_modes_separate_cursor_saves_from_buffer_clears() {
+    let mut term = Term::new(Config::default(), &TermSize::new(40, 12), Replies::default());
+    let mut parser = ansi::Processor::<ansi::StdSyncHandler>::new();
+    parser.advance(&mut term, b"P\x1b[3;6H\x1b[?1048h\x1b[?47h\x1b[HA\x1b[?47l\x1b[6n");
+    assert_eq!(term.grid[Line(0)].cell(Column(0)).c, 'P');
+    parser.advance(&mut term, b"\x1b[?1048l\x1b[6n\x1b[?1047h\x1b[?47$p\x1b[?1047$p");
+    assert_eq!(term.grid[Line(0)].cell(Column(0)).c, 'A');
+    parser.advance(&mut term, b"\x1b[?1047l\x1b[?47h");
+    assert_eq!(term.grid[Line(0)].cell(Column(0)).c, ' ');
+    parser.advance(&mut term, b"\x1b[HOLD\x1b[?47l\x1b[4;8H\x1b[?1049h");
+    assert_eq!(term.grid[Line(0)].cell(Column(0)).c, ' ');
+    parser.advance(&mut term, b"\x1b[HNEW\x1b[?1049h\x1b[?1049$p");
+    assert_eq!(term.grid[Line(0)].cell(Column(0)).c, 'N');
+    parser.advance(&mut term, b"\x1b[?1049l\x1b[6n\x1b[?1049$p\x1b[?9999$p");
+    assert_eq!(*term.event_proxy.0.borrow(), [
+        "\x1b[1;2R", "\x1b[3;6R", "\x1b[?47;1$y", "\x1b[?1047;1$y",
+        "\x1b[?1049;1$y", "\x1b[4;8R", "\x1b[?1049;2$y", "\x1b[?9999;0$y",
+    ]);
+    parser.advance(&mut term, b"\x1b[3;10r\x1b[?6h\x1b[?1049h\x1b[?6l\x1b[5;9r\x1b[?1049l");
+    assert!(term.mode.contains(TermMode::ORIGIN));
+    assert_eq!(term.grid.cursor.point, Point::new(Line(4), Column(0)));
+}
+
+#[test]
+fn terminal_queries_commit_only_at_st_and_report_current_state() {
+    let config = Config { program_version: Some("2.3.4"), ..Config::default() };
+    let mut term = Term::new(config, &TermSize::new(80, 24), Replies::default());
+    let mut parser = ansi::Processor::<ansi::StdSyncHandler>::new();
+    parser.advance(&mut term, b"\x1b[c\x1b[>0c\x1b[=c\x1b[>q\x1b[3;17r\x1b[5 q\x1b[1;4:3;91;48;5;7;58;2;3;4;5m");
+    assert_eq!(*term.event_proxy.0.borrow(), [
+        "\x1b[?6c", "\x1b[>0;2600;1c", "\x1bP!|00000000\x1b\\", "\x1bP>|OxideTerm(2.3.4)\x1b\\",
+    ]);
+    term.event_proxy.0.borrow_mut().clear();
+    parser.advance(&mut term, b"\x1bP$qm\x18\x1bP+q436f\x1b[1m\x1bP$qm\x1b");
+    assert!(term.event_proxy.0.borrow().is_empty());
+    for byte in b"\\\x1bP$qr\x9c\x1bP$q q\x1b\\\x1bP$qbad\x1b\\\x1bP+q436f;6b75\x1b\\\x1b[?1h\x1bP+q6B75\x1b\\\x1bP+qxyz\x1b\\" {
+        parser.advance(&mut term, std::slice::from_ref(byte));
+    }
+    assert_eq!(*term.event_proxy.0.borrow(), [
+        "\x1bP1$r0;1;4:3;91;48;5;7;58;2;3;4;5m\x1b\\",
+        "\x1bP1$r3;17r\x1b\\", "\x1bP1$r5 q\x1b\\", "\x1bP0$r\x1b\\",
+        "\x1bP1+r436f=323536;6b75=1B5B41\x1b\\", "\x1bP1+r6B75=1B4F41\x1b\\", "\x1bP0+r\x1b\\",
+    ]);
+    term.event_proxy.0.borrow_mut().clear();
+    parser.advance(&mut term, b"\x1bP+q");
+    parser.advance(&mut term, &[b'4'; 1025]);
+    parser.advance(&mut term, b"\x1b\\\x1b[6n\x1b[?62n\x1b[?63;17n\x1b[?63;1;2n");
+    assert_eq!(*term.event_proxy.0.borrow(), ["\x1b[1;1R", "\x1b[0*{", "\x1bP17!~0000\x1b\\"]);
+}
+
+#[test]
+fn horizontal_margins_scroll_only_the_rectangle_and_decstr_preserves_cells() {
+    let mut term = Term::new(Config::default(), &TermSize::new(8, 3), Replies::default());
+    let mut parser = ansi::Processor::<ansi::StdSyncHandler>::new();
+    parser.advance(&mut term, b"A111111a\r\nB222222b\r\nC333333c");
+    parser.advance(&mut term, b"\x1b[?69h\x1b[2;7s\x1b[?6h\x1b[3;1H\n\x1b[6n\x1bP$qs\x1b\\");
+    let row = |t: &Term<Replies>, y| (0..8).map(|x| t.grid[Line(y)].cell(Column(x)).c).collect::<String>();
+    assert_eq!(row(&term, 0), "A222222a");
+    assert_eq!(row(&term, 1), "B333333b");
+    assert_eq!(row(&term, 2), "C      c");
+    assert_eq!(term.grid.history_size(), 0);
+    parser.advance(&mut term, "\x1b[H界1234X\x1b[1G\x1b[2@\x1b[?66h\x1b[?66$p\x1b[5;53m\x1b[!p\x1b[6n\x1b[?69$p\x1b[?66$p".as_bytes());
+    assert_eq!(row(&term, 0), "A界 1234a");
+    assert_eq!(row(&term, 1), "B  X333b");
+    assert_eq!(*term.event_proxy.0.borrow(), ["\x1b[3;1R", "\x1bP1$r2;7s\x1b\\", "\x1b[?66;1$y", "\x1b[2;2R", "\x1b[?69;2$y", "\x1b[?66;2$y"]);
+    parser.advance(&mut term, b"\rQ\x1b[8GZ");
+    assert_eq!(row(&term, 1), "Q  X333Z");
+}
+
+#[test]
+fn keyboard_input_modes_negotiate_report_and_reset() {
     let mut term = Term::new(Config::default(), &TermSize::new(80, 24), Replies(Default::default()));
     let mut parser = ansi::Processor::<ansi::StdSyncHandler>::new();
     parser.advance(&mut term, b"\x1b[?9001$p\x1b[?9001h\x1b[?9001$p");

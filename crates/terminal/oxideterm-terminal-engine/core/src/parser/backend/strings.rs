@@ -168,6 +168,12 @@ impl ByteParser {
             match byte {
                 0x18 | 0x1a | 0x1b | 0x9c => {
                     sink.unhook();
+                    if byte == 0x1b {
+                        self.start_escape();
+                        self.state = State::DcsEscape;
+                        return i + 1;
+                    }
+                    sink.finish_dcs(byte == 0x9c);
                     if byte == 0x9c {
                         self.state = State::Ground;
                     } else {
@@ -176,7 +182,9 @@ impl ByteParser {
                     return i + 1;
                 },
                 0..=0x7e => sink.put(byte),
-                _ => (),
+                // A non-ASCII byte must not turn a malformed query into
+                // a recognized name by silently joining its two halves.
+                _ => sink.finish_dcs(false),
             }
         }
         bytes.len()

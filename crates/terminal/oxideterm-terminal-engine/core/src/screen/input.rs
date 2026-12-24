@@ -62,16 +62,17 @@ impl<T: EventListener> Term<T> {
             self.wrapline();
         }
 
-        let columns = self.columns();
+        let columns = self.write_limit();
         self.insert_evicted_tail = None;
         if self.mode.contains(TermMode::INSERT) && self.grid.cursor.point.column + width < columns {
             let line = self.grid.cursor.point.line;
             let col = self.grid.cursor.point.column;
             self.split_wide_at(line, col.0);
+            self.split_wide_at(line, columns);
             self.shift_sixel_columns(line.0, col.0, width, true);
             let row = self.grid[line].as_mut_slice();
             if width == 2 {
-                self.insert_evicted_tail = Self::capture_insert_wide_evicted_tail(row, col.0);
+                self.insert_evicted_tail = Self::capture_insert_wide_evicted_tail(&row[..columns], col.0);
             }
             for c_idx in (col.0..(columns - width)).rev() {
                 row[c_idx + width] = mem::take(&mut row[c_idx]);
@@ -107,17 +108,20 @@ impl<T: EventListener> Term<T> {
                     self.write_at_cursor(' ');
                     self.grid.cursor.template = saved_template;
                     wrapped_source_line = self.wrapline();
-                    written_col = Column(0);
-                    if self.mode.contains(TermMode::INSERT) && 2 < columns {
+                    written_col = self.grid.cursor.point.column;
+                    let left = written_col.0;
+                    if self.mode.contains(TermMode::INSERT) && left + 2 < columns {
                         let new_line = self.grid.cursor.point.line;
-                        self.shift_sixel_columns(new_line.0, 0, 2, true);
+                        self.split_wide_at(new_line, left);
+                        self.split_wide_at(new_line, columns);
+                        self.shift_sixel_columns(new_line.0, left, 2, true);
                         let row = self.grid[new_line].as_mut_slice();
-                        self.insert_evicted_tail = Self::capture_insert_wide_evicted_tail(row, 0);
-                        for c_idx in (0..(columns - 2)).rev() {
+                        self.insert_evicted_tail = Self::capture_insert_wide_evicted_tail(&row[..columns], left);
+                        for c_idx in (left..(columns - 2)).rev() {
                             row[c_idx + 2] = mem::take(&mut row[c_idx]);
                         }
-                        row[0] = Cell::default();
-                        row[1] = Cell::default();
+                        row[left] = Cell::default();
+                        row[left + 1] = Cell::default();
                         if row[columns - 1].flags.contains(Flags::WIDE_CHAR) {
                             let tail_bg = row[columns - 1].bg;
                             row[columns - 1] = Cell { bg: tail_bg, ..Cell::default() };
@@ -190,7 +194,7 @@ impl<T: EventListener> Term<T> {
             return false;
         };
         let old_width = if prev_cell.flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 };
-        let cols = self.columns();
+        let cols = self.write_limit();
 
         self.grid[anchor.line].cell_mut(anchor.cell_col).push_zerowidth(c);
 
@@ -265,15 +269,16 @@ impl<T: EventListener> Term<T> {
                 let wrapped_source_line = self.wrapline();
                 let new_line = self.grid.cursor.point.line;
                 self.insert_evicted_tail = None;
-                if self.mode.contains(TermMode::INSERT) && 2 < cols {
-                    self.shift_sixel_columns(new_line.0, 0, 2, true);
+                let left = self.grid.cursor.point.column.0;
+                if self.mode.contains(TermMode::INSERT) && left + 2 < cols {
+                    self.shift_sixel_columns(new_line.0, left, 2, true);
                     let row = self.grid[new_line].as_mut_slice();
-                    self.insert_evicted_tail = Self::capture_insert_wide_evicted_tail(row, 0);
-                    for col in (0..(cols - 2)).rev() {
+                    self.insert_evicted_tail = Self::capture_insert_wide_evicted_tail(&row[..cols], left);
+                    for col in (left..(cols - 2)).rev() {
                         row[col + 2] = mem::take(&mut row[col]);
                     }
-                    row[0] = Cell::default();
-                    row[1] = Cell::default();
+                    row[left] = Cell::default();
+                    row[left + 1] = Cell::default();
                     if row[cols - 1].flags.contains(Flags::WIDE_CHAR) {
                         let tail_bg = row[cols - 1].bg;
                         row[cols - 1] = Cell { bg: tail_bg, ..Cell::default() };
@@ -291,7 +296,7 @@ impl<T: EventListener> Term<T> {
                 );
                 self.write_at_cursor(moved_c);
 
-                self.grid.cursor.point.column = Column(1);
+                self.grid.cursor.point.column = Column(left + 1);
                 self.grid.cursor.template = Cell {
                     c: ' ',
                     fg: moved_fg,
@@ -313,16 +318,16 @@ impl<T: EventListener> Term<T> {
                         .insert(Flags::LEADING_WIDE_CHAR_SPACER);
                 }
 
-                if 2 < cols {
-                    self.grid.cursor.point.column = Column(2);
+                if left + 2 < cols {
+                    self.grid.cursor.point.column = Column(left + 2);
                     self.grid.cursor.input_needs_wrap = false;
                 } else {
                     self.grid.cursor.point.column = Column(cols - 1);
                     self.grid.cursor.input_needs_wrap = true;
                 }
-                let damage_right = if self.mode.contains(TermMode::INSERT) { cols - 1 } else { 1 };
-                self.damage.damage_line(new_line.0 as usize, 0, damage_right);
-                self.record_grapheme_anchor(new_line, Column(0));
+                let damage_right = if self.mode.contains(TermMode::INSERT) { cols - 1 } else { left + 1 };
+                self.damage.damage_line(new_line.0 as usize, left, damage_right);
+                self.record_grapheme_anchor(new_line, Column(left));
             },
             (2, 1) if anchor.cell_col.0 + 1 < cols => {
                 self.grid[anchor.line].cell_mut(anchor.cell_col).flags.remove(Flags::WIDE_CHAR);
@@ -431,7 +436,7 @@ impl<T: EventListener> Term<T> {
             // Get previous column.
             let mut column = self.grid.cursor.point.column;
             if !self.grid.cursor.input_needs_wrap {
-                column.0 = column.saturating_sub(1);
+                column.0 = column.saturating_sub(1).max(self.left_limit());
             }
 
             // Put zerowidth characters over first fullwidth character cell.

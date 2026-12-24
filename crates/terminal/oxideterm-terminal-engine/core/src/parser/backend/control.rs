@@ -151,6 +151,10 @@ impl ByteParser {
 
     pub(super) fn escape<S: EventSink>(&mut self, sink: &mut S, bytes: &[u8]) -> usize {
         let byte = bytes[0];
+        if self.state == State::DcsEscape {
+            sink.finish_dcs(byte == b'\\');
+            self.state = State::Escape;
+        }
         if self.state == State::ApcEscape {
             // A split ST must commit exactly once. A different final starts
             // another escape sequence; keep the ordinary ESC dispatch below.

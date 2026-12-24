@@ -184,6 +184,7 @@ fn interactive_terminal_config(scrollback_lines: usize) -> Config {
     let mut config = Config::default();
     config.scrolling_history = scrollback_lines;
     config.kitty_keyboard = true;
+    config.program_version = Some(oxideterm_environment::app_version());
     // Parse OSC 52 queries for interactive sessions; the GPUI permission gate decides whether
     // local clipboard contents are returned to the requesting process.
     config.osc52 = Osc52::CopyPaste;
