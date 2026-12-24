@@ -381,6 +381,17 @@ impl ModemConsumer {
     }
 
     fn process_server_output_at(&mut self, bytes: &[u8], now: Instant) -> Vec<ModemConsumerEvent> {
+        self.filter_output_at(bytes, now)
+            .unwrap_or_else(|| vec![ModemConsumerEvent::WriteTerminal(bytes.to_vec())])
+    }
+
+    /// None passes the original slice through without allocating an event or payload.
+    /// Buffered bytes, protocol transitions and acknowledgments always use ordered events.
+    pub fn filter_output(&mut self, bytes: &[u8]) -> Option<Vec<ModemConsumerEvent>> {
+        self.filter_output_at(bytes, Instant::now())
+    }
+
+    fn filter_output_at(&mut self, bytes: &[u8], now: Instant) -> Option<Vec<ModemConsumerEvent>> {
         let mut events = self.flush_expired_plain_output_at(now);
         let mut rest = bytes;
         // Hold only an exact prefix of the just-acknowledged B packet. A shell
@@ -411,22 +422,26 @@ impl ModemConsumer {
                 self.final_ack = Some(state);
             }
         }
-        events.extend(self.process_server_output_inner(rest, now));
-        events
+        match self.process_server_output_inner(rest, now) {
+            None if events.is_empty() && rest.len() == bytes.len() => return None,
+            None => events.push(ModemConsumerEvent::WriteTerminal(rest.to_vec())),
+            Some(more) => events.extend(more),
+        }
+        Some(events)
     }
 
     fn process_server_output_inner(
         &mut self,
         bytes: &[u8],
         now: Instant,
-    ) -> Vec<ModemConsumerEvent> {
+    ) -> Option<Vec<ModemConsumerEvent>> {
         if bytes.is_empty() {
-            return Vec::new();
+            return Some(Vec::new());
         }
 
         if let Some(input) = &self.transfer_input {
             input.push_remote_output(bytes);
-            return vec![ModemConsumerEvent::TransferDataQueued];
+            return Some(vec![ModemConsumerEvent::TransferDataQueued]);
         }
 
         let unbuffered = self.pending.is_none()
@@ -457,12 +472,12 @@ impl ModemConsumer {
         };
         if unbuffered && (ordinary_output || !contains_modem_candidate(masked_bytes.as_ref())) {
             self.remember_plain_output(masked_bytes.as_ref());
-            let mut events = vec![ModemConsumerEvent::WriteTerminal(bytes.to_vec())];
-            if let Some(request) = self.plain_transfer_request() {
-                self.start_transfer(&[], request.clone());
-                events.push(ModemConsumerEvent::TransferStarted(request));
-            }
-            return events;
+            let request = self.plain_transfer_request()?;
+            self.start_transfer(&[], request.clone());
+            return Some(vec![
+                ModemConsumerEvent::WriteTerminal(bytes.to_vec()),
+                ModemConsumerEvent::TransferStarted(request),
+            ]);
         }
 
         // Only unmasked marker fragments can be replayed. Their raw and
@@ -590,7 +605,7 @@ impl ModemConsumer {
             self.start_transfer(&[], request.clone());
             events.push(ModemConsumerEvent::TransferStarted(request));
         }
-        events
+        Some(events)
     }
 
     fn emit_plain(
@@ -1405,6 +1420,7 @@ mod tests {
     #[test]
     fn uppercase_c_in_plain_output_does_not_start_xymodem() {
         let mut consumer = ModemConsumer::new();
+        assert!(consumer.filter_output(b"ordinary log line\r\n").is_none());
         let events = consumer.process_server_output(b"SECURITY.md\r\n");
         assert_eq!(terminal_bytes(&events), b"SECURITY.md\r\n");
         assert!(

@@ -10,6 +10,7 @@ version = "0.1.0"
 base64.workspace = true
 flate2.workspace = true
 md5 = "0.7"
+memchr.workspace = true
 parking_lot.workspace = true
 regex.workspace = true
 serde.workspace = true

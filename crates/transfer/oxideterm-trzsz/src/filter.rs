@@ -124,37 +124,46 @@ impl TrzszFilter {
         output: &[u8],
         is_windows_shell: bool,
     ) -> Vec<TrzszFilterOutput> {
+        self.filter_output(output, is_windows_shell)
+            .unwrap_or_else(|| vec![TrzszFilterOutput::WriteTerminal(output.to_vec())])
+    }
+
+    pub(crate) fn filter_output(
+        &mut self,
+        output: &[u8],
+        is_windows_shell: bool,
+    ) -> Option<Vec<TrzszFilterOutput>> {
         if self.disposed {
-            return Vec::new();
+            return Some(Vec::new());
         }
 
         if self.transfer_active {
-            return vec![TrzszFilterOutput::TransferData(output.to_vec())];
+            return Some(vec![TrzszFilterOutput::TransferData(output.to_vec())]);
         }
 
         if self.upload_interrupting {
-            return Vec::new();
+            return Some(Vec::new());
         }
 
         let skip_command = std::mem::take(&mut self.upload_skip_trz_command);
         if let Some((end, start)) = self.queue_magic_detection(output, is_windows_shell) {
-            return vec![
+            return Some(vec![
                 TrzszFilterOutput::WriteTerminal(output[..end].to_vec()),
                 start,
                 TrzszFilterOutput::TransferData(output[end..].to_vec()),
-            ];
+            ]);
         }
         let terminal_output = if skip_command && self.pending_detect_buffers.is_empty() {
             let stripped = strip_server_output(output);
             if matches!(stripped.as_deref(), Some("trz" | "trz -d")) {
-                return vec![TrzszFilterOutput::WriteTerminal(b"\r\n".to_vec())];
+                return Some(vec![TrzszFilterOutput::WriteTerminal(b"\r\n".to_vec())]);
             }
             stripped.map_or_else(|| output.to_vec(), |value| value.into_bytes())
         } else {
-            output.to_vec()
+            return None;
         };
 
-        vec![TrzszFilterOutput::WriteTerminal(terminal_output)]
+        Some(vec![TrzszFilterOutput::WriteTerminal(terminal_output)])
     }
 
     pub fn drain_detected_handshakes(&mut self, is_windows_shell: bool) -> Vec<TrzszFilterOutput> {
@@ -250,20 +259,32 @@ impl TrzszFilter {
         output: &[u8],
         is_windows_shell: bool,
     ) -> Option<(usize, TrzszFilterOutput)> {
-        let mut buffer = Vec::with_capacity(self.detect_tail.len() + output.len());
-        buffer.extend_from_slice(&self.detect_tail);
-        buffer.extend_from_slice(output);
-
         let mut consumed = 0;
-        for line in buffer.split_inclusive(|byte| *byte == b'\n') {
-            if !line.ends_with(b"\n") {
-                break;
-            }
-            consumed += line.len();
-            if let Some(magic) = find_trzsz_magic_key_bytes(line) {
+        for newline in memchr::memchr_iter(b'\n', output) {
+            let line = &output[consumed..=newline];
+            consumed = newline + 1;
+            // Only the first record can straddle packets. A later complete
+            // marker always wins, including when the prefix overlaps itself.
+            let magic = find_trzsz_magic_key_bytes(line).or_else(|| {
+                if self.detect_tail.is_empty() {
+                    return None;
+                }
+                let marker = TRZSZ_MAGIC_KEY_PREFIX.as_bytes();
+                let mut boundary = [0; MAGIC_DETECT_BUFFER_BYTES + TRZSZ_MAGIC_KEY_PREFIX.len()];
+                let n = self.detect_tail.len();
+                let take = line.len().min(marker.len() - 1);
+                boundary[..n].copy_from_slice(&self.detect_tail);
+                boundary[n..n + take].copy_from_slice(&line[..take]);
+                let start = memchr::memmem::rfind(&boundary[..n + take], marker)?;
+                let mut joined = self.detect_tail[start..].to_vec();
+                joined.extend_from_slice(line);
+                Some(String::from_utf8_lossy(&joined).into_owned())
+            });
+            self.detect_tail.clear();
+            if let Some(magic) = magic {
                 self.pending_detect_buffers.push(magic);
                 // Resolve ownership before any coalesced binary bytes reach display transforms.
-                let end = consumed - self.detect_tail.len();
+                let end = consumed;
                 if end < output.len()
                     && let Some(start) = self.drain_detected_handshakes(is_windows_shell).pop()
                 {
@@ -272,9 +293,12 @@ impl TrzszFilter {
             }
         }
 
-        let tail = consumed.max(buffer.len().saturating_sub(MAGIC_DETECT_BUFFER_BYTES));
-        self.detect_tail.clear();
-        self.detect_tail.extend_from_slice(&buffer[tail..]);
+        let rest = &output[consumed..];
+        let retain = MAGIC_DETECT_BUFFER_BYTES.saturating_sub(rest.len());
+        let discard = self.detect_tail.len().saturating_sub(retain);
+        self.detect_tail.drain(..discard);
+        self.detect_tail
+            .extend_from_slice(&rest[rest.len().saturating_sub(MAGIC_DETECT_BUFFER_BYTES)..]);
         None
     }
 
@@ -310,9 +334,7 @@ pub fn find_trzsz_magic_key_bytes(output: &[u8]) -> Option<String> {
         return None;
     }
 
-    let index = output
-        .windows(prefix.len())
-        .rposition(|window| window == prefix)?;
+    let index = memchr::memmem::rfind(output, prefix)?;
     Some(String::from_utf8_lossy(&output[index..]).into_owned())
 }
 
@@ -398,6 +420,7 @@ mod tests {
     #[test]
     fn detects_magic_key_split_across_chunks() {
         let mut filter = TrzszFilter::default();
+        assert!(filter.filter_output(&[b'x'; 4096], false).is_none());
         assert_eq!(
             filter.process_server_output(b"hello ::TRZSZ:TRANS"),
             vec![TrzszFilterOutput::WriteTerminal(

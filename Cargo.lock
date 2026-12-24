@@ -9528,6 +9528,7 @@ dependencies = [
  "base64 0.22.1",
  "flate2",
  "md5 0.7.0",
+ "memchr",
  "parking_lot",
  "regex",
  "serde",
