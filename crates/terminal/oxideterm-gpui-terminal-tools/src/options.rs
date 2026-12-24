@@ -8,6 +8,7 @@ use oxideterm_gpui_ui::{
 };
 use oxideterm_i18n::I18n;
 use oxideterm_settings::{GLOBAL_HIGHLIGHT_RULE_SET_ID, TerminalSettings};
+use oxideterm_terminal::{TERMINAL_ENCODINGS, TerminalEncoding};
 use oxideterm_theme::ThemeTokens;
 use oxideterm_workspace::PaneId;
 use std::rc::Rc;
@@ -24,6 +25,7 @@ pub enum TerminalOptionsPopoverPage {
     Closed,
     Main,
     Highlight,
+    Encoding,
 }
 
 #[derive(Clone, Copy)]
@@ -73,6 +75,7 @@ impl OptionsState {
 pub enum OptionsAction {
     Timestamps,
     LongLine,
+    Encoding(TerminalEncoding),
     Page(TerminalOptionsPopoverPage),
     Triggers(PaneId),
     Integration,
@@ -97,6 +100,7 @@ pub struct OptionsMenu<'a> {
     pub anchor_right: Option<f32>,
     pub timestamps: bool,
     pub long_line: bool,
+    pub encoding: Option<TerminalEncoding>,
     pub remote: bool,
     pub pending: bool,
     pub saved: bool,
@@ -110,6 +114,7 @@ impl OptionsMenu<'_> {
             TerminalOptionsPopoverPage::Closed => div().into_any_element(),
             TerminalOptionsPopoverPage::Main => self.render_terminal_view_menu_popover(),
             TerminalOptionsPopoverPage::Highlight => self.render_terminal_highlight_popover(cx),
+            TerminalOptionsPopoverPage::Encoding => self.render_terminal_encoding_popover(),
         }
     }
     fn listener(
@@ -258,66 +263,130 @@ impl OptionsMenu<'_> {
                     long_line_view_active,
                 ))
                 .on_mouse_down(MouseButton::Left, self.listener(OptionsAction::LongLine)),
-        )
-        .child((self.separator)())
-        .child(section_label(
-            self.i18n.t("terminal.view_menu.section_rules"),
-        ))
-        .child(
-            div()
-                .h(px(32.0))
-                .w_full()
-                .px(px(8.0))
-                .rounded(px(self.tokens.radii.md))
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(8.0))
-                .cursor_pointer()
-                .hover(|row| row.bg(rgba((theme.bg_hover << 8) | 0xb3)))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .min_w(px(0.0))
-                        .text_color(rgb(theme.text))
-                        .child(Self::render_lucide_icon(
-                            LucideIcon::Hash,
-                            13.0,
-                            rgb(theme.text_muted),
-                        ))
-                        .child(
-                            div()
-                                .truncate()
-                                .child(self.i18n.t("terminal.highlight_override.title")),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(4.0))
-                        .flex_none()
-                        .child(
-                            div()
-                                .max_w(px(110.0))
-                                .truncate()
-                                .text_size(px(11.0))
-                                .text_color(rgb(theme.text_muted))
-                                .child(highlight_summary),
-                        )
-                        .child(Self::render_lucide_icon(
-                            LucideIcon::ChevronRight,
-                            13.0,
-                            rgb(theme.text_muted),
-                        )),
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    self.listener(OptionsAction::Page(TerminalOptionsPopoverPage::Highlight)),
-                ),
         );
+
+        if let Some(encoding) = self.encoding {
+            popover = popover.child(
+                div()
+                    .h(px(32.0))
+                    .w_full()
+                    .px(px(8.0))
+                    .rounded(px(self.tokens.radii.md))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .cursor_pointer()
+                    .hover(|row| row.bg(rgba((theme.bg_hover << 8) | 0xb3)))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .min_w(px(0.0))
+                            .text_color(rgb(theme.text))
+                            .child(Self::render_lucide_icon(
+                                LucideIcon::FileCode,
+                                13.0,
+                                rgb(if encoding.is_utf8() {
+                                    theme.text_muted
+                                } else {
+                                    theme.accent
+                                }),
+                            ))
+                            .child(
+                                div().truncate().child(
+                                    self.i18n.t("terminal.command_selection.encoding_submenu"),
+                                ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .flex_none()
+                            .child(
+                                div()
+                                    .max_w(px(110.0))
+                                    .truncate()
+                                    .text_size(px(11.0))
+                                    .text_color(rgb(theme.text_muted))
+                                    .child(encoding.display_name()),
+                            )
+                            .child(Self::render_lucide_icon(
+                                LucideIcon::ChevronRight,
+                                13.0,
+                                rgb(theme.text_muted),
+                            )),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        self.listener(OptionsAction::Page(TerminalOptionsPopoverPage::Encoding)),
+                    ),
+            );
+        }
+
+        popover = popover
+            .child((self.separator)())
+            .child(section_label(
+                self.i18n.t("terminal.view_menu.section_rules"),
+            ))
+            .child(
+                div()
+                    .h(px(32.0))
+                    .w_full()
+                    .px(px(8.0))
+                    .rounded(px(self.tokens.radii.md))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .cursor_pointer()
+                    .hover(|row| row.bg(rgba((theme.bg_hover << 8) | 0xb3)))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .min_w(px(0.0))
+                            .text_color(rgb(theme.text))
+                            .child(Self::render_lucide_icon(
+                                LucideIcon::Hash,
+                                13.0,
+                                rgb(theme.text_muted),
+                            ))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .child(self.i18n.t("terminal.highlight_override.title")),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .flex_none()
+                            .child(
+                                div()
+                                    .max_w(px(110.0))
+                                    .truncate()
+                                    .text_size(px(11.0))
+                                    .text_color(rgb(theme.text_muted))
+                                    .child(highlight_summary),
+                            )
+                            .child(Self::render_lucide_icon(
+                                LucideIcon::ChevronRight,
+                                13.0,
+                                rgb(theme.text_muted),
+                            )),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        self.listener(OptionsAction::Page(TerminalOptionsPopoverPage::Highlight)),
+                    ),
+            );
 
         if let Some(pane_id) = active_pane_id {
             popover =
@@ -741,6 +810,88 @@ impl OptionsMenu<'_> {
         )
         .child((self.separator)())
         .child(sections)
+        .into_any_element()
+    }
+
+    fn render_terminal_encoding_popover(&self) -> AnyElement {
+        let Some(current) = self.encoding else {
+            return div().into_any_element();
+        };
+        let theme = self.tokens.ui;
+        let anchor_left = self
+            .anchor_right
+            .map(|right| (right - TERMINAL_OPTIONS_POPOVER_WIDTH).max(12.0));
+        let mut choices = div().w_full().flex().flex_col();
+        for &encoding in TERMINAL_ENCODINGS {
+            choices = choices.child(self.terminal_highlight_choice_row(
+                encoding.display_name().to_string(),
+                encoding == current,
+                self.listener(OptionsAction::Encoding(encoding)),
+            ));
+        }
+
+        context_menu_event_boundary({
+            let popover = div()
+                .absolute()
+                .bottom(px(TERMINAL_HIGHLIGHT_POPOVER_BOTTOM))
+                .w(px(TERMINAL_OPTIONS_POPOVER_WIDTH))
+                .rounded(px(self.tokens.radii.lg))
+                .border_1()
+                .border_color(rgb(theme.border))
+                .bg(rgba((theme.bg_elevated << 8) | 0xf7))
+                .shadow_lg()
+                .p(px(8.0))
+                .text_size(px(12.0));
+            if let Some(left) = anchor_left {
+                popover.left(px(left))
+            } else {
+                popover.right(px(12.0))
+            }
+        })
+        .child(
+            div()
+                .px(px(4.0))
+                .py(px(4.0))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .h(px(24.0))
+                        .px(px(6.0))
+                        .rounded(px(self.tokens.radii.sm))
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .cursor_pointer()
+                        .text_size(px(12.0))
+                        .text_color(rgb(theme.text_muted))
+                        .hover(|btn| {
+                            btn.bg(rgba((theme.bg_hover << 8) | 0xb3))
+                                .text_color(rgb(theme.text))
+                        })
+                        .child(Self::render_lucide_icon(
+                            LucideIcon::ChevronLeft,
+                            13.0,
+                            rgb(theme.text_muted),
+                        ))
+                        .child(self.i18n.t("terminal.view_menu.back"))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            self.listener(OptionsAction::Page(TerminalOptionsPopoverPage::Main)),
+                        ),
+                )
+                .child(
+                    div()
+                        .px(px(4.0))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rgb(theme.text))
+                        .child(self.i18n.t("terminal.command_selection.encoding_submenu")),
+                ),
+        )
+        .child((self.separator)())
+        .child(choices)
         .into_any_element()
     }
 

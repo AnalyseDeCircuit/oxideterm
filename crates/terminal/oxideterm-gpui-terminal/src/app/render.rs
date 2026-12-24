@@ -2987,12 +2987,6 @@ impl TerminalPane {
             let copy_edit_label = labels.copy_edit_submenu.clone();
             let commands_label = labels.commands_submenu.clone();
             let session_view_label = labels.session_view_submenu.clone();
-            let supports_encoding = self.supports_encoding_switch();
-            let encoding_submenu_label = format!(
-                "{} ({})",
-                labels.encoding_submenu,
-                self.preferences.terminal_encoding.display_name()
-            );
             let can_open_shell_ide = self.can_open_shell_ide();
             let has_link = menu.link.is_some();
 
@@ -3010,9 +3004,6 @@ impl TerminalPane {
                     clear_screen_shortcut.as_deref(),
                 ),
             ];
-            if supports_encoding {
-                label_rows.push((encoding_submenu_label.as_str(), None));
-            }
             if has_link {
                 label_rows.push((open_link_label.as_str(), None));
             }
@@ -3030,8 +3021,7 @@ impl TerminalPane {
             let margin = 8.0;
             let rh = context_menu_item_height_estimate(tokens);
             let sep = context_menu_separator_height_estimate(tokens);
-            let main_row_count =
-                (if has_link { 10 } else { 9 }) + usize::from(supports_encoding);
+            let main_row_count = if has_link { 10 } else { 9 };
             let main_sep_count = if has_link { 3 } else { 2 };
             let main_height = (main_row_count as f32 * rh
                 + main_sep_count as f32 * sep
@@ -3049,9 +3039,7 @@ impl TerminalPane {
             clamped_main_position = Some(point(px(main_placement.x), px(main_placement.y)));
 
             let link_offset = if has_link { rh + sep } else { 0.0 };
-            let active_submenu = menu.active_submenu.filter(|kind| {
-                supports_encoding || *kind != TerminalContextSubmenu::Encoding
-            });
+            let active_submenu = menu.active_submenu;
 
             if menu_visible && let Some(kind) = active_submenu {
                 let trigger_offset_y = tokens.metrics.ui_menu_padding
@@ -3060,7 +3048,6 @@ impl TerminalPane {
                         TerminalContextSubmenu::CopyEdit => 3.0 * rh,
                         TerminalContextSubmenu::Commands => 4.0 * rh + sep + 2.0 * rh,
                         TerminalContextSubmenu::SessionView => 4.0 * rh + sep + 3.0 * rh,
-                        TerminalContextSubmenu::Encoding => 4.0 * rh + sep + 4.0 * rh,
                     };
 
                 let (sub_width, sub_row_count, sub_sep_count, sub_content) = match kind {
@@ -3405,23 +3392,6 @@ impl TerminalPane {
                             });
                         (w, row_count, sep_count, el)
                     }
-                    TerminalContextSubmenu::Encoding => {
-                        let w = oxideterm_gpui_ui::estimate_menu_width(
-                            tokens,
-                            180.0,
-                            260.0,
-                            true,
-                            TERMINAL_ENCODINGS.iter().map(|e| e.display_name()),
-                        )
-                        .min((vw - 2.0 * margin).max(1.0));
-                        let el = context_menu_sub_content(tokens).w(px(w)).children(
-                            TERMINAL_ENCODINGS
-                                .iter()
-                                .copied()
-                                .map(|encoding| self.render_terminal_encoding_menu_item(encoding, cx)),
-                        );
-                        (w, TERMINAL_ENCODINGS.len(), 0usize, el)
-                    }
                 };
 
                 let sub_height = (sub_row_count as f32 * rh
@@ -3568,16 +3538,7 @@ edit:Some(self.render_terminal_context_submenu_trigger(
                         TerminalContextSubmenu::SessionView,
                         active_submenu == Some(TerminalContextSubmenu::SessionView),
                         cx,
-                    ).into_any_element()),encoding:supports_encoding.then(|| {
-                        self.render_terminal_context_submenu_trigger(
-                            "terminal-menu-sub-encoding",
-                            "lucide/file-code.svg",
-                            encoding_submenu_label,
-                            TerminalContextSubmenu::Encoding,
-                            active_submenu == Some(TerminalContextSubmenu::Encoding),
-                            cx,
-                        )
-                    }),clear:wrap_clear_submenu(
+                    ).into_any_element()),clear:wrap_clear_submenu(
                         "terminal-menu-clear",
                         self.render_terminal_context_menu_item_with_shortcut(
                             "lucide/rotate-ccw.svg",

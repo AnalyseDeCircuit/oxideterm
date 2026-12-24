@@ -326,6 +326,11 @@ impl WorkspaceApp {
 
     pub(super) fn render_terminal_options_popover(&self, cx: &mut Context<Self>) -> AnyElement {
         let highlight = self.terminal_options.page == TerminalOptionsPopoverPage::Highlight;
+        let encoding = self.active_pane(cx).and_then(|pane| {
+            let pane = pane.read(cx);
+            pane.supports_encoding_switch()
+                .then(|| pane.terminal_encoding())
+        });
         let workspace = cx.weak_entity();
         OptionsMenu {
             tokens: self.tokens,
@@ -340,6 +345,7 @@ impl WorkspaceApp {
                 .map(|a| a.bounds.right().into()),
             timestamps: !highlight && self.active_terminal_timestamps_enabled(cx),
             long_line: !highlight && self.active_terminal_long_line_view_enabled(cx),
+            encoding: (!highlight).then_some(encoding).flatten(),
             remote: !highlight && self.active_ssh_terminal_node_id(cx).is_some(),
             pending: !highlight && self.remote_shell_integration_pending(cx),
             saved: highlight && self.active_terminal_saved_profile_id(cx).is_some(),
@@ -367,6 +373,12 @@ impl WorkspaceApp {
         match action {
             OptionsAction::Timestamps => self.toggle_active_terminal_timestamps(cx),
             OptionsAction::LongLine => self.toggle_active_terminal_long_line_view(cx),
+            OptionsAction::Encoding(encoding) => {
+                if let Some(pane) = self.active_pane(cx) {
+                    pane.update(cx, |pane, cx| pane.set_session_encoding(encoding, cx));
+                }
+                cx.notify();
+            }
             OptionsAction::Page(page) => {
                 self.terminal_options.page = page;
                 cx.notify();

@@ -742,7 +742,6 @@ pub(crate) enum TerminalContextSubmenu {
     CopyEdit,
     Commands,
     SessionView,
-    Encoding,
 }
 
 #[derive(Clone, Debug)]
