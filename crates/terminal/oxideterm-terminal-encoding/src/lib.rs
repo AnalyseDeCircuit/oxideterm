@@ -272,12 +272,27 @@ impl EncodingMismatchDetector {
         &mut self,
         bytes: &'a [u8],
     ) -> (Option<EncodingHint>, Option<&'a str>) {
+        self.observe_with_text(bytes, None)
+    }
+
+    /// A transport proof cannot cross a transform or an incomplete scalar.
+    /// Keep counting valid traffic so late mixed encodings still use the
+    /// same sample, byte ratio and hint thresholds.
+    pub fn observe_with_text<'a>(
+        &mut self,
+        bytes: &'a [u8],
+        text: Option<&'a str>,
+    ) -> (Option<EncodingHint>, Option<&'a str>) {
+        let text = text.filter(|s| std::ptr::eq(s.as_bytes(), bytes) && self.incomplete_len == 0);
         if !self.enabled || self.emitted || bytes.is_empty() {
-            return (None, None);
+            return (None, text);
         }
 
         self.observed_bytes = self.observed_bytes.saturating_add(bytes.len());
-        let (invalid, valid) = self.invalid_utf8_bytes(bytes);
+        let (invalid, valid) = match text {
+            Some(s) => (0, Some(s)),
+            None => self.invalid_utf8_bytes(bytes),
+        };
         self.invalid_bytes = self.invalid_bytes.saturating_add(invalid);
         let remaining = Self::MAX_SAMPLE_BYTES.saturating_sub(self.sample.len());
         self.sample
@@ -610,6 +625,18 @@ mod tests {
                 .unwrap_or_else(|| panic!("GBK in {chunk_len}-byte reads"));
             assert!(hint.suggestions.contains(&TerminalEncoding::Gbk));
         }
+
+        // A proof from a different (e.g. pre-plugin) buffer cannot authorize
+        // invalid data, nor may early ASCII stop detection of a later switch.
+        let mut switched = EncodingMismatchDetector::new(TerminalEncoding::Utf8);
+        let ascii = "ordinary output\r\n";
+        assert_eq!(
+            switched.observe_with_text(ascii.as_bytes(), Some(ascii)).1,
+            Some(ascii)
+        );
+        let (hint, proof) = switched.observe_with_text(&gbk, Some(ascii));
+        assert!(proof.is_none());
+        assert!(hint.unwrap().suggestions.contains(&TerminalEncoding::Gbk));
 
         // A cut-off sequence that the next read doesn't complete is still invalid.
         let mut detector = EncodingMismatchDetector::new(TerminalEncoding::Utf8);

@@ -248,9 +248,36 @@ impl ModemDetectionScope {
 }
 
 #[derive(Default)]
-struct PlainBlock {
+struct PlainBlock<'a> {
+    ascii: bool,
+    valid: Option<&'a str>,
     csi: bool,
+    private_or_partial: bool,
     first_crc: Option<usize>,
+}
+
+/// Valid UTF-8 from an unchanged block; any ESC in it introduces CSI.
+#[derive(Clone, Copy)]
+pub struct ScannedText<'a> {
+    text: &'a str,
+    ascii: bool,
+    csi: bool,
+    private_or_partial: bool,
+}
+
+impl<'a> ScannedText<'a> {
+    pub fn text(self) -> &'a str {
+        self.text
+    }
+    pub fn ascii(self) -> bool {
+        self.ascii
+    }
+    pub fn has_csi(self) -> bool {
+        self.csi
+    }
+    pub fn private_or_partial(self) -> bool {
+        self.private_or_partial
+    }
 }
 
 // Keep the common loop to a single byte classification. UTF-8 tails and
@@ -267,7 +294,6 @@ const PROBE_BYTES: [bool; 256] = {
                 | 0x9d
                 | 0x9f
                 | crate::zmodem::ZPAD
-                | crate::xymodem::WANT_CRC
                 | crate::xymodem::NAK
                 | crate::xymodem::SOH
                 | crate::xymodem::STX
@@ -277,15 +303,116 @@ const PROBE_BYTES: [bool; 256] = {
     table
 };
 
+// Before validation every high byte must reach the UTF-8 state machine.
+// After validation the raw C1 marker values can only be continuations.
+#[inline]
+fn skip_vectors<const VALID: bool>(bytes: &[u8], marker: u8) -> usize {
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    let used = if bytes.len() >= 32 && std::is_x86_feature_detected!("avx2") {
+        // SAFETY: the feature check covers the whole loop.
+        let n = unsafe { avx2_prefix::<VALID>(bytes, marker) };
+        if bytes.len() - n >= 32 {
+            return n;
+        }
+        n
+    } else {
+        0
+    };
+    #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2")))]
+    let used = 0;
+
+    #[cfg(any(
+        all(target_arch = "aarch64", target_feature = "neon"),
+        all(target_arch = "x86_64", target_feature = "sse2")
+    ))]
+    let used = {
+        let mut offset = used;
+        for block in bytes[used..].chunks_exact(16) {
+            #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+            // SAFETY: NEON is enabled and the complete unaligned vector is readable.
+            let stop = unsafe {
+                use std::arch::aarch64::*;
+                let v = vld1q_u8(block.as_ptr());
+                let eq = |x| vceqq_u8(v, vdupq_n_u8(x));
+                let controls = vorrq_u8(vorrq_u8(eq(1), eq(2)), vorrq_u8(eq(0x15), eq(0x1b)));
+                let hits = vorrq_u8(controls, vorrq_u8(eq(b'*'), eq(marker)));
+                vmaxvq_u8(if VALID { hits } else { vorrq_u8(hits, v) }) >= 128
+            };
+            #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+            // SAFETY: SSE2 is enabled and the load stays inside the chunk.
+            let stop = unsafe {
+                use std::arch::x86_64::*;
+                let v = _mm_loadu_si128(block.as_ptr().cast());
+                let eq = |x: u8| _mm_cmpeq_epi8(v, _mm_set1_epi8(x as i8));
+                let or = _mm_or_si128;
+                let controls = or(or(eq(1), eq(2)), or(eq(0x15), eq(0x1b)));
+                let hits = or(controls, or(eq(b'*'), eq(marker)));
+                _mm_movemask_epi8(if VALID { hits } else { or(hits, v) }) != 0
+            };
+            if stop {
+                return offset;
+            }
+            offset += 16;
+        }
+        offset
+    };
+    used + swar_prefix::<VALID>(&bytes[used..], marker)
+}
+
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+#[target_feature(enable = "avx2")]
+unsafe fn avx2_prefix<const VALID: bool>(bytes: &[u8], marker: u8) -> usize {
+    use std::arch::x86_64::*;
+    let mut used = 0;
+    for block in bytes.chunks_exact(32) {
+        // SAFETY: the caller checked AVX2 and each chunk contains 32 readable bytes.
+        let v = unsafe { _mm256_loadu_si256(block.as_ptr().cast()) };
+        let eq = |x: u8| _mm256_cmpeq_epi8(v, _mm256_set1_epi8(x as i8));
+        let or = _mm256_or_si256;
+        let controls = or(or(eq(1), eq(2)), or(eq(0x15), eq(0x1b)));
+        let hits = or(controls, or(eq(b'*'), eq(marker)));
+        let mask = _mm256_movemask_epi8(if VALID { hits } else { or(hits, v) }) as u32;
+        if mask != 0 {
+            return used + mask.trailing_zeros() as usize;
+        }
+        used += 32;
+    }
+    used
+}
+
+// Portable eight-lane probe, also used for the last short vector on native hosts.
+#[inline]
+fn swar_prefix<const VALID: bool>(bytes: &[u8], marker: u8) -> usize {
+    const ONES: u64 = u64::from_ne_bytes([1; 8]);
+    const HIGH: u64 = ONES << 7;
+    let mut used = 0;
+    for &chunk in bytes.as_chunks::<8>().0 {
+        let word = u64::from_ne_bytes(chunk);
+        let hits = |byte: u8| {
+            let x = word ^ (u64::from(byte) * ONES);
+            x.wrapping_sub(ONES) & !x
+        };
+        let flags = hits(1) | hits(2) | hits(0x15) | hits(0x1b) | hits(b'*') | hits(marker);
+        if (flags | if VALID { 0 } else { word }) & HIGH != 0 {
+            break;
+        }
+        used += 8;
+    }
+    used
+}
+
 impl ModemConsumer {
     // The fast probe is transactional. An ambiguous byte restarts in the
     // stateful detector with the original UTF-8 and control-string state.
-    fn plain_block(&mut self, bytes: &[u8]) -> Option<PlainBlock> {
+    fn plain_block<'a>(&mut self, bytes: &'a [u8]) -> Option<PlainBlock<'a>> {
         if !matches!(self.detection_scope.state, ControlState::Ground) {
             return None;
         }
         let mut tail = self.detection_scope.utf8_remaining;
-        let mut block = PlainBlock::default();
+        let mut block = PlainBlock {
+            ascii: tail == 0,
+            ..Default::default()
+        };
         let mut rest = bytes;
         while !rest.is_empty() {
             while tail != 0 {
@@ -300,10 +427,40 @@ impl ModemConsumer {
                 tail -= 1;
                 rest = remaining;
             }
-            let Some(pos) = rest.iter().position(|&byte| PROBE_BYTES[byte as usize]) else {
+            let valid = block.valid.is_some();
+            // Only the first CRC request is meaningful in a single read. After
+            // it, duplicate the pad sentinel instead of stopping on every C.
+            let marker = if block.first_crc.is_none() {
+                crate::xymodem::WANT_CRC
+            } else {
+                crate::zmodem::ZPAD
+            };
+            let skip = if valid {
+                skip_vectors::<true>(rest, marker)
+            } else {
+                skip_vectors::<false>(rest, marker)
+            };
+            rest = &rest[skip..];
+            let Some(pos) = rest.iter().position(|&b| {
+                if b.is_ascii() {
+                    b == marker || PROBE_BYTES[b as usize]
+                } else {
+                    !valid
+                }
+            }) else {
                 break;
             };
             let byte = rest[pos];
+            if block.ascii && !byte.is_ascii() {
+                block.ascii = false;
+                // Validate once at the first high byte. On success neither
+                // the modem nor the downstream detector needs a scalar walk.
+                block.valid = simdutf8::basic::from_utf8(bytes).ok();
+                if block.valid.is_some() {
+                    rest = &rest[pos..];
+                    continue;
+                }
+            }
             rest = &rest[pos + 1..];
             match byte {
                 0xc2..=0xdf => tail = 1,
@@ -311,6 +468,9 @@ impl ModemConsumer {
                 0xf0..=0xf4 => tail = 3,
                 0x1b if rest.first() == Some(&b'[') => {
                     block.csi = true;
+                    // Private CSI can begin a synchronized update. A trailing
+                    // introducer must let ingress decide using the next read.
+                    block.private_or_partial |= matches!(rest.get(1), None | Some(b'?'));
                     rest = &rest[1..];
                 }
                 crate::xymodem::WANT_CRC => {
@@ -323,6 +483,7 @@ impl ModemConsumer {
                         rest.first(),
                         None | Some(&crate::zmodem::ZPAD) | Some(&crate::zmodem::ZDLE)
                     ) => {}
+                _ if !byte.is_ascii() && !PROBE_BYTES[byte as usize] => {}
                 _ => return None,
             }
         }
@@ -459,14 +620,14 @@ impl ModemConsumer {
     }
 
     fn process_server_output_at(&mut self, bytes: &[u8], now: Instant) -> Vec<ModemConsumerEvent> {
-        self.filter_output_at(bytes, now, &mut false)
+        self.filter_output_at(bytes, now, &mut None)
             .unwrap_or_else(|| vec![ModemConsumerEvent::WriteTerminal(bytes.to_vec())])
     }
 
     /// None passes the original slice through without allocating an event or payload.
     /// Buffered bytes, protocol transitions and acknowledgments always use ordered events.
     pub fn filter_output(&mut self, bytes: &[u8]) -> Option<Vec<ModemConsumerEvent>> {
-        self.filter_output_at(bytes, Instant::now(), &mut false)
+        self.filter_output_at(bytes, Instant::now(), &mut None)
     }
 
     /// The hint only covers unchanged input: every ESC is followed by '['.
@@ -475,17 +636,39 @@ impl ModemConsumer {
         &mut self,
         bytes: &[u8],
     ) -> (Option<Vec<ModemConsumerEvent>>, bool) {
-        let mut csi_only = false;
-        let events = self.filter_output_at(bytes, Instant::now(), &mut csi_only);
-        let passthrough = events.is_none() && csi_only;
+        let (events, passthrough, _) = self.filter_with_text_hint(bytes);
         (events, passthrough)
     }
 
-    fn filter_output_at(
+    /// The text proof is valid only for the exact unchanged input slice.
+    pub fn filter_with_text_hint<'a>(
         &mut self,
-        bytes: &[u8],
+        bytes: &'a [u8],
+    ) -> (Option<Vec<ModemConsumerEvent>>, bool, Option<&'a str>) {
+        let (events, passthrough, scan) = self.filter_with_scan(bytes);
+        (events, passthrough, scan.map(ScannedText::text))
+    }
+
+    pub fn filter_with_scan<'a>(
+        &mut self,
+        bytes: &'a [u8],
+    ) -> (
+        Option<Vec<ModemConsumerEvent>>,
+        bool,
+        Option<ScannedText<'a>>,
+    ) {
+        let mut plain = None;
+        let events = self.filter_output_at(bytes, Instant::now(), &mut plain);
+        let passthrough = events.is_none() && plain.is_some();
+        let text = if passthrough { plain.flatten() } else { None };
+        (events, passthrough, text)
+    }
+
+    fn filter_output_at<'a>(
+        &mut self,
+        bytes: &'a [u8],
         now: Instant,
-        csi_only: &mut bool,
+        csi_only: &mut Option<Option<ScannedText<'a>>>,
     ) -> Option<Vec<ModemConsumerEvent>> {
         let mut events = self.flush_expired_plain_output_at(now);
         let mut rest = bytes;
@@ -525,11 +708,11 @@ impl ModemConsumer {
         Some(events)
     }
 
-    fn process_server_output_inner(
+    fn process_server_output_inner<'a>(
         &mut self,
-        bytes: &[u8],
+        bytes: &'a [u8],
         now: Instant,
-        csi_only: &mut bool,
+        csi_only: &mut Option<Option<ScannedText<'a>>>,
     ) -> Option<Vec<ModemConsumerEvent>> {
         if bytes.is_empty() {
             return Some(Vec::new());
@@ -548,7 +731,21 @@ impl ModemConsumer {
         } else {
             None
         };
-        *csi_only = plain.is_some();
+        *csi_only = plain.as_ref().map(|block| {
+            let text = if block.ascii {
+                // SAFETY: every scalar and SIMD lane was checked for the high bit;
+                // the only skipped byte is the ASCII '[' of a CSI introducer.
+                unsafe { std::str::from_utf8_unchecked(bytes) }
+            } else {
+                block.valid?
+            };
+            Some(ScannedText {
+                text,
+                ascii: block.ascii,
+                csi: block.csi,
+                private_or_partial: block.private_or_partial,
+            })
+        });
         let masked_bytes = if plain.is_some() {
             Cow::Borrowed(bytes)
         } else {
@@ -1393,6 +1590,37 @@ mod tests {
 
     #[test]
     fn zmodem_detection_survives_ordinary_output_fast_path() {
+        // Exercise both vector edges and the scalar tail. A missed non-ASCII
+        // byte would incorrectly authorize an unchecked string conversion.
+        for offset in [0, 7, 8, 15, 16, 31, 32, 63] {
+            for byte in 0x80..=0xff {
+                let mut bytes = [b'a'; 64];
+                bytes[offset] = byte;
+                assert!(
+                    !ModemConsumer::new()
+                        .plain_block(&bytes)
+                        .is_some_and(|block| block.ascii || block.valid.is_some())
+                );
+            }
+            let mut consumer = ModemConsumer::new();
+            // Exercise the portable tail on native SIMD hosts as well.
+            let mut tail = *b"aaaaaaaa";
+            tail[offset % 8] = 0x80;
+            assert!(consumer.filter_with_text_hint(&tail).2.is_none());
+            let mut consumer = ModemConsumer::new();
+            let mixed = format!("{}一\u{440}\x1b[31m远程\x1b[0m\r\n", "x".repeat(offset));
+            let (events, passthrough, text) = consumer.filter_with_text_hint(mixed.as_bytes());
+            assert!(events.is_none() && passthrough);
+            assert_eq!(text, Some(mixed.as_str()));
+            let mut split = vec![b'x'; offset];
+            split.push(0xe4);
+            let _ = consumer.filter_with_text_hint(&split);
+            // A continuation that looks like DCS must not swallow the later header.
+            assert!(consumer.filter_with_text_hint(&[0x90, 0x80]).1);
+            let header = encode_hex_header(ZFrameType::ZrqInit, position_header(0), true);
+            assert!(consumer.process_server_output(&header).iter().any(|event|
+                matches!(event, ModemConsumerEvent::TransferStarted(request) if request.protocol == DetectedModemProtocol::Zmodem)));
+        }
         let mut consumer = ModemConsumer::new();
         assert!(
             consumer
@@ -1405,7 +1633,15 @@ mod tests {
         assert!(!consumer.filter_with_csi_hint(b"00p\x1b\\").1);
         let mut consumer = ModemConsumer::new();
         let colored = "\x1b[32m中文 C 📦\x1b[0m\r\n".as_bytes();
-        assert!(consumer.filter_output(colored).is_none());
+        let (events, _, scan) = consumer.filter_with_scan(colored);
+        assert!(events.is_none());
+        let scan = scan.unwrap();
+        assert_eq!(scan.text().as_bytes(), colored);
+        assert!(scan.has_csi() && !scan.ascii() && !scan.private_or_partial());
+        for bytes in [b"\x1b[".as_slice(), b"\x1b[?20", b"\x1b[?2026h"] {
+            let (_, _, scan) = ModemConsumer::new().filter_with_scan(bytes);
+            assert!(scan.unwrap().private_or_partial());
+        }
         assert_eq!(
             consumer.command_history(),
             " [32m中文 C 📦 [0m\r\n".as_bytes()
@@ -1570,6 +1806,12 @@ mod tests {
                 .any(|event| matches!(event, ModemConsumerEvent::TransferStarted(_)))
         );
         assert!(consumer.active_transfer().is_none());
+        let mut output = b"CACHE CONFIG CHECK COMPLETE\r\n".repeat(4);
+        let prefix = output.clone();
+        output.extend_from_slice(SZ_HEADER);
+        let events = consumer.process_server_output(&output);
+        assert_eq!(terminal_bytes(&events), prefix);
+        assert_eq!(consumer.finish_transfer(), SZ_HEADER);
     }
 
     #[test]

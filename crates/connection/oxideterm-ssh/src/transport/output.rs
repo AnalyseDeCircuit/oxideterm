@@ -1,5 +1,6 @@
 struct SshOutputBatcher {
-    pending: Vec<u8>,
+    single: Option<bytes::Bytes>,
+    pending: bytes::BytesMut,
     flush_deadline: Option<Instant>,
     interactive_until: Option<Instant>,
 }
@@ -7,7 +8,8 @@ struct SshOutputBatcher {
 impl SshOutputBatcher {
     fn new() -> Self {
         Self {
-            pending: Vec::new(),
+            single: None,
+            pending: bytes::BytesMut::new(),
             flush_deadline: None,
             interactive_until: None,
         }
@@ -22,41 +24,55 @@ impl SshOutputBatcher {
     fn push(&mut self, bytes: &[u8]) -> bool {
         // Transport bytes can belong to a binary protocol. Text decoders own
         // incomplete characters only after protocol consumers release display data.
-        if self.pending.is_empty() {
-            self.pending = bytes.to_vec();
-        } else {
-            self.pending.extend_from_slice(bytes);
+        let first = self.single.take();
+        let additional = first.as_ref().map_or(0, bytes::Bytes::len) + bytes.len();
+        if self.pending.capacity() < additional {
+            // Allocate lazily for coalesced packets, not for every idle shell.
+            let capacity = if self.pending.is_empty() { additional.max(4096) } else { additional };
+            self.pending.reserve(capacity);
         }
+        if let Some(first) = first {
+            self.pending.extend_from_slice(&first);
+        }
+        self.pending.extend_from_slice(bytes);
         self.refresh_deadline();
         self.pending.len() >= SSH_OUTPUT_BATCH_MAX_BYTES
     }
 
-    // Keep the channel allocation only when it can be published immediately.
-    // A pending prefix always wins, including input/response barriers.
+    fn is_empty(&self) -> bool {
+        self.single.is_none() && self.pending.is_empty()
+    }
+
+    // An isolated packet already owns its storage. Copy only when a second
+    // packet arrives before its deadline, preserving the pending prefix.
     fn push_channel(&mut self, data: bytes::Bytes, flush: bool) -> Option<bytes::Bytes> {
-        if self.pending.is_empty() && data.len() >= SSH_OUTPUT_BATCH_MAX_BYTES {
-            return Some(data);
+        if data.is_empty() {
+            return if flush { self.take_flush() } else { None };
+        }
+        if self.is_empty() {
+            if flush || data.len() >= SSH_OUTPUT_BATCH_MAX_BYTES {
+                return Some(data);
+            }
+            self.single = Some(data);
+            self.refresh_deadline();
+            return None;
         }
         if self.push(&data) || flush { self.take_flush() } else { None }
     }
 
     fn flush_due(&self) -> Option<Instant> {
-        (!self.pending.is_empty())
-            .then_some(self.flush_deadline?)
-            .or(None)
+        self.flush_deadline
     }
 
     fn take_flush(&mut self) -> Option<bytes::Bytes> {
-        if self.pending.is_empty() {
-            self.flush_deadline = None;
-            return None;
-        }
         self.flush_deadline = None;
-        Some(std::mem::take(&mut self.pending).into())
+        self.single.take().or_else(|| {
+            (!self.pending.is_empty()).then(|| self.pending.split().freeze())
+        })
     }
 
     fn refresh_deadline(&mut self) {
-        if self.pending.is_empty() {
+        if self.is_empty() {
             self.flush_deadline = None;
             return;
         }
@@ -156,6 +172,15 @@ mod tests {
         let data = bytes::Bytes::from(vec![0xfe; SSH_OUTPUT_BATCH_MAX_BYTES]);
         let direct = batcher.push_channel(data.clone(), false).unwrap();
         assert_eq!(direct.as_ptr(), data.as_ptr());
+        let small = bytes::Bytes::from_static(b"echo");
+        assert!(batcher.push_channel(small.clone(), false).is_none());
+        assert_eq!(batcher.take_flush().unwrap().as_ptr(), small.as_ptr());
+        assert!(batcher.push_channel(small.clone(), false).is_none());
+        let held = batcher.push_channel(bytes::Bytes::from_static(b" one"), true).unwrap();
+        assert!(batcher.push_channel(small, false).is_none());
+        let next = batcher.push_channel(bytes::Bytes::from_static(b" two"), true).unwrap();
+        assert_eq!(&held[..], b"echo one");
+        assert_eq!(&next[..], b"echo two");
         assert!(batcher.push_channel(bytes::Bytes::from_static(b"head"), false).is_none());
         let joined = batcher.push_channel(data.clone(), false).unwrap();
         assert_eq!(&joined[..4], b"head");

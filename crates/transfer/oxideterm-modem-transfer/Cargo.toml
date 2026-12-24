@@ -12,6 +12,7 @@ default = []
 bench = []
 
 [dependencies]
+simdutf8 = "0.1.5"
 thiserror.workspace = true
 
 [dev-dependencies]

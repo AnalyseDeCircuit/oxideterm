@@ -2270,7 +2270,7 @@ impl SshTransportClient {
             }
             // One pending batch keeps output bounded while the task continues
             // servicing input and close on this same terminal channel.
-            let mut pending_output: Option<std::pin::Pin<Box<_>>> = None;
+            let mut pending_output = std::pin::pin!(None);
             let mut remote_closed = false;
             let mut cancelled = false;
             loop {
@@ -2281,12 +2281,12 @@ impl SshTransportClient {
                 tokio::select! {
                     _ = shutdown.cancelled() => { cancelled = true; let _ = channel.eof().await; break; },
                     sent = async {
-                        match &mut pending_output {
+                        match pending_output.as_mut().as_pin_mut() {
                             Some(send) => send.await,
                             None => std::future::pending::<Result<(), bytes::Bytes>>().await,
                         }
                     } => {
-                        pending_output = None;
+                        pending_output.set(None);
                         if sent.is_err() {
                             cancelled = true;
                             break;
@@ -2300,7 +2300,7 @@ impl SshTransportClient {
                         }
                     }, if pending_output.is_none() && !remote_closed => {
                         if let Some(bytes) = output_batcher.take_flush() {
-                            pending_output = Some(Box::pin(output_tx.send(bytes)));
+                            pending_output.set(Some(output_tx.send(bytes)));
                         }
                     }
                     command = command_rx.recv() => {
@@ -2327,7 +2327,7 @@ impl SshTransportClient {
                                     Some((token, guard)) => (token, Some(guard)),
                                     None => (shutdown.clone(), None),
                                 };
-                                if guard.is_some() && (pending_output.is_some() || !output_batcher.pending.is_empty()) {
+                                if guard.is_some() && (pending_output.is_some() || !output_batcher.is_empty()) {
                                     completed(Rejected);
                                     continue;
                                 }
@@ -2342,14 +2342,14 @@ impl SshTransportClient {
                                     };
                                     if writable == 0 {
                                         if offset == 0 && guard.is_some() { break; }
-                                        if let Some(send) = pending_output.as_mut() {
+                                        if let Some(send) = pending_output.as_mut().as_pin_mut() {
                                             let sent = tokio::select! {
                                                 biased;
                                                 _ = shutdown.cancelled() => break,
                                                 _ = token.cancelled() => break,
                                                 sent = send => sent,
                                             };
-                                            pending_output = None;
+                                            pending_output.set(None);
                                             if sent.is_err() { break; }
                                         }
                                         let message = tokio::select! {
@@ -2362,7 +2362,7 @@ impl SshTransportClient {
                                             None | Some(ChannelMsg::Eof | ChannelMsg::Close) => remote_closed = true,
                                             Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, ext: 1 }) => {
                                                 if let Some(bytes) = output_batcher.push_channel(data, true) {
-                                                    pending_output = Some(Box::pin(output_tx.send(bytes)));
+                                                    pending_output.set(Some(output_tx.send(bytes)));
                                                 }
                                             }
                                             _ => {}
@@ -2417,13 +2417,13 @@ impl SshTransportClient {
                         match message {
                             Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, ext: 1 }) => {
                                 if let Some(bytes) = output_batcher.push_channel(data, false) {
-                                    pending_output = Some(Box::pin(output_tx.send(bytes)));
+                                    pending_output.set(Some(output_tx.send(bytes)));
                                 }
                             }
                             None | Some(ChannelMsg::Eof | ChannelMsg::Close) => {
                                 remote_closed = true;
                                 if let Some(bytes) = output_batcher.take_flush() {
-                                    pending_output = Some(Box::pin(output_tx.send(bytes)));
+                                    pending_output.set(Some(output_tx.send(bytes)));
                                 }
                             }
                             _ => {}
@@ -2431,7 +2431,7 @@ impl SshTransportClient {
                     }
                 }
             }
-            drop(pending_output);
+            pending_output.set(None);
             // EOF alone leaves the server session allocated. Close only this
             // consumer channel; other consumers retain the shared transport.
             let _ = channel.close().await;
