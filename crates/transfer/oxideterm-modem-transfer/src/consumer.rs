@@ -157,112 +157,170 @@ impl ModemDetectionScope {
     fn mask_control_strings<'a>(&mut self, bytes: &'a [u8]) -> Cow<'a, [u8]> {
         // Spaces preserve text-token boundaries without allowing binary image
         // payload bytes to participate in modem marker or command detection.
-        const MASKED_BYTE: u8 = b' ';
-
-        if self.is_ground()
-            && !bytes
-                .iter()
-                .any(|byte| matches!(*byte, 0x1b | 0x90 | 0x9d | 0x9f | 0xc2..=0xf4))
-        {
-            return Cow::Borrowed(bytes);
+        let mut masked = Cow::Borrowed(bytes);
+        for (index, &byte) in bytes.iter().enumerate() {
+            let next = self.mask_byte(byte);
+            if next != byte {
+                masked.to_mut()[index] = next;
+            }
         }
-
-        Cow::Owned(
-            bytes
-                .iter()
-                .map(|byte| {
-                    let byte = *byte;
-                    // UTF-8 continuation bytes can alias both C1 openers and ST.
-                    if self.utf8_remaining > 0 && (0x80..=0xbf).contains(&byte) {
-                        self.utf8_remaining -= 1;
-                        return if matches!(self.state, ControlState::ControlString { .. }) {
-                            MASKED_BYTE
-                        } else {
-                            byte
-                        };
-                    }
-                    self.utf8_remaining = match byte {
-                        0xc2..=0xdf => 1,
-                        0xe0..=0xef => 2,
-                        0xf0..=0xf4 => 3,
-                        _ => 0,
-                    };
-                    if matches!(byte, 0x18 | 0x1a) {
-                        self.state = ControlState::Ground;
-                        return byte;
-                    }
-                    match self.state {
-                        ControlState::Ground => match byte {
-                            0x1b => {
-                                self.state = ControlState::Escape;
-                                MASKED_BYTE
-                            }
-                            0x90 => {
-                                self.state =
-                                    ControlState::control_string(TerminalControlStringKind::Dcs);
-                                MASKED_BYTE
-                            }
-                            0x9d => {
-                                self.state =
-                                    ControlState::control_string(TerminalControlStringKind::Osc);
-                                MASKED_BYTE
-                            }
-                            0x9f => {
-                                self.state =
-                                    ControlState::control_string(TerminalControlStringKind::Apc);
-                                MASKED_BYTE
-                            }
-                            _ => byte,
-                        },
-                        ControlState::Escape => match byte {
-                            b']' => {
-                                self.state =
-                                    ControlState::control_string(TerminalControlStringKind::Osc);
-                                MASKED_BYTE
-                            }
-                            b'P' => {
-                                self.state =
-                                    ControlState::control_string(TerminalControlStringKind::Dcs);
-                                MASKED_BYTE
-                            }
-                            b'_' => {
-                                self.state =
-                                    ControlState::control_string(TerminalControlStringKind::Apc);
-                                MASKED_BYTE
-                            }
-                            0x1b => MASKED_BYTE,
-                            _ => {
-                                self.state = ControlState::Ground;
-                                byte
-                            }
-                        },
-                        ControlState::ControlString {
-                            kind,
-                            escape_pending,
-                        } => {
-                            let terminated_by_bel =
-                                kind == TerminalControlStringKind::Osc && byte == 0x07;
-                            if terminated_by_bel
-                                || byte == 0x9c
-                                || (escape_pending && byte == b'\\')
-                            {
-                                self.state = ControlState::Ground;
-                            } else {
-                                self.state = ControlState::ControlString {
-                                    kind,
-                                    escape_pending: byte == 0x1b,
-                                };
-                            }
-                            MASKED_BYTE
-                        }
-                    }
-                })
-                .collect(),
-        )
+        masked
     }
 
-    fn is_ground(&self) -> bool {
-        self.state == ControlState::Ground && self.utf8_remaining == 0
+    #[inline]
+    fn mask_byte(&mut self, byte: u8) -> u8 {
+        const MASKED_BYTE: u8 = b' ';
+        // UTF-8 continuation bytes can alias both C1 openers and ST.
+        if self.utf8_remaining > 0 && (0x80..=0xbf).contains(&byte) {
+            self.utf8_remaining -= 1;
+            return if matches!(self.state, ControlState::ControlString { .. }) {
+                MASKED_BYTE
+            } else {
+                byte
+            };
+        }
+        self.utf8_remaining = match byte {
+            0xc2..=0xdf => 1,
+            0xe0..=0xef => 2,
+            0xf0..=0xf4 => 3,
+            _ => 0,
+        };
+        if matches!(byte, 0x18 | 0x1a) {
+            self.state = ControlState::Ground;
+            return byte;
+        }
+        match self.state {
+            ControlState::Ground => match byte {
+                0x1b => {
+                    self.state = ControlState::Escape;
+                    MASKED_BYTE
+                }
+                0x90 => {
+                    self.state = ControlState::control_string(TerminalControlStringKind::Dcs);
+                    MASKED_BYTE
+                }
+                0x9d => {
+                    self.state = ControlState::control_string(TerminalControlStringKind::Osc);
+                    MASKED_BYTE
+                }
+                0x9f => {
+                    self.state = ControlState::control_string(TerminalControlStringKind::Apc);
+                    MASKED_BYTE
+                }
+                _ => byte,
+            },
+            ControlState::Escape => match byte {
+                b']' => {
+                    self.state = ControlState::control_string(TerminalControlStringKind::Osc);
+                    MASKED_BYTE
+                }
+                b'P' => {
+                    self.state = ControlState::control_string(TerminalControlStringKind::Dcs);
+                    MASKED_BYTE
+                }
+                b'_' => {
+                    self.state = ControlState::control_string(TerminalControlStringKind::Apc);
+                    MASKED_BYTE
+                }
+                0x1b => MASKED_BYTE,
+                _ => {
+                    self.state = ControlState::Ground;
+                    byte
+                }
+            },
+            ControlState::ControlString {
+                kind,
+                escape_pending,
+            } => {
+                let terminated_by_bel = kind == TerminalControlStringKind::Osc && byte == 0x07;
+                if terminated_by_bel || byte == 0x9c || (escape_pending && byte == b'\\') {
+                    self.state = ControlState::Ground;
+                } else {
+                    self.state = ControlState::ControlString {
+                        kind,
+                        escape_pending: byte == 0x1b,
+                    };
+                }
+                MASKED_BYTE
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct PlainBlock {
+    csi: bool,
+    first_crc: Option<usize>,
+}
+
+impl ModemConsumer {
+    // The fast probe is transactional. An ambiguous byte restarts in the
+    // stateful detector with the original UTF-8 and control-string state.
+    fn plain_block(&mut self, bytes: &[u8]) -> Option<PlainBlock> {
+        if !matches!(self.detection_scope.state, ControlState::Ground) {
+            return None;
+        }
+        let mut tail = self.detection_scope.utf8_remaining;
+        let mut block = PlainBlock::default();
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            while tail != 0 {
+                let Some((&next, remaining)) = rest.split_first() else {
+                    self.detection_scope.utf8_remaining = tail;
+                    return Some(block);
+                };
+                if !(0x80..=0xbf).contains(&next) {
+                    tail = 0;
+                    break;
+                }
+                tail -= 1;
+                rest = remaining;
+            }
+            let Some(pos) = rest.iter().position(|&byte| {
+                matches!(
+                    byte,
+                    0x1b | 0x90 | 0x9d | 0x9f | 0xc2
+                        ..=0xf4
+                            | crate::zmodem::ZPAD
+                            | crate::xymodem::WANT_CRC
+                            | crate::xymodem::NAK
+                            | crate::xymodem::SOH
+                            | crate::xymodem::STX
+                )
+            }) else {
+                break;
+            };
+            let byte = rest[pos];
+            rest = &rest[pos + 1..];
+            match byte {
+                0xc2..=0xdf => tail = 1,
+                0xe0..=0xef => tail = 2,
+                0xf0..=0xf4 => tail = 3,
+                0x1b if rest.first() == Some(&b'[') => {
+                    block.csi = true;
+                    rest = &rest[1..];
+                }
+                crate::xymodem::WANT_CRC => {
+                    block.first_crc.get_or_insert(bytes.len() - rest.len() - 1);
+                }
+                _ => return None,
+            }
+        }
+        self.detection_scope.utf8_remaining = tail;
+        Some(block)
+    }
+
+    fn remember_block(&mut self, bytes: &[u8], csi: bool) {
+        self.remember_plain_output(bytes);
+        if csi {
+            // Only the retained suffix needs the detector's ESC boundaries.
+            let start = self.plain_history.len().saturating_sub(bytes.len());
+            for byte in &mut self.plain_history[start..] {
+                if *byte == 0x1b {
+                    *byte = b' ';
+                }
+            }
+        }
     }
 }
 
@@ -447,31 +505,37 @@ impl ModemConsumer {
         let unbuffered = self.pending.is_none()
             && self.recent_detection_tail.is_empty()
             && self.plain_tail.is_empty();
-        // Ordinary output needs one scan for both control strings and modem
-        // markers. Buffered prefixes still require the stateful detector.
-        let ordinary_output = unbuffered
-            && self.detection_scope.is_ground()
-            && !bytes.iter().any(|byte| {
-                matches!(
-                    *byte,
-                    0x1b | 0x90
-                        | 0x9d
-                        | 0x9f
-                        | crate::zmodem::ZPAD
-                        | crate::xymodem::WANT_CRC
-                        | crate::xymodem::NAK
-                        | crate::xymodem::SOH
-                        | crate::xymodem::STX
-                        | 0xc2..=0xf4
-                )
-            });
-        let masked_bytes = if ordinary_output {
+        let plain = if unbuffered {
+            self.plain_block(bytes)
+        } else {
+            None
+        };
+        let masked_bytes = if plain.is_some() {
             Cow::Borrowed(bytes)
         } else {
             self.detection_scope.mask_control_strings(bytes)
         };
-        if unbuffered && (ordinary_output || !contains_modem_candidate(masked_bytes.as_ref())) {
-            self.remember_plain_output(masked_bytes.as_ref());
+        if unbuffered && (plain.is_some() || !contains_modem_candidate(&masked_bytes)) {
+            let block = plain.unwrap_or_default();
+            if let Some(offset) = block.first_crc {
+                // Like the packet detector, consider only the first C, after
+                // committing any command echo in this very same read.
+                self.remember_block(&bytes[..offset], block.csi);
+                if let Some(protocol) = xymodem_negotiation_protocol_hint(self.command_history()) {
+                    let request =
+                        ModemTransferRequest::new(protocol, ModemTransferDirection::Upload);
+                    self.start_transfer(&bytes[offset..], request.clone());
+                    let mut events = Vec::new();
+                    if offset != 0 {
+                        events.push(ModemConsumerEvent::WriteTerminal(bytes[..offset].to_vec()));
+                    }
+                    events.push(ModemConsumerEvent::TransferStarted(request));
+                    return Some(events);
+                }
+                self.remember_block(&bytes[offset..], block.csi);
+            } else {
+                self.remember_block(&masked_bytes, block.csi);
+            }
             let request = self.plain_transfer_request()?;
             self.start_transfer(&[], request.clone());
             return Some(vec![
@@ -1269,6 +1333,12 @@ mod tests {
     #[test]
     fn zmodem_detection_survives_ordinary_output_fast_path() {
         let mut consumer = ModemConsumer::new();
+        let colored = "\x1b[32m中文 C 📦\x1b[0m\r\n".as_bytes();
+        assert!(consumer.filter_output(colored).is_none());
+        assert_eq!(
+            consumer.command_history(),
+            " [32m中文 C 📦 [0m\r\n".as_bytes()
+        );
         assert_eq!(
             terminal_bytes(&consumer.process_server_output(b"ordinary output\r\n")),
             b"ordinary output\r\n"
