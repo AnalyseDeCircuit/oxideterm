@@ -12,7 +12,7 @@
 - **浮动侧栏与禅模式回归**：顶部标题栏一键切换传统固定布局与毛玻璃浮动侧栏，浮动模式下左右侧栏可同时展开且不挤压终端宽度，切换禅模式也能完整保留原有布局。（PR [#1009](https://github.com/AnalyseDeCircuit/oxideterm/pull/1009)）
 - **SSH 顺序登录动作**：支持为已保存的 SSH 连接配置多步登录序列，按字面或正则等待提示并发送文本或引用凭据，连续出现相同 `Password:` 提示也能分步区分与随时接管。（[#924](https://github.com/AnalyseDeCircuit/oxideterm/issues/924)、[#993](https://github.com/AnalyseDeCircuit/oxideterm/issues/993)）
 - **AI 提供商加密自定义请求头**：所有 HTTP AI 提供商均支持配置自定义请求头，设置文件只存名称、值加密保存于本地钥匙串，并在子代理切换提供商、向量嵌入和模型拉取间严格隔离。（[#1016](https://github.com/AnalyseDeCircuit/oxideterm/issues/1016)）
-- **免重连切编码与灵活日志管理**：终端右键即可临时切换当前会话编码，支持随时导出缓冲区快照、达到大小上限后自动切分编号文件，以及在线 `tail -f` 实时跟踪日志。（[#1004](https://github.com/AnalyseDeCircuit/oxideterm/issues/1004)、[#1005](https://github.com/AnalyseDeCircuit/oxideterm/issues/1005)、PR [#1003](https://github.com/AnalyseDeCircuit/oxideterm/pull/1003)）
+- **免重连切编码与灵活日志管理**：终端底部工具栏「视图与规则」（`⚙`）弹层即可临时切换当前会话编码，支持随时导出缓冲区快照、达到大小上限后自动切分编号文件，以及在线 `tail -f` 实时跟踪日志。（[#1004](https://github.com/AnalyseDeCircuit/oxideterm/issues/1004)、[#1005](https://github.com/AnalyseDeCircuit/oxideterm/issues/1005)、PR [#1003](https://github.com/AnalyseDeCircuit/oxideterm/pull/1003)）
 - **自研终端字节解析器落地**：用 OxideTerm 自研批量字节解析器替代 VTE 并与 Mosh（Fernomade）共用，显示、触发器、提示识别与日志共享已提交文本，彩色日志与中英文混排开销进一步降低。
 
 #### 🪟 工作区、侧栏与导航
@@ -21,6 +21,7 @@
 - **键盘翻页与 Windows 整页滚轮**：设置页与文件浏览器支持聚焦后的 `PageUp` / `PageDown` / `Home` / `End` 键盘翻页，兼顾文本输入、终端快捷键、SFTP 过滤列表与展开树节点（[#1014](https://github.com/AnalyseDeCircuit/oxideterm/issues/1014)）；修复 Windows 整页滚轮按接收视口换算的问题，在嵌套滚动边界顺畅移交并保持终端鼠标滚轮上报单位一致（[#1013](https://github.com/AnalyseDeCircuit/oxideterm/issues/1013)）。
 - **SFTP 过滤与焦点恢复**：SFTP 切换目录时自动清空当前过滤词（刷新和另一侧窗格保持不变），并忽略大小写高亮文件名匹配项且不误染符号链接目标（[#1011](https://github.com/AnalyseDeCircuit/oxideterm/issues/1011)）。修复切换面板后，迟到的 SFTP 响应抢回侧栏焦点或弹出过期提示的问题。
 - **后台会话恢复**：修复后台会话列表刚打开即关闭或被其他面板遮挡的问题；角标仅统计已转入后台的终端，重新打开时精准回到原会话。（PR [#1008](https://github.com/AnalyseDeCircuit/oxideterm/pull/1008)）
+- **知识库 Markdown 工具栏重整**：将知识库编辑器工具栏统一为图标按钮，并把标题（`H1–H6`）、列表与插入项（代码块、图片、表格、分隔线、行内/块级公式）收拢进三个紧凑下拉菜单，窄分屏下同样清晰不拥挤。
 
 #### 🔐 SSH 登录动作
 
@@ -30,7 +31,7 @@
 
 #### 🖥️ 终端编码与会话日志
 
-- **实时切换编码与乱码提示**：UTF-8 会话检测到编码不匹配时会给出切换建议；右键终端选择「编码」即可仅对当前窗格临时切换，无需重连也不会修改已保存的连接配置。串口连接表单同步支持指定编码。（Mosh、ET、SFTP 控制台与录制回放不提供临时切换。）（[#1004](https://github.com/AnalyseDeCircuit/oxideterm/issues/1004)）
+- **实时切换编码与乱码提示**：UTF-8 会话检测到编码不匹配时会给出切换建议；在终端底部工具栏的「视图与规则」（`⚙`）弹层中选择「编码」即可仅对当前窗格临时切换，无需重连也不会修改已保存的连接配置。串口连接表单与串口控制栏同步支持切换编码。（Mosh、ET、SFTP 控制台与录制回放不提供临时切换。）（[#1004](https://github.com/AnalyseDeCircuit/oxideterm/issues/1004)）
 - **按需导出与日志轮转**：即使未提前开启会话日志，也可随时将当前终端缓冲区文本另存为文件；持续记录日志达到体积上限时，可选择停止记录或自动切分到新的编号文件。（[#1005](https://github.com/AnalyseDeCircuit/oxideterm/issues/1005)）
 - **日志实时落盘**：有新输出时每约 500 毫秒刷新一次缓冲，连接期间即可直接用 `tail -f` 跟踪日志，末尾尚未换行的内容同样可见。（PR [#1003](https://github.com/AnalyseDeCircuit/oxideterm/pull/1003)）
 
@@ -53,6 +54,7 @@
 #### ⌨️ 远程桌面
 
 - **发送按键菜单与自定义组合键**：在 RDP、VNC 和 SPICE 会话底栏新增统一的「发送按键」入口，向上弹层内置常用组合键（`Ctrl+Alt+Del`、`Ctrl+Shift+Esc`、`Alt+Tab`、`Alt+F4`、`Win+L`）、Windows 快捷键、Linux `TTY1–TTY7`、特殊按键、弹层内自定义修饰键组合与「释放卡住的按键」。菜单展开时隔离键盘输入不泄漏给远端，按协议门控不支持的按键并附带提示，发送或关闭后自动恢复远端焦点。（[#1017](https://github.com/AnalyseDeCircuit/oxideterm/issues/1017)）
+- **修饰键映射预设与自定义按键映射**：为 RDP、VNC 和 SPICE 新增 4 种修饰键映射预设（直通、`Cmd → Ctrl`、交换 `Cmd ↔ Ctrl`、交换 `Alt ↔ Win`），按「会话 > 连接 > 全局」生效，并支持全局自定义本地快捷键到远端组合键的映射。可在底栏「发送按键 → 按键映射」中按会话临时切换、在连接表单中按连接指定默认预设，或在「设置 → 快捷键 → 远程桌面」统一配置全局预设与自定义规则。
 
 #### 🐧 Linux 与 Nix
 

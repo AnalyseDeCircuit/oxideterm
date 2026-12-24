@@ -13,7 +13,7 @@ corresponding GitHub Release.
 - **Floating sidebars & Zen mode**: Switch between classic pinned sidebars and frosted floating drawers from one title-bar toggle, keep both sides open at once without squeezing the terminal, and return to Zen mode without losing your layout. (PR [#1009](https://github.com/AnalyseDeCircuit/oxideterm/pull/1009))
 - **Ordered SSH login actions**: Automate multi-step bastion or interactive logins with literal or regex prompt matching, referenced credentials, and per-step takeover even when prompts repeat. ([#924](https://github.com/AnalyseDeCircuit/oxideterm/issues/924), [#993](https://github.com/AnalyseDeCircuit/oxideterm/issues/993))
 - **Encrypted custom HTTP headers for AI providers**: Configure per-provider request headers stored in the local keystore (names only in settings), strictly isolated across providers, subagents, embeddings, and model discovery. ([#1016](https://github.com/AnalyseDeCircuit/oxideterm/issues/1016))
-- **Live encoding switch & flexible session logs**: Switch a pane’s encoding from the context menu without reconnecting, export buffer snapshots on demand, rotate logs at size limits, and follow active logs with `tail -f`. ([#1004](https://github.com/AnalyseDeCircuit/oxideterm/issues/1004), [#1005](https://github.com/AnalyseDeCircuit/oxideterm/issues/1005), PR [#1003](https://github.com/AnalyseDeCircuit/oxideterm/pull/1003))
+- **Live encoding switch & flexible session logs**: Switch a pane’s encoding from the terminal toolbar **View & Rules** (`⚙`) popover without reconnecting, export buffer snapshots on demand, rotate logs at size limits, and follow active logs with `tail -f`. ([#1004](https://github.com/AnalyseDeCircuit/oxideterm/issues/1004), [#1005](https://github.com/AnalyseDeCircuit/oxideterm/issues/1005), PR [#1003](https://github.com/AnalyseDeCircuit/oxideterm/pull/1003))
 - **Self-hosted terminal byte parser**: Replaced VTE with OxideTerm’s own batched byte parser shared with Mosh (Fernomade), sharing committed text across display, triggers, prompts, and logs with lower overhead on colored and mixed-width output.
 
 #### 🪟 Workspace, sidebars, and navigation
@@ -22,6 +22,7 @@ corresponding GitHub Release.
 - **Keyboard paging & Windows page-wheel scrolling**: Added focused keyboard paging (`PageUp`/`PageDown`/`Home`/`End`) in Settings and file browsers while respecting text inputs, terminal shortcuts, filtered SFTP views, and expanded trees ([#1014](https://github.com/AnalyseDeCircuit/oxideterm/issues/1014)). Fixed Windows page-wheel scrolling so fractional page detents resolve against the receiving viewport, hand off cleanly at nested scroll boundaries, and keep terminal mouse reports in wheel units ([#1013](https://github.com/AnalyseDeCircuit/oxideterm/issues/1013)).
 - **SFTP filtering & panel focus**: Changing directories in SFTP resets the active filter while preserving filters on refresh and in the opposite pane, and highlights case-insensitive filename matches without coloring symlink targets ([#1011](https://github.com/AnalyseDeCircuit/oxideterm/issues/1011)). Late SFTP responses no longer steal sidebar focus or show stale destination prompts after switching panels.
 - **Background session recovery**: Fixed the detached session menu closing immediately or rendering behind other panels. The badge counts only detached terminals, and reopening one restores the original session. (PR [#1008](https://github.com/AnalyseDeCircuit/oxideterm/pull/1008))
+- **Streamlined Knowledge Markdown toolbar**: Reorganized the Knowledge Base Markdown editor toolbar into unified icon controls with compact **Heading**, **List**, and **Insert** dropdown menus (covering headings `H1–H6`, lists, code blocks, images, tables, horizontal rules, and inline/block math) to keep formatting controls uncluttered on narrower panes.
 
 #### 🔐 SSH login actions
 
@@ -31,7 +32,7 @@ corresponding GitHub Release.
 
 #### 🖥️ Terminal encoding and session logs
 
-- **Live encoding switch & mismatch hints**: UTF-8 sessions suggest alternatives when output appears to use another encoding, and right-clicking a terminal lets you switch **Encoding** for the current pane without reconnecting or altering the saved connection. Serial connection forms also expose encoding selection. Live switching is unavailable in Mosh, ET, the SFTP console, and recording playback. ([#1004](https://github.com/AnalyseDeCircuit/oxideterm/issues/1004))
+- **Live encoding switch & mismatch hints**: UTF-8 sessions suggest alternatives when output appears to use another encoding, and opening **Encoding** inside the bottom terminal toolbar’s **View & Rules** (`⚙`) popover lets you switch the current pane without reconnecting or altering the saved connection. Serial connection forms and the serial control bar also expose encoding selection. Live switching is unavailable in Mosh, ET, the SFTP console, and recording playback. ([#1004](https://github.com/AnalyseDeCircuit/oxideterm/issues/1004))
 - **Buffer export & rotating log limits**: Export the current terminal buffer to a file even when session logging was off, and configure ongoing logs to either stop at the size limit or roll into a new numbered file. ([#1005](https://github.com/AnalyseDeCircuit/oxideterm/issues/1005))
 - **Live log flushing**: Active session logs flush buffered text roughly every 500 ms so `tail -f` works while connected, including trailing lines without a newline. (PR [#1003](https://github.com/AnalyseDeCircuit/oxideterm/pull/1003))
 
@@ -54,6 +55,7 @@ corresponding GitHub Release.
 #### ⌨️ Remote Desktop
 
 - **Send Keys menu & custom key combos**: Added a unified **Send Keys** footer menu across RDP, VNC, and SPICE sessions with quick presets (`Ctrl+Alt+Del`, `Ctrl+Shift+Esc`, `Alt+Tab`, `Alt+F4`, `Win+L`, Windows shortcuts, Linux `TTY1–TTY7`, and special keys), an in-popover custom modifier + key combo builder, and a **Release Stuck Keys** action. Keyboard input stays isolated while the menu is open, unsupported protocol keys are disabled with tooltips, and remote focus restores automatically after sending. ([#1017](https://github.com/AnalyseDeCircuit/oxideterm/issues/1017))
+- **Modifier presets & custom key mappings**: Added modifier presets (**Passthrough**, **Cmd → Ctrl**, **Swap Cmd ↔ Ctrl**, **Swap Alt ↔ Win**) across RDP, VNC, and SPICE with session > connection > global precedence, plus global custom local-to-remote shortcut mappings. Switch presets per session from **Send Keys → Key Mapping**, choose defaults per connection in the connection form, or manage global presets and custom mapping rules in **Settings → Keybindings → Remote Desktop**.
 
 #### 🐧 Linux and Nix
 
