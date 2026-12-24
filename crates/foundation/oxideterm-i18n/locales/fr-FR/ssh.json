@@ -121,7 +121,7 @@
       "dedicated_new_terminal_connection": "Authentifier séparément chaque nouveau terminal",
       "dedicated_new_terminal_connection_hint": "Utilise une connexion SSH distincte pour chaque terminal supplémentaire. À activer uniquement si le serveur refuse les sessions partagées ou exige une nouvelle validation de la clé matérielle.",
       "remote_env_detection": "Détecter automatiquement l’environnement distant",
-      "remote_env_detection_hint": "Exécute une sonde masquée après la connexion pour identifier le système, l’architecture et le shell distants. Désactivez-la sur les serveurs qui interdisent les canaux ou commandes supplémentaires.",
+      "remote_env_detection_hint": "Exécute une sonde masquée après la connexion pour identifier le système, l’architecture et le shell distants. Désactivez-la sur les serveurs qui interdisent les canaux ou commandes supplémentaires. La désactiver pour ce profil ignore aussi la configuration automatique de l’intégration du shell distant, même si la stratégie est réglée sur « Toujours activer ».",
       "single_channel_mode": "Compatibilité avec les serveurs à canal unique",
       "single_channel_mode_hint": "Utilise une connexion SSH distincte pour chaque terminal, opération SFTP ou tâche de surveillance. À activer pour les serveurs ou appareils qui n'autorisent qu'un canal par connexion. Les transferts d'agent, X11 et de ports ne sont pas disponibles dans ce mode.",
       "single_channel_forwarding_unavailable": "Le transfert de ports n'est pas disponible en mode de compatibilité avec les serveurs à canal unique.",
