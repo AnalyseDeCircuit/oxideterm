@@ -45,14 +45,43 @@ impl SftpWorkspaceEntity {
         }
     }
 
+    pub(crate) fn clear_pane_filter(&mut self, pane: SftpPane) {
+        let input = match pane {
+            SftpPane::Local => SftpInput::LocalFilter,
+            SftpPane::Remote => SftpInput::RemoteFilter,
+        };
+        self.input_value_mut(input).clear();
+        self.ime_overrides.remove(&input);
+    }
+
+    // Reset at navigation time, not when the listing arrives: the user may
+    // already be filtering the destination while it loads.
+    pub(crate) fn set_browser_directory(&mut self, pane: SftpPane, path: String) {
+        let (current, input) = match pane {
+            SftpPane::Local => (&mut self.local_path, &mut self.local_path_input),
+            SftpPane::Remote => (&mut self.remote_path, &mut self.remote_path_input),
+        };
+        let same_directory = if pane == SftpPane::Local && self.pair_primary_remote_id.is_none() {
+            Path::new(current.as_str()) == Path::new(&path)
+        } else {
+            // An unresolved login directory ("") is distinct from the root ("/").
+            current.is_empty() == path.is_empty()
+                && current.trim_end_matches('/') == path.trim_end_matches('/')
+        };
+        input.clone_from(&path);
+        *current = path;
+        if !same_directory {
+            self.clear_pane_filter(pane);
+        }
+    }
+
     pub(crate) fn apply_local_listing(&mut self, path: String, files: Vec<SftpFileEntry>) {
         self.cancel_local_listing();
         self.local_completion_task = None;
         self.completion_selection.remove(&SftpPane::Local);
         self.local_path_completion.dismiss();
         // Preserve the horizontal breadcrumb position when navigating through a long path.
-        self.local_path = path.clone();
-        self.local_path_input.clone_from(&path);
+        self.set_browser_directory(SftpPane::Local, path);
         self.editing_local_path = false;
         self.local_files = files;
         self.local_selected.clear();
@@ -64,8 +93,7 @@ impl SftpWorkspaceEntity {
     pub fn apply_pair_primary_path(&mut self, path: String) {
         self.completion_selection.remove(&SftpPane::Local);
         self.local_path_completion.dismiss();
-        self.local_path = normalize_remote_path(&path);
-        self.local_path_input.clone_from(&self.local_path);
+        self.set_browser_directory(SftpPane::Local, normalize_remote_path(&path));
         self.editing_local_path = false;
         self.local_selected.clear();
         self.local_last_selected = None;
@@ -77,8 +105,7 @@ impl SftpWorkspaceEntity {
         self.remote_path_completion.dismiss();
         self.completion_selection.remove(&SftpPane::Remote);
         // Preserve the horizontal breadcrumb position when navigating through a long path.
-        self.remote_path = path.clone();
-        self.remote_path_input = path;
+        self.set_browser_directory(SftpPane::Remote, path);
         self.editing_remote_path = false;
         self.remote_selected.clear();
         self.remote_last_selected = None;

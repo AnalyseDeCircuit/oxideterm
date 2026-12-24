@@ -180,6 +180,8 @@ impl SftpWorkspaceEntity {
             .get(&remote_id)
             .cloned()
             .unwrap_or_default();
+        // Identical paths on different hosts are different directories.
+        self.clear_pane_filter(SftpPane::Remote);
         self.remote_path = remembered_remote.clone();
         self.remote_path_input = remembered_remote;
         self.remote_path_completion.dismiss();
@@ -220,6 +222,9 @@ impl SftpWorkspaceEntity {
         self.local_path_completion.dismiss();
         #[cfg(not(target_family = "wasm"))]
         self.reset_browse(SftpPane::Local);
+        if self.pair_primary_remote_id.as_ref() != Some(&primary_remote_id) {
+            self.clear_pane_filter(SftpPane::Local);
+        }
         self.pair_primary_remote_id = Some(primary_remote_id.clone());
         self.pair_primary_elevation = None;
         #[cfg(not(target_family = "wasm"))]
@@ -234,8 +239,7 @@ impl SftpWorkspaceEntity {
             .filter(|path| !path.trim().is_empty())
             .or_else(|| self.local_path_by_remote.get(&primary_remote_id).cloned())
             .unwrap_or_default();
-        self.local_path = path.clone();
-        self.local_path_input = path;
+        self.set_browser_directory(SftpPane::Local, path);
         self.local_files.clear();
         self.local_selected.clear();
         self.local_last_selected = None;
@@ -389,12 +393,10 @@ impl SftpWorkspaceEntity {
                         if let Some(previous_path) =
                             self.remote_path_by_remote.get(&remote_id).cloned()
                         {
-                            self.remote_path.clone_from(&previous_path);
-                            self.remote_path_input = previous_path;
+                            self.set_browser_directory(SftpPane::Remote, previous_path);
                         }
                     } else if oxideterm_sftp::error_is_not_found(&error) {
-                        self.remote_path = "/".to_string();
-                        self.remote_path_input = "/".to_string();
+                        self.set_browser_directory(SftpPane::Remote, "/".into());
                         self.remote_path_by_remote
                             .insert(remote_id, "/".to_string());
                         if path != "/" {

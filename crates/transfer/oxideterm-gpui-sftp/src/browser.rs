@@ -1103,6 +1103,65 @@ mod tests {
     }
 
     #[gpui::test]
+    fn directory_filter_highlights_only_the_name_and_resets_on_navigation(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let source = cx.new(SftpWorkspaceEntity::new);
+        let bookmarks = cx.new(|_| SftpBookmarks::new(PathBuf::from("/tmp/sftp-bookmarks.json")));
+        source.update(cx, |state, _| {
+            state.apply_remote_path("/".into());
+            state.remote_filter = "ETC".into();
+            state.local_filter = "keep".into();
+            // Lowercasing İ expands the prefix. Neither that prefix nor the
+            // symlink destination should receive either filename highlight.
+            let mut link = sftp_file_entry(
+                "İETC-etc".into(),
+                "/İETC-etc".into(),
+                SftpFileType::Directory,
+                0,
+                None,
+            );
+            link.is_symlink = true;
+            link.symlink_target = Some("/etc".into());
+            state.remote_files = vec![link];
+        });
+        let frame = cx.update(|cx| browser_frame(bookmarks, cx));
+        let accent = gpui::Hsla::from(rgb(frame.tokens.ui.accent));
+        let (_, window) = cx.add_window_view(|_, cx| SftpBrowserView::new(&source, frame, cx));
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let list = source
+                .read(cx)
+                .remote_file_scroll
+                .0
+                .borrow()
+                .base_handle
+                .bounds()
+                .scale(window.scale_factor());
+            let matches = window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| {
+                    list.contains(&quad.bounds.center())
+                        && quad.background.as_solid().is_some_and(|bg| {
+                            bg.h == accent.h && bg.s == accent.s && bg.a > 0. && bg.a < 1.
+                        })
+                        && quad.bounds.size.width < list.size.width
+                })
+                .count();
+            assert_eq!(matches, 2);
+            source.update(cx, |state, cx| {
+                state.set_path(SftpPane::Remote, "/".into(), cx);
+                assert_eq!(state.surface_render_snapshot().remote.filter, "ETC");
+                state.set_path(SftpPane::Remote, "/etc".into(), cx);
+                let snapshot = state.surface_render_snapshot();
+                assert_eq!(snapshot.remote.filter, "");
+                assert_eq!(snapshot.local.filter, "keep");
+            });
+        });
+    }
+
+    #[gpui::test]
     fn refresh_ime_does_not_reenter_browser_or_dialog_views_and_mount_clears_overrides(
         cx: &mut gpui::TestAppContext,
     ) {

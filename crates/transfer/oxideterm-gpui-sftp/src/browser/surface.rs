@@ -1297,7 +1297,7 @@ impl SftpBrowserView {
                             MouseButton::Left,
                             cx.listener(move |this, _event, _window, cx| {
                                 this.sftp_view().update(cx, |sftp, cx| {
-                                    sftp.input_value_mut(input).clear();
+                                    sftp.clear_pane_filter(pane);
                                     cx.notify();
                                 });
                                 cx.stop_propagation();

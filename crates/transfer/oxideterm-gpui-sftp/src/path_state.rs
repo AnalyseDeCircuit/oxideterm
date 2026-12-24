@@ -209,6 +209,8 @@ mod tests {
             );
             s.apply_local_listing(root.to_string_lossy().into_owned(), Vec::new());
             s.apply_remote_path("/srv".into());
+            s.local_filter = "src".into();
+            s.remote_filter = "logs".into();
             s.sync_browsing = true;
             s.set_path(
                 SftpPane::Local,
@@ -216,10 +218,13 @@ mod tests {
                 cx,
             );
             assert_eq!(s.remote_path, "/srv");
+            assert_eq!(s.local_filter, "");
+            assert_eq!(s.remote_filter, "logs");
         });
         cx.run_until_parked();
         view.update(cx, |s, cx| {
             assert_eq!(s.remote_path, "/srv/src");
+            assert_eq!(s.remote_filter, "");
             s.set_path(
                 SftpPane::Local,
                 root.join("src/lib.rs").to_string_lossy().into_owned(),
@@ -243,6 +248,8 @@ mod tests {
             let left = SftpRemoteId::Standalone("primary".into());
             let right = SftpRemoteId::Standalone("secondary".into());
             s.activate_pair_view(surface, left.clone(), right.clone(), Some("/".into()));
+            s.local_filter = "logs".into();
+            s.remote_filter = "archive".into();
             s.start_path_edit(SftpPane::Local, cx);
             s.local_path_input = "/logs/今日".into();
             let load = s.refresh_path_completion(SftpInput::LocalPath, cx).unwrap();
@@ -286,6 +293,8 @@ mod tests {
             assert!(s.local_selected.is_empty());
             s.reduce_worker_result(listing(left, s.view_generation), &mut effects, cx);
             assert_eq!(s.local_path, "/logs");
+            assert_eq!(s.local_filter, "");
+            assert_eq!(s.remote_filter, "archive");
             assert_eq!(s.selected_names(SftpPane::Local), ["今日.txt"]);
             assert!(s.remote_selected.is_empty());
         });

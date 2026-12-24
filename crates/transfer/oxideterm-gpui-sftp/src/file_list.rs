@@ -1,7 +1,7 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{collections::HashSet, path::PathBuf, rc::Rc};
+use std::{collections::HashSet, ops::Range, path::PathBuf, rc::Rc};
 
 #[cfg(not(target_family = "wasm"))]
 use gpui::ExternalPaths;
@@ -40,6 +40,65 @@ const SFTP_SELECTED_BG_ALPHA: u32 = 0x33; // Tauri bg-theme-accent/20
 pub enum SftpPane {
     Local,
     Remote,
+}
+
+fn filename_match_ranges(name: &str, needle: &str) -> Vec<Range<usize>> {
+    let lower = name.to_lowercase();
+    let matches = lower.match_indices(needle);
+    if name.is_ascii() || lower == name {
+        return matches
+            .map(|(start, value)| start..start + value.len())
+            .collect();
+    }
+
+    // Lowercasing can change UTF-8 length (e.g. İ → i + combining dot).
+    // Map matched bytes back to whole characters in the displayed filename.
+    let mut matches = matches.peekable();
+    let mut ranges: Vec<Range<usize>> = Vec::new();
+    let mut offset = 0;
+    for (start, ch) in name.char_indices() {
+        let Some(&(at, value)) = matches.peek() else {
+            break;
+        };
+        offset += ch.to_lowercase().map(char::len_utf8).sum::<usize>();
+        if offset <= at {
+            continue;
+        }
+        let end = start + ch.len_utf8();
+        if let Some(last) = ranges.last_mut()
+            && last.end == start
+        {
+            last.end = end;
+        } else {
+            ranges.push(start..end);
+        }
+        if offset >= at + value.len() {
+            matches.next();
+        }
+    }
+    ranges
+}
+
+fn file_label(file: &SftpFileEntry, needle: &str, accent: u32) -> AnyElement {
+    let mut label = oxideterm_sftp::display_remote_path(&file.name).into_owned();
+    // The filter searches the name, not the appended symlink destination.
+    let ranges = (!needle.is_empty()).then(|| filename_match_ranges(&label, needle));
+    if let Some(target) = &file.symlink_target {
+        label.push_str(" -> ");
+        label.push_str(&oxideterm_sftp::display_remote_path(target));
+    }
+    let Some(ranges) = ranges else {
+        return label.into_any_element();
+    };
+    let style = gpui::HighlightStyle {
+        color: Some(rgb(accent).into()),
+        background_color: Some(rgba((accent << 8) | SFTP_SELECTED_BG_ALPHA).into()),
+        font_weight: Some(gpui::FontWeight::SEMIBOLD),
+        ..Default::default()
+    };
+    gpui::StyledText::new(label)
+        .with_highlights(ranges.into_iter().map(|range| (range, style)))
+        .into_any_element()
 }
 
 pub fn sftp_file_list_virtual_spec(row_height: f32) -> TauriVirtualListSpec {
@@ -220,15 +279,7 @@ impl SftpFileListView {
                         let is_selected = source(SftpPane::Remote, _cx)
                             .and_then(|data| data.tree_selected)
                             == Some(file.path.as_str());
-                        let display_name = if let Some(target) = file.symlink_target.as_ref() {
-                            format!(
-                                "{} -> {}",
-                                oxideterm_sftp::display_remote_path(&file.name),
-                                oxideterm_sftp::display_remote_path(target)
-                            )
-                        } else {
-                            oxideterm_sftp::display_remote_path(&file.name).into_owned()
-                        };
+                        let display_name = file_label(&file, "", theme.accent);
                         let chevron = if is_directory {
                             let path = file.path.clone();
                             let icon = if row.loading {
@@ -469,6 +520,7 @@ impl Render for SftpFileListView {
         let source = self.source.clone();
         let dispatch = self.dispatch.clone();
         let visible_indices = std::sync::Arc::new(visible_indices);
+        let needle = data.filter.trim().to_lowercase();
         let scroll_handle = data.scroll.clone();
         let scrollbar_handle = scroll_handle.0.borrow().base_handle.clone();
         let row_count = visible_indices.len();
@@ -495,15 +547,7 @@ impl Render for SftpFileListView {
                         };
                         let row_file = file.clone();
                         let context_file = file.clone();
-                        let display_name = if let Some(target) = file.symlink_target.as_ref() {
-                            format!(
-                                "{} -> {}",
-                                oxideterm_sftp::display_remote_path(&file.name),
-                                oxideterm_sftp::display_remote_path(target)
-                            )
-                        } else {
-                            oxideterm_sftp::display_remote_path(&file.name).into_owned()
-                        };
+                        let display_name = file_label(&file, &needle, theme.accent);
                         let size_text =
                             if file.file_type == SftpFileType::Directory || !file.size_known {
                                 "-".to_string()
@@ -552,9 +596,6 @@ impl Render for SftpFileListView {
                                         icon.with_symlink(file.is_symlink)
                                             .render(ui.size(SFTP_ICON_MD), &tokens)
                                     })
-                                    // Tauri file rows are select-none. Plain
-                                    // display text also prevents retaining the
-                                    // root selectable-text adapter here.
                                     .child(div().truncate().child(display_name)),
                             )
                             .when(!compact, |row| {
