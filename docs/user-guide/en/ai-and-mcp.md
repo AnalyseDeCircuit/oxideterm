@@ -139,11 +139,11 @@ OxideSens can connect outbound to external Model Context Protocol (MCP) tool ser
 3. Enter the executable under **Command** and put one argument per line under **Arguments (one per line)**. Add **Environment Variables** only when the server requires them.
 4. Click **Add**, then click **Connect** on the server card to discover its tools. Use **Refresh tools** if the server updates its tool list.
 
-If **Connect** fails because `npx` or another tool cannot be found, enter its absolute executable path under **Command**, since the desktop app's `PATH` can differ from your interactive shell.
+If **Connect** fails because `npx` or another tool cannot be found, enter its absolute executable path under **Command**, since the desktop app's `PATH` can differ from your interactive shell. If the error is `env: 'node': No such file or directory`, the launcher also needs `node` on `PATH`. Because setting an environment variable overrides the host value, add `PATH` under **Environment Variables** with the directory that contains `node` followed by your system entries (for example, `/opt/homebrew/bin:/usr/bin:/bin`).
 
-### Example: persistent memory with Claude-Mem (`stdio`)
+### Example: querying Claude-Mem over `stdio`
 
-[Claude-Mem](https://github.com/thedotmack/claude-mem) is an optional local `stdio` MCP server (`npx -y claude-mem@17.18.1 mcp`) that gives OxideSens persistent cross-session memory over local SQLite/FTS5 with zero API key required for MCP reads (requires Node `^20.19.0 || >=22.12.0` and Bun `>=1.2.16`). Because OxideTerm's `Streamable HTTP` transport currently uses static auth headers rather than OAuth 2.1 DCR, use local `stdio`:
+[Claude-Mem](https://github.com/thedotmack/claude-mem) is an optional local `stdio` MCP server (`npx -y claude-mem@17.18.1 mcp`) that lets OxideSens search existing memories stored in local SQLite/FTS5 by Claude-Mem's own host integrations (such as `npx -y claude-mem@17.18.1 install` on supported coding agents) with zero API key required for MCP reads (requires Node `^20.19.0 || >=22.12.0` and Bun `>=1.2.16`). Connecting over `stdio` does **not** automatically record OxideSens sessions by itself. Because OxideTerm's `Streamable HTTP` transport currently uses static auth headers rather than OAuth 2.1 DCR, use local `stdio`:
 
 - **Server Name:** `claude-mem`
 - **Transport:** `stdio`
@@ -156,9 +156,9 @@ claude-mem@17.18.1
 mcp
 ```
 
-- **Environment Variables:** leave empty
+- **Environment Variables:** leave empty (or set `PATH` if the desktop app cannot locate `node`)
 
-After clicking **Add** and **Connect**, OxideSens can use Claude-Mem's progressive-disclosure tools (`search`, `timeline`, and `get_observations`) alongside OxideTerm's own tools, subject to your active [safety mode and approvals](#safety-modes-and-approvals).
+After clicking **Add** and **Connect**, OxideSens can call Claude-Mem's progressive-disclosure recall tools (`search`, `timeline`, and `get_observations`) as well as explicit `save_memory` (verified in `claude-mem@17.18.1`) alongside OxideTerm's own tools, subject to your active [safety mode and approvals](#safety-modes-and-approvals).
 
 ## Public MCP
 

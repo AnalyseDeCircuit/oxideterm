@@ -139,11 +139,11 @@ description: 用直白的语言总结维护报告。
 3. 在**命令**中填写可执行程序，在**参数（每行一个）**中按每行一个参数填写。仅当服务器需要时再添加**环境变量**。
 4. 点击**添加**，然后在服务器卡片上点击**连接**以加载工具列表；若服务端更新了工具，可点击**刷新工具**。
 
-如果点击**连接**后提示找不到 `npx` 等命令，请在**命令**中填写可执行文件的绝对路径，因为桌面应用的 `PATH` 可能与交互式 Shell 不同。
+如果点击**连接**后提示找不到 `npx` 等命令，请在**命令**中填写可执行文件的绝对路径，因为桌面应用的 `PATH` 可能与交互式 Shell 不同。如果报错为 `env: 'node': No such file or directory`，启动器还需要在 `PATH` 中找到 `node`。由于自定义的环境变量会覆盖宿主原有值，请在**环境变量**中添加 `PATH`，填写包含 `node` 的目录并保留系统常用路径（例如 `/opt/homebrew/bin:/usr/bin:/bin`）。
 
-### 示例：使用 Claude-Mem（`stdio`）实现持久记忆
+### 示例：通过 `stdio` 查询 Claude-Mem
 
-[Claude-Mem](https://github.com/thedotmack/claude-mem) 是一个可选的本机 `stdio` MCP 服务器（`npx -y claude-mem@17.18.1 mcp`），基于本机 SQLite/FTS5 为 OxideSens 提供跨会话持久记忆，MCP 读取无需 API 密钥（需要 Node `^20.19.0 || >=22.12.0` 与 Bun `>=1.2.16`）。由于 OxideTerm 的 `Streamable HTTP` 传输当前使用静态认证 Header 而非 OAuth 2.1 DCR，请使用本机 `stdio` 接入：
+[Claude-Mem](https://github.com/thedotmack/claude-mem) 是一个可选的本机 `stdio` MCP 服务器（`npx -y claude-mem@17.18.1 mcp`），可让 OxideSens 检索由 Claude-Mem 自身宿主集成（例如在受支持编码代理中运行 `npx -y claude-mem@17.18.1 install`）写入本机 SQLite/FTS5 的既有记忆，MCP 读取无需 API 密钥（需要 Node `^20.19.0 || >=22.12.0` 与 Bun `>=1.2.16`）。仅通过 `stdio` 接入**不会**自动记录 OxideSens 会话。由于 OxideTerm 的 `Streamable HTTP` 传输当前使用静态认证 Header 而非 OAuth 2.1 DCR，请使用本机 `stdio` 接入：
 
 - **服务器名称：**`claude-mem`
 - **传输方式：**`stdio`
@@ -156,9 +156,9 @@ claude-mem@17.18.1
 mcp
 ```
 
-- **环境变量：**留空
+- **环境变量：**留空（若桌面应用找不到 `node`，可在此设置 `PATH`）
 
-点击**添加**并**连接**后，OxideSens 即可在当前对话的[安全模式与审批](#安全模式与审批)约束下调用 Claude-Mem 的渐进式检索工具（`search`、`timeline`、`get_observations`）。
+点击**添加**并**连接**后，OxideSens 即可在当前对话的[安全模式与审批](#安全模式与审批)约束下调用 Claude-Mem 的渐进式检索工具（`search`、`timeline`、`get_observations`）及显式写入工具 `save_memory`（已在 `claude-mem@17.18.1` 中核实）。
 
 ## Public MCP
 
