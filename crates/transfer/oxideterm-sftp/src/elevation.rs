@@ -197,6 +197,19 @@ mod native {
         Failure::Transport(operation.into())
     }
 
+    fn quote_script(script: &str) -> String {
+        let mut result = String::from("'");
+        for ch in script.chars() {
+            match ch {
+                '\'' => result.push_str(r"'\''"),
+                '\\' => result.push_str(r"'\\'"),
+                _ => result.push(ch),
+            }
+        }
+        result.push('\'');
+        result
+    }
+
     pub async fn probe_sftp_server_path<O: SftpExecChannelOpener>(
         opener: &O,
         timeout: Duration,
@@ -220,6 +233,7 @@ mod native {
 
                 exit 1
             "#.trim());
+            command = format!("sh -c {}", quote_script(&command));
             let mut channel = opener
                 .open_exec_channel()
                 .await

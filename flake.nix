@@ -28,15 +28,7 @@
           inherit system;
           overlays = [ rust-overlay.overlays.default ];
         };
-      rustToolchainFor =
-        pkgs:
-        (pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml).override {
-          extensions = [
-            "rust-src"
-            "rust-analyzer"
-            "rustfmt"
-          ];
-        };
+      rustToolchainFor = pkgs: pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
     in
     {
       legacyPackages = forAllSystems (
