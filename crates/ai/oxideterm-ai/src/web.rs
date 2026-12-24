@@ -454,6 +454,7 @@ mod tests {
             enabled: false,
             custom: false,
             api_protocol: Default::default(),
+            headers: Default::default(),
         };
         // Chat availability and model selection do not disable a dedicated search account.
         assert!(official_deepseek_provider(&provider));

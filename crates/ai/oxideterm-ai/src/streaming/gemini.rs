@@ -30,14 +30,18 @@ pub(crate) async fn stream_gemini_completion(
         .await
         .context("failed to acquire Gemini chat client")?;
     let body = gemini_chat_body(&config, &messages);
-    let response = client
-        .post(&url)
-        .timeout(CHAT_STREAM_TIMEOUT)
-        // Gemini requires the API key as a query parameter. Let reqwest attach
-        // it to the request and strip URLs from transport errors below.
-        .query(&[("alt", "sse"), ("key", api_key)])
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .json(&body)
+    let request = crate::providers::apply_custom_headers(
+        client
+            .post(&url)
+            .timeout(CHAT_STREAM_TIMEOUT)
+            // Gemini requires the API key as a query parameter. Let reqwest attach
+            // it to the request and strip URLs from transport errors below.
+            .query(&[("alt", "sse"), ("key", api_key)])
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .json(&body),
+        &config.headers,
+    );
+    let response = request
         .send()
         .await
         .map_err(|error| anyhow::Error::new(error.without_url()))?;
@@ -445,6 +449,7 @@ mod tests {
             base_url: "https://generativelanguage.googleapis.com/v1beta".to_string(),
             model: model.to_string(),
             api_key: None,
+            headers: Default::default(),
             max_response_tokens: Some(4096),
             reasoning_effort: Some(effort.to_string()),
             safety_mode: AiPolicySafetyMode::Default,

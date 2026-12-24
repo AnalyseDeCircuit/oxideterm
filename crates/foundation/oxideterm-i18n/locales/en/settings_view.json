@@ -1551,6 +1551,7 @@
       "save": "Save",
       "saving": "Saving...",
       "save_failed": "Failed to save API key: {{error}}",
+      "custom_headers_hint": "Custom headers are stored in settings and masked in the UI.",
       "context_automatic_hint": "Context capture and output budgets are managed automatically for the selected model. Choose which sources to include below.",
       "agent_compaction_failed": "Context compression failed. Completed work has been kept; you can continue the task.",
       "agent_context_full": "The current task still exceeds the model context window after compression. Completed work has been kept.",

@@ -1551,6 +1551,7 @@
       "save": "Guardar",
       "saving": "Guardando...",
       "save_failed": "Error al guardar la clave API: {{error}}",
+      "custom_headers_hint": "Las cabeceras personalizadas se guardan en la configuración y se enmascaran en la interfaz.",
       "context_automatic_hint": "La captura de contexto y el presupuesto de salida se gestionan automáticamente según el modelo. Elige las fuentes que se incluirán.",
       "agent_compaction_failed": "Falló la compresión del contexto. El trabajo completado se conserva; puedes continuar la tarea.",
       "agent_context_full": "La tarea sigue superando la ventana de contexto tras la compresión. El trabajo completado se conserva.",

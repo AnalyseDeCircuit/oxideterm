@@ -1551,6 +1551,7 @@
       "save": "Salva",
       "saving": "Salvataggio...",
       "save_failed": "Impossibile salvare la chiave API: {{error}}",
+      "custom_headers_hint": "Le intestazioni personalizzate vengono salvate nelle impostazioni e mascherate nell'interfaccia.",
       "context_automatic_hint": "Il contesto e il budget di output sono gestiti automaticamente per il modello selezionato. Scegli le fonti da includere.",
       "agent_compaction_failed": "Compressione del contesto non riuscita. Il lavoro completato è stato conservato; puoi continuare la procedura.",
       "agent_context_full": "La procedura supera ancora la finestra di contesto dopo la compressione. Il lavoro completato è stato conservato.",

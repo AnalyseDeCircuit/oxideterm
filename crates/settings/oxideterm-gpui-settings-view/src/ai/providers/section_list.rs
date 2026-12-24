@@ -102,6 +102,7 @@ impl AiProviderSettingsView {
             + key_input_height
             + protocol_height
             + self.proxy_height(index)
+            + self.headers_height(index)
             + remove_height
             + 16.0
     }
@@ -125,6 +126,10 @@ impl AiProviderSettingsView {
                 )
                 .hash(&mut hasher);
                 self.proxies[index].hash(&mut hasher);
+                provider.headers.len().hash(&mut hasher);
+                for (name, _) in provider.headers.iter() {
+                    name.hash(&mut hasher);
+                }
                 self.is_web_provider(provider).hash(&mut hasher);
                 hasher.finish()
             })

@@ -1551,6 +1551,7 @@
       "save": "Speichern",
       "saving": "Wird gespeichert...",
       "save_failed": "API-Schlüssel konnte nicht gespeichert werden: {{error}}",
+      "custom_headers_hint": "Benutzerdefinierte Header werden in den Einstellungen gespeichert und in der Oberfläche maskiert.",
       "context_automatic_hint": "Kontexterfassung und Ausgabebudget werden für das gewählte Modell automatisch verwaltet. Wählen Sie unten die einzubeziehenden Quellen.",
       "agent_compaction_failed": "Die Kontextkomprimierung ist fehlgeschlagen. Erledigte Arbeit bleibt erhalten; die Aufgabe kann fortgesetzt werden.",
       "agent_context_full": "Die Aufgabe überschreitet nach der Komprimierung weiterhin das Kontextfenster. Erledigte Arbeit bleibt erhalten.",

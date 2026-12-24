@@ -1457,6 +1457,7 @@ fn loop_test_chat_config() -> crate::AiChatStreamConfig {
         base_url: String::new(),
         model: "queued-model".into(),
         api_key: None,
+        headers: Default::default(),
         max_response_tokens: None,
         reasoning_effort: None,
         safety_mode: Default::default(),

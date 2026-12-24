@@ -24,6 +24,7 @@ fn test_stream_config(provider_type: &str) -> AiChatStreamConfig {
         base_url: "https://api.example.test".to_string(),
         model: "model".to_string(),
         api_key: None,
+        headers: Default::default(),
         max_response_tokens: None,
         reasoning_effort: Some("auto".to_string()),
         safety_mode: AiPolicySafetyMode::Default,
@@ -758,6 +759,7 @@ fn settings_provider_mutations_preserve_selection_and_exclude_secret_material() 
         models: Vec::new(),
         enabled: true,
         custom: true,
+        headers: Default::default(),
     };
     set_active_provider_selection(
         &mut active_provider_id,

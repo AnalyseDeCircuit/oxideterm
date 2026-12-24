@@ -119,6 +119,8 @@ impl SettingsViews {
                 | SettingsInput::AiProviderName(_)
                 | SettingsInput::AiProviderBaseUrl(_)
                 | SettingsInput::AiProviderNewModel(_)
+                | SettingsInput::AiProviderNewHeaderKey(_)
+                | SettingsInput::AiProviderNewHeaderValue(_)
         ) {
             self.ai_providers.update(cx, |_, cx| cx.notify());
         } else if crate::terminal_triggers::is_terminal_trigger_input(input) {

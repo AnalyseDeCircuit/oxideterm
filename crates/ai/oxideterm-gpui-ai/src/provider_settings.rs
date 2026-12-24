@@ -106,6 +106,11 @@ pub trait ProviderSettingsHost: SettingsSurfaceHost {
                         });
                         app.clear_model_selection();
                     }
+                    AiProviderRequest::ClearHeaderDraft(index) => {
+                        app.settings_state().update(cx, |settings, cx| {
+                            settings.clear_provider_header_draft(index, cx)
+                        });
+                    }
                 });
             }),
         }

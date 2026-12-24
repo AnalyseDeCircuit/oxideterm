@@ -51,6 +51,7 @@ use crate::{
 mod add_controls;
 mod card;
 mod controls;
+mod headers;
 mod keys;
 mod models;
 mod proxy;
@@ -76,6 +77,7 @@ pub enum AiProviderRequest {
     SaveKey { index: usize, provider_id: String },
     Confirm(AiSettingsConfirmIntent, Option<String>),
     ClearModelDraft(SettingsInput),
+    ClearHeaderDraft(usize),
 }
 
 pub fn is_provider_draft(input: SettingsInput) -> bool {

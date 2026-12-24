@@ -28,13 +28,17 @@ pub(crate) async fn stream_anthropic_completion(
         .await
         .context("failed to acquire Anthropic chat client")?;
     let body = anthropic_chat_body(&config, &messages);
-    let response = client
-        .post(&url)
-        .timeout(CHAT_STREAM_TIMEOUT)
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .header("x-api-key", api_key)
-        .header("anthropic-version", ANTHROPIC_VERSION)
-        .json(&body)
+    let request = crate::providers::apply_custom_headers(
+        client
+            .post(&url)
+            .timeout(CHAT_STREAM_TIMEOUT)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .header("x-api-key", api_key)
+            .header("anthropic-version", ANTHROPIC_VERSION)
+            .json(&body),
+        &config.headers,
+    );
+    let response = request
         .send()
         .await
         .map_err(|error| anyhow::Error::new(error.without_url()))?;
@@ -610,6 +614,7 @@ mod tests {
             base_url: "https://api.anthropic.com".to_string(),
             model: "claude-sonnet-4-6".to_string(),
             api_key: None,
+            headers: Default::default(),
             max_response_tokens: Some(max_response_tokens),
             reasoning_effort: Some(reasoning_effort.to_string()),
             safety_mode: AiPolicySafetyMode::Default,

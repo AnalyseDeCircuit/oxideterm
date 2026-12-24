@@ -1551,6 +1551,7 @@
       "save": "保存",
       "saving": "保存中...",
       "save_failed": "保存 API 密钥失败: {{error}}",
+      "custom_headers_hint": "自定义请求头保存在设置中，并在界面中掩码显示。",
       "context_automatic_hint": "根据所选模型自动管理上下文采集和输出预算，可在下方选择需要包含的信息来源。",
       "agent_compaction_failed": "上下文压缩失败，已保留完成的工作，可以继续任务。",
       "agent_context_full": "压缩后当前任务仍超出模型上下文窗口，已保留完成的工作。",

@@ -166,6 +166,7 @@ async fn config(
         base_url: p.base_url.clone(),
         model,
         api_key,
+        headers: p.headers.clone(),
         max_response_tokens: Some(8192),
         reasoning_effort: Some(reasoning),
         safety_mode: AiPolicySafetyMode::Default,

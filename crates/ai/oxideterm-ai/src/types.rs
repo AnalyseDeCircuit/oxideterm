@@ -43,6 +43,28 @@ pub struct AiProviderTemplate {
     pub initial_models: &'static [&'static str],
 }
 
+/// Custom provider HTTP headers whose values are always redacted in `Debug`.
+#[derive(Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct AiCustomHeaders(pub Vec<(String, String)>);
+
+impl std::ops::Deref for AiCustomHeaders {
+    type Target = [(String, String)];
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl fmt::Debug for AiCustomHeaders {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_list()
+            .entries(self.0.iter().map(|(key, _)| (key.as_str(), "[redacted]")))
+            .finish()
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AiProviderView {
     pub id: String,
@@ -54,6 +76,8 @@ pub struct AiProviderView {
     pub custom: bool,
     #[serde(default)]
     pub api_protocol: AiApiProtocol,
+    #[serde(default)]
+    pub headers: AiCustomHeaders,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -304,6 +328,7 @@ pub struct AiChatStreamConfig {
     pub base_url: String,
     pub model: String,
     pub api_key: Option<SharedAiProviderKey>,
+    pub headers: AiCustomHeaders,
     pub max_response_tokens: Option<i64>,
     pub reasoning_effort: Option<String>,
     pub safety_mode: AiPolicySafetyMode,

@@ -162,10 +162,12 @@ pub use provider_embeddings::{
 pub use provider_embeddings::{embed_query_text, embed_texts};
 pub use providers::{
     AI_PROVIDER_TEMPLATES, active_model_selection, active_provider_view, generated_provider_id,
-    is_local_provider_url, model_selector_display_name, model_selector_truncated_label,
+    is_local_provider_url, is_protected_provider_header, is_valid_provider_header,
+    model_selector_display_name, model_selector_truncated_label,
     model_selector_visible_provider_groups, new_provider_from_template, provider_id,
     provider_string, provider_template_by_type, provider_view, provider_views,
-    resolve_model_selector_provider_probe, update_provider,
+    remove_provider_header, resolve_model_selector_provider_probe, set_provider_header,
+    update_provider,
 };
 #[cfg(not(target_family = "wasm"))]
 pub use providers::{

@@ -87,7 +87,7 @@ impl WorkspaceApp {
         let provider_id = provider_id.to_string();
         self.settings_workspace.update(cx, |state, cx| {
             state.ai_context_windows.remove_provider(&provider_id);
-            cx.notify();
+            state.remove_provider_header_draft_at(index, cx);
         });
         self.ai.state.update(cx, |ai, _| {
             ai.invalidate_provider_key_status(&provider_id);

@@ -163,6 +163,7 @@ pub fn resolve_terminal_ai_inline_config(
         base_url: provider.base_url,
         model: model.clone(),
         api_key: None,
+        headers: provider.headers,
         max_response_tokens: None,
         reasoning_effort: Some(reasoning_effort),
         safety_mode: AiPolicySafetyMode::Default,

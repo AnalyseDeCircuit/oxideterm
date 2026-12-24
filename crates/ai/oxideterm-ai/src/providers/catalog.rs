@@ -91,6 +91,23 @@ pub fn provider_view(value: &serde_json::Value) -> Option<AiProviderView> {
     let id = provider_id(value)?;
     let provider_type =
         provider_string(value, "type").unwrap_or_else(|| "openai_compatible".to_string());
+    let headers = value
+        .get("headers")
+        .and_then(serde_json::Value::as_object)
+        .map(|map| {
+            let mut entries = map
+                .iter()
+                .filter_map(|(key, value)| {
+                    let key = key.trim();
+                    let value = value.as_str()?.trim();
+                    (!key.is_empty() && !value.is_empty())
+                        .then(|| (key.to_string(), value.to_string()))
+                })
+                .collect::<Vec<_>>();
+            entries.sort_by(|a, b| a.0.cmp(&b.0));
+            crate::types::AiCustomHeaders(entries)
+        })
+        .unwrap_or_default();
     Some(AiProviderView {
         api_protocol: match value.get("apiProtocol") {
             Some(value) => serde_json::from_value(value.clone()).ok()?,
@@ -116,7 +133,122 @@ pub fn provider_view(value: &serde_json::Value) -> Option<AiProviderView> {
             .get("enabled")
             .and_then(|enabled| enabled.as_bool())
             .unwrap_or(true),
+        headers,
     })
+}
+
+/// Headers that control transport framing or routing and must not be overridden by provider config.
+pub fn is_protected_provider_header(name: &str) -> bool {
+    matches!(
+        name.trim().to_ascii_lowercase().as_str(),
+        "host" | "content-length" | "transfer-encoding" | "connection" | "content-type"
+    )
+}
+
+/// Return true when `name` and `value` are valid non-empty HTTP header fields
+/// and `name` is not reserved for transport framing or routing.
+pub fn is_valid_provider_header(name: &str, value: &str) -> bool {
+    let name = name.trim();
+    let value = value.trim();
+    !name.is_empty()
+        && !value.is_empty()
+        && !is_protected_provider_header(name)
+        && name.bytes().all(is_http_token_byte)
+        && value
+            .bytes()
+            .all(|b| b == b'\t' || (0x20..=0x7E).contains(&b))
+}
+
+fn is_http_token_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric()
+        || matches!(
+            b,
+            b'!' | b'#'
+                | b'$'
+                | b'%'
+                | b'&'
+                | b'\''
+                | b'*'
+                | b'+'
+                | b'-'
+                | b'.'
+                | b'^'
+                | b'_'
+                | b'`'
+                | b'|'
+                | b'~'
+        )
+}
+
+/// Insert or replace a validated custom HTTP header on a provider JSON object.
+pub fn set_provider_header(
+    providers: &mut [serde_json::Value],
+    index: usize,
+    provider_id_expected: &str,
+    name: &str,
+    value: &str,
+) -> bool {
+    let name = name.trim();
+    let value = value.trim();
+    if !is_valid_provider_header(name, value) {
+        return false;
+    }
+    let Some(object) = providers
+        .get_mut(index)
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return false;
+    };
+    if object.get("id").and_then(serde_json::Value::as_str) != Some(provider_id_expected) {
+        return false;
+    }
+    let map = object
+        .entry("headers")
+        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+    if !map.is_object() {
+        *map = serde_json::Value::Object(serde_json::Map::new());
+    }
+    if let Some(headers) = map.as_object_mut() {
+        headers.retain(|existing, _| !existing.eq_ignore_ascii_case(name));
+        headers.insert(
+            name.to_string(),
+            serde_json::Value::String(value.to_string()),
+        );
+        return true;
+    }
+    false
+}
+
+/// Remove a custom HTTP header (case-insensitive) from a provider JSON object.
+pub fn remove_provider_header(
+    providers: &mut [serde_json::Value],
+    index: usize,
+    provider_id_expected: &str,
+    name: &str,
+) -> bool {
+    let Some(object) = providers
+        .get_mut(index)
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return false;
+    };
+    if object.get("id").and_then(serde_json::Value::as_str) != Some(provider_id_expected) {
+        return false;
+    }
+    let Some(headers) = object
+        .get_mut("headers")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return false;
+    };
+    let before = headers.len();
+    headers.retain(|existing, _| !existing.eq_ignore_ascii_case(name.trim()));
+    let removed = headers.len() != before;
+    let is_empty = headers.is_empty();
+    if is_empty {
+        object.remove("headers");
+    }
+    removed
 }
 
 pub fn provider_id(value: &serde_json::Value) -> Option<String> {

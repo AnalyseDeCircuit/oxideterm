@@ -37,6 +37,7 @@ pub(super) async fn stream_responses(
         if let Some(key) = config.api_key.as_ref().filter(|key| !key.is_empty()) {
             request = request.bearer_auth(key.as_str());
         }
+        let request = crate::providers::apply_custom_headers(request, &config.headers);
         let response = request
             .send()
             .await

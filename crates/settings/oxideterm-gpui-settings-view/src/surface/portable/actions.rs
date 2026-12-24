@@ -82,6 +82,22 @@ pub(super) fn ai_providers_view(
                         }
                         cx.notify();
                     }
+                    AiProviderRequest::ClearHeaderDraft(index) => {
+                        if matches!(
+                            s.fields.active,
+                            Some(
+                                SettingsInput::AiProviderNewHeaderKey(active)
+                                    | SettingsInput::AiProviderNewHeaderValue(active)
+                            ) if active == index
+                        ) {
+                            s.fields.blur();
+                        }
+                        if let Some(id) = s.provider_id_at(index).map(str::to_owned) {
+                            s.ai_header_key_drafts.remove(&id);
+                            s.ai_header_value_drafts.remove(&id);
+                        }
+                        cx.notify();
+                    }
                     AiProviderRequest::Confirm(intent, _) => match intent {
                         AiSettingsConfirmIntent::Enable => {
                             crate::options::set_ai_enabled(&mut s.settings, true);
@@ -95,6 +111,8 @@ pub(super) fn ai_providers_view(
                             s.fields.blur();
                             s.ai_context_windows.remove_provider(&provider_id);
                             s.ai_new_model_drafts.remove(&provider_id);
+                            s.ai_header_key_drafts.remove(&provider_id);
+                            s.ai_header_value_drafts.remove(&provider_id);
                             s.ai_api_key_drafts.remove(&provider_id);
                             s.ai_api_keys.remove(&provider_id);
                             if let Some(index) = s.settings.ai.providers.iter().position(|p| {

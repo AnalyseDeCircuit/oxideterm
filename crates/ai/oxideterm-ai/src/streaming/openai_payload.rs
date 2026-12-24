@@ -365,6 +365,7 @@ mod tests {
             base_url: "https://api.example.test".to_string(),
             model: "model".to_string(),
             api_key: None,
+            headers: Default::default(),
             max_response_tokens: None,
             reasoning_effort: Some(reasoning_effort.to_string()),
             safety_mode: AiPolicySafetyMode::Default,

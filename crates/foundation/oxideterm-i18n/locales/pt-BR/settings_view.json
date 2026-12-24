@@ -1551,6 +1551,7 @@
       "save": "Salvar",
       "saving": "Salvando...",
       "save_failed": "Falha ao salvar chave de API: {{error}}",
+      "custom_headers_hint": "Cabeçalhos personalizados são salvos nas configurações e mascarados na interface.",
       "context_automatic_hint": "A captura de contexto e o orçamento de saída são gerenciados automaticamente para o modelo selecionado. Escolha as fontes abaixo.",
       "agent_compaction_failed": "Falha na compactação do contexto. O trabalho concluído foi mantido; você pode continuar a tarefa.",
       "agent_context_full": "A tarefa ainda excede a janela de contexto após a compactação. O trabalho concluído foi mantido.",

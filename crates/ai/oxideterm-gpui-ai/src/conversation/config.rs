@@ -152,6 +152,7 @@ impl AiWorkspaceEntity {
                 base_url: String::new(),
                 model: model_label,
                 api_key: None,
+                headers: Default::default(),
                 max_response_tokens: None,
                 reasoning_effort: None,
                 safety_mode: match self.active_conversation_safety_mode() {
@@ -241,6 +242,7 @@ impl AiWorkspaceEntity {
             base_url: provider.base_url,
             model,
             api_key: None,
+            headers: provider.headers,
             max_response_tokens,
             reasoning_effort: Some(reasoning_effort),
             safety_mode: match self.active_conversation_safety_mode() {
@@ -332,6 +334,7 @@ impl AiWorkspaceEntity {
             base_url: provider.base_url,
             model,
             api_key: None,
+            headers: provider.headers,
             max_response_tokens,
             reasoning_effort: Some(reasoning_effort),
             safety_mode: match self.active_conversation_safety_mode() {

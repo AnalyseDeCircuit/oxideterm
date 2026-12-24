@@ -486,6 +486,7 @@ pub struct SettingsWorkspaceEntity {
     pub portable_confirm_password: Zeroizing<String>,
     pub settings_focused_input: Option<SettingsInput>,
     provider_input_draft: Zeroizing<String>,
+    provider_header_drafts: HashMap<usize, (String, Zeroizing<String>)>,
     pub terminal_triggers: crate::terminal_triggers::TerminalTriggersSettingsState,
     pub highlight: crate::highlight_page::HighlightSettingsState,
     trigger_input_draft: Zeroizing<String>,
@@ -735,6 +736,7 @@ impl SettingsWorkspaceEntity {
             portable_confirm_password: Zeroizing::new(String::new()),
             settings_focused_input: None,
             provider_input_draft: Zeroizing::new(String::new()),
+            provider_header_drafts: HashMap::new(),
             terminal_cjk_font_custom: false,
             ide_cjk_font_custom: false,
             portable_dialog_presence: oxideterm_gpui_ui::motion::ExitPresence::visible(),
@@ -2389,6 +2391,11 @@ impl SettingsWorkspaceEntity {
             && !crate::theme_editor::is_theme_editor_input(input)
             && !is_surface_input(input)
             && !crate::ai::providers::is_provider_draft(input)
+            && !matches!(
+                input,
+                SettingsInput::AiProviderNewHeaderKey(_)
+                    | SettingsInput::AiProviderNewHeaderValue(_)
+            )
             && !input.is_ai_mcp()
             && !input.is_vault_password()
             && !is_connection_key_input(input)
@@ -2411,6 +2418,23 @@ impl SettingsWorkspaceEntity {
             } else {
                 ""
             });
+        }
+        match input {
+            SettingsInput::AiProviderNewHeaderKey(index) => {
+                return Some(
+                    self.provider_header_drafts
+                        .get(&index)
+                        .map_or("", |(key, _)| key.as_str()),
+                );
+            }
+            SettingsInput::AiProviderNewHeaderValue(index) => {
+                return Some(
+                    self.provider_header_drafts
+                        .get(&index)
+                        .map_or("", |(_, value)| value.as_str()),
+                );
+            }
+            _ => {}
         }
         if crate::highlight_page::is_highlight_input(input) {
             return (self.settings_focused_input == Some(input))
@@ -2582,7 +2606,9 @@ impl SettingsWorkspaceEntity {
             SettingsInput::AiContextWindowSearch => true,
             SettingsInput::AiProviderApiKey(_)
             | SettingsInput::AiProxyPassword(_)
-            | SettingsInput::AiProviderNewModel(_) => true,
+            | SettingsInput::AiProviderNewModel(_)
+            | SettingsInput::AiProviderNewHeaderKey(_)
+            | SettingsInput::AiProviderNewHeaderValue(_) => true,
             SettingsInput::PortableCurrentPassword
             | SettingsInput::PortableNewPassword
             | SettingsInput::PortableConfirmPassword => portable_open,
@@ -2720,6 +2746,43 @@ impl SettingsWorkspaceEntity {
             self.provider_input_draft.zeroize();
             cx.notify();
         }
+    }
+
+    pub fn clear_provider_header_draft(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some((_, mut value)) = self.provider_header_drafts.remove(&index) {
+            value.zeroize();
+        }
+        if matches!(
+            self.settings_focused_input,
+            Some(
+                SettingsInput::AiProviderNewHeaderKey(active)
+                    | SettingsInput::AiProviderNewHeaderValue(active)
+            ) if active == index
+        ) {
+            self.settings_focused_input = None;
+        }
+        cx.notify();
+    }
+
+    pub fn remove_provider_header_draft_at(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some((_, mut value)) = self.provider_header_drafts.remove(&index) {
+            value.zeroize();
+        }
+        self.provider_header_drafts = self
+            .provider_header_drafts
+            .drain()
+            .map(|(idx, draft)| (if idx > index { idx - 1 } else { idx }, draft))
+            .collect();
+        if matches!(
+            self.settings_focused_input,
+            Some(
+                SettingsInput::AiProviderNewHeaderKey(active)
+                    | SettingsInput::AiProviderNewHeaderValue(active)
+            ) if active >= index
+        ) {
+            self.settings_focused_input = None;
+        }
+        cx.notify();
     }
 
     pub fn replace_settings_entity_input(
@@ -2873,6 +2936,15 @@ impl SettingsWorkspaceEntity {
         }
         if crate::ai::providers::is_provider_draft(input) {
             return Some(&mut self.provider_input_draft);
+        }
+        match input {
+            SettingsInput::AiProviderNewHeaderKey(index) => {
+                return Some(&mut self.provider_header_drafts.entry(index).or_default().0);
+            }
+            SettingsInput::AiProviderNewHeaderValue(index) => {
+                return Some(&mut self.provider_header_drafts.entry(index).or_default().1);
+            }
+            _ => {}
         }
         if crate::highlight_page::is_highlight_input(input) {
             return Some(&mut self.highlight.input_draft);

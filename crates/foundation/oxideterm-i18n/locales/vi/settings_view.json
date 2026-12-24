@@ -1551,6 +1551,7 @@
       "save": "Lưu",
       "saving": "Đang lưu...",
       "save_failed": "Không thể lưu API key: {{error}}",
+      "custom_headers_hint": "Tiêu đề tùy chỉnh được lưu trong cài đặt và được che trong giao diện.",
       "context_automatic_hint": "Tự động quản lý việc thu thập ngữ cảnh và ngân sách đầu ra theo mô hình đã chọn. Chọn các nguồn thông tin bên dưới.",
       "agent_compaction_failed": "Nén ngữ cảnh thất bại. Công việc đã hoàn thành được giữ lại; bạn có thể tiếp tục tác vụ.",
       "agent_context_full": "Tác vụ vẫn vượt cửa sổ ngữ cảnh sau khi nén. Công việc đã hoàn thành được giữ lại.",

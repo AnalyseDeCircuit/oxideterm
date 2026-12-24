@@ -54,6 +54,7 @@ impl AiProviderSettingsView {
                 card = card.child(self.ai_provider_protocol_field(index, provider, cx));
             }
             card = card.child(self.proxy_fields(index, provider, cx));
+            card = card.child(self.headers_fields(index, provider, cx));
             card = card.child(self.ai_provider_models(
                 index,
                 provider,

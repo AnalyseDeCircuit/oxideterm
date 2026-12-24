@@ -1551,6 +1551,7 @@
       "save": "儲存",
       "saving": "儲存中...",
       "save_failed": "無法儲存 API 金鑰：{{error}}",
+      "custom_headers_hint": "自訂請求標頭會儲存在設定中，並在介面中遮罩顯示。",
       "context_automatic_hint": "依所選模型自動管理上下文擷取與輸出預算，可在下方選擇要包含的資訊來源。",
       "agent_compaction_failed": "上下文壓縮失敗，已保留完成的工作，可以繼續任務。",
       "agent_context_full": "壓縮後目前任務仍超出模型上下文視窗，已保留完成的工作。",

@@ -258,6 +258,7 @@ async fn openai_stream_request(
     if let Some(api_key) = config.api_key.as_ref().filter(|key| !key.is_empty()) {
         request = request.bearer_auth(api_key.as_str());
     }
+    let request = crate::providers::apply_custom_headers(request, &config.headers);
     request
         .send()
         .await

@@ -313,6 +313,7 @@ async fn embed_openai_compatible(
     if let Some(api_key) = api_key.as_ref().filter(|key| !key.is_empty()) {
         request = request.bearer_auth(api_key.as_str());
     }
+    let request = crate::providers::apply_custom_headers(request, &provider.headers);
     let response = request.send().await.map_err(|error| {
         anyhow!(
             "failed to connect to embedding provider: {}",
@@ -349,6 +350,7 @@ async fn embed_ollama(
     if let Some(api_key) = api_key.as_ref().filter(|key| !key.is_empty()) {
         request = request.bearer_auth(api_key.as_str());
     }
+    let request = crate::providers::apply_custom_headers(request, &provider.headers);
     let response = request.send().await.map_err(|error| {
         anyhow!(
             "failed to connect to Ollama embedding endpoint: {}",

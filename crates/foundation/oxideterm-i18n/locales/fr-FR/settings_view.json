@@ -1551,6 +1551,7 @@
       "save": "Enregistrer",
       "saving": "Enregistrement...",
       "save_failed": "Échec de l'enregistrement de la clé API : {{error}}",
+      "custom_headers_hint": "Les en-têtes personnalisés sont enregistrés dans les paramètres et masqués dans l'interface.",
       "context_automatic_hint": "La collecte du contexte et le budget de sortie sont gérés automatiquement selon le modèle. Choisissez les sources à inclure ci-dessous.",
       "agent_compaction_failed": "La compression du contexte a échoué. Le travail terminé est conservé ; vous pouvez reprendre la tâche.",
       "agent_context_full": "La tâche dépasse encore la fenêtre de contexte après compression. Le travail terminé est conservé.",

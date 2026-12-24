@@ -334,6 +334,8 @@ pub enum SettingsInput {
     AiProviderName(usize),
     AiProviderBaseUrl(usize),
     AiProviderNewModel(usize),
+    AiProviderNewHeaderKey(usize),
+    AiProviderNewHeaderValue(usize),
     AiProxyHost(usize),
     AiProxyPort(usize),
     AiProxyUsername(usize),
@@ -842,6 +844,8 @@ impl SettingsInput {
             Self::AiProxyUsername(index) => 1_100_002 + index as u64 * 5,
             Self::AiProxyNoProxy(index) => 1_100_003 + index as u64 * 5,
             Self::AiProxyPassword(index) => 1_100_004 + index as u64 * 5,
+            Self::AiProviderNewHeaderKey(index) => 1_200_000 + index as u64 * 2,
+            Self::AiProviderNewHeaderValue(index) => 1_200_001 + index as u64 * 2,
             Self::AiProviderApiKey(index) => 20_003 + index as u64 * 4,
             Self::AiAcpAgentDisplayName(index) => 21_500 + index as u64 * 6,
             Self::AiAcpAgentCommand(index) => 21_501 + index as u64 * 6,
@@ -932,6 +936,7 @@ impl SettingsInput {
             self,
             Self::AiProxyPassword(_)
                 | Self::AiProviderApiKey(_)
+                | Self::AiProviderNewHeaderValue(_)
                 | Self::DiscoverySecret(_)
                 | Self::AiMcpAuthToken
                 | Self::CloudSyncToken

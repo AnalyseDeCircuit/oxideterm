@@ -147,6 +147,7 @@ pub async fn check_openai_compatible_model_selector_provider_online(
         base_url,
         "/models",
         api_key.as_ref(),
+        &[],
         "OpenAI-compatible model selector probe",
     )
     .await

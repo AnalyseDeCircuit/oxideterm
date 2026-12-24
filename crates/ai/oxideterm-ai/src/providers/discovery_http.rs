@@ -8,6 +8,29 @@ pub(crate) const ANTHROPIC_VERSION: &str = "2023-06-01";
 
 pub(super) const MODEL_REFRESH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
+/// Attach validated user-configured provider headers, marking values sensitive so
+/// reqwest diagnostics and tracing never emit them.
+pub(crate) fn apply_custom_headers(
+    mut request: reqwest::RequestBuilder,
+    headers: &[(String, String)],
+) -> reqwest::RequestBuilder {
+    for (name, value) in headers {
+        let name = name.trim();
+        let value = value.trim();
+        if !super::is_valid_provider_header(name, value) {
+            continue;
+        }
+        if let (Ok(header_name), Ok(mut header_value)) = (
+            reqwest::header::HeaderName::from_bytes(name.as_bytes()),
+            reqwest::header::HeaderValue::from_str(value),
+        ) {
+            header_value.set_sensitive(true);
+            request = request.header(header_name, header_value);
+        }
+    }
+    request
+}
+
 pub(crate) async fn fetch_provider_models_payload(
     client: &reqwest::Client,
     provider: &AiProviderView,
@@ -23,6 +46,7 @@ pub(crate) async fn fetch_provider_models_payload(
                 &provider.base_url,
                 "/language-models",
                 api_key,
+                &provider.headers,
                 "xAI language model list",
             )
             .await
@@ -33,13 +57,14 @@ pub(crate) async fn fetch_provider_models_payload(
             // The key is owned by Zeroizing until the request is built. Reqwest
             // must copy it into an HTTP header to match Tauri's provider API
             // request path, and native never persists this value in settings.
-            let body = send_text(
+            let request = apply_custom_headers(
                 client
                     .get(provider_models_url(provider_type, &provider.base_url)?)
                     .header("x-api-key", api_key)
                     .header("anthropic-version", ANTHROPIC_VERSION),
-            )
-            .await?;
+                &provider.headers,
+            );
+            let body = send_text(request).await?;
             parse_provider_json(&body, "Anthropic model list")
         }
         "gemini" => {
@@ -47,23 +72,23 @@ pub(crate) async fn fetch_provider_models_payload(
                 api_key_required_ref(provider_type, api_key.map(|api_key| api_key.as_str()))?;
             // Keep the API key out of our own URL strings; reqwest owns the
             // query parameter only for the outgoing request.
-            let body = send_text(
+            let request = apply_custom_headers(
                 client
                     .get(gemini_models_url(&provider.base_url)?)
                     .query(&[("key", api_key)]),
-            )
-            .await?;
+                &provider.headers,
+            );
+            let body = send_text(request).await?;
             parse_provider_json(&body, "Gemini model list")
         }
         "ollama" => {
-            let body =
-                send_text(client.get(provider_models_url(provider_type, &provider.base_url)?))
-                    .await
-                    .map_err(|_| {
-                        anyhow!(
-                            "Cannot connect to Ollama. Make sure Ollama is running (ollama serve)."
-                        )
-                    })?;
+            let request = apply_custom_headers(
+                client.get(provider_models_url(provider_type, &provider.base_url)?),
+                &provider.headers,
+            );
+            let body = send_text(request).await.map_err(|_| {
+                anyhow!("Cannot connect to Ollama. Make sure Ollama is running (ollama serve).")
+            })?;
             parse_provider_json(&body, "Ollama model list")
         }
         _ => {
@@ -73,6 +98,7 @@ pub(crate) async fn fetch_provider_models_payload(
                 &provider.base_url,
                 "/models",
                 api_key,
+                &provider.headers,
                 if provider_type == "openai" {
                     "OpenAI model list"
                 } else {
@@ -141,6 +167,7 @@ pub(crate) async fn fetch_openai_compatible_json(
     base_url: &str,
     path: &str,
     api_key: Option<&Zeroizing<String>>,
+    custom_headers: &[(String, String)],
     context: &str,
 ) -> Result<Value> {
     let candidates = openai_compatible_candidates(base_url, path);
@@ -150,6 +177,7 @@ pub(crate) async fn fetch_openai_compatible_json(
         if let Some(api_key) = api_key.filter(|key| !key.trim().is_empty()) {
             request = request.bearer_auth(api_key.as_str());
         }
+        request = apply_custom_headers(request, custom_headers);
         let has_fallback = index + 1 < candidates.len();
         let response = request.send().await.map_err(|error| {
             anyhow::Error::new(error.without_url()).context(format!("{context} request failed"))
@@ -348,6 +376,7 @@ mod tests {
                 &base_url,
                 "/models",
                 Some(&key),
+                &[],
                 "Model list",
             )
             .await
@@ -358,6 +387,141 @@ mod tests {
             );
         }
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn custom_headers_are_validated_redacted_and_sent_on_provider_requests() {
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+
+        use crate::providers::catalog::{
+            provider_view, remove_provider_header, set_provider_header,
+        };
+
+        let mut providers = vec![serde_json::json!({
+            "id": "custom-opencode",
+            "type": "openai_compatible",
+            "name": "OpenCode Go",
+            "baseUrl": "https://example.test/v1",
+            "models": ["deepseek-v4.1-flash"],
+            "enabled": true,
+        })];
+        assert!(set_provider_header(
+            &mut providers,
+            0,
+            "custom-opencode",
+            "x-opencode-session",
+            "old-session",
+        ));
+        assert!(set_provider_header(
+            &mut providers,
+            0,
+            "custom-opencode",
+            "X-OpenCode-Session",
+            "sess-123",
+        ));
+        for blocked in [
+            "Host",
+            "content-length",
+            "Transfer-Encoding",
+            "Connection",
+            "Content-Type",
+        ] {
+            assert!(
+                !set_provider_header(&mut providers, 0, "custom-opencode", blocked, "bad"),
+                "{blocked} must be rejected"
+            );
+        }
+        assert!(!set_provider_header(
+            &mut providers,
+            0,
+            "custom-opencode",
+            "bad header",
+            "val",
+        ));
+        assert!(!set_provider_header(
+            &mut providers,
+            0,
+            "custom-opencode",
+            "X-Injected",
+            "val\r\nX-Evil: 1",
+        ));
+        assert!(!set_provider_header(
+            &mut providers,
+            0,
+            "custom-opencode",
+            "X-Non-Ascii",
+            "café",
+        ));
+        let view = provider_view(&providers[0]).unwrap();
+        assert_eq!(
+            view.headers.0,
+            vec![("X-OpenCode-Session".to_string(), "sess-123".to_string())]
+        );
+        let debug = format!("{view:?}");
+        assert!(debug.contains("X-OpenCode-Session"));
+        assert!(debug.contains("[redacted]"));
+        assert!(!debug.contains("sess-123"));
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base_url = format!("http://{addr}/v1");
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0_u8; 1024];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = socket.read(&mut chunk).await.unwrap();
+                assert_ne!(n, 0);
+                request.extend_from_slice(&chunk[..n]);
+            }
+            let text = String::from_utf8(request).unwrap().to_ascii_lowercase();
+            assert!(text.contains("x-opencode-session: sess-123\r\n"));
+            assert!(!text.contains("content-type: text/plain"));
+            let body = r#"{"data":[{"id":"deepseek-v4.1-flash"}]}"#;
+            socket
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+        });
+        oxideterm_network_proxy::ensure_rustls_crypto_provider();
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(std::time::Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let headers = vec![
+            ("X-OpenCode-Session".to_string(), "sess-123".to_string()),
+            ("Content-Type".to_string(), "text/plain".to_string()),
+        ];
+        fetch_openai_compatible_json(
+            &client,
+            MODEL_REFRESH_TIMEOUT,
+            &base_url,
+            "/models",
+            None,
+            &headers,
+            "OpenCode Go model list",
+        )
+        .await
+        .unwrap();
+        server.await.unwrap();
+
+        assert!(remove_provider_header(
+            &mut providers,
+            0,
+            "custom-opencode",
+            "x-opencode-session",
+        ));
+        assert!(providers[0].get("headers").is_none());
     }
 
     #[test]
