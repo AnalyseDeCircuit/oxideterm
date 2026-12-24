@@ -62,7 +62,8 @@ jobs:
         with:
           prefix-key: v1-rust
           key: background-media-${{ matrix.platform }}
-          cache-on-failure: true
+          # Avoid saving partial caches when cancel-in-progress or an early failure aborts the run.
+          cache-on-failure: false
       - name: Install Linux decoding dependencies
         if: steps.scope.outputs.rust == 'true' && runner.os == 'Linux'
         uses: ./.github/actions/install-linux-deps

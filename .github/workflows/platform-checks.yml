@@ -11,6 +11,7 @@ on:
       - 'rustfmt.toml'
       - 'rust-toolchain.toml'
       - 'scripts/release/conpty_runtime.py'
+      - 'scripts/ci/rust-scope.cjs'
       - 'scripts/ci/test-conpty.ps1'
       - 'scripts/ci/install-linux-deps.sh'
       - '.github/actions/install-linux-deps/**'
@@ -25,6 +26,7 @@ on:
       - 'rustfmt.toml'
       - 'rust-toolchain.toml'
       - 'scripts/release/conpty_runtime.py'
+      - 'scripts/ci/rust-scope.cjs'
       - 'scripts/ci/test-conpty.ps1'
       - 'scripts/ci/install-linux-deps.sh'
       - '.github/actions/install-linux-deps/**'
@@ -68,15 +70,18 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: v1-rust
-          key: native-check-windows-x64
-          cache-on-failure: true
+          # Cache workspace crates too and avoid saving on failure/cancel so partial builds
+          # cannot poison an immutable GitHub Actions cache key.
+          key: native-check-windows-x64-ws
+          cache-workspace-crates: true
+          cache-on-failure: false
 
       - name: Check Windows GPUI backend
         if: steps.scope.outputs.rust == 'true'
         run: cargo check -p gpui_platform_windows
 
       - name: Check Windows precompiled release shaders
-        if: steps.scope.outputs.rust == 'true'
+        if: steps.scope.outputs.rust == 'true' && steps.scope.outputs.gpui_windows_shaders == 'true'
         env:
           # Isolate release shader artifacts so target/release does not bloat the dev/test cache.
           CARGO_TARGET_DIR: ${{ runner.temp }}/windows-release-check
@@ -140,8 +145,9 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: v1-rust
-          key: native-check-macos-arm64
-          cache-on-failure: true
+          key: native-check-macos-arm64-ws
+          cache-workspace-crates: true
+          cache-on-failure: false
 
       - name: Check macOS GPUI backend
         if: steps.scope.outputs.rust == 'true'

@@ -10,8 +10,20 @@ function needsRustChecks(paths) {
   ));
 }
 
+function needsWindowsReleaseShaderCheck(paths) {
+  return paths.some((path) => (
+    path.startsWith('crates/gpui/')
+    || path === 'Cargo.toml'
+    || path === 'Cargo.lock'
+    || path === 'rust-toolchain.toml'
+    || path === '.github/workflows/platform-checks.yml'
+    || path === 'scripts/ci/rust-scope.cjs'
+  ));
+}
+
 if (require.main === module) {
   let rust = true;
+  let gpuiWindowsShaders = true;
   let base;
   if (process.env.GITHUB_EVENT_NAME === 'pull_request') {
     // The workflow fetches the PR merge commit and both parents.
@@ -37,8 +49,9 @@ if (require.main === module) {
       'diff', '--name-only', '--no-renames', '-z', base, 'HEAD',
     ], { encoding: 'utf8' }).split('\0').filter(Boolean);
     rust = needsRustChecks(paths);
+    gpuiWindowsShaders = needsWindowsReleaseShaderCheck(paths);
   }
-  process.stdout.write(`rust=${rust}\n`);
+  process.stdout.write(`rust=${rust}\ngpui_windows_shaders=${gpuiWindowsShaders}\n`);
 }
 
-module.exports = { needsRustChecks };
+module.exports = { needsRustChecks, needsWindowsReleaseShaderCheck };

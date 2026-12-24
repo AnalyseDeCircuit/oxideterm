@@ -5,7 +5,7 @@ const { mkdtempSync, mkdirSync, writeFileSync, renameSync, rmSync } = require('n
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { needsRustChecks } = require('../../ci/rust-scope.cjs');
+const { needsRustChecks, needsWindowsReleaseShaderCheck } = require('../../ci/rust-scope.cjs');
 
 const script = resolve(__dirname, '../../ci/rust-scope.cjs');
 
@@ -18,6 +18,18 @@ test('only known documentation paths skip Rust checks', () => {
     'crates/example/tests/input.md', 'scripts/release/package.py',
     '.github/workflows/ci.yml', 'agent/src/main.rs', 'unknown-file']) {
     assert.equal(needsRustChecks(['docs/guide.md', path]), true, path);
+  }
+});
+
+test('Windows release shader check only runs for gpui, manifest, toolchain, or workflow changes', () => {
+  for (const paths of [[], ['docs/guide.md'], ['crates/desktop/oxideterm-gpui-remote-desktop/src/lib.rs'],
+    ['crates/foundation/oxideterm-i18n/locales/en/common.json']]) {
+    assert.equal(needsWindowsReleaseShaderCheck(paths), false, JSON.stringify(paths));
+  }
+  for (const path of ['crates/gpui/gpui_d3d11/src/shaders.hlsl', 'crates/gpui/gpui_windows/src/lib.rs',
+    'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml',
+    '.github/workflows/platform-checks.yml', 'scripts/ci/rust-scope.cjs']) {
+    assert.equal(needsWindowsReleaseShaderCheck(['docs/guide.md', path]), true, path);
   }
 });
 
@@ -55,8 +67,8 @@ test('PR and push scopes include code changes across the full diff', (t) => {
   git('commit', '-m', 'docs fixture');
   git('switch', 'main');
   git('merge', '--no-ff', 'docs-only', '-m', 'merge docs fixture');
-  assert.equal(check(), 'rust=false\n');
-  assert.equal(checkPush(), 'rust=false\n');
+  assert.equal(check(), 'rust=false\ngpui_windows_shaders=false\n');
+  assert.equal(checkPush(), 'rust=false\ngpui_windows_shaders=false\n');
 
   git('switch', '-c', 'move-code');
   renameSync(join(cwd, 'crates/example/src/lib.rs'), join(cwd, 'docs/lib.md'));
@@ -64,7 +76,7 @@ test('PR and push scopes include code changes across the full diff', (t) => {
   git('commit', '-m', 'move code fixture');
   git('switch', 'main');
   git('merge', '--no-ff', 'move-code', '-m', 'merge code fixture');
-  assert.equal(check(), 'rust=true\n');
+  assert.equal(check(), 'rust=true\ngpui_windows_shaders=false\n');
 
   for (const title of ['Updated again', 'Final guide']) {
     writeFileSync(join(cwd, 'docs/guide.md'), `# ${title}\n`);
@@ -76,16 +88,16 @@ test('PR and push scopes include code changes across the full diff', (t) => {
   assert.notEqual(spawnSync('git', ['cat-file', '-e', `${before}^{commit}`], {
     cwd: checkout, stdio: 'ignore',
   }).status, 0);
-  assert.equal(checkPush(checkout), 'rust=true\n');
+  assert.equal(checkPush(checkout), 'rust=true\ngpui_windows_shaders=false\n');
 
   writeFileSync(eventPath, JSON.stringify({ before: '0'.repeat(40) }));
-  assert.equal(checkPush(), 'rust=true\n');
+  assert.equal(checkPush(), 'rust=true\ngpui_windows_shaders=true\n');
 });
 
 test('manual runs always retain Rust validation', () => {
   assert.equal(execFileSync(process.execPath, [script], {
     env: { ...process.env, GITHUB_EVENT_NAME: 'workflow_dispatch' }, encoding: 'utf8',
-  }), 'rust=true\n');
+  }), 'rust=true\ngpui_windows_shaders=true\n');
 });
 
 test('an unavailable PR diff fails instead of skipping checks', (t) => {
