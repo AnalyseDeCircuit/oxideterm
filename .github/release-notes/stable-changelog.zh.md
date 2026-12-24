@@ -5,6 +5,70 @@
 稳定版按从新到旧排列。发布工作流会将每个版本小节与 `stable-changelog.md` 合并，
 作为对应 GitHub Release 的双语更新说明。
 
+## 2.5.8
+
+#### ✨ 本版必看亮点
+
+- **浮动侧栏与禅模式回归**：顶部标题栏一键切换传统固定布局与毛玻璃浮动侧栏，浮动模式下左右侧栏可同时展开且不挤压终端宽度，切换禅模式也能完整保留原有布局。（PR [#1009](https://github.com/AnalyseDeCircuit/oxideterm/pull/1009)）
+- **SSH 顺序登录动作**：支持为已保存的 SSH 连接配置多步登录序列，按字面或正则等待提示并发送文本或引用凭据，连续出现相同 `Password:` 提示也能分步区分与随时接管。（[#924](https://github.com/AnalyseDeCircuit/oxideterm/issues/924)、[#993](https://github.com/AnalyseDeCircuit/oxideterm/issues/993)）
+- **AI 提供商加密自定义请求头**：所有 HTTP AI 提供商均支持配置自定义请求头，设置文件只存名称、值加密保存于本地钥匙串，并在子代理切换提供商、向量嵌入和模型拉取间严格隔离。（[#1016](https://github.com/AnalyseDeCircuit/oxideterm/issues/1016)）
+- **免重连切编码与灵活日志管理**：终端右键即可临时切换当前会话编码，支持随时导出缓冲区快照、达到大小上限后自动切分编号文件，以及在线 `tail -f` 实时跟踪日志。（[#1004](https://github.com/AnalyseDeCircuit/oxideterm/issues/1004)、[#1005](https://github.com/AnalyseDeCircuit/oxideterm/issues/1005)、PR [#1003](https://github.com/AnalyseDeCircuit/oxideterm/pull/1003)）
+- **自研终端字节解析器落地**：用 OxideTerm 自研批量字节解析器替代 VTE 并与 Mosh（Fernomade）共用，显示、触发器、提示识别与日志共享已提交文本，彩色日志与中英文混排开销进一步降低。
+
+#### 🪟 工作区、侧栏与导航
+
+- **统一浮动侧栏与禅模式**：标题栏提供单一开关切换固定模式与毛玻璃浮动模式；进入浮动模式后，左右侧栏开关自动出现在标题栏对应两侧（使用系统原生标题栏时自动落在标签栏外缘），左右浮动抽屉可同时打开且不挤压终端。点击抽屉外部一次即可收起并直接触发目标控件；两侧偏好、活动面板与禅模式重启后自动恢复。（PR [#1009](https://github.com/AnalyseDeCircuit/oxideterm/pull/1009)）
+- **键盘翻页与 Windows 整页滚轮**：设置页与文件浏览器支持聚焦后的 `PageUp` / `PageDown` / `Home` / `End` 键盘翻页，兼顾文本输入、终端快捷键、SFTP 过滤列表与展开树节点（[#1014](https://github.com/AnalyseDeCircuit/oxideterm/issues/1014)）；修复 Windows 整页滚轮按接收视口换算的问题，在嵌套滚动边界顺畅移交并保持终端鼠标滚轮上报单位一致（[#1013](https://github.com/AnalyseDeCircuit/oxideterm/issues/1013)）。
+- **SFTP 过滤与焦点恢复**：SFTP 切换目录时自动清空当前过滤词（刷新和另一侧窗格保持不变），并忽略大小写高亮文件名匹配项且不误染符号链接目标（[#1011](https://github.com/AnalyseDeCircuit/oxideterm/issues/1011)）。修复切换面板后，迟到的 SFTP 响应抢回侧栏焦点或弹出过期提示的问题。
+- **后台会话恢复**：修复后台会话列表刚打开即关闭或被其他面板遮挡的问题；角标仅统计已转入后台的终端，重新打开时精准回到原会话。（PR [#1008](https://github.com/AnalyseDeCircuit/oxideterm/pull/1008)）
+
+#### 🔐 SSH 登录动作
+
+- **有序登录步骤**：编辑已保存的 SSH 连接并启用「终端行为 → 登录动作」，可编排最多 32 个步骤，支持字面文本或正则等待提示，发送非敏感文本或引用凭据并可选追加回车。（[#993](https://github.com/AnalyseDeCircuit/oxideterm/issues/993)）
+- **相同提示区分与本机隔离**：在 SSH 认证完成、交互终端就绪后开始匹配，兼容跨包到达的提示，每步发送后仅匹配新输出，确保连续多个 `Password:` 提示可分配不同凭据。仅可选用当前连接已启用的密码型提权凭据，且登录动作仅保存在本机。（[#924](https://github.com/AnalyseDeCircuit/oxideterm/issues/924)）
+- **随时接管与超时保护**：终端顶部显示当前步骤，每步默认超时 30 秒（可调 1–300 秒）。手动输入、取消、超时或断开连接都会立即停止后续步骤；原有的「连接后执行」命令仅在全部步骤完成后运行。
+
+#### 🖥️ 终端编码与会话日志
+
+- **实时切换编码与乱码提示**：UTF-8 会话检测到编码不匹配时会给出切换建议；右键终端选择「编码」即可仅对当前窗格临时切换，无需重连也不会修改已保存的连接配置。串口连接表单同步支持指定编码。（Mosh、ET、SFTP 控制台与录制回放不提供临时切换。）（[#1004](https://github.com/AnalyseDeCircuit/oxideterm/issues/1004)）
+- **按需导出与日志轮转**：即使未提前开启会话日志，也可随时将当前终端缓冲区文本另存为文件；持续记录日志达到体积上限时，可选择停止记录或自动切分到新的编号文件。（[#1005](https://github.com/AnalyseDeCircuit/oxideterm/issues/1005)）
+- **日志实时落盘**：有新输出时每约 500 毫秒刷新一次缓冲，连接期间即可直接用 `tail -f` 跟踪日志，末尾尚未换行的内容同样可见。（PR [#1003](https://github.com/AnalyseDeCircuit/oxideterm/pull/1003)）
+
+#### ⚡ 终端引擎与性能
+
+- **自研字节解析器**：终端引擎与 Mosh 状态同步组件 Fernomade 共用自研批量字节解析器并各自维护屏幕状态，正式移除 VTE 依赖；补齐录制回放、跨包 UTF-8、长控制序列与最终画面一致性的回归测试。
+- **超长控制序列防护**：普通 OSC 元数据上限 1 MiB，OSC 52 剪贴板负载上限 128 MiB，超限时整条丢弃而不执行被截断的指令，同时保留原有剪贴板授权校验。
+- **单次解析复用与渲染优化**：触发器、提权提示识别与纯文本日志共用终端已提交文本，触发器正则移出网格锁并在同步刷新提交后执行；结合批量 SGR 写入、彩色历史直出、紧凑默认 UTF-8 历史存储、宽字符区间复用、跳过无效擦除及按行索引 Kitty 图片占位符，进一步降低高吞吐下的渲染开销。
+
+#### 🤖 OxideSens AI 与 MCP
+
+- **AI 提供商加密自定义请求头**：所有 HTTP AI 提供商均支持配置自定义请求头，内置 RFC 9110 校验并拦截传输层及内置鉴权/协议头。设置文件只记录名称，请求头值在界面中始终掩码显示且不回显明文，加密保存在本地独立钥匙串（`com.oxideterm.ai.headers`）；全面接入对话、Responses、向量嵌入、模型拉取与在线探测，并在子代理切换提供商时严格清空隔离。（[#1016](https://github.com/AnalyseDeCircuit/oxideterm/issues/1016)）
+- **更稳健的多轮任务执行**：连接或终端引用过期时可自动找回原目标并重新核对权限，避免跨目标复用旧授权。等待终端命令时，在确认上一条命令退出或提示符返回前不抢发后续命令，超时报错不泄露终端原文，连续无进展自动暂停并明确区分手动接管、工具后回复中断与对话保存失败。
+
+#### 🛡️ 主机工具与 Docker
+
+- **按主机定制采集与有界重试**：可在侧栏为单台主机单独覆盖各工具的开关与采集间隔，或继承全局默认；连续失败的探测会自动停止重试并支持单独手动重探，不拖累其他项。主机级设置随 SSH 连接同步并按工具独立合并，AI、MCP 与插件读取主机数据时统一遵循该主机开关（MCP 局部更新配置时保留未指定的工具权限）。（PR [#1006](https://github.com/AnalyseDeCircuit/oxideterm/pull/1006)）
+- **使用 `sudo` 只读监控 Docker**：SSH 用户无权访问 Docker 套接字时，可通过「使用 sudo 重试」建立只读通道，仅读取容器列表与资源用量，不保存密码也不授予容器管理权限，授权过期后自动暂停刷新。（[#982](https://github.com/AnalyseDeCircuit/oxideterm/issues/982)）
+
+#### ⌨️ 远程桌面
+
+- **发送按键菜单与自定义组合键**：在 RDP、VNC 和 SPICE 会话底栏新增统一的「发送按键」入口，向上弹层内置常用组合键（`Ctrl+Alt+Del`、`Ctrl+Shift+Esc`、`Alt+Tab`、`Alt+F4`、`Win+L`）、Windows 快捷键、Linux `TTY1–TTY7`、特殊按键、弹层内自定义修饰键组合与「释放卡住的按键」。菜单展开时隔离键盘输入不泄漏给远端，按协议门控不支持的按键并附带提示，发送或关闭后自动恢复远端焦点。（[#1017](https://github.com/AnalyseDeCircuit/oxideterm/issues/1017)）
+
+#### 🐧 Linux 与 Nix
+
+- **客户端窗口边框与几何修复**：Linux 主窗口与独立窗口支持随主题变化的圆角边框、阴影和缩放手柄；修复 X11 与 Wayland 下恢复窗口或切换标题栏模式时的尺寸与位置偏移。（[#1007](https://github.com/AnalyseDeCircuit/oxideterm/issues/1007)）
+- **Nix 构建修复**：开发环境与打包锁定项目指定的 Rust 工具链，并补齐 SQLite 等构建依赖。（PR [#1002](https://github.com/AnalyseDeCircuit/oxideterm/pull/1002)）
+
+#### 👥 贡献者
+
+感谢以下外部贡献者参与本次更新：
+
+- @BilityLeu：固定/浮动侧栏与禅模式、后台会话恢复及按主机采集控制（PR [#1009](https://github.com/AnalyseDeCircuit/oxideterm/pull/1009)、PR [#1008](https://github.com/AnalyseDeCircuit/oxideterm/pull/1008)、PR [#1006](https://github.com/AnalyseDeCircuit/oxideterm/pull/1006)）。
+- @TrustAsia：活跃会话日志定时刷新落盘（PR [#1003](https://github.com/AnalyseDeCircuit/oxideterm/pull/1003)）。
+- @Ecamika：NixOS 开发环境工具链锁定与缺失打包依赖修复（PR [#1002](https://github.com/AnalyseDeCircuit/oxideterm/pull/1002)）。
+
+同时特别感谢 @hotime 提供 Linux 窗口尺寸问题的复现方式、参考补丁及桌面实机测试（[#1007](https://github.com/AnalyseDeCircuit/oxideterm/issues/1007)）。
+
 ## 2.5.7
 
 #### ✨ 本版必看亮点

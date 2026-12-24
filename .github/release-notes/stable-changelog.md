@@ -6,6 +6,70 @@ Stable releases are listed newest first. The release workflow combines each vers
 section with `stable-changelog.zh.md` as the bilingual changelog attached to the
 corresponding GitHub Release.
 
+## 2.5.8
+
+#### ✨ Key Highlights
+
+- **Floating sidebars & Zen mode**: Switch between classic pinned sidebars and frosted floating drawers from one title-bar toggle, keep both sides open at once without squeezing the terminal, and return to Zen mode without losing your layout. (PR [#1009](https://github.com/AnalyseDeCircuit/oxideterm/pull/1009))
+- **Ordered SSH login actions**: Automate multi-step bastion or interactive logins with literal or regex prompt matching, referenced credentials, and per-step takeover even when prompts repeat. ([#924](https://github.com/AnalyseDeCircuit/oxideterm/issues/924), [#993](https://github.com/AnalyseDeCircuit/oxideterm/issues/993))
+- **Encrypted custom HTTP headers for AI providers**: Configure per-provider request headers stored in the local keystore (names only in settings), strictly isolated across providers, subagents, embeddings, and model discovery. ([#1016](https://github.com/AnalyseDeCircuit/oxideterm/issues/1016))
+- **Live encoding switch & flexible session logs**: Switch a pane’s encoding from the context menu without reconnecting, export buffer snapshots on demand, rotate logs at size limits, and follow active logs with `tail -f`. ([#1004](https://github.com/AnalyseDeCircuit/oxideterm/issues/1004), [#1005](https://github.com/AnalyseDeCircuit/oxideterm/issues/1005), PR [#1003](https://github.com/AnalyseDeCircuit/oxideterm/pull/1003))
+- **Self-hosted terminal byte parser**: Replaced VTE with OxideTerm’s own batched byte parser shared with Mosh (Fernomade), sharing committed text across display, triggers, prompts, and logs with lower overhead on colored and mixed-width output.
+
+#### 🪟 Workspace, sidebars, and navigation
+
+- **Unified floating sidebar mode & Zen mode**: A single title-bar toggle switches between classic pinned sidebars and frosted-glass floating drawers. In floating mode, left and right toggles sit on their matching title-bar edges (or the outer edges of the tab strip when the window manager owns the title bar), and both sidebars can stay open concurrently without narrowing the terminal. Clicking outside a floating drawer dismisses it while activating the control you clicked, and sidebar preferences, active panels, and Zen mode restore across restarts. (PR [#1009](https://github.com/AnalyseDeCircuit/oxideterm/pull/1009))
+- **Keyboard paging & Windows page-wheel scrolling**: Added focused keyboard paging (`PageUp`/`PageDown`/`Home`/`End`) in Settings and file browsers while respecting text inputs, terminal shortcuts, filtered SFTP views, and expanded trees ([#1014](https://github.com/AnalyseDeCircuit/oxideterm/issues/1014)). Fixed Windows page-wheel scrolling so fractional page detents resolve against the receiving viewport, hand off cleanly at nested scroll boundaries, and keep terminal mouse reports in wheel units ([#1013](https://github.com/AnalyseDeCircuit/oxideterm/issues/1013)).
+- **SFTP filtering & panel focus**: Changing directories in SFTP resets the active filter while preserving filters on refresh and in the opposite pane, and highlights case-insensitive filename matches without coloring symlink targets ([#1011](https://github.com/AnalyseDeCircuit/oxideterm/issues/1011)). Late SFTP responses no longer steal sidebar focus or show stale destination prompts after switching panels.
+- **Background session recovery**: Fixed the detached session menu closing immediately or rendering behind other panels. The badge counts only detached terminals, and reopening one restores the original session. (PR [#1008](https://github.com/AnalyseDeCircuit/oxideterm/pull/1008))
+
+#### 🔐 SSH login actions
+
+- **Ordered login steps**: Edit a saved SSH connection and enable **Terminal Behavior → Login actions** to configure up to 32 steps. Each step waits for literal text or a regular expression and sends non-sensitive text or a referenced credential, with an optional Enter. ([#993](https://github.com/AnalyseDeCircuit/oxideterm/issues/993))
+- **Prompt disambiguation & local-only credentials**: Matching starts after SSH authentication once the interactive terminal is ready, handles prompts split across packets, and waits for fresh output after each reply so repeated `Password:` prompts can receive separate credentials. Only enabled, password-only elevation credentials for that connection are selectable, and login actions stay local to the device. ([#924](https://github.com/AnalyseDeCircuit/oxideterm/issues/924))
+- **Manual takeover & timeouts**: The terminal shows the active step with a configurable timeout of 1–300 seconds (default 30 seconds). Typing, cancelling, timing out, or disconnecting stops the remaining steps, and any post-connect command runs only after the sequence finishes.
+
+#### 🖥️ Terminal encoding and session logs
+
+- **Live encoding switch & mismatch hints**: UTF-8 sessions suggest alternatives when output appears to use another encoding, and right-clicking a terminal lets you switch **Encoding** for the current pane without reconnecting or altering the saved connection. Serial connection forms also expose encoding selection. Live switching is unavailable in Mosh, ET, the SFTP console, and recording playback. ([#1004](https://github.com/AnalyseDeCircuit/oxideterm/issues/1004))
+- **Buffer export & rotating log limits**: Export the current terminal buffer to a file even when session logging was off, and configure ongoing logs to either stop at the size limit or roll into a new numbered file. ([#1005](https://github.com/AnalyseDeCircuit/oxideterm/issues/1005))
+- **Live log flushing**: Active session logs flush buffered text roughly every 500 ms so `tail -f` works while connected, including trailing lines without a newline. (PR [#1003](https://github.com/AnalyseDeCircuit/oxideterm/pull/1003))
+
+#### ⚡ Terminal engine and performance
+
+- **Self-hosted byte parser**: The terminal engine and Mosh’s state synchronization component (Fernomade) now share OxideTerm’s own batched byte parser while maintaining separate screens, retiring the VTE dependency. Regression tests cover recorded sessions, fragmented UTF-8, long control sequences, and final screen parity.
+- **Bounded control sequences**: Caps standard OSC metadata at 1 MiB and OSC 52 clipboard payloads at 128 MiB, discarding oversized sequences in full instead of executing truncated payloads while keeping existing clipboard authorization checks intact.
+- **Single-pass text sharing & rendering speedups**: Triggers, elevation prompt detection, and plain-text logs share committed output, with trigger regexes running outside the grid lock after synchronized updates commit. Batched SGR writes, colored scrollback handoff, compact default UTF-8 history, reused wide-character spans, skipped redundant erases, and row-indexed Kitty placeholder tracking further reduce per-frame work.
+
+#### 🤖 OxideSens AI and MCP
+
+- **Encrypted per-provider custom HTTP headers**: All HTTP AI providers now support custom request headers with RFC 9110 validation and protection against overriding transport or built-in authentication headers. Settings persist only header names, while values remain masked in the UI (never echoed back) and encrypted in the local keystore (`com.oxideterm.ai.headers`). Headers apply across chat, responses, embeddings, model discovery, and online probes with strict provider isolation when subagents switch providers. ([#1016](https://github.com/AnalyseDeCircuit/oxideterm/issues/1016))
+- **Resilient multi-turn agent execution**: Expired connection or terminal references can locate the original target and re-verify access without reusing approvals across targets. Terminal command waits hold subsequent commands until the prior command exits or the prompt returns, omit raw terminal output from timeout errors, pause automation when repeated waits make no progress, and distinguish manual takeover, interrupted tool replies, and save failures.
+
+#### 🛡️ Host Tools and Docker
+
+- **Per-host collection controls & bounded retries**: Override each tool’s enabled state and polling interval per host from the sidebar or inherit global defaults. Repeatedly failing checks stop retrying automatically and can be retried individually without blocking other tools. Per-host preferences sync with SSH profiles with independent per-tool merging, and AI, MCP, and plugins respect per-host switches (partial MCP profile updates preserve unspecified tool permissions). (PR [#1006](https://github.com/AnalyseDeCircuit/oxideterm/pull/1006))
+- **Read-only Docker monitoring with `sudo`**: When the SSH user lacks Docker socket permissions, retry with `sudo` over a dedicated channel limited to reading container lists and resource usage. Passwords are not saved, container management privileges are not granted, and refreshes pause when authorization expires. ([#982](https://github.com/AnalyseDeCircuit/oxideterm/issues/982))
+
+#### ⌨️ Remote Desktop
+
+- **Send Keys menu & custom key combos**: Added a unified **Send Keys** footer menu across RDP, VNC, and SPICE sessions with quick presets (`Ctrl+Alt+Del`, `Ctrl+Shift+Esc`, `Alt+Tab`, `Alt+F4`, `Win+L`, Windows shortcuts, Linux `TTY1–TTY7`, and special keys), an in-popover custom modifier + key combo builder, and a **Release Stuck Keys** action. Keyboard input stays isolated while the menu is open, unsupported protocol keys are disabled with tooltips, and remote focus restores automatically after sending. ([#1017](https://github.com/AnalyseDeCircuit/oxideterm/issues/1017))
+
+#### 🐧 Linux and Nix
+
+- **Client-side frames & geometry stability**: Main and detached Linux windows now render themed rounded borders, shadows, and resize handles. Fixed window size and position drift across restores and title-bar mode switches on X11 and Wayland. ([#1007](https://github.com/AnalyseDeCircuit/oxideterm/issues/1007))
+- **Nix packaging**: The Nix dev shell and package build now track the repository’s pinned Rust toolchain and include missing dependencies such as SQLite. (PR [#1002](https://github.com/AnalyseDeCircuit/oxideterm/pull/1002))
+
+#### 👥 Contributors
+
+Thank you to the external contributors to this release:
+
+- @BilityLeu: Pinned/floating sidebars and Zen mode, background session recovery, and per-host collection controls (PR [#1009](https://github.com/AnalyseDeCircuit/oxideterm/pull/1009), PR [#1008](https://github.com/AnalyseDeCircuit/oxideterm/pull/1008), PR [#1006](https://github.com/AnalyseDeCircuit/oxideterm/pull/1006)).
+- @TrustAsia: Periodic flushing for active session logs (PR [#1003](https://github.com/AnalyseDeCircuit/oxideterm/pull/1003)).
+- @Ecamika: NixOS dev shell toolchain pinning and missing package dependencies (PR [#1002](https://github.com/AnalyseDeCircuit/oxideterm/pull/1002)).
+
+Special thanks as well to @hotime for the Linux window-geometry reproducer, reference patch, and desktop testing ([#1007](https://github.com/AnalyseDeCircuit/oxideterm/issues/1007)).
+
 ## 2.5.7
 
 #### ✨ Key Highlights
