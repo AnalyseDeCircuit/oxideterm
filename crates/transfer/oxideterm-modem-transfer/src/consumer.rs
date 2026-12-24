@@ -253,6 +253,30 @@ struct PlainBlock {
     first_crc: Option<usize>,
 }
 
+// Keep the common loop to a single byte classification. UTF-8 tails and
+// ambiguous markers still go through the stateful checks below.
+const PROBE_BYTES: [bool; 256] = {
+    let mut table = [false; 256];
+    let mut i = 0;
+    while i < table.len() {
+        table[i] = matches!(
+            i as u8,
+            0xc2..=0xf4
+                | 0x1b
+                | 0x90
+                | 0x9d
+                | 0x9f
+                | crate::zmodem::ZPAD
+                | crate::xymodem::WANT_CRC
+                | crate::xymodem::NAK
+                | crate::xymodem::SOH
+                | crate::xymodem::STX
+        );
+        i += 1;
+    }
+    table
+};
+
 impl ModemConsumer {
     // The fast probe is transactional. An ambiguous byte restarts in the
     // stateful detector with the original UTF-8 and control-string state.
@@ -276,18 +300,7 @@ impl ModemConsumer {
                 tail -= 1;
                 rest = remaining;
             }
-            let Some(pos) = rest.iter().position(|&byte| {
-                matches!(
-                    byte,
-                    0x1b | 0x90 | 0x9d | 0x9f | 0xc2
-                        ..=0xf4
-                            | crate::zmodem::ZPAD
-                            | crate::xymodem::WANT_CRC
-                            | crate::xymodem::NAK
-                            | crate::xymodem::SOH
-                            | crate::xymodem::STX
-                )
-            }) else {
+            let Some(pos) = rest.iter().position(|&byte| PROBE_BYTES[byte as usize]) else {
                 break;
             };
             let byte = rest[pos];
@@ -303,6 +316,13 @@ impl ModemConsumer {
                 crate::xymodem::WANT_CRC => {
                     block.first_crc.get_or_insert(bytes.len() - rest.len() - 1);
                 }
+                // A bare star in shell output is not a packet. Keep partial
+                // markers (including a second pad) on the ordered path.
+                crate::zmodem::ZPAD
+                    if !matches!(
+                        rest.first(),
+                        None | Some(&crate::zmodem::ZPAD) | Some(&crate::zmodem::ZDLE)
+                    ) => {}
                 _ => return None,
             }
         }
@@ -439,17 +459,34 @@ impl ModemConsumer {
     }
 
     fn process_server_output_at(&mut self, bytes: &[u8], now: Instant) -> Vec<ModemConsumerEvent> {
-        self.filter_output_at(bytes, now)
+        self.filter_output_at(bytes, now, &mut false)
             .unwrap_or_else(|| vec![ModemConsumerEvent::WriteTerminal(bytes.to_vec())])
     }
 
     /// None passes the original slice through without allocating an event or payload.
     /// Buffered bytes, protocol transitions and acknowledgments always use ordered events.
     pub fn filter_output(&mut self, bytes: &[u8]) -> Option<Vec<ModemConsumerEvent>> {
-        self.filter_output_at(bytes, Instant::now())
+        self.filter_output_at(bytes, Instant::now(), &mut false)
     }
 
-    fn filter_output_at(&mut self, bytes: &[u8], now: Instant) -> Option<Vec<ModemConsumerEvent>> {
+    /// The hint only covers unchanged input: every ESC is followed by '['.
+    /// A consumer with pending escape state must still finish its own probe.
+    pub fn filter_with_csi_hint(
+        &mut self,
+        bytes: &[u8],
+    ) -> (Option<Vec<ModemConsumerEvent>>, bool) {
+        let mut csi_only = false;
+        let events = self.filter_output_at(bytes, Instant::now(), &mut csi_only);
+        let passthrough = events.is_none() && csi_only;
+        (events, passthrough)
+    }
+
+    fn filter_output_at(
+        &mut self,
+        bytes: &[u8],
+        now: Instant,
+        csi_only: &mut bool,
+    ) -> Option<Vec<ModemConsumerEvent>> {
         let mut events = self.flush_expired_plain_output_at(now);
         let mut rest = bytes;
         // Hold only an exact prefix of the just-acknowledged B packet. A shell
@@ -480,7 +517,7 @@ impl ModemConsumer {
                 self.final_ack = Some(state);
             }
         }
-        match self.process_server_output_inner(rest, now) {
+        match self.process_server_output_inner(rest, now, csi_only) {
             None if events.is_empty() && rest.len() == bytes.len() => return None,
             None => events.push(ModemConsumerEvent::WriteTerminal(rest.to_vec())),
             Some(more) => events.extend(more),
@@ -492,6 +529,7 @@ impl ModemConsumer {
         &mut self,
         bytes: &[u8],
         now: Instant,
+        csi_only: &mut bool,
     ) -> Option<Vec<ModemConsumerEvent>> {
         if bytes.is_empty() {
             return Some(Vec::new());
@@ -510,6 +548,7 @@ impl ModemConsumer {
         } else {
             None
         };
+        *csi_only = plain.is_some();
         let masked_bytes = if plain.is_some() {
             Cow::Borrowed(bytes)
         } else {
@@ -546,8 +585,7 @@ impl ModemConsumer {
 
         // Only unmasked marker fragments can be replayed. Their raw and
         // detection bytes are identical, and they already belong to history.
-        let recent = std::mem::take(&mut self.recent_detection_tail);
-        let displayed = recent.len();
+        let mut recent = std::mem::take(&mut self.recent_detection_tail);
         let (raw, masked) = if let Some(pending) = self.pending.take() {
             (pending.bytes, pending.detection)
         } else {
@@ -557,15 +595,49 @@ impl ModemConsumer {
                 std::mem::take(&mut self.detection_tail),
             )
         };
+        // If the marker failed at the boundary, there is no need to join a
+        // large read just to re-check already displayed bytes. The longest
+        // marker needs three new bytes after a retained prefix.
+        if !recent.is_empty() && raw.is_empty() && masked_bytes.len() >= 4 {
+            let mut boundary = [0u8; 6];
+            let n = recent.len();
+            if n <= 3 {
+                boundary[..n].copy_from_slice(&recent);
+                boundary[n..n + 3].copy_from_slice(&masked_bytes[..3]);
+                if detect_modem_start(&boundary[..n + 3]).is_none() {
+                    recent.clear();
+                }
+            }
+        }
+        let displayed = recent.len();
         let scan = join_fragments(&recent, &raw, bytes);
-        let detection = join_fragments(&recent, &masked, &masked_bytes);
-        let mut events = Vec::new();
+        let detection = if matches!(masked_bytes, Cow::Borrowed(_)) && raw == masked {
+            Cow::Borrowed(scan.as_ref())
+        } else {
+            join_fragments(&recent, &masked, &masked_bytes)
+        };
+        let mut started = None;
+        let mut output = Vec::new();
+        let mut visible = displayed..displayed;
+        // Do not copy a rejected candidate. Commit its history immediately
+        // for negotiation, but only materialize output across a real gap.
+        let mut plain = |consumer: &mut Self, start: usize, end: usize| {
+            if start >= end {
+                return;
+            }
+            consumer.remember_plain_output(&detection[start..end]);
+            if start != visible.end {
+                output.extend_from_slice(&scan[visible.clone()]);
+                visible.start = start;
+            }
+            visible.end = end;
+        };
         let mut cursor = 0;
         while cursor < scan.len() {
             let Some(start) = detect_modem_start(&detection[cursor..]) else {
                 let hold = possible_modem_prefix_suffix_len(&detection[cursor..]);
                 let split = scan.len() - hold;
-                self.emit_plain(&mut events, &scan, &detection, cursor.max(displayed), split);
+                plain(self, cursor.max(displayed), split);
                 if split < displayed {
                     self.recent_detection_tail
                         .extend_from_slice(&scan[split..displayed]);
@@ -584,13 +656,7 @@ impl ModemConsumer {
                 break;
             };
             let offset = cursor + start.offset;
-            self.emit_plain(
-                &mut events,
-                &scan,
-                &detection,
-                cursor.max(displayed),
-                offset,
-            );
+            plain(self, cursor.max(displayed), offset);
             let candidate = &scan[offset..];
             let request = if matches!(
                 start.protocol,
@@ -638,13 +704,7 @@ impl ModemConsumer {
                     _ => {
                         // Keep overlapping retry markers eligible after a bad header.
                         cursor = offset + 1;
-                        self.emit_plain(
-                            &mut events,
-                            &scan,
-                            &detection,
-                            offset.max(displayed),
-                            cursor,
-                        );
+                        plain(self, offset.max(displayed), cursor);
                         continue;
                     }
                 }
@@ -653,41 +713,42 @@ impl ModemConsumer {
                 ModemTransferRequest::new(protocol, ModemTransferDirection::Upload)
             } else {
                 let split = scan.len() - possible_modem_prefix_suffix_len(&detection[offset..]);
-                self.emit_plain(&mut events, &scan, &detection, offset.max(displayed), split);
+                plain(self, offset.max(displayed), split);
                 cursor = split;
                 continue;
             };
             self.start_transfer(candidate, request.clone());
-            events.push(ModemConsumerEvent::TransferStarted(request));
+            started = Some(request);
             break;
         }
         if self.transfer_input.is_none()
             && self.pending.is_none()
-            && !events.is_empty()
+            && (!output.is_empty() || !visible.is_empty())
             && let Some(request) = self.plain_transfer_request()
         {
             self.start_transfer(&[], request.clone());
+            started = Some(request);
+        }
+        if started.is_none()
+            && output.is_empty()
+            && raw.is_empty()
+            && visible == (displayed..scan.len())
+        {
+            return None;
+        }
+        let mut events = Vec::new();
+        if output.is_empty() && visible == (0..scan.len()) {
+            output = scan.into_owned();
+        } else {
+            output.extend_from_slice(&scan[visible]);
+        }
+        if !output.is_empty() {
+            events.push(ModemConsumerEvent::WriteTerminal(output));
+        }
+        if let Some(request) = started {
             events.push(ModemConsumerEvent::TransferStarted(request));
         }
         Some(events)
-    }
-
-    fn emit_plain(
-        &mut self,
-        events: &mut Vec<ModemConsumerEvent>,
-        raw: &[u8],
-        masked: &[u8],
-        start: usize,
-        end: usize,
-    ) {
-        if start < end {
-            self.remember_plain_output(&masked[start..end]);
-            if let Some(ModemConsumerEvent::WriteTerminal(bytes)) = events.last_mut() {
-                bytes.extend_from_slice(&raw[start..end]);
-            } else {
-                events.push(ModemConsumerEvent::WriteTerminal(raw[start..end].to_vec()));
-            }
-        }
     }
 
     fn output_deadline(&self) -> Option<Instant> {
@@ -1332,6 +1393,16 @@ mod tests {
 
     #[test]
     fn zmodem_detection_survives_ordinary_output_fast_path() {
+        let mut consumer = ModemConsumer::new();
+        assert!(
+            consumer
+                .filter_with_csi_hint(b"*.rs **log**\r\n")
+                .0
+                .is_none()
+        );
+        assert!(consumer.filter_with_csi_hint(b"\x1b[0m * text\r\n").1);
+        assert!(!consumer.filter_with_csi_hint(b"\x1bP10").1);
+        assert!(!consumer.filter_with_csi_hint(b"00p\x1b\\").1);
         let mut consumer = ModemConsumer::new();
         let colored = "\x1b[32m中文 C 📦\x1b[0m\r\n".as_bytes();
         assert!(consumer.filter_output(colored).is_none());

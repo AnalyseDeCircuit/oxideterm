@@ -91,6 +91,13 @@ impl ControlStream {
         self.mode
     }
 
+    /// Only a stream at a record boundary can bypass a marker-free block.
+    pub fn at_terminal_boundary(&self) -> bool {
+        self.mode == ControlStreamMode::Terminal
+            && self.enter_match_bytes == 0
+            && self.entry_probe.is_none()
+    }
+
     pub fn advance(
         &mut self,
         input: &[u8],
@@ -403,6 +410,7 @@ mod tests {
         stream
             .advance(b"prompt\x1bP10", |event| observe(event, &mut events))
             .unwrap();
+        assert!(!stream.at_terminal_boundary());
         stream
             .advance(
                 b"00p%begin 1 9 0\n%end 1 9 0\n%output %2 hi\\015\n",

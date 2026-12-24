@@ -31,19 +31,28 @@ impl SshOutputBatcher {
         self.pending.len() >= SSH_OUTPUT_BATCH_MAX_BYTES
     }
 
+    // Keep the channel allocation only when it can be published immediately.
+    // A pending prefix always wins, including input/response barriers.
+    fn push_channel(&mut self, data: bytes::Bytes, flush: bool) -> Option<bytes::Bytes> {
+        if self.pending.is_empty() && data.len() >= SSH_OUTPUT_BATCH_MAX_BYTES {
+            return Some(data);
+        }
+        if self.push(&data) || flush { self.take_flush() } else { None }
+    }
+
     fn flush_due(&self) -> Option<Instant> {
         (!self.pending.is_empty())
             .then_some(self.flush_deadline?)
             .or(None)
     }
 
-    fn take_flush(&mut self) -> Option<Vec<u8>> {
+    fn take_flush(&mut self) -> Option<bytes::Bytes> {
         if self.pending.is_empty() {
             self.flush_deadline = None;
             return None;
         }
         self.flush_deadline = None;
-        Some(std::mem::take(&mut self.pending))
+        Some(std::mem::take(&mut self.pending).into())
     }
 
     fn refresh_deadline(&mut self) {
@@ -143,6 +152,14 @@ mod tests {
 
     #[test]
     fn output_batcher_preserves_text_and_binary_protocol_bytes_across_chunks() {
+        let mut batcher = SshOutputBatcher::new();
+        let data = bytes::Bytes::from(vec![0xfe; SSH_OUTPUT_BATCH_MAX_BYTES]);
+        let direct = batcher.push_channel(data.clone(), false).unwrap();
+        assert_eq!(direct.as_ptr(), data.as_ptr());
+        assert!(batcher.push_channel(bytes::Bytes::from_static(b"head"), false).is_none());
+        let joined = batcher.push_channel(data.clone(), false).unwrap();
+        assert_eq!(&joined[..4], b"head");
+        assert_eq!(&joined[4..], &data[..]);
         let fixtures: &[&[u8]] = &[
             "ASCII 中文 e\u{301} 🦀\r\n".as_bytes(),
             b"\x1b[31mred\x1b[0m\r\n::TRZSZ:TRANSFER:S:1.1.0:12345678\r\n",

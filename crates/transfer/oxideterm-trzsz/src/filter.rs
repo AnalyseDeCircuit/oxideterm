@@ -260,7 +260,15 @@ impl TrzszFilter {
         is_windows_shell: bool,
     ) -> Option<(usize, TrzszFilterOutput)> {
         let mut consumed = 0;
-        for newline in memchr::memchr_iter(b'\n', output) {
+        // A marker always contains a colon. Retain the incomplete record
+        // even on a negative batch so a subsequent read can complete it.
+        let candidate = self.detect_tail.contains(&b':')
+            || memchr::memmem::find(output, TRZSZ_MAGIC_KEY_PREFIX.as_bytes()).is_some();
+        if !candidate && let Some(last) = memchr::memrchr(b'\n', output) {
+            self.detect_tail.clear();
+            consumed = last + 1;
+        }
+        for newline in memchr::memchr_iter(b'\n', if candidate { output } else { &[] }) {
             let line = &output[consumed..=newline];
             consumed = newline + 1;
             // Only the first record can straddle packets. A later complete
@@ -422,9 +430,9 @@ mod tests {
         let mut filter = TrzszFilter::default();
         assert!(filter.filter_output(&[b'x'; 4096], false).is_none());
         assert_eq!(
-            filter.process_server_output(b"hello ::TRZSZ:TRANS"),
+            filter.process_server_output(b"log\r\nnext\nhello ::TRZSZ:TRANS"),
             vec![TrzszFilterOutput::WriteTerminal(
-                b"hello ::TRZSZ:TRANS".to_vec()
+                b"log\r\nnext\nhello ::TRZSZ:TRANS".to_vec()
             )]
         );
         let _ = filter.process_server_output(b"FER:S:1.1.6:123\r\n");

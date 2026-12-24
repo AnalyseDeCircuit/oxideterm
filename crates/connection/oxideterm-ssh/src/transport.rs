@@ -634,7 +634,7 @@ pub struct SshPtyHandle {
 
 pub struct SshOutputChunk {
     sequence: u64,
-    bytes: Vec<u8>,
+    bytes: bytes::Bytes,
     _byte_permit: tokio::sync::OwnedSemaphorePermit,
 }
 
@@ -740,8 +740,8 @@ struct SshOutputSender {
 }
 
 impl SshOutputSender {
-    async fn send(&self, bytes: Vec<u8>) -> Result<(), Vec<u8>> {
-        let Ok(byte_count) = u32::try_from(bytes.len()) else {
+    async fn send<B: AsRef<[u8]> + Into<bytes::Bytes>>(&self, bytes: B) -> Result<(), B> {
+        let Ok(byte_count) = u32::try_from(bytes.as_ref().len()) else {
             return Err(bytes);
         };
         let permit = match tokio::select! {
@@ -768,7 +768,7 @@ impl SshOutputSender {
         // the sequence so a rejected send cannot leave an unfillable boundary.
         let sequence = self.published.fetch_add(1, Ordering::AcqRel) + 1;
         slot.send(SshOutputChunk {
-            bytes,
+            bytes: bytes.into(),
             sequence,
             _byte_permit: permit,
         });

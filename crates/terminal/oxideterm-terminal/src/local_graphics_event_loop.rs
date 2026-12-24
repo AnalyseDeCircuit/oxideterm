@@ -383,8 +383,19 @@ where
         } else {
             bytes
         };
-        if let Some(events) = state.modem_consumer.filter_output(bytes) {
+        let (events, csi_only) = state.modem_consumer.filter_with_csi_hint(bytes);
+        if let Some(events) = events {
             self.handle_modem_consumer_events(state, events, lock_wait)
+        } else if csi_only
+            && state
+                .tmux_controller
+                .as_ref()
+                .is_some_and(|tmux| tmux.at_terminal_boundary())
+        {
+            // Only the untouched wire slice is certified. Keep the reader's
+            // budget in raw bytes even when a transform changes its length.
+            let (_, changed) = self.advance_plain_output(state, bytes, lock_wait);
+            (bytes.len(), changed)
         } else {
             self.advance_tmux_output(state, bytes, lock_wait)
         }

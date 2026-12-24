@@ -371,8 +371,24 @@ impl SshParser {
     }
 
     fn feed_transport_output_to_terminal(&mut self, bytes: &[u8]) {
-        if let Some(events) = self.modem_consumer.filter_output(bytes) {
+        let (events, csi_only) = self.modem_consumer.filter_with_csi_hint(bytes);
+        if let Some(events) = events {
             self.handle_modem_consumer_events(events);
+        } else if csi_only
+            && self
+                .tmux_controller
+                .as_ref()
+                .is_some_and(|tmux| tmux.at_terminal_boundary())
+        {
+            // A residual UTF-8 scalar cannot introduce ESC P. Never carry the
+            // hint past plugin transforms or into the graphics parser.
+            if self.encoding.is_utf8() {
+                for chunk in self.utf8_guard.push(bytes).chunks() {
+                    self.feed_normal_transport_output_to_terminal(chunk);
+                }
+            } else {
+                self.feed_normal_transport_output_to_terminal(bytes);
+            }
         } else {
             self.feed_plain_transport_output_to_terminal(bytes);
         }

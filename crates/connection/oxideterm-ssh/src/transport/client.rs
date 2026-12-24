@@ -2283,7 +2283,7 @@ impl SshTransportClient {
                     sent = async {
                         match &mut pending_output {
                             Some(send) => send.await,
-                            None => std::future::pending::<Result<(), Vec<u8>>>().await,
+                            None => std::future::pending::<Result<(), bytes::Bytes>>().await,
                         }
                     } => {
                         pending_output = None;
@@ -2361,8 +2361,7 @@ impl SshTransportClient {
                                         match message {
                                             None | Some(ChannelMsg::Eof | ChannelMsg::Close) => remote_closed = true,
                                             Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, ext: 1 }) => {
-                                                output_batcher.push(&data);
-                                                if let Some(bytes) = output_batcher.take_flush() {
+                                                if let Some(bytes) = output_batcher.push_channel(data, true) {
                                                     pending_output = Some(Box::pin(output_tx.send(bytes)));
                                                 }
                                             }
@@ -2417,9 +2416,7 @@ impl SshTransportClient {
                     message = channel.wait(), if pending_output.is_none() && !remote_closed => {
                         match message {
                             Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, ext: 1 }) => {
-                                if output_batcher.push(&data)
-                                    && let Some(bytes) = output_batcher.take_flush()
-                                {
+                                if let Some(bytes) = output_batcher.push_channel(data, false) {
                                     pending_output = Some(Box::pin(output_tx.send(bytes)));
                                 }
                             }
