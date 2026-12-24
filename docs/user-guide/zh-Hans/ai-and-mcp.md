@@ -128,6 +128,38 @@ description: 用直白的语言总结维护报告。
 如果片段无法说明原因，指出还缺什么证据。
 ```
 
+## 外部 MCP 工具服务器
+
+开启**设置 → OxideSens → 常规 → 启用 AI 功能**和**设置 → OxideSens → 工具 → 启用工具调用**后，OxideSens 可以主动连接外部 Model Context Protocol（MCP）工具服务器。这与 [Public MCP](#public-mcp)（由外部客户端调用 OxideTerm）方向相反。
+
+### 添加本机 stdio MCP 服务器
+
+1. 打开**设置 → OxideSens → MCP**，点击**添加服务器**。
+2. 在**服务器名称**中填写仅含 ASCII 字母、数字和 `-` 的名称，并将**传输方式**选为 `stdio`。
+3. 在**命令**中填写可执行程序，在**参数（每行一个）**中按每行一个参数填写。仅当服务器需要时再添加**环境变量**。
+4. 点击**添加**，然后在服务器卡片上点击**连接**以加载工具列表；若服务端更新了工具，可点击**刷新工具**。
+
+如果点击**连接**后提示找不到 `npx` 等命令，请在**命令**中填写可执行文件的绝对路径，因为桌面应用的 `PATH` 可能与交互式 Shell 不同。
+
+### 示例：使用 Claude-Mem（`stdio`）实现持久记忆
+
+[Claude-Mem](https://github.com/thedotmack/claude-mem) 是一个可选的本机 `stdio` MCP 服务器（`npx -y claude-mem@17.18.1 mcp`），基于本机 SQLite/FTS5 为 OxideSens 提供跨会话持久记忆，MCP 读取无需 API 密钥（需要 Node `^20.19.0 || >=22.12.0` 与 Bun `>=1.2.16`）。由于 OxideTerm 的 `Streamable HTTP` 传输当前使用静态认证 Header 而非 OAuth 2.1 DCR，请使用本机 `stdio` 接入：
+
+- **服务器名称：**`claude-mem`
+- **传输方式：**`stdio`
+- **命令：**`npx`
+- **参数（每行一个）：**
+
+```text
+-y
+claude-mem@17.18.1
+mcp
+```
+
+- **环境变量：**留空
+
+点击**添加**并**连接**后，OxideSens 即可在当前对话的[安全模式与审批](#安全模式与审批)约束下调用 Claude-Mem 的渐进式检索工具（`search`、`timeline`、`get_observations`）。
+
 ## Public MCP
 
 ### 为客户端授权并选择工具组

@@ -128,6 +128,38 @@ List the observation, the impact, and one next check.
 If the excerpt does not identify a cause, say what evidence is missing.
 ```
 
+## External MCP Tool Servers
+
+OxideSens can connect outbound to external Model Context Protocol (MCP) tool servers when **Settings → OxideSens → General → Enable AI Capabilities** and **Settings → OxideSens → Tools → Enable Tool Use** are enabled. This goes in the opposite direction from [Public MCP](#public-mcp), where external clients call OxideTerm.
+
+### Add a local stdio MCP server
+
+1. Open **Settings → OxideSens → MCP** and click **Add Server**.
+2. Enter a **Server Name** using only ASCII letters, digits, and `-`, then choose `stdio` under **Transport**.
+3. Enter the executable under **Command** and put one argument per line under **Arguments (one per line)**. Add **Environment Variables** only when the server requires them.
+4. Click **Add**, then click **Connect** on the server card to discover its tools. Use **Refresh tools** if the server updates its tool list.
+
+If **Connect** fails because `npx` or another tool cannot be found, enter its absolute executable path under **Command**, since the desktop app's `PATH` can differ from your interactive shell.
+
+### Example: persistent memory with Claude-Mem (`stdio`)
+
+[Claude-Mem](https://github.com/thedotmack/claude-mem) is an optional local `stdio` MCP server (`npx -y claude-mem@17.18.1 mcp`) that gives OxideSens persistent cross-session memory over local SQLite/FTS5 with zero API key required for MCP reads (requires Node `^20.19.0 || >=22.12.0` and Bun `>=1.2.16`). Because OxideTerm's `Streamable HTTP` transport currently uses static auth headers rather than OAuth 2.1 DCR, use local `stdio`:
+
+- **Server Name:** `claude-mem`
+- **Transport:** `stdio`
+- **Command:** `npx`
+- **Arguments (one per line):**
+
+```text
+-y
+claude-mem@17.18.1
+mcp
+```
+
+- **Environment Variables:** leave empty
+
+After clicking **Add** and **Connect**, OxideSens can use Claude-Mem's progressive-disclosure tools (`search`, `timeline`, and `get_observations`) alongside OxideTerm's own tools, subject to your active [safety mode and approvals](#safety-modes-and-approvals).
+
 ## Public MCP
 
 ### Authorize a client and choose tool groups
