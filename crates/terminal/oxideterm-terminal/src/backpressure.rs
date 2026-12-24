@@ -506,6 +506,14 @@ impl Default for MagicScanWindow {
 }
 
 impl MagicScanWindow {
+    pub(crate) fn subscribed(&mut self, enabled: bool, bytes: &[u8]) -> Vec<TerminalMagicKind> {
+        if !enabled {
+            self.tail.clear();
+            return Vec::new();
+        }
+        self.scan(bytes)
+    }
+
     pub(crate) fn scan(&mut self, chunk: &[u8]) -> Vec<TerminalMagicKind> {
         if chunk.is_empty() {
             return Vec::new();

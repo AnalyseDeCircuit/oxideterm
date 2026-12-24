@@ -520,9 +520,63 @@ fn run_worker(shared: &Shared, state: WorkerState) -> Option<Park> {
                     } else {
                         SSH_OUTPUT_BULK_SLICE_BYTES
                     };
-                    let report = core.read_pending_with_budget(
+                    if core.parser_state.trigger_stream.is_some()
+                        && core.parser_state.login.is_none()
+                    {
+                        core.parser_state.deferred_scans = Some(Default::default());
+                    }
+                    let before = core.parser_state.engine.display_revision();
+                    let plain = !core.parser_state.tmux_display.is_active()
+                        && !core.parser_state.shell_channel_active();
+                    let mut report = core.read_pending_with_budget(
                         TerminalDrainBudget::new(max_bytes, 1).with_performance_metrics(true),
                     );
+                    if !progress
+                        && report.drained_bytes > 0
+                        && plain
+                        && core.parser_state.engine.display_revision() == before
+                        && !core.parser_state.tmux_display.is_active()
+                        && core.lifecycle.is_running()
+                        && core.parser_state.pending_events.iter().all(|e| {
+                            matches!(
+                                e,
+                                TerminalEvent::Output(_)
+                                    | TerminalEvent::PrintableOutput(_)
+                                    | TerminalEvent::MagicDetected(_)
+                                    | TerminalEvent::TitleChanged(_)
+                                    | TerminalEvent::TitleReset
+                            )
+                        })
+                    {
+                        // Bytes still count toward backpressure, activity and ordered
+                        // controls; only the display invalidation is redundant.
+                        report.changed = false;
+                    }
+                    // This worker alone applies rule edits and consumes output. A
+                    // renderer may borrow the committed grid while regexes run.
+                    if let Some(scans) = core
+                        .parser_state
+                        .deferred_scans
+                        .take()
+                        .filter(|q| !q.is_empty())
+                    {
+                        let mut stream = core
+                            .parser_state
+                            .trigger_stream
+                            .take()
+                            .expect("queued trigger stream");
+                        let events = std::mem::take(&mut core.parser_state.pending_events);
+                        // The protected writer must not validate against a new
+                        // screen and the previous prompt's interaction version.
+                        // Publication below restores the real control state.
+                        core.worker_control_pending = true;
+                        drop(core);
+                        let mut resolved = scans.resolve(&mut stream, events);
+                        core = shared.core.lock();
+                        core.parser_state.trigger_stream = Some(stream);
+                        resolved.append(&mut core.parser_state.pending_events);
+                        core.parser_state.pending_events = resolved;
+                    }
                     // Recover bulk reads only when the observed rate can handle a
                     // whole bulk slice. Tiny packets are not a throughput sample.
                     if report.drained_bytes >= SSH_OUTPUT_PARSE_SLICE_BYTES {
@@ -560,7 +614,7 @@ fn run_worker(shared: &Shared, state: WorkerState) -> Option<Park> {
                 if let Some(drained) = drained {
                     report.combine(drained);
                 }
-                if progress {
+                if progress && drained.is_none_or(|r| r.changed || r.drained_bytes == 0) {
                     report.mark_changed();
                 }
             }

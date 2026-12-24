@@ -205,7 +205,10 @@ where
         lock_wait: &mut Duration,
         expire_sync: bool,
     ) -> (usize, bool) {
-        for kind in state.magic_scan.scan(bytes) {
+        for kind in state
+            .magic_scan
+            .subscribed(state.output_capture.magic, bytes)
+        {
             let _ = self.magic_tx.send(kind);
         }
 
@@ -380,8 +383,73 @@ where
         } else {
             bytes
         };
-        let events = state.modem_consumer.process_server_output(bytes);
-        self.handle_modem_consumer_events(state, events, lock_wait)
+        if let Some(events) = state.modem_consumer.filter_output(bytes) {
+            self.handle_modem_consumer_events(state, events, lock_wait)
+        } else {
+            self.advance_tmux_output(state, bytes, lock_wait)
+        }
+    }
+
+    fn advance_tmux_output(
+        &self,
+        state: &mut LocalGraphicsState,
+        bytes: &[u8],
+        lock_wait: &mut Duration,
+    ) -> (usize, bool) {
+        let mut graphics_changed = false;
+        let mut controller = state
+            .tmux_controller
+            .take()
+            .expect("local tmux controller must remain owned by the reader state");
+        let record_output = state.output_capture.raw
+            || state
+                .recording_sink
+                .as_ref()
+                .is_some_and(oxideterm_audit::RecordingSink::is_enabled);
+        let recording_pending = state.recording_pending.clone();
+        let output_events_enabled = state.output_capture.raw;
+        let capture = crate::OutputCapture {
+            raw: record_output,
+            ..state.output_capture
+        };
+        let result = controller.advance(
+            bytes,
+            |terminal_bytes| {
+                let (_, changed) = self.advance_plain_output(state, terminal_bytes, lock_wait);
+                graphics_changed |= changed;
+            },
+            capture,
+            |event| {
+                if let TerminalEvent::Output(bytes) = &event {
+                    if let Some(pending) = &recording_pending {
+                        pending.borrow_mut().output(bytes);
+                    }
+                    if !output_events_enabled {
+                        return;
+                    }
+                }
+                let _ = self.event_tx.send(event);
+            },
+        );
+        state.tmux_controller = Some(controller);
+        match result {
+            Ok(outcome) => {
+                if outcome.entered {
+                    state.utf8_guard = Utf8ResidualGuard::default();
+                    let _ = self
+                        .graphics_tx
+                        .send(TerminalGraphicsEvent::Delete { id: None });
+                }
+                state.push_tmux_writes(outcome.commands, outcome.replies);
+                graphics_changed |= outcome.changed;
+            }
+            Err(error) => {
+                tracing::warn!(%error, "tmux control stream was rejected");
+                // An empty control command asks tmux to detach this client.
+                state.push_priority_write(Cow::Borrowed(b"\n"));
+            }
+        }
+        (bytes.len(), graphics_changed)
     }
 
     fn handle_modem_consumer_events(
@@ -395,61 +463,9 @@ where
         for event in events {
             match event {
                 ModemConsumerEvent::WriteTerminal(bytes) => {
-                    let byte_len = bytes.len();
-                    let mut controller = state
-                        .tmux_controller
-                        .take()
-                        .expect("local tmux controller must remain owned by the reader state");
-                    let record_output = state.output_capture.raw
-                        || state
-                            .recording_sink
-                            .as_ref()
-                            .is_some_and(oxideterm_audit::RecordingSink::is_enabled);
-                    let recording_pending = state.recording_pending.clone();
-                    let output_events_enabled = state.output_capture.raw;
-                    let capture = crate::OutputCapture {
-                        raw: record_output,
-                        ..state.output_capture
-                    };
-                    let result = controller.advance(
-                        &bytes,
-                        |terminal_bytes| {
-                            let (_, changed) =
-                                self.advance_plain_output(state, terminal_bytes, lock_wait);
-                            graphics_changed |= changed;
-                        },
-                        capture,
-                        |event| {
-                            if let TerminalEvent::Output(bytes) = &event {
-                                if let Some(pending) = &recording_pending {
-                                    pending.borrow_mut().output(bytes);
-                                }
-                                if !output_events_enabled {
-                                    return;
-                                }
-                            }
-                            let _ = self.event_tx.send(event);
-                        },
-                    );
-                    state.tmux_controller = Some(controller);
-                    match result {
-                        Ok(outcome) => {
-                            if outcome.entered {
-                                state.utf8_guard = Utf8ResidualGuard::default();
-                                let _ = self
-                                    .graphics_tx
-                                    .send(TerminalGraphicsEvent::Delete { id: None });
-                            }
-                            state.push_tmux_writes(outcome.commands, outcome.replies);
-                            graphics_changed |= outcome.changed;
-                        }
-                        Err(error) => {
-                            tracing::warn!(%error, "tmux control stream was rejected");
-                            // An empty control command asks tmux to detach this client.
-                            state.push_priority_write(Cow::Borrowed(b"\n"));
-                        }
-                    }
-                    parsed_bytes = parsed_bytes.saturating_add(byte_len);
+                    let (count, changed) = self.advance_tmux_output(state, &bytes, lock_wait);
+                    parsed_bytes += count;
+                    graphics_changed |= changed;
                 }
                 ModemConsumerEvent::SendServer(bytes) => {
                     state.push_priority_write(Cow::Owned(bytes));
@@ -735,6 +751,7 @@ where
             });
         }
         let mut processed = 0;
+        let before = state.engine.display_revision();
         let mut raw_bytes = 0;
         let mut max_data_chunk_bytes = 0;
         let mut output_processing_duration = Duration::ZERO;
@@ -866,7 +883,7 @@ where
             self.pty_write(state)?;
         }
 
-        if graphics_changed || (state.engine.sync_bytes_count() < processed && processed > 0) {
+        if graphics_changed || state.engine.display_revision() != before {
             self.event_proxy.send_event(Event::Wakeup);
         }
 

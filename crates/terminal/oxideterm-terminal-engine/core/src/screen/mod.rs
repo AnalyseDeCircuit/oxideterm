@@ -192,6 +192,7 @@ pub struct Term<T> {
     inactive_grid: Grid<Cell>,
     history_identity: u64,
     history_switches: u64,
+    full_damage_revision: u64,
     pub(crate) saved_history_clears: usize,
 
     /// Index into `charsets`, pointing to what ASCII is currently being mapped to.
@@ -398,6 +399,7 @@ impl<T> Term<T> {
                 NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             },
             history_switches: 0,
+            full_damage_revision: 0,
             saved_history_clears: 0,
             scroll_region,
             event_proxy,
@@ -494,6 +496,7 @@ impl<T> Term<T> {
     /// Forces the next damage query to report the full viewport, e.g. after palette changes.
     #[inline]
     pub fn mark_fully_damaged(&mut self) {
+        self.full_damage_revision = self.full_damage_revision.wrapping_add(1);
         self.damage.full = true;
         if let Some(events) = &self.graphics_events
             && events.has_placeholders()
@@ -708,6 +711,15 @@ impl<T> Term<T> {
 
     pub fn history_switches(&self) -> u64 {
         self.history_switches
+    }
+
+    /// A dispatch may consume only a partial control, a protocol reply or
+    /// synchronized bytes. None require a new frame until display state moves.
+    pub fn display_stamp(&self) -> impl PartialEq + use<T> {
+        (
+            self.history_switches, self.grid.history_revision(), self.full_damage_revision,
+            self.grid.display_offset(), self.grid.cursor.point, self.cursor_style(), self.mode,
+        )
     }
 
     /// Primary-screen annotations survive a resize while an alternate screen is active.

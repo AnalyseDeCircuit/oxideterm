@@ -334,6 +334,45 @@ fn closed_shell_reconnect_preserves_output_and_shared_transport_after_failure() 
 }
 
 #[test]
+fn ssh_worker_keeps_trigger_before_prompt_and_log_after_unlocking() {
+    let mut fixture = Fixture::new();
+    fixture
+        .terminal
+        .set_trigger_rules(crate::session::tests::ready_trigger_rules());
+    fixture.terminal.set_output_capture(crate::OutputCapture {
+        raw: false,
+        printable: true,
+        magic: false,
+    });
+    fixture.barrier();
+    fixture.terminal.take_events();
+    fixture.send(b"READY\r\nPassword:");
+    let mut order = Vec::new();
+    let mut visible = Vec::new();
+    wait_until(|| {
+        for event in fixture.terminal.take_events() {
+            match event {
+                TerminalEvent::TriggerMatched(m) => {
+                    assert_eq!(m.trigger_id(), "ready");
+                    order.push("trigger");
+                }
+                TerminalEvent::PrivilegePrompt(_) => order.push("prompt"),
+                TerminalEvent::PrintableOutput(bytes) => {
+                    visible.extend(bytes);
+                    if visible.ends_with(b"Password:") {
+                        order.push("log");
+                    }
+                }
+                _ => {}
+            }
+        }
+        visible.ends_with(b"Password:")
+    });
+    assert_eq!(visible, b"READY\r\nPassword:");
+    assert_eq!(order, ["trigger", "prompt", "log"]);
+}
+
+#[test]
 fn ssh_parses_and_sends_replies_without_ui_drains() {
     let mut fixture = Fixture::new();
     fixture.send(b"abc\x1b[6n");

@@ -58,7 +58,7 @@ impl SessionDisplay<'_> {
         input: Input<'_>,
         record: impl FnMut(&[u8]),
     ) -> Vec<Vec<u8>> {
-        self.dispatch_with_login(engine, grid, resize, input, None, record)
+        self.dispatch_with_login(engine, grid, resize, input, None, None, record)
     }
 
     pub(super) fn dispatch_with_login(
@@ -68,6 +68,7 @@ impl SessionDisplay<'_> {
         resize: TerminalResize,
         input: Input<'_>,
         login: Option<&mut crate::login::Run>,
+        deferred: Option<&mut crate::output::PendingScans>,
         mut record: impl FnMut(&[u8]),
     ) -> Vec<Vec<u8>> {
         let size = TerminalSize {
@@ -85,11 +86,30 @@ impl SessionDisplay<'_> {
             }
         }
         let mut replies = Vec::new();
+        let initial_events = self.events.len();
         let mut emit = |event| self.events.push(event);
         let mut delivery = crate::output::Delivery::new(self.triggers, &mut emit);
         if !matches!(input, Input::Local(_)) {
             delivery.login = login;
         }
+        // One verbatim block has no embedded grid-dependent events. Preserve
+        // the ingress proof and decode it before contending with the renderer.
+        let mut prepared = None;
+        let input = if let Input::Bytes(bytes) = input {
+            let input = engine.prepare_input(bytes);
+            if matches!(input, Input::Prepared(_))
+                && let Some((detector, decoder)) = &mut self.decoder
+            {
+                let (hint, checked) = detector.observe_checked(bytes);
+                if let Some(hint) = hint {
+                    delivery.emit(TerminalEvent::EncodingHint(hint));
+                }
+                prepared = Some((decoder.decode_to_utf8_bytes(bytes), checked));
+            }
+            input
+        } else {
+            input
+        };
         let mut term = grid.lock();
         engine.dispatch(
             &mut term,
@@ -104,7 +124,10 @@ impl SessionDisplay<'_> {
                     proof,
                 } => {
                     let mut valid = None;
-                    let mut decoded = if let Some(decoder) = &mut local_decoder {
+                    let mut decoded = if let Some((decoded, checked)) = prepared.take() {
+                        valid = checked;
+                        decoded
+                    } else if let Some(decoder) = &mut local_decoder {
                         decoder.decode_to_utf8_bytes(bytes)
                     } else if let Some((detector, decoder)) = &mut self.decoder {
                         let (hint, checked) = detector.observe_checked(bytes);
@@ -160,7 +183,11 @@ impl SessionDisplay<'_> {
             },
         );
         drop(term);
-        delivery.finish();
+        if let Some(queue) = deferred {
+            delivery.defer(queue, initial_events);
+        } else {
+            delivery.finish();
+        }
         replies
     }
 }

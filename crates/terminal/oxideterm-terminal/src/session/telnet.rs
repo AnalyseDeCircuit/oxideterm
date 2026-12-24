@@ -513,15 +513,18 @@ impl TelnetSession {
     }
 
     fn feed_transport_output(&mut self, bytes: &[u8]) {
-        let events = self.modem_consumer.process_server_output(bytes);
-        self.handle_modem_consumer_events(events);
+        if let Some(events) = self.modem_consumer.filter_output(bytes) {
+            self.handle_modem_consumer_events(events);
+        } else {
+            self.feed_plain_transport_output(bytes);
+        }
     }
 
     fn feed_plain_transport_output(&mut self, bytes: &[u8]) {
         // Preserve protocol bytes before optional plugin display transforms.
         let processed_output = self.process_terminal_output(bytes);
         let bytes = processed_output.as_ref();
-        for kind in self.magic_scan.scan(bytes) {
+        for kind in self.magic_scan.subscribed(self.output_capture.magic, bytes) {
             self.pending_events.push(TerminalEvent::MagicDetected(kind));
         }
         self.advance_display(Input::Bytes(bytes));

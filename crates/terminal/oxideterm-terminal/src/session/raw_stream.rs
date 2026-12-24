@@ -439,8 +439,11 @@ macro_rules! raw_stream_inherent_methods {
     }
 
     fn feed_transport_output(&mut self, bytes: &[u8]) {
-        let events = self.modem_consumer.process_server_output(bytes);
-        self.handle_modem_consumer_events(events);
+        if let Some(events) = self.modem_consumer.filter_output(bytes) {
+            self.handle_modem_consumer_events(events);
+        } else {
+            self.feed_plain_transport_output(bytes);
+        }
     }
 
     fn feed_utf8_terminal_output(&mut self, bytes: &[u8]) {

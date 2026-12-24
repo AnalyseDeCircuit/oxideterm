@@ -15,7 +15,7 @@ pub(super) struct SshParser {
     pub(super) pending_events: Vec<TerminalEvent>,
     pub(super) resize: TerminalResize,
     pub(super) title: Option<String>,
-    engine: TerminalEngine,
+    pub(super) engine: TerminalEngine,
     pub(super) graphics: TerminalGraphicsState,
     pub(super) palette: TerminalPalette,
     magic_scan: MagicScanWindow,
@@ -27,7 +27,8 @@ pub(super) struct SshParser {
     output_capture: crate::OutputCapture,
     recording_sink: Option<oxideterm_audit::RecordingSink>,
     recording_pending: Option<Arc<std::sync::Mutex<crate::recording_output::RecordingOutput>>>,
-    trigger_stream: Option<oxideterm_terminal_triggers::TerminalTriggerStream>,
+    pub(super) trigger_stream: Option<oxideterm_terminal_triggers::TerminalTriggerStream>,
+    pub(super) deferred_scans: Option<crate::output::PendingScans>,
     pub(super) login: Option<Box<crate::login::Run>>,
     privilege_prompt: TerminalPrivilegePromptStream,
     pub(super) input_encoder: TerminalInputEncoder,
@@ -135,6 +136,7 @@ impl SshParser {
                 recording_sink: None,
                 recording_pending: None,
                 trigger_stream: None,
+                deferred_scans: None,
                 login: None,
                 privilege_prompt: TerminalPrivilegePromptStream::default(),
                 input_encoder: TerminalInputEncoder::new(encoding),
@@ -369,8 +371,11 @@ impl SshParser {
     }
 
     fn feed_transport_output_to_terminal(&mut self, bytes: &[u8]) {
-        let events = self.modem_consumer.process_server_output(bytes);
-        self.handle_modem_consumer_events(events);
+        if let Some(events) = self.modem_consumer.filter_output(bytes) {
+            self.handle_modem_consumer_events(events);
+        } else {
+            self.feed_plain_transport_output_to_terminal(bytes);
+        }
     }
 
     pub(super) fn feed_plain_transport_output_to_terminal(&mut self, bytes: &[u8]) {
@@ -449,7 +454,7 @@ impl SshParser {
         // are applied only after modem/trzsz consumers release display data.
         let processed_output = self.process_terminal_output(bytes);
         let bytes = processed_output.as_ref();
-        for kind in self.magic_scan.scan(bytes) {
+        for kind in self.magic_scan.subscribed(self.output_capture.magic, bytes) {
             self.pending_events.push(TerminalEvent::MagicDetected(kind));
         }
         self.advance_display(Input::Bytes(bytes));
@@ -528,6 +533,7 @@ impl SshParser {
             self.resize,
             input,
             self.login.as_deref_mut(),
+            self.deferred_scans.as_mut(),
             |output| {
                 if let Some(pending) = &self.recording_pending {
                     pending.lock().expect("SSH recording output").output(output);
@@ -540,12 +546,17 @@ impl SshParser {
     }
 
     fn feed_trzsz_transport_output(&mut self, bytes: &[u8]) {
-        let mut events = Vec::new();
-        if let Some(consumer) = self.trzsz_consumer.as_mut() {
-            events.extend(consumer.process_server_output(bytes));
-            events.extend(consumer.drain_detected_handshakes());
+        let Some(consumer) = self.trzsz_consumer.as_mut() else {
+            return;
+        };
+        let events = consumer.filter_output(bytes);
+        let handshakes = consumer.drain_detected_handshakes();
+        if let Some(events) = events {
+            self.handle_trzsz_consumer_events(events);
+        } else {
+            self.feed_transport_output_to_terminal(bytes);
         }
-        self.handle_trzsz_consumer_events(events);
+        self.handle_trzsz_consumer_events(handshakes);
     }
 
     fn handle_trzsz_consumer_events(&mut self, events: Vec<TrzszConsumerEvent>) {

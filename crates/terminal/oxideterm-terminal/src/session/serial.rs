@@ -585,7 +585,7 @@ impl SerialSession {
             return;
         }
 
-        for kind in self.magic_scan.scan(&terminal_bytes) {
+        for kind in self.magic_scan.subscribed(self.output_capture.magic, &terminal_bytes) {
             self.pending_events.push(TerminalEvent::MagicDetected(kind));
         }
         self.advance_display(if remote_output {

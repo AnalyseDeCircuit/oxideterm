@@ -2403,6 +2403,7 @@ impl TerminalPane {
         self.terminal
             .lock()
             .set_output_capture(oxideterm_terminal::OutputCapture {
+                magic: false,
                 raw: recording_requires_output
                     || log.is_some_and(|log| log.include_control_sequences()),
                 printable: log.is_some_and(|log| !log.include_control_sequences()),

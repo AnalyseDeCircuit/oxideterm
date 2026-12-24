@@ -48,6 +48,7 @@ pub enum Dispatch<'a, T: EventListener> {
 pub struct TerminalEngine {
     parser: TerminalParser,
     ingress: GraphicsIngress,
+    display_revision: u64,
 }
 
 impl TerminalEngine {
@@ -55,6 +56,7 @@ impl TerminalEngine {
         Self {
             parser: TerminalParser::new(),
             ingress: GraphicsIngress::new(options),
+            display_revision: 0,
         }
     }
 
@@ -155,6 +157,10 @@ impl TerminalEngine {
         }
     }
 
+    pub fn display_revision(&self) -> u64 {
+        self.display_revision
+    }
+
     /// The cursor is sampled again after each segment, including when text
     /// switches screens. Never queue borrowed slices past this call.
     pub fn dispatch<T: EventListener>(
@@ -170,6 +176,8 @@ impl TerminalEngine {
             other => other,
         };
         self.attach_grid(term);
+        let before = term.display_stamp();
+        let mut graphics_changed = false;
         let cursor = Cell::new(graphics_cursor_from_term(term, size));
         let finish_frame = matches!(input, Input::Local(_) | Input::Flush);
         let mut local;
@@ -190,6 +198,7 @@ impl TerminalEngine {
                     });
                 }
                 TerminalGraphicsSegment::Event(event) => {
+                    graphics_changed |= !matches!(event, TerminalGraphicsEvent::Respond(_));
                     apply_graphics_terminal_event(term, &event);
                     if let Some(reply) = graphics.apply(event) {
                         emit(Dispatch::Reply(reply));
@@ -230,11 +239,15 @@ impl TerminalEngine {
             emit(Dispatch::Flush { parser, term });
             term.capture_graphics_placeholders();
             for event in self.ingress.synchronize_grid() {
+                graphics_changed = true;
                 apply_graphics_terminal_event(term, &event);
                 if let Some(reply) = graphics.apply(event) {
                     emit(Dispatch::Reply(reply));
                 }
             }
+        }
+        if graphics_changed || before != term.display_stamp() {
+            self.display_revision = self.display_revision.wrapping_add(1);
         }
     }
 }
