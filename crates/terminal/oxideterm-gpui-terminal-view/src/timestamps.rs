@@ -1,10 +1,7 @@
-use std::{
-    collections::{BTreeMap, hash_map::DefaultHasher},
-    hash::{Hash, Hasher},
-};
+use std::collections::{BTreeMap, btree_map::Entry};
 
 use crate::metrics::terminal_row_timestamp_identity;
-use oxideterm_terminal_emulator::{TerminalCell, TerminalRow, TerminalSnapshot};
+use oxideterm_terminal_emulator::{TerminalRow, TerminalSnapshot};
 
 #[derive(Clone, Copy, Debug)]
 pub struct TerminalRowTimestamp {
@@ -81,38 +78,38 @@ pub fn record_timestampable_rows(
         if key == 0 {
             continue;
         }
-        // The snapshot signature is a cheap invalidation key. Cursor-only changes
-        // still fall through to the content signature comparison below.
-        if store
-            .entries
-            .get(&key)
-            .is_some_and(|timestamp| timestamp.source_signature == row.signature)
-        {
-            continue;
-        }
-
-        if terminal_row_has_timestamp_content(row) {
-            let timestamp_signature = terminal_row_timestamp_signature(row);
-            if let Some(timestamp) = store.entries.get_mut(&key) {
-                if timestamp.signature != timestamp_signature {
-                    timestamp.millis = millis;
-                    timestamp.signature = timestamp_signature;
+        // Timestamp visibility can change after output scrolls away. Keep
+        // the original modification time without a second tree lookup.
+        match store.entries.entry(key) {
+            Entry::Occupied(mut slot) => {
+                let timestamp = slot.get_mut();
+                if timestamp.source_signature == row.signature {
+                    continue;
                 }
-                timestamp.source_signature = row.signature;
-            } else {
-                store.entries.insert(
-                    key,
-                    TerminalRowTimestamp {
-                        millis,
-                        signature: timestamp_signature,
-                        source_signature: row.signature,
-                    },
-                );
+                if timestamp.source_signature ^ row.signature == 1 {
+                    // The row model toggles only bit zero for active input.
+                    timestamp.source_signature = row.signature;
+                    continue;
+                }
+                if let Some(signature) = row.timestamp_signature.map(|s| s.digest) {
+                    if timestamp.signature != signature {
+                        timestamp.millis = millis;
+                        timestamp.signature = signature;
+                    }
+                    timestamp.source_signature = row.signature;
+                } else {
+                    slot.remove();
+                }
             }
-        } else {
-            // Blank viewport rows are recycled later. Removing their metadata
-            // prevents new output from inheriting a stale line-modification time.
-            store.entries.remove(&key);
+            Entry::Vacant(slot) => {
+                if let Some(signature) = row.timestamp_signature.map(|s| s.digest) {
+                    slot.insert(TerminalRowTimestamp {
+                        millis,
+                        signature,
+                        source_signature: row.signature,
+                    });
+                }
+            }
         }
     }
 }
@@ -129,39 +126,4 @@ pub fn trim_row_timestamp_history(
     while row_timestamps.len() > retained_rows {
         row_timestamps.pop_first();
     }
-}
-
-fn terminal_row_timestamp_signature(row: &TerminalRow) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    row.wrapped.hash(&mut hasher);
-    // Ignore unstyled trailing padding so a grid resize does not restamp output.
-    // Styled blanks and links remain part of the content signature.
-    let content_end = row.cells.iter().rposition(terminal_cell_has_content);
-    let Some(content_end) = content_end else {
-        return hasher.finish();
-    };
-    for cell in &row.cells[..=content_end] {
-        cell.ch.hash(&mut hasher);
-        cell.zerowidth().hash(&mut hasher);
-        cell.wide.hash(&mut hasher);
-        cell.fg.hash(&mut hasher);
-        cell.bg.hash(&mut hasher);
-        cell.attrs.hash(&mut hasher);
-        cell.hyperlink().hash(&mut hasher);
-    }
-    hasher.finish()
-}
-
-fn terminal_row_has_timestamp_content(row: &TerminalRow) -> bool {
-    row.cells.iter().any(terminal_cell_has_content)
-}
-
-/// Explicit styling and links distinguish meaningful blanks from grid padding.
-fn terminal_cell_has_content(cell: &TerminalCell) -> bool {
-    !cell.ch.is_whitespace()
-        || !cell.zerowidth().is_empty()
-        || cell.style_origin.foreground_explicit()
-        || cell.style_origin.background_explicit()
-        || cell.attrs != Default::default()
-        || cell.hyperlink().is_some()
 }

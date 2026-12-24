@@ -10,6 +10,7 @@ impl<H: 'static> TerminalElement<H> {
         inline_hover: Option<&TerminalLinkRange>,
         terminal_background: Hsla,
         previous: Option<&TerminalRowLayout>,
+        cold: bool,
     ) -> TerminalRowLayout {
         // Visible link ranges are ordered by row. Restrict cell styling to this row so output in
         // other rows cannot multiply every character lookup in a link-dense terminal.
@@ -28,12 +29,13 @@ impl<H: 'static> TerminalElement<H> {
             while previous_runs.peek().is_some_and(|old| old.col < run.col) {
                 previous_runs.next();
             }
-            text_runs.push(run.finish(previous_runs.peek().copied(), spare));
+            text_runs.push(run.finish(previous_runs.peek().copied(), spare, cold));
         };
         let mut remaining_links = link_ranges;
         let mut current_background: Option<TerminalRowRect> = None;
         let mut current_run: Option<PendingTerminalRowTextRun> = None;
         let mut current_run_is_drawing = false;
+        let mut current_run_ascii = false;
         let mut current_run_style_key: Option<CellTextRunStyleKey> = None;
         let visual_line = visual_line_for_row_with_bidi(row, self.bidi_enabled);
         let transition_colors = self.transition_colors.as_ref();
@@ -153,12 +155,29 @@ impl<H: 'static> TerminalElement<H> {
                 let simple_han = is_simple_han(cell);
                 if let Some(run) = &mut current_run
                     && run.simple_han == simple_han
-                    && run.col + run.cells == col_index
                     && current_run_style_key == Some(style_key)
                     && run.custom_underline == custom_underline
                     && run.transition_key == fg_key
                     && current_run_is_drawing == is_drawing
+                    && (run.col + run.cells == col_index
+                        || (current_run_ascii
+                            && can_bridge_spaces(
+                                &row.cells,
+                                run.col + run.cells,
+                                col_index,
+                                highlight_layout,
+                                row_index,
+                            )))
                 {
+                    // Materialize a gap only when a compatible word follows.
+                    // Leading spaces and right-side padding never enter shaping.
+                    let gap = col_index - (run.col + run.cells);
+                    if gap != 0 {
+                        run.text.extend(std::iter::repeat_n(' ', gap));
+                        run.cells += gap;
+                        run.style.len += gap;
+                    }
+                    current_run_ascii &= plain_ascii(cell);
                     // Append directly to the existing run so ordinary rows do not
                     // allocate a temporary String or clone Font/Fallbacks per cell.
                     push_cell_text(&mut run.text, cell);
@@ -171,6 +190,14 @@ impl<H: 'static> TerminalElement<H> {
                     emit_run(run, &mut spare);
                 }
                 current_run_is_drawing = is_drawing;
+                // The editing row reuses unchanged word caches on each keystroke.
+                // Decorations must not extend across previously unpainted blanks.
+                current_run_ascii = !row.active_input
+                    && !is_drawing
+                    && !link
+                    && plain_ascii(cell)
+                    && !cell.attrs.underline()
+                    && !cell.attrs.strikeout();
                 current_run_style_key = Some(style_key);
                 current_run = Some(PendingTerminalRowTextRun {
                     col: col_index,
@@ -185,7 +212,7 @@ impl<H: 'static> TerminalElement<H> {
                     custom_underline,
                     transition_key: fg_key,
                 });
-            } else if let Some(run) = current_run.take() {
+            } else if !current_run_ascii && let Some(run) = current_run.take() {
                 emit_run(run, &mut spare);
             }
         }
@@ -276,6 +303,7 @@ impl<H: 'static> TerminalElement<H> {
             cells: marked_text_cells_before_utf16(text, usize::MAX).max(1),
             style: canvas_marked_text_run(text, &self.theme, &self.metrics),
             custom_underline: None,
+            fit: GridFit::Native,
             cache: None,
         })
     }
@@ -316,6 +344,7 @@ impl<H: 'static> TerminalElement<H> {
             style: canvas_ghost_text_run(&visible_text, &self.theme, &self.metrics),
             custom_underline: None,
             text: SharedString::from(visible_text),
+            fit: GridFit::Native,
             cache: None,
         })
     }
@@ -389,7 +418,8 @@ pub(super) fn append_cached_row_layout(
             cells: run.cells,
             style,
             custom_underline,
-            cache: Some(run.cache.clone()),
+            fit: run.fit,
+            cache: run.cache.clone(),
         }
     }));
 }
@@ -705,6 +735,38 @@ pub(super) fn visit_visual_rects<K: Copy>(
             );
         }
     }
+}
+
+fn plain_ascii(cell: &TerminalCell) -> bool {
+    cell.ch.is_ascii_graphic() && !cell.wide && cell.extra().is_none()
+}
+
+fn can_bridge_spaces(
+    cells: &[TerminalCell],
+    start: usize,
+    end: usize,
+    highlights: &TerminalHighlightLayout,
+    row: usize,
+) -> bool {
+    if start >= end {
+        return false;
+    }
+    let left = &cells[start - 1];
+    let color = highlights.foreground_for_cell(row, start - 1);
+    // The first cell of the next word has already passed the run style
+    // check. Include the intervening blanks in the color and metadata check.
+    cells[start..=end].iter().enumerate().all(|(i, cell)| {
+        !cell.wide
+            && cell.extra().is_none()
+            && cell.fg == left.fg
+            && cell.bg == left.bg
+            && cell.attrs == left.attrs
+            && cell.style_origin == left.style_origin
+            && highlights.foreground_for_cell(row, start + i) == color
+    }) && cells[end..]
+        .iter()
+        .take_while(|cell| cell.ch != ' ' || !cell.zerowidth().is_empty())
+        .all(plain_ascii)
 }
 
 fn is_simple_han(cell: &oxideterm_terminal_emulator::TerminalCell) -> bool {

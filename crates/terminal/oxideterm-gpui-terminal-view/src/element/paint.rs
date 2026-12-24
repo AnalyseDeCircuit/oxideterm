@@ -13,7 +13,7 @@ use super::cell_drawing::{
     is_horizontally_coalesceable,
 };
 use crate::element::{
-    BatchedTextRun, CustomUnderline, TerminalCommandMarkOverlay, TerminalCursor,
+    BatchedTextRun, CustomUnderline, GridFit, TerminalCommandMarkOverlay, TerminalCursor,
     TerminalHorizontalScrollbar, TerminalImageLayout, TerminalRect, TerminalRowRect,
     TerminalRowTextRun, TerminalScrollbar, TerminalTextRunCache,
 };
@@ -669,6 +669,7 @@ struct TerminalPaintRun<'a> {
     row: usize,
     col: usize,
     text: &'a SharedString,
+    fit: GridFit,
     cells: usize,
     style: &'a TextRun,
     custom_underline: Option<CustomUnderline>,
@@ -682,14 +683,30 @@ fn paint_grid_run(
     origin: gpui::Point<Pixels>,
     metrics: &TerminalMetrics,
     edge_mode: gpui::GlyphEdgeEnhancement,
-    exclusions: Option<&[Vec<bool>]>,
+    exclusions: Option<&super::EdgeMask>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let mode_at = |col, cells| enhance_run_glyph_edges(edge_mode, exclusions, run.row, col, cells);
-    let mode = mode_at(run.col, run.cells);
-    if run.cache.is_some_and(|cache| cache.double_cell)
+    let coverage = |col, cells| match exclusions {
+        Some(mask) => mask.coverage(run.row, col, cells),
+        None => (false, true),
+    };
+    let mode_for = |excluded| {
+        if excluded {
+            gpui::GlyphEdgeEnhancement::None
+        } else {
+            edge_mode
+        }
+    };
+    let mode_at = |col, cells| mode_for(coverage(col, cells).0);
+    let (excluded, clear) = coverage(run.col, run.cells);
+    let mode = mode_for(excluded);
+    if mode != edge_mode && clear && run.fit == GridFit::JoinedAscii {
+        // A selection over one word must not disable edge enhancement on its neighbors.
+        paint_ascii_words(run, origin, metrics, mode_at, window, cx);
+    } else if run.fit == GridFit::DoubleCell
         && mode != edge_mode
+        && clear
         && (0..run.cells)
             .step_by(2)
             .any(|offset| mode_at(run.col + offset, 2) != mode)
@@ -699,6 +716,46 @@ fn paint_grid_run(
         window.with_glyph_edge_enhancement(mode, |window| {
             paint_text_run_parts(run, origin, metrics, mode, window, cx);
         });
+    }
+}
+
+// Keep the original word origins if shaping collapses cells or the backdrop
+// changes inside the run. Byte offsets equal grid columns for joined ASCII.
+fn paint_ascii_words(
+    run: TerminalPaintRun<'_>,
+    origin: Point<Pixels>,
+    metrics: &TerminalMetrics,
+    mode_at: impl Fn(usize, usize) -> gpui::GlyphEdgeEnhancement,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let mut col = run.col;
+    let mut style = run.style.clone();
+    for word in run.text.split(' ') {
+        let cells = word.len();
+        if cells != 0 {
+            let mode = mode_at(col, cells);
+            style.len = cells;
+            window.with_glyph_edge_enhancement(mode, |window| {
+                paint_transient(
+                    Some(word),
+                    TerminalPaintRun {
+                        col,
+                        cells,
+                        style: &style,
+                        cache: None,
+                        fit: GridFit::Native,
+                        ..run
+                    },
+                    origin,
+                    metrics,
+                    mode,
+                    window,
+                    cx,
+                );
+            });
+        }
+        col += cells + 1;
     }
 }
 
@@ -712,23 +769,21 @@ fn paint_han_cells(
     window: &mut Window,
     cx: &mut App,
 ) {
+    let mut style = run.style.clone();
     for (i, (byte, ch)) in run.text.char_indices().enumerate() {
         let col = run.col + 2 * i;
-        let text = SharedString::from(&run.text[byte..byte + ch.len_utf8()]);
-        let style = TextRun {
-            len: text.len(),
-            ..run.style.clone()
-        };
-        let cache = TerminalTextRunCache::default();
+        let text = &run.text[byte..byte + ch.len_utf8()];
+        style.len = text.len();
         let mode = mode_at(col, 2);
         window.with_glyph_edge_enhancement(mode, |window| {
-            paint_text_run_parts(
+            paint_transient(
+                Some(text),
                 TerminalPaintRun {
                     col,
-                    text: &text,
                     cells: 2,
                     style: &style,
-                    cache: Some(&cache),
+                    cache: None,
+                    fit: GridFit::Native,
                     ..run
                 },
                 origin,
@@ -741,7 +796,7 @@ fn paint_han_cells(
     }
 }
 
-fn align_han_layout(
+fn align_grid_layout(
     layout: &std::sync::Arc<gpui::LineLayout>,
     text: &str,
     advance: Pixels,
@@ -812,6 +867,7 @@ fn paint_text_run_parts(
                     color: run.color,
                     dilation_color_hint: run.dilation_color_hint,
                     cache: run.cache,
+                    fit: GridFit::Native,
                 },
                 origin,
                 metrics,
@@ -839,7 +895,7 @@ fn paint_text_run_parts(
         // large inline decoration capacity carried by `ShapedLine` for every cached run.
         let layout = cache.layout.get_or_init(|| {
             prepare_terminal_cjk(run.text, &run.style.font, cx);
-            let advance = if cache.double_cell {
+            let advance = if run.fit == GridFit::DoubleCell {
                 metrics.cell_width * 2.0
             } else {
                 metrics.cell_width
@@ -850,14 +906,18 @@ fn paint_text_run_parts(
                 std::slice::from_ref(run.style),
                 Some(advance),
             );
-            if cache.double_cell {
-                align_han_layout(&layout, run.text, advance)
+            if run.fit != GridFit::Native {
+                align_grid_layout(&layout, run.text, advance)
             } else {
                 Some(layout)
             }
         });
         let Some(layout) = layout else {
-            paint_han_cells(run, origin, metrics, |_, _| mode, window, cx);
+            if run.fit == GridFit::JoinedAscii {
+                paint_ascii_words(run, origin, metrics, |_, _| mode, window, cx);
+            } else {
+                paint_han_cells(run, origin, metrics, |_, _| mode, window, cx);
+            }
             return;
         };
         position.y = aligned_run_position_y(
@@ -907,33 +967,99 @@ fn paint_text_run_parts(
         return;
     }
 
-    prepare_terminal_cjk(run.text, &run.style.font, cx);
-    let adjusted_style = (run.color != run.style.color).then(|| TextRun {
+    paint_transient(None, run, origin, metrics, mode, window, cx);
+}
+
+// Split words borrow the original string until a shaping cache miss.
+// A cursor replay may also arrive here without a retained row cache.
+fn paint_transient(
+    fragment: Option<&str>,
+    run: TerminalPaintRun<'_>,
+    origin: Point<Pixels>,
+    metrics: &TerminalMetrics,
+    mode: gpui::GlyphEdgeEnhancement,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let text = fragment.unwrap_or(run.text);
+    prepare_terminal_cjk(text, &run.style.font, cx);
+    let advance = if run.fit == GridFit::DoubleCell {
+        metrics.cell_width * 2.
+    } else {
+        metrics.cell_width
+    };
+    let styles = std::slice::from_ref(run.style);
+    let layout = match fragment {
+        Some(part) => {
+            window
+                .text_system()
+                .layout_line(part, metrics.font_size, styles, Some(advance))
+        }
+        None => {
+            window
+                .text_system()
+                .layout_line(run.text, metrics.font_size, styles, Some(advance))
+        }
+    };
+    let layout = if run.fit == GridFit::Native {
+        layout
+    } else if let Some(aligned) = align_grid_layout(&layout, text, advance) {
+        aligned
+    } else {
+        if run.fit == GridFit::JoinedAscii {
+            paint_ascii_words(run, origin, metrics, |_, _| mode, window, cx);
+        } else {
+            paint_han_cells(run, origin, metrics, |_, _| mode, window, cx);
+        }
+        return;
+    };
+    let position = point(
+        origin.x + metrics.cell_width * run.col as f32,
+        aligned_run_position_y(
+            origin.y + metrics.line_height * run.row as f32,
+            metrics.primary_ascent,
+            metrics.primary_descent,
+            layout.ascent,
+            layout.descent,
+        ),
+    );
+    let decoration = DecorationRun {
+        len: text.len() as u32,
         color: run.color,
-        ..run.style.clone()
-    });
-    let style_slice = std::slice::from_ref(adjusted_style.as_ref().unwrap_or(run.style));
-    let shaped = window.text_system().shape_line(
-        run.text.clone(),
-        metrics.font_size,
-        style_slice,
-        Some(metrics.cell_width),
-    );
-    position.y = aligned_run_position_y(
-        position.y,
-        metrics.primary_ascent,
-        metrics.primary_descent,
-        shaped.ascent,
-        shaped.descent,
-    );
-    let _ = shaped.paint(
-        position,
-        metrics.line_height,
-        TextAlign::Left,
-        None,
-        window,
-        cx,
-    );
+        background_color: run.style.background_color,
+        underline: run.style.underline.map(|mut ul| {
+            if ul.color == Some(run.style.color) {
+                ul.color = Some(run.color);
+            }
+            ul
+        }),
+        strikethrough: run.style.strikethrough,
+    };
+    // Recolored cursor and hover fragments need the original raster dilation.
+    if run
+        .dilation_color_hint
+        .is_some_and(|hint| hint != run.color)
+    {
+        let _ = layout.paint_cached_in_current_layer_recolored(
+            position,
+            metrics.line_height,
+            &[decoration],
+            &gpui::LinePaintCache::default(),
+            run.dilation_color_hint,
+            window,
+            cx,
+        );
+    } else {
+        let _ = layout.paint(
+            position,
+            metrics.line_height,
+            TextAlign::Left,
+            None,
+            &[decoration],
+            window,
+            cx,
+        );
+    }
     if let Some(custom) = run.custom_underline {
         paint_custom_underline(custom, &run, origin, metrics, window);
     }
@@ -1167,7 +1293,7 @@ pub(crate) fn paint_text_runs_in_layer(
     origin: gpui::Point<Pixels>,
     metrics: &TerminalMetrics,
     glyph_edge_mode: gpui::GlyphEdgeEnhancement,
-    glyph_edge_exclusions: Option<&[Vec<bool>]>,
+    glyph_edge_exclusions: Option<&super::EdgeMask>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -1183,6 +1309,7 @@ pub(crate) fn paint_text_runs_in_layer(
                 color: run.style.color,
                 dilation_color_hint: None,
                 cache: run.cache.as_deref(),
+                fit: run.fit,
             },
             origin,
             metrics,
@@ -1194,21 +1321,59 @@ pub(crate) fn paint_text_runs_in_layer(
     }
 }
 
-pub(crate) fn paint_cached_text_runs_in_layer(
+/// Bounded by the widest painted row, dropped at the end of this draw.
+/// Matching columns share shaping and prepared glyphs without retaining
+/// high-churn log output in the pane's scrollback caches.
+#[derive(Default)]
+pub(super) struct FrameRunCache<'a> {
+    slots: Vec<(&'a TerminalRowTextRun, TerminalTextRunCache)>,
+}
+
+impl<'a> FrameRunCache<'a> {
+    fn at(&mut self, index: usize, run: &'a TerminalRowTextRun) -> &TerminalTextRunCache {
+        if index == self.slots.len() {
+            self.slots.push((run, TerminalTextRunCache::default()));
+        }
+        let (prior, cache) = &mut self.slots[index];
+        if prior.col != run.col
+            || prior.cells != run.cells
+            || prior.fit != run.fit
+            || prior.text != run.text
+            || prior.style.font != run.style.font
+            || prior.style.color != run.style.color
+            || prior.style.letter_spacing != run.style.letter_spacing
+        {
+            *prior = run;
+            *cache = TerminalTextRunCache::default();
+        }
+        cache
+    }
+}
+
+pub(super) fn paint_cached_text_runs_in_layer<'a>(
     row: usize,
-    runs: &[TerminalRowTextRun],
+    runs: &'a [TerminalRowTextRun],
+    scratch: &mut FrameRunCache<'a>,
     hover: &[std::ops::Range<usize>],
     origin: gpui::Point<Pixels>,
     metrics: &TerminalMetrics,
     glyph_edge_mode: gpui::GlyphEdgeEnhancement,
-    glyph_edge_exclusions: Option<&[Vec<bool>]>,
+    glyph_edge_exclusions: Option<&super::EdgeMask>,
     transition_colors: Option<&TerminalTransitionColors>,
     dilation_settle_row: Option<usize>,
     live_terminal_background: Hsla,
     window: &mut Window,
     cx: &mut App,
 ) {
+    let mut transient_index = 0;
     for run in runs {
+        let cache = match run.cache.as_deref() {
+            Some(retained) => retained,
+            None => {
+                transient_index += 1;
+                scratch.at(transient_index - 1, run)
+            }
+        };
         let live_color = transition_colors.map_or(run.style.color, |transition| {
             transition.resolve_row_color(
                 run.transition_key,
@@ -1238,7 +1403,8 @@ pub(crate) fn paint_cached_text_runs_in_layer(
             custom_underline,
             color: live_color,
             dilation_color_hint,
-            cache: Some(&run.cache),
+            cache: Some(cache),
+            fit: run.fit,
         };
         let end = run.col + run.cells;
         let mut spans = hover
@@ -1306,29 +1472,6 @@ pub(crate) fn paint_cached_text_runs_in_layer(
             at = span.end;
         }
         piece(at, end, base);
-    }
-}
-
-fn enhance_run_glyph_edges(
-    mode: gpui::GlyphEdgeEnhancement,
-    exclusions: Option<&[Vec<bool>]>,
-    row: usize,
-    col: usize,
-    cells: usize,
-) -> gpui::GlyphEdgeEnhancement {
-    if mode == gpui::GlyphEdgeEnhancement::None {
-        return gpui::GlyphEdgeEnhancement::None;
-    }
-    let allowed = exclusions
-        .and_then(|rows| rows.get(row))
-        .is_some_and(|excluded| {
-            let end = col.saturating_add(cells).min(excluded.len());
-            !excluded[col.min(end)..end].contains(&true)
-        });
-    if allowed {
-        mode
-    } else {
-        gpui::GlyphEdgeEnhancement::None
     }
 }
 
@@ -1516,14 +1659,15 @@ pub(super) fn paint_block_cursor(
         });
     let fallback_text;
     let fallback_style;
-    let (col, width, text, style, underline, cache) = if let Some(run) = cached {
+    let (col, width, text, style, underline, cache, fit) = if let Some(run) = cached {
         (
             run.col,
             run.cells,
             &run.text,
             &run.style,
             run.custom_underline,
-            Some(run.cache.as_ref()),
+            run.cache.as_deref(),
+            run.fit,
         )
     } else if let Some(run) = layout
         .text_runs
@@ -1537,6 +1681,7 @@ pub(super) fn paint_block_cursor(
             &run.style,
             run.custom_underline,
             run.cache.as_deref(),
+            run.fit,
         )
     } else if super::powerline_separator(cell.ch).is_some() {
         // Transparent Powerline cutouts have no base glyph to replay.
@@ -1549,6 +1694,7 @@ pub(super) fn paint_block_cursor(
             &fallback_style,
             None,
             None,
+            GridFit::Native,
         )
     } else {
         return;
@@ -1568,6 +1714,7 @@ pub(super) fn paint_block_cursor(
         color: foreground,
         dilation_color_hint: Some(style.color),
         cache,
+        fit,
     };
     window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
         window.paint_layer(|window| {

@@ -1968,7 +1968,16 @@ impl TerminalPane {
                 .layout_edit(&(0..snapshot.lines.len()))
                 .is_some();
         let backend_reused_rows = retired || snapshot.lines.iter().any(|row| row.line_id != 0);
-        if !retired {
+        // A full scroll can replace every source. There is then no previous
+        // identity or cell buffer to recover, even at the same grid line.
+        let replaced = !backend_reused_rows
+            && self.smooth_scroll_snapshot_cache.is_none()
+            && snapshot.display_offset == 0
+            && snapshot.lines.disjoint_sources(&self.snapshot.lines);
+        if replaced {
+            assign_initial_snapshot_line_ids(&mut snapshot, &mut self.next_snapshot_line_id);
+            snapshot.lines.mark_replacement();
+        } else if !retired {
             if let Some(cached) = &self.smooth_scroll_snapshot_cache {
                 reconcile_snapshot_line_ids_from_sources(
                     &mut snapshot,
@@ -1985,7 +1994,7 @@ impl TerminalPane {
         }
         // Raw backend snapshots are stateless; the pane owns frame generation
         // so future render caches can invalidate without changing backends.
-        if !backend_reused_rows {
+        if !backend_reused_rows && !replaced {
             // Incremental backends already carry shared cell buffers and line identities. Full
             // snapshots still receive the equality fallback used by reset and resize paths.
             snapshot.reuse_unchanged_rows_from(&self.snapshot);
@@ -4446,7 +4455,7 @@ impl TerminalPane {
                 cx.emit(TerminalPaneEvent::LocalHistoryFile(file));
             }
             let events = terminal.take_events();
-            let mode = terminal.mode();
+            let mode = terminal.maintenance_mode();
             (events, mode)
         };
         self.last_drain_budget_exhausted = report.budget_exhausted;
@@ -4504,7 +4513,7 @@ impl TerminalPane {
         }
 
         self.update_cursor_blink(mode, cx);
-        self.request_active_process_info_refresh(cx);
+        self.request_active_process_info_refresh(mode, cx);
         if self.expire_editor_integration(mode, now) {
             cx.notify();
         }
@@ -4515,7 +4524,7 @@ impl TerminalPane {
         let (mode, ssh_still_connecting, process_refresh_supported, pending_output_flush_delay) = {
             let terminal = self.terminal.lock();
             (
-                terminal.mode(),
+                terminal.maintenance_mode(),
                 self.session_kind == TerminalSessionKind::SshPty && !terminal.is_interactive(),
                 terminal.process_info_probe().is_some(),
                 terminal.pending_output_flush_delay(),
@@ -4589,11 +4598,10 @@ impl TerminalPane {
         let _ = self.scheduler_wake_sender.try_send(());
     }
 
-    fn request_active_process_info_refresh(&mut self, cx: &mut Context<Self>) {
+    fn request_active_process_info_refresh(&mut self, mode: TermMode, cx: &mut Context<Self>) {
         if !self.focused || !self.window_active || !self.is_presented() {
             return;
         }
-        let mode = self.terminal.lock().mode();
         let needs_editor_process =
             self.settings.free_type_mode && mode.contains(TermMode::ALT_SCREEN);
         let needs_current_directory = self.settings.current_directory_awareness_enabled
@@ -8243,6 +8251,8 @@ mod tests {
             wrapped: false,
             active_input,
             signature: 0,
+            timestamp_signature: None,
+            hints: Default::default(),
         };
         row.refresh_signature();
         row

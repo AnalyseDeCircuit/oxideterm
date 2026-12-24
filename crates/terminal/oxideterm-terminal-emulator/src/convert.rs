@@ -609,6 +609,7 @@ fn snapshot_row_from_term<T: EventListener>(
         && grid_line < term.screen_lines() as i32)
         .then(|| &grid[Line(grid_line)]);
     let overrides = term.colors();
+    let mut scan = oxideterm_terminal_model::RowScan::default();
     let (cells, wrapped) =
         if let Some(content) = source.and_then(|line| line.plain_history_cells(size.cols)) {
             let blank = default_terminal_cell(palette, overrides);
@@ -633,14 +634,25 @@ fn snapshot_row_from_term<T: EventListener>(
                     };
                 cell.ch = ch;
                 cell.wide = wide;
+                scan.observe(cells.len(), &cell);
                 cells.push(cell);
+            }
+            if cells.len() < size.cols {
+                scan.observe(cells.len(), &blank);
             }
             cells.resize(size.cols, blank);
             (Arc::new(cells), false)
         } else if let Some(content) = source.and_then(|line| line.display_cells(size.cols)) {
             let mut cells = Vec::with_capacity(size.cols);
-            let wrapped = append_styled_cells(&mut cells, content, palette, overrides);
-            cells.resize(size.cols, default_terminal_cell(palette, overrides));
+            let wrapped = visit_styled_cells(content, palette, overrides, |cell| {
+                scan.observe(cells.len(), &cell);
+                cells.push(cell);
+            });
+            if cells.len() < size.cols {
+                let blank = default_terminal_cell(palette, overrides);
+                scan.observe(cells.len(), &blank);
+                cells.resize(size.cols, blank);
+            }
             (Arc::new(cells), wrapped)
         } else {
             // Preserve row identity while sharing the frame's empty cell buffer.
@@ -656,9 +668,11 @@ fn snapshot_row_from_term<T: EventListener>(
         wrapped,
         active_input: false,
         signature: 0,
+        timestamp_signature: None,
+        hints: Default::default(),
         cells,
     };
-    row.refresh_signature();
+    row.finish_scan(scan);
     row
 }
 
@@ -778,6 +792,8 @@ pub fn blank_snapshot_row(
         wrapped: false,
         active_input: false,
         signature: 0,
+        timestamp_signature: None,
+        hints: Default::default(),
         cells: Arc::new(vec![blank; size.cols]),
     };
     snapshot_row.refresh_signature();

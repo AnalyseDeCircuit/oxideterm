@@ -350,6 +350,8 @@ mod tests {
             wrapped: false,
             active_input: false,
             signature: 0,
+            timestamp_signature: None,
+            hints: Default::default(),
         };
         row.refresh_signature();
         TerminalSnapshot {

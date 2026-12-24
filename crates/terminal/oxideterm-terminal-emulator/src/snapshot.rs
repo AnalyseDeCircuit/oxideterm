@@ -41,6 +41,7 @@ struct RowStorage {
     layout: std::sync::OnceLock<(std::ops::Range<usize>, u64)>,
     // One predecessor digest, never a chain of frames or cell buffers.
     edit: Option<LayoutEdit>,
+    replacement: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -51,6 +52,29 @@ pub struct LayoutEdit {
 }
 
 impl SnapshotRows {
+    /// Only fully identified, disjoint source sets prove a cold viewport.
+    /// Overlapping numeric ranges conservatively take the normal reuse path.
+    pub fn disjoint_sources(&self, previous: &Self) -> bool {
+        let bounds = |rows: &Self| {
+            rows.iter().try_fold((usize::MAX, 0), |(lo, hi), row| {
+                (row.source_id != 0).then_some((lo.min(row.source_id), hi.max(row.source_id)))
+            })
+        };
+        !self.is_empty()
+            && !previous.is_empty()
+            && matches!((bounds(self), bounds(previous)), (Some((a, b)), Some((c, d))) if a > d || c > b)
+    }
+
+    pub fn mark_replacement(&mut self) {
+        if let Some(rows) = Arc::get_mut(&mut self.0) {
+            rows.replacement = true;
+        }
+    }
+
+    pub fn is_replacement(&self) -> bool {
+        self.0.replacement
+    }
+
     fn digest(&self, rows: std::ops::Range<usize>) -> u64 {
         use std::hash::{DefaultHasher, Hash, Hasher};
         rows.fold(0, |digest, index| {
@@ -143,6 +167,7 @@ impl From<Vec<TerminalRow>> for SnapshotRows {
             rows,
             layout: Default::default(),
             edit: None,
+            replacement: false,
         }))
     }
 }
@@ -165,6 +190,7 @@ impl std::ops::DerefMut for SnapshotRows {
         let storage = Arc::make_mut(&mut self.0);
         storage.layout.take();
         storage.edit = None;
+        storage.replacement = false;
         &mut storage.rows
     }
 }
@@ -399,6 +425,8 @@ mod tests {
             wrapped: false,
             active_input: false,
             signature: 0,
+            timestamp_signature: None,
+            hints: Default::default(),
         };
         previous_row.refresh_signature();
 
@@ -445,6 +473,8 @@ mod tests {
             wrapped: false,
             active_input: false,
             signature: 0,
+            timestamp_signature: None,
+            hints: Default::default(),
         };
         first_row.refresh_signature();
         let mut second_row = TerminalRow {
@@ -455,6 +485,8 @@ mod tests {
             wrapped: false,
             active_input: false,
             signature: 0,
+            timestamp_signature: None,
+            hints: Default::default(),
         };
         second_row.refresh_signature();
         let previous = TerminalSnapshot {
@@ -480,6 +512,8 @@ mod tests {
             wrapped: false,
             active_input: false,
             signature: 0,
+            timestamp_signature: None,
+            hints: Default::default(),
         };
         moved_row.refresh_signature();
         let mut new_bottom_row = TerminalRow {
@@ -490,6 +524,8 @@ mod tests {
             wrapped: false,
             active_input: false,
             signature: 0,
+            timestamp_signature: None,
+            hints: Default::default(),
         };
         new_bottom_row.refresh_signature();
         let mut next = TerminalSnapshot {

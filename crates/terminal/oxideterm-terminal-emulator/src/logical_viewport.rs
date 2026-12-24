@@ -503,6 +503,8 @@ impl LogicalViewport {
                         .is_some_and(|next| next.kind == LogicalRowKind::ActivePhysical),
                 active_input: active,
                 signature: 0,
+                timestamp_signature: None,
+                hints: Default::default(),
                 cells: row.cells.clone(),
             };
             line.refresh_signature();

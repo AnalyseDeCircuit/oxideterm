@@ -45,6 +45,8 @@ pub(super) fn row_from_text(text: &str, cols: usize) -> TerminalRow {
         wrapped: false,
         active_input: false,
         signature: 0,
+        timestamp_signature: None,
+        hints: Default::default(),
     };
     row.refresh_signature();
     row
@@ -87,6 +89,8 @@ pub(super) fn row_from_text_with_wide_spacers(text: &str) -> TerminalRow {
         wrapped: false,
         active_input: false,
         signature: 0,
+        timestamp_signature: None,
+        hints: Default::default(),
     };
     row.refresh_signature();
     row

@@ -148,6 +148,9 @@ pub fn visual_line_for_row(row: &TerminalRow) -> TerminalVisualLine {
 }
 
 pub fn visual_line_for_row_if_bidi(row: &TerminalRow) -> Option<TerminalVisualLine> {
+    if !row.hints.may_have_bidi() {
+        return None;
+    }
     let content_span = content_span(row)?;
     // Most terminal rows are already in visual order. Reject them before
     // allocating clusters, strings, and logical-to-visual maps.
@@ -388,6 +391,8 @@ mod tests {
             wrapped: false,
             active_input: false,
             signature: 0,
+            timestamp_signature: None,
+            hints: Default::default(),
         };
         row.refresh_signature();
         row
@@ -418,6 +423,14 @@ mod tests {
 
     #[test]
     fn mixed_hebrew_mapping_splits_selections_at_direction_boundaries() {
+        let mut edited = row(&format!("abc .... 123 def{}", " ".repeat(80)));
+        assert!(visual_line_for_row_if_bidi(&edited).is_none());
+        edited.replace_columns(4..8, |cells| {
+            for (cell, ch) in cells.iter_mut().zip("שלום".chars()) {
+                cell.ch = ch;
+            }
+        });
+        assert!(visual_line_for_row(&edited).has_bidi);
         let line = visual_line_for_row(&row("abc שלום 123 def"));
         assert!(line.has_bidi);
         assert_eq!(line.visual_col_for_logical_col(0), 0);

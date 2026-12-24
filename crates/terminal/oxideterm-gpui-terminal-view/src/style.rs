@@ -412,7 +412,24 @@ pub fn to_rgba(color: TerminalColor) -> Rgba {
 }
 
 pub fn to_hsla(color: TerminalColor) -> Hsla {
-    to_rgba(color).into()
+    // ANSI and truecolor share a bounded, thread-local conversion table.
+    // Store the complete RGB key so theme changes need no invalidation.
+    thread_local! {
+        static COLORS: [std::cell::Cell<Option<(TerminalColor, Hsla)>>; 256] =
+            [const { std::cell::Cell::new(None) }; 256];
+    }
+    let index = color.r.wrapping_mul(31) ^ color.g.rotate_left(3) ^ color.b;
+    COLORS.with(|colors| {
+        let entry = &colors[usize::from(index)];
+        if let Some((key, value)) = entry.get()
+            && key == color
+        {
+            return value;
+        }
+        let value = to_rgba(color).into();
+        entry.set(Some((color, value)));
+        value
+    })
 }
 
 pub fn canvas_text_run_for_cell(

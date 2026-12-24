@@ -25,17 +25,34 @@ pub const TERMINAL_FONT_LIGATURES: bool = false;
 pub struct TerminalCjkLoader(pub fn(&TextSystem));
 impl gpui::Global for TerminalCjkLoader {}
 
+fn uses_bundled_cjk(font: &Font) -> bool {
+    let Some(stack) = &font.fallbacks else {
+        return false;
+    };
+    // Runs share their fallback Arc. A weak identity cannot alias a future
+    // allocation or retain the previous stack when the user changes fonts.
+    thread_local! {
+        static LAST: std::cell::RefCell<(std::sync::Weak<Vec<String>>, bool)> =
+            const { std::cell::RefCell::new((std::sync::Weak::new(), false)) };
+    }
+    LAST.with_borrow_mut(|(previous, enabled)| {
+        if previous.as_ptr() != Arc::as_ptr(&stack.0) {
+            *enabled = stack
+                .fallback_list()
+                .iter()
+                .any(|family| family == oxideterm_settings::MAPLE_MONO_SUBSET_FAMILY);
+            *previous = Arc::downgrade(&stack.0);
+        }
+        *enabled
+    })
+}
+
 pub(crate) fn prepare_terminal_cjk(text: &str, font: &Font, cx: &mut gpui::App) {
     // Run only on newly shaped text, never scan snapshots on a render tick.
     if text.is_ascii() || !cx.has_global::<TerminalCjkLoader>() {
         return;
     }
-    if !font.fallbacks.as_ref().is_some_and(|stack| {
-        stack
-            .fallback_list()
-            .iter()
-            .any(|family| family == oxideterm_settings::MAPLE_MONO_SUBSET_FAMILY)
-    }) {
+    if !uses_bundled_cjk(font) {
         return;
     }
     // Shell prompts often contain powerline, braille or other non-CJK symbols.
@@ -404,6 +421,11 @@ mod tests {
             false,
             400.0,
         );
+        assert!(uses_bundled_cjk(&font));
+        let custom =
+            terminal_font_with_family_and_cjk(TERMINAL_FONT, Some("Custom CJK"), false, 400.0);
+        assert!(!uses_bundled_cjk(&custom));
+        assert!(uses_bundled_cjk(&font));
         let fallbacks = font.fallbacks.expect("terminal font fallbacks");
 
         assert_eq!(font.family.as_ref(), "Maple Mono");

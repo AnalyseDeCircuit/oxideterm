@@ -27,6 +27,30 @@ impl TerminalLogicalLine {
     }
 }
 
+enum FrameLinks {
+    Cached(Arc<Vec<TerminalLinkRange>>),
+    Transient(Vec<TerminalLinkRange>),
+}
+
+impl FrameLinks {
+    fn as_slice(&self) -> &[TerminalLinkRange] {
+        match self {
+            Self::Cached(links) => links,
+            Self::Transient(links) => links,
+        }
+    }
+}
+
+impl TerminalLogicalLine {
+    fn collect_links(&self, snapshot: &TerminalSnapshot) -> Vec<TerminalLinkRange> {
+        let mut links = links_for_line(snapshot, self.range.clone(), self.context.as_deref());
+        for link in &mut links {
+            link.row -= self.range.start;
+        }
+        links
+    }
+}
+
 impl TerminalLayoutCache {
     fn persistent_for_line(
         &mut self,
@@ -35,11 +59,7 @@ impl TerminalLayoutCache {
         metrics: bool,
     ) -> Arc<Vec<TerminalLinkRange>> {
         self.get_or_insert_links_with(line.link_key.clone(), metrics, || {
-            let mut links = links_for_line(snapshot, line.range.clone(), line.context.as_deref());
-            for link in &mut links {
-                link.row -= line.range.start;
-            }
-            links
+            line.collect_links(snapshot)
         })
     }
 
@@ -308,7 +328,7 @@ impl<H: 'static> TerminalElement<H> {
                 Vec::new(),
             )
         };
-        let mut line_links: Option<(usize, Arc<Vec<TerminalLinkRange>>)> = None;
+        let mut line_links: Option<(usize, FrameLinks)> = None;
         #[cfg(feature = "bench")]
         if let Some(cache) = cache.as_deref_mut() {
             cache.performance.highlights_micros = duration_micros(highlights_started.elapsed());
@@ -346,6 +366,7 @@ impl<H: 'static> TerminalElement<H> {
         let mut text_runs = Vec::new();
         let mut timestamp_runs = Vec::new();
         let mut cached_rows = Vec::new();
+        let mut cached_background_rows = 0;
         let terminal_background = terminal_background(&self.theme);
         #[cfg(feature = "bench")]
         let links_started = Instant::now();
@@ -386,6 +407,8 @@ impl<H: 'static> TerminalElement<H> {
             .row_timestamps
             .is_some()
             .then(|| self.timestamp_style_signature());
+        let cold =
+            self.snapshot.lines.is_replacement() && visible_rows == (0..self.snapshot.lines.len());
         for row_index in visible_rows {
             let Some(row) = self.snapshot.lines.get(row_index) else {
                 continue;
@@ -395,12 +418,14 @@ impl<H: 'static> TerminalElement<H> {
                     .line_for_row(row_index)
                     .expect("visible snapshot rows must have logical line metadata");
                 let semantic_role = semantic_roles.get(&logical_line.range).copied();
-                let key = self.row_layout_cache_key_with_logical_line(
-                    row_index,
-                    logical_line,
-                    semantic_role,
-                    &row_style_hasher,
-                );
+                let key = (!cold).then(|| {
+                    self.row_layout_cache_key_with_logical_line(
+                        row_index,
+                        logical_line,
+                        semantic_role,
+                        &row_style_hasher,
+                    )
+                });
                 let row_layout = cache.get_or_insert_row_with(
                     key,
                     row.line_id,
@@ -412,11 +437,26 @@ impl<H: 'static> TerminalElement<H> {
                         if line_links.as_ref().is_none_or(|(last, _)| *last != start) {
                             #[cfg(feature = "bench")]
                             let started = Instant::now();
-                            let links = cache.persistent_for_line(
-                                &self.snapshot,
-                                logical_line,
-                                self.performance_metrics_enabled,
-                            );
+                            let links = if cold {
+                                // A one-shot frame can reuse a hit, but must not evict scrollback.
+                                let hit = cache.links.get(&logical_line.link_key);
+                                cache.record_cache_access(
+                                    hit.is_some(),
+                                    self.performance_metrics_enabled,
+                                );
+                                match hit {
+                                    Some(links) => FrameLinks::Cached(links),
+                                    None => FrameLinks::Transient(
+                                        logical_line.collect_links(&self.snapshot),
+                                    ),
+                                }
+                            } else {
+                                FrameLinks::Cached(cache.persistent_for_line(
+                                    &self.snapshot,
+                                    logical_line,
+                                    self.performance_metrics_enabled,
+                                ))
+                            };
                             line_links = Some((start, links));
                             #[cfg(feature = "bench")]
                             {
@@ -437,11 +477,13 @@ impl<H: 'static> TerminalElement<H> {
                             None,
                             row_terminal_background,
                             previous,
+                            cold,
                         )
                     },
                 );
                 // Keep cached row data shared through paint instead of rebuilding flattened
                 // vectors after every cache hit.
+                cached_background_rows += usize::from(!row_layout.backgrounds.is_empty());
                 cached_rows.push(CachedTerminalRowLayout {
                     row: row_index,
                     layout: row_layout,
@@ -455,6 +497,7 @@ impl<H: 'static> TerminalElement<H> {
                     inline_hover,
                     row_terminal_background,
                     None,
+                    false,
                 );
                 append_cached_row_layout(
                     row_index,
@@ -507,6 +550,7 @@ impl<H: 'static> TerminalElement<H> {
             cursor: None,
             scrollbar: None,
             cached_rows,
+            cached_background_rows,
             frame_key: None,
             patch: None,
         }
@@ -554,6 +598,7 @@ impl<H: 'static> TerminalElement<H> {
             style: canvas_timestamp_text_run(&text, &self.theme, &self.metrics),
             custom_underline: None,
             text,
+            fit: GridFit::Native,
             cache: run_cache,
         })
     }
@@ -804,6 +849,10 @@ impl<H: 'static> TerminalElement<H> {
                     self.base_layout_for_rows(range.clone(), Some(&mut cache), style.clone());
                 for row in patch.cached_rows {
                     let index = row.row;
+                    layout.cached_background_rows -=
+                        usize::from(!layout.cached_rows[index].layout.backgrounds.is_empty());
+                    layout.cached_background_rows +=
+                        usize::from(!row.layout.backgrounds.is_empty());
                     layout.cached_rows[index] = row;
                 }
                 layout

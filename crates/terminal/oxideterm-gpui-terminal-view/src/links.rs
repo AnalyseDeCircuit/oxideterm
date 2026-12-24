@@ -258,13 +258,22 @@ pub(crate) fn links_for_line(
 ) -> Vec<TerminalLinkRange> {
     let mut links = Vec::new();
     let mut probe = HttpProbe::default();
+    // A URL can cross any soft wrap, so test the entire logical range.
+    // Offscreen prefixes and suffixes are covered by the context's probe.
+    let rows = &snapshot.lines[range.clone()];
+    let probe_url = context.is_none()
+        && rows.iter().any(|r| r.hints.may_have_colon())
+        && rows.iter().any(|r| r.hints.may_start_http());
     for row in range.clone() {
+        if !snapshot.lines[row].hints.may_have_links() && (!probe_url || probe.found()) {
+            continue;
+        }
         collect_explicit_links(
             row,
             &snapshot.lines[row],
             snapshot.cols,
             &mut links,
-            context.is_none().then_some(&mut probe),
+            probe_url.then_some(&mut probe),
         );
     }
     if context.map_or(probe.found(), |ctx| ctx.text.may_have_url()) {
@@ -291,6 +300,9 @@ pub fn detect_osc8_ranges(
     row: usize,
     terminal_row: &oxideterm_terminal_emulator::TerminalRow,
 ) -> Vec<TerminalLinkRange> {
+    if !terminal_row.hints.may_have_links() {
+        return Vec::new();
+    }
     let mut ranges = Vec::new();
     collect_explicit_links(
         row,
