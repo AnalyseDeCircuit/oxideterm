@@ -40,6 +40,21 @@ fn keyboard_input_modes_negotiate_report_and_reset() {
     assert_eq!(*term.event_proxy.0.borrow(), [
         "\x1b[>4;0m", "\x1b[>4;1m", "\x1b[>4;2m", "\x1b[>4;0m", "\x1b[>4;0m", "\x1b[>4;0m",
     ]);
+
+    term.config.kitty_keyboard = true;
+    term.set_title(Some("saved".into()));
+    term.push_title();
+    term.set_title(Some("current".into()));
+    term.event_proxy.0.borrow_mut().clear();
+    parser.advance(&mut term, b"\x1b[>1u\x1b[>2u");
+    for _ in 2..=KEYBOARD_MODE_STACK_MAX_DEPTH {
+        parser.advance(&mut term, b"\x1b[>4u");
+    }
+    term.pop_title();
+    assert_eq!(term.title.as_deref(), Some("saved"));
+    term.pop_keyboard_modes((KEYBOARD_MODE_STACK_MAX_DEPTH - 1) as u16);
+    parser.advance(&mut term, b"\x1b[?u\x1b[<u\x1b[?u");
+    assert_eq!(*term.event_proxy.0.borrow(), ["\x1b[?2u", "\x1b[?0u"]);
 }
 
 fn assert_batch_input_matches_scalar(

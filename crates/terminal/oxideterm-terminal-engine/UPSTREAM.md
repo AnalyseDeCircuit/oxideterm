@@ -166,6 +166,8 @@ Paths below are relative to [Engine Core](core/).
   restores writable rows and compacts completed history rows during reflow.
 - Terminal snapshot, text extraction, search, and line-length readers use logical
   row iteration instead of assuming that history is a contiguous cell slice.
+- Kitty keyboard mode pushes evict the oldest keyboard mode at the depth limit,
+  independently of the title stack. Both stacks keep their original limits.
 - `src/history/mod.rs` adds eight-byte history cells (character, all flags,
   and a row-local attribute index). Exact colors and `CellExtra` values are shared
   without quantization. Repeated-tail compression remains available in both
