@@ -208,7 +208,18 @@ mod native {
                     "[ -x {path} ] && printf '%s\\n' {path} && exit 0; "
                 ));
             }
-            command.push_str("command -v sftp-server 2>/dev/null");
+            command.push_str(r#"
+                command -v sftp-server 2>/dev/null && exit 0;
+
+                path=$(awk 'tolower($1) == "subsystem" && $2 == "sftp" && $3 ~ /^\// { print $3; exit }' /etc/ssh/sshd_config 2>/dev/null)
+
+                if [ -n "$path" ] && [ -x "$path" ]; then
+                    printf '%s\n' "$path"
+                    exit 0
+                fi
+
+                exit 1
+            "#.trim());
             let mut channel = opener
                 .open_exec_channel()
                 .await
