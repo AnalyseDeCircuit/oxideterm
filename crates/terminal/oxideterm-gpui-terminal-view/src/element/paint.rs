@@ -1351,6 +1351,7 @@ impl<'a> FrameRunCache<'a> {
 }
 
 pub(super) fn paint_cached_text_runs_in_layer<'a>(
+    blink: &[Option<super::interaction::TextBlink>; 2],
     row: usize,
     runs: &'a [TerminalRowTextRun],
     scratch: &mut FrameRunCache<'a>,
@@ -1381,81 +1382,49 @@ pub(super) fn paint_cached_text_runs_in_layer<'a>(
                 live_terminal_background,
             )
         });
-        let custom_underline = run.custom_underline.map(|mut ul| {
-            if !ul.explicit_color {
-                ul.color = live_color;
+        let mut paint = |window: &mut Window| {
+            if run.effects & 12 != 0 {
+                let mut bounds = grid_span_bounds(origin, metrics, row, run.col, run.cells, window);
+                if run.effects & 8 != 0 {
+                    window.paint_quad(gpui::outline(bounds, live_color, gpui::BorderStyle::Solid));
+                } else {
+                    bounds.size.height = px(1.);
+                    window.paint_quad(fill(bounds, live_color));
+                }
             }
-            ul
-        });
-        let dilation_color_hint = if transition_colors.is_some()
-            || dilation_settle_row.is_some_and(|settled_rows| row >= settled_rows)
-        {
-            Some(run.style.color)
-        } else {
-            None
-        };
-        let base = TerminalPaintRun {
-            row,
-            col: run.col,
-            text: &run.text,
-            cells: run.cells,
-            style: &run.style,
-            custom_underline,
-            color: live_color,
-            dilation_color_hint,
-            cache: Some(cache),
-            fit: run.fit,
-        };
-        let end = run.col + run.cells;
-        let mut spans = hover
-            .iter()
-            .filter(|span| span.start < end && span.end > run.col)
-            .peekable();
-        if spans.peek().is_none() {
-            paint_grid_run(
-                base,
-                origin,
-                metrics,
-                glyph_edge_mode,
-                glyph_edge_exclusions,
-                window,
-                cx,
-            );
-            continue;
-        }
-        // Clip a single shaped run at cell boundaries instead of splitting the
-        // string or painting over it twice. Preserve explicit underline styles.
-        let color = crate::style::link_color();
-        let mut style = run.style.clone();
-        let mut custom = custom_underline;
-        if let Some(ul) = &mut custom {
-            ul.color = color;
-            ul.explicit_color = true;
-        } else {
-            style
-                .underline
-                .get_or_insert(gpui::UnderlineStyle {
-                    thickness: px(1.0),
-                    color: Some(color),
-                    wavy: false,
-                })
-                .color = Some(color);
-        }
-        let link = TerminalPaintRun {
-            style: &style,
-            custom_underline: custom,
-            color,
-            dilation_color_hint: Some(run.style.color),
-            ..base
-        };
-        let mut piece = |start, stop, paint: TerminalPaintRun<'_>| {
-            if start >= stop {
-                return;
-            }
-            let bounds = grid_span_bounds(origin, metrics, row, start, stop - start, window);
-            window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+            let custom_underline = run.custom_underline.map(|mut ul| {
+                if !ul.explicit_color {
+                    ul.color = live_color;
+                }
+                ul
+            });
+            let dilation_color_hint = if transition_colors.is_some()
+                || dilation_settle_row.is_some_and(|settled_rows| row >= settled_rows)
+            {
+                Some(run.style.color)
+            } else {
+                None
+            };
+            let base = TerminalPaintRun {
+                row,
+                col: run.col,
+                text: &run.text,
+                cells: run.cells,
+                style: &run.style,
+                custom_underline,
+                color: live_color,
+                dilation_color_hint,
+                cache: Some(cache),
+                fit: run.fit,
+            };
+            let end = run.col + run.cells;
+            let mut spans = hover
+                .iter()
+                .filter(|span| span.start < end && span.end > run.col)
+                .peekable();
+            if spans.peek().is_none() {
                 paint_grid_run(
-                    paint,
+                    base,
                     origin,
                     metrics,
                     glyph_edge_mode,
@@ -1463,15 +1432,65 @@ pub(super) fn paint_cached_text_runs_in_layer<'a>(
                     window,
                     cx,
                 );
-            });
+                return;
+            }
+            // Clip a single shaped run at cell boundaries instead of splitting the
+            // string or painting over it twice. Preserve explicit underline styles.
+            let color = crate::style::link_color();
+            let mut style = run.style.clone();
+            let mut custom = custom_underline;
+            if let Some(ul) = &mut custom {
+                ul.color = color;
+                ul.explicit_color = true;
+            } else {
+                style
+                    .underline
+                    .get_or_insert(gpui::UnderlineStyle {
+                        thickness: px(1.0),
+                        color: Some(color),
+                        wavy: false,
+                    })
+                    .color = Some(color);
+            }
+            let link = TerminalPaintRun {
+                style: &style,
+                custom_underline: custom,
+                color,
+                dilation_color_hint: Some(run.style.color),
+                ..base
+            };
+            let mut piece = |start, stop, paint: TerminalPaintRun<'_>| {
+                if start >= stop {
+                    return;
+                }
+                let bounds = grid_span_bounds(origin, metrics, row, start, stop - start, window);
+                window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+                    paint_grid_run(
+                        paint,
+                        origin,
+                        metrics,
+                        glyph_edge_mode,
+                        glyph_edge_exclusions,
+                        window,
+                        cx,
+                    );
+                });
+            };
+            let mut at = run.col;
+            for span in spans {
+                piece(at, span.start, base);
+                piece(at.max(span.start), end.min(span.end), link);
+                at = span.end;
+            }
+            piece(at, end, base);
         };
-        let mut at = run.col;
-        for span in spans {
-            piece(at, span.start, base);
-            piece(at.max(span.start), end.min(span.end), link);
-            at = span.end;
+        if run.effects & 3 != 0
+            && let Some(clock) = &blink[usize::from(run.effects & 2 != 0)]
+        {
+            clock.visibility.paint(window, paint);
+        } else {
+            paint(window);
         }
-        piece(at, end, base);
     }
 }
 

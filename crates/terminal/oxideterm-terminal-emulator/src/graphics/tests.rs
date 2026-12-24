@@ -251,6 +251,30 @@ fn device_queries_survive_graphics_framing_without_becoming_images() {
             "chunk size {chunk}"
         );
         assert!(emulator.snapshot().images.is_empty());
+        let before = emulator.snapshot();
+        let mut replies = Vec::new();
+        for part in b"\x1b]22;pointer\x07\x1b[?47h\x1b]22;?__current__\x07\x1b[?47l\x1b]22;>text,grab\x07\x1b]22;<\x07\x1b]22;?__current__,pointer,invalid\x07\x1b[5;53mA\x1b[6;55mB\x1b[25;51mC\x1bP$qm\x1b\\\x1b[54mD".chunks(chunk) {
+            for event in emulator.feed_bytes(part) {
+                if let crate::TerminalEmulatorEvent::PtyWrite(bytes) = event { replies.push(bytes.to_vec()); }
+            }
+        }
+        let frame = emulator.incremental_snapshot(&before);
+        assert_eq!(frame.mouse_cursor, Some("text"));
+        assert_eq!(
+            replies,
+            [
+                b"\x1b]22;0\x1b\\".as_slice(),
+                b"\x1b]22;text,1,0\x1b\\",
+                b"\x1bP1$r0;51;32m\x1b\\"
+            ]
+        );
+        assert_eq!(
+            frame.lines[0].cells[..4]
+                .iter()
+                .map(|cell| cell.style_origin.effects())
+                .collect::<Vec<_>>(),
+            [5, 2, 8, 0]
+        );
     }
 }
 

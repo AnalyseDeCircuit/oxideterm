@@ -657,6 +657,10 @@ pub struct CellRef<'a> {
 }
 
 impl<'a> CellRef<'a> {
+    pub fn effects(&self) -> u8 {
+        self.extra.map_or(0, |extra| extra.effects)
+    }
+
     #[inline]
     pub fn zerowidth(&self) -> Option<&'a [char]> {
         self.extra.map(|extra| extra.zerowidth.as_slice())

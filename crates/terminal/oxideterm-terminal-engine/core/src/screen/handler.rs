@@ -14,6 +14,7 @@ impl Cell {
                 self.fg = Color::Named(NamedColor::Foreground);
                 self.bg = Color::Named(NamedColor::Background);
                 self.flags = Flags::empty();
+                self.update_effects(15, 0);
                 self.set_underline_color(None);
             },
             Attr::Reverse => self.flags.insert(Flags::INVERSE),
@@ -49,9 +50,13 @@ impl Cell {
             Attr::CancelHidden => self.flags.remove(Flags::HIDDEN),
             Attr::Strike => self.flags.insert(Flags::STRIKEOUT),
             Attr::CancelStrike => self.flags.remove(Flags::STRIKEOUT),
-            _ => {
-                debug!("Term got unhandled attr: {attr:?}");
-            },
+            Attr::BlinkSlow => self.update_effects(3, 1),
+            Attr::BlinkFast => self.update_effects(3, 2),
+            Attr::CancelBlink => self.update_effects(3, 0),
+            Attr::Overline => self.update_effects(4, 4),
+            Attr::CancelOverline => self.update_effects(4, 0),
+            Attr::Frame => self.update_effects(8, 8),
+            Attr::CancelFrame => self.update_effects(8, 0),
         }
     }
 }

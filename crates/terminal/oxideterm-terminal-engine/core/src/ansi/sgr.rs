@@ -32,9 +32,9 @@ pub enum Attr {
     DottedUnderline,
     /// Dashed underlined text.
     DashedUnderline,
-    /// Blink cursor slowly.
+    /// Blink text slowly.
     BlinkSlow,
-    /// Blink cursor fast.
+    /// Blink text rapidly.
     BlinkFast,
     /// Invert colors.
     Reverse,
@@ -58,6 +58,10 @@ pub enum Attr {
     CancelHidden,
     /// Cancel strikeout.
     CancelStrike,
+    Frame,
+    CancelFrame,
+    Overline,
+    CancelOverline,
     /// Set indexed foreground color.
     Foreground(Color),
     /// Set indexed background color.
@@ -121,6 +125,10 @@ pub(crate) fn attrs_from_sgr_parameters(params: &mut ParamsIter<'_>, mut apply: 
             },
             [48, params @ ..] => handle_colon_rgb(params).map(Attr::Background),
             [49] => Some(Attr::Background(Color::Named(NamedColor::Background))),
+            [51] => Some(Attr::Frame),
+            [53] => Some(Attr::Overline),
+            [54] => Some(Attr::CancelFrame),
+            [55] => Some(Attr::CancelOverline),
             [58] => {
                 let mut iter = params.map(|param| param[0]);
                 parse_sgr_color(&mut iter).map(|color| Attr::UnderlineColor(Some(color)))

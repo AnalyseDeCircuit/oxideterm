@@ -131,6 +131,8 @@ impl ResetDiscriminant<Color> for Cell {
 #[derive(Default, Debug, Clone, Eq, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct CellExtra {
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub(crate) effects: u8,
     pub(crate) zerowidth: Vec<char>,
     pub(crate) underline_color: Option<Color>,
     pub(crate) hyperlink: Option<Hyperlink>,
@@ -199,7 +201,7 @@ impl Cell {
             && self
                 .extra
                 .as_ref()
-                .is_none_or(|extra| extra.zerowidth.is_empty() && extra.hyperlink.is_none())
+                .is_none_or(|extra| extra.effects == 0 && extra.zerowidth.is_empty() && extra.hyperlink.is_none())
         {
             self.extra = None;
         } else if self.underline_color() != color {
@@ -220,7 +222,7 @@ impl Cell {
             && self
                 .extra
                 .as_ref()
-                .is_none_or(|extra| extra.zerowidth.is_empty() && extra.underline_color.is_none());
+                .is_none_or(|extra| extra.effects == 0 && extra.zerowidth.is_empty() && extra.underline_color.is_none());
 
         if should_drop {
             self.extra = None;
@@ -234,6 +236,22 @@ impl Cell {
     #[inline]
     pub fn hyperlink(&self) -> Option<Hyperlink> {
         self.extra.as_ref()?.hyperlink.clone()
+    }
+
+    pub fn effects(&self) -> u8 {
+        self.extra.as_ref().map_or(0, |e| e.effects)
+    }
+
+    // Keep rare decorations out of the compact grid and share them like OSC 8.
+    pub(super) fn update_effects(&mut self, mask: u8, value: u8) {
+        let next = (self.effects() & !mask) | value;
+        if next == self.effects() { return; }
+        if next == 0 && self.extra.as_ref().is_some_and(|e|
+            e.zerowidth.is_empty() && e.underline_color.is_none() && e.hyperlink.is_none()) {
+            self.extra = None;
+        } else {
+            Arc::make_mut(self.extra.get_or_insert_with(Default::default)).effects = next;
+        }
     }
 }
 
@@ -258,7 +276,7 @@ impl GridCell for Cell {
                     | Flags::WIDE_CHAR_SPACER
                     | Flags::LEADING_WIDE_CHAR_SPACER,
             )
-            && self.extra.as_ref().map(|extra| extra.zerowidth.is_empty()) != Some(false)
+            && self.extra.as_ref().is_none_or(|extra| extra.effects == 0 && extra.zerowidth.is_empty())
     }
 
     #[inline]
@@ -306,7 +324,7 @@ impl LineLength for grid::Row<Cell> {
 
         for (index, cell) in self.iter().rev().enumerate() {
             if cell.c != ' '
-                || cell.extra.as_ref().map(|extra| extra.zerowidth.is_empty()) == Some(false)
+                || cell.extra.as_ref().is_some_and(|extra| extra.effects != 0 || !extra.zerowidth.is_empty())
             {
                 length = Column(self.len() - index);
                 break;

@@ -718,6 +718,26 @@ fn stable_row_reuses_text_cache_but_style_changes_replace_it() {
         .expect("retained row cache");
     assert!(Arc::ptr_eq(first_cache, second_cache));
 
+    let mut animated = row.clone();
+    for (cell, effect) in Arc::make_mut(&mut animated.cells)
+        .iter_mut()
+        .zip([1, 1, 2, 4])
+    {
+        cell.style_origin = cell.style_origin.with_effects(effect);
+    }
+    animated.refresh_signature();
+    let animated = element(snapshot(0, vec![animated])).layout_for_rows(0..1, Some(&mut cache));
+    assert_eq!(animated.blinking_rows, [1, 1]);
+    assert_eq!(
+        animated.cached_rows[0]
+            .layout
+            .text_runs
+            .iter()
+            .map(|r| (r.text.as_ref(), r.effects))
+            .collect::<Vec<_>>(),
+        [("ca", 1), ("c", 2), ("h", 4), ("ed", 0)]
+    );
+
     let mut changed_row = row;
     let cells = Arc::make_mut(&mut changed_row.cells);
     cells[0].fg = TerminalColor::rgb(0xff, 0x00, 0x00);

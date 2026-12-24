@@ -5,6 +5,7 @@ use std::ops::Range;
 // Weak identities prevent an allocator address from masquerading as a cache hit.
 #[derive(Default)]
 pub(super) struct PanePaintCache {
+    pub blink: [Option<TextBlink>; 2],
     pub base: Weak<TerminalElementLayout>,
     pub frame_key: Option<u64>,
     pub interaction: InteractionLayers,
@@ -24,6 +25,33 @@ pub(super) struct PanePaintCache {
     pub highlights: gpui::PaintSegments,
     pub edges: EdgeMask,
     pub spare_edges: EdgeMask,
+}
+
+// Dropping the pane cache or its last affected row cancels the clock.
+pub(super) struct TextBlink {
+    pub visibility: gpui::PaintVisibility,
+    _task: gpui::Task<()>,
+}
+
+impl TextBlink {
+    pub(super) fn new(window: &gpui::Window, cx: &gpui::App, millis: u64) -> Self {
+        let visibility = gpui::PaintVisibility::new(window, true);
+        let layer = visibility.clone();
+        let task = cx.spawn(async move |cx| {
+            let mut shown = true;
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(millis))
+                    .await;
+                shown = !shown;
+                cx.update(|cx| layer.set_visible(shown, cx));
+            }
+        });
+        Self {
+            visibility,
+            _task: task,
+        }
+    }
 }
 
 // One flat bitmap per buffer, without a viewport-width limit. An empty

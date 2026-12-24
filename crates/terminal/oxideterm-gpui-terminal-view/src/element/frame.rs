@@ -367,6 +367,7 @@ impl<H: 'static> TerminalElement<H> {
         let mut timestamp_runs = Vec::new();
         let mut cached_rows = Vec::new();
         let mut cached_background_rows = 0;
+        let mut blinking_rows = [0usize; 2];
         let terminal_background = terminal_background(&self.theme);
         #[cfg(feature = "bench")]
         let links_started = Instant::now();
@@ -484,6 +485,11 @@ impl<H: 'static> TerminalElement<H> {
                 // Keep cached row data shared through paint instead of rebuilding flattened
                 // vectors after every cache hit.
                 cached_background_rows += usize::from(!row_layout.backgrounds.is_empty());
+                if row_layout.blink != 0 {
+                    for (speed, count) in blinking_rows.iter_mut().enumerate() {
+                        *count += usize::from(row_layout.blink & (1 << speed) != 0);
+                    }
+                }
                 cached_rows.push(CachedTerminalRowLayout {
                     row: row_index,
                     layout: row_layout,
@@ -551,6 +557,7 @@ impl<H: 'static> TerminalElement<H> {
             scrollbar: None,
             cached_rows,
             cached_background_rows,
+            blinking_rows,
             frame_key: None,
             patch: None,
         }
@@ -853,6 +860,13 @@ impl<H: 'static> TerminalElement<H> {
                         usize::from(!layout.cached_rows[index].layout.backgrounds.is_empty());
                     layout.cached_background_rows +=
                         usize::from(!row.layout.backgrounds.is_empty());
+                    let old = layout.cached_rows[index].layout.blink;
+                    if row.layout.blink != old {
+                        for (speed, count) in layout.blinking_rows.iter_mut().enumerate() {
+                            *count -= usize::from(old & (1 << speed) != 0);
+                            *count += usize::from(row.layout.blink & (1 << speed) != 0);
+                        }
+                    }
                     layout.cached_rows[index] = row;
                 }
                 layout

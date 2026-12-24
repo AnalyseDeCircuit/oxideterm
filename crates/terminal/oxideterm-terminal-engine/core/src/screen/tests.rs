@@ -118,6 +118,7 @@ fn horizontal_margins_scroll_only_the_rectangle_and_decstr_preserves_cells() {
     assert_eq!(*term.event_proxy.0.borrow(), ["\x1b[3;1R", "\x1bP1$r2;7s\x1b\\", "\x1b[?66;1$y", "\x1b[2;2R", "\x1b[?69;2$y", "\x1b[?66;2$y"]);
     parser.advance(&mut term, b"\rQ\x1b[8GZ");
     assert_eq!(row(&term, 1), "Q  X333Z");
+    assert_eq!(term.grid[Line(1)].cell(Column(0)).effects(), 0);
 }
 
 #[test]

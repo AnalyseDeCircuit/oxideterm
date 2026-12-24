@@ -175,6 +175,7 @@ pub struct TerminalElementLayout {
     pub scrollbar: Option<TerminalScrollbar>,
     cached_rows: Vec<CachedTerminalRowLayout>,
     cached_background_rows: usize,
+    blinking_rows: [usize; 2],
     frame_key: Option<u64>,
     patch: Option<(u64, Arc<[Range<usize>]>)>,
 }
@@ -350,6 +351,7 @@ pub struct TerminalHorizontalScrollbar {
 
 #[derive(Clone)]
 struct TerminalRowLayout {
+    blink: u8,
     backgrounds: Vec<TerminalRowRect>,
     text_runs: Vec<TerminalRowTextRun>,
 }
@@ -371,6 +373,7 @@ struct TerminalRowRect {
 
 #[derive(Clone)]
 struct TerminalRowTextRun {
+    effects: u8,
     col: usize,
     text: SharedString,
     cells: usize,
@@ -382,6 +385,7 @@ struct TerminalRowTextRun {
 }
 
 struct PendingTerminalRowTextRun {
+    effects: u8,
     simple_han: bool,
     col: usize,
     text: String,
@@ -443,6 +447,7 @@ impl PendingTerminalRowTextRun {
             SharedString::from(self.text)
         };
         TerminalRowTextRun {
+            effects: self.effects,
             col: self.col,
             text,
             cells: self.cells,
@@ -1365,6 +1370,13 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
         let same_frame = std::ptr::eq(layers.base.as_ptr(), Arc::as_ptr(layout));
         if !same_frame {
             layers.base = Arc::downgrade(layout);
+            for (index, slot) in layers.blink.iter_mut().enumerate() {
+                if layout.blinking_rows[index] == 0 {
+                    *slot = None;
+                } else if slot.is_none() {
+                    *slot = Some(interaction::TextBlink::new(window, cx, [500, 250][index]));
+                }
+            }
         }
         let interaction = &mut layers.interaction;
         let previous_hover = interaction.hover.as_ref().map(|link| link.row);
@@ -1733,6 +1745,7 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                                     .filter(|link| link.row == cached_row.row)
                                     .map_or(&[][..], |_| interaction.link_spans.as_slice());
                                 paint_cached_text_runs_in_layer(
+                                    &layers.blink,
                                     cached_row.row,
                                     &cached_row.layout.text_runs,
                                     &mut scratch,

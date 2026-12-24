@@ -25,10 +25,12 @@ impl<H: 'static> TerminalElement<H> {
             .flat_map(|row| row.text_runs.iter())
             .peekable();
         let mut spare = String::new();
+        let mut blink = 0;
         let mut emit_run = |run: PendingTerminalRowTextRun, spare: &mut String| {
             while previous_runs.peek().is_some_and(|old| old.col < run.col) {
                 previous_runs.next();
             }
+            blink |= run.effects & 3;
             text_runs.push(run.finish(previous_runs.peek().copied(), spare, cold));
         };
         let mut remaining_links = link_ranges;
@@ -108,7 +110,10 @@ impl<H: 'static> TerminalElement<H> {
                 }
                 continue;
             }
-            if cell.ch != ' ' || !cell.zerowidth().is_empty() {
+            if cell.ch != ' '
+                || !cell.zerowidth().is_empty()
+                || cell.style_origin.effects() & 12 != 0
+            {
                 let (fg, fg_key) = resolve_cell_foreground(cell, foreground, transition_colors);
                 // Cached ranges are non-overlapping and ordered by logical column.
                 // Pointer-only overrides in standalone layouts keep explicit-link precedence.
@@ -136,6 +141,7 @@ impl<H: 'static> TerminalElement<H> {
                     }
                     emit_run(
                         PendingTerminalRowTextRun {
+                            effects: cell.style_origin.effects(),
                             col: col_index,
                             simple_han: false,
                             text: cell_text(cell, &mut spare),
@@ -154,6 +160,7 @@ impl<H: 'static> TerminalElement<H> {
                 }
                 let simple_han = is_simple_han(cell);
                 if let Some(run) = &mut current_run
+                    && run.effects == cell.style_origin.effects()
                     && run.simple_han == simple_han
                     && current_run_style_key == Some(style_key)
                     && run.custom_underline == custom_underline
@@ -197,9 +204,11 @@ impl<H: 'static> TerminalElement<H> {
                     && !link
                     && plain_ascii(cell)
                     && !cell.attrs.underline()
-                    && !cell.attrs.strikeout();
+                    && !cell.attrs.strikeout()
+                    && cell.style_origin.effects() == 0;
                 current_run_style_key = Some(style_key);
                 current_run = Some(PendingTerminalRowTextRun {
+                    effects: cell.style_origin.effects(),
                     col: col_index,
                     simple_han,
                     text: cell_text(cell, &mut spare),
@@ -240,6 +249,7 @@ impl<H: 'static> TerminalElement<H> {
         }
 
         TerminalRowLayout {
+            blink,
             backgrounds,
             text_runs,
         }
@@ -583,7 +593,9 @@ fn push_visual_text_runs(
         let Some(cell) = row.cells.get(cluster.logical_col) else {
             continue;
         };
-        if (cell.ch == ' ' && cell.zerowidth().is_empty()) || cell.ch == '\u{10eeee}' {
+        if (cell.ch == ' ' && cell.zerowidth().is_empty() && cell.style_origin.effects() & 12 == 0)
+            || cell.ch == '\u{10eeee}'
+        {
             if let Some(run) = current_run.take() {
                 emit_run(run);
             }
@@ -623,6 +635,7 @@ fn push_visual_text_runs(
                 emit_run(run);
             }
             emit_run(PendingTerminalRowTextRun {
+                effects: cell.style_origin.effects(),
                 col: cluster.visual_col,
                 simple_han: false,
                 text: cluster.text,
@@ -641,6 +654,7 @@ fn push_visual_text_runs(
             && cluster.text.len() == cell.ch.len_utf8();
         if (!wide || simple_han)
             && let Some(run) = &mut current_run
+            && run.effects == cell.style_origin.effects()
             && run.simple_han == simple_han
             && run.col + run.cells == cluster.visual_col
             && current_run_style_key == Some(style_key)
@@ -658,6 +672,7 @@ fn push_visual_text_runs(
             emit_run(run);
         }
         let run = PendingTerminalRowTextRun {
+            effects: cell.style_origin.effects(),
             col: cluster.visual_col,
             simple_han,
             text: cluster.text,

@@ -745,7 +745,8 @@ fn visit_styled_cells<'a>(
         } else {
             style_origin
         };
-        let mut snapshot_cell = TerminalCell::new(ch, fg, bg, attrs, style_origin);
+        let mut snapshot_cell =
+            TerminalCell::new(ch, fg, bg, attrs, style_origin.with_effects(cell.effects()));
         snapshot_cell.wide = !spacer && cell.flags.contains(Flags::WIDE_CHAR);
         if spacer {
             emit(snapshot_cell);

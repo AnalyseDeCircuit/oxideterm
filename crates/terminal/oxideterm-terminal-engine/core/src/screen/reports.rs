@@ -80,6 +80,9 @@ fn sgr(reply: &mut String, cell: &Cell) {
             reply.push_str(code);
         }
     }
+    for (effect, code) in [(1, ";5"), (2, ";6"), (8, ";51"), (4, ";53")] {
+        if cell.effects() & effect != 0 { reply.push_str(code); }
+    }
     for (base, color) in [(38u16, Some(cell.fg)), (48, Some(cell.bg)), (58, cell.underline_color())] {
         match color {
             Some(Color::Named(n)) if (n as u16) < 16 => {

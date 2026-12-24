@@ -172,6 +172,15 @@ impl TerminalStyleOrigin {
     const FOREGROUND_DEFAULT_BACKGROUND: u8 = 1 << 2;
     const LEADING_WIDE_SPACER: u8 = 1 << 3;
 
+    /// The upper nibble holds slow/rapid blink, overline and frame, in that order.
+    pub const fn with_effects(self, effects: u8) -> Self {
+        Self((self.0 & 15) | (effects << 4))
+    }
+
+    pub const fn effects(self) -> u8 {
+        self.0 >> 4
+    }
+
     pub const fn new(foreground_explicit: bool, background_explicit: bool) -> Self {
         Self(
             (if foreground_explicit {
@@ -405,6 +414,7 @@ fn has_content(cell: &TerminalCell) -> bool {
         || !cell.zerowidth().is_empty()
         || cell.style_origin.foreground_explicit()
         || cell.style_origin.background_explicit()
+        || cell.style_origin.effects() != 0
         || cell.attrs != Default::default()
         || cell.hyperlink().is_some()
 }
