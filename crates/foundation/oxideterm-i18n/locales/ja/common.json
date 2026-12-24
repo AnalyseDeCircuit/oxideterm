@@ -1540,6 +1540,7 @@
     "capability_extended_mouse": "拡張マウスボタン",
     "capability_lock_sync": "ロックキー同期",
     "disconnect": "切断",
+    "send_ctrl_alt_del": "Ctrl+Alt+Del を送信",
     "certificate_unknown_title": "リモートデスクトップサーバーの確認",
     "certificate_unknown_description": "資格情報を送信する前に、管理者に SHA-256 指紋を確認してください。",
     "certificate_changed_title": "サーバーの指紋が変わりました",

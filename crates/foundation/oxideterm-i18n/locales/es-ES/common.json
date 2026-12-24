@@ -1540,6 +1540,7 @@
     "capability_extended_mouse": "Botones de ratón ampliados",
     "capability_lock_sync": "Sincronización de teclas de bloqueo",
     "disconnect": "Desconectar",
+    "send_ctrl_alt_del": "Enviar Ctrl+Alt+Supr",
     "certificate_unknown_title": "Verificar la identidad del servidor remoto",
     "certificate_unknown_description": "Confirme la huella SHA-256 con el administrador antes de enviar las credenciales.",
     "certificate_changed_title": "La huella del servidor ha cambiado",

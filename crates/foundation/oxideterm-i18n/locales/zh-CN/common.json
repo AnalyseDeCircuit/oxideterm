@@ -1540,6 +1540,7 @@
     "capability_extended_mouse": "扩展鼠标按键",
     "capability_lock_sync": "锁定键同步",
     "disconnect": "断开连接",
+    "send_ctrl_alt_del": "发送 Ctrl+Alt+Del",
     "certificate_unknown_title": "核对远程桌面服务器身份",
     "certificate_unknown_description": "发送登录凭据前，请与管理员核对 SHA-256 指纹。",
     "certificate_changed_title": "远程桌面服务器的指纹已改变",

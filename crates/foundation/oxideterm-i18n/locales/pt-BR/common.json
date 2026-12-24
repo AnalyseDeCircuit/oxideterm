@@ -1540,6 +1540,7 @@
     "capability_extended_mouse": "Botões de mouse ampliados",
     "capability_lock_sync": "Sincronização das teclas de bloqueio",
     "disconnect": "Desconectar",
+    "send_ctrl_alt_del": "Enviar Ctrl+Alt+Del",
     "certificate_unknown_title": "Verificar a identidade do servidor remoto",
     "certificate_unknown_description": "Confirme a impressão digital SHA-256 com o administrador antes de enviar as credenciais.",
     "certificate_changed_title": "A impressão digital do servidor mudou",

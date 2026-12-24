@@ -1540,6 +1540,7 @@
     "capability_extended_mouse": "Extended mouse buttons",
     "capability_lock_sync": "Lock-key synchronization",
     "disconnect": "Disconnect",
+    "send_ctrl_alt_del": "Send Ctrl+Alt+Del",
     "certificate_unknown_title": "Verify the remote desktop server’s identity",
     "certificate_unknown_description": "Compare the SHA-256 fingerprint with your administrator before sending credentials.",
     "certificate_changed_title": "The server fingerprint has changed",

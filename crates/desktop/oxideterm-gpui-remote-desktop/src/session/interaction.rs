@@ -550,6 +550,41 @@ impl RemoteDesktopSessionEntity {
         });
     }
 
+    pub(super) fn vnc_ctrl_alt_del_available(&self) -> bool {
+        self.profile.protocol == RemoteDesktopProtocol::Vnc
+            && !self.profile.read_only
+            && self.state.snapshot().status == RemoteDesktopSessionStatus::Connected
+    }
+
+    pub fn send_ctrl_alt_del(&mut self) {
+        if !self.vnc_ctrl_alt_del_available() {
+            return;
+        }
+        // Release any locally held modifiers so the remote host sees pure Ctrl+Alt+Del.
+        self.sync_modifiers(gpui::Modifiers::default());
+        const CHORD: &[(&str, bool, bool, RemoteDesktopKeyState)] = &[
+            ("ControlLeft", true, false, RemoteDesktopKeyState::Pressed),
+            ("AltLeft", true, true, RemoteDesktopKeyState::Pressed),
+            ("Delete", true, true, RemoteDesktopKeyState::Pressed),
+            ("Delete", true, true, RemoteDesktopKeyState::Released),
+            ("AltLeft", true, false, RemoteDesktopKeyState::Released),
+            ("ControlLeft", false, false, RemoteDesktopKeyState::Released),
+        ];
+        for &(code, ctrl, alt, state) in CHORD {
+            self.send_request(RemoteDesktopHelperRequest::Key {
+                key: RemoteDesktopKey {
+                    code: code.to_string(),
+                    text: None,
+                    alt,
+                    ctrl,
+                    shift: false,
+                    meta: false,
+                },
+                state,
+            });
+        }
+    }
+
     pub fn paste_from_system_clipboard(&mut self, cx: &App) {
         let revision = cx.clipboard_sequence_number();
         if let Some(item) = cx.read_from_clipboard() {
@@ -881,5 +916,89 @@ mod clipboard_tests {
             rx.try_recv().is_err(),
             "disabled clipboard text must not be sent"
         );
+    }
+
+    #[gpui::test]
+    fn vnc_ctrl_alt_del_sends_clean_chord_and_guards_protocol_state(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_window, _cx| ClipboardTestWindow);
+        let make_session = |protocol: RemoteDesktopProtocol, read_only: bool, connected: bool| {
+            let provider = builtin_preview_provider_registry()
+                .unwrap()
+                .get_for_protocol(protocol)
+                .cloned()
+                .unwrap();
+            let mut profile = preview_remote_desktop_profile(protocol);
+            profile.read_only = read_only;
+            let mut session = RemoteDesktopSessionEntity::new(
+                TabId(72),
+                profile,
+                provider,
+                None,
+                std::path::PathBuf::new(),
+                RemoteDesktopFrameDeliverySlot::new(),
+                window.into(),
+            );
+            if connected {
+                session
+                    .state
+                    .apply_event(RemoteDesktopHelperEvent::Connected {
+                        size: RemoteDesktopSize {
+                            width: 1024,
+                            height: 768,
+                        },
+                    });
+            }
+            let (tx, rx) = mpsc::channel();
+            session.worker = Some(RemoteDesktopWorkerOwner::new(tx, thread::spawn(|| {})));
+            (session, rx)
+        };
+
+        let (mut vnc, rx) = make_session(RemoteDesktopProtocol::Vnc, false, true);
+        vnc.sync_modifiers(gpui::Modifiers {
+            shift: true,
+            ..Default::default()
+        });
+        assert!(rx.try_recv().is_ok(), "ShiftLeft press queued");
+        vnc.send_ctrl_alt_del();
+        let expected = vec![
+            ("ShiftLeft", false, false, RemoteDesktopKeyState::Released),
+            ("ControlLeft", true, false, RemoteDesktopKeyState::Pressed),
+            ("AltLeft", true, true, RemoteDesktopKeyState::Pressed),
+            ("Delete", true, true, RemoteDesktopKeyState::Pressed),
+            ("Delete", true, true, RemoteDesktopKeyState::Released),
+            ("AltLeft", true, false, RemoteDesktopKeyState::Released),
+            ("ControlLeft", false, false, RemoteDesktopKeyState::Released),
+        ]
+        .into_iter()
+        .map(|(code, ctrl, alt, state)| RemoteDesktopHelperRequest::Key {
+            key: RemoteDesktopKey {
+                code: code.to_string(),
+                text: None,
+                alt,
+                ctrl,
+                shift: false,
+                meta: false,
+            },
+            state,
+        })
+        .collect::<Vec<_>>();
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), expected);
+        assert_eq!(
+            vnc.last_input_modifiers,
+            RemoteDesktopModifierState::default()
+        );
+
+        for (protocol, read_only, connected) in [
+            (RemoteDesktopProtocol::Vnc, true, true),
+            (RemoteDesktopProtocol::Vnc, false, false),
+            (RemoteDesktopProtocol::Rdp, false, true),
+        ] {
+            let (mut session, rx) = make_session(protocol, read_only, connected);
+            session.send_ctrl_alt_del();
+            assert!(
+                rx.try_recv().is_err(),
+                "must not send Ctrl+Alt+Del for {protocol:?} read_only={read_only} connected={connected}"
+            );
+        }
     }
 }

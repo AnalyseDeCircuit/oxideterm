@@ -836,6 +836,22 @@ impl DesktopChrome<'_> {
                     .flex()
                     .items_center()
                     .gap(px(self.tokens.spacing.one))
+                    .when(
+                        snapshot.protocol == RemoteDesktopProtocol::Vnc && !snapshot.read_only,
+                        |actions| {
+                            actions.child(self.remote_desktop_footer_action_button(
+                                format!("remote-desktop-ctrl-alt-del-{}", tab_id.0),
+                                LucideIcon::Keyboard,
+                                self.i18n.t("remote_desktop.send_ctrl_alt_del"),
+                                status != RemoteDesktopSessionStatus::Connected,
+                                false,
+                                cx.listener(move |this, _event, _window, cx| {
+                                    this.send_ctrl_alt_del();
+                                    cx.stop_propagation();
+                                }),
+                            ))
+                        },
+                    )
                     .when(vnc_file_browser_available, |actions| {
                         actions.child(self.remote_desktop_footer_action_button(
                             format!("remote-desktop-files-{}", tab_id.0),
@@ -1307,6 +1323,7 @@ pub(super) enum LucideIcon {
     Monitor,
     ChevronDown,
     Eye,
+    Keyboard,
     FolderOpen,
     RefreshCw,
     Power,
@@ -1324,6 +1341,7 @@ impl LucideIcon {
             Self::Monitor => "lucide/monitor.svg",
             Self::ChevronDown => "lucide/chevron-down.svg",
             Self::Eye => "lucide/eye.svg",
+            Self::Keyboard => "lucide/keyboard.svg",
             Self::FolderOpen => "lucide/folder-open.svg",
             Self::RefreshCw => "lucide/refresh-cw.svg",
             Self::Power => "lucide/power.svg",

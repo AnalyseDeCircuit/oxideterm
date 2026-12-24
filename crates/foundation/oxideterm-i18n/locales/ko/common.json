@@ -1540,6 +1540,7 @@
     "capability_extended_mouse": "확장 마우스 버튼",
     "capability_lock_sync": "잠금 키 동기화",
     "disconnect": "연결 끊기",
+    "send_ctrl_alt_del": "Ctrl+Alt+Del 보내기",
     "certificate_unknown_title": "원격 데스크톱 서버 신원 확인",
     "certificate_unknown_description": "자격 증명을 보내기 전에 관리자에게 SHA-256 지문을 확인하세요.",
     "certificate_changed_title": "서버 지문이 변경되었습니다",

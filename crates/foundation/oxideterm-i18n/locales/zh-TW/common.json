@@ -1540,6 +1540,7 @@
     "capability_extended_mouse": "延伸滑鼠按鍵",
     "capability_lock_sync": "鎖定鍵同步",
     "disconnect": "中斷連線",
+    "send_ctrl_alt_del": "傳送 Ctrl+Alt+Del",
     "certificate_unknown_title": "核對遠端桌面伺服器身分",
     "certificate_unknown_description": "傳送登入憑證前，請向管理員核對 SHA-256 指紋。",
     "certificate_changed_title": "遠端桌面伺服器的指紋已變更",

@@ -1540,6 +1540,7 @@
     "capability_extended_mouse": "Erweiterte Maustasten",
     "capability_lock_sync": "Synchronisierung der Sperrtasten",
     "disconnect": "Trennen",
+    "send_ctrl_alt_del": "Strg+Alt+Entf senden",
     "certificate_unknown_title": "Identität des Remotedesktopservers prüfen",
     "certificate_unknown_description": "Gleichen Sie den SHA-256-Fingerabdruck vor der Anmeldung mit Ihrem Administrator ab.",
     "certificate_changed_title": "Der Fingerabdruck des Servers hat sich geändert",

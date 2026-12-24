@@ -1540,6 +1540,7 @@
     "capability_extended_mouse": "Nút chuột mở rộng",
     "capability_lock_sync": "Đồng bộ phím khóa",
     "disconnect": "Ngắt kết nối",
+    "send_ctrl_alt_del": "Gửi Ctrl+Alt+Del",
     "certificate_unknown_title": "Xác minh danh tính máy chủ từ xa",
     "certificate_unknown_description": "Đối chiếu dấu vân tay SHA-256 với quản trị viên trước khi gửi thông tin đăng nhập.",
     "certificate_changed_title": "Dấu vân tay máy chủ đã thay đổi",

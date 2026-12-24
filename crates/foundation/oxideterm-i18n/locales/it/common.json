@@ -1540,6 +1540,7 @@
     "capability_extended_mouse": "Pulsanti mouse estesi",
     "capability_lock_sync": "Sincronizzazione tasti di blocco",
     "disconnect": "Disconnetti",
+    "send_ctrl_alt_del": "Invia Ctrl+Alt+Canc",
     "certificate_unknown_title": "Verifica l’identità del server remoto",
     "certificate_unknown_description": "Confronta l’impronta SHA-256 con l’amministratore prima di inviare le credenziali.",
     "certificate_changed_title": "L’impronta del server è cambiata",

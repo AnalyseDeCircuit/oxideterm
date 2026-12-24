@@ -1540,6 +1540,7 @@
     "capability_extended_mouse": "Boutons de souris étendus",
     "capability_lock_sync": "Synchronisation des touches de verrouillage",
     "disconnect": "Déconnecter",
+    "send_ctrl_alt_del": "Envoyer Ctrl+Alt+Suppr",
     "certificate_unknown_title": "Vérifier l’identité du serveur distant",
     "certificate_unknown_description": "Vérifiez l’empreinte SHA-256 auprès de l’administrateur avant d’envoyer vos identifiants.",
     "certificate_changed_title": "L’empreinte du serveur a changé",
