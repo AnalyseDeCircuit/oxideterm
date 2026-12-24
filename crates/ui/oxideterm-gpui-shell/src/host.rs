@@ -31,6 +31,7 @@ pub struct ShellEnvironment {
     pub tokens: ThemeTokens,
     pub i18n: I18n,
     pub zen_mode: bool,
+    pub titlebar_visible: bool,
     pub tabbar_visible: bool,
     pub chrome_locked: bool,
     pub chrome_background: Rgba,

@@ -827,14 +827,16 @@ impl WorkspaceRails {
         } else {
             RailSide::Left
         };
-        // Normal mode places sidebar toggles in the top title bar; keep tabbar
-        // toggles only in Zen mode where the title bar is hidden.
+        // Server decorations and hidden client chrome leave no title bar
+        // for these controls. Zen keeps only the temporary side switches.
+        let fallback = !env.titlebar_visible && !env.zen_mode && !env.chrome_locked;
         let switch = |side| {
-            if !env.zen_mode {
+            if !env.zen_mode && !fallback {
                 return None;
             }
             let rail = self.rail(side);
-            (rail.hidden || rail.floating).then(|| toggle(side, !rail.hidden, env, cx))
+            (rail.hidden || rail.floating)
+                .then(|| tab_row_control(toggle_button(side, !rail.hidden, false, env, cx), env))
         };
         div()
             .flex_none()
@@ -870,6 +872,11 @@ impl WorkspaceRails {
                     }))
                     .child(strip),
             )
+            .when(last && fallback, |row| {
+                let style = crate::titlebar::TitlebarStyle::new(&env.tokens);
+                let (_, button) = self.titlebar_floating_button(style, env, cx);
+                row.child(tab_row_control(button, env))
+            })
             .when(last, |row| row.children(switch(left.opposite())))
             .into_any_element()
     }
@@ -1190,12 +1197,7 @@ pub(crate) fn toggle_button<H: ShellHost>(
     .into_any_element()
 }
 
-pub(crate) fn toggle<H: ShellHost>(
-    side: RailSide,
-    visible: bool,
-    env: &ShellEnvironment,
-    cx: &Context<H>,
-) -> AnyElement {
+fn tab_row_control(button: AnyElement, env: &ShellEnvironment) -> AnyElement {
     let t = env.tokens;
     div()
         .flex_none()
@@ -1209,7 +1211,7 @@ pub(crate) fn toggle<H: ShellHost>(
                 .border_b_1()
                 .border_color(env.divider)
         })
-        .child(toggle_button(side, visible, false, env, cx))
+        .child(button)
         .into_any_element()
 }
 

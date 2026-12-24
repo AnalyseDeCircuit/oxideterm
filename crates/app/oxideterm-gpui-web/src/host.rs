@@ -1165,6 +1165,7 @@ impl Workspace {
             tokens: t,
             i18n: self.i18n.clone(),
             zen_mode: zen,
+            titlebar_visible: !zen && !self.onboarding_locked(),
             tabbar_visible,
             chrome_locked: self.form.is_some()
                 || self.fields.renaming.is_some()
@@ -1237,10 +1238,10 @@ impl Workspace {
             )
         };
         let center = self.with_sender(center, cx);
-        let top = if zen || self.onboarding_locked() {
-            0.
-        } else {
+        let top = if env.titlebar_visible {
             t.metrics.titlebar_height
+        } else {
+            0.
         };
         let panel_top = |rail: &RailState| {
             top + if rail.floating() && tabbar_visible {
@@ -1453,7 +1454,7 @@ impl Workspace {
             background: self
                 .window_wallpaper()
                 .and_then(|bg| self.wallpaper_layer(bg)),
-            title_row: (!zen && !self.onboarding_locked()).then(|| self.titlebar(w, &env, cx)),
+            title_row: env.titlebar_visible.then(|| self.titlebar(w, &env, cx)),
             left_rail: self
                 .rails
                 .left
