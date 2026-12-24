@@ -8571,6 +8571,8 @@ version = "0.1.0"
 dependencies = [
  "foldhash 0.2.0",
  "gpui",
+ "objc2 0.6.4",
+ "objc2-app-kit 0.3.2",
  "oxideterm-gpui-editor",
  "oxideterm-gpui-ui",
  "oxideterm-i18n",

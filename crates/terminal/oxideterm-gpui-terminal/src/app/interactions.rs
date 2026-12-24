@@ -224,7 +224,15 @@ impl TerminalPane {
                 .key_char
                 .as_deref()
                 .is_some_and(|text| !text.is_empty() && !text.chars().any(char::is_control));
-        if !self.modem_transfer_active() && (event.prefer_character_input || printable_altgr) {
+        if !self.modem_transfer_active()
+            && (printable_altgr
+                || (event.prefer_character_input
+                    && oxideterm_gpui_terminal_view::input::application_keypad(
+                        &event.keystroke,
+                        self.terminal.lock().mode(),
+                    )
+                    .is_none()))
+        {
             return false;
         }
         if self.handle_terminal_autosuggest_key(&event.keystroke, cx) {
@@ -5817,6 +5825,7 @@ mod tests {
             rows: lines.len(),
             cursor_col,
             cursor_row,
+            mouse_cursor: None,
             cursor_shape: TerminalCursorShape::Block,
             display_offset: 0,
             scrollback_lines: 0,

@@ -1012,6 +1012,7 @@ impl Render for TerminalPane {
             crt_collapse,
         );
         let pane = TerminalSurface {
+            mouse_cursor: self.displayed_snapshot().mouse_cursor,
             theme: &self.theme,
             metrics: &self.metrics,
             font_family: SharedString::from(self.preferences.font_family.clone()),

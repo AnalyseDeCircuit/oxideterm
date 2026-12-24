@@ -362,6 +362,7 @@ mod tests {
             rows: 1,
             cursor_col: 0,
             cursor_row: 0,
+            mouse_cursor: None,
             cursor_shape: TerminalCursorShape::Block,
             display_offset: 0,
             scrollback_lines: 0,

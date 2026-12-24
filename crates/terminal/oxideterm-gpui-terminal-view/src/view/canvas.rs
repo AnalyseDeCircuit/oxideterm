@@ -276,6 +276,7 @@ impl Render for TerminalView {
             element
         };
         let root = TerminalSurface {
+            mouse_cursor: self.snapshot.mouse_cursor,
             theme: &self.theme,
             metrics: &self.metrics,
             font_family: self.metrics.font.family.clone(),

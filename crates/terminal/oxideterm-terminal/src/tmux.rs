@@ -573,6 +573,7 @@ impl TmuxDisplay {
             .collect::<Vec<_>>();
         let mut cursor_col = 0;
         let mut cursor_row = 0;
+        let mut mouse_cursor = None;
         let mut cursor_shape = crate::TerminalCursorShape::Hidden;
         let mut display_offset = 0;
         let mut scrollback_lines = 0;
@@ -626,6 +627,7 @@ impl TmuxDisplay {
             if active {
                 cursor_col = usize::from(cell.x).saturating_add(pane_snapshot.cursor_col);
                 cursor_row = usize::from(cell.y).saturating_add(pane_snapshot.cursor_row);
+                mouse_cursor = pane_snapshot.mouse_cursor;
                 cursor_shape = pane_snapshot.cursor_shape;
                 display_offset = pane_snapshot.display_offset;
                 scrollback_lines = pane_snapshot.scrollback_lines;
@@ -690,6 +692,7 @@ impl TmuxDisplay {
             rows: size.rows,
             cursor_col,
             cursor_row,
+            mouse_cursor,
             cursor_shape,
             display_offset,
             scrollback_lines,

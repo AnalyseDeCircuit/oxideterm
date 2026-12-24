@@ -1481,6 +1481,7 @@ mod ai_prompt_return_tests {
             rows: 1,
             cursor_row: 0,
             cursor_col,
+            mouse_cursor: None,
             cursor_shape: TerminalCursorShape::Block,
             scrollback_lines,
             display_offset: 0,

@@ -50,7 +50,8 @@ impl TerminalView {
         // Let the platform finish a composition (including Enter/Escape) before
         // interpreting keys as terminal input. AltGr can arrive as Control+Alt.
         if !self.composition.text.is_empty()
-            || event.prefer_character_input
+            || (event.prefer_character_input
+                && crate::input::application_keypad(key, self.mode()).is_none())
             || (m.control && m.alt && key.key_char.is_some())
         {
             return false;

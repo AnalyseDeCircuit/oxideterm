@@ -29,6 +29,7 @@ pub struct TerminalSurface<'a> {
     pub post_process: Option<TerminalPostProcessFilter>,
     pub scrollbar_drag: bool,
     pub scrollbar_hovered: bool,
+    pub mouse_cursor: Option<&'static str>,
 }
 
 impl TerminalSurface<'_> {
@@ -49,6 +50,31 @@ impl TerminalSurface<'_> {
                 CursorStyle::ClosedHand
             } else if self.scrollbar_hovered {
                 CursorStyle::OpenHand
+            } else if let Some(name) = self.mouse_cursor {
+                match name {
+                    "text" => CursorStyle::IBeam,
+                    "vertical-text" => CursorStyle::IBeamCursorForVerticalLayout,
+                    "pointer" => CursorStyle::PointingHand,
+                    "crosshair" => CursorStyle::Crosshair,
+                    "grab" => CursorStyle::OpenHand,
+                    "grabbing" => CursorStyle::ClosedHand,
+                    "alias" => CursorStyle::DragLink,
+                    "copy" => CursorStyle::DragCopy,
+                    "context-menu" => CursorStyle::ContextualMenu,
+                    "no-drop" | "not-allowed" => CursorStyle::OperationNotAllowed,
+                    "w-resize" => CursorStyle::ResizeLeft,
+                    "e-resize" => CursorStyle::ResizeRight,
+                    "n-resize" => CursorStyle::ResizeUp,
+                    "s-resize" => CursorStyle::ResizeDown,
+                    "ew-resize" => CursorStyle::ResizeLeftRight,
+                    "ns-resize" => CursorStyle::ResizeUpDown,
+                    "nesw-resize" => CursorStyle::ResizeUpRightDownLeft,
+                    "nwse-resize" => CursorStyle::ResizeUpLeftDownRight,
+                    "col-resize" => CursorStyle::ResizeColumn,
+                    "row-resize" => CursorStyle::ResizeRow,
+                    "none" => CursorStyle::None,
+                    _ => CursorStyle::Arrow,
+                }
             } else {
                 CursorStyle::IBeam
             })

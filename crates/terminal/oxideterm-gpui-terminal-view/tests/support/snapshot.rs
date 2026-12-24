@@ -11,6 +11,7 @@ pub(super) fn test_snapshot(display_offset: usize, scrollback_lines: usize) -> T
         rows: 10,
         cursor_col: 0,
         cursor_row: 0,
+        mouse_cursor: None,
         cursor_shape: TerminalCursorShape::Block,
         display_offset,
         scrollback_lines,

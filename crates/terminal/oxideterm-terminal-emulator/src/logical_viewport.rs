@@ -92,6 +92,7 @@ pub struct LogicalViewport {
     pub max_logical_cols: usize,
     pub cursor_display_row: Option<usize>,
     pub cursor_display_col: usize,
+    pub mouse_cursor: Option<&'static str>,
     pub cursor_shape: TerminalCursorShape,
     pub mode: TermMode,
     /// Inclusive physical coordinates, before horizontal clipping.
@@ -349,6 +350,7 @@ pub fn capture_logical_viewport_from_term<T: EventListener>(
         max_logical_cols: 0,
         cursor_display_row: None,
         cursor_display_col: cursor.column.0,
+        mouse_cursor: term.mouse_cursor(),
         cursor_shape: if mode.intersects(TermMode::SHOW_CURSOR | TermMode::VI) {
             term.cursor_style().shape.into()
         } else {
@@ -516,6 +518,7 @@ impl LogicalViewport {
             rows: self.rows.len(),
             cursor_row: self.cursor_display_row.unwrap_or(usize::MAX),
             cursor_col: self.cursor_display_col,
+            mouse_cursor: self.mouse_cursor,
             cursor_shape: self.cursor_shape,
             display_offset: (self.physical_top_line.saturating_neg().max(0) as usize)
                 .min(self.history_size),

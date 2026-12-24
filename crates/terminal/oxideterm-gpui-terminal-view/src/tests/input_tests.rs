@@ -110,6 +110,20 @@ fn win32_input_leaves_printable_and_ime_text_on_the_platform_commit_path() {
 
 #[test]
 fn legacy_navigation_emits_normal_application_and_modified_sequences() {
+    for (key, expected) in [
+        ("kp_1", Some("\x1bOq")),
+        ("numpadenter", Some("\x1bOM")),
+        ("1", None),
+    ] {
+        let stroke = Keystroke {
+            key: key.into(),
+            ..Default::default()
+        };
+        let encode =
+            |event| oxideterm_key_escape_sequence(&stroke, &TermMode::APP_KEYPAD, false, event);
+        assert_eq!(encode(KittyKeyEventType::Press).as_deref(), expected);
+        assert_eq!(encode(KittyKeyEventType::Release), None);
+    }
     let sequence = oxideterm_key_escape_sequence(
         &Keystroke {
             modifiers: Modifiers {

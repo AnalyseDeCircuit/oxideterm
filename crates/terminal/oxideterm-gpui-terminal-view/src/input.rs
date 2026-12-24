@@ -412,6 +412,80 @@ pub fn configurable_key_escape_sequence(
     )
 }
 
+// Ordinary digits must remain ordinary when the host has erased keypad identity.
+pub fn application_keypad(key: &gpui::Keystroke, mode: TermMode) -> Option<&'static str> {
+    let m = key.modifiers;
+    if !mode.contains(TermMode::APP_KEYPAD)
+        || mode.intersects(TermMode::WIN32_INPUT | TermMode::KITTY_KEYBOARD_PROTOCOL)
+        || m.platform
+        || m.control
+        || m.alt
+        || m.shift
+    {
+        return None;
+    }
+    let name = key.key.as_str();
+    let explicit = name
+        .strip_prefix("kp_")
+        .or_else(|| name.strip_prefix("numpad"))
+        .or_else(|| name.strip_prefix("kp"));
+    let pad = match explicit {
+        Some(name) => name,
+        None if matches!(
+            name,
+            "decimal" | "separator" | "add" | "subtract" | "multiply" | "divide"
+        ) =>
+        {
+            name
+        }
+        #[cfg(target_os = "macos")]
+        None => {
+            use objc2_app_kit::{NSApplication, NSEventType};
+            let app = NSApplication::sharedApplication(objc2::MainThreadMarker::new()?);
+            let event = app.currentEvent()?;
+            if event.r#type() != NSEventType::KeyDown {
+                return None;
+            }
+            match (event.keyCode(), name) {
+                (82..=89, "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7")
+                | (91, "8")
+                | (92, "9") => name,
+                (65, "." | ",") => "decimal",
+                (67, "*") => "multiply",
+                (69, "+") => "add",
+                (75, "/") => "divide",
+                (76, "enter" | "\u{3}") => "enter",
+                (78, "-") => "subtract",
+                (81, "=") => "equal",
+                _ => return None,
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        None => return None,
+    };
+    Some(match pad {
+        "0" => "\x1bOp",
+        "1" => "\x1bOq",
+        "2" => "\x1bOr",
+        "3" => "\x1bOs",
+        "4" => "\x1bOt",
+        "5" => "\x1bOu",
+        "6" => "\x1bOv",
+        "7" => "\x1bOw",
+        "8" => "\x1bOx",
+        "9" => "\x1bOy",
+        "enter" => "\x1bOM",
+        "equal" => "\x1bOX",
+        "multiply" => "\x1bOj",
+        "add" => "\x1bOk",
+        "separator" => "\x1bOl",
+        "subtract" => "\x1bOm",
+        "decimal" => "\x1bOn",
+        "divide" => "\x1bOo",
+        _ => return None,
+    })
+}
+
 // The browser's host OS is known at runtime, not from the WASM target triple.
 pub(crate) fn key_escape_sequence(
     keystroke: &gpui::Keystroke,
@@ -447,6 +521,9 @@ pub(crate) fn key_escape_sequence(
         return None;
     }
 
+    if let Some(sequence) = application_keypad(keystroke, *mode) {
+        return Some(Cow::Borrowed(sequence));
+    }
     if mode.intersects(TermMode::MODIFY_OTHER_KEYS | TermMode::MODIFY_OTHER_KEYS_ALL)
         && !mode.intersects(TermMode::KITTY_KEYBOARD_PROTOCOL | TermMode::WIN32_INPUT)
         && let Some(sequence) = modify_other_keys_sequence(
