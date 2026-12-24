@@ -10,6 +10,7 @@ version = "0.1.0"
 oxideterm-environment.workspace = true
 anyhow.workspace = true
 oxideterm-plugin-manifest.workspace = true
+oxideterm-remote-desktop.workspace = true
 oxideterm-render-policy.workspace = true
 oxideterm-terminal-semantic.workspace = true
 serde.workspace = true

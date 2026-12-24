@@ -1,6 +1,75 @@
 use crate::SettingsKeybindingScopeFilter;
 use gpui::{Context, KeyDownEvent};
 use oxideterm_gpui_ui::confirm::{self as browser_behavior, ConfirmDialogAction};
+use oxideterm_settings::RemoteDesktopLocalShortcut;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RemoteDesktopMappingDraft {
+    pub open: bool,
+    pub recording_local: bool,
+    pub local: Option<RemoteDesktopLocalShortcut>,
+    pub remote_ctrl: bool,
+    pub remote_alt: bool,
+    pub remote_shift: bool,
+    pub remote_meta: bool,
+    pub remote_key: Option<&'static str>,
+    pub remote_group: u8,
+}
+
+impl Default for RemoteDesktopMappingDraft {
+    fn default() -> Self {
+        Self {
+            open: false,
+            recording_local: false,
+            local: None,
+            remote_ctrl: true,
+            remote_alt: true,
+            remote_shift: false,
+            remote_meta: false,
+            remote_key: Some("Delete"),
+            remote_group: 0,
+        }
+    }
+}
+
+impl RemoteDesktopMappingDraft {
+    pub fn remote_codes(&self) -> Vec<String> {
+        let mut codes = Vec::with_capacity(5);
+        if self.remote_ctrl {
+            codes.push("ControlLeft".to_string());
+        }
+        if self.remote_alt {
+            codes.push("AltLeft".to_string());
+        }
+        if self.remote_shift {
+            codes.push("ShiftLeft".to_string());
+        }
+        if self.remote_meta {
+            codes.push("MetaLeft".to_string());
+        }
+        if let Some(key) = self.remote_key {
+            codes.push(key.to_string());
+        }
+        codes
+    }
+
+    pub fn apply_remote_preset(&mut self, codes: &[&'static str]) {
+        self.remote_ctrl = false;
+        self.remote_alt = false;
+        self.remote_shift = false;
+        self.remote_meta = false;
+        self.remote_key = None;
+        for &code in codes {
+            match code {
+                "ControlLeft" | "ControlRight" => self.remote_ctrl = true,
+                "AltLeft" | "AltRight" => self.remote_alt = true,
+                "ShiftLeft" | "ShiftRight" => self.remote_shift = true,
+                "MetaLeft" | "MetaRight" => self.remote_meta = true,
+                other => self.remote_key = Some(other),
+            }
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum KeybindingRecordingFooterAction {
@@ -38,6 +107,7 @@ pub struct KeybindingState {
     keybinding_conflict_action_ids: Vec<String>,
     keybinding_recording_combo: Option<crate::keybindings::KeyCombo>,
     keybinding_recording_footer_focus: Option<KeybindingRecordingFooterAction>,
+    pub rd_mapping: RemoteDesktopMappingDraft,
 }
 
 impl Default for KeybindingState {
@@ -49,6 +119,7 @@ impl Default for KeybindingState {
             keybinding_conflict_action_ids: Vec::new(),
             keybinding_recording_combo: None,
             keybinding_recording_footer_focus: None,
+            rd_mapping: RemoteDesktopMappingDraft::default(),
         }
     }
 }
@@ -59,6 +130,7 @@ impl KeybindingState {
         self.keybinding_conflict_action_ids.clear();
         self.keybinding_recording_combo = None;
         self.keybinding_recording_footer_focus = None;
+        self.rd_mapping.recording_local = false;
     }
 
     pub fn keybinding_scope_filter(&self) -> SettingsKeybindingScopeFilter {
@@ -103,10 +175,45 @@ impl KeybindingState {
         action_id: impl Into<String>,
         cx: &mut Context<T>,
     ) {
+        self.rd_mapping.recording_local = false;
         self.keybinding_recording_action_id = Some(action_id.into());
         self.keybinding_conflict_action_ids.clear();
         self.keybinding_recording_combo = None;
         self.keybinding_recording_footer_focus = None;
+        cx.notify();
+    }
+
+    pub fn open_rd_mapping_draft<T: 'static>(&mut self, cx: &mut Context<T>) {
+        self.stop_keybinding_recording(cx);
+        self.rd_mapping = RemoteDesktopMappingDraft {
+            open: true,
+            ..Default::default()
+        };
+        cx.notify();
+    }
+
+    pub fn close_rd_mapping_draft<T: 'static>(&mut self, cx: &mut Context<T>) {
+        self.rd_mapping = RemoteDesktopMappingDraft::default();
+        cx.notify();
+    }
+
+    pub fn toggle_rd_local_recording<T: 'static>(&mut self, cx: &mut Context<T>) {
+        if !self.rd_mapping.recording_local {
+            self.keybinding_recording_action_id = None;
+            self.keybinding_conflict_action_ids.clear();
+            self.keybinding_recording_combo = None;
+            self.keybinding_recording_footer_focus = None;
+        }
+        self.rd_mapping.recording_local = !self.rd_mapping.recording_local;
+        cx.notify();
+    }
+
+    pub fn update_rd_mapping_draft<T: 'static>(
+        &mut self,
+        update: impl FnOnce(&mut RemoteDesktopMappingDraft),
+        cx: &mut Context<T>,
+    ) {
+        update(&mut self.rd_mapping);
         cx.notify();
     }
 
@@ -128,6 +235,32 @@ impl KeybindingState {
         definitions: &[crate::keybindings::ActionDefinition],
         cx: &mut Context<T>,
     ) -> Option<KeybindingRecordingKeyAction> {
+        if self.rd_mapping.recording_local {
+            let m = event.keystroke.modifiers;
+            if event.keystroke.key.as_str() == "escape"
+                && !m.platform
+                && !m.control
+                && !m.alt
+                && !m.shift
+            {
+                self.rd_mapping.recording_local = false;
+                cx.notify();
+                return Some(KeybindingRecordingKeyAction::Handled);
+            }
+            let candidate = RemoteDesktopLocalShortcut {
+                key: RemoteDesktopLocalShortcut::normalize_key(&event.keystroke.key),
+                ctrl: m.control,
+                alt: m.alt,
+                shift: m.shift,
+                meta: m.platform,
+            };
+            if candidate.is_valid() {
+                self.rd_mapping.local = Some(candidate);
+                self.rd_mapping.recording_local = false;
+                cx.notify();
+            }
+            return Some(KeybindingRecordingKeyAction::Handled);
+        }
         if self.keybinding_recording_action_id.is_none() {
             return None;
         }

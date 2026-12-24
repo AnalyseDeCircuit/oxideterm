@@ -969,6 +969,7 @@ fn remote_desktop_options(options: &PublicRemoteDesktopOptions) -> RemoteDesktop
         display: RemoteDesktopDisplayOptions {
             use_all_monitors: options.use_all_monitors,
         },
+        keyboard: Default::default(),
         rdp: RemoteDesktopRdpOptions {
             network_profile: match options.rdp_network_profile {
                 PublicRdpNetworkProfile::Automatic => RemoteDesktopRdpNetworkProfile::Automatic,

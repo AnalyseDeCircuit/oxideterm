@@ -5002,6 +5002,71 @@ impl ConnectionFormView {
                 capabilities,
                 cx,
             ))
+            .child(self.form_hairline())
+            .child({
+                use oxideterm_remote_desktop::RemoteDesktopModifierPreset;
+                let selected = self
+                    .connection_form_state(cx)
+                    .form
+                    .as_ref()
+                    .and_then(|f| f.remote_desktop_session_options.keyboard.modifier_preset);
+                let mut options = div().flex().flex_wrap().items_center().gap(px(4.0));
+                for (choice, label_key) in [
+                    (None, "remote_desktop.keys_mapping_inherit"),
+                    (
+                        Some(RemoteDesktopModifierPreset::Passthrough),
+                        "remote_desktop.keys_mapping_passthrough",
+                    ),
+                    (
+                        Some(RemoteDesktopModifierPreset::MacCommandToControl),
+                        "remote_desktop.keys_mapping_cmd_to_ctrl",
+                    ),
+                    (
+                        Some(RemoteDesktopModifierPreset::SwapCommandControl),
+                        "remote_desktop.keys_mapping_swap_cmd_ctrl",
+                    ),
+                    (
+                        Some(RemoteDesktopModifierPreset::SwapAltMeta),
+                        "remote_desktop.keys_mapping_swap_alt_meta",
+                    ),
+                ] {
+                    options = options.child(
+                        oxideterm_gpui_ui::segmented_control_item(
+                            &self.tokens,
+                            self.i18n.t(label_key),
+                            selected == choice,
+                        )
+                        .flex_none()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _event, _window, cx| {
+                                this.update_connection_form_state(cx, |state| {
+                                    if let Some(form) = state.form.as_mut() {
+                                        form.remote_desktop_session_options
+                                            .keyboard
+                                            .modifier_preset = choice;
+                                    }
+                                });
+                                cx.notify();
+                                cx.stop_propagation();
+                            }),
+                        ),
+                    );
+                }
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .px(px(2.0))
+                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgb(self.tokens.ui.text_muted))
+                            .child(self.i18n.t("remote_desktop.keys_mapping_title")),
+                    )
+                    .child(options)
+            })
             .children(folder_control)
             .when(
                 protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp,

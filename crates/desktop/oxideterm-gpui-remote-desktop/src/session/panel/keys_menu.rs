@@ -13,7 +13,28 @@ pub(super) enum KeysMenuAction {
     ReleaseAll,
     Preset(&'static [&'static str]),
     SendCustom,
+    OpenMappingSettings,
 }
+
+fn modifier_preset_label_key(preset: RemoteDesktopModifierPreset) -> &'static str {
+    match preset {
+        RemoteDesktopModifierPreset::Passthrough => "remote_desktop.keys_mapping_passthrough",
+        RemoteDesktopModifierPreset::MacCommandToControl => {
+            "remote_desktop.keys_mapping_cmd_to_ctrl"
+        }
+        RemoteDesktopModifierPreset::SwapCommandControl => {
+            "remote_desktop.keys_mapping_swap_cmd_ctrl"
+        }
+        RemoteDesktopModifierPreset::SwapAltMeta => "remote_desktop.keys_mapping_swap_alt_meta",
+    }
+}
+
+const MODIFIER_PRESET_CHOICES: [RemoteDesktopModifierPreset; 4] = [
+    RemoteDesktopModifierPreset::Passthrough,
+    RemoteDesktopModifierPreset::MacCommandToControl,
+    RemoteDesktopModifierPreset::SwapCommandControl,
+    RemoteDesktopModifierPreset::SwapAltMeta,
+];
 
 impl DesktopChrome<'_> {
     pub(super) fn keys_menu_action(
@@ -29,7 +50,7 @@ impl DesktopChrome<'_> {
                     return None;
                 }
                 match action {
-                    KeysMenuAction::Dismiss => {}
+                    KeysMenuAction::Dismiss | KeysMenuAction::OpenMappingSettings => {}
                     KeysMenuAction::ReleaseAll => session.release_inputs(),
                     KeysMenuAction::Preset(codes) => {
                         session.send_key_chord(codes);
@@ -44,9 +65,15 @@ impl DesktopChrome<'_> {
                 session.close_keys_menu(cx);
                 Some(session.tab_id)
             });
-            // Restoring focus synchronizes lock keys through another update of this session.
+            // Restoring focus or opening settings runs outside the session update borrow.
             if let Ok(Some(tab_id)) = closed {
-                window_action(DesktopWindowAction::FocusKeyboard(tab_id), window, cx);
+                let next = match action {
+                    KeysMenuAction::OpenMappingSettings => {
+                        DesktopWindowAction::OpenKeyMappingSettings
+                    }
+                    _ => DesktopWindowAction::FocusKeyboard(tab_id),
+                };
+                window_action(next, window, cx);
             }
             cx.stop_propagation();
         }
@@ -57,6 +84,7 @@ impl DesktopChrome<'_> {
         tab_id: TabId,
         disabled: bool,
         menu_open: bool,
+        mapping_active: bool,
         cx: &mut Context<RemoteDesktopSessionEntity>,
     ) -> AnyElement {
         let desktops = self.desktops.clone();
@@ -67,6 +95,11 @@ impl DesktopChrome<'_> {
         } else {
             theme.text_secondary
         };
+        let icon_color = if !disabled && mapping_active {
+            theme.accent
+        } else {
+            idle_color
+        };
         let label = self.i18n.t("remote_desktop.send_keys");
         let trigger = self
             .workspace_toolbar_action_button(
@@ -74,7 +107,7 @@ impl DesktopChrome<'_> {
                 Some(Self::render_lucide_icon(
                     LucideIcon::Keyboard,
                     12.0,
-                    rgb(idle_color),
+                    rgb(icon_color),
                 )),
                 ToolbarButtonOptions {
                     button: ButtonOptions {
@@ -145,7 +178,7 @@ impl DesktopChrome<'_> {
         );
 
         let content = match state.page {
-            RemoteDesktopKeysMenuPage::Main => self.render_keys_main_page(protocol, cx),
+            RemoteDesktopKeysMenuPage::Main => self.render_keys_main_page(session, protocol, cx),
             RemoteDesktopKeysMenuPage::Windows => self.render_keys_category_page(
                 protocol,
                 SpecialKeyCategory::Windows,
@@ -165,6 +198,7 @@ impl DesktopChrome<'_> {
                 cx,
             ),
             RemoteDesktopKeysMenuPage::Custom => self.render_keys_custom_page(protocol, state, cx),
+            RemoteDesktopKeysMenuPage::Mapping => self.render_keys_mapping_page(session, cx),
         };
 
         deferred(
@@ -189,19 +223,23 @@ impl DesktopChrome<'_> {
         let sep_h = context_menu_separator_height_estimate(self.tokens);
         let pad = self.tokens.metrics.ui_menu_padding * 2.0;
         match page {
-            RemoteDesktopKeysMenuPage::Main => item_h * 11.0 + sep_h * 2.0 + pad + 8.0,
+            RemoteDesktopKeysMenuPage::Main => item_h * 12.0 + sep_h * 2.0 + pad + 8.0,
             RemoteDesktopKeysMenuPage::Windows => item_h * 7.0 + sep_h + pad + 8.0,
             RemoteDesktopKeysMenuPage::LinuxTty => item_h * 9.0 + sep_h + pad + 8.0,
             RemoteDesktopKeysMenuPage::Special => item_h * 6.0 + sep_h + pad + 8.0,
             RemoteDesktopKeysMenuPage::Custom => 332.0,
+            RemoteDesktopKeysMenuPage::Mapping => 356.0,
         }
     }
 
     fn render_keys_main_page(
         &self,
+        session: &RemoteDesktopSessionEntity,
         protocol: RemoteDesktopProtocol,
         cx: &mut Context<RemoteDesktopSessionEntity>,
     ) -> gpui::Div {
+        let effective_preset = session.effective_modifier_preset();
+        let mapping_summary = self.i18n.t(modifier_preset_label_key(effective_preset));
         let mut menu = context_menu_event_boundary(
             dropdown_menu_content(self.tokens).w(px(REMOTE_DESKTOP_KEYS_MENU_WIDTH)),
         )
@@ -222,23 +260,33 @@ impl DesktopChrome<'_> {
             .child(dropdown_menu_separator(self.tokens))
             .child(self.render_category_nav_row(
                 self.i18n.t("remote_desktop.keys_category_windows"),
+                None,
                 RemoteDesktopKeysMenuPage::Windows,
                 cx,
             ))
             .child(self.render_category_nav_row(
                 self.i18n.t("remote_desktop.keys_category_linux_tty"),
+                None,
                 RemoteDesktopKeysMenuPage::LinuxTty,
                 cx,
             ))
             .child(self.render_category_nav_row(
                 self.i18n.t("remote_desktop.keys_category_special"),
+                None,
                 RemoteDesktopKeysMenuPage::Special,
                 cx,
             ))
             .child(dropdown_menu_separator(self.tokens))
             .child(self.render_category_nav_row(
                 self.i18n.t("remote_desktop.keys_custom"),
+                None,
                 RemoteDesktopKeysMenuPage::Custom,
+                cx,
+            ))
+            .child(self.render_category_nav_row(
+                self.i18n.t("remote_desktop.keys_mapping_title"),
+                Some(mapping_summary),
+                RemoteDesktopKeysMenuPage::Mapping,
                 cx,
             ))
             .child(menu_action(
@@ -321,6 +369,7 @@ impl DesktopChrome<'_> {
     fn render_category_nav_row(
         &self,
         label: String,
+        summary: Option<String>,
         page: RemoteDesktopKeysMenuPage,
         cx: &mut Context<RemoteDesktopSessionEntity>,
     ) -> AnyElement {
@@ -332,11 +381,30 @@ impl DesktopChrome<'_> {
             false,
             false,
         )
-        .child(div().ml_auto().flex_none().child(Self::render_lucide_icon(
-            LucideIcon::ChevronRight,
-            12.0,
-            rgb(theme.text_muted),
-        )));
+        .child(
+            div()
+                .ml_auto()
+                .pl(px(8.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(4.0))
+                .when_some(summary, |right, text| {
+                    right.child(
+                        div()
+                            .max_w(px(110.0))
+                            .truncate()
+                            .text_size(px(self.tokens.metrics.ui_text_2xs))
+                            .text_color(rgb(theme.text_muted))
+                            .child(text),
+                    )
+                })
+                .child(Self::render_lucide_icon(
+                    LucideIcon::ChevronRight,
+                    12.0,
+                    rgb(theme.text_muted),
+                )),
+        );
         menu_action(
             row,
             false,
@@ -734,5 +802,129 @@ impl DesktopChrome<'_> {
             );
         }
         row.into_any_element()
+    }
+
+    fn render_keys_mapping_page(
+        &self,
+        session: &RemoteDesktopSessionEntity,
+        cx: &mut Context<RemoteDesktopSessionEntity>,
+    ) -> gpui::Div {
+        let theme = self.tokens.ui;
+        let protocol = session.profile.protocol;
+        let effective = session.effective_modifier_preset();
+        let mut menu = context_menu_event_boundary(
+            dropdown_menu_content(self.tokens).w(px(REMOTE_DESKTOP_KEYS_MENU_WIDTH)),
+        )
+        .child(
+            self.render_keys_subpage_header(self.i18n.t("remote_desktop.keys_mapping_title"), cx),
+        )
+        .child(dropdown_menu_separator(self.tokens))
+        .child(dropdown_menu_label(
+            self.tokens,
+            self.i18n.t("remote_desktop.keys_mapping_preset_section"),
+            false,
+        ));
+
+        for preset in MODIFIER_PRESET_CHOICES {
+            let selected = effective == preset;
+            let row = dropdown_menu_item(
+                self.tokens,
+                self.i18n.t(modifier_preset_label_key(preset)),
+                DropdownMenuItemKind::Radio(selected),
+                false,
+                false,
+            );
+            menu = menu.child(menu_action(
+                row,
+                false,
+                false,
+                ContextMenuActionableStyle::default(),
+                cx.listener(move |this, _event, _window, cx| {
+                    this.set_session_modifier_preset(Some(preset), cx);
+                    cx.stop_propagation();
+                }),
+            ));
+        }
+
+        menu = menu
+            .child(dropdown_menu_separator(self.tokens))
+            .child(dropdown_menu_label(
+                self.tokens,
+                self.i18n.t("remote_desktop.keys_mapping_custom_section"),
+                false,
+            ));
+
+        let rules = &session.keyboard_settings.custom_mappings;
+        if rules.is_empty() {
+            menu = menu.child(
+                div()
+                    .px(px(self.tokens.metrics.ui_menu_item_padding_x))
+                    .py(px(6.0))
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .text_color(rgb(theme.text_muted))
+                    .child(self.i18n.t("remote_desktop.keys_mapping_empty")),
+            );
+        } else {
+            let mut list = div()
+                .id("remote-desktop-keys-mapping-rules")
+                .w_full()
+                .max_h(px(124.0))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col();
+            for rule in rules {
+                let codes: Vec<&str> = rule.remote_codes.iter().map(String::as_str).collect();
+                let supported = protocol_supports_chord(protocol, &codes);
+                let active = supported && session.is_mapping_rule_active(rule);
+                let local_text = rule.local.keycaps(cfg!(target_os = "macos")).join("+");
+                let remote_text = rule
+                    .remote_codes
+                    .iter()
+                    .map(|code| oxideterm_remote_desktop::remote_desktop_code_keycap(code))
+                    .collect::<Vec<_>>()
+                    .join("+");
+                let rule_id = rule.id.clone();
+                let row = dropdown_menu_item(
+                    self.tokens,
+                    format!("{local_text} → {remote_text}"),
+                    DropdownMenuItemKind::Checkbox(active),
+                    false,
+                    !supported || !rule.enabled,
+                );
+                if supported && rule.enabled {
+                    list = list.child(menu_action(
+                        row,
+                        false,
+                        false,
+                        ContextMenuActionableStyle::default(),
+                        cx.listener(move |this, _event, _window, cx| {
+                            this.toggle_session_mapping_rule(&rule_id, cx);
+                            cx.stop_propagation();
+                        }),
+                    ));
+                } else {
+                    list = list.child(row);
+                }
+            }
+            menu = menu.child(list);
+        }
+
+        menu.child(dropdown_menu_separator(self.tokens))
+            .child(menu_action(
+                dropdown_menu_item(
+                    self.tokens,
+                    self.i18n.t("remote_desktop.keys_mapping_manage"),
+                    DropdownMenuItemKind::Plain,
+                    false,
+                    false,
+                )
+                .child(div().ml_auto().flex_none().child(
+                    Self::render_lucide_icon(LucideIcon::Settings, 12.0, rgb(theme.text_muted)),
+                )),
+                false,
+                false,
+                ContextMenuActionableStyle::default(),
+                self.keys_menu_action(KeysMenuAction::OpenMappingSettings, cx),
+            ))
     }
 }

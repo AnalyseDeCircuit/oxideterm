@@ -26,6 +26,7 @@ pub(super) enum RemoteDesktopKeysMenuPage {
     LinuxTty,
     Special,
     Custom,
+    Mapping,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

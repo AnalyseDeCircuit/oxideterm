@@ -402,6 +402,8 @@ pub fn effective_session_options(
         display: crate::RemoteDesktopDisplayOptions {
             use_all_monitors: requested.display.use_all_monitors && capabilities.multi_monitor,
         },
+        // Keyboard mapping is a local client policy, not a negotiated provider capability.
+        keyboard: requested.keyboard,
         // RDP compatibility is a connection policy, not a negotiated provider capability.
         rdp: requested.rdp,
         // VNC connection preferences are policy inputs, not negotiated provider capabilities.
@@ -816,6 +818,7 @@ mod tests {
             display: crate::RemoteDesktopDisplayOptions {
                 use_all_monitors: true,
             },
+            keyboard: crate::RemoteDesktopKeyboardOptions::default(),
             rdp: crate::RemoteDesktopRdpOptions {
                 network_profile: crate::RemoteDesktopRdpNetworkProfile::LowBandwidth,
                 disable_graphics_pipeline: true,

@@ -21,12 +21,14 @@ use oxideterm_remote_desktop::{
     RemoteDesktopClipboardFormat, RemoteDesktopConnectionProfile, RemoteDesktopEndpoint,
     RemoteDesktopErrorCategory, RemoteDesktopFileConflictPolicy,
     RemoteDesktopFileTransferFailureKind, RemoteDesktopFrameDeliverySlot, RemoteDesktopHelperEvent,
-    RemoteDesktopHelperRequest, RemoteDesktopKey, RemoteDesktopKeyState, RemoteDesktopLockKeys,
-    RemoteDesktopMonitor, RemoteDesktopMonitorLayout, RemoteDesktopMonitorOrientation,
-    RemoteDesktopMouseButton, RemoteDesktopMouseButtonState, RemoteDesktopPointerMode,
-    RemoteDesktopProtocol, RemoteDesktopProviderManifest, RemoteDesktopRemoteFileEntry,
-    RemoteDesktopRemoteFileKind, RemoteDesktopSecret, RemoteDesktopSessionStatus,
-    RemoteDesktopSize, RemoteDesktopWheelDelta,
+    RemoteDesktopHelperRequest, RemoteDesktopKey, RemoteDesktopKeyMappingRule,
+    RemoteDesktopKeyState, RemoteDesktopKeyboardSettings, RemoteDesktopLocalShortcut,
+    RemoteDesktopLockKeys, RemoteDesktopModifierPreset, RemoteDesktopMonitor,
+    RemoteDesktopMonitorLayout, RemoteDesktopMonitorOrientation, RemoteDesktopMouseButton,
+    RemoteDesktopMouseButtonState, RemoteDesktopPointerMode, RemoteDesktopProtocol,
+    RemoteDesktopProviderManifest, RemoteDesktopRemoteFileEntry, RemoteDesktopRemoteFileKind,
+    RemoteDesktopSecret, RemoteDesktopSessionStatus, RemoteDesktopSize, RemoteDesktopWheelDelta,
+    find_matching_key_mapping, resolve_modifier_preset, should_clear_key_text,
 };
 use oxideterm_theme::ThemeTokens;
 use oxideterm_workspace::{TabId, delivery};
@@ -295,17 +297,6 @@ struct RemoteDesktopModifierState {
     meta: bool,
 }
 
-impl RemoteDesktopModifierState {
-    fn from_gpui(modifiers: gpui::Modifiers) -> Self {
-        Self {
-            shift: modifiers.shift,
-            ctrl: modifiers.control,
-            alt: modifiers.alt,
-            meta: modifiers.platform,
-        }
-    }
-}
-
 enum RemoteDesktopPublicClipboard {
     Text(Zeroizing<String>),
     Image {
@@ -413,6 +404,10 @@ pub struct RemoteDesktopSessionEntity {
     last_monitor_layout: RemoteDesktopMonitorLayout,
     resize_generation: Arc<AtomicU64>,
     follow_window_size: bool,
+    pub(crate) keyboard_settings: RemoteDesktopKeyboardSettings,
+    pub(crate) session_modifier_preset_override: Option<RemoteDesktopModifierPreset>,
+    pub(crate) session_disabled_mapping_ids: HashSet<String>,
+    suppressed_mapped_keys: HashSet<String>,
     last_input_modifiers: RemoteDesktopModifierState,
     last_lock_keys: Option<RemoteDesktopLockKeys>,
     pressed_mouse_buttons: HashSet<RemoteDesktopMouseButton>,
@@ -520,6 +515,10 @@ impl RemoteDesktopSessionEntity {
             last_monitor_layout: RemoteDesktopMonitorLayout::default(),
             resize_generation: Arc::new(AtomicU64::new(0)),
             follow_window_size: true,
+            keyboard_settings: RemoteDesktopKeyboardSettings::default(),
+            session_modifier_preset_override: None,
+            session_disabled_mapping_ids: HashSet::new(),
+            suppressed_mapped_keys: HashSet::new(),
             last_input_modifiers: RemoteDesktopModifierState::default(),
             last_lock_keys: None,
             pressed_mouse_buttons: HashSet::new(),
@@ -673,6 +672,15 @@ impl RemoteDesktopWorkspaceEntity {
             .collect();
         for panel in panels {
             panel.update(cx, |_, cx| cx.notify());
+        }
+    }
+
+    pub fn sync_keyboard_settings(&self, settings: &RemoteDesktopKeyboardSettings, cx: &mut App) {
+        let sessions: Vec<_> = self.sessions.values().cloned().collect();
+        for session in sessions {
+            session.update(cx, |session, cx| {
+                session.set_keyboard_settings(settings.clone(), cx);
+            });
         }
     }
 

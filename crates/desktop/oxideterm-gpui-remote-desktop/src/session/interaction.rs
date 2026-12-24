@@ -36,6 +36,59 @@ pub fn remote_desktop_keyboard_capture(
 }
 
 impl RemoteDesktopSessionEntity {
+    pub fn effective_modifier_preset(&self) -> RemoteDesktopModifierPreset {
+        resolve_modifier_preset(
+            self.session_modifier_preset_override,
+            self.profile.session_options.keyboard.modifier_preset,
+            self.keyboard_settings.modifier_preset,
+        )
+    }
+
+    pub fn set_keyboard_settings(
+        &mut self,
+        settings: RemoteDesktopKeyboardSettings,
+        cx: &mut Context<Self>,
+    ) {
+        let next = resolve_modifier_preset(
+            self.session_modifier_preset_override,
+            self.profile.session_options.keyboard.modifier_preset,
+            settings.modifier_preset,
+        );
+        if next != self.effective_modifier_preset() {
+            self.sync_modifiers(gpui::Modifiers::default());
+        }
+        self.keyboard_settings = settings;
+        cx.notify();
+    }
+
+    pub fn set_session_modifier_preset(
+        &mut self,
+        preset: Option<RemoteDesktopModifierPreset>,
+        cx: &mut Context<Self>,
+    ) {
+        let next = resolve_modifier_preset(
+            preset,
+            self.profile.session_options.keyboard.modifier_preset,
+            self.keyboard_settings.modifier_preset,
+        );
+        if next != self.effective_modifier_preset() {
+            self.sync_modifiers(gpui::Modifiers::default());
+        }
+        self.session_modifier_preset_override = preset;
+        cx.notify();
+    }
+
+    pub fn toggle_session_mapping_rule(&mut self, rule_id: &str, cx: &mut Context<Self>) {
+        if !self.session_disabled_mapping_ids.remove(rule_id) {
+            self.session_disabled_mapping_ids.insert(rule_id.to_owned());
+        }
+        cx.notify();
+    }
+
+    pub fn is_mapping_rule_active(&self, rule: &RemoteDesktopKeyMappingRule) -> bool {
+        rule.enabled && !self.session_disabled_mapping_ids.contains(&rule.id)
+    }
+
     pub fn forward_key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -66,7 +119,7 @@ impl RemoteDesktopSessionEntity {
             return;
         }
         if desktop_shortcut_matches(&event.keystroke, "remoteDesktop.paste", overrides, matcher) {
-            self.release_shortcut_modifiers(&event.keystroke);
+            self.release_shortcut_modifiers();
             self.paste_from_system_clipboard(cx);
         } else if desktop_shortcut_matches(
             &event.keystroke,
@@ -74,12 +127,45 @@ impl RemoteDesktopSessionEntity {
             overrides,
             matcher,
         ) {
-            self.release_shortcut_modifiers(&event.keystroke);
+            self.release_shortcut_modifiers();
             self.send_control_shortcut("c");
-        } else {
+        } else if !self.consume_mapped_key(event) {
             self.handle_key(&event.keystroke, RemoteDesktopKeyState::Pressed);
             self.sync_lock_key_press(&event.keystroke);
         }
+    }
+
+    fn consume_mapped_key(&mut self, event: &KeyDownEvent) -> bool {
+        let key = &event.keystroke.key;
+        if event.is_held
+            && !self.suppressed_mapped_keys.is_empty()
+            && self
+                .suppressed_mapped_keys
+                .contains(&RemoteDesktopLocalShortcut::normalize_key(key))
+        {
+            return true;
+        }
+        let modifiers = event.keystroke.modifiers;
+        let Some(rule) = find_matching_key_mapping(
+            &self.keyboard_settings.custom_mappings,
+            &self.session_disabled_mapping_ids,
+            key,
+            modifiers.control,
+            modifiers.alt,
+            modifiers.shift,
+            modifiers.platform,
+        ) else {
+            return false;
+        };
+        if !event.is_held {
+            // Rejected chords own their key-up too: the host never received a raw press.
+            self.suppressed_mapped_keys
+                .insert(RemoteDesktopLocalShortcut::normalize_key(key));
+            let codes = rule.remote_codes.clone();
+            let codes: Vec<_> = codes.iter().map(String::as_str).collect();
+            self.send_key_chord(&codes);
+        }
+        true
     }
 
     pub fn forward_key_up(
@@ -89,6 +175,15 @@ impl RemoteDesktopSessionEntity {
         matcher: DesktopShortcutMatcher,
     ) {
         if event.keystroke.key == "escape" && std::mem::take(&mut self.keys_menu_escape_held) {
+            return;
+        }
+        if !self.suppressed_mapped_keys.is_empty()
+            && self
+                .suppressed_mapped_keys
+                .remove(&RemoteDesktopLocalShortcut::normalize_key(
+                    &event.keystroke.key,
+                ))
+        {
             return;
         }
         if self.keys_menu.open {
@@ -469,21 +564,52 @@ impl RemoteDesktopSessionEntity {
     fn handle_key(&mut self, keystroke: &gpui::Keystroke, state: RemoteDesktopKeyState) {
         let modifiers = keystroke.modifiers;
         self.sync_modifiers(modifiers);
+        let RemoteDesktopModifierState {
+            ctrl,
+            alt,
+            shift,
+            meta,
+        } = self.last_input_modifiers;
+        let clear_text = should_clear_key_text(
+            self.effective_modifier_preset(),
+            (
+                modifiers.control,
+                modifiers.alt,
+                modifiers.shift,
+                modifiers.platform,
+            ),
+            (ctrl, alt, shift, meta),
+        );
         self.send_request(RemoteDesktopHelperRequest::Key {
             key: RemoteDesktopKey {
                 code: keystroke.key.clone(),
-                text: keystroke.key_char.clone(),
-                alt: modifiers.alt,
-                ctrl: modifiers.control,
-                shift: modifiers.shift,
-                meta: modifiers.platform,
+                text: if clear_text {
+                    None
+                } else {
+                    keystroke.key_char.clone()
+                },
+                ctrl,
+                alt,
+                shift,
+                meta,
             },
             state,
         });
     }
 
     pub fn sync_modifiers(&mut self, modifiers: gpui::Modifiers) {
-        let next = RemoteDesktopModifierState::from_gpui(modifiers);
+        let (ctrl, alt, shift, meta) = self.effective_modifier_preset().remap_modifiers(
+            modifiers.control,
+            modifiers.alt,
+            modifiers.shift,
+            modifiers.platform,
+        );
+        let next = RemoteDesktopModifierState {
+            ctrl,
+            alt,
+            shift,
+            meta,
+        };
         // GPUI reports modifiers separately. Only allow clearing prior remote state for a chord.
         if self.keys_menu.open && next != RemoteDesktopModifierState::default() {
             return;
@@ -525,37 +651,20 @@ impl RemoteDesktopSessionEntity {
     pub fn release_inputs(&mut self) {
         self.active_gesture = None;
         self.release_pointer();
-        self.last_input_modifiers = RemoteDesktopModifierState::default();
-        self.last_lock_keys = None;
+        self.reset_keyboard_input();
         self.pressed_mouse_buttons.clear();
         self.wheel_pixel_remainder = remote_desktop_empty_wheel_delta();
         self.send_request(RemoteDesktopHelperRequest::ReleaseAllInputs);
     }
 
-    fn release_shortcut_modifiers(&mut self, keystroke: &gpui::Keystroke) {
-        let modifiers = keystroke.modifiers;
-        if modifiers.control {
-            self.last_input_modifiers.ctrl = false;
-        }
-        if modifiers.platform {
-            self.last_input_modifiers.meta = false;
-        }
-        if modifiers.shift {
-            self.last_input_modifiers.shift = false;
-        }
-        for code in remote_desktop_shortcut_modifier_release_codes(keystroke) {
-            self.send_request(RemoteDesktopHelperRequest::Key {
-                key: RemoteDesktopKey {
-                    code: code.to_string(),
-                    text: None,
-                    alt: false,
-                    ctrl: false,
-                    shift: false,
-                    meta: false,
-                },
-                state: RemoteDesktopKeyState::Released,
-            });
-        }
+    pub(super) fn reset_keyboard_input(&mut self) {
+        self.suppressed_mapped_keys.clear();
+        self.last_input_modifiers = RemoteDesktopModifierState::default();
+        self.last_lock_keys = None;
+    }
+
+    fn release_shortcut_modifiers(&mut self) {
+        self.sync_modifiers(gpui::Modifiers::default());
     }
 
     pub fn send_control_shortcut(&mut self, code: &str) {
@@ -685,6 +794,25 @@ mod clipboard_tests {
     use super::*;
     use gpui::{AppContext, FocusHandle, ModifiersChangedEvent, TestAppContext};
 
+    fn key_request(
+        code: &str,
+        state: RemoteDesktopKeyState,
+        ctrl: bool,
+        alt: bool,
+    ) -> RemoteDesktopHelperRequest {
+        RemoteDesktopHelperRequest::Key {
+            key: RemoteDesktopKey {
+                code: code.into(),
+                text: None,
+                ctrl,
+                alt,
+                shift: false,
+                meta: false,
+            },
+            state,
+        }
+    }
+
     fn test_shortcut(
         key: &gpui::Keystroke,
         action: &str,
@@ -728,6 +856,8 @@ mod clipboard_tests {
 
     #[gpui::test]
     fn remote_window_routes_keyboard_and_clipboard_to_its_own_session(cx: &mut TestAppContext) {
+        use RemoteDesktopKeyState::{Pressed, Released};
+
         let mut windows = Vec::new();
         for protocol in [RemoteDesktopProtocol::Rdp, RemoteDesktopProtocol::Vnc] {
             let (tx, rx) = mpsc::channel();
@@ -753,6 +883,28 @@ mod clipboard_tests {
                     );
                     session.worker = Some(RemoteDesktopWorkerOwner::new(tx, thread::spawn(|| {})));
                     session
+                });
+                session.update(cx, |session, cx| {
+                    let macos = cfg!(target_os = "macos");
+                    let custom_mappings = ["c", "v"].map(|key| RemoteDesktopKeyMappingRule {
+                        id: key.into(),
+                        local: RemoteDesktopLocalShortcut {
+                            key: key.into(),
+                            ctrl: !macos,
+                            meta: macos,
+                            ..Default::default()
+                        },
+                        remote_codes: vec!["Tab".into()],
+                        enabled: true,
+                        label: String::new(),
+                    });
+                    session.set_keyboard_settings(
+                        RemoteDesktopKeyboardSettings {
+                            modifier_preset: RemoteDesktopModifierPreset::SwapCommandControl,
+                            custom_mappings: custom_mappings.into(),
+                        },
+                        cx,
+                    );
                 });
                 let focus = cx.focus_handle();
                 let surface_focus = cx.focus_handle();
@@ -813,28 +965,58 @@ mod clipboard_tests {
                 "ctrl-v"
             })
             .unwrap();
+            let mapped = if cfg!(target_os = "macos") {
+                "ControlLeft"
+            } else {
+                "MetaLeft"
+            };
+            let mut copy = paste.clone();
+            copy.key = "c".into();
+            window.simulate_event(ModifiersChangedEvent {
+                modifiers: copy.modifiers,
+                ..Default::default()
+            });
+            window.simulate_event(KeyDownEvent {
+                keystroke: copy.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            window.simulate_event(KeyUpEvent { keystroke: copy });
+            let copy_request = |state| RemoteDesktopHelperRequest::Key {
+                key: RemoteDesktopKey {
+                    code: "c".into(),
+                    text: Some("c".into()),
+                    alt: false,
+                    ctrl: true,
+                    shift: false,
+                    meta: false,
+                },
+                state,
+            };
+            assert_eq!(
+                rx.try_iter().collect::<Vec<_>>(),
+                [
+                    key_request(mapped, Pressed, false, false),
+                    key_request(mapped, Released, false, false),
+                    copy_request(Pressed),
+                    copy_request(Released),
+                ],
+            );
+            window.simulate_event(ModifiersChangedEvent::default());
+            window.simulate_event(ModifiersChangedEvent {
+                modifiers: paste.modifiers,
+                ..Default::default()
+            });
             window.simulate_event(KeyDownEvent {
                 keystroke: paste.clone(),
                 is_held: false,
                 prefer_character_input: false,
             });
             window.simulate_event(KeyUpEvent { keystroke: paste });
-            let mut expected = vec![RemoteDesktopHelperRequest::Key {
-                key: RemoteDesktopKey {
-                    code: if cfg!(target_os = "macos") {
-                        "meta"
-                    } else {
-                        "control"
-                    }
-                    .into(),
-                    text: None,
-                    alt: false,
-                    ctrl: false,
-                    shift: false,
-                    meta: false,
-                },
-                state: RemoteDesktopKeyState::Released,
-            }];
+            let mut expected = vec![
+                key_request(mapped, Pressed, false, false),
+                key_request(mapped, Released, false, false),
+            ];
             match protocol {
                 RemoteDesktopProtocol::Rdp => {
                     expected.push(RemoteDesktopHelperRequest::PasteText {
@@ -908,23 +1090,188 @@ mod clipboard_tests {
         (session, rx)
     }
 
+    fn down(key: &str) -> KeyDownEvent {
+        KeyDownEvent {
+            keystroke: gpui::Keystroke::parse(key).unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        }
+    }
+
+    #[gpui::test]
+    fn command_and_control_share_one_remote_press_until_release_or_preset_change(
+        cx: &mut TestAppContext,
+    ) {
+        use RemoteDesktopKeyState::{Pressed, Released};
+        use RemoteDesktopModifierPreset::{MacCommandToControl, Passthrough};
+
+        let (session, rx) = keyboard_session(cx, RemoteDesktopProtocol::Rdp);
+        session.update(cx, |session, cx| {
+            session.set_keyboard_settings(
+                RemoteDesktopKeyboardSettings {
+                    modifier_preset: MacCommandToControl,
+                    ..Default::default()
+                },
+                cx,
+            );
+            let overrides = serde_json::Map::new();
+            let mut event = down("a");
+            event.keystroke.modifiers.platform = true;
+            event.keystroke.key_char = Some("a".into());
+            let cmd = event.keystroke.modifiers;
+            session.forward_key_down(&event, &overrides, test_shortcut, cx);
+            session.forward_key_up(
+                &KeyUpEvent {
+                    keystroke: event.keystroke,
+                },
+                &overrides,
+                test_shortcut,
+            );
+            session.sync_modifiers(gpui::Modifiers {
+                control: true,
+                ..cmd
+            });
+            session.sync_modifiers(gpui::Modifiers {
+                control: true,
+                ..Default::default()
+            });
+            assert_eq!(
+                rx.try_iter().collect::<Vec<_>>(),
+                [
+                    key_request("ControlLeft", Pressed, false, false),
+                    key_request("a", Pressed, true, false),
+                    key_request("a", Released, true, false),
+                ],
+            );
+            session.sync_modifiers(gpui::Modifiers::default());
+            session.sync_modifiers(cmd);
+            session.set_session_modifier_preset(Some(Passthrough), cx);
+            assert_eq!(
+                rx.try_iter().collect::<Vec<_>>(),
+                [
+                    key_request("ControlLeft", Released, false, false),
+                    key_request("ControlLeft", Pressed, false, false),
+                    key_request("ControlLeft", Released, false, false),
+                ],
+            );
+        });
+    }
+
+    fn shift_release_and_ctrl_alt_delete() -> [RemoteDesktopHelperRequest; 7] {
+        use RemoteDesktopKeyState::{Pressed, Released};
+        [
+            key_request("ShiftLeft", Released, false, false),
+            key_request("ControlLeft", Pressed, true, false),
+            key_request("AltLeft", Pressed, true, true),
+            key_request("Delete", Pressed, true, true),
+            key_request("Delete", Released, true, true),
+            key_request("AltLeft", Released, true, false),
+            key_request("ControlLeft", Released, false, false),
+        ]
+    }
+
+    #[gpui::test]
+    fn mapped_chords_consume_repeats_and_releases_but_muted_rules_forward_input(
+        cx: &mut TestAppContext,
+    ) {
+        use RemoteDesktopKeyState::{Pressed, Released};
+        use RemoteDesktopProtocol::{Rdp, Spice, Vnc};
+
+        for protocol in [Rdp, Spice, Vnc] {
+            let (session, rx) = keyboard_session(cx, protocol);
+            session.update(cx, |session, cx| {
+                let settings = serde_json::from_str(
+                    r#"{
+                    "modifierPreset":"swap-command-control",
+                    "customMappings":[
+                        {"id":"secure","local":{"ctrl":true,"shift":true,"key":"del"},
+                         "remoteCodes":["ControlLeft","AltLeft","Delete"]},
+                        {"id":"pause","local":{"key":"KeyP"},"remoteCodes":["Pause"]}
+                    ]
+                }"#,
+                )
+                .unwrap();
+                session.set_keyboard_settings(settings, cx);
+                let overrides = serde_json::Map::new();
+                session.sync_modifiers(gpui::Modifiers {
+                    shift: true,
+                    ..Default::default()
+                });
+                let event = down("ctrl-shift-delete");
+                session.forward_key_down(&event, &overrides, test_shortcut, cx);
+                session.toggle_session_mapping_rule("secure", cx);
+                let mut repeat = down("delete");
+                repeat.is_held = true;
+                session.forward_key_down(&repeat, &overrides, test_shortcut, cx);
+                session.forward_key_up(
+                    &KeyUpEvent {
+                        keystroke: repeat.keystroke,
+                    },
+                    &overrides,
+                    test_shortcut,
+                );
+                let mut expected = vec![key_request("ShiftLeft", Pressed, false, false)];
+                expected.extend(shift_release_and_ctrl_alt_delete());
+                assert_eq!(rx.try_iter().collect::<Vec<_>>(), expected, "{protocol:?}");
+
+                session.forward_key_down(&event, &overrides, test_shortcut, cx);
+                session.forward_key_up(
+                    &KeyUpEvent {
+                        keystroke: event.keystroke,
+                    },
+                    &overrides,
+                    test_shortcut,
+                );
+                let delete = |state| RemoteDesktopHelperRequest::Key {
+                    key: RemoteDesktopKey {
+                        code: "delete".into(),
+                        text: None,
+                        ctrl: false,
+                        alt: false,
+                        shift: true,
+                        meta: true,
+                    },
+                    state,
+                };
+                assert_eq!(
+                    rx.try_iter().collect::<Vec<_>>(),
+                    [
+                        key_request("ShiftLeft", Pressed, false, false),
+                        key_request("MetaLeft", Pressed, false, false),
+                        delete(Pressed),
+                        delete(Released),
+                    ],
+                );
+                session.sync_modifiers(gpui::Modifiers::default());
+                let pause = down("p");
+                session.forward_key_down(&pause, &overrides, test_shortcut, cx);
+                session.forward_key_up(
+                    &KeyUpEvent {
+                        keystroke: pause.keystroke,
+                    },
+                    &overrides,
+                    test_shortcut,
+                );
+                let mut expected = vec![
+                    key_request("ShiftLeft", Released, false, false),
+                    key_request("MetaLeft", Released, false, false),
+                ];
+                if protocol == Vnc {
+                    expected.push(key_request("Pause", Pressed, false, false));
+                    expected.push(key_request("Pause", Released, false, false));
+                }
+                assert_eq!(rx.try_iter().collect::<Vec<_>>(), expected, "{protocol:?}");
+            });
+        }
+    }
+
     #[gpui::test]
     fn send_keys_isolates_chords_and_rejects_unavailable_input(cx: &mut TestAppContext) {
         use RemoteDesktopKeyState::{Pressed, Released};
         use RemoteDesktopProtocol::{Rdp, Spice, Vnc};
         use RemoteDesktopSessionStatus::{Connecting, Disconnected, Failed, Idle, Reconnecting};
 
-        let key = |code: &str, state, ctrl, alt| RemoteDesktopHelperRequest::Key {
-            key: RemoteDesktopKey {
-                code: code.into(),
-                text: None,
-                ctrl,
-                alt,
-                shift: false,
-                meta: false,
-            },
-            state,
-        };
+        let key = key_request;
         let preset = SPECIAL_KEY_PRESETS
             .iter()
             .find(|p| p.id == "ctrl_alt_del")
@@ -951,15 +1298,7 @@ mod clipboard_tests {
                 assert!(session.send_key_chord(preset.codes));
                 assert_eq!(
                     rx.try_iter().collect::<Vec<_>>(),
-                    [
-                        key("ShiftLeft", Released, false, false),
-                        key("ControlLeft", Pressed, true, false),
-                        key("AltLeft", Pressed, true, true),
-                        key("Delete", Pressed, true, true),
-                        key("Delete", Released, true, true),
-                        key("AltLeft", Released, true, false),
-                        key("ControlLeft", Released, false, false),
-                    ],
+                    shift_release_and_ctrl_alt_delete(),
                     "{protocol:?}"
                 );
                 assert_eq!(
@@ -999,11 +1338,6 @@ mod clipboard_tests {
         let (session, rx) = keyboard_session(cx, RemoteDesktopProtocol::Vnc);
         session.update(cx, |session, cx| {
             let overrides = serde_json::Map::new();
-            let down = |key: &str| KeyDownEvent {
-                keystroke: gpui::Keystroke::parse(key).unwrap(),
-                is_held: false,
-                prefer_character_input: false,
-            };
             session.keys_menu.toggle();
             session
                 .keys_menu

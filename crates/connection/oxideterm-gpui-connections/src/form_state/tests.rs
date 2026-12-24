@@ -157,6 +157,7 @@ fn remote_desktop_edit_form_restores_options_without_loading_secret() {
         display: RemoteDesktopDisplayOptions {
             use_all_monitors: true,
         },
+        keyboard: Default::default(),
         rdp: RemoteDesktopRdpOptions {
             network_profile: RemoteDesktopRdpNetworkProfile::Broadband,
             disable_graphics_pipeline: true,

@@ -13,6 +13,7 @@ mod fake;
 mod frame_queue;
 mod helper_process;
 mod helper_protocol;
+mod keyboard;
 mod model;
 mod provider;
 mod rdp_file;
@@ -43,6 +44,11 @@ pub use helper_protocol::{
     RemoteDesktopPointerMode, RemoteDesktopServerCertificate, RemoteDesktopServerIdentityKind,
     RemoteDesktopSpiceUsbDevice, RemoteDesktopWheelDelta,
 };
+pub use keyboard::{
+    RemoteDesktopKeyMappingRule, RemoteDesktopKeyboardSettings, RemoteDesktopLocalShortcut,
+    RemoteDesktopModifierPreset, find_matching_key_mapping, remote_desktop_code_keycap,
+    resolve_modifier_preset, should_clear_key_text,
+};
 pub use model::{
     NegotiatedCapabilities, NegotiatedCapabilityStatus,
     REMOTE_DESKTOP_MAX_FRAME_UPDATE_BATCH_REGIONS, RemoteDesktopAudioOptions,
@@ -50,14 +56,15 @@ pub use model::{
     RemoteDesktopDisplayOptions, RemoteDesktopEndpoint, RemoteDesktopFileConflictPolicy,
     RemoteDesktopFileTransferFailureKind, RemoteDesktopFrame, RemoteDesktopFrameCompression,
     RemoteDesktopFrameFormat, RemoteDesktopFrameUpdate, RemoteDesktopFrameUpdateBatch,
-    RemoteDesktopMonitor, RemoteDesktopMonitorLayout, RemoteDesktopMonitorOrientation,
-    RemoteDesktopProtocol, RemoteDesktopProxyAuth, RemoteDesktopRdpNetworkProfile,
-    RemoteDesktopRdpOptions, RemoteDesktopRect, RemoteDesktopRemoteFileEntry,
-    RemoteDesktopRemoteFileKind, RemoteDesktopSessionId, RemoteDesktopSessionOptions,
-    RemoteDesktopSessionStatus, RemoteDesktopSize, RemoteDesktopSocksProxy,
-    RemoteDesktopSpiceCompression, RemoteDesktopSpiceOptions, RemoteDesktopSpiceVideoCodec,
-    RemoteDesktopVncCompression, RemoteDesktopVncImageQuality, RemoteDesktopVncOptions,
-    RemoteDesktopVncSecurityPolicy, RemoteDesktopVncSessionMode, VncDepth, VncRoute,
+    RemoteDesktopKeyboardOptions, RemoteDesktopMonitor, RemoteDesktopMonitorLayout,
+    RemoteDesktopMonitorOrientation, RemoteDesktopProtocol, RemoteDesktopProxyAuth,
+    RemoteDesktopRdpNetworkProfile, RemoteDesktopRdpOptions, RemoteDesktopRect,
+    RemoteDesktopRemoteFileEntry, RemoteDesktopRemoteFileKind, RemoteDesktopSessionId,
+    RemoteDesktopSessionOptions, RemoteDesktopSessionStatus, RemoteDesktopSize,
+    RemoteDesktopSocksProxy, RemoteDesktopSpiceCompression, RemoteDesktopSpiceOptions,
+    RemoteDesktopSpiceVideoCodec, RemoteDesktopVncCompression, RemoteDesktopVncImageQuality,
+    RemoteDesktopVncOptions, RemoteDesktopVncSecurityPolicy, RemoteDesktopVncSessionMode, VncDepth,
+    VncRoute,
 };
 pub use provider::{
     REMOTE_DESKTOP_PLUGIN_PROTOCOL_VERSION, RemoteDesktopProviderCapabilities,

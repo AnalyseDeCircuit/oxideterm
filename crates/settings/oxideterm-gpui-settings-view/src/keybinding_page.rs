@@ -43,6 +43,7 @@ pub enum KeybindingTextRole {
     NonSelectable,
 }
 
+mod remote_desktop;
 mod state;
 pub use state::*;
 
@@ -406,7 +407,19 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
             if !definitions.is_empty() {
                 visible_index += 1;
                 if visible_index == section_index {
-                    return self.keybinding_scope_table(scope, &definitions, side, cx);
+                    let table = self.keybinding_scope_table(scope, &definitions, side, cx);
+                    if scope == ActionScope::RemoteDesktop {
+                        return div()
+                            .w_full()
+                            .min_w(px(0.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(12.0))
+                            .child(table)
+                            .child(self.remote_desktop_mapping_card(cx))
+                            .into_any_element();
+                    }
+                    return table;
                 }
             }
         }

@@ -362,6 +362,13 @@ impl std::fmt::Debug for RemoteDesktopSpiceOptions {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteDesktopKeyboardOptions {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modifier_preset: Option<crate::RemoteDesktopModifierPreset>,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteDesktopSessionOptions {
@@ -371,6 +378,8 @@ pub struct RemoteDesktopSessionOptions {
     pub audio: RemoteDesktopAudioOptions,
     #[serde(default)]
     pub display: RemoteDesktopDisplayOptions,
+    #[serde(default)]
+    pub keyboard: RemoteDesktopKeyboardOptions,
     #[serde(default)]
     pub rdp: RemoteDesktopRdpOptions,
     #[serde(default)]

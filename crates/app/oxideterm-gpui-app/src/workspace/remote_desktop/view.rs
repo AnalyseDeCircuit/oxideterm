@@ -456,6 +456,15 @@ impl WorkspaceApp {
                 workspace.handle_remote_desktop_session_event(&session, event, cx);
             },
         );
+        let keyboard_settings = self
+            .settings_store
+            .settings()
+            .keybindings
+            .remote_desktop
+            .clone();
+        session.update(cx, |session, cx| {
+            session.set_keyboard_settings(keyboard_settings, cx);
+        });
         Self::mount_remote_desktop_panel(&session, &self.remote_desktop, cx);
         let mut previous_status = session.read(cx).active_session_status();
         let sidebar_observation = cx.observe(&session, move |_, session, cx| {
@@ -573,6 +582,16 @@ impl WorkspaceApp {
                     ),
                     DesktopWindowAction::FocusKeyboard(tab_id) => {
                         app.focus_remote_desktop_keyboard(tab_id, window, cx)
+                    }
+                    DesktopWindowAction::OpenKeyMappingSettings => {
+                        app.settings_workspace.update(cx, |settings, cx| {
+                            settings.set_active_tab(SettingsTab::Keybindings, cx);
+                            settings.set_keybinding_scope_filter(
+                                oxideterm_gpui_settings_view::SettingsKeybindingScopeFilter::RemoteDesktop,
+                                cx,
+                            );
+                        });
+                        app.open_settings(window, cx);
                     }
                     DesktopWindowAction::Reconnect(tab_id) => {
                         app.reconnect_remote_desktop(tab_id, window, cx);

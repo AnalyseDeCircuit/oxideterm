@@ -9142,6 +9142,7 @@ dependencies = [
  "oxideterm-environment",
  "oxideterm-plugin-manifest",
  "oxideterm-portable-runtime",
+ "oxideterm-remote-desktop",
  "oxideterm-render-policy",
  "oxideterm-terminal-semantic",
  "serde",

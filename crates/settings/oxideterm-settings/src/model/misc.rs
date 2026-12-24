@@ -447,6 +447,11 @@ impl Default for ExperimentalSettings {
     }
 }
 
+pub use oxideterm_remote_desktop::{
+    RemoteDesktopKeyMappingRule, RemoteDesktopKeyboardSettings, RemoteDesktopLocalShortcut,
+    RemoteDesktopModifierPreset, remote_desktop_code_keycap,
+};
+
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KeybindingSettings {
@@ -455,6 +460,8 @@ pub struct KeybindingSettings {
     pub priority: ShortcutPriority,
     #[serde(default)]
     pub terminal_actions: std::collections::BTreeSet<String>,
+    #[serde(default)]
+    pub remote_desktop: RemoteDesktopKeyboardSettings,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]

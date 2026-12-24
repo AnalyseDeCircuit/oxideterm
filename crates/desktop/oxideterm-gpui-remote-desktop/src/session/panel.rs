@@ -45,6 +45,7 @@ pub struct RemoteDesktopPanelAppearance {
 #[derive(Clone)]
 pub enum DesktopWindowAction {
     FocusKeyboard(TabId),
+    OpenKeyMappingSettings,
     Reconnect(TabId),
     Disconnect(TabId),
     DismissOverlays,
@@ -852,6 +853,8 @@ impl DesktopChrome<'_> {
                             tab_id,
                             status != RemoteDesktopSessionStatus::Connected,
                             session.keys_menu.open,
+                            session.effective_modifier_preset()
+                                != RemoteDesktopModifierPreset::Passthrough,
                             cx,
                         ))
                     })
@@ -1338,6 +1341,7 @@ pub(super) enum LucideIcon {
     ArrowUp,
     Download,
     HardDrive,
+    Settings,
     Upload,
 }
 impl LucideIcon {
@@ -1358,6 +1362,7 @@ impl LucideIcon {
             Self::ArrowUp => "lucide/arrow-up.svg",
             Self::Download => "lucide/download.svg",
             Self::HardDrive => "lucide/hard-drive.svg",
+            Self::Settings => "lucide/settings.svg",
             Self::Upload => "lucide/upload.svg",
         }
     }

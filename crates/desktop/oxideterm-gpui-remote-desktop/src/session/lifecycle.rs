@@ -142,6 +142,7 @@ impl RemoteDesktopSessionEntity {
         if window_changed {
             self.clipboard_activation = None;
             self.resize_anchor = None;
+            self.suppressed_mapped_keys.clear();
             self.reset_keys_menu();
         }
         if window_changed && let Some(worker_wake) = self.worker_wake.as_ref() {
@@ -153,6 +154,7 @@ impl RemoteDesktopSessionEntity {
 
     pub(super) fn shutdown_worker(&mut self) {
         self.reset_keys_menu();
+        self.reset_keyboard_input();
         self.audio_routing_lease.release();
         self.interrupt_gesture();
         self.last_synced_clipboard = None;
@@ -722,6 +724,7 @@ impl RemoteDesktopSessionEntity {
         if changed {
             if self.state.status() != RemoteDesktopSessionStatus::Connected {
                 self.reset_keys_menu();
+                self.suppressed_mapped_keys.clear();
             }
             cx.notify();
         }
@@ -880,7 +883,7 @@ impl RemoteDesktopSessionEntity {
         self.last_sent_resize = None;
         self.last_viewport_scale_factor = scale_factor;
         self.last_monitor_layout = monitor_layout;
-        self.last_lock_keys = None;
+        self.reset_keyboard_input();
         self.wheel_pixel_remainder = remote_desktop_empty_wheel_delta();
         self.state.apply_event(RemoteDesktopHelperEvent::Status {
             status: RemoteDesktopSessionStatus::Connecting,
@@ -947,7 +950,6 @@ impl RemoteDesktopSessionEntity {
         self.last_viewport_scale_factor = scale_factor;
         self.last_monitor_layout = monitor_layout;
         self.resize_generation = Arc::new(AtomicU64::new(0));
-        self.last_lock_keys = None;
         self.wheel_pixel_remainder = remote_desktop_empty_wheel_delta();
         if let Some(previous_worker_wake) = previous_worker_wake {
             previous_worker_wake.stop();

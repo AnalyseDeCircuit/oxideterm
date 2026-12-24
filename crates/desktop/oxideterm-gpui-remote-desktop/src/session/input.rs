@@ -141,6 +141,7 @@ pub fn desktop_shortcut_matches(
     matcher(&key, action, overrides)
 }
 
+#[cfg(test)]
 pub(super) fn remote_desktop_shortcut_modifier_release_codes(
     keystroke: &gpui::Keystroke,
 ) -> Vec<&'static str> {
