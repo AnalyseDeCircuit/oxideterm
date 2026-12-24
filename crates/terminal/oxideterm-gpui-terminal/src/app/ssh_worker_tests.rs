@@ -1166,6 +1166,35 @@ fn busy_ssh_parser_does_not_block_drawing_the_previous_frame(cx: &mut TestAppCon
         );
     };
     draw(cx);
+    // Hold the outer session mutex, not just the parser core. The watchdog
+    // turns a blocking toolbar or snapshot read into a deterministic failure.
+    let (owner, generation) = pane.read_with(cx, |pane, _| {
+        (pane.terminal.clone(), pane.snapshot.generation)
+    });
+    let (held, ready) = crossbeam_channel::bounded(1);
+    let (unlock, released) = crossbeam_channel::bounded(1);
+    let holder = std::thread::spawn(move || {
+        let _guard = owner.lock();
+        held.send(()).unwrap();
+        released.recv_timeout(Duration::from_secs(5))
+    });
+    ready.recv_timeout(Duration::from_secs(5)).unwrap();
+    pane.update(cx, |pane, cx| {
+        pane.snapshot_dirty = true;
+        cx.notify();
+    });
+    draw(cx);
+    let _ = unlock.send(());
+    holder
+        .join()
+        .unwrap()
+        .expect("draw waited for the session mutex");
+    pane.read_with(cx, |pane, _| {
+        assert_eq!(pane.snapshot.generation, generation);
+        assert!(pane.snapshot_dirty && pane.snapshot_deferred_since.is_some());
+    });
+    draw(cx);
+    pane.read_with(cx, |pane, _| assert!(!pane.snapshot_dirty));
     let previous = pane.read_with(cx, |pane, _| pane.snapshot.clone());
     let (entered_tx, entered_rx) = crossbeam_channel::bounded(1);
     let (release_tx, release_rx) = crossbeam_channel::bounded(1);

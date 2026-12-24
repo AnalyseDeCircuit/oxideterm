@@ -1316,6 +1316,14 @@ impl TerminalPane {
     }
 
     fn extract_selection(&self, selection: TerminalSelection, max_bytes: usize) -> Option<String> {
+        Self::extract_selection_from(&self.terminal.lock(), selection, max_bytes)
+    }
+
+    fn extract_selection_from(
+        terminal: &oxideterm_terminal::TerminalSession,
+        selection: TerminalSelection,
+        max_bytes: usize,
+    ) -> Option<String> {
         let (start, end) = selection.normalized();
         let request = GridTextExtractRequest {
             start_line: start.line,
@@ -1331,7 +1339,7 @@ impl TerminalPane {
             },
             max_bytes: Some(max_bytes),
         };
-        match self.terminal.lock().extract_grid_text(request) {
+        match terminal.extract_grid_text(request) {
             GridTextExtractResult::Extracted(text) => Some(text),
             GridTextExtractResult::TooLarge { .. } => None,
         }
@@ -1362,11 +1370,15 @@ impl TerminalPane {
         let query = if skip_query {
             None
         } else {
-            self.extract_selection(selection, MAX_HIGHLIGHT_PATTERN_LENGTH * 4)
-                .map(Zeroizing::new)
-                .filter(|text| text.chars().count() <= MAX_HIGHLIGHT_PATTERN_LENGTH)
-                .filter(|text| !text.trim().is_empty() && !text.contains(['\n', '\r']))
-                .map(Arc::new)
+            Self::extract_selection_from(
+                &*self.try_render_session()?,
+                selection,
+                MAX_HIGHLIGHT_PATTERN_LENGTH * 4,
+            )
+            .map(Zeroizing::new)
+            .filter(|text| text.chars().count() <= MAX_HIGHLIGHT_PATTERN_LENGTH)
+            .filter(|text| !text.trim().is_empty() && !text.contains(['\n', '\r']))
+            .map(Arc::new)
         };
         // The pane owns this transient text; replacing or disabling it zeroizes the last copy.
         self.selection_highlight_cache = Some(SelectionHighlightCache {
@@ -1381,6 +1393,13 @@ impl TerminalPane {
     }
 
     fn free_type_selected_text_candidate(&self) -> Option<String> {
+        self.free_type_selected_text_for(None)
+    }
+
+    fn free_type_selected_text_for(
+        &self,
+        session: Option<&oxideterm_terminal::TerminalSession>,
+    ) -> Option<String> {
         let selection = self.selection.filter(|selection| !selection.is_empty())?;
         let (start, end) = selection.normalized();
         // Free-type command edits only accept single-line input. Reject multiline
@@ -1399,7 +1418,12 @@ impl TerminalPane {
         let text = if snapshot_request_for_selection(&self.snapshot, selection).is_none() {
             selected_text_for_selection(&self.snapshot, selection)
         } else {
-            self.extract_selection(selection, MAX_FREE_TYPE_SELECTION_BYTES)
+            match session {
+                Some(session) => {
+                    Self::extract_selection_from(session, selection, MAX_FREE_TYPE_SELECTION_BYTES)
+                }
+                None => self.extract_selection(selection, MAX_FREE_TYPE_SELECTION_BYTES),
+            }
         }?;
         free_type_selected_text_can_be_command_input(&text).then_some(text)
     }
@@ -2875,14 +2899,19 @@ impl TerminalPane {
     ) -> (bool, bool) {
         // Check cheap mode, input, and target-row guards before inspecting any
         // selection text so opening the context menu never extracts scrollback.
-        if !self.settings.free_type_mode || !self.terminal_accepts_input() || !self.has_selection()
-        {
+        if !self.settings.free_type_mode || !self.has_selection() {
             return (false, false);
         }
         let Some(target) = self.physical_terminal_point(menu.target) else {
             return (false, false);
         };
-        let mode = self.terminal.lock().mode();
+        let Some(terminal) = self.try_render_session() else {
+            return (false, false);
+        };
+        if !self.terminal_accepts_input_with_interactive_state(terminal.is_interactive()) {
+            return (false, false);
+        }
+        let mode = terminal.mode();
         if !free_type_mode_allows_command_edit(
             self.settings.free_type_mode,
             mode,
@@ -2894,7 +2923,7 @@ impl TerminalPane {
         if active_input_cursor_move(&self.snapshot, target, Some(&input_state)).is_none() {
             return (false, false);
         }
-        if self.free_type_selected_text_candidate().is_none() {
+        if self.free_type_selected_text_for(Some(&terminal)).is_none() {
             return (false, false);
         }
         let replace_available =

@@ -198,11 +198,11 @@ impl TerminalPane {
             }
             return;
         }
-        self.move_logical_rows(0);
+        self.capture_long_lines(self.long_line_view.anchor, 0, true);
     }
 
     pub(super) fn move_logical_rows(&mut self, delta: i32) {
-        self.capture_long_lines(self.long_line_view.anchor, delta);
+        self.capture_long_lines(self.long_line_view.anchor, delta, false);
     }
 
     pub(super) fn seek_long_lines(&mut self, line: Option<i32>, delta: i32) {
@@ -214,10 +214,10 @@ impl TerminalPane {
             },
             None => LogicalViewportAnchor::FollowBottom,
         };
-        self.capture_long_lines(anchor, delta);
+        self.capture_long_lines(anchor, delta, false);
     }
 
-    fn capture_long_lines(&mut self, anchor: LogicalViewportAnchor, delta: i32) {
+    fn capture_long_lines(&mut self, anchor: LogicalViewportAnchor, delta: i32, refresh: bool) {
         let request = LogicalViewportRequest {
             anchor,
             logical_row_delta: delta,
@@ -225,7 +225,15 @@ impl TerminalPane {
             first_col: self.long_line_view.preferred_output_col,
             visible_cols: self.snapshot.cols + 2,
         };
-        let mut terminal = self.terminal.lock();
+        let mut terminal = if refresh {
+            let Some(terminal) = self.terminal.try_lock() else {
+                self.render_retry.set(true);
+                return;
+            };
+            terminal
+        } else {
+            self.terminal.lock()
+        };
         let Some(mut view) = terminal.capture_logical_viewport(request) else {
             self.long_line_view.release_search();
             self.long_line_view.viewport = None;

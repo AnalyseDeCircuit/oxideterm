@@ -544,6 +544,8 @@ pub struct TerminalPane {
     cursor_trail: Rc<RefCell<crate::cursor_trail::CursorTrailState>>,
     snapshot: TerminalSnapshot,
     render_mode: TermMode,
+    render_transport: render::RenderTransport,
+    render_retry: std::cell::Cell<bool>,
     snapshot_dirty: bool,
     render_cache_visible: bool,
     snapshot_deferred_since: Option<Instant>,
@@ -1548,6 +1550,8 @@ impl TerminalPane {
             cursor_trail: Rc::default(),
             snapshot,
             render_mode,
+            render_transport: Default::default(),
+            render_retry: Default::default(),
             snapshot_dirty: false,
             render_cache_visible: true,
             snapshot_deferred_since: None,
@@ -2250,6 +2254,10 @@ impl TerminalPane {
     }
 
     fn terminal_autosuggest_candidates(&self) -> Vec<TerminalAutosuggestCandidate> {
+        self.autosuggest_candidates_for(false)
+    }
+
+    fn autosuggest_candidates_for(&self, drawing: bool) -> Vec<TerminalAutosuggestCandidate> {
         let cursor_row_is_active_input = self
             .snapshot
             .lines
@@ -2279,7 +2287,12 @@ impl TerminalPane {
         }
         // Most terminal frames have no active suggestion prompt. Defer both the terminal lock and
         // input-state clone until the pane-local eligibility checks have passed.
-        let (mode, terminal_interactive) = {
+        let (mode, terminal_interactive) = if drawing {
+            let Some(terminal) = self.try_render_session() else {
+                return Vec::new();
+            };
+            (self.render_mode, terminal.is_interactive())
+        } else {
             let terminal = self.terminal.lock();
             (terminal.mode(), terminal.is_interactive())
         };
@@ -2962,6 +2975,7 @@ impl TerminalPane {
             self.kitty_file_transmission = terminal.kitty_file_transmission_control();
         }
         self.terminal = next.clone();
+        self.render_transport = Default::default();
         self.ssh_reconnect_generation = self.ssh_reconnect_generation.wrapping_add(1);
         self.sync_terminal_output_events_enabled();
         self.handle_terminal_event(TerminalEvent::SessionRestarted, cx);
@@ -3025,8 +3039,12 @@ impl TerminalPane {
     }
 
     pub fn ble_status(&self) -> Option<TerminalBleStatus> {
+        self.ble_session_config.as_ref()?;
+        self.ble_status_for(&self.terminal.lock())
+    }
+
+    fn ble_status_for(&self, terminal: &TerminalSession) -> Option<TerminalBleStatus> {
         let config = self.ble_session_config.clone()?;
-        let terminal = self.terminal.lock();
         Some(TerminalBleStatus {
             config,
             lifecycle: terminal.lifecycle(),
@@ -3037,8 +3055,12 @@ impl TerminalPane {
     }
 
     pub fn serial_status(&self) -> Option<TerminalSerialStatus> {
+        self.serial_session_config.as_ref()?;
+        self.serial_status_for(&self.terminal.lock())
+    }
+
+    fn serial_status_for(&self, terminal: &TerminalSession) -> Option<TerminalSerialStatus> {
         let config = self.serial_session_config.clone()?;
-        let terminal = self.terminal.lock();
         Some(TerminalSerialStatus {
             config,
             lifecycle: terminal.lifecycle(),
@@ -3345,9 +3367,13 @@ impl TerminalPane {
     }
 
     pub fn can_open_shell_ide(&self) -> bool {
+        self.can_open_shell_ide_for(&self.terminal.lock())
+    }
+
+    fn can_open_shell_ide_for(&self, terminal: &TerminalSession) -> bool {
         match self.session_kind {
-            TerminalSessionKind::LocalPty => self.terminal.lock().is_interactive(),
-            TerminalSessionKind::SshPty => self
+            TerminalSessionKind::LocalPty => terminal.is_interactive(),
+            TerminalSessionKind::SshPty => terminal
                 .ssh_connection_handle()
                 .is_none_or(|connection| connection.allows_additional_channels()),
             _ => false,

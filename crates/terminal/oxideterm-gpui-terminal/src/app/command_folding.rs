@@ -431,7 +431,7 @@ impl TerminalPane {
                 } else {
                     let display_offset = self.snapshot.scrollback_lines.saturating_sub(physical);
                     let skip = physical.saturating_sub(self.snapshot.scrollback_lines);
-                    self.terminal.lock().snapshot_with_display_offset(
+                    self.try_render_session()?.snapshot_with_display_offset(
                         display_offset,
                         skip + count,
                         Some(&self.snapshot),

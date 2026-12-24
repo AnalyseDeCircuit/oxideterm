@@ -321,6 +321,27 @@ impl TerminalSurfaceHost for TerminalPane {
     }
 }
 
+// Display data only. Commands, input and permission checks still use the live session.
+#[derive(Default)]
+pub(super) struct RenderTransport {
+    tmux: Option<std::sync::Arc<TmuxUiState>>,
+    serial: Option<Box<super::TerminalSerialStatus>>,
+    ble: Option<Box<super::TerminalBleStatus>>,
+    et_reconnecting: bool,
+}
+
+impl TerminalPane {
+    pub(super) fn try_render_session(
+        &self,
+    ) -> Option<parking_lot::MutexGuard<'_, super::TerminalSession>> {
+        let session = self.terminal.try_lock();
+        if session.is_none() {
+            self.render_retry.set(true);
+        }
+        session
+    }
+}
+
 impl Render for TerminalPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.bind_host_window(window, cx);
@@ -329,6 +350,20 @@ impl Render for TerminalPane {
             self.metrics = TerminalMetrics::measure_with_preferences(window, &self.preferences);
             self.metrics_scale_factor_bits = current_scale_bits;
             self.metrics_dirty = false;
+        }
+        let owner = self.terminal.clone();
+        let session = owner.try_lock();
+        self.render_retry.set(session.is_none());
+        if let Some(session) = session.as_deref() {
+            self.render_transport = RenderTransport {
+                tmux: session.tmux_state().map(std::sync::Arc::new),
+                serial: self.serial_status_for(session).map(Box::new),
+                ble: self.ble_status_for(session).map(Box::new),
+                et_reconnecting: self.session_kind() == TerminalSessionKind::Et
+                    && session.et_status().is_some_and(|status| {
+                        status.connection == oxideterm_terminal::EtConnectionStatus::Reconnecting
+                    }),
+            };
         }
         if self.snapshot_dirty && self.is_presented() {
             // Hidden panes keep their emulator state current without copying the full grid. The
@@ -341,8 +376,7 @@ impl Render for TerminalPane {
                 .map_or(std::time::Duration::ZERO, |since| {
                     snapshot_started.duration_since(since)
                 });
-            let next = {
-                let terminal = self.terminal.lock();
+            let next = session.and_then(|terminal| {
                 terminal
                     .try_render_snapshot(&self.snapshot, true)
                     .or_else(|| {
@@ -359,7 +393,7 @@ impl Render for TerminalPane {
                             None
                         }
                     })
-            };
+            });
             #[cfg(feature = "bench")]
             {
                 self.benchmark_backend_snapshot_micros = backend_snapshot_started
@@ -399,6 +433,8 @@ impl Render for TerminalPane {
                 // retry next frame even if the producer stops before releasing the lock.
                 self.snapshot_deferred_since.get_or_insert(snapshot_started);
             }
+        } else {
+            drop(session);
         }
         if self.preferences.show_performance_overlay {
             // Arbitrary background output is not an echo. Measure only the frame
@@ -503,7 +539,7 @@ impl Render for TerminalPane {
             terminal_cursor_shape_for_render(snapshot.cursor_shape, self.preferences.cursor_shape);
         // Mode belongs to the displayed grid; re-reading it would wait for the parser again.
         let terminal_mode = self.render_mode;
-        let tmux_state = self.terminal.lock().tmux_state();
+        let tmux_state = self.render_transport.tmux.clone();
         let tmux_message = tmux_state.as_ref().and_then(|state| {
             (state.message_generation > self.dismissed_tmux_message_generation)
                 .then(|| {
@@ -787,7 +823,7 @@ impl Render for TerminalPane {
         let performance_metrics_enabled =
             performance_metrics_enabled || self.benchmark_performance_metrics_enabled;
         let autosuggest_overlay = {
-            let candidates = self.terminal_autosuggest_candidates();
+            let candidates = self.autosuggest_candidates_for(true);
             (!candidates.is_empty())
                 .then(|| self.render_terminal_autosuggest_overlay(candidates, terminal_top, cx))
         };
@@ -1025,7 +1061,8 @@ impl Render for TerminalPane {
             self.scrollbar_drag.is_some() || self.horizontal_scrollbar_drag.is_some(),
             |pane| pane.child(self.render_scrollbar_drag_capture(cx)),
         );
-        pane.when_some(background_layer, |pane, background| pane.child(background))
+        let pane = pane
+            .when_some(background_layer, |pane, background| pane.child(background))
             .when_some(background_scrim, |pane, scrim| pane.child(scrim))
             .child(
                 TerminalSurface::content(
@@ -1074,19 +1111,13 @@ impl Render for TerminalPane {
                         }),
                 )
             })
-            .when(
-                self.session_kind() == TerminalSessionKind::Et
-                    && self.et_status().is_some_and(|status| {
-                        status.connection == oxideterm_terminal::EtConnectionStatus::Reconnecting
-                    }),
-                |pane| {
-                    pane.child(div().absolute().bottom_3().right_3().child(
-                        self.render_terminal_toolbar_status(
-                            self.preferences.reconnecting_label.clone(),
-                        ),
-                    ))
-                },
-            )
+            .when(self.render_transport.et_reconnecting, |pane| {
+                pane.child(div().absolute().bottom_3().right_3().child(
+                    self.render_terminal_toolbar_status(
+                        self.preferences.reconnecting_label.clone(),
+                    ),
+                ))
+            })
             .when(
                 self.can_reconnect_ssh() || self.ssh_reconnect_pending(),
                 |pane| {
@@ -1186,7 +1217,12 @@ impl Render for TerminalPane {
                         pane.child(self.render_command_mark_actions(mark, cx))
                     })
                 },
-            )
+            );
+        // A menu or toolbar can miss the lock even when the grid is clean.
+        if self.render_retry.get() && self.is_presented() && !self.snapshot_dirty {
+            window.request_animation_frame();
+        }
+        pane
     }
 }
 
@@ -2133,11 +2169,11 @@ impl TerminalPane {
     }
 
     fn render_ble_control_bar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(status) = self.ble_status() else {
+        let Some(status) = self.render_transport.ble.as_deref() else {
             return div().into_any_element();
         };
         let labels = &self.preferences.serial_control_labels;
-        let state_label = ble_connection_label(&status, labels);
+        let state_label = ble_connection_label(status, labels);
         let information_row = div()
             .size_full()
             .flex()
@@ -2240,7 +2276,7 @@ impl TerminalPane {
     }
 
     fn render_serial_control_bar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(status) = self.serial_status() else {
+        let Some(status) = self.render_transport.serial.as_deref() else {
             return div().into_any_element();
         };
         let labels = &self.preferences.serial_control_labels;
@@ -2410,7 +2446,7 @@ impl TerminalPane {
     pub(super) fn terminal_chrome_height(&self) -> f32 {
         if self.is_serial_transport()
             || self.is_ble_transport()
-            || self.terminal.lock().tmux_state().is_some()
+            || self.render_transport.tmux.is_some()
         {
             self.terminal_control_bar_height()
         } else {
@@ -2793,8 +2829,11 @@ impl TerminalPane {
                 (snapshot, px(0.0), viewport_rows)
             };
         }
-        let animated_snapshot =
-            self.smooth_scroll_overscan_snapshot(base_display_offset, requested_rows);
+        let Some(animated_snapshot) =
+            self.smooth_scroll_overscan_snapshot(base_display_offset, requested_rows)
+        else {
+            return (snapshot, px(0.0), viewport_rows);
+        };
         (animated_snapshot, y_offset, viewport_rows)
     }
 
@@ -2802,16 +2841,17 @@ impl TerminalPane {
         &mut self,
         display_offset: usize,
         rows: usize,
-    ) -> TerminalSnapshot {
+    ) -> Option<TerminalSnapshot> {
         if let Some(cached) = &self.smooth_scroll_snapshot_cache
             && cached.source_generation == self.snapshot.generation
             && cached.display_offset == display_offset
             && cached.rows == rows
         {
-            return cached.snapshot.clone();
+            return Some(cached.snapshot.clone());
         }
         let snapshot_started = self.preferences.show_performance_overlay.then(Instant::now);
-        let mut snapshot = self.terminal.lock().snapshot_with_display_offset(
+        let terminal = self.try_render_session()?;
+        let mut snapshot = terminal.snapshot_with_display_offset(
             display_offset,
             rows,
             Some(
@@ -2820,6 +2860,7 @@ impl TerminalPane {
                     .map_or(&self.snapshot, |cached| &cached.snapshot),
             ),
         );
+        drop(terminal);
         // Preserve `line_id` across smooth-scroll overscan frames and `self.snapshot` so
         // `TerminalLayoutCache` and `TerminalTextRunCache` stay warm while scrolling.
         if let Some(cached) = &self.smooth_scroll_snapshot_cache {
@@ -2853,7 +2894,7 @@ impl TerminalPane {
             rows,
             snapshot: snapshot.clone(),
         });
-        snapshot
+        Some(snapshot)
     }
 
     fn set_terminal_context_submenu(
@@ -2984,13 +3025,14 @@ impl TerminalPane {
         } else {
             let (free_type_insert_selection_available, free_type_replace_command_available) =
                 self.free_type_context_command_edit_availability(&menu);
-            let telnet_line_endings = self.terminal.lock().telnet_line_endings();
+            let (telnet_line_endings, can_open_shell_ide) = self.try_render_session()
+                .map(|session| (session.telnet_line_endings(), self.can_open_shell_ide_for(&session)))
+                .unwrap_or_default();
             let labels = &self.preferences.command_selection_labels;
             let long_line_label = labels.long_line_view.clone();
             let copy_edit_label = labels.copy_edit_submenu.clone();
             let commands_label = labels.commands_submenu.clone();
             let session_view_label = labels.session_view_submenu.clone();
-            let can_open_shell_ide = self.can_open_shell_ide();
             let has_link = menu.link.is_some();
 
             let mut label_rows: Vec<(&str, Option<&str>)> = vec![
@@ -5249,12 +5291,12 @@ mod tests {
                 terminal.snapshot()
             };
             pane.snapshot = pane.stamp_snapshot(snapshot);
-            let before = pane.smooth_scroll_overscan_snapshot(0, 5);
+            let before = pane.smooth_scroll_overscan_snapshot(0, 5).unwrap();
             assert_eq!(
                 before.logical_context_for_row(0).unwrap().text.trim_end(),
                 "'abcdefghijklmnopqrstuvwx'"
             );
-            let changed_overscan = pane.smooth_scroll_overscan_snapshot(0, 4);
+            let changed_overscan = pane.smooth_scroll_overscan_snapshot(0, 4).unwrap();
             assert!(std::sync::Arc::ptr_eq(
                 &before.logical_context[0].text,
                 &changed_overscan.logical_context[0].text,
@@ -5265,7 +5307,7 @@ mod tests {
                 terminal.snapshot()
             };
             pane.snapshot = pane.stamp_snapshot(snapshot);
-            let after = pane.smooth_scroll_overscan_snapshot(0, 4);
+            let after = pane.smooth_scroll_overscan_snapshot(0, 4).unwrap();
             assert_eq!(after.lines[0].text(), before.lines[0].text());
             assert_eq!(
                 after.logical_context_for_row(0).unwrap().text.trim_end(),
@@ -5298,7 +5340,7 @@ mod tests {
                 .collect::<Vec<_>>();
             assert!(bottom_ids.iter().all(|id| *id != 0));
 
-            let overscan = pane.smooth_scroll_overscan_snapshot(1, 5);
+            let overscan = pane.smooth_scroll_overscan_snapshot(1, 5).unwrap();
             assert!(overscan.lines.iter().all(|row| row.line_id != 0));
             assert_eq!(
                 overscan
