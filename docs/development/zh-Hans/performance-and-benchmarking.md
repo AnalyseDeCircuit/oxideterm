@@ -27,6 +27,17 @@ cargo bench --locked -p oxideterm-gpui-terminal --features bench --bench termina
 
 ## 终端基准测试负载
 
+本地命令大量输出时，可以分别测量真实 PTY 接收和整屏替换的成本：
+
+```sh
+cargo bench --locked -p oxideterm-terminal --features bench --bench session_turns -- pty-stream 100
+cargo bench --locked -p oxideterm-gpui-terminal --features bench --bench terminal_render -- terminal_full_replacement --noplot --sample-size 10 --warm-up-time 1 --measurement-time 1
+```
+
+在 Unix 上，`pty-stream` 使用同一个 120×40 的真实 PTY，保留 10,000 行历史，每类样本约 100 MiB。计时包含生产者、传输、解析和最终快照，不含绘制。它会核对实际字节数和网格中的结束标记。样本按完整批次发送，计算吞吐量以实际字节数为准。
+
+`terminal_full_replacement` 使用原生文本系统和无头渲染器。每次更新都用带颜色和不同编号的日志行填满实际视口。对比时先确认输出的网格尺寸一致，再分别看快照、布局、场景构建和 GPU 耗时。每次只滚动八行的流式基准是另一种负载。
+
 [`benchmark/`](../../../benchmark/README.md) 提供可复现的终端输出负载，涵盖纯文本、ANSI 样式变化、Unicode 和长控制序列。在 OxideTerm 终端窗格中运行完整负载：
 
 ```sh

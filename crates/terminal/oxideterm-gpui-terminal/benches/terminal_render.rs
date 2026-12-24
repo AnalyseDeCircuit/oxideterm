@@ -662,6 +662,41 @@ fn benchmark_internal_text(cx: &mut BenchAppContext<'_, '_>, sample: &str) {
                 .into_bytes()
         })
         .collect::<Vec<_>>();
+    profile_output_frames(cx, terminal, grid, chunks);
+}
+
+fn terminal_full_replacement(c: &mut criterion::Criterion<gpui::BenchMeasurement>) {
+    benchmark_native_text(c, "terminal_full_replacement", |cx| {
+        let terminal = benchmark_terminal(cx, true);
+        let (cols, rows) = benchmark_grid_size(cx, &terminal);
+        eprintln!("full replacement: {cols}x{rows}");
+        // No accidental wrapping or fixture construction inside the timed loop.
+        let chunks = (0..128)
+            .map(|frame| {
+                let mut chunk = Vec::new();
+                for row in 0..rows {
+                    let prefix = format!("{frame:03}:{row:03} ");
+                    let body = "worker api-01 GET /users status=200 elapsed=17ms "
+                        .repeat(cols.div_ceil(40));
+                    chunk.extend_from_slice(b"\x1b[32m");
+                    chunk.extend_from_slice(&prefix.as_bytes()[..prefix.len().min(cols)]);
+                    chunk.extend_from_slice(b"\x1b[0m");
+                    chunk.extend_from_slice(&body.as_bytes()[..cols.saturating_sub(prefix.len())]);
+                    chunk.extend_from_slice(b"\r\n");
+                }
+                chunk
+            })
+            .collect();
+        profile_output_frames(cx, terminal, (cols, rows), chunks);
+    });
+}
+
+fn profile_output_frames(
+    cx: &mut BenchAppContext<'_, '_>,
+    terminal: Entity<TerminalPane>,
+    grid: (usize, usize),
+    chunks: Vec<Vec<u8>>,
+) {
     // Resolve this workload's fonts and first glyphs outside the measured loop;
     // otherwise italic/CJK font discovery is mixed into steady drawing costs.
     terminal.update(cx, |terminal, cx| {
@@ -1104,6 +1139,7 @@ gpui::bench_group!(
     terminal_incremental_sparse,
     terminal_incremental_semantic_warm,
     terminal_incremental_semantic_stream,
+    terminal_full_replacement,
     terminal_internal_plain,
     terminal_internal_styled,
     terminal_internal_unicode,

@@ -319,11 +319,125 @@ done"#;
     }
 }
 
+// Run with "pty-stream 100" (MiB per corpus). The producer is this binary
+// in a real PTY. Wait for parsed markers, not just completion of write(2).
+#[cfg(unix)]
+const CORPORA: &[(&str, &str)] = &[
+    (
+        "ascii",
+        "INFO worker request processed result=ok latency=12ms count=1024\r\n",
+    ),
+    (
+        "ansi",
+        "\x1b[32m12:34:56 INFO\x1b[0m worker \x1b[36mapi-01\x1b[0m request status=200\r\n",
+    ),
+    (
+        "utf8",
+        "12:34:56 résultat: Ελληνικά Пример العربية e\u{301} 🌐 response=200\r\n",
+    ),
+    (
+        "cjk",
+        "[INFO] 服务器 web-01 已连接，延迟 12ms，CPU 使用率 38%\r\n",
+    ),
+];
+
+#[cfg(unix)]
+fn pty_stream(mib: usize, producer: bool) {
+    use oxideterm_terminal::{LocalCommand, LocalPtyConfig, LocalPtySession};
+    use std::io::Write;
+    assert!((1..=1024).contains(&mib));
+    let total = mib * 1024 * 1024;
+    if producer {
+        assert!(
+            std::process::Command::new("stty")
+                .args(["-echo", "-onlcr"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let mut out = std::io::stdout().lock();
+        for (name, line) in CORPORA {
+            let chunk = line.repeat(512);
+            out.write_all(b"READY\r\n").unwrap();
+            out.flush().unwrap();
+            assert!(std::io::stdin().read_line(&mut String::new()).unwrap() > 0);
+            for _ in 0..total.div_ceil(chunk.len()) {
+                out.write_all(chunk.as_bytes()).unwrap();
+            }
+            write!(out, "END:{name}\r\n").unwrap();
+        }
+        out.flush().unwrap();
+        let _ = std::io::stdin().read_line(&mut String::new());
+        return;
+    }
+    let mut term = LocalPtySession::spawn_with_config_graphics_and_encoding(
+        120,
+        40,
+        LocalPtyConfig {
+            command: Some(LocalCommand {
+                program: std::env::current_exe().unwrap(),
+                args: zeroize::Zeroizing::new(vec!["pty-producer".into(), mib.to_string()]),
+            }),
+            ..Default::default()
+        },
+        GraphicsOptions::default(),
+        TerminalEncoding::Utf8,
+        10_000,
+    )
+    .unwrap();
+    let mut drain = |count: usize, marker: &str, trigger: bool| {
+        let start = Instant::now();
+        if trigger {
+            term.write_text("go\n").unwrap();
+        }
+        let mut bytes = 0;
+        while bytes < count {
+            let n = term
+                .drain_output_with_budget(TerminalDrainBudget::unlimited())
+                .drained_bytes;
+            bytes += n;
+            term.take_events();
+            assert!(
+                start.elapsed() < Duration::from_secs(120),
+                "stalled at {bytes}/{count}"
+            );
+            if n == 0 {
+                std::thread::sleep(Duration::from_micros(100));
+            }
+        }
+        assert_eq!(bytes, count);
+        assert!(
+            term.snapshot()
+                .lines
+                .iter()
+                .any(|row| row.text().trim_end() == marker)
+        );
+        start.elapsed()
+    };
+    drain(7, "READY", false);
+    for (index, (name, line)) in CORPORA.iter().enumerate() {
+        let chunk = line.len() * 512;
+        let bytes = total.div_ceil(chunk) * chunk;
+        let marker = format!("END:{name}");
+        let ready = if index + 1 < CORPORA.len() { 7 } else { 0 };
+        let elapsed = drain(bytes + marker.len() + 2 + ready, &marker, true);
+        println!(
+            "pty {name} {bytes} bytes {:.2} MiB/s",
+            bytes as f64 / 1048576.0 / elapsed.as_secs_f64()
+        );
+    }
+    term.shutdown();
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let mode = args.next();
     let count = args.next().and_then(|s| s.parse().ok()).unwrap_or(1);
     match mode.as_deref() {
+        #[cfg(unix)]
+        Some("pty-stream" | "pty-producer") => {
+            return pty_stream(count, mode.as_deref() == Some("pty-producer"));
+        }
         Some("idle-ssh") => return idle_ssh(count),
         #[cfg(target_os = "macos")]
         Some("local") => return local(count),

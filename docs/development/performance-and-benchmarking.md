@@ -27,6 +27,17 @@ Both runs need access to the same Criterion baseline. Keep the workload, sample 
 
 ## Terminal Benchmark Workloads
 
+For a slow local command, distinguish PTY delivery from drawing a completely new screen:
+
+```sh
+cargo bench --locked -p oxideterm-terminal --features bench --bench session_turns -- pty-stream 100
+cargo bench --locked -p oxideterm-gpui-terminal --features bench --bench terminal_render -- terminal_full_replacement --noplot --sample-size 10 --warm-up-time 1 --measurement-time 1
+```
+
+On Unix, `pty-stream` sends about 100 MiB **per corpus** through one real 120×40 PTY with 10,000 scrollback rows. It checks the drained byte count and the final marker in the grid. The stopwatch includes the producer, transport, parsing and final snapshot, but no drawing. Use the reported byte counts; each corpus ends at a complete batch boundary.
+
+`terminal_full_replacement` uses native text and the headless renderer. Each update replaces the settled viewport with distinct, styled log rows. Compare the reported grid dimensions, snapshot, layout, scene and GPU timings against the same fixture. The eight-line streaming benchmark is a different workload.
+
 [`benchmark/`](../../benchmark/README.md) contains reproducible terminal-output workloads for plain text, ANSI style changes, Unicode, and long control sequences. Run the complete workload in an OxideTerm terminal pane:
 
 ```sh
