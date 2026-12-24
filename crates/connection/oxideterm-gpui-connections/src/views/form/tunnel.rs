@@ -3,12 +3,7 @@
 
 use super::*;
 use gpui::{AnimationExt, StatefulInteractiveElement};
-use oxideterm_gpui_ui::{
-    Scrollbar, ScrollbarAxis,
-    button::button_with,
-    modal::{TauriBackdropRole, staged_overlay_root, staged_overlay_scrim},
-    tabular_nums_features,
-};
+use oxideterm_gpui_ui::{Scrollbar, ScrollbarAxis, button::button_with, tabular_nums_features};
 
 const TUNNEL_FLOW_WIRE_WIDTH: f32 = 136.0;
 const TUNNEL_FLOW_PULSE_WIDTH: f32 = 24.0;
@@ -410,7 +405,7 @@ impl ConnectionFormView {
         &self,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<Div> {
         let form = self.environment.tunnel.as_ref()?;
         let theme = self.tokens.ui;
         let modal_max_height = f32::from(window.viewport_size().height)
@@ -671,14 +666,8 @@ impl ConnectionFormView {
         }
 
         let scroll = self.selectable_text_scroll_handle("ssh-tunnel-form-scroll");
-        let dialog = modal_container(&self.tokens)
-            .bg(rgb(theme.bg_elevated))
-            .overflow_hidden()
-            .w(px(modal_width))
-            .h(px(studio_height))
-            .flex()
-            .flex_col()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        let dialog = self
+            .studio_dialog(modal_width, Some(studio_height), modal_max_height)
             .child(self.render_studio_top_chrome(
                 self.i18n.t("ssh_tunnel.title"),
                 Some(self.i18n.t("ssh_tunnel.description")),
@@ -789,23 +778,6 @@ impl ConnectionFormView {
                         ),
                     ),
             );
-        Some(
-            staged_overlay_root()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, window, cx| {
-                        this.request(FormAction::CloseTunnel, Some(window), cx);
-                        cx.stop_propagation();
-                    }),
-                )
-                .child(staged_overlay_scrim(
-                    &self.tokens,
-                    "ssh-tunnel-form-scrim",
-                    TauriBackdropRole::Dialog,
-                    true,
-                ))
-                .child(dialog)
-                .into_any_element(),
-        )
+        Some(dialog)
     }
 }

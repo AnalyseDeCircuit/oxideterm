@@ -231,15 +231,9 @@ impl ConnectionFormView {
         &self,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let Some(form) = self
-            .connection_form_state(cx)
-            .form
-            .as_ref()
-            .map(ConnectionFormModalSnapshot::from_form)
-        else {
-            return div().into_any_element();
-        };
+    ) -> Option<Div> {
+        let form =
+            ConnectionFormModalSnapshot::from_form(self.connection_form_state(cx).form.as_ref()?);
         if form.gssapi_enabled && form.gssapi_credentials_available.is_none() {
             self.ensure_kerberos_credentials_availability(cx);
         }
@@ -532,8 +526,6 @@ impl ConnectionFormView {
             || !(has_required_fields
                 || (ble_mode && form.ble_profile_id.is_some())
                 || (container_mode && form.container_profile_saved));
-        let form_visible = self.connection_form_state(cx).presence.phase()
-            == oxideterm_gpui_ui::motion::ExitPhase::Visible;
         let viewport_margin = composer::studio_viewport_margin(window);
         let (modal_width, studio_fixed_height) = if drill_down_mode {
             let max_w = (f32::from(window.viewport_size().width) - viewport_margin * 2.0).max(0.0);
@@ -559,23 +551,6 @@ impl ConnectionFormView {
             &self.tokens,
             shows_transport_selector,
         );
-        let light = theme.is_light();
-        let modal_shadows = vec![
-            gpui::BoxShadow {
-                color: rgba(if light { 0x00000018 } else { 0x00000066 }).into(),
-                offset: point(px(0.0), px(20.0)),
-                blur_radius: px(44.0),
-                spread_radius: px(-8.0),
-                inset: false,
-            },
-            gpui::BoxShadow {
-                color: rgba(if light { 0x0000000c } else { 0x00000038 }).into(),
-                offset: point(px(0.0), px(4.0)),
-                blur_radius: px(12.0),
-                spread_radius: px(-2.0),
-                inset: false,
-            },
-        ];
         let uses_ssh_summary_navigation = ssh_submission_mode
             && !prompt_mode
             && !drill_down_mode
@@ -741,42 +716,8 @@ impl ConnectionFormView {
                 )
                 .into_any_element()
         });
-        // A long scrolling form uses an opaque theme surface: underlying text
-        // must not bleed through, and live backdrop blur would add GPU work
-        // to every scroll frame.
-        oxideterm_gpui_ui::modal::staged_overlay_root()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _event, window, cx| {
-                    // Tauri NewConnectionModal is a Radix Dialog; overlay
-                    // pointer-down calls onOpenChange(false), which closes and
-                    // restores focus to the active pane in native.
-                    this.close_new_connection_form(window, cx);
-                    cx.stop_propagation();
-                }),
-            )
-            .child(oxideterm_gpui_ui::modal::staged_overlay_scrim(
-                &self.tokens,
-                "new-connection-form-scrim",
-                oxideterm_gpui_ui::modal::TauriBackdropRole::Dialog,
-                true,
-            ))
-            .child(
-                oxideterm_gpui_ui::motion::form_transition(
-                    &self.tokens,
-                    "new-connection-form-enter",
-                    modal_container(&self.tokens)
-                .bg(rgb(theme.bg_elevated))
-                .shadow(modal_shadows)
-                .overflow_hidden()
-                .w(px(modal_width))
-                .when_some(studio_fixed_height, |container, h| container.h(px(h)))
-                .max_h(px(modal_max_height))
-                .flex()
-                .flex_col()
-                .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
-                    cx.stop_propagation();
-                })
+        Some(
+            self.studio_dialog(modal_width, studio_fixed_height, modal_max_height)
                 .child(self.render_studio_top_chrome(
                     title,
                     Some(description),
@@ -2242,27 +2183,7 @@ impl ConnectionFormView {
                         .when_some(left_cluster, |footer, left| footer.child(left))
                         .child(right_cluster)
                 }),
-                    form_visible,
-                ),
         )
-        .when(!form_visible, |backdrop| {
-            // The exiting payload remains mounted only for painting; this top
-            // event shield prevents stale form actions during delayed cleanup.
-            backdrop.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .bottom_0()
-                    .occlude()
-                    .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
-                        cx.stop_propagation();
-                    })
-                    .on_scroll(|_event, _window, cx| cx.stop_propagation()),
-            )
-        })
-        .into_any_element()
     }
 
     #[cfg(target_family = "wasm")]

@@ -168,15 +168,9 @@ impl ConnectionFormView {
         window: &Window,
         shows_transport_selector: bool,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let Some(form) = self
-            .connection_form_state(cx)
-            .form
-            .as_ref()
-            .map(StandaloneSftpModalSnapshot::from_form)
-        else {
-            return div().into_any_element();
-        };
+    ) -> Option<Div> {
+        let form =
+            StandaloneSftpModalSnapshot::from_form(self.connection_form_state(cx).form.as_ref()?);
         if (form.gssapi_enabled || form.secondary_gssapi_enabled)
             && form.gssapi_credentials_available.is_none()
         {
@@ -192,8 +186,6 @@ impl ConnectionFormView {
             shows_transport_selector,
             modal_max_height,
         );
-        let form_visible = self.connection_form_state(cx).presence.phase()
-            == oxideterm_gpui_ui::motion::ExitPhase::Visible;
         let primary_complete = !form.host.trim().is_empty()
             && !form.username.trim().is_empty()
             && form.port.trim().parse::<u16>().is_ok_and(|port| port > 0)
@@ -350,37 +342,8 @@ impl ConnectionFormView {
 
         let fields_scroll = self.selectable_text_scroll_handle("standalone-sftp-form-scroll");
 
-        oxideterm_gpui_ui::modal::staged_overlay_root()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _event, window, cx| {
-                    this.close_new_connection_form(window, cx);
-                    cx.stop_propagation();
-                }),
-            )
-            .child(oxideterm_gpui_ui::modal::staged_overlay_scrim(
-                &self.tokens,
-                "new-connection-form-scrim",
-                oxideterm_gpui_ui::modal::TauriBackdropRole::Dialog,
-                true,
-            ))
-            .child(oxideterm_gpui_ui::motion::form_transition(
-                &self.tokens,
-                "new-connection-form-enter",
-                oxideterm_gpui_ui::theme_overlay_surface_shadow(
-                    modal_container(&self.tokens),
-                    &self.tokens,
-                )
-                .bg(rgb(theme.bg_elevated))
-                .overflow_hidden()
-                .w(px(modal_width))
-                .h(px(studio_height))
-                .max_h(px(modal_max_height))
-                .flex()
-                .flex_col()
-                .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
-                    cx.stop_propagation();
-                })
+        Some(
+            self.studio_dialog(modal_width, Some(studio_height), modal_max_height)
                 .child(self.render_studio_top_chrome(
                     title,
                     Some(self.i18n.t("sftp.standalone.form_description")),
@@ -512,9 +475,7 @@ impl ConnectionFormView {
                         })
                         .child(right_cluster)
                 }),
-                form_visible,
-            ))
-            .into_any_element()
+        )
     }
 
     fn standalone_sftp_endpoint_summary(host: &str, username: &str, port: &str) -> (String, bool) {

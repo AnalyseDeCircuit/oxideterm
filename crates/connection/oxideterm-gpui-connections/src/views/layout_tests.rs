@@ -77,6 +77,79 @@ fn browser_studio_switches_between_available_protocols(cx: &mut gpui::TestAppCon
 }
 
 #[gpui::test]
+fn studio_switches_protocols_without_replaying_the_backdrop_or_dialog(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::views::{PortableConnectionFormEnvironment, PortableConnectionFormView};
+
+    let mut tokens = oxideterm_theme::default_tokens();
+    tokens.apply_motion(oxideterm_theme::UiMotionProfile::Normal);
+    let (view, window) = cx.add_window_view(|_, cx| {
+        let env = PortableConnectionFormEnvironment::new(ConnectionsEnvironment {
+            tokens,
+            i18n: I18n::new(Locale::En),
+        });
+        PortableConnectionFormView::new(NewConnectionTransport::Ssh, env, cx)
+    });
+    window.simulate_resize(gpui::size(px(1280.), px(1000.)));
+    window.update(|w, cx| w.draw(cx).clear(cx));
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    let check_frame = |window: &mut gpui::VisualTestContext| {
+        window.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            let viewport = w.viewport_size().scale(w.scale_factor());
+            let quads = w.painted_quads();
+            let scrim = gpui::Hsla::from(oxideterm_gpui_ui::modal::dialog_backdrop_color());
+            assert!(
+                quads.iter().any(|q| {
+                    q.bounds.size == viewport && q.background.as_solid() == Some(scrim)
+                }),
+                "the workspace should stay dimmed"
+            );
+            let surface = gpui::Hsla::from(gpui::rgb(tokens.ui.bg_elevated));
+            assert!(
+                quads.iter().any(|q| {
+                    q.bounds.size.width / viewport.width > 0.5
+                        && q.bounds.size.height / viewport.height > 0.5
+                        && q.background.as_solid() == Some(surface)
+                }),
+                "the studio should stay opaque"
+            );
+        });
+    };
+    check_frame(window);
+    // Inspect the first frame after each click, before another spring can settle.
+    for (selector, transport) in [
+        ("new-connection-transport-Tunnel", None),
+        (
+            "new-connection-transport-StandaloneSftp",
+            Some(NewConnectionTransport::StandaloneSftp),
+        ),
+        ("new-connection-transport-Tunnel", None),
+        (
+            "new-connection-transport-Ssh",
+            Some(NewConnectionTransport::Ssh),
+        ),
+    ] {
+        let row = window.debug_bounds(selector).unwrap();
+        window.simulate_click(row.center(), gpui::Modifiers::default());
+        check_frame(window);
+        view.read_with(window, |view, app| {
+            let form = view.form(app).unwrap();
+            if let Some(transport) = transport {
+                assert_eq!(form.transport, transport);
+                // Tunnel drafts also default to SSH; the transport alone cannot prove exit.
+                assert_eq!(form.tunnel_target_host, "");
+            } else {
+                assert_eq!(form.tunnel_target_host, "127.0.0.1");
+            }
+        });
+    }
+}
+
+#[gpui::test]
 fn portable_catalog_duplicate_submits_a_new_ssh_profile_without_connecting(
     cx: &mut gpui::TestAppContext,
 ) {
