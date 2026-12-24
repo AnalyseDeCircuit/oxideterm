@@ -203,6 +203,7 @@ pub fn resolve_chat_embedding_api_key<'a>(
 pub async fn embed_texts(
     provider: &AiProviderView,
     api_key: Option<&SharedAiProviderKey>,
+    custom_headers: Option<&crate::SharedAiProviderHeaders>,
     model: &str,
     texts: Vec<String>,
 ) -> Result<Vec<Vec<f32>>> {
@@ -212,34 +213,36 @@ pub async fn embed_texts(
     // This is the single outbound boundary for document chunks and search
     // queries. Consume and clear each raw allocation before provider dispatch.
     let texts = sanitize_embedding_texts(texts);
-    dispatch_sanitized_embeddings(provider, api_key, model, texts).await
+    dispatch_sanitized_embeddings(provider, api_key, custom_headers, model, texts).await
 }
 
 #[cfg(not(target_family = "wasm"))]
 pub async fn embed_query_text(
     provider: &AiProviderView,
     api_key: Option<&SharedAiProviderKey>,
+    custom_headers: Option<&crate::SharedAiProviderHeaders>,
     model: &str,
     query: &str,
 ) -> Result<Vec<Vec<f32>>> {
     // A query remains borrowed by the local keyword search, so sanitize it
     // directly at this boundary without first cloning the raw query.
     let texts = sanitize_embedding_query(query);
-    dispatch_sanitized_embeddings(provider, api_key, model, texts).await
+    dispatch_sanitized_embeddings(provider, api_key, custom_headers, model, texts).await
 }
 
 #[cfg(not(target_family = "wasm"))]
 async fn dispatch_sanitized_embeddings(
     provider: &AiProviderView,
     api_key: Option<&SharedAiProviderKey>,
+    custom_headers: Option<&crate::SharedAiProviderHeaders>,
     model: &str,
     texts: Vec<String>,
 ) -> Result<Vec<Vec<f32>>> {
     match provider.provider_type.as_str() {
         "openai" | "openai_compatible" => {
-            embed_openai_compatible(provider, api_key, model, texts).await
+            embed_openai_compatible(provider, api_key, custom_headers, model, texts).await
         }
-        "ollama" => embed_ollama(provider, api_key, model, texts).await,
+        "ollama" => embed_ollama(provider, api_key, custom_headers, model, texts).await,
         provider_type => Err(anyhow!(
             "unsupported embedding provider type: {provider_type}"
         )),
@@ -299,10 +302,11 @@ fn ai_embedding_reason(
 async fn embed_openai_compatible(
     provider: &AiProviderView,
     api_key: Option<&SharedAiProviderKey>,
+    custom_headers: Option<&crate::SharedAiProviderHeaders>,
     model: &str,
     texts: Vec<String>,
 ) -> Result<Vec<Vec<f32>>> {
-    let client = crate::provider_proxy::client(Some(&provider.id)).await?;
+    let client = crate::provider_proxy::client(Some(&provider.id), custom_headers).await?;
     let base_url = &provider.base_url;
     let url = format!("{}/embeddings", base_url.trim_end_matches('/'));
     let mut request = client
@@ -313,6 +317,7 @@ async fn embed_openai_compatible(
     if let Some(api_key) = api_key.as_ref().filter(|key| !key.is_empty()) {
         request = request.bearer_auth(api_key.as_str());
     }
+    let request = crate::provider_headers::apply_custom_headers(request, custom_headers)?;
     let response = request.send().await.map_err(|error| {
         anyhow!(
             "failed to connect to embedding provider: {}",
@@ -335,10 +340,11 @@ async fn embed_openai_compatible(
 async fn embed_ollama(
     provider: &AiProviderView,
     api_key: Option<&SharedAiProviderKey>,
+    custom_headers: Option<&crate::SharedAiProviderHeaders>,
     model: &str,
     texts: Vec<String>,
 ) -> Result<Vec<Vec<f32>>> {
-    let client = crate::provider_proxy::client(Some(&provider.id)).await?;
+    let client = crate::provider_proxy::client(Some(&provider.id), custom_headers).await?;
     let base_url = &provider.base_url;
     let url = format!("{}/api/embed", base_url.trim_end_matches('/'));
     let mut request = client
@@ -349,6 +355,7 @@ async fn embed_ollama(
     if let Some(api_key) = api_key.as_ref().filter(|key| !key.is_empty()) {
         request = request.bearer_auth(api_key.as_str());
     }
+    let request = crate::provider_headers::apply_custom_headers(request, custom_headers)?;
     let response = request.send().await.map_err(|error| {
         anyhow!(
             "failed to connect to Ollama embedding endpoint: {}",

@@ -1544,6 +1544,7 @@
       "browser_key_present": "In dieser Sitzung verfügbar.",
       "browser_privacy": "Der Browser sendet Chatnachrichten an den gewählten Anbieter. API-Schlüssel bleiben im Arbeitsspeicher und werden beim Neuladen oder Schließen der Seite gelöscht.",
       "api_key_stored": "Sicher im System-Schlüsselbund gespeichert.",
+      "custom_headers_hint": "Header-Werte werden im lokalen Schlüsselspeicher gesichert und niemals im Klartext in den Einstellungen gespeichert.",
       "api_key_missing": "API-Schlüssel fehlt.",
       "remove": "Entfernen",
       "remove_confirm": "API-Schlüssel entfernen?",

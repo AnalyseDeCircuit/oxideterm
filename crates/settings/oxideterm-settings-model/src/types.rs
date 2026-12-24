@@ -334,6 +334,8 @@ pub enum SettingsInput {
     AiProviderName(usize),
     AiProviderBaseUrl(usize),
     AiProviderNewModel(usize),
+    AiProviderNewHeaderKey(usize),
+    AiProviderNewHeaderValue(usize),
     AiProxyHost(usize),
     AiProxyPort(usize),
     AiProxyUsername(usize),
@@ -837,6 +839,8 @@ impl SettingsInput {
             Self::AiProviderName(index) => 20_000 + index as u64 * 4,
             Self::AiProviderBaseUrl(index) => 20_001 + index as u64 * 4,
             Self::AiProviderNewModel(index) => 20_002 + index as u64 * 4,
+            Self::AiProviderNewHeaderKey(index) => (2 << 48) + index as u64 * 2,
+            Self::AiProviderNewHeaderValue(index) => (2 << 48) + index as u64 * 2 + 1,
             Self::AiProxyHost(index) => 1_100_000 + index as u64 * 5,
             Self::AiProxyPort(index) => 1_100_001 + index as u64 * 5,
             Self::AiProxyUsername(index) => 1_100_002 + index as u64 * 5,
@@ -932,6 +936,7 @@ impl SettingsInput {
             self,
             Self::AiProxyPassword(_)
                 | Self::AiProviderApiKey(_)
+                | Self::AiProviderNewHeaderValue(_)
                 | Self::DiscoverySecret(_)
                 | Self::AiMcpAuthToken
                 | Self::CloudSyncToken
@@ -1115,6 +1120,8 @@ mod tests {
     #[test]
     fn secret_inputs_are_categorized_in_the_model_layer() {
         assert!(SettingsInput::AiProviderApiKey(0).is_secret());
+        assert!(SettingsInput::AiProviderNewHeaderValue(0).is_secret());
+        assert!(!SettingsInput::AiProviderNewHeaderKey(0).is_secret());
         assert!(SettingsInput::CloudSyncSecretAccessKey.is_secret());
         assert!(SettingsInput::PortableCurrentPassword.is_secret());
         assert!(SettingsInput::PortableNewPassword.is_secret());

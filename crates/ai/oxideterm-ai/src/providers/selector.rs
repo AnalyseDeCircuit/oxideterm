@@ -112,17 +112,21 @@ pub async fn check_model_selector_provider_online(
     provider_id: &str,
     base_url: &str,
     endpoint: &str,
+    custom_headers: Option<&crate::SharedAiProviderHeaders>,
 ) -> bool {
     let base = base_url.trim().trim_end_matches('/');
     if base.is_empty() || endpoint.trim().is_empty() {
         return false;
     }
 
-    let Ok(client) = crate::provider_proxy::client(Some(provider_id)).await else {
+    let Ok(client) = crate::provider_proxy::client(Some(provider_id), custom_headers).await else {
         return false;
     };
-    client
-        .get(format!("{base}{endpoint}"))
+    let request = client.get(format!("{base}{endpoint}"));
+    let Ok(request) = crate::provider_headers::apply_custom_headers(request, custom_headers) else {
+        return false;
+    };
+    request
         .timeout(MODEL_SELECTOR_ONLINE_TIMEOUT)
         .send()
         .await
@@ -135,8 +139,9 @@ pub async fn check_openai_compatible_model_selector_provider_online(
     provider_id: &str,
     base_url: &str,
     api_key: Option<Zeroizing<String>>,
+    custom_headers: Option<&crate::SharedAiProviderHeaders>,
 ) -> bool {
-    let Ok(client) = crate::provider_proxy::client(Some(provider_id)).await else {
+    let Ok(client) = crate::provider_proxy::client(Some(provider_id), custom_headers).await else {
         return false;
     };
     // Keep selector readiness aligned with model discovery: both use the same optional
@@ -147,6 +152,7 @@ pub async fn check_openai_compatible_model_selector_provider_online(
         base_url,
         "/models",
         api_key.as_ref(),
+        custom_headers,
         "OpenAI-compatible model selector probe",
     )
     .await
@@ -203,6 +209,7 @@ mod tests {
                 "selector-test",
                 &base_url,
                 Some(Zeroizing::new("selector-test-key".to_string())),
+                None,
             )
             .await
         );
@@ -210,7 +217,8 @@ mod tests {
             !check_openai_compatible_model_selector_provider_online(
                 "selector-test",
                 &base_url,
-                None
+                None,
+                None,
             )
             .await
         );

@@ -1544,6 +1544,7 @@
       "browser_key_present": "Disponible en esta sesión.",
       "browser_privacy": "El navegador envía los mensajes al proveedor que elijas. Las claves API solo se guardan en memoria y se borran al recargar o cerrar la página.",
       "api_key_stored": "Almacenada de forma segura en el llavero del sistema.",
+      "custom_headers_hint": "Los valores de las cabeceras se guardan en el almacén de claves local y nunca en texto plano en la configuración.",
       "api_key_missing": "Falta la clave API.",
       "remove": "Eliminar",
       "remove_confirm": "¿Eliminar clave API?",

@@ -218,6 +218,7 @@ impl AiWorkspaceEntity {
                 models,
                 enabled: agent.enabled,
                 custom: false,
+                custom_header_names: Vec::new(),
             }
         }));
         providers
@@ -433,6 +434,7 @@ mod model_selector_status_signature_tests {
             models: vec!["model-a".to_string()],
             enabled,
             custom: false,
+            custom_header_names: Vec::new(),
         }
     }
 

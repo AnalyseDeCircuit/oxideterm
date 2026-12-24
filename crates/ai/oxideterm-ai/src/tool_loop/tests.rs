@@ -17,6 +17,58 @@ mod agent_loop_tests {
         }
     }
 
+    #[tokio::test]
+    async fn child_provider_switch_drops_parent_headers() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut services = services(temp.path());
+        services.ai_key_store = crate::key_store::tests::cached_provider_store("child");
+        services.ai_providers.push(json!({
+            "id":"child", "type":"ollama", "models":["queued-model"]
+        }));
+        let mut config = loop_test_chat_config();
+        config.custom_header_names = vec!["X-Tenant-Id".into()];
+        config.custom_headers = Some(crate::SharedAiProviderHeaders::new(vec![(
+            "X-Tenant-Id".into(),
+            zeroize::Zeroizing::new("parent-only".into()),
+        )]));
+        services.agent_model_limits.insert(
+            ("child".into(), config.model.clone()),
+            (8192, None, "auto".into()),
+        );
+        let runtime = crate::agent::AgentRuntime::new(2);
+        let parent = runtime.create_group(
+            "conversation".into(),
+            AgentModel {
+                provider_id: config.provider_id.clone().unwrap(),
+                model: config.model.clone(),
+            },
+            Default::default(),
+            8,
+        );
+        let child = runtime
+            .delegate(
+                &parent,
+                crate::agent::AgentText::new("Inspect"),
+                crate::agent::AgentText::new("Review the configuration"),
+                Default::default(),
+                Some(AgentModel {
+                    provider_id: "child".into(),
+                    model: config.model.clone(),
+                }),
+            )
+            .unwrap();
+        let mut agent = AgentExecution::new(runtime, child, Default::default()).unwrap();
+        let mut state = AiModelRuntimeState {
+            context_window: 4096,
+        };
+        configure_ai_child_model(&mut agent, &mut config, &mut state, &services)
+            .await
+            .unwrap();
+        assert_eq!(config.provider_id.as_deref(), Some("child"));
+        assert!(config.custom_header_names.is_empty());
+        assert!(config.custom_headers.is_none());
+    }
+
     async fn model_server(
         responses: Vec<(u16, Value)>,
     ) -> (String, tokio::task::JoinHandle<Vec<Value>>) {
@@ -1457,6 +1509,8 @@ fn loop_test_chat_config() -> crate::AiChatStreamConfig {
         base_url: String::new(),
         model: "queued-model".into(),
         api_key: None,
+        custom_header_names: Vec::new(),
+        custom_headers: None,
         max_response_tokens: None,
         reasoning_effort: None,
         safety_mode: Default::default(),

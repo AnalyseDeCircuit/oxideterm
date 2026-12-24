@@ -105,7 +105,22 @@ impl AiModelBackendServices {
         if crate::ai_embedding_requires_api_key(&provider) && api_key.is_none() {
             return None;
         }
-        crate::embed_query_text(&provider, api_key, &resolved.model, query)
+        // A configured embedding provider may differ from the active chat provider.
+        let headers = if provider.custom_header_names.is_empty() {
+            None
+        } else if config.provider_id.as_deref() == Some(provider.id.as_str())
+            && config.custom_headers.is_some()
+        {
+            config.custom_headers.clone()
+        } else {
+            let id = provider.id.clone();
+            let names = provider.custom_header_names.clone();
+            tokio::task::spawn_blocking(move || crate::provider_headers::load_headers(&id, &names))
+                .await
+                .ok()?
+                .ok()?
+        };
+        crate::embed_query_text(&provider, api_key, headers.as_ref(), &resolved.model, query)
             .await
             .ok()
             .and_then(|vectors| vectors.into_iter().next())

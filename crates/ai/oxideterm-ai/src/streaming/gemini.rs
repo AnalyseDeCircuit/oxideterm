@@ -26,21 +26,26 @@ pub(crate) async fn stream_gemini_completion(
     )?;
     let url = gemini_stream_url(&config.base_url, &config.model)?;
     // Reuse the provider pool while keeping the query-string API key request-scoped.
-    let client = crate::provider_proxy::client(config.provider_id.as_deref())
-        .await
-        .context("failed to acquire Gemini chat client")?;
+    let client = crate::provider_proxy::client(
+        config.provider_id.as_deref(),
+        config.custom_headers.as_ref(),
+    )
+    .await
+    .context("failed to acquire Gemini chat client")?;
     let body = gemini_chat_body(&config, &messages);
-    let response = client
+    let request = client
         .post(&url)
         .timeout(CHAT_STREAM_TIMEOUT)
         // Gemini requires the API key as a query parameter. Let reqwest attach
         // it to the request and strip URLs from transport errors below.
         .query(&[("alt", "sse"), ("key", api_key)])
         .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .json(&body)
-        .send()
-        .await
-        .map_err(|error| anyhow::Error::new(error.without_url()))?;
+        .json(&body);
+    let response =
+        crate::provider_headers::apply_custom_headers(request, config.custom_headers.as_ref())?
+            .send()
+            .await
+            .map_err(|error| anyhow::Error::new(error.without_url()))?;
     if !response.status().is_success() {
         super::retry::check_transient_response(&response)?;
         return Err(anyhow!(
@@ -445,6 +450,8 @@ mod tests {
             base_url: "https://generativelanguage.googleapis.com/v1beta".to_string(),
             model: model.to_string(),
             api_key: None,
+            custom_header_names: Vec::new(),
+            custom_headers: None,
             max_response_tokens: Some(4096),
             reasoning_effort: Some(effort.to_string()),
             safety_mode: AiPolicySafetyMode::Default,

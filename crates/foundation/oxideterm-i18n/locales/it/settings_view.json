@@ -1544,6 +1544,7 @@
       "browser_key_present": "Disponibile in questa sessione.",
       "browser_privacy": "Il browser invia i messaggi al fornitore selezionato. Le chiavi API restano in memoria e vengono cancellate quando ricarichi o chiudi la pagina.",
       "api_key_stored": "Memorizzata in modo sicuro nel portachiavi di sistema.",
+      "custom_headers_hint": "I valori delle intestazioni vengono salvati nel portachiavi locale e mai in chiaro nelle impostazioni.",
       "api_key_missing": "Chiave API mancante.",
       "remove": "Rimuovi",
       "remove_confirm": "Rimuovere la chiave API?",

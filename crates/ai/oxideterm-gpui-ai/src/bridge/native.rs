@@ -13,6 +13,23 @@ pub(crate) struct DesktopProvider {
     pub keys: AiProviderKeyStore,
 }
 
+async fn load_configured_headers(
+    runtime: &Runtime,
+    provider_id: &str,
+    names: &[String],
+) -> Result<Option<oxideterm_ai::SharedAiProviderHeaders>, ()> {
+    if names.is_empty() {
+        return Ok(None);
+    }
+    let id = provider_id.to_owned();
+    let names = names.to_vec();
+    runtime
+        .spawn_blocking(move || oxideterm_ai::provider_headers::load_headers(&id, &names))
+        .await
+        .map_err(|_| ())
+        .and_then(|result| result.map_err(|_| ()))
+}
+
 impl AiProviderHost for DesktopProvider {
     fn prepare_chat(
         &self,
@@ -23,8 +40,9 @@ impl AiProviderHost for DesktopProvider {
         Box::pin(async move {
             if let Some(id) = config.provider_id.clone() {
                 let required = oxideterm_ai::provider_chat_requires_key(&config.provider_type);
+                let key_id = id.clone();
                 match runtime
-                    .spawn_blocking(move || keys.get_provider_key(&id))
+                    .spawn_blocking(move || keys.get_provider_key(&key_id))
                     .await
                 {
                     Ok(Ok(None)) if required => return Err(super::ProviderKeyError::Missing),
@@ -32,6 +50,10 @@ impl AiProviderHost for DesktopProvider {
                     _ if required => return Err(super::ProviderKeyError::Unavailable),
                     _ => {}
                 }
+                config.custom_headers =
+                    load_configured_headers(&runtime, &id, &config.custom_header_names)
+                        .await
+                        .map_err(|_| super::ProviderKeyError::Unavailable)?;
             }
             Ok(config)
         })
@@ -59,6 +81,12 @@ impl AiProviderHost for DesktopProvider {
                 Err(()) if required => return Err(super::ProviderKeyError::Unavailable),
                 Ok(key) => config.api_key = key.map(oxideterm_ai::SharedAiProviderKey::new),
                 Err(()) => {}
+            }
+            if let Some(id) = config.provider_id.clone() {
+                config.custom_headers =
+                    load_configured_headers(&runtime, &id, &config.custom_header_names)
+                        .await
+                        .map_err(|_| super::ProviderKeyError::Unavailable)?;
             }
             let start: super::PreparedSummary = Box::new(move |reply| {
                 let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
@@ -101,6 +129,12 @@ impl AiProviderHost for DesktopProvider {
                 Ok(key) => config.api_key = key.map(oxideterm_ai::SharedAiProviderKey::new),
                 Err(()) => {}
             }
+            if let Some(id) = config.provider_id.clone() {
+                config.custom_headers =
+                    load_configured_headers(&runtime, &id, &config.custom_header_names)
+                        .await
+                        .map_err(|_| super::ProviderKeyError::Unavailable)?;
+            }
             let start: super::PreparedSummary = Box::new(move |reply| {
                 runtime
                     .spawn(async move {
@@ -130,7 +164,8 @@ impl AiProviderHost for DesktopProvider {
             .spawn(async move {
                 if let Some(id) = config.provider_id.clone() {
                     let required = oxideterm_ai::provider_chat_requires_key(&config.provider_type);
-                    match tokio::task::spawn_blocking(move || keys.get_provider_key(&id))
+                    let key_id = id.clone();
+                    match tokio::task::spawn_blocking(move || keys.get_provider_key(&key_id))
                         .await
                         .ok()
                         .and_then(Result::ok)
@@ -145,6 +180,19 @@ impl AiProviderHost for DesktopProvider {
                         }
                         None if required => return deliver(InlineEvent::KeyUnavailable),
                         None => {}
+                    }
+                    if !config.custom_header_names.is_empty() {
+                        let header_names = config.custom_header_names.clone();
+                        match tokio::task::spawn_blocking(move || {
+                            oxideterm_ai::provider_headers::load_headers(&id, &header_names)
+                        })
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                        {
+                            Some(headers) => config.custom_headers = headers,
+                            None => return deliver(InlineEvent::KeyUnavailable),
+                        }
                     }
                 }
                 let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
@@ -200,8 +248,24 @@ impl AiProviderHost for DesktopProvider {
                     }
                 }
             };
+            let custom_headers = if provider.custom_header_names.is_empty() {
+                None
+            } else {
+                let id = provider.id.clone();
+                let names = provider.custom_header_names.clone();
+                match tokio::task::spawn_blocking(move || {
+                    oxideterm_ai::provider_headers::load_headers(&id, &names)
+                })
+                .await
+                .map_err(|_| "could not access saved custom headers".to_string())
+                .and_then(|r| r.map_err(|_| "could not access saved custom headers".to_string()))
+                {
+                    Ok(headers) => headers,
+                    Err(err) => return reply(Err(AiModelRefreshFailure::Failed(err))),
+                }
+            };
             reply(
-                oxideterm_ai::fetch_provider_models(provider, key)
+                oxideterm_ai::fetch_provider_models(provider, key, custom_headers.as_ref())
                     .await
                     .map_err(|err| {
                         AiModelRefreshFailure::Failed(crate::state::model_refresh_failure_message(
@@ -216,6 +280,22 @@ impl AiProviderHost for DesktopProvider {
         let keys = self.keys.clone();
         self.runtime.spawn(async move {
             let provider_id = provider.id.clone();
+            let custom_headers = if provider.custom_header_names.is_empty() {
+                None
+            } else {
+                let id = provider.id.clone();
+                let names = provider.custom_header_names.clone();
+                match tokio::task::spawn_blocking(move || {
+                    oxideterm_ai::provider_headers::load_headers(&id, &names)
+                })
+                .await
+                .ok()
+                .and_then(Result::ok)
+                {
+                    Some(headers) => headers,
+                    None => return reply(false),
+                }
+            };
             let online = if provider.provider_type == "openai_compatible" {
                 let key = tokio::task::spawn_blocking(move || keys.get_provider_key(&provider.id))
                     .await
@@ -226,6 +306,7 @@ impl AiProviderHost for DesktopProvider {
                     &provider_id,
                     &provider.base_url,
                     key,
+                    custom_headers.as_ref(),
                 )
                 .await
             } else {
@@ -233,6 +314,7 @@ impl AiProviderHost for DesktopProvider {
                     &provider_id,
                     &provider.base_url,
                     endpoint,
+                    custom_headers.as_ref(),
                 )
                 .await
             };

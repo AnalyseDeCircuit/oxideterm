@@ -97,6 +97,16 @@ pub trait ProviderSettingsHost: SettingsSurfaceHost {
                             app.save_ai_provider_api_key(index, cx);
                         }
                     }
+                    AiProviderRequest::SaveHeader { index, provider_id } => {
+                        app.save_ai_provider_header(index, provider_id, cx);
+                    }
+                    AiProviderRequest::RemoveHeader {
+                        index,
+                        provider_id,
+                        name,
+                    } => {
+                        app.remove_ai_provider_header(index, provider_id, name, cx);
+                    }
                     AiProviderRequest::Confirm(intent, name) => {
                         app.confirm_provider_edit(intent, name, cx)
                     }
@@ -227,6 +237,132 @@ pub trait ProviderSettingsHost: SettingsSurfaceHost {
         self.ai_state().update(cx, |ai, cx| {
             ai.store_provider_key(index, provider_id, secret, cx);
         });
+    }
+
+    fn save_ai_provider_header(&mut self, index: usize, id: String, cx: &mut Context<Self>) {
+        if self
+            .preferences()
+            .ai
+            .providers
+            .get(index)
+            .and_then(ai_provider_id)
+            .as_ref()
+            != Some(&id)
+        {
+            return;
+        }
+        let Some((name, value)) = self
+            .settings_state()
+            .update(cx, |state, cx| state.take_provider_header_draft(index, cx))
+        else {
+            return;
+        };
+        self.clear_model_selection();
+        let task = cx.background_executor().spawn({
+            let id = id.clone();
+            let name = name.clone();
+            async move { oxideterm_ai::provider_headers::save_header(&id, &name, value) }
+        });
+        cx.spawn(async move |owner, cx| {
+            if task.await.is_err() {
+                let _ = owner.update(cx, |app, cx| {
+                    let safe_error = app.locale().t("settings_view.ai.acp_agent_error_unknown");
+                    app.provider_notice(
+                        app.provider_error("settings_view.ai.save_failed", &safe_error),
+                        TerminalNoticeVariant::Error,
+                        cx,
+                    );
+                });
+                return;
+            }
+            let saved = owner
+                .update(cx, |app, cx| {
+                    let Some(target_index) = app
+                        .preferences()
+                        .ai
+                        .providers
+                        .iter()
+                        .position(|p| ai_provider_id(p).as_ref() == Some(&id))
+                    else {
+                        return false;
+                    };
+                    let edit_id = id.clone();
+                    let header_name = name.clone();
+                    app.edit_preferences(
+                        move |settings| {
+                            if let Some(provider) = settings.ai.providers.get_mut(target_index)
+                                && ai_provider_id(provider).as_ref() == Some(&edit_id)
+                            {
+                                oxideterm_ai::provider_headers::add_provider_header_name(
+                                    provider,
+                                    &header_name,
+                                );
+                            }
+                        },
+                        cx,
+                    );
+                    app.preferences().ai.providers.iter().any(|p| {
+                        ai_provider_id(p).as_ref() == Some(&id)
+                            && oxideterm_ai::provider_headers::read_provider_header_names(p)
+                                .iter()
+                                .any(|existing| existing.eq_ignore_ascii_case(&name))
+                    })
+                })
+                .unwrap_or(false);
+            // Roll back if the provider disappeared or settings persistence rejected the edit.
+            if !saved {
+                cx.background_executor()
+                    .spawn(async move {
+                        if oxideterm_ai::provider_headers::delete_header(&id, &name).is_err() {
+                            tracing::warn!("failed to remove unused AI provider header");
+                        }
+                    })
+                    .detach();
+            }
+        })
+        .detach();
+    }
+
+    fn remove_ai_provider_header(
+        &mut self,
+        index: usize,
+        id: String,
+        name: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .preferences()
+            .ai
+            .providers
+            .get(index)
+            .and_then(ai_provider_id)
+            .as_ref()
+            != Some(&id)
+        {
+            return;
+        }
+        let header_name = name.clone();
+        let provider_id = id.clone();
+        self.edit_preferences(
+            move |settings| {
+                if let Some(provider) = settings.ai.providers.get_mut(index)
+                    && ai_provider_id(provider).as_ref() == Some(&provider_id)
+                {
+                    oxideterm_ai::provider_headers::remove_provider_header_name(
+                        provider,
+                        &header_name,
+                    );
+                }
+            },
+            cx,
+        );
+        cx.background_executor()
+            .spawn(async move {
+                if oxideterm_ai::provider_headers::delete_header(&id, &name).is_err() {
+                    tracing::warn!("failed to remove AI provider header from keystore");
+                }
+            })
+            .detach();
     }
 
     fn refresh_models(&mut self, index: usize, provider: AiProviderView, cx: &mut Context<Self>) {

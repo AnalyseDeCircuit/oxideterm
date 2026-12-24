@@ -1544,6 +1544,7 @@
       "browser_key_present": "Có thể dùng trong phiên này.",
       "browser_privacy": "Trình duyệt gửi tin nhắn đến nhà cung cấp bạn chọn. Khóa API chỉ được giữ trong bộ nhớ và bị xóa khi bạn tải lại hoặc đóng trang.",
       "api_key_stored": "Được lưu trữ an toàn trong keychain hệ thống.",
+      "custom_headers_hint": "Giá trị tiêu đề được lưu trong kho khóa cục bộ và không bao giờ được lưu dạng văn bản thuần trong tệp cài đặt.",
       "api_key_missing": "Thiếu API key.",
       "remove": "Xóa",
       "remove_confirm": "Xóa API key?",

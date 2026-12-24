@@ -486,6 +486,8 @@ pub struct SettingsWorkspaceEntity {
     pub portable_confirm_password: Zeroizing<String>,
     pub settings_focused_input: Option<SettingsInput>,
     provider_input_draft: Zeroizing<String>,
+    provider_header_key_drafts: HashMap<usize, String>,
+    provider_header_value_drafts: HashMap<usize, Zeroizing<String>>,
     pub terminal_triggers: crate::terminal_triggers::TerminalTriggersSettingsState,
     pub highlight: crate::highlight_page::HighlightSettingsState,
     trigger_input_draft: Zeroizing<String>,
@@ -735,6 +737,8 @@ impl SettingsWorkspaceEntity {
             portable_confirm_password: Zeroizing::new(String::new()),
             settings_focused_input: None,
             provider_input_draft: Zeroizing::new(String::new()),
+            provider_header_key_drafts: HashMap::new(),
+            provider_header_value_drafts: HashMap::new(),
             terminal_cjk_font_custom: false,
             ide_cjk_font_custom: false,
             portable_dialog_presence: oxideterm_gpui_ui::motion::ExitPresence::visible(),
@@ -2405,6 +2409,22 @@ impl SettingsWorkspaceEntity {
         if input.is_ai_mcp() {
             return self.ai_mcp.input(input);
         }
+        if let SettingsInput::AiProviderNewHeaderKey(index) = input {
+            return Some(
+                self.provider_header_key_drafts
+                    .get(&index)
+                    .map(String::as_str)
+                    .unwrap_or(""),
+            );
+        }
+        if let SettingsInput::AiProviderNewHeaderValue(index) = input {
+            return Some(
+                self.provider_header_value_drafts
+                    .get(&index)
+                    .map(|secret| secret.as_str())
+                    .unwrap_or(""),
+            );
+        }
         if crate::ai::providers::is_provider_draft(input) {
             return Some(if self.settings_focused_input == Some(input) {
                 self.provider_input_draft.as_str()
@@ -2582,7 +2602,9 @@ impl SettingsWorkspaceEntity {
             SettingsInput::AiContextWindowSearch => true,
             SettingsInput::AiProviderApiKey(_)
             | SettingsInput::AiProxyPassword(_)
-            | SettingsInput::AiProviderNewModel(_) => true,
+            | SettingsInput::AiProviderNewModel(_)
+            | SettingsInput::AiProviderNewHeaderKey(_)
+            | SettingsInput::AiProviderNewHeaderValue(_) => true,
             SettingsInput::PortableCurrentPassword
             | SettingsInput::PortableNewPassword
             | SettingsInput::PortableConfirmPassword => portable_open,
@@ -2720,6 +2742,64 @@ impl SettingsWorkspaceEntity {
             self.provider_input_draft.zeroize();
             cx.notify();
         }
+    }
+
+    pub fn take_provider_header_draft(
+        &mut self,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> Option<(String, Zeroizing<String>)> {
+        if matches!(
+            self.settings_focused_input,
+            Some(
+                SettingsInput::AiProviderNewHeaderKey(active)
+                    | SettingsInput::AiProviderNewHeaderValue(active)
+            ) if active == index
+        ) {
+            self.settings_focused_input = None;
+        }
+        let name = self
+            .provider_header_key_drafts
+            .remove(&index)
+            .unwrap_or_default();
+        let value = self
+            .provider_header_value_drafts
+            .remove(&index)
+            .unwrap_or_else(|| Zeroizing::new(String::new()));
+        cx.notify();
+        let trimmed = name.trim().to_owned();
+        oxideterm_ai::provider_headers::is_valid_provider_header(&trimmed, &value)
+            .then_some((trimmed, value))
+    }
+
+    pub fn remove_provider_header_draft_at(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(
+            SettingsInput::AiProviderNewHeaderKey(active)
+            | SettingsInput::AiProviderNewHeaderValue(active),
+        ) = self.settings_focused_input
+            && active >= index
+        {
+            self.settings_focused_input = None;
+        }
+        let shift_keys = std::mem::take(&mut self.provider_header_key_drafts);
+        for (idx, value) in shift_keys {
+            if idx < index {
+                self.provider_header_key_drafts.insert(idx, value);
+            } else if idx > index {
+                self.provider_header_key_drafts.insert(idx - 1, value);
+            }
+        }
+        // Removed secret drafts are dropped immediately as Zeroizing<String> so
+        // deleting a provider never shifts its header value onto the next card.
+        let shift_values = std::mem::take(&mut self.provider_header_value_drafts);
+        for (idx, value) in shift_values {
+            if idx < index {
+                self.provider_header_value_drafts.insert(idx, value);
+            } else if idx > index {
+                self.provider_header_value_drafts.insert(idx - 1, value);
+            }
+        }
+        cx.notify();
     }
 
     pub fn replace_settings_entity_input(
@@ -2870,6 +2950,16 @@ impl SettingsWorkspaceEntity {
     fn settings_entity_input_mut(&mut self, input: SettingsInput) -> Option<&mut String> {
         if input.is_ai_mcp() {
             return self.ai_mcp.input_mut(input);
+        }
+        if let SettingsInput::AiProviderNewHeaderKey(index) = input {
+            return Some(self.provider_header_key_drafts.entry(index).or_default());
+        }
+        if let SettingsInput::AiProviderNewHeaderValue(index) = input {
+            return Some(
+                self.provider_header_value_drafts
+                    .entry(index)
+                    .or_insert_with(|| Zeroizing::new(String::new())),
+            );
         }
         if crate::ai::providers::is_provider_draft(input) {
             return Some(&mut self.provider_input_draft);

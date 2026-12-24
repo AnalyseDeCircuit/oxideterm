@@ -4502,6 +4502,8 @@ mod entity_tests {
                 base_url: String::new(),
                 model: "queued-model".into(),
                 api_key: None,
+                custom_header_names: Vec::new(),
+                custom_headers: None,
                 max_response_tokens: None,
                 reasoning_effort: None,
                 safety_mode: Default::default(),
@@ -5185,6 +5187,7 @@ mod entity_tests {
                     models: Vec::new(),
                     enabled: true,
                     custom: false,
+                    custom_header_names: Vec::new(),
                 },
                 "/api/tags",
             ));

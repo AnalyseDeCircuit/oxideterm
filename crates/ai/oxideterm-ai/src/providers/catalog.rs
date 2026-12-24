@@ -97,6 +97,7 @@ pub fn provider_view(value: &serde_json::Value) -> Option<AiProviderView> {
             None if provider_type == "xai" => crate::AiApiProtocol::Responses,
             None => crate::AiApiProtocol::default(),
         },
+        custom_header_names: crate::provider_headers::read_provider_header_names(value),
         custom: id.starts_with("custom-"),
         id,
         provider_type,

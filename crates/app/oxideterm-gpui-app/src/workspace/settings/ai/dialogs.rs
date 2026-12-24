@@ -87,7 +87,7 @@ impl WorkspaceApp {
         let provider_id = provider_id.to_string();
         self.settings_workspace.update(cx, |state, cx| {
             state.ai_context_windows.remove_provider(&provider_id);
-            cx.notify();
+            state.remove_provider_header_draft_at(index, cx);
         });
         self.ai.state.update(cx, |ai, _| {
             ai.invalidate_provider_key_status(&provider_id);
@@ -111,6 +111,15 @@ impl WorkspaceApp {
             cx,
         );
 
+        let header_provider_id = provider_id.clone();
+        cx.background_executor()
+            .spawn(async move {
+                if oxideterm_ai::provider_headers::delete_all_headers(&header_provider_id).is_err()
+                {
+                    tracing::warn!("failed to remove AI provider headers from keystore");
+                }
+            })
+            .detach();
         self.ai.state.update(cx, |ai, cx| {
             ai.remove_provider_key(provider_id, cx);
         });

@@ -447,6 +447,7 @@ mod tests {
         );
         let mut provider = crate::AiProviderView {
             id: "search-account".into(),
+            custom_header_names: vec![],
             provider_type: "deepseek".into(),
             name: "Search".into(),
             base_url: "https://api.deepseek.com/v1".into(),

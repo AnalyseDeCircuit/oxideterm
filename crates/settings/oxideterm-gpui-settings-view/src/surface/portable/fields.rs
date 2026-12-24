@@ -55,7 +55,11 @@ impl Fields {
     fn editing_password(&self) -> bool {
         matches!(
             self.active,
-            Some(SettingsInput::NetworkProxyPassword | SettingsInput::AiProviderApiKey(_))
+            Some(
+                SettingsInput::NetworkProxyPassword
+                    | SettingsInput::AiProviderApiKey(_)
+                    | SettingsInput::AiProviderNewHeaderValue(_)
+            )
         )
     }
     fn selection(&self) -> Range<usize> {
@@ -161,6 +165,14 @@ impl SettingsImeSource for PageState {
                 .ai_new_model_drafts
                 .get(self.provider_id_at(index)?)
                 .map(String::as_str),
+            SettingsInput::AiProviderNewHeaderKey(index) => self
+                .ai_header_key_drafts
+                .get(self.provider_id_at(index)?)
+                .map(String::as_str),
+            SettingsInput::AiProviderNewHeaderValue(index) => self
+                .ai_header_value_drafts
+                .get(self.provider_id_at(index)?)
+                .map(|v| v.as_str()),
             _ => None,
         });
         SettingsImeFrame {
@@ -225,6 +237,18 @@ impl PageState {
                     .cloned()
                     .unwrap_or_default(),
             ),
+            SettingsInput::AiProviderNewHeaderKey(index) => Some(
+                self.provider_id_at(index)
+                    .and_then(|id| self.ai_header_key_drafts.get(id))
+                    .cloned()
+                    .unwrap_or_default(),
+            ),
+            SettingsInput::AiProviderNewHeaderValue(index) => Some(
+                self.provider_id_at(index)
+                    .and_then(|id| self.ai_header_value_drafts.get(id))
+                    .map(|v| v.as_str().to_owned())
+                    .unwrap_or_default(),
+            ),
             SettingsInput::CustomThemeName => self.editor.as_ref().map(|e| e.name.clone()),
             SettingsInput::CustomThemeTerminalColor(i) => self
                 .editor
@@ -286,6 +310,17 @@ impl PageState {
             SettingsInput::AiProviderNewModel(index) => {
                 if let Some(id) = self.provider_id_at(index).map(str::to_owned) {
                     self.ai_new_model_drafts.insert(id, draft.to_owned());
+                }
+            }
+            SettingsInput::AiProviderNewHeaderKey(index) => {
+                if let Some(id) = self.provider_id_at(index).map(str::to_owned) {
+                    self.ai_header_key_drafts.insert(id, draft.to_owned());
+                }
+            }
+            SettingsInput::AiProviderNewHeaderValue(index) => {
+                if let Some(id) = self.provider_id_at(index).map(str::to_owned) {
+                    self.ai_header_value_drafts
+                        .insert(id, Zeroizing::new(draft.to_owned()));
                 }
             }
             SettingsInput::CustomThemeName => {

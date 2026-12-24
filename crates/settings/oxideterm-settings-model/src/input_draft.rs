@@ -316,7 +316,9 @@ pub fn persisted_settings_input_value(
             .map(|p| oxideterm_ai::provider_proxy::ProviderProxy::read(p).no_proxy)
             .unwrap_or_default(),
         SettingsInput::AiProxyPassword(_) | SettingsInput::AiProviderNewModel(_) => String::new(),
-        SettingsInput::AiProviderApiKey(_) => String::new(),
+        SettingsInput::AiProviderApiKey(_)
+        | SettingsInput::AiProviderNewHeaderKey(_)
+        | SettingsInput::AiProviderNewHeaderValue(_) => String::new(),
         SettingsInput::AiAcpAgentDisplayName(index) => settings
             .ai
             .acp_agents

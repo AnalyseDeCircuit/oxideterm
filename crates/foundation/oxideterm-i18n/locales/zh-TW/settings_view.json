@@ -1544,6 +1544,7 @@
       "browser_key_present": "僅在此工作階段可用。",
       "browser_privacy": "瀏覽器會將對話訊息傳送給你選取的服務供應商。API 金鑰僅存於記憶體，重新整理或關閉頁面後即清除。",
       "api_key_stored": "安全地儲存在系統鑰匙圈中。",
+      "custom_headers_hint": "標頭值會儲存在本機加密鑰匙圈中，不會以明文寫入設定檔。",
       "api_key_missing": "缺少 API 金鑰。",
       "remove": "移除",
       "remove_confirm": "移除 API 金鑰？",

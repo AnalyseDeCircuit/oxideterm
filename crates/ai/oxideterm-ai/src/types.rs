@@ -52,6 +52,8 @@ pub struct AiProviderView {
     pub models: Vec<String>,
     pub enabled: bool,
     pub custom: bool,
+    #[serde(default, rename = "customHeaderNames")]
+    pub custom_header_names: Vec<String>,
     #[serde(default)]
     pub api_protocol: AiApiProtocol,
 }
@@ -304,6 +306,8 @@ pub struct AiChatStreamConfig {
     pub base_url: String,
     pub model: String,
     pub api_key: Option<SharedAiProviderKey>,
+    pub custom_header_names: Vec<String>,
+    pub custom_headers: Option<crate::SharedAiProviderHeaders>,
     pub max_response_tokens: Option<i64>,
     pub reasoning_effort: Option<String>,
     pub safety_mode: AiPolicySafetyMode,

@@ -1,6 +1,6 @@
 use std::{
     collections::HashMap,
-    sync::{Arc, Condvar, Mutex},
+    sync::{Arc, Condvar, LazyLock, Mutex},
 };
 
 use anyhow::{Context, Result, anyhow};
@@ -50,8 +50,33 @@ impl AiProviderKeyStore {
         }
     }
 
+    pub(crate) fn headers_store() -> &'static Self {
+        static STORE: LazyLock<AiProviderKeyStore> = LazyLock::new(|| AiProviderKeyStore {
+            service: "com.oxideterm.ai.headers".into(),
+            ..AiProviderKeyStore::new()
+        });
+        &STORE
+    }
+
+    pub(crate) fn store_local_secret(&self, id: &str, secret: Zeroizing<String>) -> Result<()> {
+        Self::validate_sync_account(id)?;
+        self.store_provider_key_to_os(id, &secret)?;
+        self.remember_key(id, || secret);
+        Ok(())
+    }
+
+    pub(crate) fn get_local_secret(&self, id: &str) -> Result<Option<Zeroizing<String>>> {
+        self.get_provider_key_with_progress(id, &|_| {})
+    }
+
+    pub(crate) fn delete_local_secret(&self, id: &str) -> Result<()> {
+        Self::validate_sync_account(id)?;
+        self.delete_from_os(id)?;
+        self.cache.write().remove(id);
+        Ok(())
+    }
+
     pub fn store_provider_key(&self, provider_id: &str, api_key: Zeroizing<String>) -> Result<()> {
-        Self::validate_sync_account(provider_id)?;
         if api_key.is_empty() {
             self.delete_provider_key(provider_id)?;
             return Ok(());
@@ -60,8 +85,7 @@ impl AiProviderKeyStore {
         // UI drafts cross into the backend as Zeroizing<String>; the OS keychain
         // receives the secret, and the session cache mirrors Tauri's post-save
         // cache so the next chat send does not immediately re-authenticate.
-        self.store_provider_key_to_os(provider_id, api_key.as_str())?;
-        self.remember_key(provider_id, || api_key);
+        self.store_local_secret(provider_id, api_key)?;
         self.record_sync_account(provider_id, false)?;
         Ok(())
     }
@@ -217,9 +241,7 @@ impl AiProviderKeyStore {
     }
 
     pub fn delete_provider_key(&self, provider_id: &str) -> Result<()> {
-        Self::validate_sync_account(provider_id)?;
-        self.delete_from_os(provider_id)?;
-        self.cache.write().remove(provider_id);
+        self.delete_local_secret(provider_id)?;
         self.record_sync_account(provider_id, true)
     }
 
@@ -340,6 +362,7 @@ impl AiProviderKeyStore {
 
     pub fn clear_cache(&self) {
         self.cache.write().clear();
+        Self::headers_store().cache.write().clear();
         crate::provider_proxy::clear_pools();
     }
 
@@ -488,7 +511,7 @@ fn portable_keychain_enabled() -> Result<bool> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -497,6 +520,12 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    pub(crate) fn cached_provider_store(id: &str) -> AiProviderKeyStore {
+        let store = AiProviderKeyStore::new();
+        store.remember_key(id, || Zeroizing::new("synthetic-key".into()));
+        store
+    }
 
     #[test]
     fn provider_key_reads_are_singleflight_per_provider() {

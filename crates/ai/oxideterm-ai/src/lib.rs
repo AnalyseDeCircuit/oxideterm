@@ -46,6 +46,8 @@ mod persistence;
 mod policy;
 mod profiles;
 mod provider_embeddings;
+pub mod provider_headers;
+pub use provider_headers::SharedAiProviderHeaders;
 pub mod provider_proxy;
 mod providers;
 #[cfg(not(target_family = "wasm"))]

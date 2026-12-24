@@ -734,6 +734,7 @@ pub fn ai_provider_card_signature(
     provider.provider_type.hash(&mut hasher);
     provider.enabled.hash(&mut hasher);
     provider.custom.hash(&mut hasher);
+    provider.custom_header_names.hash(&mut hasher);
     provider.base_url.hash(&mut hasher);
     provider.models.len().hash(&mut hasher);
     expanded.hash(&mut hasher);

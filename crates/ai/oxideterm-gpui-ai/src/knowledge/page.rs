@@ -1250,6 +1250,34 @@ impl KnowledgePage {
                     } else {
                         None
                     };
+                    let custom_headers = if provider.custom_header_names.is_empty() {
+                        None
+                    } else {
+                        let header_provider_id = provider.id.clone();
+                        let header_names = provider.custom_header_names.clone();
+                        match task_runtime
+                            .spawn_blocking(move || {
+                                oxideterm_ai::provider_headers::load_headers(
+                                    &header_provider_id,
+                                    &header_names,
+                                )
+                            })
+                            .await
+                            .ok()
+                            .and_then(Result::ok)
+                        {
+                            Some(headers) => headers,
+                            None => {
+                                let _ = entity.update(cx, |entity, cx| {
+                                    entity.state.embedding_config_expanded = true;
+                                    entity.state.error = Some(embedding_error);
+                                    entity.knowledge_embedding_task = None;
+                                    entity.emit_knowledge_page_changed(cx);
+                                });
+                                return;
+                            }
+                        }
+                    };
                     let mut pending = match oxideterm_ai::rag_get_pending_embeddings(
                         &store,
                         &collection_id,
@@ -1291,8 +1319,14 @@ impl KnowledgePage {
                             .iter_mut()
                             .map(|pending| std::mem::take(&mut pending.content))
                             .collect::<Vec<_>>();
-                        match oxideterm_ai::embed_texts(&provider, api_key.as_ref(), &model, texts)
-                            .await
+                        match oxideterm_ai::embed_texts(
+                            &provider,
+                            api_key.as_ref(),
+                            custom_headers.as_ref(),
+                            &model,
+                            texts,
+                        )
+                        .await
                         {
                             Ok(vectors) => {
                                 let embeddings = batch

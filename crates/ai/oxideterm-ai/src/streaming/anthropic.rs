@@ -24,20 +24,25 @@ pub(crate) async fn stream_anthropic_completion(
         config.base_url.trim().trim_end_matches('/')
     );
     // Reuse the provider pool while keeping the API key on this request only.
-    let client = crate::provider_proxy::client(config.provider_id.as_deref())
-        .await
-        .context("failed to acquire Anthropic chat client")?;
+    let client = crate::provider_proxy::client(
+        config.provider_id.as_deref(),
+        config.custom_headers.as_ref(),
+    )
+    .await
+    .context("failed to acquire Anthropic chat client")?;
     let body = anthropic_chat_body(&config, &messages);
-    let response = client
+    let request = client
         .post(&url)
         .timeout(CHAT_STREAM_TIMEOUT)
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .header("x-api-key", api_key)
         .header("anthropic-version", ANTHROPIC_VERSION)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|error| anyhow::Error::new(error.without_url()))?;
+        .json(&body);
+    let response =
+        crate::provider_headers::apply_custom_headers(request, config.custom_headers.as_ref())?
+            .send()
+            .await
+            .map_err(|error| anyhow::Error::new(error.without_url()))?;
     if !response.status().is_success() {
         super::retry::check_transient_response(&response)?;
         return Err(anyhow!(
@@ -610,6 +615,8 @@ mod tests {
             base_url: "https://api.anthropic.com".to_string(),
             model: "claude-sonnet-4-6".to_string(),
             api_key: None,
+            custom_header_names: Vec::new(),
+            custom_headers: None,
             max_response_tokens: Some(max_response_tokens),
             reasoning_effort: Some(reasoning_effort.to_string()),
             safety_mode: AiPolicySafetyMode::Default,

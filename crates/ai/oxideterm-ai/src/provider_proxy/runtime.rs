@@ -151,7 +151,7 @@ fn custom_policy(config: &ProviderProxy, auth: Auth) -> Result<Policy> {
 }
 
 fn build_client(builder: reqwest::ClientBuilder, search: bool) -> Result<Client> {
-    // DeepSeek web requests may carry credentials and must not follow redirects.
+    // Redirects can forward arbitrary credential headers to another origin.
     let builder = if search {
         builder.redirect(reqwest::redirect::Policy::none())
     } else {
@@ -260,8 +260,11 @@ async fn resolve(id: Option<&str>, search: bool) -> Result<Client> {
     }
 }
 
-pub(crate) async fn client(id: Option<&str>) -> Result<Client> {
-    resolve(id, false).await
+pub(crate) async fn client(
+    id: Option<&str>,
+    headers: Option<&crate::SharedAiProviderHeaders>,
+) -> Result<Client> {
+    resolve(id, headers.is_some_and(|h| !h.is_empty())).await
 }
 
 pub(crate) async fn web_client(id: &str) -> Result<Client> {

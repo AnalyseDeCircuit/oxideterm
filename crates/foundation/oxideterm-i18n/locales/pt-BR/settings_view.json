@@ -1544,6 +1544,7 @@
       "browser_key_present": "Disponível nesta sessão.",
       "browser_privacy": "O navegador envia as mensagens ao provedor escolhido. As chaves de API ficam somente na memória e são apagadas quando você recarrega ou fecha a página.",
       "api_key_stored": "Armazenada de forma segura no chaveiro do sistema.",
+      "custom_headers_hint": "Os valores dos cabeçalhos são armazenados no cofre local e nunca são gravados em texto simples nas configurações.",
       "api_key_missing": "Chave de API ausente.",
       "remove": "Remover",
       "remove_confirm": "Remover chave de API?",

@@ -71,6 +71,62 @@ pub(super) fn ai_providers_view(
                             s.changed(cx);
                         }
                     }
+                    AiProviderRequest::SaveHeader { index, provider_id } => {
+                        if s.provider_id_at(index) != Some(provider_id.as_str()) {
+                            return;
+                        }
+                        if matches!(
+                            s.fields.active,
+                            Some(
+                                SettingsInput::AiProviderNewHeaderKey(active)
+                                    | SettingsInput::AiProviderNewHeaderValue(active)
+                            ) if active == index
+                        ) {
+                            s.fields.blur();
+                        }
+                        let name = s
+                            .ai_header_key_drafts
+                            .remove(&provider_id)
+                            .unwrap_or_default();
+                        let value = s
+                            .ai_header_value_drafts
+                            .remove(&provider_id)
+                            .unwrap_or_else(|| zeroize::Zeroizing::new(String::new()));
+                        let trimmed = name.trim().to_owned();
+                        if oxideterm_ai::provider_headers::is_valid_provider_header(
+                            &trimmed, &value,
+                        ) && let Some(provider) = s.settings.ai.providers.get_mut(index)
+                            && oxideterm_ai::provider_headers::add_provider_header_name(
+                                provider, &trimmed,
+                            )
+                        {
+                            let list = s.ai_custom_headers.entry(provider_id).or_default();
+                            list.retain(|(existing, _)| !existing.eq_ignore_ascii_case(&trimmed));
+                            list.push((trimmed, value));
+                            s.changed(cx);
+                        }
+                    }
+                    AiProviderRequest::RemoveHeader {
+                        index,
+                        provider_id,
+                        name,
+                    } => {
+                        if s.provider_id_at(index) != Some(provider_id.as_str()) {
+                            return;
+                        }
+                        if let Some(provider) = s.settings.ai.providers.get_mut(index) {
+                            oxideterm_ai::provider_headers::remove_provider_header_name(
+                                provider, &name,
+                            );
+                        }
+                        if let Some(list) = s.ai_custom_headers.get_mut(&provider_id) {
+                            list.retain(|(existing, _)| !existing.eq_ignore_ascii_case(&name));
+                            if list.is_empty() {
+                                s.ai_custom_headers.remove(&provider_id);
+                            }
+                        }
+                        s.changed(cx);
+                    }
                     AiProviderRequest::ClearModelDraft(SettingsInput::AiProviderNewModel(
                         index,
                     )) => {
@@ -97,6 +153,9 @@ pub(super) fn ai_providers_view(
                             s.ai_new_model_drafts.remove(&provider_id);
                             s.ai_api_key_drafts.remove(&provider_id);
                             s.ai_api_keys.remove(&provider_id);
+                            s.ai_header_key_drafts.remove(&provider_id);
+                            s.ai_header_value_drafts.remove(&provider_id);
+                            s.ai_custom_headers.remove(&provider_id);
                             if let Some(index) = s.settings.ai.providers.iter().position(|p| {
                                 oxideterm_ai::provider_view(p)
                                     .is_some_and(|view| view.id == provider_id)

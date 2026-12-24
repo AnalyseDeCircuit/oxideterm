@@ -78,6 +78,16 @@ pub(crate) fn build_auto_classifier_config(base: &AiChatStreamConfig) -> AiChatS
         base_url: base.base_url.clone(),
         model: base.model.clone(),
         api_key: base.api_key.clone(),
+        custom_header_names: if base.execution_backend == crate::AiExecutionBackend::Provider {
+            base.custom_header_names.clone()
+        } else {
+            Vec::new()
+        },
+        custom_headers: if base.execution_backend == crate::AiExecutionBackend::Provider {
+            base.custom_headers.clone()
+        } else {
+            None
+        },
         max_response_tokens: Some(AUTO_CLASSIFIER_MAX_RESPONSE_TOKENS),
         reasoning_effort: None,
         safety_mode: AiPolicySafetyMode::ReadOnly,
@@ -789,6 +799,8 @@ mod tests {
             base_url: "https://api.openai.com/v1".into(),
             model: "gpt-4.1".into(),
             api_key: None,
+            custom_header_names: Vec::new(),
+            custom_headers: None,
             max_response_tokens: Some(4096),
             reasoning_effort: Some("high".into()),
             safety_mode: AiPolicySafetyMode::Auto,

@@ -20,11 +20,12 @@ const OLLAMA_MAX_WILD_MODELS_QUERY: usize = 20;
 pub async fn fetch_provider_models(
     provider: AiProviderView,
     api_key: Option<Zeroizing<String>>,
+    custom_headers: Option<&crate::SharedAiProviderHeaders>,
 ) -> Result<ProviderModelRefresh> {
-    let client = crate::provider_proxy::client(Some(&provider.id)).await?;
+    let client = crate::provider_proxy::client(Some(&provider.id), custom_headers).await?;
     let provider_type = provider.provider_type.as_str();
     let (payload, ()) = tokio::join!(
-        fetch_provider_models_payload(&client, &provider, api_key.as_ref()),
+        fetch_provider_models_payload(&client, &provider, api_key.as_ref(), custom_headers),
         crate::context_window_catalog::refresh_for_discovery(),
     );
     let payload =
@@ -44,8 +45,14 @@ pub async fn fetch_provider_models(
     }
     let mut context_windows = parse_provider_context_windows(provider_type, &payload);
     if provider_type == "ollama" {
-        augment_ollama_context_windows(&client, &provider.base_url, &models, &mut context_windows)
-            .await;
+        augment_ollama_context_windows(
+            &client,
+            &provider.base_url,
+            &models,
+            &mut context_windows,
+            custom_headers,
+        )
+        .await;
     }
     Ok(ProviderModelRefresh {
         models,
@@ -58,6 +65,7 @@ async fn augment_ollama_context_windows(
     base_url: &str,
     models: &[String],
     context_windows: &mut HashMap<String, i64>,
+    custom_headers: Option<&crate::SharedAiProviderHeaders>,
 ) {
     let mut wild_models = Vec::new();
     for model in models {
@@ -75,7 +83,9 @@ async fn augment_ollama_context_windows(
     let lookups = wild_models
         .into_iter()
         .take(OLLAMA_MAX_WILD_MODELS_QUERY)
-        .map(|model| fetch_ollama_show_context_window(client, show_url.clone(), model));
+        .map(|model| {
+            fetch_ollama_show_context_window(client, show_url.clone(), model, custom_headers)
+        });
     for result in join_all(lookups).await.into_iter().flatten() {
         context_windows.insert(result.0, result.1);
     }
@@ -95,6 +105,7 @@ async fn fetch_ollama_show_context_window(
     client: &reqwest::Client,
     show_url: String,
     model: String,
+    custom_headers: Option<&crate::SharedAiProviderHeaders>,
 ) -> Option<(String, i64)> {
     // Tauri treats /api/show enrichment as best-effort; failed or slow
     // lookups must not fail model refresh.
@@ -102,6 +113,7 @@ async fn fetch_ollama_show_context_window(
         .post(show_url)
         .timeout(super::discovery_http::MODEL_REFRESH_TIMEOUT)
         .json(&serde_json::json!({ "name": model }));
+    let request = crate::provider_headers::apply_custom_headers(request, custom_headers).ok()?;
     let response = tokio::time::timeout(OLLAMA_SHOW_TIMEOUT, request.send())
         .await
         .ok()?

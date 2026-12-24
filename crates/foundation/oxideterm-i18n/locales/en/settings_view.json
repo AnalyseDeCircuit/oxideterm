@@ -1544,6 +1544,7 @@
       "browser_key_present": "Available in this session.",
       "browser_privacy": "This browser sends chat messages to the provider you select. API keys stay in memory and are cleared when you reload or close the page.",
       "api_key_stored": "Stored securely in system keychain.",
+      "custom_headers_hint": "Header values are stored in the local keystore and are never saved in plaintext settings.",
       "api_key_missing": "API key missing.",
       "remove": "Remove",
       "remove_confirm": "Remove API key?",

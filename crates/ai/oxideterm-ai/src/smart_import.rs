@@ -144,6 +144,17 @@ async fn config(
         break;
     }
     let (p, model, api_key) = chosen.ok_or(Error::NoAiProviderConfigured)?;
+    let custom_headers = if p.custom_header_names.is_empty() {
+        None
+    } else {
+        let p = p.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::provider_headers::load_headers(&p.id, &p.custom_header_names)
+        })
+        .await
+        .map_err(|_| Error::AiRequestFailed("Credential store unavailable".into()))?
+        .map_err(|_| Error::AiRequestFailed("Cannot access provider headers".into()))?
+    };
     let effort = settings
         .reasoning_model_overrides
         .get(&p.id)
@@ -166,6 +177,8 @@ async fn config(
         base_url: p.base_url.clone(),
         model,
         api_key,
+        custom_header_names: p.custom_header_names.clone(),
+        custom_headers,
         max_response_tokens: Some(8192),
         reasoning_effort: Some(reasoning),
         safety_mode: AiPolicySafetyMode::Default,

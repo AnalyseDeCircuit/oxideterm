@@ -1544,6 +1544,7 @@
       "browser_key_present": "Disponible pour cette session.",
       "browser_privacy": "Le navigateur envoie les messages au fournisseur choisi. Les clés API restent en mémoire et sont effacées au rechargement ou à la fermeture de la page.",
       "api_key_stored": "Stockée de manière sécurisée dans le trousseau système.",
+      "custom_headers_hint": "Les valeurs d’en-tête sont stockées dans le trousseau local et ne sont jamais enregistrées en clair dans les paramètres.",
       "api_key_missing": "Clé API manquante.",
       "remove": "Supprimer",
       "remove_confirm": "Supprimer la clé API ?",

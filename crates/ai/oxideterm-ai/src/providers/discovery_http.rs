@@ -12,6 +12,7 @@ pub(crate) async fn fetch_provider_models_payload(
     client: &reqwest::Client,
     provider: &AiProviderView,
     api_key: Option<&Zeroizing<String>>,
+    custom_headers: Option<&crate::SharedAiProviderHeaders>,
 ) -> Result<Value> {
     let provider_type = provider.provider_type.as_str();
     match provider_type {
@@ -23,6 +24,7 @@ pub(crate) async fn fetch_provider_models_payload(
                 &provider.base_url,
                 "/language-models",
                 api_key,
+                custom_headers,
                 "xAI language model list",
             )
             .await
@@ -34,6 +36,7 @@ pub(crate) async fn fetch_provider_models_payload(
             // must copy it into an HTTP header to match Tauri's provider API
             // request path, and native never persists this value in settings.
             let body = send_text(
+                custom_headers,
                 client
                     .get(provider_models_url(provider_type, &provider.base_url)?)
                     .header("x-api-key", api_key)
@@ -48,6 +51,7 @@ pub(crate) async fn fetch_provider_models_payload(
             // Keep the API key out of our own URL strings; reqwest owns the
             // query parameter only for the outgoing request.
             let body = send_text(
+                custom_headers,
                 client
                     .get(gemini_models_url(&provider.base_url)?)
                     .query(&[("key", api_key)]),
@@ -56,14 +60,14 @@ pub(crate) async fn fetch_provider_models_payload(
             parse_provider_json(&body, "Gemini model list")
         }
         "ollama" => {
-            let body =
-                send_text(client.get(provider_models_url(provider_type, &provider.base_url)?))
-                    .await
-                    .map_err(|_| {
-                        anyhow!(
-                            "Cannot connect to Ollama. Make sure Ollama is running (ollama serve)."
-                        )
-                    })?;
+            let body = send_text(
+                custom_headers,
+                client.get(provider_models_url(provider_type, &provider.base_url)?),
+            )
+            .await
+            .map_err(|_| {
+                anyhow!("Cannot connect to Ollama. Make sure Ollama is running (ollama serve).")
+            })?;
             parse_provider_json(&body, "Ollama model list")
         }
         _ => {
@@ -73,6 +77,7 @@ pub(crate) async fn fetch_provider_models_payload(
                 &provider.base_url,
                 "/models",
                 api_key,
+                custom_headers,
                 if provider_type == "openai" {
                     "OpenAI model list"
                 } else {
@@ -84,8 +89,11 @@ pub(crate) async fn fetch_provider_models_payload(
     }
 }
 
-async fn send_text(request: reqwest::RequestBuilder) -> Result<String> {
-    let response = request
+async fn send_text(
+    custom_headers: Option<&crate::SharedAiProviderHeaders>,
+    request: reqwest::RequestBuilder,
+) -> Result<String> {
+    let response = crate::provider_headers::apply_custom_headers(request, custom_headers)?
         .timeout(MODEL_REFRESH_TIMEOUT)
         .send()
         .await
@@ -141,6 +149,7 @@ pub(crate) async fn fetch_openai_compatible_json(
     base_url: &str,
     path: &str,
     api_key: Option<&Zeroizing<String>>,
+    custom_headers: Option<&crate::SharedAiProviderHeaders>,
     context: &str,
 ) -> Result<Value> {
     let candidates = openai_compatible_candidates(base_url, path);
@@ -150,6 +159,7 @@ pub(crate) async fn fetch_openai_compatible_json(
         if let Some(api_key) = api_key.filter(|key| !key.trim().is_empty()) {
             request = request.bearer_auth(api_key.as_str());
         }
+        let request = crate::provider_headers::apply_custom_headers(request, custom_headers)?;
         let has_fallback = index + 1 < candidates.len();
         let response = request.send().await.map_err(|error| {
             anyhow::Error::new(error.without_url()).context(format!("{context} request failed"))
@@ -348,6 +358,7 @@ mod tests {
                 &base_url,
                 "/models",
                 Some(&key),
+                None,
                 "Model list",
             )
             .await

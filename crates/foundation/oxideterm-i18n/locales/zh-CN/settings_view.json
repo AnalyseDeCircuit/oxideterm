@@ -1544,6 +1544,7 @@
       "browser_key_present": "仅本次会话可用。",
       "browser_privacy": "浏览器会把对话消息发送给你选择的服务商。API 密钥只保存在内存中，刷新或关闭页面后清除。",
       "api_key_stored": "存储在系统钥匙串中。",
+      "custom_headers_hint": "请求头值保存在本地加密钥匙串中，不会以明文写入设置文件。",
       "api_key_missing": "缺少 API 密钥。",
       "remove": "移除",
       "remove_confirm": "移除 API 密钥？",

@@ -365,6 +365,8 @@ mod tests {
             base_url: "https://api.example.test".to_string(),
             model: "model".to_string(),
             api_key: None,
+            custom_header_names: Vec::new(),
+            custom_headers: None,
             max_response_tokens: None,
             reasoning_effort: Some(reasoning_effort.to_string()),
             safety_mode: AiPolicySafetyMode::Default,

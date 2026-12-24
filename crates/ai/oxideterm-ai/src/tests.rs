@@ -24,6 +24,8 @@ fn test_stream_config(provider_type: &str) -> AiChatStreamConfig {
         base_url: "https://api.example.test".to_string(),
         model: "model".to_string(),
         api_key: None,
+        custom_header_names: Vec::new(),
+        custom_headers: None,
         max_response_tokens: None,
         reasoning_effort: Some("auto".to_string()),
         safety_mode: AiPolicySafetyMode::Default,
@@ -752,6 +754,7 @@ fn settings_provider_mutations_preserve_selection_and_exclude_secret_material() 
     let empty_default_provider = AiProviderView {
         api_protocol: crate::AiApiProtocol::default(),
         id: "custom-empty".into(),
+        custom_header_names: vec![],
         provider_type: "openai_compatible".into(),
         name: "Empty".into(),
         base_url: "https://".into(),
@@ -2823,6 +2826,11 @@ async fn xai_template_discovers_language_models_with_the_stored_key() {
         assert!(
             headers
                 .to_ascii_lowercase()
+                .contains("\r\nx-custom-routing: route-a\r\n")
+        );
+        assert!(
+            headers
+                .to_ascii_lowercase()
                 .contains("authorization: bearer fixture-key")
         );
         let body = serde_json::json!({"models":[{"id":"grok-4.6","input_modalities":["text","image"],"output_modalities":["text"]},{"id":"grok-4.5","output_modalities":["text"]}]}).to_string();
@@ -2830,9 +2838,30 @@ async fn xai_template_discovers_language_models_with_the_stored_key() {
     });
     let view = provider_views(&[provider])[0].clone();
     assert_eq!(view.api_protocol, AiApiProtocol::Responses);
-    let refresh = fetch_provider_models(view, Some(zeroize::Zeroizing::new("fixture-key".into())))
+    let headers = SharedAiProviderHeaders::new(vec![(
+        "X-Custom-Routing".into(),
+        zeroize::Zeroizing::new("route-a".into()),
+    )]);
+    let protected = SharedAiProviderHeaders::new(vec![(
+        "Authorization".into(),
+        zeroize::Zeroizing::new("override".into()),
+    )]);
+    assert!(
+        fetch_provider_models(
+            view.clone(),
+            Some(zeroize::Zeroizing::new("fixture-key".into())),
+            Some(&protected),
+        )
         .await
-        .unwrap();
+        .is_err()
+    );
+    let refresh = fetch_provider_models(
+        view,
+        Some(zeroize::Zeroizing::new("fixture-key".into())),
+        Some(&headers),
+    )
+    .await
+    .unwrap();
     assert_eq!(refresh.models, vec!["grok-4.5", "grok-4.6"]);
     server.await.unwrap();
     assert_eq!(

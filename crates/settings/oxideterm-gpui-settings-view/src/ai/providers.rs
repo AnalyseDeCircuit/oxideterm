@@ -51,6 +51,7 @@ use crate::{
 mod add_controls;
 mod card;
 mod controls;
+mod headers;
 mod keys;
 mod models;
 mod proxy;
@@ -72,8 +73,23 @@ pub enum AiProviderRequest {
     Edit(SettingsEdit),
     RefreshModels(String),
     LoadKeyStatus(Vec<String>),
-    SaveProxyPassword { index: usize, provider_id: String },
-    SaveKey { index: usize, provider_id: String },
+    SaveProxyPassword {
+        index: usize,
+        provider_id: String,
+    },
+    SaveKey {
+        index: usize,
+        provider_id: String,
+    },
+    SaveHeader {
+        index: usize,
+        provider_id: String,
+    },
+    RemoveHeader {
+        index: usize,
+        provider_id: String,
+        name: String,
+    },
     Confirm(AiSettingsConfirmIntent, Option<String>),
     ClearModelDraft(SettingsInput),
 }
@@ -107,6 +123,7 @@ pub struct AiProviderSettingsView {
     provider_type: String,
     expanded_providers: BTreeMap<String, bool>,
     expanded_models: BTreeSet<String>,
+    expanded_headers: BTreeSet<String>,
     provider_card_list_state: ListState,
     provider_card_list_cache: RefCell<VirtualListSignatureCache>,
     provider_model_chip_list_states: RefCell<HashMap<String, ListState>>,
@@ -140,6 +157,7 @@ impl AiProviderSettingsView {
                 .to_owned(),
             expanded_providers: BTreeMap::new(),
             expanded_models: BTreeSet::new(),
+            expanded_headers: BTreeSet::new(),
             provider_card_list_state: ListState::new(
                 0,
                 ListAlignment::Top,
@@ -182,6 +200,7 @@ impl AiProviderSettingsView {
     pub fn remove_provider(&mut self, id: &str, cx: &mut Context<Self>) {
         self.expanded_providers.remove(id);
         self.expanded_models.remove(id);
+        self.expanded_headers.remove(id);
         self.provider_model_chip_list_states.get_mut().remove(id);
         self.provider_model_chip_list_caches.get_mut().remove(id);
         cx.emit(ProviderLayoutChanged);
@@ -193,6 +212,7 @@ impl AiProviderSettingsView {
         self.expanded_providers.hash(hasher);
         self.proxies.hash(hasher);
         self.expanded_models.hash(hasher);
+        self.expanded_headers.hash(hasher);
     }
 
     fn load_frame(&mut self, cx: &App) -> bool {
@@ -394,6 +414,45 @@ mod tests {
             assert_eq!(secret.as_ptr(), address);
             assert_eq!(state.settings_entity_input_value(input), Some(""));
             assert!(state.take_provider_key(input, cx).is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn provider_header_drafts_preserve_key_across_focus_and_drop_on_remove(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let state = cx.new(SettingsWorkspaceEntity::new);
+        state.update(cx, |state, cx| {
+            let key0 = SettingsInput::AiProviderNewHeaderKey(0);
+            let val0 = SettingsInput::AiProviderNewHeaderValue(0);
+            let key1 = SettingsInput::AiProviderNewHeaderKey(1);
+            let val1 = SettingsInput::AiProviderNewHeaderValue(1);
+
+            assert!(state.focus_settings_entity_input(key0, cx));
+            assert!(state.replace_settings_entity_input(key0, None, "X-Removed", cx));
+            assert!(state.focus_settings_entity_input(val0, cx));
+            assert!(state.replace_settings_entity_input(val0, None, "secret-0", cx));
+
+            assert!(state.focus_settings_entity_input(key1, cx));
+            assert!(state.replace_settings_entity_input(key1, None, " X-Tenant-Id ", cx));
+            assert!(state.focus_settings_entity_input(val1, cx));
+            assert!(state.replace_settings_entity_input(val1, None, "tenant-42", cx));
+            // Moving focus to the value field must not wipe the paired header name draft.
+            assert_eq!(
+                state.settings_entity_input_value(key1),
+                Some(" X-Tenant-Id ")
+            );
+
+            state.remove_provider_header_draft_at(0, cx);
+            assert_eq!(state.settings_entity_input_value(key1), Some(""));
+            assert_eq!(state.settings_entity_input_value(val1), Some(""));
+            let (name, value) = state
+                .take_provider_header_draft(0, cx)
+                .expect("shifted provider 1 draft now lives at index 0");
+            assert_eq!(name, "X-Tenant-Id");
+            assert_eq!(value.as_str(), "tenant-42");
+            assert_eq!(state.settings_entity_input_value(key0), Some(""));
+            assert_eq!(state.settings_entity_input_value(val0), Some(""));
         });
     }
 }
