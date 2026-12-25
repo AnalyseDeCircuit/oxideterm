@@ -36,11 +36,15 @@ pub fn find_transfer_conflicts<'a>(
     transfers: impl IntoIterator<Item = ConflictTransfer<'a>>,
     targets: impl IntoIterator<Item = ConflictTarget<'a>>,
 ) -> Vec<TransferConflict> {
-    let targets = targets.into_iter().collect::<Vec<_>>();
+    let mut by_name = std::collections::HashMap::new();
+    for target in targets {
+        // Keep the first match, including directories, just like the original scan.
+        by_name.entry(target.name).or_insert(target);
+    }
     transfers
         .into_iter()
         .filter_map(|transfer| {
-            let target = targets.iter().find(|target| target.name == transfer.name)?;
+            let target = by_name.get(transfer.name)?;
             Some(TransferConflict {
                 file_name: transfer.name.to_string(),
                 source_size: transfer.source_size,

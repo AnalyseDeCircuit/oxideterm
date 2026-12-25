@@ -92,30 +92,10 @@ pub fn sorted_sftp_files(
     sort_field: SftpSortField,
     sort_direction: SftpSortDirection,
 ) -> Vec<SftpFileEntry> {
-    let filter = filter.trim().to_lowercase();
-    let mut filtered = files
-        .iter()
-        .filter(|file| filter.is_empty() || file.name.to_lowercase().contains(&filter))
-        .cloned()
-        .collect::<Vec<_>>();
-    filtered.sort_by(|left, right| {
-        if left.file_type == SftpFileType::Directory && right.file_type != SftpFileType::Directory {
-            return std::cmp::Ordering::Less;
-        }
-        if left.file_type != SftpFileType::Directory && right.file_type == SftpFileType::Directory {
-            return std::cmp::Ordering::Greater;
-        }
-        let ordering = match sort_field {
-            SftpSortField::Name => left.name.cmp(&right.name),
-            SftpSortField::Size => left.size.cmp(&right.size),
-            SftpSortField::Modified => left.modified.cmp(&right.modified),
-        };
-        match sort_direction {
-            SftpSortDirection::Asc => ordering,
-            SftpSortDirection::Desc => ordering.reverse(),
-        }
-    });
-    filtered
+    sftp_sorted_filtered_indices(files, filter, sort_field, sort_direction)
+        .into_iter()
+        .map(|index| files[index].clone())
+        .collect()
 }
 
 pub fn sftp_path_segments(

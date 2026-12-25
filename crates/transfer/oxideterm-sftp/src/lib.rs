@@ -97,7 +97,7 @@ pub use oxideterm_topology::NodeId;
 pub use path_utils::local_download_name;
 pub use path_utils::{
     is_absolute_remote_path, join_remote_path, normalize_remote_path, remote_directory_prefixes,
-    remote_parent_path, unique_conflict_name, validate_remote_entry_name,
+    remote_parent_path, unique_conflict_name, unique_conflict_name_by, validate_remote_entry_name,
 };
 pub use permissions::*;
 #[cfg(not(target_family = "wasm"))]

@@ -157,8 +157,7 @@ impl SftpSession {
         path: &str,
         filter: Option<ListFilter>,
     ) -> Result<Vec<FileInfo>, SftpError> {
-        let canonical_path = self.resolve_path(path).await?;
-        self.list_dir_resolved(&canonical_path, filter, &|| true).await
+        self.list_dir_with_cwd(path, filter).await.map(|(_, files)| files)
     }
 
     pub async fn list_dir_with_cwd(
@@ -166,9 +165,14 @@ impl SftpSession {
         path: &str,
         filter: Option<ListFilter>,
     ) -> Result<(String, Vec<FileInfo>), SftpError> {
-        self.list_dir_while(path, filter, &|| true).await
+        let sort = filter.as_ref().map(|f| f.sort).unwrap_or_default();
+        let (cwd, mut entries) = self.list_dir_while(path, filter, &|| true).await?;
+        sort_entries(&mut entries, sort);
+        Ok((cwd, entries))
     }
 
+    // Return server order. Browser callers sort by lossless path components,
+    // whereas the general API above orders FileInfo display names.
     pub(crate) async fn list_dir_while(
         &self,
         path: &str,
@@ -270,11 +274,6 @@ impl SftpSession {
             while resolving.next().await.is_some() {}
         }
 
-        let sort_order = filter
-            .as_ref()
-            .map(|filter| filter.sort)
-            .unwrap_or_default();
-        sort_entries(&mut entries, sort_order);
         Ok(entries)
     }
 

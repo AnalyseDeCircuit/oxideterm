@@ -39,12 +39,10 @@ pub fn remote_listing_from_file_infos(cwd: String, entries: Vec<FileInfo>) -> Re
         .into_iter()
         .map(|entry| SftpFileEntry {
             // Selection keys are lossless components, not the rendered label.
-            name: entry
-                .path
-                .rsplit('/')
-                .next()
-                .unwrap_or(&entry.name)
-                .to_owned(),
+            name: match entry.path.rsplit('/').next() {
+                Some(raw) if raw != entry.name => raw.to_owned(),
+                _ => entry.name,
+            },
             path: entry.path,
             file_type: match entry.file_type {
                 FileType::Directory => SftpFileType::Directory,
@@ -60,10 +58,12 @@ pub fn remote_listing_from_file_infos(cwd: String, entries: Vec<FileInfo>) -> Re
             symlink_target: entry.symlink_target,
         })
         .collect::<Vec<_>>();
-    files.sort_by(|left, right| match (left.file_type, right.file_type) {
-        (SftpFileType::Directory, SftpFileType::File) => std::cmp::Ordering::Less,
-        (SftpFileType::File, SftpFileType::Directory) => std::cmp::Ordering::Greater,
-        _ => left.name.to_lowercase().cmp(&right.name.to_lowercase()),
+    // This stable base order also resolves ties when a pane sorts by size or time.
+    files.sort_by_cached_key(|file| {
+        (
+            file.file_type != SftpFileType::Directory,
+            file.name.to_lowercase(),
+        )
     });
     RemoteSftpListing { cwd, files }
 }

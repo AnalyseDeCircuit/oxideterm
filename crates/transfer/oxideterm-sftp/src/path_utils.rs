@@ -118,10 +118,15 @@ pub fn unique_conflict_name<'a>(
     existing_names: impl IntoIterator<Item = &'a str>,
 ) -> String {
     let existing_names = existing_names.into_iter().collect::<HashSet<_>>();
+    unique_conflict_name_by(name, |candidate| existing_names.contains(candidate))
+}
+
+/// Batch callers already reserve both existing and not-yet-planned names.
+pub fn unique_conflict_name_by(name: &str, occupied: impl Fn(&str) -> bool) -> String {
     let mut counter = 1;
     loop {
         let candidate = numbered_conflict_name(name, counter);
-        if !existing_names.contains(candidate.as_str()) {
+        if !occupied(&candidate) {
             return candidate;
         }
         counter += 1;
