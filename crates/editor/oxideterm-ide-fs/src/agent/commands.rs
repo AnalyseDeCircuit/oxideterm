@@ -81,6 +81,7 @@ fn command_error(status: i32) -> AgentError {
         45 => (-4, "CONFLICT: File changed or already exists"),
         46 => (-32602, "Expected a regular file"),
         47 => (-3, "Could not preserve file permissions"),
+        48 => (-3, "Could not preserve file ownership"),
         69 => (-32601, "Linux GNU file utilities are required"),
         _ => (-32000, "File command failed"),
     };
@@ -337,7 +338,7 @@ esac
 // Restore ownership before permissions because chown can clear setuid and setgid.
 const PRESERVE_STAGE_OWNER: &str = r#"owner=$(stat -c '%u:%g' -- "$p")
     stage_owner=$(stat -c '%u:%g' -- "$stage")
-    if [ "$owner" != "$stage_owner" ]; then chown --reference="$p" -- "$stage" || exit 43; fi"#;
+    if [ "$owner" != "$stage_owner" ]; then chown --reference="$p" -- "$stage" || exit 48; fi"#;
 
 fn transfer_script(method: &str, params: &serde_json::Value) -> Result<String, AgentError> {
     let number = |key: &str| params[key].as_u64().ok_or_else(|| command_error(1));
@@ -420,6 +421,37 @@ rm -f -- "$ref""#
     Ok(format!("ref=\"$oxide_dir/upload-{id}\"\n{action}"))
 }
 
+// A non-owner cannot atomically replace a shared file without taking ownership.
+// Pin the original inode, keep its ACL, and finish or roll back the bounded write
+// even if the IDE disconnects. Never redirect an unchecked path or follow a swap.
+const WRITE_SHARED: &str = r#"(
+    [ -f "$p" ] && [ ! -L "$p" ] && [ -w "$p" ] || exit 43
+    exec 3<"$p"
+    target=/proc/self/fd/3
+    [ -f "$target" ] && [ "$target" -ef "$p" ] || exit 45
+    [ "$(stat -Lc %h "$target")" = 1 ] && [ ! -u "$target" ] && [ ! -g "$target" ] || exit 48
+    [ "$(stat -Lc %s "$target")" -le "$max_size" ] || exit 45
+    command -v truncate >/dev/null && command -v dd >/dev/null || exit 69
+    backup=$(mktemp) || exit 1
+    trap 'rm -f -- "$backup"' EXIT
+    cat <&3 > "$backup" || exit 1
+    if [ -n "$expected" ]; then
+        [ "$(sha256sum < "$backup" | cut -d ' ' -f 1)" = "$expected" ] || exit 45
+    fi
+    write_contents() {
+        size=$(stat -c %s -- "$1") || return 1
+        dd if="$1" of="$target" bs=65536 conv=notrunc,fsync 2>/dev/null &&
+            truncate -c -s "$size" -- "$target"
+    }
+    [ ! -L "$p" ] && [ "$target" -ef "$p" ] || exit 45
+    trap '' HUP INT TERM
+    if ! write_contents "$stage"; then
+        write_contents "$backup" || exit 1
+        exit 1
+    fi
+    [ "$target" -ef "$p" ] || exit 45
+)"#;
+
 fn write_script(method: &str, params: &serde_json::Value) -> Result<String, AgentError> {
     let content = param(params, "content")?;
     let bytes = Zeroizing::new(
@@ -432,13 +464,7 @@ fn write_script(method: &str, params: &serde_json::Value) -> Result<String, Agen
     }
     let create = method == "fs/createFile" || params["create_new"].as_bool() == Some(true);
     let expected = params["expect_hash"].as_str().map(quoted).transpose()?;
-    let check = expected
-        .map(|v| {
-            format!(
-                "[ -f \"$p\" ] && [ \"$(sha256sum < \"$p\" | cut -d ' ' -f 1)\" = {v} ] || exit 45"
-            )
-        })
-        .unwrap_or_default();
+    let expected = expected.as_deref().unwrap_or("''");
     let install = if create {
         "ln -- \"$stage\" \"$p\" || exit 45; rm -- \"$stage\"".to_owned()
     } else {
@@ -446,7 +472,9 @@ fn write_script(method: &str, params: &serde_json::Value) -> Result<String, Agen
         // or expose entries inherited from the directory by the staging file.
         // Only inspect the GNU long-mode field, never parse the filename.
         format!(
-            r#"if [ -e "$p" ]; then
+            r#"if [ "$shared" = 1 ]; then
+    {WRITE_SHARED}
+elif [ -e "$p" ]; then
     {PRESERVE_STAGE_OWNER}
     if cp --attributes-only --help >/dev/null 2>&1; then
         cp --attributes-only --preserve=mode -- "$p" "$stage" || exit 47
@@ -464,20 +492,32 @@ fn write_script(method: &str, params: &serde_json::Value) -> Result<String, Agen
         chmod --reference="$p" -- "$stage" || exit 47
     fi
 fi
-mv -T -- "$stage" "$p""#
+if [ "$shared" = 0 ]; then mv -T -- "$stage" "$p"; fi"#
         )
     };
     Ok(format!(
         r#"p={path}
 if [ -L "$p" ]; then {symlink}; fi
-{check}
+expected={expected}
+if [ -n "$expected" ]; then
+    [ -f "$p" ] && [ "$(sha256sum < "$p" | cut -d ' ' -f 1)" = "$expected" ] || exit 45
+fi
 [ ! -d "$p" ] || exit 1
-stage=$(mktemp -- "$(dirname -- "$p")/.oxideterm-write.XXXXXXXX")
+shared=0
+if [ {overwrite} = 1 ] && [ -f "$p" ] && [ "$(id -u)" != 0 ] && [ "$(stat -c %u -- "$p")" != "$(id -u)" ]; then
+    shared=1
+    max_size={max_size}
+    stage=$(mktemp)
+else
+    stage=$(mktemp -- "$(dirname -- "$p")/.oxideterm-write.XXXXXXXX")
+fi
 trap 'rm -f -- "$stage"' EXIT HUP INT TERM
 printf '%s' {content} | base64 -d > "$stage"
 {install}
 {VERSION}"#,
         path = quoted(param(params, "path")?)?,
+        overwrite = u8::from(!create),
+        max_size = oxideterm_ide_core::MAX_EDITABLE_FILE_SIZE,
         symlink = if create {
             "exit 45"
         } else {
@@ -943,6 +983,59 @@ PATH="$root/bin:$PATH" timeout 3 /bin/sh "$root/request"
         assert_eq!(results[7]["size"], 4);
         assert_eq!(results[8][0]["text"], "updated");
         assert_eq!(results[8][0]["line"], 1);
+    }
+
+    #[test]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        ignore = "requires local Docker for GNU tools"
+    )]
+    fn shared_editor_save_preserves_the_inode_and_rejects_stale_contents() {
+        let expected = "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03";
+        let save = CommandOperation::new(
+            "fs/writeIdeFile",
+            json!({"path":"shared","content":"b2sK","expect_hash":expected}),
+        )
+        .unwrap();
+        // Containers can exercise the complete command as a different UID. An
+        // unprivileged runner still exercises the actual shared-inode writer.
+        let input = json!({
+            "save": save.script.as_str(),
+            "writer": format!("set -e\np=shared\nstage=source\nmax_size=128\nexpected={expected}\n{WRITE_SHARED}"),
+        });
+        let python = r#"
+import json,os,subprocess,sys,tempfile
+scripts=json.load(sys.stdin)
+with tempfile.TemporaryDirectory() as root:
+ os.chdir(root)
+ with open('shared','wb') as f: f.write(b'hello\n')
+ with open('source','wb') as f: f.write(b'ok\n')
+ os.chmod('shared',0o660)
+ def member():
+  os.setgroups([])
+  os.setgid(2345)
+  os.setuid(3456)
+ privileged=os.geteuid()==0
+ if privileged:
+  os.chown('shared',1234,2345)
+  os.chmod('.',0o755)
+ def identity():
+  st=os.stat('shared')
+  return st.st_ino,st.st_uid,st.st_gid,st.st_mode
+ before=identity()
+ for status in [0,45]:
+  result=subprocess.run(['/bin/sh','-c',scripts['save' if privileged else 'writer']],
+                        preexec_fn=member if privileged else None, stdout=subprocess.PIPE)
+  assert result.returncode==status, result.returncode
+  assert identity()==before
+  with open('shared','rb') as f: assert f.read()==b'ok\n'
+"#;
+        let output = run_linux("python3", &["-c", python], input.to_string().as_bytes());
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     #[test]
