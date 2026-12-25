@@ -3166,6 +3166,32 @@ unsafe fn is_ime_input_source_active() -> bool {
     }
 }
 
+fn should_send_key_to_ime_first(
+    key: &Keystroke,
+    is_composing: bool,
+    prefers_ime: impl FnOnce() -> bool,
+) -> bool {
+    if is_composing {
+        return true;
+    }
+    let modifiers = key.modifiers;
+    if modifiers.control || modifiers.function || modifiers.platform {
+        // Preserve shortcut dispatch even on non-QWERTY and dead-key layouts.
+        return false;
+    }
+    match key.key_char.as_deref() {
+        // Printable input can begin composition before a multi-stroke binding matches.
+        Some(text) => text.chars().all(|c| !c.is_control()) && prefers_ime(),
+        None => {
+            // parse_keystroke removes the Function flag on Insert and F1–F35.
+            // Some IMEs consume these keys without calling doCommandBySelector:.
+            // Candidates may still need navigation and Escape without marked text.
+            let function_key = key.key.strip_prefix('f').and_then(|n| n.parse::<u8>().ok());
+            key.key != "insert" && !matches!(function_key, Some(1..=35))
+        }
+    }
+}
+
 extern "C" fn handle_key_event(
     this: &AnyObject,
     native_event: *mut AnyObject,
@@ -3248,43 +3274,15 @@ extern "C" fn handle_key_event(
                     .flatten()
                     .is_some();
 
-            // If we're composing, send the key to the input handler first;
-            // otherwise we only send to the input handler if we don't have a matching binding.
-            // The input handler may call `do_command_by_selector` if it doesn't know how to handle
-            // a key. If it does so, it will return YES so we won't send the key twice.
-            // We also do this for non-printing keys (like arrow keys and escape) as the IME menu
-            // may need them even if there is no marked text;
-            // however we skip keys with control or the input handler adds control-characters to the buffer.
-            // and keys with function, as the input handler swallows them.
-            // and keys with platform (Cmd), so that Cmd+key events (e.g. Cmd+`) are not
-            // consumed by the IME on non-QWERTY / dead-key layouts.
-            // We also send printable keys to the IME first when an IME input source (e.g. Japanese,
-            // Korean, Chinese) is active and the input handler accepts text input. This prevents
-            // multi-stroke keybindings like `jj` from intercepting keys that the IME should compose
-            // (e.g. typing 'ji' should produce 'じ', not 'jい'). If the IME doesn't handle the key,
-            // it calls `doCommandBySelector:` which routes it back to keybinding matching.
-            let is_ime_printable_key = !is_composing
-                && key_down_event
-                    .keystroke
-                    .key_char
-                    .as_ref()
-                    .is_some_and(|key_char| key_char.chars().all(|c| !c.is_control()))
-                && !key_down_event.keystroke.modifiers.control
-                && !key_down_event.keystroke.modifiers.function
-                && !key_down_event.keystroke.modifiers.platform
-                && unsafe { is_ime_input_source_active() }
-                && with_input_handler(this, |input_handler| {
-                    input_handler.query_prefers_ime_for_printable_keys()
-                })
-                .unwrap_or(false);
-
-            if is_composing
-                || is_ime_printable_key
-                || (key_down_event.keystroke.key_char.is_none()
-                    && !key_down_event.keystroke.modifiers.control
-                    && !key_down_event.keystroke.modifiers.function
-                    && !key_down_event.keystroke.modifiers.platform)
-            {
+            if should_send_key_to_ime_first(&key_down_event.keystroke, is_composing, || {
+                (unsafe { is_ime_input_source_active() })
+                    && with_input_handler(this, |input_handler| {
+                        input_handler.query_prefers_ime_for_printable_keys()
+                    })
+                    .unwrap_or(false)
+            }) {
+                // doCommandBySelector: can dispatch the key during handleEvent:.
+                // Its result takes precedence so we never deliver the key twice.
                 {
                     let mut lock = window_state.as_ref().lock();
                     lock.keystroke_for_do_command = Some(key_down_event.keystroke.clone());
@@ -4745,6 +4743,70 @@ extern "C" fn toggle_tab_bar(this: &AnyObject, _sel: Sel, _id: *mut AnyObject) {
 mod tests {
     use super::*;
     use std::rc::Rc;
+
+    #[test]
+    fn ime_priority_preserves_insert_and_function_keys_outside_composition() {
+        use objc2_app_kit::{NSEvent, NSEventModifierFlags as Flags};
+
+        let parse = |character: char, flags: Flags| {
+            let text = NSString::from_str(&character.to_string());
+            let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+                NSEventType::KeyDown, NSPoint::ZERO, flags | Flags::Function, 0., 0, None, &text, &text, false, 0,
+            ).expect("AppKit key event");
+            crate::events::parse_keystroke(&event)
+        };
+        let ime_first =
+            |key: &Keystroke, composing| should_send_key_to_ime_first(key, composing, || true);
+        for character in ['\u{f746}', '\u{f727}'] {
+            for flags in [Flags::empty(), Flags::Shift, Flags::Control] {
+                let key = parse(character, flags);
+                assert_eq!(key.key, "insert");
+                assert_eq!(
+                    key.modifiers,
+                    Modifiers {
+                        shift: flags.contains(Flags::Shift),
+                        control: flags.contains(Flags::Control),
+                        ..Default::default()
+                    }
+                );
+                assert!(!ime_first(&key, false));
+                assert!(ime_first(&key, true));
+            }
+        }
+        for number in 1..=35 {
+            let key = parse(char::from_u32(0xf703 + number).unwrap(), Flags::empty());
+            assert_eq!(key.key, format!("f{number}"));
+            assert!(!ime_first(&key, false), "F{number}");
+            assert!(ime_first(&key, true), "F{number}");
+        }
+        for key in [
+            "up",
+            "down",
+            "left",
+            "right",
+            "pageup",
+            "pagedown",
+            "home",
+            "end",
+            "escape",
+            "delete",
+            "backspace",
+        ] {
+            assert!(ime_first(&Keystroke::parse(key).unwrap(), false), "{key}");
+        }
+        let printable = Keystroke {
+            key: "j".into(),
+            key_char: Some("j".into()),
+            modifiers: Modifiers::default(),
+        };
+        assert!(ime_first(&printable, false));
+        assert!(!should_send_key_to_ime_first(&printable, false, || false));
+        for shortcut in ["cmd-j", "ctrl-j", "fn-j"] {
+            let mut key = Keystroke::parse(shortcut).unwrap();
+            key.key_char = Some("j".into());
+            assert!(!ime_first(&key, false), "{shortcut}");
+        }
+    }
 
     #[test]
     fn closing_during_a_frame_releases_the_callback_instead_of_restoring_it() {

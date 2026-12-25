@@ -286,6 +286,21 @@ the actual WGPU uniform.
   a selection, no preedit or stale commit, and restored ordinary composition.
   Include the standalone unlock window without workspace key bindings.
 
+### macOS Insert and function-key routing (#1028)
+
+- `gpui_macos/src/events.rs`: normalize both AppKit Help and Insert to
+  `insert`. Keep the existing menu equivalent and modifier normalization.
+- `gpui_macos/src/window.rs`: outside composition, offer Insert and F1–F35
+  to GPUI first. Some input methods consume these keys without invoking
+  `doCommandBySelector:`. Unhandled events retain the normal AppKit fallback;
+  never synthesize terminal bytes or replay an event consumed by the IME.
+  Marked text still takes priority. Navigation, paging, deletion and Escape
+  retain their candidate-window behavior even without marked text.
+- Rebase check: keep the native event test (the test-only `NSGraphicsContext`
+  feature exposes AppKit's key-event constructor). With Pinyin and ABC, verify
+  a single Insert enters insert mode in remote Vim, Shift+Insert pastes once,
+  Ctrl+Insert copies, and candidate navigation and cancellation still work.
+
 ### Native fullscreen exit failure delivery
 
 The macOS window delegate posts the window-scoped
@@ -1119,7 +1134,9 @@ git diff --check
 
 Run platform backends on their matching host: `gpui_platform_macos` on macOS,
 `gpui_platform_windows` on Windows, and `gpui_platform_linux` with its configured
-display dependencies on Linux or FreeBSD. Verify notices with
+display dependencies on Linux or FreeBSD. For #1028, run
+`cargo test --locked -p gpui_platform_macos --features test-support --lib -- ime_priority`
+so GPUI and the Apple renderer expose their test APIs. Verify notices with
 `python3 scripts/release/generate_third_party_notices.py --check` and the native
 packaging helper suites.
 
