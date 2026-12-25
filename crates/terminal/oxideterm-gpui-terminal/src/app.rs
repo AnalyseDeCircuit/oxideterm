@@ -631,6 +631,7 @@ pub struct TerminalPane {
     title: SharedString,
     pub program_activity: oxideterm_terminal::signals::Activity,
     mime_grant: Option<mime::Grant>,
+    mime_sender: Option<mime::Sender>,
     cwd: Option<String>,
     cwd_source: Option<TerminalWorkingDirectorySource>,
     pending_cwd: Option<PendingTerminalCwd>,
@@ -1661,6 +1662,7 @@ impl TerminalPane {
             title: SharedString::from("OxideTerm"),
             program_activity: Default::default(),
             mime_grant: None,
+            mime_sender: None,
             cwd: None,
             cwd_source: None,
             pending_cwd: None,
@@ -1917,6 +1919,10 @@ impl TerminalPane {
 
     fn presentation_changed(&mut self, cx: &mut Context<Self>) {
         let presented = self.is_presented();
+        if !presented {
+            self.mime_sender = None;
+            self.mime_grant = None;
+        }
         self.terminal.lock().set_background_output(!presented);
         self.wake_terminal_scheduler();
         if presented {
@@ -5056,6 +5062,7 @@ impl TerminalPane {
             }
             TerminalEvent::SessionRestarted => {
                 self.mime_grant = None;
+                self.mime_sender = None;
                 self.program_activity = Default::default();
                 self.login_notice = None;
                 self.cancel_search_refresh();
@@ -5143,6 +5150,7 @@ impl TerminalPane {
             }
             TerminalEvent::ChildExited(code) => {
                 self.mime_grant = None;
+                self.mime_sender = None;
                 self.program_activity.disconnect();
                 self.login_notice = None;
                 tracing::info!(
@@ -5448,7 +5456,7 @@ impl TerminalPane {
                 TerminalEventEffect::default()
             }
             TerminalEvent::MimeClipboard(request) => {
-                self.handle_mime(&request, cx);
+                self.handle_mime(request, cx);
                 TerminalEventEffect::default()
             }
             TerminalEvent::ClipboardStore(text) => {
@@ -5473,6 +5481,7 @@ impl TerminalPane {
     fn handle_focus_change(&mut self, focused: bool, cx: &mut Context<Self>) {
         if !focused {
             self.mime_grant = None;
+            self.mime_sender = None;
         }
         self.focused = focused;
         if !focused {
@@ -5952,6 +5961,10 @@ impl TerminalPane {
     }
 
     fn sync_window_state(&mut self, active: bool, visible: bool, cx: &mut Context<Self>) {
+        if !active || !visible {
+            self.mime_grant = None;
+            self.mime_sender = None;
+        }
         let mut changed = false;
         if !active && self.selecting {
             self.selecting = false;

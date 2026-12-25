@@ -841,6 +841,14 @@ impl<T> Term<T> {
         }
     }
 
+    pub fn clipboard_deadline(&self) -> Option<web_time::Instant> {
+        self.mime.as_ref()?.deadline()
+    }
+
+    pub fn expire_clipboard(&mut self) where T: EventListener {
+        if let Some(mime)=self.mime.as_mut(){mime.expire(&self.event_proxy);}
+    }
+
     /// Forget peer-owned capabilities before reusing a terminal for a different stream.
     pub fn finish_peer(&mut self) {
         self.clear_downloads();

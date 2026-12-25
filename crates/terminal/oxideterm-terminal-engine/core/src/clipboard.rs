@@ -6,7 +6,8 @@ use std::sync::{Arc, Weak};
 use zeroize::Zeroizing;
 
 pub const LIMIT: usize = 64 * 1024 * 1024;
-const CHUNK: usize = 4096;
+pub const CHUNK: usize = 4096;
+const IDLE: std::time::Duration = std::time::Duration::from_secs(60);
 pub type Bytes = Zeroizing<Vec<u8>>;
 pub const TEXT: &str = "text/plain";
 pub const PNG: &str = "image/png";
@@ -20,7 +21,9 @@ pub struct Transfer {
 #[derive(Default)]
 struct Upload {
     id: String,
-    encoded: Bytes,
+    tail: Bytes,
+    decoded: Bytes,
+    deadline: Option<web_time::Instant>,
     mime: String,
     data: Vec<(String, Bytes)>,
     size: usize,
@@ -51,13 +54,22 @@ impl Upload {
         if self.mime.is_empty() {
             return Ok(());
         }
-        let value = decode(&self.encoded).ok_or("EINVAL")?;
-        self.size += value.len();
-        if self.size > LIMIT {
+        if !self.tail.is_empty() {
+            let last = decode(&self.tail).ok_or("EINVAL")?;
+            self.extend(&last)?;
+            self.tail = Bytes::default();
+        }
+        let value = std::mem::take(&mut self.decoded);
+        self.data.push((std::mem::take(&mut self.mime), value));
+        Ok(())
+    }
+
+    fn extend(&mut self, bytes: &[u8]) -> Result<(), &'static str> {
+        if bytes.len() > LIMIT - self.size {
             return Err("EFBIG");
         }
-        self.encoded = Bytes::default();
-        self.data.push((std::mem::take(&mut self.mime), value));
+        self.size += bytes.len();
+        self.decoded.extend_from_slice(bytes);
         Ok(())
     }
 
@@ -69,12 +81,25 @@ impl Upload {
             }
             self.mime = mime.into();
         }
-        if data.len() > CHUNK.div_ceil(3) * 4
-            || self.encoded.len() + data.len() > (LIMIT - self.size).div_ceil(3) * 4
-        {
+        if data.len() > CHUNK.div_ceil(3) * 4 {
             return Err("EFBIG");
         }
-        self.encoded.extend_from_slice(data);
+        // Padding is legal only in the final quartet of the entire MIME type.
+        // Packet boundaries need not coincide with quartet boundaries.
+        if !data.is_empty() {
+            self.tail.extend_from_slice(data);
+            let complete = self.tail.len().saturating_sub(1) / 4 * 4;
+            if complete != 0 {
+                if self.tail[..complete].contains(&b'=') {
+                    return Err("EINVAL");
+                }
+                let chunk = decode(&self.tail[..complete]).ok_or("EINVAL")?;
+                self.extend(&chunk)?;
+                let rest = Bytes::new(self.tail[complete..].to_vec());
+                self.tail = rest;
+            }
+            self.deadline = Some(web_time::Instant::now() + IDLE);
+        }
         Ok(())
     }
 }
@@ -83,22 +108,12 @@ pub fn packet(kind: &str, id: &str, status: &str) -> String {
     format!("\x1b]5522;type={kind}:status={status}{id}\x1b\\")
 }
 
-pub fn send_data(id: &str, mime: &str, data: &[u8], send: &mut impl FnMut(&[u8]) -> bool) -> bool {
+pub fn data_packet(id: &str, mime: &str, chunk: &[u8]) -> Zeroizing<String> {
     let name = BASE64.encode(mime);
-    let mut chunks = data.chunks(CHUNK);
-    loop {
-        let chunk = chunks.next().unwrap_or_default();
-        let mut packet =
-            Zeroizing::new(format!("\x1b]5522;type=read:status=DATA:mime={name}{id};"));
-        BASE64.encode_string(chunk, &mut packet);
-        packet.push_str("\x1b\\");
-        if !send(packet.as_bytes()) {
-            return false;
-        }
-        if chunks.len() == 0 {
-            return true;
-        }
-    }
+    let mut packet = Zeroizing::new(format!("\x1b]5522;type=read:status=DATA:mime={name}{id};"));
+    BASE64.encode_string(chunk, &mut packet);
+    packet.push_str("\x1b\\");
+    packet
 }
 
 pub fn paste_id(password: &[u8]) -> Zeroizing<String> {
@@ -108,6 +123,19 @@ pub fn paste_id(password: &[u8]) -> Zeroizing<String> {
 }
 
 impl Transfer {
+    pub(crate) fn deadline(&self) -> Option<web_time::Instant> {
+        self.current.as_ref()?.deadline
+    }
+    pub(crate) fn expire(&mut self, listener: &impl EventListener) {
+        if self
+            .deadline()
+            .is_some_and(|at| at <= web_time::Instant::now())
+            && let Some(upload) = self.current.take()
+        {
+            listener.send_event(Event::PtyWrite(packet("write", &upload.id, "EIO")));
+        }
+    }
+
     fn deliver(&mut self, id: String, action: Action, listener: &impl EventListener) {
         if self.pending.strong_count() != 0 {
             let kind = if matches!(action, Action::Read { .. }) {
@@ -124,6 +152,7 @@ impl Transfer {
     }
 
     pub(crate) fn receive(&mut self, fields: &[&[u8]], listener: &impl EventListener) {
+        self.expire(listener);
         let meta = fields.get(1).copied().unwrap_or_default();
         let mut kind = "";
         let mut mime = None;
@@ -142,7 +171,9 @@ impl Transfer {
                     "type" => kind = value,
                     "loc" => primary = value == "primary",
                     "mime" => mime = Some(value.as_bytes()),
-                    "pw" => pw = decode(value.as_bytes()).filter(|b| std::str::from_utf8(b).is_ok()),
+                    "pw" => {
+                        pw = decode(value.as_bytes()).filter(|b| std::str::from_utf8(b).is_ok())
+                    }
                     "name" => {
                         named = decode(value.as_bytes()).is_some_and(|b| {
                             std::str::from_utf8(&b).is_ok_and(|name| !name.trim().is_empty())
@@ -199,6 +230,7 @@ impl Transfer {
             } else {
                 self.current = Some(Box::new(Upload {
                     id,
+                    deadline: Some(web_time::Instant::now() + IDLE),
                     ..Default::default()
                 }));
             }

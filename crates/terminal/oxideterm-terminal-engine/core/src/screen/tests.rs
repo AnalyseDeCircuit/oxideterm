@@ -421,7 +421,7 @@ fn clipboard_fragments_require_a_complete_transaction_and_never_enter_recording(
     );
     let mut parser = crate::TerminalParser::new();
     let mut wire = Vec::new();
-    for part in b"A\x1b]5522;type=write:id=ab\x1b\\\x1b]5522;type=wdata:mime=dGV4dC9wbGFpbg==;SG\x07\x1b]5522;type=wdata:mime=dGV4dC9wbGFpbg==;k=\x07\x1b]5522;type=wdata\x1b\\\x1b]7577;invalid\x07B".chunks(3){
+    for part in b"A\x1b]5522;type=write:id=ab\x1b\\\x1b]5522;type=wdata:mime=dGV4dC9wbGFpbg==;SGVsb\x07\x1b]5522;type=wdata:mime=dGV4dC9wbGFpbg==;G8=\x07\x1b]5522;type=wdata\x1b\\\x1b]7577;invalid\x07B".chunks(3){
         parser.advance_shell(&mut term,crate::parser::ShellInput::new(part,None,None),Some(&mut wire),&mut |_,_|{});
     }
     assert_eq!(wire, b"AB");
@@ -434,7 +434,7 @@ fn clipboard_fragments_require_a_complete_transaction_and_never_enter_recording(
         panic!("not a write")
     };
     assert_eq!(entries[0].0, "text/plain");
-    assert_eq!(entries[0].1.as_slice(), b"Hi");
+    assert_eq!(entries[0].1.as_slice(), b"Hello");
     drop(events);
     term.event_proxy.0.borrow_mut().clear();
     parser.advance(&mut term,b"\x1b]5522;type=write\x07\x1b]5522;type=wdata:mime=dGV4dC9wbGFpbg==;!\x07\x1b]5522;type=wdata\x07");

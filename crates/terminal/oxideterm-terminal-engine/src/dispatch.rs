@@ -49,6 +49,7 @@ pub struct TerminalEngine {
     parser: TerminalParser,
     ingress: GraphicsIngress,
     display_revision: u64,
+    clipboard_deadline: Option<Instant>,
 }
 
 impl TerminalEngine {
@@ -57,6 +58,7 @@ impl TerminalEngine {
             parser: TerminalParser::new(),
             ingress: GraphicsIngress::new(options),
             display_revision: 0,
+            clipboard_deadline: None,
         }
     }
 
@@ -100,6 +102,7 @@ impl TerminalEngine {
             .sync_deadline()
             .into_iter()
             .chain(self.parser.deadline())
+            .chain(self.clipboard_deadline)
             .min()
     }
 
@@ -118,10 +121,12 @@ impl TerminalEngine {
     }
 
     pub fn end_stream(&mut self) {
+        self.clipboard_deadline = None;
         self.ingress.end_stream();
     }
 
     pub fn restart(&mut self) {
+        self.clipboard_deadline = None;
         self.ingress.reset_stream();
         self.parser = TerminalParser::new();
     }
@@ -179,6 +184,16 @@ impl TerminalEngine {
         mut graphics: GraphicsTarget<'_>,
         mut emit: impl FnMut(Dispatch<'_, T>),
     ) {
+        if matches!(input, Input::Flush)
+            && self.clipboard_deadline.is_some_and(|d| d <= Instant::now())
+        {
+            term.expire_clipboard();
+            self.clipboard_deadline = term.clipboard_deadline();
+            // An upload timeout must not publish an unrelated DEC 2026 frame.
+            if !self.sync_due(false) {
+                return;
+            }
+        }
         let input = match input {
             Input::Bytes(bytes) => self.prepare_input(bytes),
             other => other,
@@ -254,6 +269,7 @@ impl TerminalEngine {
                 }
             }
         }
+        self.clipboard_deadline = term.clipboard_deadline();
         if graphics_changed || before != term.display_stamp() {
             self.display_revision = self.display_revision.wrapping_add(1);
         }
