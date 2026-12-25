@@ -294,7 +294,14 @@ impl super::SessionManagerState {
             }
         }
         *previous = current;
-        sort_session_manager_items(&mut visible, self.sort_field, self.sort_direction);
+        super::catalog::sort_session_manager_items_with_order(
+            &mut visible,
+            self.sort_field,
+            self.sort_direction,
+            self.fallback_sort_field,
+            self.fallback_sort_direction,
+            &self.manual_order,
+        );
         visible
     }
 }

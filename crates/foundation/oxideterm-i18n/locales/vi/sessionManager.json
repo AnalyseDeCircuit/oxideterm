@@ -32,6 +32,9 @@
       "connect_group": "Kết nối nhóm",
       "confirm_delete_group": "Xóa nhóm \"{{name}}\"? Các kết nối đã lưu trong nhóm này và các nhóm con sẽ được chuyển sang Chưa phân nhóm."
     },
+    "sort": {
+      "custom": "Thứ tự tùy chỉnh"
+    },
     "table": {
       "name": "Tên",
       "host": "Máy chủ",

@@ -12,7 +12,7 @@ const MANAGER_TOOLBAR_SEARCH_WIDTH: f32 = 384.0; // Tauri max-w-sm
 const MANAGER_VIEW_MODE_MENU_WIDTH: f32 = 168.0; // Tauri DropdownMenuContent min-w-[160px] plus native menu padding.
 const MANAGER_VIEW_MODE_MENU_HEIGHT: f32 = 104.0; // Three compact radio rows plus menu padding.
 const MANAGER_SORT_MENU_WIDTH: f32 = 184.0; // Sort fields reuse the compact toolbar dropdown rhythm.
-const MANAGER_SORT_MENU_HEIGHT: f32 = 220.0; // Seven compact radio rows plus menu padding.
+const MANAGER_SORT_MENU_HEIGHT: f32 = 264.0; // Custom order, separator, seven radio rows, plus menu padding.
 const MANAGER_BATCH_MOVE_MENU_WIDTH: f32 = 220.0; // Tauri batch move DropdownMenuContent natural width.
 const MANAGER_BATCH_MOVE_MENU_HEIGHT: f32 = 260.0; // Keeps long group lists scrollable without covering the viewport.
 const MANAGER_RESPONSIVE_SM: f32 = 640.0;
@@ -610,6 +610,7 @@ impl CatalogView {
             return div().into_any_element();
         };
         let fields = [
+            SessionSortField::Custom,
             SessionSortField::Name,
             SessionSortField::Host,
             SessionSortField::Port,
@@ -626,7 +627,7 @@ impl CatalogView {
             .iter()
             .map(|&field| {
                 let mut label = self.i18n.t(field.label_key());
-                if current_field == field {
+                if current_field == field && field != SessionSortField::Custom {
                     label.push_str(match current_direction {
                         SortDirection::Asc => " ↑",
                         SortDirection::Desc => " ↓",
@@ -654,7 +655,10 @@ impl CatalogView {
         );
         let mut menu =
             context_menu_event_boundary(dropdown_menu_content(&self.tokens).w(px(menu_width)));
-        for (field, label) in fields.into_iter().zip(field_labels) {
+        for (index, (field, label)) in fields.into_iter().zip(field_labels).enumerate() {
+            if index == 1 {
+                menu = menu.child(dropdown_menu_separator(&self.tokens));
+            }
             let active = current_field == field;
             let item = dropdown_menu_item(
                 &self.tokens,
@@ -1130,14 +1134,9 @@ impl CatalogView {
     }
 
     fn set_session_sort_field(&self, field: SessionSortField, cx: &mut App) {
-        self.session_manager.update(cx, |manager, cx| {
-            if manager.sort_field == field {
-                manager.sort_direction = manager.sort_direction.toggled();
-            } else {
-                manager.sort_field = field;
-                manager.sort_direction = field.default_direction();
-            }
-            cx.notify();
-        });
+        let (field, direction) = self
+            .session_manager
+            .update(cx, |manager, cx| manager.apply_sort_field(field, cx));
+        self.action(CatalogAction::SetSort { field, direction }, None, cx);
     }
 }

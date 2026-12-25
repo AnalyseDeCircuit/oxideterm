@@ -18,7 +18,27 @@ impl WorkspaceApp {
             wrote: false,
         };
         update(&mut groups, cx);
-        if groups.wrote {
+        let wrote = groups.wrote;
+        let group_manual_order = self
+            .connections
+            .session_manager
+            .read(cx)
+            .group_manual_order
+            .clone();
+        if self
+            .settings_store
+            .settings()
+            .sidebar_ui
+            .catalog_group_manual_order
+            != group_manual_order
+        {
+            self.settings_store
+                .settings_mut()
+                .sidebar_ui
+                .catalog_group_manual_order = group_manual_order;
+            self.persist_sidebar_settings_store(cx);
+        }
+        if wrote {
             self.queue_cloud_sync_dirty_refresh(cx);
         }
     }

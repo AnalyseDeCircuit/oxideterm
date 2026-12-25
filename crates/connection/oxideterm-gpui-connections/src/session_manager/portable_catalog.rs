@@ -148,7 +148,7 @@ impl PortableCatalogView {
     fn frame(&self, include_items: bool, cx: &App) -> DisplayFrame {
         let manager = self.manager.read(cx);
         let groups = if let Some(filter) = manager.selected_group.as_deref() {
-            catalog::group_tree_from_paths(
+            catalog::group_tree_from_paths_with_order(
                 self.data
                     .stored_groups
                     .iter()
@@ -158,6 +158,12 @@ impl PortableCatalogView {
                     })
                     .cloned()
                     .collect(),
+                &manager.group_manual_order,
+            )
+        } else if !manager.group_manual_order.is_empty() {
+            catalog::group_tree_from_paths_with_order(
+                self.data.stored_groups.iter().cloned().collect(),
+                &manager.group_manual_order,
             )
         } else {
             self.data.groups.clone()
@@ -613,6 +619,58 @@ impl PortableCatalogView {
                 E::ConnectGroup(targets)
             }
             A::Move { targets, group } => E::MoveToGroup { targets, group },
+            A::SetSort { .. } => return,
+            A::Reorder {
+                targets,
+                target,
+                group,
+                placement,
+                visible_siblings,
+            } => {
+                let moved_keys = targets.iter().map(|t| t.order_key()).collect::<Vec<_>>();
+                let target_key = target.order_key();
+                let needs_move = targets.iter().any(|candidate| {
+                    self.data
+                        .items
+                        .iter()
+                        .find(|row| row.selection_target().as_ref() == Some(candidate))
+                        .is_some_and(|row| row.group() != group.as_deref())
+                });
+                self.manager.update(cx, |manager, cx| {
+                    catalog::reorder_manual_keys(
+                        &mut manager.manual_order,
+                        &visible_siblings,
+                        &moved_keys,
+                        &target_key,
+                        placement,
+                    );
+                    manager.sort_field = SessionSortField::Custom;
+                    cx.notify();
+                });
+                if needs_move {
+                    E::MoveToGroup { targets, group }
+                } else {
+                    return;
+                }
+            }
+            A::ReorderGroup {
+                source,
+                target,
+                placement,
+                visible_siblings,
+            } => {
+                self.manager.update(cx, |manager, cx| {
+                    catalog::reorder_manual_keys(
+                        &mut manager.group_manual_order,
+                        &visible_siblings,
+                        &[source],
+                        &target,
+                        placement,
+                    );
+                    cx.notify();
+                });
+                return;
+            }
             A::MoveSelected(group) => {
                 let targets = self
                     .manager

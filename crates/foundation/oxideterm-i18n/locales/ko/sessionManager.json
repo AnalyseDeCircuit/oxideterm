@@ -32,6 +32,9 @@
       "connect_group": "그룹 연결",
       "confirm_delete_group": "그룹 \"{{name}}\"을(를) 삭제하시겠습니까? 이 그룹과 하위 그룹의 저장된 연결은 미분류로 이동됩니다."
     },
+    "sort": {
+      "custom": "사용자 지정 순서"
+    },
     "table": {
       "name": "이름",
       "host": "호스트",

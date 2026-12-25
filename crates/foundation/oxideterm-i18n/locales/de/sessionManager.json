@@ -32,6 +32,9 @@
       "connect_group": "Gruppe verbinden",
       "confirm_delete_group": "Gruppe \"{{name}}\" löschen? Gespeicherte Verbindungen dieser Gruppe und ihrer Untergruppen werden in Nicht gruppiert verschoben."
     },
+    "sort": {
+      "custom": "Eigene Reihenfolge"
+    },
     "table": {
       "name": "Name",
       "host": "Host",

@@ -137,6 +137,14 @@ pub fn session_group_tree(
     store: &ConnectionStore,
     tunnels: &[PersistedForward],
 ) -> (Vec<String>, HashMap<String, Vec<String>>) {
+    session_group_tree_with_order(store, tunnels, &[])
+}
+
+pub fn session_group_tree_with_order(
+    store: &ConnectionStore,
+    tunnels: &[PersistedForward],
+    group_manual_order: &[String],
+) -> (Vec<String>, HashMap<String, Vec<String>>) {
     let mut paths = HashSet::new();
     for group in store.groups() {
         add_group_path_segments(group, &mut paths);
@@ -201,7 +209,7 @@ pub fn session_group_tree(
         }
     }
 
-    super::catalog::group_tree_from_paths(paths)
+    super::catalog::group_tree_from_paths_with_order(paths, group_manual_order)
 }
 
 /// Openable targets displayed under `group`, covering the group itself plus
@@ -356,6 +364,11 @@ impl CatalogGroups<'_> {
                                 .unwrap_or_else(|| group.clone())
                         })
                         .collect();
+                    super::rename_group_in_manual_order(
+                        &mut session_manager.group_manual_order,
+                        old_name,
+                        &new_name,
+                    );
                     session_manager.expand_group_path_in_state(&new_name);
                     session_manager.group_editor = None;
                     session_manager.group_name_draft.clear();
@@ -409,6 +422,10 @@ impl CatalogGroups<'_> {
                     session_manager
                         .collapsed_groups
                         .retain(|collapsed| !session_group_path_is_within(collapsed, group));
+                    super::remove_group_from_manual_order(
+                        &mut session_manager.group_manual_order,
+                        group,
+                    );
                     session_manager.show_group_manager =
                         session_manager.reopen_group_manager_after_delete;
                     session_manager.reopen_group_manager_after_delete = false;

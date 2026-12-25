@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{
-    CatalogAction, SessionManagerOpenTarget, SessionManagerRowActionTarget,
-    SessionManagerSelectionTarget, SessionSortField, SortDirection, session_group_path_is_within,
-    session_manager_row_menu_selection_target,
+    CatalogAction, SessionManagerDropPlacement, SessionManagerOpenTarget,
+    SessionManagerRowActionTarget, SessionManagerSelectionTarget, SessionSortField, SortDirection,
+    session_group_path_is_within, session_manager_row_menu_selection_target,
 };
 use crate::icons::SessionIcon;
 use oxideterm_gpui_ui::icons::LucideIcon;
@@ -377,6 +377,13 @@ impl SessionManagerTreeRow {
 pub(super) fn group_tree_from_paths(
     paths: HashSet<String>,
 ) -> (Vec<String>, HashMap<String, Vec<String>>) {
+    group_tree_from_paths_with_order(paths, &[])
+}
+
+pub(super) fn group_tree_from_paths_with_order(
+    paths: HashSet<String>,
+    group_manual_order: &[String],
+) -> (Vec<String>, HashMap<String, Vec<String>>) {
     let mut sorted = paths.into_iter().collect::<Vec<_>>();
     sorted.sort();
     let mut roots = Vec::new();
@@ -388,7 +395,117 @@ pub(super) fn group_tree_from_paths(
             roots.push(path);
         }
     }
+    if !group_manual_order.is_empty() {
+        let rank: HashMap<&str, usize> = group_manual_order
+            .iter()
+            .enumerate()
+            .map(|(index, key)| (key.as_str(), index))
+            .collect();
+        let sort_siblings = |siblings: &mut Vec<String>| {
+            siblings.sort_by_key(|path| rank.get(path.as_str()).copied().unwrap_or(usize::MAX));
+        };
+        sort_siblings(&mut roots);
+        for child_list in children.values_mut() {
+            sort_siblings(child_list);
+        }
+    }
     (roots, children)
+}
+
+/// Inserts `moved_keys` immediately before or after `target_key` inside the
+/// container described by `visible_siblings`, anchoring all visible siblings
+/// in `manual_order` without disturbing the relative order of other containers.
+pub fn reorder_manual_keys(
+    manual_order: &mut Vec<String>,
+    visible_siblings: &[String],
+    moved_keys: &[String],
+    target_key: &str,
+    placement: SessionManagerDropPlacement,
+) -> bool {
+    let mut moved = Vec::new();
+    let mut moved_set = HashSet::new();
+    for key in moved_keys {
+        if key == target_key {
+            return false;
+        }
+        if moved_set.insert(key.as_str()) {
+            moved.push(key.clone());
+        }
+    }
+    if moved.is_empty() {
+        return false;
+    }
+
+    let mut container_order = Vec::with_capacity(visible_siblings.len() + moved.len());
+    let mut seen_container = HashSet::new();
+    for key in visible_siblings {
+        if !moved_set.contains(key.as_str()) && seen_container.insert(key.as_str()) {
+            container_order.push(key.clone());
+        }
+    }
+    let Some(target_index) = container_order.iter().position(|key| key == target_key) else {
+        return false;
+    };
+    let insert_at = match placement {
+        SessionManagerDropPlacement::Before => target_index,
+        SessionManagerDropPlacement::After => target_index + 1,
+    };
+    container_order.splice(insert_at..insert_at, moved);
+
+    let touched: HashSet<&str> = container_order.iter().map(String::as_str).collect();
+    let anchor_index = manual_order
+        .iter()
+        .position(|key| touched.contains(key.as_str()))
+        .unwrap_or(manual_order.len());
+    let mut updated = Vec::with_capacity(manual_order.len() + container_order.len());
+    let mut inserted = false;
+    for (index, key) in manual_order.iter().enumerate() {
+        if index == anchor_index && !inserted {
+            updated.extend(container_order.iter().cloned());
+            inserted = true;
+        }
+        if !touched.contains(key.as_str()) {
+            updated.push(key.clone());
+        }
+    }
+    if !inserted {
+        updated.extend(container_order);
+    }
+    if *manual_order == updated {
+        return false;
+    }
+    *manual_order = updated;
+    true
+}
+
+pub fn rename_group_in_manual_order(
+    group_manual_order: &mut Vec<String>,
+    old_path: &str,
+    new_path: &str,
+) -> bool {
+    let mut changed = false;
+    for entry in group_manual_order.iter_mut() {
+        if entry == old_path {
+            *entry = new_path.to_owned();
+            changed = true;
+        } else if let Some(rest) = entry
+            .strip_prefix(old_path)
+            .and_then(|rest| rest.strip_prefix('/'))
+        {
+            *entry = format!("{new_path}/{rest}");
+            changed = true;
+        }
+    }
+    changed
+}
+
+pub fn remove_group_from_manual_order(
+    group_manual_order: &mut Vec<String>,
+    deleted_path: &str,
+) -> bool {
+    let before = group_manual_order.len();
+    group_manual_order.retain(|entry| !session_group_path_is_within(entry, deleted_path));
+    group_manual_order.len() != before
 }
 
 fn session_manager_tree_row_is_last(rows: &[SessionManagerTreeRow], index: usize) -> bool {
@@ -513,7 +630,14 @@ pub(super) fn filtered_catalog(
     let mut items = items
         .filter(|item| query.is_empty() || item.matches_query(&query))
         .collect::<Vec<_>>();
-    sort_session_manager_items(&mut items, state.sort_field, state.sort_direction);
+    sort_session_manager_items_with_order(
+        &mut items,
+        state.sort_field,
+        state.sort_direction,
+        state.fallback_sort_field,
+        state.fallback_sort_direction,
+        &state.manual_order,
+    );
     items
 }
 
@@ -521,6 +645,24 @@ pub(super) fn sort_session_manager_items<T: CatalogEntry>(
     items: &mut [T],
     field: SessionSortField,
     direction: SortDirection,
+) {
+    sort_session_manager_items_with_order(
+        items,
+        field,
+        direction,
+        SessionSortField::LastUsed,
+        SortDirection::Desc,
+        &[],
+    );
+}
+
+pub(super) fn sort_session_manager_items_with_order<T: CatalogEntry>(
+    items: &mut [T],
+    field: SessionSortField,
+    direction: SortDirection,
+    fallback_field: SessionSortField,
+    fallback_direction: SortDirection,
+    manual_order: &[String],
 ) {
     fn sort<T: CatalogEntry, K: Ord>(
         items: &mut [T],
@@ -542,6 +684,33 @@ pub(super) fn sort_session_manager_items<T: CatalogEntry>(
         }
     }
     match field {
+        SessionSortField::Custom => {
+            let fallback = if fallback_field == SessionSortField::Custom {
+                SessionSortField::LastUsed
+            } else {
+                fallback_field
+            };
+            sort_session_manager_items_with_order(
+                items,
+                fallback,
+                fallback_direction,
+                fallback,
+                fallback_direction,
+                &[],
+            );
+            if !manual_order.is_empty() {
+                let rank: HashMap<&str, usize> = manual_order
+                    .iter()
+                    .enumerate()
+                    .map(|(index, key)| (key.as_str(), index))
+                    .collect();
+                items.sort_by_key(|item| {
+                    item.selection_target()
+                        .and_then(|target| rank.get(target.order_key().as_str()).copied())
+                        .unwrap_or(usize::MAX)
+                });
+            }
+        }
         SessionSortField::Name => sort(items, direction, |_| ()),
         SessionSortField::Host => sort(items, direction, |item| item.host().to_lowercase()),
         SessionSortField::Port => sort(items, direction, T::port_sort_key),

@@ -109,6 +109,7 @@ impl SessionManagerViewMode {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SessionSortField {
+    Custom,
     Name,
     Host,
     Port,
@@ -121,6 +122,7 @@ pub enum SessionSortField {
 impl SessionSortField {
     pub fn label_key(self) -> &'static str {
         match self {
+            Self::Custom => "sessionManager.sort.custom",
             Self::Name => "sessionManager.table.name",
             Self::Host => "sessionManager.table.host",
             Self::Port => "sessionManager.table.port",
@@ -258,6 +260,52 @@ pub enum SessionManagerSelectionTarget {
     RemoteDesktop(String),
 }
 
+impl SessionManagerSelectionTarget {
+    /// Stable persisted key used by Session Manager custom ordering across all saved asset types.
+    pub fn order_key(&self) -> String {
+        match self {
+            Self::Tunnel(id) => format!("tunnel:{id}"),
+            Self::Plugin(id) => format!("plugin:{id}"),
+            Self::Connection(id) => format!("connection:{id}"),
+            Self::Serial(id) => format!("serial:{id}"),
+            Self::Container(id) => format!("container:{id}"),
+            Self::Ble(id) => format!("ble:{id}"),
+            Self::LocalTerminal(id) => format!("local_terminal:{id}"),
+            Self::Telnet(id) => format!("telnet:{id}"),
+            Self::Ftp(id) => format!("ftp:{id}"),
+            Self::Mosh(id) => format!("mosh:{id}"),
+            Self::Et(id) => format!("et:{id}"),
+            Self::StandaloneSftp(id) => format!("standalone_sftp:{id}"),
+            Self::RemoteDesktop(id) => format!("remote_desktop:{id}"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SessionManagerDropPlacement {
+    Before,
+    After,
+}
+
+#[derive(Clone)]
+pub struct SessionManagerGroupDrag {
+    pub path: String,
+    pub parent: Option<String>,
+    pub label: String,
+    pub position: Point<Pixels>,
+    pub background: Rgba,
+    pub border: Rgba,
+    pub text: Rgba,
+}
+
+impl SessionManagerGroupDrag {
+    pub fn with_position(&self, position: Point<Pixels>) -> Self {
+        let mut preview = self.clone();
+        preview.position = position;
+        preview
+    }
+}
+
 #[derive(Clone)]
 pub struct SessionManagerDrag {
     // The payload owns stable saved-asset identities so virtual rows may be recycled mid-drag.
@@ -344,6 +392,12 @@ pub struct SessionManagerState {
     pub view_mode: SessionManagerViewMode,
     pub sort_field: SessionSortField,
     pub sort_direction: SortDirection,
+    // Remembered non-custom sort used as the deterministic tie-breaker for
+    // unordered items when custom order is active.
+    pub fallback_sort_field: SessionSortField,
+    pub fallback_sort_direction: SortDirection,
+    pub manual_order: Vec<String>,
+    pub group_manual_order: Vec<String>,
     pub search_query: String,
     #[cfg(not(target_family = "wasm"))]
     pub(super) catalog_pinyin: RefCell<super::catalog_native::CatalogPinyin>,
@@ -463,6 +517,10 @@ impl Default for SessionManagerState {
             view_mode: SessionManagerViewMode::Tree,
             sort_field: SessionSortField::LastUsed,
             sort_direction: SortDirection::Desc,
+            fallback_sort_field: SessionSortField::LastUsed,
+            fallback_sort_direction: SortDirection::Desc,
+            manual_order: Vec::new(),
+            group_manual_order: Vec::new(),
             search_query: String::new(),
             sidebar_search_open: false,
             sidebar_sort_open: false,
@@ -839,10 +897,83 @@ impl SessionManagerState {
         });
         cx.notify();
     }
+
+    pub fn set_sort_preferences(
+        &mut self,
+        field: SessionSortField,
+        direction: SortDirection,
+        manual_order: Vec<String>,
+        group_manual_order: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut changed = false;
+        if self.sort_field != field {
+            self.sort_field = field;
+            changed = true;
+        }
+        if self.sort_direction != direction {
+            self.sort_direction = direction;
+            changed = true;
+        }
+        if field != SessionSortField::Custom {
+            self.fallback_sort_field = field;
+            self.fallback_sort_direction = direction;
+        }
+        if self.manual_order != manual_order {
+            self.manual_order = manual_order;
+            changed = true;
+        }
+        if self.group_manual_order != group_manual_order {
+            self.group_manual_order = group_manual_order;
+            changed = true;
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
+    pub fn apply_sort_field(
+        &mut self,
+        field: SessionSortField,
+        cx: &mut Context<Self>,
+    ) -> (SessionSortField, SortDirection) {
+        if field == SessionSortField::Custom {
+            self.sort_field = SessionSortField::Custom;
+        } else if self.sort_field == field {
+            self.sort_direction = self.sort_direction.toggled();
+            self.fallback_sort_field = field;
+            self.fallback_sort_direction = self.sort_direction;
+        } else {
+            self.sort_field = field;
+            self.sort_direction = field.default_direction();
+            self.fallback_sort_field = field;
+            self.fallback_sort_direction = self.sort_direction;
+        }
+        cx.notify();
+        (self.sort_field, self.sort_direction)
+    }
 }
 impl Render for SessionManagerDrag {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         // The preview stays compact so the destination folder remains visible while dragging.
+        div().pl(self.position.x).pt(self.position.y).child(
+            div()
+                .max_w(px(MANAGER_DRAG_PREVIEW_MAX_WIDTH))
+                .px_3()
+                .py_2()
+                .rounded(px(MANAGER_DRAG_PREVIEW_RADIUS))
+                .border_1()
+                .border_color(self.border)
+                .bg(self.background)
+                .text_color(self.text)
+                .text_size(px(MANAGER_ROW_TEXT_SIZE))
+                .shadow_lg()
+                .child(self.label.clone()),
+        )
+    }
+}
+impl Render for SessionManagerGroupDrag {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div().pl(self.position.x).pt(self.position.y).child(
             div()
                 .max_w(px(MANAGER_DRAG_PREVIEW_MAX_WIDTH))

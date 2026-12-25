@@ -32,6 +32,9 @@
       "connect_group": "Conectar grupo",
       "confirm_delete_group": "¿Eliminar el grupo \"{{name}}\"? Las conexiones guardadas de este grupo y sus subgrupos se moverán a Sin grupo."
     },
+    "sort": {
+      "custom": "Orden personalizado"
+    },
     "table": {
       "name": "Nombre",
       "host": "Host",

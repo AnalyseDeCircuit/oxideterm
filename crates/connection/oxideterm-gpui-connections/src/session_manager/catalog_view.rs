@@ -148,6 +148,23 @@ pub enum CatalogAction {
         targets: Vec<SessionManagerSelectionTarget>,
         group: Option<String>,
     },
+    SetSort {
+        field: SessionSortField,
+        direction: SortDirection,
+    },
+    Reorder {
+        targets: Vec<SessionManagerSelectionTarget>,
+        target: SessionManagerSelectionTarget,
+        group: Option<String>,
+        placement: SessionManagerDropPlacement,
+        visible_siblings: Vec<String>,
+    },
+    ReorderGroup {
+        source: String,
+        target: String,
+        placement: SessionManagerDropPlacement,
+        visible_siblings: Vec<String>,
+    },
     StopTunnel(String),
     StartTunnels(Vec<String>),
     ShowBatchAdd,
@@ -175,6 +192,12 @@ pub(super) struct FileAction {
     pub open: Box<dyn Fn(String, &mut App)>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum CatalogDropTarget {
+    Item(SessionManagerSelectionTarget),
+    Group(String),
+}
+
 pub(crate) struct CatalogView {
     pub(super) host_tools: bool,
     pub(super) mount: CatalogMount,
@@ -188,6 +211,7 @@ pub(crate) struct CatalogView {
     dispatch: CatalogDispatch,
     environment: DisplayFrame,
     anchors: RefCell<HashMap<SelectAnchorId, OverlayAnchor>>,
+    drop_indicator: Option<(CatalogDropTarget, SessionManagerDropPlacement)>,
     batch_move_scroll: ScrollHandle,
     group_scroll: ScrollHandle,
     ime: CatalogIme,
@@ -217,6 +241,7 @@ impl CatalogView {
             dispatch,
             environment: Default::default(),
             anchors: RefCell::new(HashMap::new()),
+            drop_indicator: None,
             batch_move_scroll: ScrollHandle::new(),
             group_scroll: ScrollHandle::new(),
             ime,
@@ -314,15 +339,90 @@ impl CatalogView {
     }
 
     fn move_dragged_sessions_to_group(
-        &self,
+        &mut self,
         targets: &[SessionManagerSelectionTarget],
         group: Option<&str>,
-        cx: &mut App,
+        cx: &mut Context<Self>,
     ) {
+        self.set_drop_indicator(None, cx);
         self.action(
             CatalogAction::Move {
                 targets: targets.to_vec(),
                 group: group.map(str::to_owned),
+            },
+            None,
+            cx,
+        );
+    }
+
+    fn set_drop_indicator(
+        &mut self,
+        next: Option<(CatalogDropTarget, SessionManagerDropPlacement)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.drop_indicator != next {
+            self.drop_indicator = next;
+            cx.notify();
+        }
+    }
+
+    fn current_drop_placement(
+        &self,
+        target: &CatalogDropTarget,
+    ) -> Option<SessionManagerDropPlacement> {
+        self.drop_indicator
+            .as_ref()
+            .and_then(|(active, placement)| (active == target).then_some(*placement))
+    }
+
+    fn take_drop_placement(
+        &mut self,
+        target: &CatalogDropTarget,
+        cx: &mut Context<Self>,
+    ) -> SessionManagerDropPlacement {
+        let placement = self
+            .current_drop_placement(target)
+            .unwrap_or(SessionManagerDropPlacement::After);
+        self.set_drop_indicator(None, cx);
+        placement
+    }
+
+    fn reorder_dragged_sessions(
+        &mut self,
+        targets: &[SessionManagerSelectionTarget],
+        target: SessionManagerSelectionTarget,
+        group: Option<String>,
+        placement: SessionManagerDropPlacement,
+        visible_siblings: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.action(
+            CatalogAction::Reorder {
+                targets: targets.to_vec(),
+                target,
+                group,
+                placement,
+                visible_siblings,
+            },
+            None,
+            cx,
+        );
+    }
+
+    fn reorder_dragged_group(
+        &mut self,
+        source: String,
+        target: String,
+        placement: SessionManagerDropPlacement,
+        visible_siblings: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.action(
+            CatalogAction::ReorderGroup {
+                source,
+                target,
+                placement,
+                visible_siblings,
             },
             None,
             cx,

@@ -32,6 +32,9 @@
       "connect_group": "グループに接続",
       "confirm_delete_group": "グループ \"{{name}}\" を削除しますか？このグループと配下の保存済み接続は未分類に移動されます。"
     },
+    "sort": {
+      "custom": "カスタム順"
+    },
     "table": {
       "name": "名前",
       "host": "ホスト",
