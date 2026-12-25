@@ -1,0 +1,42 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: "en-US"
+tone_instructions: "Only report real bugs, security risks, and behavioral regressions. Skip nitpicks, style preferences, and restating the diff. Keep comments brief and direct."
+
+reviews:
+  profile: "chill"
+  high_level_summary: false
+  high_level_summary_in_walkthrough: false
+  poem: false
+  in_progress_fortune: false
+  review_status: false
+  review_info: false
+  review_details: false
+  estimate_code_review_effort: false
+  collapse_walkthrough: true
+  changed_files_summary: false
+  sequence_diagrams: false
+  enable_prompt_for_ai_agents: false
+  assess_linked_issues: false
+  related_issues: false
+  related_prs: false
+  suggested_labels: false
+  suggested_reviewers: false
+  finishing_touches:
+    unit_tests:
+      enabled: false
+    simplify:
+      enabled: false
+    autofix:
+      enabled: false
+    fix_ci:
+      enabled: false
+    resolve_merge_conflict:
+      enabled: false
+  auto_review:
+    enabled: true
+    drafts: false
+
+chat:
+  art: false
+  auto_reply: false
+  allow_non_org_members: false
