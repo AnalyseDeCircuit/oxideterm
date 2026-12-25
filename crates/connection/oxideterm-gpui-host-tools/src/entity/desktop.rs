@@ -5,17 +5,20 @@ pub(super) struct DesktopHost {
     pub(super) profiler_update_tx: tokio::sync::mpsc::Sender<()>,
     pub(super) registry: SshConnectionRegistry,
     pub(super) page_transport: Option<(String, oxideterm_ssh::SshTransportIdentity)>,
+    // Only the selected host owns these slots. A tool switch keeps idle shells
+    // available, while replacing the host or its physical route retires them.
+    pub(super) snapshot_shells:
+        RefCell<HashMap<ContextSidebarTool, Arc<oxideterm_ssh::SshSnapshotShell>>>,
     pub(super) profiler_transports:
         std::collections::HashMap<String, oxideterm_ssh::SshTransportIdentity>,
     /// Physical transport that should still own the container discovery marker.
     pub(super) container_discovery_transport: Option<(String, oxideterm_ssh::SshTransportIdentity)>,
     ssh_consumer_context: Option<HostToolsSshConsumerContext>,
 }
-#[derive(Clone)]
+
 struct HostToolsSshConsumerContext {
     node_router: NodeRouter,
     prompt_handler: Arc<dyn SshPromptHandler>,
-    managed_key_resolver: ManagedKeyResolver,
 }
 
 impl DesktopHost {
@@ -28,6 +31,7 @@ impl DesktopHost {
             profiler_update_tx,
             registry,
             page_transport: None,
+            snapshot_shells: Default::default(),
             profiler_transports: Default::default(),
             container_discovery_transport: None,
             ssh_consumer_context: None,
@@ -37,12 +41,10 @@ impl DesktopHost {
         &mut self,
         node_router: NodeRouter,
         prompt_handler: Arc<dyn SshPromptHandler>,
-        managed_key_resolver: ManagedKeyResolver,
     ) {
         self.ssh_consumer_context = Some(HostToolsSshConsumerContext {
             node_router,
             prompt_handler,
-            managed_key_resolver,
         });
     }
     pub(super) fn preferences(
@@ -55,14 +57,23 @@ impl DesktopHost {
     }
 
     pub(super) fn connection_allows_host_tools(&self, connection_id: &str) -> bool {
-        connection_id == LOCAL_HOST_CONNECTION_ID
-            || self.ssh_consumer_context.as_ref().is_none_or(|context| {
-                let router = &context.node_router;
-                router
-                    .node_id_for_connection(connection_id)
-                    .and_then(|id| router.available_node_ssh_tools(&id))
-                    .is_none_or(|tools| tools.host_tools)
-            })
+        if connection_id == LOCAL_HOST_CONNECTION_ID {
+            return true;
+        }
+        // The pool can expose a connection before the router binds a node.
+        if self
+            .registry
+            .get(connection_id)
+            .is_some_and(|handle| handle.requires_dedicated_consumers())
+        {
+            return false;
+        }
+        self.router().is_none_or(|router| {
+            router
+                .node_id_for_connection(connection_id)
+                .and_then(|id| router.available_node_ssh_tools(&id))
+                .is_none_or(|tools| tools.host_tools)
+        })
     }
 
     pub(super) fn router(&self) -> Option<&NodeRouter> {
@@ -71,45 +82,8 @@ impl DesktopHost {
             .map(|ctx| &ctx.node_router)
     }
 
-    pub(super) fn remote_sampler(
-        &self,
-        handle: oxideterm_ssh::SshConnectionHandle,
-        node: Option<NodeId>,
-    ) -> Arc<dyn ResourceSampler> {
-        if let Some(sampler) = self.dedicated_sampler(node) {
-            return Arc::new(sampler);
-        }
-        Arc::new(handle)
-    }
-
     pub(super) fn prompt_handler(&self) -> Option<Arc<dyn SshPromptHandler>> {
         Some(self.ssh_consumer_context.as_ref()?.prompt_handler.clone())
-    }
-
-    pub(super) fn dedicated_sampler(
-        &self,
-        node: Option<NodeId>,
-    ) -> Option<oxideterm_ssh::DedicatedNodeResourceSampler> {
-        if let Some(context) = self.ssh_consumer_context.as_ref()
-            && let Some(node_id) = node
-            && context
-                .node_router
-                .node_runtime_snapshot(&node_id)
-                .is_some_and(|snapshot| {
-                    snapshot
-                        .config
-                        .ssh_channel_strategy
-                        .requires_dedicated_consumers()
-                })
-        {
-            return Some(oxideterm_ssh::DedicatedNodeResourceSampler::new(
-                context.node_router.clone(),
-                node_id,
-                context.prompt_handler.clone(),
-                context.managed_key_resolver.clone(),
-            ));
-        }
-        None
     }
 
     pub(super) fn monitor_connections(
@@ -158,16 +132,34 @@ impl DesktopHost {
                 .unwrap_or_else(|| "Unknown".to_string())
         })
     }
-    pub(super) fn host_command_target(&self, connection_id: &str) -> Option<HostCaptureTarget> {
+    pub(super) fn host_command_target(
+        &self,
+        connection_id: &str,
+        snapshot: Option<(ContextSidebarTool, Duration)>,
+    ) -> Option<HostCaptureTarget> {
         if !self.connection_allows_host_tools(connection_id) {
             return None;
         }
         if connection_id == LOCAL_HOST_CONNECTION_ID {
             return Some(Arc::new(HostCommandTarget::Local));
         }
-        self.registry
-            .get(connection_id)
-            .map(|h| Arc::new(HostCommandTarget::Ssh(h)) as HostCaptureTarget)
+        let handle = self.registry.get(connection_id)?;
+        if handle.command_channel_state().blocked() {
+            return None;
+        }
+        let shell = snapshot.map(|(tool, timeout)| {
+            self.snapshot_shells
+                .borrow_mut()
+                .entry(tool)
+                .or_insert_with(|| Arc::new(oxideterm_ssh::SshSnapshotShell::new(timeout)))
+                .clone()
+        });
+        let target = if let Some(shell) = shell {
+            HostCommandTarget::SshSnapshot(handle, shell)
+        } else {
+            HostCommandTarget::Ssh(handle)
+        };
+        Some(Arc::new(target))
     }
     pub(super) fn remote_env_detection_running(&self, connection_id: &str) -> bool {
         self.registry
@@ -177,10 +169,31 @@ impl DesktopHost {
 }
 
 impl HostToolsEntity {
+    pub(crate) fn prepare_tool_environment(&self) {
+        if self.visibility.sidebar_is_visible()
+            && !self.waiting_for_transport()
+            && let HostBackend::Desktop(host) = &self.backend
+            && let Some(id) = self.selected_connection_id()
+            && id != LOCAL_HOST_CONNECTION_ID
+            && host.connection_allows_host_tools(id)
+        {
+            host.registry.ensure_remote_env_detection(id);
+        }
+    }
+
+    pub(super) fn update_snapshot_timeouts(&self) {
+        if let HostBackend::Desktop(host) = &self.backend {
+            for (&tool, shell) in host.snapshot_shells.borrow().iter() {
+                shell.set_idle_timeout(self.snapshot_idle_timeout(tool));
+            }
+        }
+    }
+
     pub(super) fn desktop_sampler(
         &self,
         host: &DesktopHost,
         id: &str,
+        report: &oxideterm_ssh::SshSamplerDiagnostics,
     ) -> Option<(Arc<dyn ResourceSampler>, String)> {
         if !host.connection_allows_host_tools(id) {
             return None;
@@ -200,14 +213,14 @@ impl HostToolsEntity {
             return None;
         }
         // Environment detection owns the dialect used by both samplers.
+        if handle.command_channel_state().blocked() {
+            return None;
+        }
         let os = handle.remote_env()?.os_type;
         #[cfg(test)]
         if let Some(sampler) = self.test_resource_sampler.as_ref() {
             return Some((sampler.clone(), os));
         }
-        let node = host
-            .router()
-            .and_then(|router| router.node_id_for_connection(id));
-        Some((host.remote_sampler(handle, node), os))
+        Some((report.sampler(handle), os))
     }
 }

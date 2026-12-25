@@ -3,7 +3,7 @@ type RoundTrip = futures_util::future::BoxFuture<'static, KeepaliveProbeResult>;
 struct PooledSshConnection {
     audit: Option<oxideterm_audit::AuditContext>,
     target: client::Handle<NativeClientHandler>,
-    command_channel: tokio::sync::Mutex<Option<SshCommandChannel>>,
+    commands: command::CommandCapabilities,
     sftp_windows: std::sync::OnceLock<oxideterm_sftp::SftpTransferWindows>,
     _jump_handles: Vec<client::Handle<NativeClientHandler>>,
     remote_forward_handler: RemoteForwardHandlerSlot,
@@ -51,7 +51,7 @@ impl PooledSshConnection {
         Self {
             audit,
             target: handle,
-            command_channel: tokio::sync::Mutex::new(None),
+            commands: Default::default(),
             sftp_windows: Default::default(),
             _jump_handles: Vec::new(),
             remote_forward_handler,
@@ -78,7 +78,7 @@ impl PooledSshConnection {
         Self {
             audit,
             target,
-            command_channel: tokio::sync::Mutex::new(None),
+            commands: Default::default(),
             sftp_windows: Default::default(),
             _jump_handles: jump_handles,
             remote_forward_handler,
@@ -193,7 +193,7 @@ impl Drop for ChannelCloseGuard {
         };
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn(async move {
-                let _ = channel.close().await;
+                let _ = tokio::time::timeout(SHELL_CLOSE_TIMEOUT, channel.close()).await;
             });
         }
     }
@@ -448,76 +448,55 @@ impl SshConnectionHandle {
         timeout: Duration,
         max_output_size: usize,
     ) -> Result<String, SshTransportError> {
-        if !self.allows_additional_channels() {
-            return Err(SshTransportError::CommandChannelUnavailable);
-        }
-        let Some(pooled) = self.physical::<PooledSshConnection>() else {
-            return Err(SshTransportError::ConnectionFailed(
-                "no active SSH connection is available for remote command execution".to_string(),
-            ));
-        };
-        if pooled.is_closed().await {
-            return Err(SshTransportError::ConnectionFailed(
-                "SSH connection is closed and cannot execute remote commands".to_string(),
-            ));
-        }
-
-        let mut channel = {
-            let handle = &pooled.target;
-            handle
-                .channel_open_session()
-                .await
-                .map_err(|error| SshTransportError::Channel(error.to_string()))?
-        };
-        channel
-            .exec(true, command)
-            .await
-            .map_err(|error| SshTransportError::Channel(error.to_string()))?;
-
-        let mut output = Vec::new();
-        let mut exit_status = None;
-        tokio::time::timeout(timeout, async {
-            while let Some(message) = channel.wait().await {
-                match message {
-                    ChannelMsg::Data { data } => {
-                        output.extend_from_slice(&data);
-                    }
-                    ChannelMsg::ExtendedData { data, ext: 1 } => {
-                        output.extend_from_slice(&data);
-                    }
-                    ChannelMsg::ExitStatus {
-                        exit_status: status,
-                    } => {
-                        exit_status = Some(status);
-                    }
-                    // EOF only closes the remote output stream. ExitStatus can
-                    // still follow, so wait for Close before evaluating the
-                    // command result.
-                    ChannelMsg::Eof => {}
-                    ChannelMsg::Close => break,
-                    _ => {}
-                }
-                if output.len() > max_output_size {
-                    output.truncate(max_output_size);
-                    break;
-                }
-            }
-        })
-        .await
-        .map_err(|_| SshTransportError::Timeout)?;
-        let _ = channel.close().await;
-
-        if let Some(status) = exit_status
-            && status != 0
-        {
+        let output = self
+            .execute_command(command, timeout, max_output_size)
+            .await?
+            .output;
+        if let Some(code) = output.exit_code.filter(|code| *code != 0) {
             return Err(SshTransportError::Channel(format!(
-                "remote command exited with status {status}"
+                "remote command exited with status {code}"
             )));
         }
+        Ok(output.stdout)
+    }
 
-        String::from_utf8(output).map_err(|error| {
-            SshTransportError::Channel(format!("remote command output was not UTF-8: {error}"))
-        })
+    pub(crate) async fn run_command_observed(
+        &self,
+        command: &str,
+        timeout: Duration,
+        max_output_size: usize,
+        mut probe: Option<&mut ProbeCapture>,
+    ) -> Result<String, SshTransportError> {
+        let pooled = self.sampling_transport()?;
+        if let Some(active) = probe.as_deref_mut() {
+            active.begin_command(command);
+        }
+        let captured = Self::capture_exec_on(
+            &pooled,
+            command,
+            timeout,
+            max_output_size,
+            None,
+            None,
+            probe.as_deref_mut(),
+        )
+        .await?;
+        let stdout = Zeroizing::new(captured.stdout);
+        let _stderr = Zeroizing::new(captured.stderr);
+        if captured.truncated {
+            if let Some(active) = probe {
+                active.fail(crate::RemoteEnvFailure::OutputLimit);
+            }
+            return Err(SshTransportError::CommandChannelUnavailable);
+        }
+        if captured.exit_code != Some(0) {
+            return Err(SshTransportError::CommandChannelUnavailable);
+        }
+        std::str::from_utf8(&stdout)
+            .map(str::to_owned)
+            .map_err(|error| {
+                SshTransportError::Channel(format!("remote command output was not UTF-8: {error}"))
+            })
     }
 
     pub async fn run_command_capture(
@@ -606,7 +585,16 @@ impl SshConnectionHandle {
             ));
         }
 
-        Self::capture_exec_on(&pooled, command, timeout, max_output_size, pty_size, None).await
+        Self::capture_exec_on(
+            &pooled,
+            command,
+            timeout,
+            max_output_size,
+            pty_size,
+            None,
+            None,
+        )
+        .await
     }
 
     /// Runs a command on a clean exec channel and writes `stdin` into it.
@@ -638,6 +626,7 @@ impl SshConnectionHandle {
             max_output_size,
             None,
             Some(stdin),
+            None,
         )
         .await?;
         Ok(SshSecretCommandOutput {
@@ -655,13 +644,35 @@ impl SshConnectionHandle {
         max_output_size: usize,
         pty_size: Option<(u32, u32)>,
         stdin: Option<Zeroizing<Vec<u8>>>,
+        probe: Option<&mut ProbeCapture>,
     ) -> Result<SshCommandCaptureBytes, SshTransportError> {
-        let mut channel = ChannelCloseGuard::new(
+        let channel = ChannelCloseGuard::new(
             tokio::time::timeout(timeout, pooled.target.channel_open_session())
                 .await
                 .map_err(|_| SshTransportError::Timeout)?
                 .map_err(|error| SshTransportError::Channel(error.to_string()))?,
         );
+        Self::capture_exec_channel(
+            channel,
+            command,
+            timeout,
+            max_output_size,
+            pty_size,
+            stdin,
+            probe,
+        )
+        .await
+    }
+
+    async fn capture_exec_channel(
+        mut channel: ChannelCloseGuard,
+        command: &str,
+        timeout: Duration,
+        max_output_size: usize,
+        pty_size: Option<(u32, u32)>,
+        stdin: Option<Zeroizing<Vec<u8>>>,
+        mut probe: Option<&mut ProbeCapture>,
+    ) -> Result<SshCommandCaptureBytes, SshTransportError> {
         // Zeroizing from the first byte: an aborted, timed-out, or rejected
         // command can still have echoed a secret into either stream, and every
         // early return must wipe what was captured. Successful callers take the
@@ -688,6 +699,11 @@ impl SshConnectionHandle {
                     .await
                     .map_err(|error| SshTransportError::Channel(error.to_string()))?;
             }
+            if let Some(probe) = probe.as_deref_mut()
+                && probe.stage == crate::RemoteEnvStage::OpenChannel
+            {
+                probe.stage = crate::RemoteEnvStage::CheckCommand;
+            }
             channel
                 .exec(true, command)
                 .await
@@ -706,6 +722,9 @@ impl SshConnectionHandle {
             }
 
             while let Some(message) = channel.wait().await {
+                if let Some(probe) = probe.as_deref_mut() {
+                    probe.observe(&message);
+                }
                 match message {
                     ChannelMsg::Data { data } => {
                         append_limited_command_output(
@@ -787,127 +806,134 @@ impl SshConnectionHandle {
             .await
             .map_err(|error| SshTransportError::Channel(error.to_string()))
     }
-
-    pub async fn open_persistent_shell_channel(
-        &self,
-        init_command: &str,
-    ) -> Result<SshShellChannel, SshTransportError> {
-        self.open_sampling_shell_channel(init_command, false, SHELL_OPEN_TIMEOUT)
-            .await
-    }
-
-    pub(crate) async fn open_sampling_shell_channel(
-        &self,
-        init_command: &str,
-        with_pty: bool,
-        timeout: Duration,
-    ) -> Result<SshShellChannel, SshTransportError> {
-        if !self.allows_additional_channels() {
+    fn sampling_transport(&self) -> Result<Arc<PooledSshConnection>, SshTransportError> {
+        if !self.allows_additional_channels() || self.requires_dedicated_consumers() {
             return Err(SshTransportError::CommandChannelUnavailable);
         }
-        let pooled = self.physical::<PooledSshConnection>().ok_or_else(|| {
+        self.physical::<PooledSshConnection>().ok_or_else(|| {
             SshTransportError::ConnectionFailed("no active SSH connection is available".into())
-        })?;
-        Self::open_sampling_shell_on(&pooled, init_command, with_pty, timeout).await
+        })
     }
 
-    async fn open_sampling_shell_on(
+    async fn open_command_shell(
+        &self,
         pooled: &PooledSshConnection,
         init_command: &str,
         with_pty: bool,
         timeout: Duration,
+        frame: Option<&str>,
+        probe: &mut ProbeCapture,
     ) -> Result<SshShellChannel, SshTransportError> {
         let deadline = Instant::now() + timeout;
-        let channel = tokio::time::timeout_at(deadline, pooled.target.channel_open_session())
-            .await
-            .map_err(|_| SshTransportError::Timeout)?
-            .map_err(|error| SshTransportError::Channel(error.to_string()))?;
-        // Keep ownership outside initialization's timeout so cancellation can close the channel.
-        let mut shell = SshShellChannel { channel, with_pty };
-        let initialized = tokio::time::timeout_at(
-            deadline,
-            Self::initialize_sampling_shell(&mut shell, init_command),
-        )
-        .await
-        .map_err(|_| SshTransportError::Timeout)
-        .and_then(|result| result);
-        if let Err(error) = initialized {
-            let _ = tokio::time::timeout(SHELL_CLOSE_TIMEOUT, shell.close()).await;
-            return Err(error);
-        }
-        Ok(shell)
-    }
-
-    async fn initialize_sampling_shell(
-        shell: &mut SshShellChannel,
-        init_command: &str,
-    ) -> Result<(), SshTransportError> {
-        let with_pty = shell.with_pty;
-        if with_pty {
-            // Sampling scripts can exceed the terminal's canonical input limit.
-            shell
-                .channel
-                .request_pty(
-                    true,
-                    "xterm",
-                    120,
-                    40,
-                    0,
-                    0,
-                    &[(Pty::ECHO, 0), (Pty::ICANON, 0)],
-                )
+        let mut guard = ChannelCloseGuard::new(
+            tokio::time::timeout_at(deadline, pooled.target.channel_open_session())
                 .await
-                .map_err(|error| SshTransportError::Channel(error.to_string()))?;
-        }
-        shell
-            .channel
-            .request_shell(with_pty)
-            .await
-            .map_err(|error| SshTransportError::Channel(error.to_string()))?;
-        if with_pty {
-            // A gateway may finish target login after accepting the shell request.
-            // Confirm initialization before sending a script that can exceed 4 KiB.
-            let initialization = if init_command.is_empty() {
-                // Environment detection has not selected a shell dialect yet.
-                "echo __OXIDE_MONITOR_READY__\r\n".to_string()
-            } else if init_command.starts_with("set PROMPT=") {
-                format!("{init_command}echo __OXIDE_MONITOR_READY__\r\n")
-            } else {
-                format!(
-                    "stty -echo -icanon 2>/dev/null; {init_command}\nprintf '\\n%s\\n' '__OXIDE_MONITOR_READY__'\n"
-                )
-            };
-            let mut attempt = 1;
-            loop {
-                match shell
-                    .sample_until(
-                        &initialization,
-                        "__OXIDE_MONITOR_READY__",
-                        Duration::from_secs(2),
-                        64 * 1024,
+                .map_err(|_| SshTransportError::Timeout)?
+                .map_err(|error| SshTransportError::Channel(error.to_string()))?,
+        );
+        let started = tokio::time::timeout_at(deadline, async {
+            let channel = guard.get_mut();
+            if with_pty {
+                probe.stage = crate::RemoteEnvStage::RequestPty;
+                // Sampling scripts can exceed the terminal's canonical input limit.
+                channel
+                    .request_pty(
+                        true,
+                        "xterm",
+                        120,
+                        40,
+                        0,
+                        0,
+                        &[(Pty::ECHO, 0), (Pty::ICANON, 0)],
                     )
                     .await
-                {
-                    Ok(_) => {
-                        return Ok(());
+                    .map_err(|error| SshTransportError::Channel(error.to_string()))?;
+                // A rejected PTY must not be reported as the first login step.
+                loop {
+                    match channel.wait().await {
+                        Some(ChannelMsg::Success) => break,
+                        Some(ChannelMsg::Failure) => {
+                            return Err(SshTransportError::ShellReadiness(
+                                crate::RemoteEnvFailure::Rejected,
+                            ));
+                        }
+                        Some(ChannelMsg::WindowAdjusted { .. }) => {}
+                        _ => {
+                            return Err(SshTransportError::ShellReadiness(
+                                crate::RemoteEnvFailure::Channel,
+                            ));
+                        }
                     }
-                    Err(SshTransportError::Timeout) if attempt < 3 => {
-                        // Retry only this idempotent probe: early gateway input can be lost.
-                        attempt += 1;
-                    }
-                    Err(error) => return Err(error),
                 }
             }
-        }
-        if !init_command.is_empty() {
-            shell
-                .channel
-                .data(init_command.as_bytes())
+            probe.stage = crate::RemoteEnvStage::StartShell;
+            channel
+                .request_shell(true)
                 .await
                 .map_err(|error| SshTransportError::Channel(error.to_string()))?;
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            Ok::<_, SshTransportError>(())
+        })
+        .await
+        .unwrap_or(Err(SshTransportError::Timeout));
+        // Even without login actions a gateway may be redrawing a menu.
+        let initialized = async {
+            started?;
+            self.run_shell_login(guard.get_mut(), Some(probe)).await?;
+            if let Some(token) = frame {
+                self.verify_stream(guard.get_mut(), token, with_pty, probe)
+                    .await?;
+            } else {
+                let marker = format!("__OXIDE_PROBE_{}__", uuid::Uuid::new_v4().simple());
+                let command = if with_pty
+                    && !init_command.is_empty()
+                    && !init_command.starts_with("set PROMPT=")
+                {
+                    format!("stty -echo -icanon 2>/dev/null; printf '\\n%s\\n' '{marker}'\r")
+                } else {
+                    format!("echo {marker}{}", if with_pty { '\r' } else { '\n' })
+                };
+                self.confirm_login_shell(guard.get_mut(), &command, &marker, Some(probe))
+                    .await
+                    .map_err(SshTransportError::ShellReadiness)?;
+            }
+            if !init_command.is_empty() {
+                let input = shell_input(init_command, with_pty);
+                tokio::time::timeout(timeout, guard.get_mut().data(input.as_bytes()))
+                    .await
+                    .map_err(|_| SshTransportError::Timeout)?
+                    .map_err(|error| SshTransportError::Channel(error.to_string()))?;
+            }
+            Ok(())
         }
-        Ok(())
+        .await;
+        if let Err(error) = initialized {
+            // Release the failed session before trying another method.
+            if let Some(channel) = guard.take() {
+                let _ = tokio::time::timeout(SHELL_CLOSE_TIMEOUT, channel.close()).await;
+            }
+            return Err(error);
+        }
+        Ok(SshShellChannel {
+            channel: guard,
+            with_pty,
+        })
+    }
+
+    async fn verify_stream(
+        &self,
+        channel: &mut Channel<client::Msg>,
+        token: &str,
+        pty: bool,
+        probe: &mut ProbeCapture,
+    ) -> Result<(), SshTransportError> {
+        let marker = format!("\x1e{token}:CHANNEL_READY\x1f");
+        let command = format!(
+            "printf '\\036%s:CHANNEL_READY\\037\\n' '{token}'{}",
+            if pty { "\r" } else { "\n" }
+        );
+        self.confirm_login_channel(channel, &command, &marker, probe)
+            .await
+            .map_err(SshTransportError::ShellReadiness)
     }
 
     pub fn shared_remote_forward_handler<T: RemoteForwardHandler + Default>(

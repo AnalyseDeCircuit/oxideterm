@@ -121,7 +121,7 @@
       "dedicated_new_terminal_connection": "Jedes neue Terminal separat authentifizieren",
       "dedicated_new_terminal_connection_hint": "Verwendet für jedes zusätzliche Terminal eine eigene SSH-Verbindung. Nur aktivieren, wenn der Server gemeinsame Sitzungen ablehnt oder eine neue Hardware-Schlüssel-Freigabe verlangt.",
       "single_channel_mode": "Kompatibilität für Einkanal-Server",
-      "single_channel_mode_hint": "Verwendet für jedes Terminal, jeden SFTP-Vorgang und jede Überwachung eine eigene SSH-Verbindung. Für Server oder Geräte, die pro Verbindung nur einen Kanal erlauben. Agent-, X11- und Portweiterleitung sind in diesem Modus nicht verfügbar.",
+      "single_channel_mode_hint": "Für Server oder Geräte, die nur einen Kanal pro SSH-Verbindung zulassen. Jedes Terminal und jeder SFTP-Vorgang nutzt eine eigene Verbindung. In diesem Modus lässt sich die IDE nicht separat öffnen. Host-Tools sowie Port-, X11- und SSH-Agent-Weiterleitung sind nicht verfügbar.",
       "single_channel_forwarding_unavailable": "Portweiterleitung ist im Kompatibilitätsmodus für Einkanal-Server nicht verfügbar.",
       "agent_forwarding": "SSH-Agent-Weiterleitung aktivieren",
       "save_connection": "Verbindung für zukünftige Nutzung speichern",

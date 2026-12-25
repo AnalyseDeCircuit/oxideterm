@@ -429,6 +429,16 @@ impl Default for ConnectionSshTools {
 }
 
 impl ConnectionSshTools {
+    /// Keep the user's choices intact when switching back to a multiplexed connection.
+    pub fn for_channel_strategy(mut self, strategy: SshChannelStrategy) -> Self {
+        if strategy.requires_dedicated_consumers() {
+            self.ide = false;
+            self.port_forwarding = false;
+            self.host_tools = false;
+        }
+        self
+    }
+
     pub fn is_default(&self) -> bool {
         *self == Self::default()
     }
@@ -590,6 +600,11 @@ impl ConnectionSftpOnConnectPolicy {
 }
 
 impl ConnectionOptions {
+    pub fn available_ssh_tools(&self) -> ConnectionSshTools {
+        self.ssh_tools
+            .for_channel_strategy(self.ssh_channel_strategy)
+    }
+
     pub fn sftp_on_connect_policy(&self) -> ConnectionSftpOnConnectPolicy {
         ConnectionSftpOnConnectPolicy::from_flags(
             self.open_sftp_on_connect,

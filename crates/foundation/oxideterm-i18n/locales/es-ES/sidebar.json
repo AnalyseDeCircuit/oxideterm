@@ -140,7 +140,7 @@
       "unavailable": "No se encontró una herramienta compatible para supervisar GPU / NPU en este host.",
       "unsupported": "La supervisión de GPU / NPU no es compatible con este sistema operativo.",
       "no_devices": "No se encontraron dispositivos GPU / NPU compatibles.",
-      "error": "Falló la consulta de GPU / NPU: {{error}}",
+      "error": "No se pudieron cargar los datos de la GPU / NPU.",
       "actions": {
         "refresh": "Actualizar datos de GPU / NPU"
       },
@@ -220,35 +220,29 @@
         "renice_desc": "¿Cambiar la prioridad del PID {{pid}} ({{command}})?"
       },
       "toast": {
-        "action_already_running": "Ya hay una acción de proceso en curso.",
-        "invalid_nice": "Introduce un valor nice entre -20 y 19.",
-        "connection_missing": "La conexión seleccionada ya no está disponible.",
-        "action_failed": "La acción de proceso falló.",
-        "action_succeeded": "La acción del proceso para el PID {{pid}} se completó.",
-        "partial_support": "La gestión de procesos es parcial en {{os}}."
+        "invalid_nice": "Introduce una prioridad entre -20 y 19.",
+        "action_succeeded": "La acción del proceso para el PID {{pid}} se completó."
       },
       "sampling_interval": "{{seconds}} s",
       "sampling_interval_tooltip": "Actualiza la lista de procesos cada {{seconds}} segundos. Haz clic para cambiar."
     },
     "host_docker": {
       "toast": {
-        "action_already_running": "Ya hay una acción de Docker en curso.",
-        "connection_missing": "La conexión seleccionada ya no está disponible.",
-        "action_failed": "La acción de Docker falló.",
         "action_succeeded": "La acción de Docker para {{name}} se completó."
       }
     },
     "host_container": {
+      "stats_failed": "No se pudo consultar el uso de recursos de los contenedores.",
       "sudo": {
-        "denied": "Docker detectado · Acceso al socket denegado",
-        "daemon": "No se puede conectar al demonio de Docker",
-        "missing": "No se encontró la CLI de Docker",
-        "failed": "No se puede supervisar Docker. Comprueba el demonio y los permisos.",
+        "denied": "No tienes permiso para acceder a Docker.",
+        "daemon": "No se pudo conectar con Docker.",
+        "missing": "No se encontraron las herramientas de Docker.",
+        "failed": "No se pudo monitorizar Docker.",
         "retry": "Reintentar con sudo",
         "prompt": "Usa sudo para consultar los contenedores de Docker y el uso de recursos de este host. La contraseña no se guardará.",
         "password": "Contraseña de sudo del host remoto",
         "active": "Docker · sudo · Solo lectura",
-        "auth_failed": "La autorización de sudo falló o se canceló. Comprueba si se permite sudo sin terminal.",
+        "auth_failed": "La autorización de sudo falló o se canceló.",
         "expired": "La autorización de sudo ha caducado. Actualización en pausa.",
         "reauthorize": "Volver a autorizar",
         "stop": "Detener supervisión con sudo"
@@ -279,8 +273,7 @@
       "search_placeholder": "Buscar",
       "loading": "Cargando…",
       "unavailable": "No hay ningún motor de contenedores accesible.",
-      "unavailable_detail": "No hay ningún motor de contenedores accesible. {{detail}}",
-      "error": "El comando del contenedor falló. {{error}}",
+      "error": "No se pudieron cargar los datos de los contenedores.",
       "counts": {
         "containers": "contenedores",
         "images": "imágenes",
@@ -291,7 +284,7 @@
       },
       "pod_containers": "{{count}} contenedores",
       "empty": {
-        "discovery_failed": "La detección de motores falló: {{error}}",
+        "discovery_failed": "Falló la detección de motores de contenedores.",
         "containers": "No hay contenedores",
         "images": "No hay imágenes",
         "volumes": "No hay volúmenes",
@@ -382,7 +375,7 @@
         "pod_unpause": "¿Reanudar el pod {{name}}?"
       },
       "captures": {
-        "failed": "El comando del contenedor falló.",
+        "failed": "No se pudieron cargar los detalles del contenedor.",
         "loading": "Cargando…",
         "close": "Cerrar",
         "empty": "No hay nada que mostrar.",
@@ -390,12 +383,8 @@
       },
       "toast": {
         "action_succeeded": "{{name}} completado.",
-        "action_failed": "La acción del contenedor falló.",
-        "action_already_running": "Otra acción de contenedor sigue en curso.",
-        "connection_missing": "La conexión ya no está disponible.",
-        "capture_failed": "El comando del contenedor falló.",
+        "capture_failed": "No se pudo obtener la información del contenedor.",
         "terminal_opened": "Terminal abierta.",
-        "terminal_missing": "La conexión ya no está disponible.",
         "copied": "Copiado: {{name}}"
       },
       "columns": {
@@ -450,16 +439,20 @@
       }
     },
     "host_redis": {
+      "keys_failed": "No se pudieron cargar las claves de Redis.",
+      "read_failed": "No se pudo leer el valor de Redis.",
+      "permission_denied": "Esta cuenta no tiene permiso para realizar esta operación.",
+      "select_endpoint": "Selecciona un servicio de Redis.",
       "loading": "Comprobando Redis…",
-      "unavailable": "No se encontró redis-cli en este host y no hay ningún contenedor Redis en ejecución.",
+      "unavailable": "Las herramientas de Redis no están disponibles en este equipo.",
       "no_endpoint": "No hay ningún servidor ni contenedor Redis en ejecución.",
-      "auth_required": "Este servidor Redis requiere autenticación. Introduce la contraseña para explorar las claves.",
+      "auth_required": "Introduce la contraseña de Redis para ver las claves.",
       "password_placeholder": "Contraseña (opcional)",
       "search_placeholder": "Buscar claves",
       "keys_empty": "No se encontraron claves.",
       "key_count": "{{count}} claves",
       "endpoint_hint": "Puntos de conexión",
-      "browse_unsupported": "Explorar claves requiere un shell POSIX en el host.",
+      "browse_unsupported": "Este equipo no admite la exploración de claves de Redis.",
       "tree_current": "{current}",
       "filter_all_databases": "Ver todas las bases",
       "filter_only_with_keys": "Ver solo las bases con claves",
@@ -494,7 +487,7 @@
         "json_hint": "Vista JSON: el valor debe ser JSON válido.",
         "text_hint": "Vista de texto: se acepta cualquier valor.",
         "confirm": "Establecer",
-        "invalid_json": "JSON no válido: {{error}}"
+        "invalid_json": "JSON no válido en la línea {{line}}, columna {{column}}"
       },
       "create_key": {
         "ttl": "TTL",
@@ -544,7 +537,7 @@
         "prefix_description": "¿Eliminar las {{count}} claves de {{prefix}}?",
         "more": "+{{count}} más"
       },
-      "error": "Error al comprobar Redis: {{error}}",
+      "error": "Falló la detección de Redis.",
       "actions": {
         "refresh": "Comprobar Redis",
         "new_key": "Crear clave",
@@ -558,9 +551,6 @@
       },
       "toast": {
         "ttl_updated": "TTL actualizado: {{key}}",
-        "action_failed": "La acción de Redis falló.",
-        "connection_missing": "La conexión seleccionada ya no está disponible.",
-        "probe_failed": "No se pudo comprobar Redis.",
         "key_copied": "Clave copiada: {{key}}",
         "value_copied": "Valor copiado: {{key}}",
         "value_copy_failed": "No se pudo copiar el valor de {{key}}.",
@@ -568,7 +558,6 @@
         "key_deleted": "Clave eliminada: {{key}}",
         "key_renamed": "Clave renombrada a {{key}}",
         "key_created": "Clave creada: {{key}}",
-        "key_action_failed": "Error de la acción de Redis: {{message}}",
         "prefix_delete_incomplete": "La lista de claves está incompleta; no se eliminó el subárbol."
       }
     },
@@ -578,7 +567,7 @@
       "sampling": "Muestreando servicios...",
       "empty": "No hay servicios que coincidan",
       "unavailable": "El gestor de servicios no está disponible en este host.",
-      "error": "El comando de servicio falló: {{error}}",
+      "error": "No se pudo cargar la lista de servicios.",
       "capability": {
         "full": "Compatibilidad completa",
         "partial": "Compatibilidad parcial",
@@ -638,15 +627,9 @@
         "disable_desc": "¿Deshabilitar el servicio {{id}} ({{name}}) al iniciar?"
       },
       "toast": {
-        "action_already_running": "Ya hay una acción de servicio en curso.",
-        "logs_already_running": "Los registros del servicio ya se están cargando.",
         "logs_failed": "No se pudieron cargar los registros del servicio.",
-        "exec_terminal_missing": "No hay una ruta de terminal SSH activa para este servicio.",
         "follow_opened": "Siguiendo registros de {{name}}.",
-        "connection_missing": "La conexión seleccionada ya no está disponible.",
-        "action_failed": "La acción de servicio falló.",
-        "action_succeeded": "La acción del servicio para {{name}} se completó.",
-        "partial_support": "La gestión de servicios es parcial en {{os}}."
+        "action_succeeded": "La acción del servicio para {{name}} se completó."
       }
     },
     "host_logs": {
@@ -655,7 +638,7 @@
       "loading": "Cargando registros...",
       "empty": "No hay registros coincidentes",
       "unavailable": "Los registros del host no están disponibles en este host.",
-      "error": "Error del comando de registros: {{error}}",
+      "error": "No se pudieron cargar los registros del equipo.",
       "capability": {
         "full": "Compatibilidad completa",
         "partial": "Compatibilidad parcial",
@@ -688,15 +671,8 @@
       },
       "follow_title": "Registros del host: {{preset}}",
       "toast": {
-        "snapshot_already_running": "Ya hay una captura de registros en curso.",
         "snapshot_loaded": "{{count}} entradas de registro cargadas.",
-        "snapshot_failed": "No se pudieron cargar los registros: {{reason}}",
-        "unavailable": "Los registros del host no están disponibles en este host.",
-        "connection_missing": "La conexión seleccionada ya no está disponible.",
-        "exec_terminal_missing": "No hay una ruta de terminal SSH activa para los registros del host.",
-        "follow_opened": "Siguiendo registros de {{preset}}.",
-        "partial_support": "Los registros del host son parciales en {{os}}.",
-        "unknown_error": "Error desconocido"
+        "follow_opened": "Siguiendo registros de {{preset}}."
       }
     },
     "multiplexer": {
@@ -709,10 +685,10 @@
       "loading": "Cargando…",
       "empty": "No hay sesiones coincidentes",
       "unavailable": "Este multiplexor no está instalado en el equipo seleccionado.",
-      "failed": "Falló el comando. Comprueba la versión instalada y el estado de la sesión.",
+      "failed": "No se pudo obtener la información de la sesión.",
       "server_not_running": "El servidor del multiplexor no está en ejecución. Usa el botón de adjuntar para iniciarlo.",
       "sampling": "Cargando sesiones del multiplexor…",
-      "error": "El comando del multiplexor falló: {{error}}",
+      "error": "No se pudieron cargar las sesiones.",
       "sessions_title": "Sesiones",
       "search_empty": "Sin coincidencias",
       "search_child_empty": "No hay objetos coincidentes en esta sesión",
@@ -780,12 +756,7 @@
         "close": "Cerrar"
       },
       "toast": {
-        "snapshot_already_running": "Ya se está cargando una instantánea del multiplexor.",
-        "connection_missing": "La conexión seleccionada ya no está disponible.",
-        "action_already_running": "Ya hay una acción del multiplexor en ejecución.",
-        "action_failed": "La acción del multiplexor falló.",
         "action_succeeded": "Acción del multiplexor completada para {{target}}.",
-        "read_already_running": "La salida del panel ya se está cargando.",
         "read_failed": "No se pudo leer la salida del panel.",
         "attach_opened": "Multiplexor abierto en una ventana de terminal."
       }
@@ -796,7 +767,7 @@
       "loading": "Cargando sesiones tmux...",
       "empty": "No hay sesiones tmux coincidentes",
       "unavailable": "tmux no está disponible en este host.",
-      "error": "Error del comando tmux: {{error}}",
+      "error": "No se pudieron cargar las sesiones de tmux.",
       "capability": {
         "full": "Compatibilidad completa",
         "partial": "Compatibilidad parcial",
@@ -839,18 +810,10 @@
         "action_desc": "¿Ejecutar la acción de tmux sobre {{target}} en la sesión {{name}}?"
       },
       "toast": {
-        "snapshot_already_running": "Ya hay una captura tmux en curso.",
         "snapshot_loaded": "{{count}} sesiones tmux cargadas.",
-        "snapshot_failed": "No se pudieron cargar las sesiones tmux: {{reason}}",
-        "unavailable": "tmux no está disponible en este host.",
-        "connection_missing": "La conexión seleccionada ya no está disponible.",
-        "exec_terminal_missing": "No hay una ruta de terminal SSH activa para tmux.",
         "attach_opened": "Adjuntando a {{name}}.",
         "new_session_opened": "Abriendo {{name}}.",
-        "action_already_running": "Ya hay una acción tmux en ejecución.",
-        "action_failed": "La acción tmux falló.",
         "action_succeeded": "La acción tmux para {{target}} se completó.",
-        "unknown_error": "Error desconocido",
         "input_required": "Introduce un valor antes de continuar."
       },
       "input": {
@@ -871,7 +834,7 @@
       "loading": "Scanning tarea programadas...",
       "empty": "No tarea programadas match",
       "unavailable": "Tareas programadas tools are not available on this host.",
-      "error": "Tareas programadas command failed: {{error}}",
+      "error": "No se pudieron cargar las tareas programadas.",
       "capability": {
         "full": "Soporte completo",
         "partial": "Soporte parcial",
@@ -948,23 +911,13 @@
         "run_now_desc": "Run tarea programada {{name}} now? Unit: {{unit}}."
       },
       "toast": {
-        "snapshot_already_running": "Schedule scan is already running.",
         "snapshot_loaded": "Loaded {{count}} scheduled tasks.",
-        "snapshot_failed": "Failed to scan scheduled tasks: {{reason}}",
-        "unavailable": "Scheduled task tools are not available on this host.",
-        "connection_missing": "The selected connection is no longer available.",
-        "exec_terminal_missing": "No live SSH terminal route is available for diagnostics.",
         "diagnostic_opened": "Opened schedule diagnostics.",
         "follow_opened": "Opened schedule log follow for {{name}}.",
-        "logs_already_running": "Schedule logs are already loading.",
         "logs_failed": "Failed to load schedule logs.",
-        "action_already_running": "A scheduled task action is already running.",
-        "action_failed": "Scheduled task action failed.",
         "enable_succeeded": "{{name}} habilitada.",
         "disable_succeeded": "{{name}} deshabilitada.",
-        "run_now_started": "Started {{name}}.",
-        "partial_support": "Scheduled task support is partial on {{os}}.",
-        "unknown_error": "Unknown scheduled task error."
+        "run_now_started": "Started {{name}}."
       }
     },
     "host_ports": {
@@ -972,8 +925,8 @@
       "count_suffix": "puertos",
       "loading": "Escaneando puertos...",
       "empty": "No hay puertos coincidentes",
-      "unavailable": "Las herramientas de puertos no están disponibles en este host.",
-      "error": "Falló el comando de puertos: {{error}}",
+      "unavailable": "No se pueden consultar los puertos en este equipo.",
+      "error": "No se pudo cargar la lista de puertos.",
       "capability": {
         "full": "Soporte completo",
         "partial": "Soporte parcial",
@@ -1017,17 +970,10 @@
       },
       "diagnostic_title": "Diagnóstico de puertos",
       "toast": {
-        "snapshot_already_running": "El escaneo de puertos ya está en ejecución.",
         "snapshot_loaded": "Se cargaron {{count}} puertos.",
-        "snapshot_failed": "Error al escanear puertos: {{reason}}",
-        "unavailable": "Las herramientas de puertos no están disponibles en este host.",
-        "connection_missing": "La conexión seleccionada ya no está disponible.",
-        "exec_terminal_missing": "No hay una ruta de terminal SSH activa para diagnósticos.",
         "diagnostic_opened": "Diagnóstico de puertos abierto.",
         "copied_endpoint": "{{endpoint}} copiado.",
-        "kill_command_copied": "Copiado: {{command}}",
-        "partial_support": "La inspección de puertos es parcial en {{os}}.",
-        "unknown_error": "Error desconocido de escaneo de puertos."
+        "kill_command_copied": "Copiado: {{command}}"
       }
     },
     "host_filesystems": {
@@ -1036,7 +982,7 @@
       "loading": "Escaneando discos...",
       "empty": "No hay entradas de sistema de archivos coincidentes",
       "unavailable": "Las herramientas de sistema de archivos no están disponibles en este host.",
-      "error": "El comando de sistema de archivos falló: {{error}}",
+      "error": "No se pudo cargar la lista de sistemas de archivos.",
       "capability": {
         "full": "Soporte completo",
         "partial": "Soporte parcial",
@@ -1088,16 +1034,9 @@
       },
       "diagnostic_title": "Diagnóstico de discos",
       "toast": {
-        "snapshot_already_running": "El escaneo de discos ya está en curso.",
         "snapshot_loaded": "Se cargaron {{count}} entradas de sistema de archivos.",
-        "snapshot_failed": "Error al escanear discos: {{reason}}",
-        "unavailable": "Las herramientas de sistema de archivos no están disponibles en este host.",
-        "connection_missing": "La conexión seleccionada ya no está disponible.",
-        "exec_terminal_missing": "No hay una ruta de terminal SSH activa para diagnósticos.",
         "diagnostic_opened": "Diagnóstico de discos abierto.",
-        "copied_path": "{{path}} copiado.",
-        "partial_support": "La inspección del sistema de archivos es parcial en {{os}}.",
-        "unknown_error": "Error desconocido al escanear el sistema de archivos."
+        "copied_path": "{{path}} copiado."
       },
       "attention": {
         "critical_usage": "Uso crítico",
@@ -1121,7 +1060,14 @@
       "loading": "Analizando paquetes...",
       "empty": "No hay paquetes coincidentes",
       "unavailable": "No hay herramientas de paquetes disponibles en este host.",
-      "error": "El comando de paquetes falló: {{error}}",
+      "error": "No se pudo cargar la lista de paquetes.",
+      "query_hint": {
+        "cache_missing": "No hay caché de repositorios disponible. Pide al administrador que actualice la caché y luego vuelve a cargar la lista.",
+        "permission_denied": "Esta cuenta no tiene permiso para consultar paquetes. Pide al administrador que revise sus permisos.",
+        "unsupported_option": "El gestor de paquetes no admite esta opción. Comprueba su versión en el terminal.",
+        "failed": "No se pudieron buscar actualizaciones de paquetes. Ejecuta el siguiente comando en el terminal con la misma cuenta para ver el error.",
+        "winget": "No se pudo leer la lista de paquetes de winget. Ejecuta el siguiente comando en el terminal y comprueba la salida."
+      },
       "capability": {
         "full": "Soporte completo",
         "partial": "Soporte de solo lectura",
@@ -1172,12 +1118,7 @@
       },
       "inspect_title": "Detalles del paquete",
       "toast": {
-        "snapshot_already_running": "El análisis de paquetes ya está en ejecución.",
         "snapshot_loaded": "{{count}} paquetes cargados.",
-        "snapshot_failed": "Error al analizar paquetes: {{reason}}",
-        "unavailable": "No hay herramientas de paquetes disponibles en este host.",
-        "connection_missing": "La conexión seleccionada ya no está disponible.",
-        "exec_terminal_missing": "No hay una ruta de terminal SSH activa para los detalles del paquete.",
         "inspect_unsupported": "Los detalles de paquetes aún no son compatibles con {{manager}}.",
         "inspect_opened": "Detalles abiertos para {{name}}.",
         "copied_name": "{{name}} copiado.",
@@ -1185,14 +1126,19 @@
         "uninstall_opened": "Desinstalando {{name}} en una terminal.",
         "uninstall_unsupported": "La desinstalación mediante {{manager}} no es compatible.",
         "upgrade_opened": "Actualizando {{name}}.",
-        "upgrade_unsupported": "Aún no se admite actualizar paquetes de {{manager}}.",
-        "partial_support": "La inspección de paquetes en {{os}} es de solo lectura.",
-        "unknown_error": "Error desconocido al analizar paquetes."
+        "upgrade_unsupported": "Aún no se admite actualizar paquetes de {{manager}}."
       }
     },
     "session_footer_counts": "Activas: {{active}} · Seleccionadas: {{selected}}",
     "host_tools_polling": {
-      "action_outcome_unknown": "Se desconoce el resultado. Vuelve a consultar el destino original.",
+      "connection_missing": "La conexión ya no está disponible.",
+      "busy": "Ya hay una operación en curso.",
+      "refreshing": "Actualización en curso. Espera un momento.",
+      "action_failed": "Falló la operación en «{{tool}}».",
+      "load_failed": "No se pudieron cargar los datos de «{{tool}}».",
+      "terminal_failed": "No se pudo abrir el terminal.",
+      "input_not_sent": "Se canceló la operación porque no se pudo enviar la entrada de forma segura.",
+      "action_outcome_unknown": "Se desconoce el resultado. Actualiza la vista para comprobarlo.",
       "enabled_field": "Estado de activación",
       "interval_field": "Intervalo",
       "inherit": "Usar valor global",
@@ -1203,11 +1149,11 @@
       "inherit_interval": "Usar intervalo global",
       "inherit_value": "Usar valor global ({{value}})",
       "fix_value": "Fijar valor actual ({{value}})",
-      "reprobe_partial": "Reintentar comprobaciones detenidas",
+      "retry_partial": "Reintentar comprobaciones detenidas",
       "fixed": "Fijo",
       "interval_source": "Intervalo de {{value}} · {{source}}",
       "retry_delay": "{{failures}} fallos consecutivos. Vuelve a intentarlo en {{seconds}} s.",
-      "reprobe": "Reintentar detección",
+      "retry": "Reintentar",
       "refresh_partial": "Actualiza los elementos disponibles. Haz clic derecho para reintentar las comprobaciones detenidas.",
       "refresh": "Actualizar",
       "turn_off": "Desactivar {{tool}} en «{{host}}»",

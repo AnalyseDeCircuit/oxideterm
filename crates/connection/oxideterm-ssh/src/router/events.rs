@@ -357,7 +357,8 @@ impl NodeEventEmitter {
 
 fn node_event_coalesce_key(event: &NodeStateEvent) -> (&str, u8) {
     match event {
-        NodeStateEvent::RemoteEnvironmentReady {connection_id} => (connection_id, 5),
+        NodeStateEvent::CommandChannelChanged { connection_id } => (connection_id, 6),
+        NodeStateEvent::RemoteEnvironmentReady { connection_id } => (connection_id, 5),
         NodeStateEvent::ConnectionStatusChanged { connection_id, .. } => (connection_id, 0),
         NodeStateEvent::ConnectionStateChanged { node_id, .. } => (node_id, 1),
         NodeStateEvent::SftpReady { node_id, .. } => (node_id, 2),
@@ -377,7 +378,10 @@ fn node_event_requires_reliable_delivery(event: &NodeStateEvent) -> bool {
         // Shared SFTP changes grant or revoke capability authority, so they
         // must not be coalesced away while the UI event consumer is suspended.
         NodeStateEvent::SharedSftpSessionChanged { .. } => true,
-        NodeStateEvent::RemoteEnvironmentReady { .. } | NodeStateEvent::SftpReady { .. } | NodeStateEvent::TerminalEndpointChanged { .. } => false,
+        NodeStateEvent::CommandChannelChanged { .. }
+        | NodeStateEvent::RemoteEnvironmentReady { .. }
+        | NodeStateEvent::SftpReady { .. }
+        | NodeStateEvent::TerminalEndpointChanged { .. } => false,
     }
 }
 

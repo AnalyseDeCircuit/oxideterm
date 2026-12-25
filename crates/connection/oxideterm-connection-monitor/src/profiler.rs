@@ -233,6 +233,8 @@ pub struct ConnectionProfilerSnapshot {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProfilerFailure {
     OpenSession,
+    LoginAction,
+    CredentialRequired,
     ReadSample,
     NoMetrics,
 }
@@ -241,9 +243,19 @@ impl ProfilerFailure {
     pub fn label_key(self) -> &'static str {
         match self {
             Self::OpenSession => "profiler.panel.session_failed",
+            Self::LoginAction => "profiler.panel.login_failed",
+            Self::CredentialRequired => "profiler.probe.credential_required",
             Self::ReadSample => "profiler.panel.sample_read_failed",
             Self::NoMetrics => "profiler.panel.sample_unrecognized",
         }
+    }
+
+    // Samplers expose string errors. Only pass recognized codes on to the UI.
+    #[cfg(not(target_family = "wasm"))]
+    fn login_failure(code: &str) -> Option<Self> {
+        [Self::LoginAction, Self::CredentialRequired]
+            .into_iter()
+            .find(|failure| failure.label_key() == code)
     }
 }
 
@@ -795,7 +807,9 @@ fn build_sample_command_with_system_info(
         return build_windows_sample_command(config, include_system_info);
     }
 
-    let mut commands = Vec::new();
+    // A prompt or terminal control sequence can still be on the current line.
+    // Start the first marker on its own line, just like the following sections.
+    let mut commands = vec!["echo".to_owned()];
     if include_system_info && config.system {
         let system_info = match os_type {
             "Linux" | "linux" | "Windows_MinGW" | "Windows_MSYS" | "Windows_Cygwin" => {
@@ -880,7 +894,7 @@ fn build_windows_sample_command(
     let mut script = String::from(
         // Metric text (OS name, process names) is localized; the capture and
         // the SSH channel decode UTF-8, so the console writer must emit UTF-8.
-        "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;$OutputEncoding=[System.Text.Encoding]::UTF8;$ErrorActionPreference='SilentlyContinue';",
+        "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;$OutputEncoding=[System.Text.Encoding]::UTF8;$ErrorActionPreference='SilentlyContinue';[Console]::WriteLine();",
     );
     if config.system {
         script.push_str("$os=Get-CimInstance Win32_OperatingSystem -Property TotalVisibleMemorySize,FreePhysicalMemory,TotalVirtualMemorySize,FreeVirtualMemory");
@@ -1101,7 +1115,6 @@ async fn sample_loop(
 
     let system_interval = clamp_monitor_interval(config.sample_interval_secs);
     let processes_interval = clamp_monitor_interval(config.processes_interval_secs);
-    let mut system_info_sampled = false;
     let mut cached_system_info: Option<CachedSystemInfo> = None;
     let mut previous_sample: Option<PreviousResourceSample> = None;
     let mut last_system_started: Option<Instant> = None;
@@ -1169,13 +1182,17 @@ async fn sample_loop(
             processes: run_processes,
             ..config
         };
-        let command = build_sample_command_with_system_info(&os_type, tick, !system_info_sampled);
+        let command =
+            build_sample_command_with_system_info(&os_type, tick, cached_system_info.is_none());
         let read = async {
             if shell.is_none() {
                 shell = Some(
                     open_resource_sample_shell(sampler.as_ref(), &os_type)
                         .await
-                        .map_err(|_| None)?,
+                        .map_err(|error| {
+                            ProfilerFailure::login_failure(&error)
+                                .map(|_| ResourceSampleError::Failed(error))
+                        })?,
                 );
             }
             shell
@@ -1232,14 +1249,16 @@ async fn sample_loop(
                     };
                     worker.child_result(SamplingTarget::MonitorGpu, outcome, interval);
                 }
-                if tick.system && !system_info_sampled {
-                    system_info_sampled = true;
-                    if let Some(system_info) = metrics.system_info.clone() {
-                        cached_system_info = Some(CachedSystemInfo {
-                            value: system_info,
-                            sampled_at_ms: timestamp_ms,
-                        });
-                    }
+                // A valid core sample may still lack metadata. Retry it on the
+                // next regular system tick until there is a value to reuse.
+                if tick.system
+                    && cached_system_info.is_none()
+                    && let Some(system_info) = &metrics.system_info
+                {
+                    cached_system_info = Some(CachedSystemInfo {
+                        value: system_info.clone(),
+                        sampled_at_ms: timestamp_ms,
+                    });
                 } else if metrics.system_info.is_none() {
                     metrics.system_info = cached_system_info
                         .as_ref()
@@ -1296,11 +1315,20 @@ async fn sample_loop(
                         ResourceSampleError::Failed(_) => crate::ResourceDockerStatus::Incomplete,
                     };
                 }
+                let failure = match &error {
+                    ResourceSampleError::Failed(message) => ProfilerFailure::login_failure(message),
+                    _ => None,
+                };
                 let outcome = match error {
+                    _ if failure.is_some() => Outcome::Unavailable,
                     ResourceSampleError::Failed(message) => Outcome::error(&message),
                     _ => Outcome::Temporary,
                 };
-                (failed, outcome, Some(ProfilerFailure::ReadSample))
+                (
+                    failed,
+                    outcome,
+                    Some(failure.unwrap_or(ProfilerFailure::ReadSample)),
+                )
             }
         };
         // A timer that would have fired while reading must not queue an
@@ -1820,6 +1848,48 @@ function Get-Counter {{ {counter} }}
 
     #[cfg(unix)]
     #[test]
+    fn first_sample_sections_survive_an_unterminated_shell_prompt() {
+        for system in [false, true] {
+            let command = build_sample_command_for(
+                "Linux",
+                ResourceSamplingConfig {
+                    system,
+                    processes: !system,
+                    gpu: false,
+                    docker: false,
+                    containers: false,
+                    ..Default::default()
+                },
+            );
+            let script = crate::shell::decoded_posix_script(command.trim_end());
+            let fixture = format!(
+                "ps() {{ echo '42 1 user R 3.0 1.0 512 1024 00:01 worker /bin/worker'; }}; \
+                 uname() {{ echo fixture-arch; }}; printf 'host$ '; {script}"
+            );
+            let output = std::process::Command::new("/bin/sh")
+                .args(["-c", &fixture])
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            let metrics =
+                parse_resource_metrics(&String::from_utf8(output.stdout).unwrap(), None, 1);
+            if system {
+                assert_eq!(
+                    metrics.system_info.unwrap().architecture.as_deref(),
+                    Some("fixture-arch")
+                );
+            } else {
+                let process = &metrics.top_processes[0];
+                assert_eq!(
+                    (process.pid.as_str(), process.command.as_str()),
+                    ("42", "worker")
+                );
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn sampling_command_runs_repeatedly_under_persistent_fish_shell() {
         use std::io::Write as _;
         use std::os::unix::fs::PermissionsExt;
@@ -1979,6 +2049,56 @@ fi
     struct FailingSampler;
 
     #[tokio::test(start_paused = true)]
+    async fn missing_system_info_is_requested_until_cached_without_losing_live_samples() {
+        let registry = ProfilerRegistry::new();
+        let (requests, mut samples) = mpsc::unbounded_channel();
+        let (tx, mut updates) = mpsc::channel(1);
+        registry.start_test_profiler(
+            "metadata",
+            Arc::new(ControlledSampler {
+                requests,
+                opens: Default::default(),
+            }),
+            Some(tx),
+        );
+
+        let info = "===SYSTEM_INFO===\nsystem_name\tUbuntu\n";
+        let mut expected_tick = Instant::now();
+        for (cpu, requested, section, expected) in [
+            (10, true, "", None),
+            (20, true, info, Some("Ubuntu")),
+            (30, false, "", Some("Ubuntu")),
+        ] {
+            let (command, reply) =
+                tokio::time::timeout_at(expected_tick + Duration::from_secs(1), samples.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+            assert_eq!(Instant::now(), expected_tick);
+            expected_tick += RESOURCE_SAMPLE_INTERVAL;
+            assert_eq!(
+                command.contains("===SYSTEM_INFO==="),
+                requested,
+                "cpu={cpu}"
+            );
+            reply
+                .send(Ok(format!("{section}===CPU_DIRECT===\n{cpu}\n===END===\n")))
+                .unwrap();
+            updates.recv().await.unwrap();
+            let metrics = registry.latest("metadata").unwrap();
+            assert_eq!(metrics.cpu_percent, Some(cpu as f64));
+            assert_eq!(
+                metrics
+                    .system_info
+                    .and_then(|info| info.system_name)
+                    .as_deref(),
+                expected
+            );
+        }
+        registry.stop("metadata");
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn refresh_reuses_shell_and_preserves_samples_until_replacement_arrives() {
         let registry = ProfilerRegistry::new();
         let (requests, mut samples) = mpsc::unbounded_channel();
@@ -1994,7 +2114,7 @@ fi
         );
 
         for (index, cpu) in [12.5, 37.5, 62.5].into_iter().enumerate() {
-            let response = tokio::time::timeout(Duration::from_secs(1), samples.recv())
+            let (_, response) = tokio::time::timeout(Duration::from_secs(1), samples.recv())
                 .await
                 .expect("initial and requested samples must not wait for the periodic tick")
                 .expect("sampler must stay alive");
@@ -2049,7 +2169,7 @@ fi
         );
 
         // Manual refresh must leave periodic sampling active on the same shell.
-        let response = tokio::time::timeout(RESOURCE_SAMPLE_INTERVAL, samples.recv())
+        let (_, response) = tokio::time::timeout(RESOURCE_SAMPLE_INTERVAL, samples.recv())
             .await
             .unwrap()
             .unwrap();
@@ -2080,7 +2200,7 @@ fi
         assert!(mount());
         let start = tokio::time::Instant::now();
         for second in [0, 10, 30] {
-            let reply = samples.recv().await.unwrap();
+            let (_, reply) = samples.recv().await.unwrap();
             assert_eq!(start.elapsed(), Duration::from_secs(second));
             reply.send(Ok("===END===\n".into())).unwrap();
             updated.recv().await.unwrap();
@@ -2098,7 +2218,7 @@ fi
         );
         for healthy in [false, true] {
             assert!(registry.request_reprobe("backoff", SamplingTarget::Monitor));
-            let reply = samples.recv().await.unwrap();
+            let (_, reply) = samples.recv().await.unwrap();
             assert!(!registry.request_reprobe("backoff", SamplingTarget::Monitor));
             let output = if healthy {
                 "===CPU_DIRECT===\n42\n===END===\n"
@@ -2143,7 +2263,7 @@ fi
         registry.set_background_throttled(true);
         assert!(mount(10));
         let start = Instant::now();
-        let first = samples.recv().await.unwrap();
+        let (_, first) = samples.recv().await.unwrap();
         tokio::time::advance(Duration::from_secs(3)).await;
         registry.interrupt_sampling("node");
         registry.interrupt_sampling("node");
@@ -2204,7 +2324,7 @@ fi
                 Some(42.5),
             ),
         ] {
-            let response = tokio::time::timeout(Duration::from_secs(1), samples.recv())
+            let (_, response) = tokio::time::timeout(Duration::from_secs(1), samples.recv())
                 .await
                 .unwrap()
                 .unwrap();
@@ -2264,7 +2384,7 @@ fi
             (21, healthy, true),
             (22, healthy, false),
         ] {
-            let reply = tokio::time::timeout(Duration::from_secs(1), samples.recv())
+            let (_, reply) = tokio::time::timeout(Duration::from_secs(1), samples.recv())
                 .await
                 .unwrap()
                 .unwrap();
@@ -2329,7 +2449,7 @@ fi
                 crate::ResourceDockerStatus::Available,
             ),
         ] {
-            let response = tokio::time::timeout(Duration::from_secs(1), samples.recv())
+            let (_, response) = tokio::time::timeout(Duration::from_secs(1), samples.recv())
                 .await
                 .unwrap()
                 .unwrap();
@@ -2447,8 +2567,10 @@ fi
         drop((first, second, third));
     }
 
+    type SampleRequest = (String, oneshot::Sender<Result<String, ResourceSampleError>>);
+
     struct ControlledSampler {
-        requests: mpsc::UnboundedSender<oneshot::Sender<Result<String, ResourceSampleError>>>,
+        requests: mpsc::UnboundedSender<SampleRequest>,
         opens: Arc<std::sync::atomic::AtomicUsize>,
     }
 
@@ -2466,21 +2588,19 @@ fi
         }
     }
 
-    struct ControlledShell(
-        mpsc::UnboundedSender<oneshot::Sender<Result<String, ResourceSampleError>>>,
-    );
+    struct ControlledShell(mpsc::UnboundedSender<SampleRequest>);
 
     impl ResourceSampleShell for ControlledShell {
         fn sample_until<'a>(
             &'a mut self,
-            _: &'a str,
+            command: &'a str,
             _: &'a str,
             _: Duration,
             _: usize,
         ) -> ResourceSamplerFuture<'a, Result<String, ResourceSampleError>> {
             Box::pin(async move {
                 let (tx, rx) = oneshot::channel();
-                self.0.send(tx).unwrap();
+                self.0.send((command.to_owned(), tx)).unwrap();
                 rx.await.unwrap()
             })
         }

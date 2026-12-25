@@ -19,6 +19,7 @@ mod diagnostic;
 pub use diagnostic::{SshFailureDiagnostic, SshFailureKind};
 mod host_key;
 mod local_paths;
+pub mod login;
 mod monitor;
 mod reconnect;
 mod router;
@@ -49,9 +50,10 @@ pub use connection_registry::{
     AcquiredSftpMeta, ConnectionConsumer, ConnectionConsumerLease, ConnectionInfo,
     ConnectionPoolConfig, ConnectionPoolStats, ConnectionState, ConnectionTransportStatus,
     DedicatedConnectionLease, HEARTBEAT_FAIL_THRESHOLD, HEARTBEAT_INTERVAL, KeepaliveProbeResult,
-    ProbeConnectionStatus, RemoteEnvInfo, SftpSessionState, SshConnectionHandle,
-    SshConnectionRegistry, SshTransportIdentity, TerminalRouteAdmission,
-    WS_BRIDGE_HEARTBEAT_INTERVAL, WS_BRIDGE_HEARTBEAT_TIMEOUT,
+    ProbeCapture, ProbeConnectionStatus, RemoteEnvDiagnostics, RemoteEnvFailure, RemoteEnvInfo,
+    RemoteEnvProbe, RemoteEnvStage, SftpSessionState, SshConnectionHandle, SshConnectionRegistry,
+    SshTransportIdentity, TerminalRouteAdmission, WS_BRIDGE_HEARTBEAT_INTERVAL,
+    WS_BRIDGE_HEARTBEAT_TIMEOUT,
 };
 pub use connection_trace::{
     ConnectionChainProgress, ConnectionProgressReporter, ConnectionTraceEvent, ConnectionTraceMode,
@@ -65,7 +67,7 @@ pub use host_key::{
     check_host_key_with_route, check_host_key_with_upstream_proxy, list_known_hosts,
     remove_host_key,
 };
-pub use monitor::DedicatedNodeResourceSampler;
+pub use monitor::SshSamplerDiagnostics;
 pub use oxideterm_connection_monitor::ConnectionPoolMonitorStats;
 pub use oxideterm_security_key::{
     SECURITY_KEY_PLUGIN_ID, SecurityKeyError, SecurityKeyInteraction, SecurityKeyProvider,
@@ -106,12 +108,13 @@ pub use shared_auth::SharedLoginAuth;
 pub use transport::docker_monitor::{DockerMonitor, DockerMonitorError, DockerMonitorSample};
 pub use transport::kerberos_credentials_available;
 pub use transport::{
-    BoxedSshForwardStream, KeyboardInteractivePrompt, KeyboardInteractivePromptRequest,
-    KeyboardInteractiveResponses, ManagedKeyMaterial, ManagedKeyResolver, RemoteForwardHandler,
-    RemoteForwardedTcpIp, SshCommandChannel, SshCommandExecution, SshCommandOutput,
-    SshCommandSender, SshForwardStream, SshOutputBoundary, SshOutputCancellation, SshOutputChunk,
-    SshPasswordPrompt, SshPasswordResponse, SshPromptError, SshPromptHandler, SshPtyHandle,
-    SshSecretCommandOutput, SshShellChannel, SshTrackedWriteOutcome, SshTransportClient,
+    BoxedSshForwardStream, CommandChannelState, KeyboardInteractivePrompt,
+    KeyboardInteractivePromptRequest, KeyboardInteractiveResponses, ManagedKeyMaterial,
+    ManagedKeyResolver, RemoteForwardHandler, RemoteForwardedTcpIp, SshCommandChannel,
+    SshCommandExecution, SshCommandOutput, SshCommandSender, SshForwardStream, SshOutputBoundary,
+    SshOutputCancellation, SshOutputChunk, SshPasswordPrompt, SshPasswordResponse, SshPromptError,
+    SshPromptHandler, SshPtyHandle, SshSecretCommandOutput, SshShellChannel,
+    SshSnapshotDiagnostics, SshSnapshotShell, SshTrackedWriteOutcome, SshTransportClient,
     SshTransportCommand, SshTransportError, SshWriteGuard, X11ForwardHandler, X11ForwardedChannel,
     X11ForwardingFailure, X11ForwardingStatus,
 };

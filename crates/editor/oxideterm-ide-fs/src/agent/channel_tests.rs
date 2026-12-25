@@ -24,8 +24,17 @@ struct UploadGate {
     restored: AtomicBool,
 }
 
+enum Prompt {
+    Blocked(&'static str),
+    Menu {
+        pending: std::collections::HashSet<ChannelId>,
+        retry: Option<Arc<AtomicUsize>>,
+    },
+}
+
 struct Peer {
     home: PathBuf,
+    prompt: Option<Prompt>,
     sftp_program: Option<&'static str>,
     upload_gate: Option<Arc<UploadGate>>,
     exec: bool,
@@ -67,9 +76,27 @@ impl Peer {
         oxideterm_ssh::SshConnectionHandle,
         tokio::task::JoinHandle<()>,
     ) {
+        let login = matches!(self.prompt, Some(Prompt::Menu { .. }));
         let (port, key, server) = self.listen().await;
         let fingerprint = key.fingerprint(russh::keys::HashAlg::Sha256).to_string();
         let mut config = SshConfig::password("127.0.0.1", port, "fixture", "synthetic-password");
+        if login {
+            use oxideterm_ssh::login::{Reply, ShellLogin, Step};
+            let step = Step::new(
+                "Select workspace>",
+                false,
+                Reply::Text(Zeroizing::new("dev".into())),
+                true,
+            )
+            .unwrap();
+            config.shell_login = Some(Arc::new(ShellLogin::new(
+                "profile",
+                ("127.0.0.1", port, "fixture"),
+                Default::default(),
+                Duration::from_secs(1),
+                Some([step].into()),
+            )));
+        }
         config.expected_host_key_fingerprint = Some(fingerprint);
         config.trust_host_key = Some(false);
         let registry = SshConnectionRegistry::default();
@@ -88,6 +115,9 @@ impl Peer {
     }
 
     fn start(&mut self, channel: ChannelId, session: &mut server::Session) {
+        if self.prompt.is_some() {
+            return;
+        }
         let mut command = if cfg!(target_os = "linux") {
             let mut command = tokio::process::Command::new("/bin/sh");
             command.env("HOME", &self.home).current_dir(&self.home);
@@ -279,6 +309,10 @@ impl server::Handler for Peer {
         session: &mut server::Session,
     ) -> Result<(), Self::Error> {
         session.channel_success(channel)?;
+        if let Some(Prompt::Menu { pending, .. }) = &mut self.prompt {
+            pending.insert(channel);
+            return session.data(channel, b"Select workspace> ".to_vec());
+        }
         self.start(channel, session);
         Ok(())
     }
@@ -286,8 +320,48 @@ impl server::Handler for Peer {
         &mut self,
         channel: ChannelId,
         data: &[u8],
-        _: &mut server::Session,
+        session: &mut server::Session,
     ) -> Result<(), Self::Error> {
+        if let Some(Prompt::Menu { pending, retry }) = &mut self.prompt {
+            if pending.remove(&channel) {
+                return if data == b"dev\r" {
+                    Ok(())
+                } else {
+                    session.close(channel)
+                };
+            }
+            if let Some(marker) = data.strip_prefix(b"echo __OXIDE_PROBE_") {
+                return session.data(channel, [b"__OXIDE_PROBE_", marker].concat());
+            }
+            if memchr::memmem::find(data, b":CHANNEL_READY").is_some() {
+                if let Some(attempts) = retry {
+                    if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+                        // A terminal echo is not the framed response from printf.
+                        return session.data(channel, data.to_vec());
+                    }
+                    let token = std::str::from_utf8(data)
+                        .unwrap()
+                        .split('\'')
+                        .nth(3)
+                        .unwrap();
+                    session.data(channel, format!("\x1e{token}:CHANNEL_").into_bytes())?;
+                    return session.data(channel, b"READY\x1f\n".to_vec());
+                }
+                session.data(channel, b"Workspace dev is offline".to_vec())?;
+            }
+            return session.close(channel);
+        }
+        if let Some(Prompt::Blocked(prompt)) = &self.prompt {
+            session.data(channel, b"welcome\r\n\x1b[32m".to_vec())?;
+            session.data(channel, prompt.as_bytes().to_vec())?;
+            session.data(channel, b"\x1b[0m".to_vec())?;
+            if self.exec {
+                // Keep the selected channel open with an unterminated prompt until timeout.
+                return Ok(());
+            }
+            session.data(channel, data.to_vec())?;
+            return session.close(channel);
+        }
         if let Some(process) = self.processes.get_mut(&channel) {
             process
                 .input
@@ -404,6 +478,7 @@ async fn local_pty_ide_returns_the_unsupported_shell_to_its_user() {
 async fn local_pty_ide_reads_and_restores_the_native_ssh_shell() {
     let home = tempfile::tempdir().unwrap();
     let peer = Peer {
+        prompt: None,
         home: home.path().to_owned(),
         sftp_program: None,
         upload_gate: None,
@@ -513,6 +588,7 @@ async fn sftp_search_skips_directory_links_and_binary_text_files() {
         .find(|path| std::path::Path::new(path).is_file())
         .expect("OpenSSH sftp-server required");
     let peer = Peer {
+        prompt: None,
         home: root.clone(),
         sftp_program: Some(program),
         upload_gate: None,
@@ -541,6 +617,173 @@ async fn sftp_search_skips_directory_links_and_binary_text_files() {
 }
 
 #[tokio::test]
+async fn ide_ssh_failure_reports_only_attempted_channels_and_redacted_prompts() {
+    use RemoteEnvFailure::{Channel, Rejected, Timeout};
+    use RemoteEnvStage::{CheckCommand, WaitForChannel, WaitForShell};
+    use SshCommandChannel::{Exec, PtyShell, Shell};
+
+    for (access, exec, prompt) in [
+        (RemoteAccess::Commands, false, "Select workspace> "),
+        (RemoteAccess::Agent, true, "Token: synthetic-answer"),
+    ] {
+        let peer = Peer {
+            home: PathBuf::new(),
+            prompt: Some(Prompt::Blocked(prompt)),
+            sftp_program: None,
+            upload_gate: None,
+            exec,
+            interactive: true,
+            channels: HashMap::new(),
+            processes: HashMap::new(),
+            sftp: Arc::new(AtomicUsize::new(0)),
+        };
+        let (base, node, handle, server) = peer.connect().await;
+        let Err(failure) = base.bind_node(&node.0, access, None).await else {
+            panic!("an interactive prompt is not a ready file service");
+        };
+        let IdeBindStage::ProbeChannels(attempts) = failure.stage else {
+            panic!("expected diagnostics for every protocol candidate")
+        };
+        let observed: Vec<_> = attempts
+            .iter()
+            .map(|(kind, probe)| (*kind, probe.stage, probe.failure, probe.last_line()))
+            .collect();
+        assert_eq!(
+            handle.command_stream_failures().as_deref(),
+            Some(attempts.as_slice())
+        );
+        if exec {
+            assert_eq!(
+                handle.command_channel_state(),
+                oxideterm_ssh::CommandChannelState::Available
+            );
+            assert_eq!(handle.ensure_command_channel().await.unwrap(), Exec);
+            assert_eq!(
+                observed,
+                [Exec, Shell, PtyShell].map(|kind| (
+                    kind,
+                    WaitForChannel,
+                    Timeout,
+                    Some("Token: [REDACTED]")
+                ))
+            );
+        } else {
+            assert_eq!(
+                observed,
+                [
+                    (Exec, CheckCommand, Rejected, None),
+                    (Shell, WaitForShell, Channel, Some("Select workspace>")),
+                    (PtyShell, WaitForShell, Channel, Some("Select workspace>")),
+                ]
+            );
+        }
+        assert!(!failure.error.message.contains(prompt.trim()));
+        server.abort();
+    }
+}
+
+fn menu_peer(retry: Option<Arc<AtomicUsize>>) -> Peer {
+    Peer {
+        home: PathBuf::new(),
+        prompt: Some(Prompt::Menu {
+            pending: Default::default(),
+            retry,
+        }),
+        sftp_program: None,
+        upload_gate: None,
+        exec: false,
+        interactive: false,
+        channels: HashMap::new(),
+        processes: HashMap::new(),
+        sftp: Arc::new(AtomicUsize::new(0)),
+    }
+}
+
+#[tokio::test]
+async fn ide_ssh_failure_after_menu_login_reports_only_the_attempted_shells() {
+    let (base, node, _handle, server) = menu_peer(None).connect().await;
+    let Err(failure) = base.bind_node(&node.0, RemoteAccess::Commands, None).await else {
+        panic!("the selected workspace is unavailable");
+    };
+    let IdeBindStage::ProbeChannels(attempts) = failure.stage else {
+        panic!("expected failed file protocol attempts");
+    };
+    assert_eq!(
+        attempts
+            .iter()
+            .map(|(k, p)| (*k, p.stage, p.failure, p.last_line()))
+            .collect::<Vec<_>>(),
+        [
+            (
+                SshCommandChannel::Shell,
+                RemoteEnvStage::WaitForChannel,
+                RemoteEnvFailure::Channel,
+                Some("Workspace • is offline")
+            ),
+            (
+                SshCommandChannel::PtyShell,
+                RemoteEnvStage::RequestPty,
+                RemoteEnvFailure::Rejected,
+                None
+            ),
+        ]
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn ide_ssh_file_channel_retries_after_echo_and_accepts_split_ready_frame() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let (base, node, _handle, server) = menu_peer(Some(attempts.clone())).connect().await;
+    let Err(failure) = base.bind_node(&node.0, RemoteAccess::Commands, None).await else {
+        panic!("the fixture closes the channel at the service bootstrap");
+    };
+    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    assert!(matches!(
+        failure.stage,
+        IdeBindStage::StartService(SshCommandChannel::Shell)
+    ));
+    server.abort();
+}
+
+#[tokio::test]
+async fn ide_ssh_single_channel_blocks_all_independent_backends() {
+    use oxideterm_ssh::ConnectionState;
+
+    let mut config = SshConfig::password("127.0.0.1", 22, "fixture", "");
+    config.ssh_channel_strategy = serde_json::from_str(r#""dedicated_per_consumer""#).unwrap();
+    let registry = SshConnectionRegistry::default();
+    let router = NodeRouter::new(registry.clone());
+    let node = NodeId::new("gateway");
+    router.upsert_node(node.clone(), config.clone());
+    let terminal = ConnectionConsumer::Terminal("foreground".into());
+    let foreground = registry.acquire_dedicated(config.clone(), terminal.clone());
+    foreground.set_physical(Arc::new(()));
+    registry.mark_state(foreground.connection_id(), ConnectionState::Active);
+    router
+        .bind_connection(&node, foreground.connection_id())
+        .unwrap();
+    let base = NodeAgentIdeFileSystem::new(router, NodeAgentMode::Ask);
+    assert!(base.ide_connection(&node.0).is_none());
+    for access in [
+        RemoteAccess::Commands,
+        RemoteAccess::Agent,
+        RemoteAccess::Sftp,
+    ] {
+        let Err(failure) = base.bind_node(&node.0, access, None).await else {
+            panic!("single-channel mode must keep the foreground terminal exclusive");
+        };
+        assert_eq!(
+            failure.error.kind,
+            IdeFileErrorKind::Unsupported,
+            "{access:?}"
+        );
+    }
+    assert_eq!(registry.list().len(), 1);
+    assert_eq!(foreground.info().consumers, [terminal]);
+}
+
+#[tokio::test]
 #[cfg_attr(
     not(target_os = "linux"),
     ignore = "requires local Docker for real Linux file commands and agent"
@@ -559,6 +802,7 @@ async fn ssh_file_backends_work_without_sftp_through_exec_and_shell() {
             let upload_gate =
                 (exec && access == RemoteAccess::Agent).then(|| Arc::new(UploadGate::default()));
             let peer = Peer {
+                prompt: None,
                 home: home.path().to_path_buf(),
                 sftp_program: None,
                 upload_gate: upload_gate.clone(),
@@ -600,9 +844,12 @@ async fn ssh_file_backends_work_without_sftp_through_exec_and_shell() {
             let fs = if let Some(gate) = upload_gate {
                 assert!(matches!(
                     result,
-                    Err(IdeFileError {
-                        kind: IdeFileErrorKind::Other,
-                        ..
+                    Err(IdeBindError {
+                        error: IdeFileError {
+                            kind: IdeFileErrorKind::Other,
+                            ..
+                        },
+                        stage: IdeBindStage::StartService(SshCommandChannel::Exec),
                     })
                 ));
                 assert!(

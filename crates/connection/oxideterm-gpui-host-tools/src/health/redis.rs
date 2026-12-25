@@ -194,6 +194,7 @@ impl HostToolsEntity {
         cx: &mut Context<Self>,
     ) {
         let Some(os_type) = self.connection_os_type(&request.connection_id) else {
+            self.page_failure = None;
             self.host_redis.snapshot_connection_id = Some(request.connection_id);
             self.host_redis.snapshot = Some(ResourceRedisSnapshot {
                 status: ResourceRedisStatus::Error {
@@ -222,6 +223,8 @@ impl HostToolsEntity {
         if !spawned {
             self.host_redis.snapshot_running = None;
             self.host_redis.snapshot_in_flight = false;
+            self.page_failure = None;
+            self.host_redis.snapshot_connection_id = Some(request.connection_id);
             self.host_redis.snapshot = Some(ResourceRedisSnapshot {
                 status: ResourceRedisStatus::Error {
                     message: request.connection_fallback,
@@ -242,9 +245,13 @@ impl HostToolsEntity {
         }
         self.host_redis.snapshot_in_flight = false;
         self.host_redis.snapshot_running = None;
-        let snapshot = match delivery.result {
+        let mut snapshot = match delivery.result {
             Ok(mut output) if output.exit_code.unwrap_or(0) == 0 => {
-                let snapshot = parse_redis_snapshot(&output.stdout);
+                let mut snapshot = parse_redis_snapshot(&output.stdout);
+                if let ResourceRedisStatus::Error { message } = &mut snapshot.status {
+                    zeroize::Zeroize::zeroize(message);
+                    *message = delivery.request.failure_fallback.clone();
+                }
                 zeroize::Zeroize::zeroize(&mut output.stdout);
                 zeroize::Zeroize::zeroize(&mut output.stderr);
                 snapshot
@@ -271,13 +278,23 @@ impl HostToolsEntity {
         if self.selected_connection_id() == Some(delivery.request.connection_id.as_str())
             && self.active_tool() == ContextSidebarTool::Redis
         {
+            // A failed refresh does not establish that the selected server disappeared.
+            let failed = matches!(
+                snapshot.status,
+                ResourceRedisStatus::Error { .. } | ResourceRedisStatus::Unknown
+            );
+            if failed
+                && self.host_redis.snapshot_connection_id.as_ref()
+                    == Some(&delivery.request.connection_id)
+                && let Some(previous) = &mut self.host_redis.snapshot
+            {
+                snapshot.endpoints = std::mem::take(&mut previous.endpoints);
+            }
             self.host_redis.snapshot_connection_id = Some(delivery.request.connection_id.clone());
             self.host_redis.snapshot = Some(snapshot);
-            self.sync_redis_endpoint_selection(
-                &delivery.request.connection_id,
-                delivery.request.failure_fallback,
-                cx,
-            );
+            if !failed {
+                self.sync_redis_endpoint_selection(cx);
+            }
         }
         let pending = self.host_redis.snapshot_pending.take();
         if let Some(pending) = pending {
@@ -288,32 +305,21 @@ impl HostToolsEntity {
 
     /// Keeps the browsed endpoint inside the freshly discovered list, then reads
     /// it so the tree recovers after a refresh without extra clicks.
-    fn sync_redis_endpoint_selection(
-        &mut self,
-        connection_id: &str,
-        failure_fallback: String,
-        cx: &mut Context<Self>,
-    ) {
-        let endpoints = self
+    fn sync_redis_endpoint_selection(&mut self, cx: &mut Context<Self>) {
+        let Some(selected) = self.host_redis.keys_endpoint.as_ref() else {
+            return;
+        };
+        let selected_is_live = self
             .host_redis
             .snapshot
             .as_ref()
-            .map(|snapshot| snapshot.endpoints.clone())
-            .unwrap_or_default();
-        let selected_is_live = self
-            .host_redis
-            .keys_endpoint
-            .as_ref()
-            .is_some_and(|selected| endpoints.contains(selected));
+            .is_some_and(|s| s.endpoints.contains(selected));
         if !selected_is_live {
             // A disappearing endpoint never transfers a pending read or secret to another one.
             self.retire_redis_endpoint(cx);
             return;
         }
-        let Some(runtime) = self.lifecycle_runtime.clone() else {
-            return;
-        };
-        self.request_redis_keys(connection_id.to_string(), runtime, failure_fallback, cx);
+        self.request_redis_keys_for_selected(cx);
     }
 
     pub(crate) fn select_redis_endpoint(
@@ -349,6 +355,15 @@ impl HostToolsEntity {
         self.selected_connection_id_owned()
     }
 
+    pub(crate) fn redis_discovery_failed(&self) -> bool {
+        self.host_redis.snapshot.as_ref().is_some_and(|s| {
+            matches!(
+                s.status,
+                ResourceRedisStatus::Error { .. } | ResourceRedisStatus::Unknown
+            )
+        })
+    }
+
     pub fn request_redis_keys_for_selected(&mut self, cx: &mut Context<Self>) {
         let Some(connection_id) = self.selected_connection_id_owned() else {
             return;
@@ -356,19 +371,9 @@ impl HostToolsEntity {
         let Some(runtime) = self.lifecycle_runtime.clone() else {
             return;
         };
-        let Some(messages) = self.messages.clone() else {
+        let Some(messages) = &self.messages else {
             return;
         };
-        self.request_redis_keys(connection_id, runtime, messages.redis_probe_failed, cx);
-    }
-
-    fn request_redis_keys(
-        &mut self,
-        connection_id: String,
-        runtime: HostToolsRuntime,
-        failure_fallback: String,
-        cx: &mut Context<Self>,
-    ) {
         if !ContextSidebarTool::Redis.monitoring_enabled(&self.monitoring) {
             return;
         }
@@ -385,7 +390,7 @@ impl HostToolsEntity {
             password: self.ui.host_redis_password.clone(),
             pattern: (!query.is_empty())
                 .then(|| oxideterm_connection_monitor::redis_search_pattern(&query)),
-            failure_fallback,
+            failure_fallback: messages.redis_keys_failed.clone(),
         };
         if self.host_redis.keys_in_flight {
             // Only the newest endpoint or password replaces the running read.
@@ -487,24 +492,13 @@ impl HostToolsEntity {
                 self.host_redis.keys_endpoint.as_ref(),
             );
         if still_selected {
-            let keys = match delivery.result {
+            let mut keys = match delivery.result {
                 Ok(output) if output.exit_code.unwrap_or(0) == 0 => {
-                    let text = String::from_utf8_lossy(&output.stdout);
-                    parse_redis_keys(&text)
+                    parse_redis_keys(&String::from_utf8_lossy(&output.stdout))
                 }
-                Ok(_) => ResourceRedisKeys {
-                    status: ResourceRedisStatus::Error {
-                        message: delivery.request.failure_fallback.clone(),
-                    },
-                    databases: Vec::new(),
-                },
-                Err(()) => ResourceRedisKeys {
-                    status: ResourceRedisStatus::Error {
-                        message: delivery.request.failure_fallback.clone(),
-                    },
-                    databases: Vec::new(),
-                },
+                _ => ResourceRedisKeys::default(),
             };
+            self.localize_redis_error(&mut keys.status, &delivery.request.failure_fallback);
             self.host_redis.keys = Some(keys);
             self.host_redis.keys_connection_id = Some(delivery.request.connection_id.clone());
             self.host_redis.keys_cache_endpoint = Some(delivery.request.endpoint.clone());
@@ -664,14 +658,8 @@ impl HostToolsEntity {
         );
         self.sync_redis_render_rows(&rows, &snapshot.selected_connection_id);
         let body = self.render_host_redis_body(
-            snapshot.keys.as_ref(),
+            &snapshot,
             rows,
-            snapshot
-                .snapshot
-                .as_ref()
-                .map(|snapshot| snapshot.status.clone()),
-            snapshot.endpoints.is_empty(),
-            snapshot.in_flight,
             tokens,
             i18n,
             mono_font_family,
@@ -985,119 +973,101 @@ impl HostToolsEntity {
     #[allow(clippy::too_many_arguments)]
     fn render_host_redis_body(
         &self,
-        keys: Option<&ResourceRedisKeys>,
+        panel: &HostRedisPanelSnapshot,
         rows: std::sync::Arc<Vec<HostRedisTreeRow>>,
-        discovery_status: Option<ResourceRedisStatus>,
-        has_endpoints: bool,
-        in_flight: bool,
         tokens: &ThemeTokens,
         i18n: &I18n,
         mono_font_family: SharedString,
         selectable_text: &HostToolsText,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if let Some(keys) = keys {
-            match &keys.status {
-                ResourceRedisStatus::Available if !rows.is_empty() => {
-                    return self.render_host_redis_tree(rows, tokens, i18n, mono_font_family, cx);
-                }
-                ResourceRedisStatus::Available => {
-                    return host_tools_center_state(
-                        "lucide/circle.svg",
-                        tokens.ui.text_muted,
-                        i18n.t("sidebar.host_redis.keys_empty"),
-                        selectable_text,
-                        cx,
-                    );
-                }
-                status if !in_flight => {
-                    return self.render_host_redis_state(status, tokens, i18n, selectable_text, cx);
-                }
-                _ => {}
+        let discovery_failure =
+            panel
+                .snapshot
+                .as_ref()
+                .and_then(|snapshot| match &snapshot.status {
+                    ResourceRedisStatus::Error { message } => Some(message.clone()),
+                    ResourceRedisStatus::Unknown => Some(i18n.t("sidebar.host_redis.error")),
+                    _ => None,
+                });
+        if let Some(message) = discovery_failure {
+            let id = &panel.selected_connection_id;
+            if rows.is_empty() {
+                return self.render_inventory_failure(
+                    id,
+                    message,
+                    tokens,
+                    i18n,
+                    selectable_text,
+                    cx,
+                );
             }
+            return div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(self.render_inline_failure(id, message, tokens, i18n, selectable_text, cx))
+                .child(self.render_host_redis_tree(rows, tokens, i18n, mono_font_family, cx))
+                .into_any_element();
         }
-        if in_flight {
-            return host_tools_center_state(
-                "lucide/circle.svg",
-                tokens.ui.text_muted,
-                i18n.t("sidebar.host_redis.loading"),
-                selectable_text,
-                cx,
-            );
-        }
-        if discovery_status == Some(ResourceRedisStatus::Available) && !has_endpoints {
-            // Only the availability probe ran: this host shell cannot list
-            // endpoints or browse keys.
-            return host_tools_center_state(
-                "lucide/lock.svg",
-                tokens.ui.text_muted,
-                i18n.t("sidebar.host_redis.browse_unsupported"),
-                selectable_text,
-                cx,
-            );
-        }
-        self.render_host_redis_state(
-            &discovery_status.unwrap_or_default(),
-            tokens,
-            i18n,
+        let status = match panel.keys.as_ref().map(|keys| &keys.status) {
+            Some(ResourceRedisStatus::Available) if !rows.is_empty() => {
+                return self.render_host_redis_tree(rows, tokens, i18n, mono_font_family, cx);
+            }
+            available @ Some(ResourceRedisStatus::Available) => available,
+            _ if panel.in_flight => None,
+            Some(status) => Some(status),
+            None => panel.snapshot.as_ref().map(|snapshot| &snapshot.status),
+        };
+        let (icon, label) = match status {
+            None => ("lucide/circle.svg", "sidebar.host_redis.loading"),
+            Some(ResourceRedisStatus::Available) if panel.keys.is_some() => {
+                ("lucide/circle.svg", "sidebar.host_redis.keys_empty")
+            }
+            Some(ResourceRedisStatus::Available) if panel.endpoints.is_empty() => {
+                ("lucide/lock.svg", "sidebar.host_redis.browse_unsupported")
+            }
+            Some(ResourceRedisStatus::Available) => {
+                ("lucide/server.svg", "sidebar.host_redis.select_endpoint")
+            }
+            Some(ResourceRedisStatus::Unavailable) => {
+                ("lucide/circle.svg", "sidebar.host_redis.unavailable")
+            }
+            Some(ResourceRedisStatus::NoServer) => {
+                ("lucide/circle.svg", "sidebar.host_redis.no_endpoint")
+            }
+            Some(ResourceRedisStatus::AuthRequired) => {
+                ("lucide/lock.svg", "sidebar.host_redis.auth_required")
+            }
+            Some(ResourceRedisStatus::Error { message }) => {
+                return self.render_inventory_failure(
+                    &panel.selected_connection_id,
+                    message.clone(),
+                    tokens,
+                    i18n,
+                    selectable_text,
+                    cx,
+                );
+            }
+            Some(ResourceRedisStatus::Unknown) => {
+                return self.render_inventory_failure(
+                    &panel.selected_connection_id,
+                    i18n.t("sidebar.host_redis.error"),
+                    tokens,
+                    i18n,
+                    selectable_text,
+                    cx,
+                );
+            }
+        };
+        host_tools_center_state(
+            icon,
+            tokens.ui.text_muted,
+            i18n.t(label),
             selectable_text,
             cx,
         )
-    }
-
-    fn render_host_redis_state(
-        &self,
-        status: &ResourceRedisStatus,
-        tokens: &ThemeTokens,
-        i18n: &I18n,
-        selectable_text: &HostToolsText,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        match status {
-            ResourceRedisStatus::Available => host_tools_center_state(
-                "lucide/check-circle.svg",
-                tokens.ui.text_muted,
-                i18n.t("sidebar.host_redis.keys_empty"),
-                selectable_text,
-                cx,
-            ),
-            ResourceRedisStatus::Unavailable => host_tools_center_state(
-                "lucide/circle.svg",
-                tokens.ui.text_muted,
-                i18n.t("sidebar.host_redis.unavailable"),
-                selectable_text,
-                cx,
-            ),
-            ResourceRedisStatus::NoServer => host_tools_center_state(
-                "lucide/circle.svg",
-                tokens.ui.text_muted,
-                i18n.t("sidebar.host_redis.no_endpoint"),
-                selectable_text,
-                cx,
-            ),
-            ResourceRedisStatus::AuthRequired => host_tools_center_state(
-                "lucide/lock.svg",
-                tokens.ui.text_muted,
-                i18n.t("sidebar.host_redis.auth_required"),
-                selectable_text,
-                cx,
-            ),
-            ResourceRedisStatus::Error { message } => host_tools_center_state(
-                "lucide/alert-triangle.svg",
-                MONITOR_RED,
-                i18n.t("sidebar.host_redis.error")
-                    .replace("{{error}}", message),
-                selectable_text,
-                cx,
-            ),
-            ResourceRedisStatus::Unknown => host_tools_center_state(
-                "lucide/circle.svg",
-                tokens.ui.text_muted,
-                i18n.t("sidebar.host_redis.loading"),
-                selectable_text,
-                cx,
-            ),
-        }
     }
 
     fn render_host_redis_tree(
@@ -1898,6 +1868,7 @@ impl HostToolsEntity {
 
     pub fn dismiss_redis_value(&mut self, cx: &mut Context<Self>) {
         if self.host_redis.value_dialog.take().is_some() {
+            self.dialog_failure = None;
             self.ui.host_redis_set_value_dialog = None;
             self.ui.host_redis_rename_value = None;
             self.ui.host_redis_rename_error = None;
@@ -2153,19 +2124,13 @@ impl HostToolsEntity {
             RedisCreateKind::String => dialog.value.as_str().to_string(),
             RedisCreateKind::Json => {
                 // A JSON key is validated before it is written.
-                match serde_json::from_str::<serde_json::Value>(dialog.value.trim()) {
+                match serde_json::from_str::<serde_json::Value>(&dialog.value) {
                     Ok(_) => dialog.value.trim().to_string(),
                     Err(parse_error) => {
-                        let template = self
-                            .messages
-                            .as_ref()
-                            .map(|messages| messages.redis_value_set_invalid_json.clone())
-                            .unwrap_or_default();
-                        if let Some(dialog) = self.ui.host_redis_create_key_dialog.as_mut() {
-                            dialog.error =
-                                Some(template.replace("{{error}}", &parse_error.to_string()));
-                            cx.notify();
-                        }
+                        dialog.error = messages.as_ref().map(|messages| {
+                            redis_json_error(&messages.redis_value_set_invalid_json, &parse_error)
+                        });
+                        cx.notify();
                         return;
                     }
                 }
@@ -2203,6 +2168,9 @@ impl HostToolsEntity {
         dialog.loading = true;
         dialog.error = None;
         let Some(runtime) = self.lifecycle_runtime.clone() else {
+            dialog.loading = false;
+            dialog.error = Some(request.failure_fallback);
+            cx.notify();
             return;
         };
         let os_type = self.connection_os_type(&request.connection_id);
@@ -2254,7 +2222,13 @@ impl HostToolsEntity {
             return;
         }
         self.host_redis.create_key_running = None;
-        let Some(output) = Self::confirmed_action_outcome(delivery.result, cx) else {
+        let Some(output) = Self::confirmed_action_outcome(
+            delivery.result,
+            HostToolsNotice::RedisKeyActionFailed {
+                message: delivery.request.failure_fallback.clone(),
+            },
+            cx,
+        ) else {
             self.dismiss_redis_prompts(cx);
             return;
         };
@@ -2265,29 +2239,19 @@ impl HostToolsEntity {
         {
             return;
         }
-        let exists_message = self
-            .messages
-            .as_ref()
-            .map(|messages| messages.redis_create_key_exists.clone());
-        let (succeeded, message) = match output.exit_code.unwrap_or(0) {
-            0 => {
-                let text = String::from_utf8_lossy(&output.stdout);
-                match parse_redis_key_mutation(&text) {
-                    ResourceRedisStatus::Available => (true, String::new()),
-                    ResourceRedisStatus::Error { message } => (
-                        false,
-                        if message == REDIS_KEY_EXISTS_SENTINEL {
-                            exists_message.unwrap_or_else(|| message.clone())
-                        } else {
-                            message
-                        },
-                    ),
-                    _ => (false, delivery.request.failure_fallback.clone()),
-                }
+        if let Err(message) = self.redis_write_result(&output, &delivery.request.failure_fallback) {
+            if let Some(dialog) = self.ui.host_redis_create_key_dialog.as_mut()
+                && dialog.loading
+                && dialog.database == delivery.request.database
+            {
+                dialog.loading = false;
+                dialog.error = Some(message);
+            } else {
+                cx.emit(HostToolsEvent::ShowNotice(
+                    HostToolsNotice::RedisKeyActionFailed { message },
+                ));
             }
-            _ => (false, delivery.request.failure_fallback.clone()),
-        };
-        if succeeded {
+        } else {
             self.ui.host_redis_create_key_dialog = None;
             self.ui.clear_input_focus();
             self.request_redis_keys_for_selected(cx);
@@ -2295,12 +2259,6 @@ impl HostToolsEntity {
                 HostToolsNotice::RedisKeyCreated {
                     key: delivery.request.key.clone(),
                 },
-            ));
-        } else if let Some(dialog) = self.ui.host_redis_create_key_dialog.as_mut() {
-            dialog.loading = false;
-            dialog.error = Some(message.clone());
-            cx.emit(HostToolsEvent::ShowNotice(
-                HostToolsNotice::RedisKeyActionFailed { message },
             ));
         }
         cx.notify();
@@ -2422,7 +2380,7 @@ impl HostToolsEntity {
         {
             return;
         }
-        match serde_json::from_str::<serde_json::Value>(dialog.value.trim()) {
+        match serde_json::from_str::<serde_json::Value>(&dialog.value) {
             Ok(parsed) => {
                 if let Ok(pretty) = serde_json::to_string_pretty(&parsed) {
                     dialog.value = zeroize::Zeroizing::new(pretty);
@@ -2430,7 +2388,7 @@ impl HostToolsEntity {
                 dialog.error = None;
             }
             Err(error) => {
-                dialog.error = Some(invalid_json.replace("{{error}}", &error.to_string()));
+                dialog.error = Some(redis_json_error(&invalid_json, &error));
             }
         }
         cx.notify();
@@ -2617,7 +2575,13 @@ impl HostToolsEntity {
             return;
         }
         self.host_redis.set_value_running = None;
-        let Some(output) = Self::confirmed_action_outcome(delivery.result, cx) else {
+        let Some(output) = Self::confirmed_action_outcome(
+            delivery.result,
+            HostToolsNotice::RedisKeyActionFailed {
+                message: delivery.request.failure_fallback.clone(),
+            },
+            cx,
+        ) else {
             self.dismiss_redis_prompts(cx);
             return;
         };
@@ -2628,42 +2592,20 @@ impl HostToolsEntity {
         {
             return;
         }
-        let (succeeded, message) = match output.exit_code.unwrap_or(0) {
-            0 => {
-                let text = String::from_utf8_lossy(&output.stdout);
-                match parse_redis_key_mutation(&text) {
-                    ResourceRedisStatus::Available => (true, String::new()),
-                    ResourceRedisStatus::Error { message }
-                        if message == "__OXIDE_VALUE_CHANGED__" =>
-                    {
-                        (
-                            false,
-                            self.messages
-                                .as_ref()
-                                .map(|m| m.redis_value_edit_conflict.clone())
-                                .unwrap_or_else(|| delivery.request.failure_fallback.clone()),
-                        )
-                    }
-                    ResourceRedisStatus::Error { message }
-                        if message == REDIS_KEY_EXISTS_SENTINEL =>
-                    {
-                        (
-                            false,
-                            self.messages
-                                .as_ref()
-                                .map(|m| m.redis_create_key_exists.clone())
-                                .unwrap_or_else(|| delivery.request.failure_fallback.clone()),
-                        )
-                    }
-                    ResourceRedisStatus::Error { .. } => {
-                        (false, delivery.request.failure_fallback.clone())
-                    }
-                    _ => (false, delivery.request.failure_fallback.clone()),
-                }
+        if let Err(message) = self.redis_write_result(&output, &delivery.request.failure_fallback) {
+            if let Some(dialog) = self.ui.host_redis_set_value_dialog.as_mut()
+                && dialog.loading
+                && dialog.database == delivery.request.database
+                && dialog.key == delivery.request.key
+            {
+                dialog.loading = false;
+                dialog.error = Some(message);
+            } else {
+                cx.emit(HostToolsEvent::ShowNotice(
+                    HostToolsNotice::RedisKeyActionFailed { message },
+                ));
             }
-            _ => (false, delivery.request.failure_fallback.clone()),
-        };
-        if succeeded {
+        } else {
             self.ui.host_redis_set_value_dialog = None;
             self.ui.clear_input_focus();
             if let Some(dialog) = self.host_redis.value_dialog.as_mut()
@@ -2679,12 +2621,6 @@ impl HostToolsEntity {
             cx.emit(HostToolsEvent::ShowNotice(HostToolsNotice::RedisValueSet {
                 key: delivery.request.key.clone(),
             }));
-        } else if let Some(dialog) = self.ui.host_redis_set_value_dialog.as_mut() {
-            dialog.loading = false;
-            dialog.error = Some(message.clone());
-            cx.emit(HostToolsEvent::ShowNotice(
-                HostToolsNotice::RedisKeyActionFailed { message },
-            ));
         }
         cx.notify();
     }
@@ -2988,7 +2924,10 @@ impl HostToolsEntity {
         purpose: HostRedisValuePurpose,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(messages) = self.messages.clone() else {
+        if purpose == HostRedisValuePurpose::Open {
+            self.dialog_failure = None;
+        }
+        let Some(messages) = &self.messages else {
             return false;
         };
         let Some(runtime) = self.lifecycle_runtime.clone() else {
@@ -3004,7 +2943,7 @@ impl HostToolsEntity {
             key,
             password: self.ui.host_redis_password.clone(),
             purpose,
-            failure_fallback: messages.redis_probe_failed,
+            failure_fallback: messages.redis_read_failed.clone(),
         };
         if self.host_redis.value_in_flight {
             self.host_redis.value_pending = Some(HostRedisValuePending { request, runtime });
@@ -3090,25 +3029,22 @@ impl HostToolsEntity {
         }
         self.host_redis.value_in_flight = false;
         self.host_redis.value_running = None;
-        // A cut short capture carries only a prefix of the value, so the flag
-        // travels with the result into the copy decision.
-        let truncated = match &delivery.result {
-            Ok(output) => output.truncated,
-            Err(()) => false,
-        };
+        // A partial capture cannot safely populate either the viewer or clipboard.
         let value = match delivery.result {
-            Ok(output) if output.exit_code.unwrap_or(0) == 0 => {
+            Ok(output) if output.exit_code.unwrap_or(0) == 0 && !output.truncated => {
                 let text = String::from_utf8_lossy(&output.stdout);
-                Some(parse_redis_value(&text))
+                let mut value = parse_redis_value(&text);
+                self.localize_redis_error(&mut value.status, &delivery.request.failure_fallback);
+                Some(value)
             }
             _ => None,
         };
         match delivery.request.purpose {
             HostRedisValuePurpose::Open => {
-                self.install_redis_value(&delivery.request, if truncated { None } else { value });
+                self.install_redis_value(&delivery.request, value);
             }
             HostRedisValuePurpose::Copy => {
-                self.finish_redis_value_copy(&delivery.request, value.as_ref(), truncated, cx);
+                self.finish_redis_value_copy(&delivery.request, value, cx);
             }
         }
         let pending = self.host_redis.value_pending.take();
@@ -3243,16 +3179,13 @@ impl HostToolsEntity {
     fn finish_redis_value_copy(
         &mut self,
         request: &HostRedisValueRequest,
-        value: Option<&ResourceRedisValue>,
-        truncated: bool,
+        mut value: Option<ResourceRedisValue>,
         cx: &mut Context<Self>,
     ) {
-        let complete = !truncated
-            && value.is_some_and(|value| {
-                matches!(value.status, ResourceRedisStatus::Available)
-                    && redis_value_copy_is_complete(value)
-            });
-        match value.filter(|_| complete) {
+        match value.as_ref().filter(|value| {
+            matches!(value.status, ResourceRedisStatus::Available)
+                && redis_value_copy_is_complete(value)
+        }) {
             Some(value) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(redis_value_copy_text(value)));
                 cx.emit(HostToolsEvent::ShowNotice(
@@ -3268,6 +3201,9 @@ impl HostToolsEntity {
                     },
                 ));
             }
+        }
+        if let Some(value) = value.as_mut() {
+            zeroize_redis_value(value);
         }
         cx.notify();
     }
@@ -3325,8 +3261,7 @@ impl HostToolsEntity {
             )
         });
         let Some(command) = command else {
-            let message = request.failure_fallback.clone();
-            self.finish_redis_mutation_ui(&request, false, message, cx);
+            self.finish_redis_mutation_ui(&request, Err(request.failure_fallback.clone()), cx);
             return;
         };
         self.host_redis.mutation_running = Some(request.clone());
@@ -3340,8 +3275,7 @@ impl HostToolsEntity {
         );
         if !spawned {
             self.host_redis.mutation_running = None;
-            let message = request.failure_fallback.clone();
-            self.finish_redis_mutation_ui(&request, false, message, cx);
+            self.finish_redis_mutation_ui(&request, Err(request.failure_fallback.clone()), cx);
         }
         cx.notify();
     }
@@ -3368,7 +3302,13 @@ impl HostToolsEntity {
             return;
         }
         self.host_redis.mutation_running = None;
-        let Some(output) = Self::confirmed_action_outcome(delivery.result, cx) else {
+        let Some(output) = Self::confirmed_action_outcome(
+            delivery.result,
+            HostToolsNotice::RedisKeyActionFailed {
+                message: delivery.request.failure_fallback.clone(),
+            },
+            cx,
+        ) else {
             self.dismiss_redis_prompts(cx);
             return;
         };
@@ -3379,100 +3319,128 @@ impl HostToolsEntity {
         {
             return;
         }
-        let (succeeded, message) = match output.exit_code.unwrap_or(0) {
-            0 => {
-                let text = String::from_utf8_lossy(&output.stdout);
-                match parse_redis_key_mutation(&text) {
-                    ResourceRedisStatus::Available => (true, String::new()),
-                    ResourceRedisStatus::Error { message }
-                        if message == REDIS_KEY_EXISTS_SENTINEL =>
-                    {
-                        (
-                            false,
-                            self.messages
-                                .as_ref()
-                                .map(|m| m.redis_create_key_exists.clone())
-                                .unwrap_or_else(|| delivery.request.failure_fallback.clone()),
-                        )
-                    }
-                    ResourceRedisStatus::Error { message } => (false, message),
-                    _ => (false, delivery.request.failure_fallback.clone()),
+        let result = self.redis_write_result(&output, &delivery.request.failure_fallback);
+        self.finish_redis_mutation_ui(&delivery.request, result, cx);
+    }
+
+    // Server errors can echo keys, credentials and command text. Only known
+    // reply codes or local messages may enter the panel, editor or notices.
+    fn localize_redis_error(&self, status: &mut ResourceRedisStatus, fallback: &str) {
+        let message = match status {
+            ResourceRedisStatus::Error { message } => {
+                let reply = zeroize::Zeroizing::new(std::mem::take(message));
+                let code = reply
+                    .strip_prefix("ERROR,")
+                    .unwrap_or(&reply)
+                    .trim_start_matches('"')
+                    .split_ascii_whitespace()
+                    .next();
+                if matches!(code, Some("NOAUTH" | "WRONGPASS")) {
+                    *status = ResourceRedisStatus::AuthRequired;
+                    return;
                 }
+                self.messages
+                    .as_ref()
+                    .and_then(|m| match (reply.as_str(), code) {
+                        (REDIS_KEY_EXISTS_SENTINEL, _) => Some(&m.redis_create_key_exists),
+                        ("__OXIDE_VALUE_CHANGED__", _) => Some(&m.redis_value_edit_conflict),
+                        ("missing key", _) => Some(&m.redis_key_missing),
+                        ("invalid ttl", _) => Some(&m.redis_create_key_invalid_ttl),
+                        (_, Some("NOPERM")) => Some(&m.redis_permission_denied),
+                        _ => None,
+                    })
             }
-            _ => (false, delivery.request.failure_fallback.clone()),
+            ResourceRedisStatus::Unknown => None,
+            _ => return,
         };
-        self.finish_redis_mutation_ui(&delivery.request, succeeded, message, cx);
+        *status = ResourceRedisStatus::Error {
+            message: message.cloned().unwrap_or_else(|| fallback.to_owned()),
+        };
+    }
+
+    fn redis_write_result(
+        &self,
+        output: &HostSecretCommandOutput,
+        fallback: &str,
+    ) -> Result<(), String> {
+        if output.exit_code.unwrap_or(0) != 0 {
+            return Err(fallback.to_owned());
+        }
+        let mut status = parse_redis_key_mutation(&String::from_utf8_lossy(&output.stdout));
+        self.localize_redis_error(&mut status, fallback);
+        match status {
+            ResourceRedisStatus::Available => Ok(()),
+            ResourceRedisStatus::Error { message } => Err(message),
+            ResourceRedisStatus::AuthRequired => Err(self
+                .messages
+                .as_ref()
+                .map_or(fallback, |m| &m.redis_auth_required)
+                .to_owned()),
+            _ => Err(fallback.to_owned()),
+        }
     }
 
     fn finish_redis_mutation_ui(
         &mut self,
         request: &HostRedisMutationRequest,
-        succeeded: bool,
-        message: String,
+        result: Result<(), String>,
         cx: &mut Context<Self>,
     ) {
-        if succeeded {
-            self.ui.clear_input_focus();
+        if let Err(message) = result {
+            let matching_dialog = self
+                .host_redis
+                .value_dialog
+                .as_ref()
+                .is_some_and(|dialog| dialog.matches_mutation(request));
             match request.kind {
-                // The browsed keys changed shape: re-read the endpoint and
-                // reopen the viewer under the new name.
-                HostRedisMutationKind::Rename => {
-                    self.ui.host_redis_rename_value = None;
-                    self.ui.host_redis_rename_error = None;
-                    if let Some(new_key) = request.new_key.clone() {
-                        self.host_redis.value_dialog = None;
-                        self.open_redis_value(request.database, new_key, cx);
-                    }
-                    self.request_redis_keys_for_selected(cx);
+                HostRedisMutationKind::Expire | HostRedisMutationKind::Persist
+                    if matching_dialog && self.ui.host_redis_ttl_value.is_some() =>
+                {
+                    self.ui.host_redis_ttl_error = Some(message);
                 }
-                // An expiry change leaves the key list intact; re-read the
-                // value so the chip shows the server's answer.
-                HostRedisMutationKind::Expire | HostRedisMutationKind::Persist => {
-                    self.ui.host_redis_ttl_value = None;
-                    self.ui.host_redis_ttl_error = None;
-                    if let Some(dialog) = self.host_redis.value_dialog.as_mut()
-                        && dialog.matches_mutation(request)
-                    {
-                        dialog.loading = true;
-                        dialog.error = None;
-                    }
-                    self.refresh_redis_value(cx);
+                HostRedisMutationKind::Rename
+                    if matching_dialog && self.ui.host_redis_rename_value.is_some() =>
+                {
+                    self.ui.host_redis_rename_error = Some(message);
                 }
-                HostRedisMutationKind::Delete | HostRedisMutationKind::DeleteMany => {
-                    self.host_redis.value_dialog = None;
-                    self.request_redis_keys_for_selected(cx);
-                }
+                _ => cx.emit(HostToolsEvent::ShowNotice(
+                    HostToolsNotice::RedisKeyActionFailed { message },
+                )),
             }
-        } else if self
-            .host_redis
-            .value_dialog
-            .as_ref()
-            .is_some_and(|dialog| dialog.matches_mutation(request))
-        {
-            if self.ui.host_redis_ttl_value.is_some() {
-                self.ui.host_redis_ttl_error = Some(message.clone());
-            } else if self.ui.host_redis_rename_value.is_some() {
-                self.ui.host_redis_rename_error = Some(message.clone());
-            }
+            cx.notify();
+            return;
         }
-        cx.emit(HostToolsEvent::ShowNotice(
-            match (request.kind, succeeded) {
-                (HostRedisMutationKind::Delete | HostRedisMutationKind::DeleteMany, true) => {
-                    HostToolsNotice::RedisKeyDeleted {
-                        key: request.key.clone(),
-                    }
+        self.ui.clear_input_focus();
+        let notice = match request.kind {
+            HostRedisMutationKind::Rename => {
+                self.ui.host_redis_rename_value = None;
+                self.ui.host_redis_rename_error = None;
+                if let Some(new_key) = request.new_key.clone() {
+                    self.dismiss_redis_value(cx);
+                    self.open_redis_value(request.database, new_key, cx);
                 }
-                (HostRedisMutationKind::Rename, true) => HostToolsNotice::RedisKeyRenamed {
+                self.request_redis_keys_for_selected(cx);
+                HostToolsNotice::RedisKeyRenamed {
                     key: request.new_key.clone().unwrap_or_default(),
-                },
-                (HostRedisMutationKind::Expire | HostRedisMutationKind::Persist, true) => {
-                    HostToolsNotice::RedisTtlUpdated {
-                        key: request.key.clone(),
-                    }
                 }
-                _ => HostToolsNotice::RedisKeyActionFailed { message },
-            },
-        ));
+            }
+            HostRedisMutationKind::Expire | HostRedisMutationKind::Persist => {
+                self.ui.host_redis_ttl_value = None;
+                self.ui.host_redis_ttl_error = None;
+                self.refresh_redis_value(cx);
+                HostToolsNotice::RedisTtlUpdated {
+                    key: request.key.clone(),
+                }
+            }
+            HostRedisMutationKind::Delete | HostRedisMutationKind::DeleteMany => {
+                self.dismiss_redis_value(cx);
+                self.request_redis_keys_for_selected(cx);
+                HostToolsNotice::RedisKeyDeleted {
+                    key: request.key.clone(),
+                }
+            }
+        };
+        cx.emit(HostToolsEvent::ShowNotice(notice));
         cx.notify();
     }
 }
@@ -3537,9 +3505,15 @@ fn push_redis_tree_rows(
 
 /// A rejected replacement, before it is turned into a localized message.
 enum RedisSetValueError {
-    InvalidJson(String),
+    InvalidJson(serde_json::Error),
     EmptyEntries,
     Unsupported,
+}
+
+fn redis_json_error(template: &str, error: &serde_json::Error) -> String {
+    template
+        .replace("{{line}}", &error.line().to_string())
+        .replace("{{column}}", &error.column().max(1).to_string())
 }
 
 fn redis_set_value_error_text(
@@ -3549,7 +3523,7 @@ fn redis_set_value_error_text(
     unsupported_message: &str,
 ) -> String {
     match error {
-        RedisSetValueError::InvalidJson(reason) => json_error_key.replace("{{error}}", &reason),
+        RedisSetValueError::InvalidJson(reason) => redis_json_error(json_error_key, &reason),
         RedisSetValueError::EmptyEntries => empty_entries_key.to_string(),
         RedisSetValueError::Unsupported => unsupported_message.to_string(),
     }
@@ -3567,12 +3541,13 @@ fn validate_redis_set_value(
         RedisValueWriteKind::String => Ok(dialog.value.to_string()),
         RedisValueWriteKind::Json => {
             // A JSON document must parse before it is written.
-            match serde_json::from_str::<serde_json::Value>(dialog.value.trim()) {
+            match serde_json::from_str::<serde_json::Value>(&dialog.value) {
                 // Stored JSON is compact: the viewer pretty-prints it again,
                 // so formatting is not part of the value.
-                Ok(parsed) => serde_json::to_string(&parsed)
-                    .map_err(|error| RedisSetValueError::InvalidJson(error.to_string())),
-                Err(error) => Err(RedisSetValueError::InvalidJson(error.to_string())),
+                Ok(parsed) => {
+                    serde_json::to_string(&parsed).map_err(RedisSetValueError::InvalidJson)
+                }
+                Err(error) => Err(RedisSetValueError::InvalidJson(error)),
             }
         }
         RedisValueWriteKind::Hash
@@ -3768,7 +3743,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn value_dialog_view_prepares_selectable_rows_and_caps_them(cx: &mut gpui::TestAppContext) {
+    fn value_dialog_shows_capped_rows_and_only_local_errors_on_refresh(
+        cx: &mut gpui::TestAppContext,
+    ) {
         let (profiler_tx, profiler_rx) = tokio::sync::mpsc::channel(1);
         let entity = cx.new(|cx| {
             HostToolsEntity::new(
@@ -3778,7 +3755,7 @@ mod tests {
                 cx,
             )
         });
-        entity.update(cx, |entity, _cx| {
+        entity.update(cx, |entity, cx| {
             let endpoint = ResourceRedisEndpoint {
                 kind: ResourceRedisEndpointKind::Host,
                 target: "127.0.0.1:6379".to_string(),
@@ -3793,6 +3770,8 @@ mod tests {
                 body,
                 elements: Vec::new(),
             };
+            entity.select_tool(ContextSidebarTool::Redis, cx);
+            entity.select_connection("local".into(), None, cx);
             entity.host_redis.value_dialog = Some(HostRedisValueDialog {
                 connection_id: "local".to_string(),
                 endpoint: endpoint.clone(),
@@ -3843,6 +3822,86 @@ mod tests {
             assert_eq!(view.omitted_rows, 25);
             assert_eq!(view.rows[0].left, "line-0");
             assert_eq!(view.rows[0].right, None);
+
+            let mut messages = HostToolsMessages::from_i18n(&I18n::new(oxideterm_i18n::Locale::En));
+            messages.redis_permission_denied = "permission required".into();
+            messages.redis_auth_required = "authentication required".into();
+            entity.messages = Some(messages);
+            let request = HostRedisValueRequest {
+                connection_id: "local".into(),
+                endpoint,
+                database: 3,
+                key: "user:1".into(),
+                password: Default::default(),
+                purpose: HostRedisValuePurpose::Open,
+                failure_fallback: "could not read the value".into(),
+            };
+            for (reply, expected) in [
+                ("ERR synthetic-private-value", "could not read the value"),
+                ("", "could not read the value"),
+                ("NOPERM synthetic-private-value", "permission required"),
+                (
+                    "WRONGPASS synthetic-private-value",
+                    "authentication required",
+                ),
+            ] {
+                entity.host_redis.value_running = Some(request.clone());
+                entity.finish_host_redis_value(
+                    HostRedisValueDelivery {
+                        request: request.clone(),
+                        result: Ok(HostSecretCommandOutput {
+                            stdout: zeroize::Zeroizing::new(
+                                format!(
+                                    "===REDISVALUE===\nstatus\terror\t{reply}\n===REDISVALUE_END==="
+                                )
+                                .into_bytes(),
+                            ),
+                            stderr: Default::default(),
+                            exit_code: Some(0),
+                            truncated: false,
+                        }),
+                    },
+                    cx,
+                );
+                let view = entity.redis_value_dialog_view((1440.0, 900.0)).unwrap();
+                assert!(
+                    matches!(view.body, HostRedisValueBody::Error(message) if message == expected),
+                    "{reply}"
+                );
+                assert!(
+                    view.rows.is_empty(),
+                    "previous value must leave the failed viewer"
+                );
+            }
+            entity.host_redis.value_running = Some(request.clone());
+            entity
+                .reliable_delivery_tx
+                .send(crate::delivery::HostToolsReliableDelivery::RedisValue(
+                    HostRedisValueDelivery {
+                        request,
+                        result: Ok(HostSecretCommandOutput {
+                            stdout: zeroize::Zeroizing::new(b"partial synthetic value".to_vec()),
+                            stderr: Default::default(),
+                            exit_code: Some(0),
+                            truncated: true,
+                        }),
+                    },
+                ))
+                .unwrap();
+        });
+        cx.run_until_parked();
+        entity.read_with(cx, |entity, _| {
+            let dialog = entity.host_redis.value_dialog.as_ref().unwrap();
+            assert_eq!(dialog.error.as_deref(), Some("could not read the value"));
+            assert!(dialog.value.is_none());
+            assert_eq!(
+                entity
+                    .dialog_failure
+                    .as_ref()
+                    .unwrap()
+                    .description(&I18n::new(oxideterm_i18n::Locale::En)),
+                "Parsing the result · Output limit exceeded"
+            );
         });
     }
 
@@ -4144,7 +4203,12 @@ mod redis_edit_safety_tests {
             panic!("valid JSON must be accepted");
         };
         assert_eq!(compact, "{\"a\":[1,2]}");
-        assert!(validate_redis_set_value(&dialog("{ not json }")).is_err());
+        let error = validate_redis_set_value(&dialog("\n{\n  invalid\n}")).unwrap_err();
+        let messages = HostToolsMessages::from_i18n(&I18n::new(oxideterm_i18n::Locale::ZhCn));
+        assert_eq!(
+            redis_set_value_error_text(error, &messages.redis_value_set_invalid_json, "", ""),
+            "JSON 格式有误，请检查第 3 行第 3 列"
+        );
     }
 
     #[test]

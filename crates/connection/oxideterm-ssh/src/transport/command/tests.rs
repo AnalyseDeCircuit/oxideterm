@@ -9,9 +9,18 @@ use std::sync::atomic::AtomicUsize;
 enum Mode {
     Exec,
     Shell,
+    LoginShell,
+    LoginPty,
+    Credential,
+    ChangedMenu,
+    Connecting,
     Pty,
     SilentExec,
     WrongExec,
+    FishExec,
+    DetectExec,
+    OverflowPlatform,
+    OverflowEnvironment,
     /// Accepts the exec request, then replies only after the client writes a
     /// payload into the channel's stdin.
     StdinExec,
@@ -19,11 +28,34 @@ enum Mode {
 
 #[derive(Default)]
 struct Counts {
+    shells: AtomicUsize,
+    refuse_shell: AtomicBool,
+    refuse_all_shells: AtomicBool,
+    refuse_open: AtomicBool,
     probes: AtomicUsize,
     payloads: AtomicUsize,
     authentications: AtomicUsize,
     exec_command: std::sync::Mutex<String>,
     stdin: std::sync::Mutex<Vec<u8>>,
+    echo_challenge: AtomicBool,
+    input_frames: std::sync::Mutex<Vec<Vec<u8>>>,
+    progress: std::sync::Mutex<Option<(server::Handle, ChannelId)>>,
+    selected: tokio::sync::Notify,
+    payload_channels: std::sync::Mutex<Vec<ChannelId>>,
+    closed: std::sync::Mutex<HashSet<ChannelId>>,
+    closed_event: tokio::sync::Notify,
+}
+
+impl Counts {
+    async fn wait_for_close(&self, channel: ChannelId) {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !self.closed.lock().unwrap().contains(&channel) {
+                self.closed_event.notified().await;
+            }
+        })
+        .await
+        .expect("the server must receive CHANNEL_CLOSE");
+    }
 }
 
 struct Peer {
@@ -31,6 +63,7 @@ struct Peer {
     counts: Arc<Counts>,
     channels: HashMap<ChannelId, Channel<server::Msg>>,
     ptys: HashSet<ChannelId>,
+    input_channels: HashSet<ChannelId>,
 }
 
 fn quoted_marker(command: &str, prefix: &str) -> String {
@@ -56,6 +89,12 @@ impl server::Handler for Peer {
         reply: server::ChannelOpenHandle,
         _: &mut server::Session,
     ) -> Result<(), Self::Error> {
+        if self.counts.refuse_open.swap(false, Ordering::SeqCst) {
+            reply
+                .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
+                .await;
+            return Ok(());
+        }
         self.channels.insert(channel.id(), channel);
         reply.accept().await;
         Ok(())
@@ -76,12 +115,49 @@ impl server::Handler for Peer {
         session.channel_success(channel)
     }
 
+    async fn channel_close(
+        &mut self,
+        channel: ChannelId,
+        _: &mut server::Session,
+    ) -> Result<(), Self::Error> {
+        self.channels.remove(&channel);
+        self.counts.closed.lock().unwrap().insert(channel);
+        self.counts.closed_event.notify_one();
+        Ok(())
+    }
+
     async fn shell_request(
         &mut self,
         channel: ChannelId,
         session: &mut server::Session,
     ) -> Result<(), Self::Error> {
-        session.channel_success(channel)
+        self.counts.shells.fetch_add(1, Ordering::SeqCst);
+        if self.counts.refuse_all_shells.load(Ordering::SeqCst) {
+            session.channel_failure(channel)?;
+            return session.close(channel);
+        }
+        if matches!(self.mode, Mode::Exec | Mode::Shell) {
+            *self.counts.progress.lock().unwrap() = Some((session.handle(), channel));
+            self.counts.selected.notify_one();
+        }
+        session.channel_success(channel)?;
+        if (self.mode == Mode::LoginPty || self.counts.refuse_shell.load(Ordering::SeqCst))
+            && !self.ptys.contains(&channel)
+        {
+            return session.close(channel);
+        }
+        if matches!(
+            self.mode,
+            Mode::Credential
+                | Mode::ChangedMenu
+                | Mode::Connecting
+                | Mode::LoginShell
+                | Mode::LoginPty
+        ) {
+            // The second prompt in this banner predates the reply and must not advance login.
+            session.data(channel, b"Choose> Confirm?".to_vec())?;
+        }
+        Ok(())
     }
 
     async fn exec_request(
@@ -91,6 +167,16 @@ impl server::Handler for Peer {
         session: &mut server::Session,
     ) -> Result<(), Self::Error> {
         let command = std::str::from_utf8(data).unwrap();
+        if command == "/bin/sh" {
+            session.channel_failure(channel)?;
+            return session.close(channel);
+        }
+        if self.mode == Mode::StdinExec && command.starts_with("echo __OXIDE_PROBE_") {
+            session.channel_success(channel)?;
+            session.data(channel, format!("{}\n", &command[5..]).into_bytes())?;
+            session.exit_status_request(channel, 0)?;
+            return session.close(channel);
+        }
         if self.mode == Mode::StdinExec {
             *self.counts.exec_command.lock().unwrap() = command.to_string();
             session.channel_success(channel)?;
@@ -110,7 +196,7 @@ impl server::Handler for Peer {
             }
             return Ok(());
         }
-        if self.mode != Mode::Exec {
+        if !matches!(self.mode, Mode::Exec | Mode::FishExec | Mode::DetectExec) {
             session.channel_failure(channel)?;
             return session.close(channel);
         }
@@ -120,6 +206,15 @@ impl server::Handler for Peer {
                 channel,
                 format!("{}\n", command.trim_start_matches("echo ")).into_bytes(),
             )?;
+            session.exit_status_request(channel, 0)?;
+        } else if self.mode == Mode::DetectExec {
+            let step = self.counts.payloads.fetch_add(1, Ordering::SeqCst);
+            let output = if command.contains("===DETECT===") && step > 0 {
+                "===DETECT===\nPLATFORM=Linux\n===END===\n"
+            } else {
+                "unrecognized\n"
+            };
+            session.data(channel, output.as_bytes().to_vec())?;
             session.exit_status_request(channel, 0)?;
         } else {
             self.counts.payloads.fetch_add(1, Ordering::SeqCst);
@@ -143,6 +238,31 @@ impl server::Handler for Peer {
         data: &[u8],
         session: &mut server::Session,
     ) -> Result<(), Self::Error> {
+        if matches!(self.mode, Mode::LoginShell | Mode::LoginPty)
+            && matches!(data, b"2\r" | b"yes\r")
+        {
+            self.counts.stdin.lock().unwrap().extend_from_slice(data);
+            if data == b"2\r" {
+                return session.data(channel, b"Confirm?".to_vec());
+            }
+            return session.data(channel, b"ready$ ".to_vec());
+        }
+        if self.mode == Mode::Connecting {
+            self.counts.stdin.lock().unwrap().extend_from_slice(data);
+            if data == b"2\r" {
+                return session.data(channel, b"Confirm?".to_vec());
+            }
+            if data == b"yes\r" {
+                *self.counts.progress.lock().unwrap() = Some((session.handle(), channel));
+                self.counts.selected.notify_one();
+            }
+            // The gateway may echo input without executing it.
+            return session.data(channel, data.to_vec());
+        }
+        if matches!(self.mode, Mode::Credential | Mode::ChangedMenu) {
+            self.counts.stdin.lock().unwrap().extend_from_slice(data);
+            return session.data(channel, b"New menu token=synthetic-answer".to_vec());
+        }
         if self.mode == Mode::StdinExec {
             // Reply only once the whole payload arrived: a client that waits
             // for output before writing its input would deadlock here.
@@ -156,10 +276,65 @@ impl server::Handler for Peer {
             session.eof(channel)?;
             return session.close(channel);
         }
-        if self.mode == Mode::Pty && (!self.ptys.contains(&channel) || !data.ends_with(b"\r")) {
+        if self.input_channels.contains(&channel) {
+            use base64::{Engine as _, engine::general_purpose::STANDARD};
+            let frame = STANDARD.decode(data.strip_suffix(b"\n").unwrap()).unwrap();
+            let mut frames = self.counts.input_frames.lock().unwrap();
+            frames.push(frame);
+            match frames.len() {
+                1 => {
+                    if self.counts.echo_challenge.load(Ordering::SeqCst) {
+                        session.data(channel, data.to_vec())?;
+                    }
+                    let challenge = std::str::from_utf8(&frames[0]).unwrap();
+                    session.data(channel, format!("OK-{challenge}\n").into_bytes())?;
+                }
+                3 => {
+                    self.counts.payloads.fetch_add(1, Ordering::SeqCst);
+                    session.data(channel, b"Ob2".to_vec())?;
+                    session.data(channel, b"sK\nEZGlhZw==\nX7\n".to_vec())?;
+                }
+                _ => {}
+            }
+            return Ok(());
+        }
+        if data.starts_with(b"exec /bin/sh -c ") && self.ptys.contains(&channel) {
+            let command = std::str::from_utf8(data).unwrap();
+            let nonce = command.split_ascii_whitespace().rev().nth(1).unwrap();
+            *self.counts.exec_command.lock().unwrap() = command.to_string();
+            self.input_channels.insert(channel);
+            self.counts.payload_channels.lock().unwrap().push(channel);
+            return session.data(channel, format!("banner\r\nREADY-{nonce}\n").into_bytes());
+        }
+        if matches!(self.mode, Mode::Pty | Mode::LoginPty)
+            && (!self.ptys.contains(&channel) || !data.ends_with(b"\r"))
+        {
             return session.close(channel);
         }
         let command = std::str::from_utf8(data).unwrap();
+        if command.contains(":CHANNEL_READY") {
+            let token = command.split("'").nth(3).unwrap();
+            return session.data(
+                channel,
+                format!("\x1e{token}:CHANNEL_READY\x1f\n").into_bytes(),
+            );
+        }
+        if command.contains("===DETECT===") || command.contains("===ENV===") {
+            if self.mode == Mode::OverflowEnvironment && command.contains("===DETECT===") {
+                return session.data(
+                    channel,
+                    b"===DETECT===\nPLATFORM=Linux\n===END===\n".to_vec(),
+                );
+            }
+            session.data(channel, vec![b'x'; 9000])?;
+            return session.close(channel);
+        }
+        if command.starts_with("sample-close") {
+            if command.starts_with("sample-close-and-refuse") && self.ptys.contains(&channel) {
+                self.counts.refuse_open.store(true, Ordering::SeqCst);
+            }
+            return session.close(channel);
+        }
         if command.starts_with("sample-overflow") || command.starts_with("sample-unfinished") {
             self.counts.payloads.fetch_add(1, Ordering::SeqCst);
             session.data(channel, vec![b'x'; 512])?;
@@ -173,25 +348,17 @@ impl server::Handler for Peer {
             self.counts.payloads.fetch_add(1, Ordering::SeqCst);
             return session.data(channel, b"fresh\n===END===\n".to_vec());
         }
-        if command.contains("__OXIDE_PROBE_")
-            || command.contains("__OXIDE_READY_")
-            || command.contains("__OXIDE_MONITOR_READY__")
-        {
-            let prefix = if command.contains("__OXIDE_PROBE_") {
-                "__OXIDE_PROBE_"
-            } else if command.contains("__OXIDE_READY_") {
-                "__OXIDE_READY_"
-            } else {
-                "__OXIDE_MONITOR_READY__"
-            };
-            let marker = quoted_marker(command, prefix);
+        if command.contains("__OXIDE_PROBE_") {
+            let marker = quoted_marker(command, "__OXIDE_PROBE_");
             session.data(channel, format!("\r\n{marker}\r\n").into_bytes())?;
         } else if command.contains("__OXIDE_BEGIN_") {
             self.counts.payloads.fetch_add(1, Ordering::SeqCst);
+            self.counts.payload_channels.lock().unwrap().push(channel);
             if command.contains("drop-response") {
                 return session.close(channel);
             }
             if command.contains("withhold-response") {
+                self.counts.selected.notify_one();
                 return Ok(());
             }
             let begin = quoted_marker(command, "__OXIDE_BEGIN_");
@@ -232,6 +399,18 @@ async fn fixture(
     Arc<Counts>,
     tokio::task::JoinHandle<()>,
 ) {
+    fixture_in(mode, SshConnectionRegistry::default(), None).await
+}
+
+async fn fixture_in(
+    mode: Mode,
+    registry: SshConnectionRegistry,
+    dedicated: Option<ConnectionConsumer>,
+) -> (
+    SshConnectionHandle,
+    Arc<Counts>,
+    tokio::task::JoinHandle<()>,
+) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let key = russh::keys::PrivateKey::random(&mut rand10::rng(), russh::keys::Algorithm::Ed25519)
@@ -246,6 +425,7 @@ async fn fixture(
         counts: counts.clone(),
         channels: HashMap::new(),
         ptys: HashSet::new(),
+        input_channels: HashSet::new(),
     };
     let task = tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
@@ -262,21 +442,79 @@ async fn fixture(
         let _ = connection.await;
     });
     let mut config = SshConfig::password("127.0.0.1", port, "fixture", "synthetic-password");
+    if matches!(
+        mode,
+        Mode::Credential | Mode::ChangedMenu | Mode::Connecting | Mode::LoginShell | Mode::LoginPty
+    ) {
+        use crate::login::{Credential, Reply, ShellLogin, Step};
+        let next = if mode == Mode::Credential {
+            Reply::Credential(Credential {
+                connection_id: "profile".into(),
+                id: "credential".into(),
+                label: "fixture".into(),
+                revision: "v1".into(),
+            })
+        } else {
+            Reply::Text(Zeroizing::new("yes".into()))
+        };
+        config.shell_login = Some(Arc::new(ShellLogin::new(
+            "profile",
+            ("127.0.0.1", port, "fixture"),
+            Default::default(),
+            Duration::from_secs(1),
+            Some(
+                [
+                    Step::new(
+                        "Choose>",
+                        false,
+                        Reply::Text(Zeroizing::new("2".into())),
+                        true,
+                    )
+                    .unwrap(),
+                    Step::new("Confirm?", false, next, true).unwrap(),
+                ]
+                .into(),
+            ),
+        )));
+    }
     config.expected_host_key_fingerprint = Some(fingerprint);
     config.trust_host_key = Some(false);
-    let handle = SshTransportClient::new(config)
-        .connect_node_with_registry(
-            SshConnectionRegistry::default(),
-            ConnectionConsumer::NodeRouter("fixture".into()),
+    let handle = if let Some(consumer) = dedicated {
+        config.ssh_channel_strategy =
+            oxideterm_connections::SshChannelStrategy::DedicatedPerConsumer;
+        SshTransportClient::new(config)
+            .connect_dedicated_node_with_registry(registry, consumer)
+            .await
+    } else {
+        SshTransportClient::new(config)
+            .connect_node_with_registry(registry, ConnectionConsumer::NodeRouter("fixture".into()))
+            .await
+    }
+    .unwrap();
+    if handle.requires_dedicated_consumers()
+        || matches!(
+            mode,
+            Mode::Credential
+                | Mode::OverflowPlatform
+                | Mode::OverflowEnvironment
+                | Mode::DetectExec
         )
-        .await
-        .unwrap();
+    {
+        return (handle, counts, task);
+    }
     handle.set_remote_env(RemoteEnvInfo {
         os_type: "Linux".into(),
         os_version: None,
         kernel: None,
         arch: None,
-        shell: Some("/bin/sh".into()),
+        shell: Some(
+            if mode == Mode::FishExec {
+                "/bin/fish"
+            } else {
+                "/bin/sh"
+            }
+            .into(),
+        ),
         home: None,
         zdotdir: None,
         xdg_config_home: None,
@@ -286,11 +524,323 @@ async fn fixture(
 }
 
 #[tokio::test]
+async fn concurrent_commands_share_exec_discovery_without_waiting_for_sampler_setup() {
+    use oxideterm_connection_monitor::ResourceSampler;
+    let (handle, counts, server) = fixture(Mode::Exec).await;
+    let budget = Duration::from_secs(2);
+    let (probe, command) = tokio::join!(
+        handle.ensure_command_channel(),
+        handle.execute_command("log", budget, 8192)
+    );
+    assert_eq!(probe.unwrap(), SshCommandChannel::Exec);
+    assert_eq!(command.unwrap().output.stdout, "answer\n");
+    assert_eq!(counts.shells.load(Ordering::SeqCst), 0);
+
+    let mut opening = handle.open_shell("", budget);
+    tokio::select! {
+        _ = counts.selected.notified() => {}
+        _ = &mut opening => panic!("a silent shell needs a quiet window before verification"),
+    }
+    // Leave the supplemental probe suspended while an independent reader executes.
+    let result = tokio::time::timeout(budget, handle.execute_command("log", budget, 8192))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.channel, SshCommandChannel::Exec);
+    let mut sampler = opening.await.unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            sampler
+                .sample_until("sample-next\n", "===END===", budget, 8192)
+                .await
+                .unwrap(),
+            "fresh\n===END===\n"
+        );
+    }
+    assert_eq!(counts.probes.load(Ordering::SeqCst), 1);
+    assert_eq!(counts.shells.load(Ordering::SeqCst), 1);
+    assert_eq!(counts.payloads.load(Ordering::SeqCst), 4);
+    sampler.close().await.unwrap();
+    counts.refuse_open.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        handle.execute_command("action", budget, 8192).await,
+        Err(SshTransportError::CommandChannelUnavailable)
+    ));
+    assert_eq!(counts.payloads.load(Ordering::SeqCst), 4);
+    let action = handle
+        .execute_command("action", budget, 8192)
+        .await
+        .unwrap();
+    assert_eq!(action.channel, SshCommandChannel::Exec);
+    assert_eq!(action.output.exit_code, Some(7));
+    assert_eq!(counts.payloads.load(Ordering::SeqCst), 5);
+    assert_eq!(counts.shells.load(Ordering::SeqCst), 1);
+    assert_eq!(counts.probes.load(Ordering::SeqCst), 1);
+    handle.clear_physical().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn cancelling_first_reader_keeps_one_discovery_for_the_waiter() {
+    let (handle, counts, server) = fixture(Mode::Shell).await;
+    let mut reader = Box::pin(handle.execute_command("cancelled", Duration::from_secs(2), 8192));
+    tokio::select! {
+        _ = counts.selected.notified() => {}
+        _ = &mut reader => panic!("the new shell should still be settling"),
+    }
+    let mut waiter = Box::pin(handle.ensure_command_channel());
+    assert!(futures_util::poll!(&mut waiter).is_pending());
+    drop(reader);
+    assert_eq!(waiter.await.unwrap(), SshCommandChannel::Shell);
+    let id = counts.progress.lock().unwrap().as_ref().unwrap().1;
+    counts.wait_for_close(id).await;
+    assert_eq!(counts.shells.load(Ordering::SeqCst), 1);
+    assert_eq!(counts.probes.load(Ordering::SeqCst), 1);
+    assert_eq!(counts.payloads.load(Ordering::SeqCst), 0);
+    handle.clear_physical().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn ide_stream_failure_is_cached_without_invalidating_exec() {
+    use SshCommandChannel::*;
+    let registry = SshConnectionRegistry::default();
+    let (handle, counts, server) = fixture_in(Mode::Exec, registry.clone(), None).await;
+    assert_eq!(handle.ensure_command_channel().await.unwrap(), Exec);
+    let emitter = crate::NodeEventEmitter::new();
+    let (_subscription, events) = emitter.subscribe_bounded(4);
+    registry.set_node_event_emitter(emitter);
+    let changed = crate::NodeStateEvent::CommandChannelChanged {
+        connection_id: handle.connection_id().to_owned(),
+    };
+    counts.refuse_all_shells.store(true, Ordering::SeqCst);
+    let mut failures = Vec::new();
+    assert!(matches!(
+        handle.open_command_stream(&mut failures).await,
+        Err(SshTransportError::CommandChannelUnavailable)
+    ));
+    assert_eq!(
+        failures.iter().map(|(kind, _)| *kind).collect::<Vec<_>>(),
+        [Exec, Shell, PtyShell]
+    );
+    assert_eq!(events.try_recv().unwrap(), changed);
+    counts.refuse_all_shells.store(false, Ordering::SeqCst);
+    let mut cached = Vec::new();
+    assert!(matches!(
+        handle.open_command_stream(&mut cached).await,
+        Err(SshTransportError::CommandChannelUnavailable)
+    ));
+    assert_eq!(cached, failures);
+    assert_eq!(handle.command_stream_failures(), Some(failures));
+    assert!(matches!(
+        events.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty)
+    ));
+    assert_eq!(counts.shells.load(Ordering::SeqCst), 2);
+    assert_eq!(counts.payloads.load(Ordering::SeqCst), 0);
+    assert_eq!(handle.ensure_command_channel().await.unwrap(), Exec);
+    assert_eq!(counts.probes.load(Ordering::SeqCst), 1);
+    handle.clear_physical().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn silent_snapshot_shell_reuses_frames_and_reopens_after_remote_eof() {
+    let (handle, counts, server) = fixture(Mode::Shell).await;
+    let owner = SshSnapshotShell::new(Duration::from_secs(30));
+    // The one-second quiet window must not consume the operation's shorter deadline.
+    let read = || owner.capture(&handle, "snapshot", Duration::from_millis(500), 8192);
+    let (first, second) = tokio::join!(read(), read());
+    assert_eq!(first.unwrap().stdout, "answer\n");
+    assert_eq!(second.unwrap().stderr, "warning\n");
+    let (peer, channel) = counts.progress.lock().unwrap().clone().unwrap();
+    assert_eq!(*counts.payload_channels.lock().unwrap(), [channel, channel]);
+    // The peer closes its output first, then observes our side retire the channel.
+    peer.eof(channel).await.unwrap();
+    counts.wait_for_close(channel).await;
+    assert_eq!(read().await.unwrap().stdout, "answer\n");
+    assert_ne!(counts.payload_channels.lock().unwrap()[2], channel);
+    assert_eq!(counts.probes.load(Ordering::SeqCst), 1);
+    assert_eq!(counts.shells.load(Ordering::SeqCst), 2);
+    handle.clear_physical().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn single_channel_connections_never_start_background_commands() {
+    let registry = SshConnectionRegistry::default();
+    let (handle, counts, server) = fixture_in(
+        Mode::Exec,
+        registry.clone(),
+        Some(ConnectionConsumer::Terminal("single".into())),
+    )
+    .await;
+    registry.mark_visible_terminal_ready(handle.connection_id());
+    registry.ensure_remote_env_detection(handle.connection_id());
+    assert!(matches!(
+        handle.ensure_command_channel().await,
+        Err(SshTransportError::CommandChannelUnavailable)
+    ));
+    assert!(matches!(
+        handle
+            .execute_command("snapshot", Duration::from_secs(2), 8192)
+            .await,
+        Err(SshTransportError::CommandChannelUnavailable)
+    ));
+    assert!(!handle.remote_env_detection_running());
+    assert_eq!(handle.command_channel_state(), CommandChannelState::Unknown);
+    assert_eq!(counts.probes.load(Ordering::SeqCst), 0);
+    assert_eq!(counts.shells.load(Ordering::SeqCst), 0);
+    assert_eq!(counts.payloads.load(Ordering::SeqCst), 0);
+    handle.clear_physical().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn sampler_reports_the_exec_exit_after_both_shell_reads_close() {
+    let (handle, counts, server) = fixture(Mode::Exec).await;
+    let diagnostics = crate::SshSamplerDiagnostics::default();
+    let sampler = diagnostics.sampler(handle.clone());
+    let timeout = Duration::from_secs(2);
+    let mut shell = sampler.open_shell("", timeout).await.unwrap();
+    let result = shell
+        .sample_until("sample-close\n", "===END===", timeout, 8192)
+        .await;
+    assert!(matches!(
+        result,
+        Err(oxideterm_connection_monitor::ResourceSampleError::Failed(_))
+    ));
+    let failure = diagnostics.failure().unwrap();
+    assert_eq!(failure.channel, Some(SshCommandChannel::Exec));
+    assert_eq!(failure.failure, Some(crate::RemoteEnvFailure::Exit(7)));
+    assert_eq!(counts.payloads.load(Ordering::SeqCst), 1);
+    handle.clear_physical().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn sampler_does_not_reopen_spent_shells_after_exec_open_rejection() {
+    let (handle, counts, server) = fixture(Mode::Exec).await;
+    assert_eq!(
+        handle.ensure_command_channel().await.unwrap(),
+        SshCommandChannel::Exec
+    );
+    let diagnostics = crate::SshSamplerDiagnostics::default();
+    let sampler = diagnostics.sampler(handle.clone());
+    let timeout = Duration::from_secs(5);
+    let mut shell = sampler.open_shell("", timeout).await.unwrap();
+    let result = shell
+        .sample_until("sample-close-and-refuse\n", "===END===", timeout, 8192)
+        .await;
+    assert!(matches!(
+        result,
+        Err(oxideterm_connection_monitor::ResourceSampleError::Failed(_))
+    ));
+    let report = diagnostics.failure().unwrap();
+    assert_eq!(
+        report
+            .attempts
+            .iter()
+            .map(|(kind, probe)| (*kind, probe.stage, probe.failure))
+            .collect::<Vec<_>>(),
+        [(
+            SshCommandChannel::Exec,
+            crate::RemoteEnvStage::OpenChannel,
+            crate::RemoteEnvFailure::Rejected
+        )]
+    );
+    assert_eq!(counts.shells.load(Ordering::SeqCst), 2);
+    assert_eq!(counts.payloads.load(Ordering::SeqCst), 0);
+    handle.clear_physical().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn fish_sampling_stops_when_the_exec_session_is_refused() {
+    let (handle, counts, server) = fixture(Mode::FishExec).await;
+    let diagnostics = crate::SshSamplerDiagnostics::default();
+    let sampler = diagnostics.sampler(handle.clone());
+    let timeout = Duration::from_secs(5);
+    let mut shell = sampler.open_shell("", timeout).await.unwrap();
+    counts.refuse_open.store(true, Ordering::SeqCst);
+    assert!(
+        shell
+            .sample_until("sample-next\n", "===END===", timeout, 8192)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        diagnostics.failure().unwrap().attempts[0].1.failure,
+        crate::RemoteEnvFailure::Rejected
+    );
+    assert_eq!(counts.shells.load(Ordering::SeqCst), 0);
+    assert_eq!(counts.probes.load(Ordering::SeqCst), 1);
+    handle.clear_physical().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn closed_overflow_during_detection_stops_before_the_business_command() {
+    use crate::RemoteEnvStage::{DetectPlatform, ReadEnvironment};
+    for (mode, stage) in [
+        (Mode::OverflowPlatform, DetectPlatform),
+        (Mode::OverflowEnvironment, ReadEnvironment),
+    ] {
+        let (handle, counts, server) = fixture(mode).await;
+        assert!(matches!(
+            handle
+                .execute_command("action", Duration::from_secs(2), 8192)
+                .await,
+            Err(SshTransportError::CommandChannelUnavailable)
+        ));
+        let diagnostics = handle.remote_env_diagnostics().unwrap();
+        let [(SshCommandChannel::Shell, probe)] = diagnostics.attempts.as_slice() else {
+            panic!("expected the failed environment command on the original shell");
+        };
+        assert_eq!(
+            (probe.stage, probe.failure),
+            (stage, crate::RemoteEnvFailure::OutputLimit)
+        );
+        assert_eq!(counts.payloads.load(Ordering::SeqCst), 0);
+        assert_eq!(counts.shells.load(Ordering::SeqCst), 1);
+        handle.clear_physical().await;
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn exec_detection_keeps_its_stage_and_only_retries_environment_on_request() {
+    let registry = SshConnectionRegistry::default();
+    let (handle, counts, server) = fixture_in(Mode::DetectExec, registry.clone(), None).await;
+    assert_eq!(handle.ensure_remote_env().await, None);
+    let diagnostics = handle.remote_env_diagnostics().unwrap();
+    let [(SshCommandChannel::Exec, probe)] = diagnostics.attempts.as_slice() else {
+        panic!("expected the platform command to fail on Exec");
+    };
+    assert_eq!(
+        (probe.stage, probe.failure),
+        (
+            crate::RemoteEnvStage::DetectPlatform,
+            crate::RemoteEnvFailure::Unrecognized
+        )
+    );
+    registry.ensure_remote_env_detection(handle.connection_id());
+    assert_eq!(handle.ensure_remote_env().await, None);
+    registry.retry_remote_env_detection(handle.connection_id());
+    assert_eq!(handle.ensure_remote_env().await.unwrap().os_type, "Linux");
+    assert_eq!(handle.remote_env_diagnostics(), None);
+    assert_eq!(counts.probes.load(Ordering::SeqCst), 1);
+    handle.clear_physical().await;
+    server.abort();
+}
+
+#[tokio::test]
 async fn shell_sampling_drains_overflow_before_the_next_sample() {
     let (handle, counts, server) = fixture(Mode::Shell).await;
     let mut shell = handle
-        .open_sampling_shell_channel("", false, Duration::from_secs(1))
+        .prepare_sampler("", Duration::from_secs(1), false, &[], &mut Vec::new())
         .await
+        .unwrap()
         .unwrap();
     let result = shell
         .sample_until("sample-overflow\n", "===END===", Duration::from_secs(1), 64)
@@ -327,8 +877,9 @@ async fn shell_sampling_drains_overflow_before_the_next_sample() {
     );
     sampler.close().await.unwrap();
     let mut unfinished = handle
-        .open_sampling_shell_channel("", false, Duration::from_secs(1))
+        .prepare_sampler("", Duration::from_secs(1), false, &[], &mut Vec::new())
         .await
+        .unwrap()
         .unwrap();
     assert!(matches!(
         unfinished
@@ -344,8 +895,9 @@ async fn shell_sampling_drains_overflow_before_the_next_sample() {
         })
     ));
     let mut replacement = handle
-        .open_sampling_shell_channel("", false, Duration::from_secs(1))
+        .prepare_sampler("", Duration::from_secs(1), false, &[], &mut Vec::new())
         .await
+        .unwrap()
         .unwrap();
     assert_eq!(
         replacement
@@ -380,9 +932,136 @@ async fn stdin_capture_sends_the_payload_without_putting_it_on_the_command_line(
         counts.exec_command.lock().unwrap().as_str(),
         "business-browse"
     );
+    counts.stdin.lock().unwrap().clear();
+    let mut report = SshSnapshotDiagnostics::default();
+    let captured = handle
+        .capture_host_input(
+            "direct-input",
+            Zeroizing::new(b"other\n".to_vec()),
+            Duration::from_secs(2),
+            8192,
+            &mut report,
+        )
+        .await
+        .unwrap();
+    assert_eq!(report.channel, Some(SshCommandChannel::Exec));
+    assert_eq!(&*counts.stdin.lock().unwrap(), b"other\n");
+    assert_eq!(&*counts.exec_command.lock().unwrap(), "direct-input");
+    assert_eq!(&*captured.stdout, b"status\tready\n");
+    // This peer withholds its response until a newline. It still received
+    // the mutation and must not be contacted a second time after timeout.
+    counts.stdin.lock().unwrap().clear();
+    let lost_reply = handle
+        .capture_host_input(
+            "mutate",
+            Zeroizing::new(b"one-write".to_vec()),
+            Duration::from_millis(500),
+            8192,
+            &mut report,
+        )
+        .await;
+    assert!(matches!(
+        lost_reply,
+        Err(SshTransportError::CommandOutcomeUnknown)
+    ));
+    assert_eq!(report.failure, Some(crate::RemoteEnvFailure::Timeout));
+    assert_eq!(&*counts.stdin.lock().unwrap(), b"one-write");
     handle.clear_physical().await;
     server.abort();
     let _ = server.await;
+}
+
+#[tokio::test]
+async fn controlled_input_requires_a_clean_challenge_before_submitting_the_request() {
+    for echo in [true, false] {
+        let (handle, counts, server) = fixture(Mode::LoginPty).await;
+        counts.echo_challenge.store(echo, Ordering::SeqCst);
+        let mut report = SshSnapshotDiagnostics::default();
+        let payload = b"synthetic-input\nmulti\nline\0";
+        let captured = handle
+            .capture_host_input(
+                "synthetic-command",
+                Zeroizing::new(payload.to_vec()),
+                Duration::from_secs(2),
+                8192,
+                &mut report,
+            )
+            .await;
+        let channel = counts.payload_channels.lock().unwrap()[0];
+        counts.wait_for_close(channel).await;
+        assert_eq!(report.channel, Some(SshCommandChannel::PtyShell));
+        assert_eq!(&*counts.stdin.lock().unwrap(), b"2\ryes\r");
+        assert!(!counts.exec_command.lock().unwrap().contains("synthetic-"));
+        {
+            let frames = counts.input_frames.lock().unwrap();
+            if echo {
+                assert!(matches!(
+                    captured,
+                    Err(SshTransportError::CommandChannelUnavailable)
+                ));
+                assert!(report.input_unverified);
+                assert_eq!(frames.len(), 1, "only the harmless challenge may be sent");
+                assert_eq!(counts.payloads.load(Ordering::SeqCst), 0);
+            } else {
+                let reply = captured.unwrap();
+                assert_eq!(
+                    &frames[1..],
+                    &[b"synthetic-command".to_vec(), payload.to_vec()]
+                );
+                assert_eq!(counts.payloads.load(Ordering::SeqCst), 1);
+                assert_eq!(&*reply.stdout, b"ok\n");
+                assert_eq!(&*reply.stderr, b"diag");
+                assert_eq!(reply.exit_code, Some(7));
+                assert!(!report.input_unverified);
+            }
+        }
+        handle.clear_physical().await;
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn host_action_keeps_the_selected_shell_and_never_replays_a_lost_reply() {
+    let (handle, counts, server) = fixture(Mode::LoginShell).await;
+    assert_eq!(
+        handle.ensure_command_channel().await.unwrap(),
+        SshCommandChannel::Shell
+    );
+    counts.refuse_shell.store(true, Ordering::SeqCst);
+    assert!(
+        handle
+            .execute_command("action", Duration::from_secs(2), 8192)
+            .await
+            .is_err()
+    );
+    assert_eq!(counts.shells.load(Ordering::SeqCst), 2);
+    assert_eq!(counts.payloads.load(Ordering::SeqCst), 0);
+    counts.refuse_shell.store(false, Ordering::SeqCst);
+    let mut report = SshSnapshotDiagnostics::default();
+    let result = handle
+        .capture_snapshot_observed(
+            None,
+            "drop-response",
+            Duration::from_secs(2),
+            8192,
+            &mut report,
+        )
+        .await;
+    assert!(matches!(
+        result,
+        Err(SshTransportError::CommandOutcomeUnknown)
+    ));
+    assert_eq!(report.channel, Some(SshCommandChannel::Shell));
+    assert_eq!(counts.payloads.load(Ordering::SeqCst), 1);
+    assert_eq!(&*counts.stdin.lock().unwrap(), b"2\ryes\r2\ryes\r");
+    assert_eq!(
+        handle.ensure_command_channel().await.unwrap(),
+        SshCommandChannel::Shell
+    );
+    assert_eq!(counts.shells.load(Ordering::SeqCst), 3);
+    assert_eq!(counts.probes.load(Ordering::SeqCst), 0);
+    handle.clear_physical().await;
+    server.abort();
 }
 
 #[tokio::test]
@@ -413,6 +1092,13 @@ async fn command_selection_preserves_results_and_caches_per_connection() {
         }
         assert_eq!(counts.probes.load(Ordering::SeqCst), 1);
         assert_eq!(counts.payloads.load(Ordering::SeqCst), 2);
+        if mode != Mode::Exec {
+            let channels = counts.payload_channels.lock().unwrap();
+            assert_ne!(
+                channels[0], channels[1],
+                "ordinary commands remain one-shot"
+            );
+        }
         assert_eq!(counts.authentications.load(Ordering::SeqCst), 1);
         handle.clear_physical().await;
         server.abort();
@@ -421,7 +1107,359 @@ async fn command_selection_preserves_results_and_caches_per_connection() {
 }
 
 #[tokio::test]
-async fn ide_channel_selection_requires_real_probe_output_and_reuses_physical_cache() {
+async fn snapshot_reuses_only_its_own_login_shell_and_restarts_the_idle_deadline() {
+    let (handle, counts, server) = fixture(Mode::LoginShell).await;
+    let ports = SshSnapshotShell::new(Duration::from_secs(30));
+    let logs = SshSnapshotShell::new(Duration::from_secs(30));
+    let read = async |owner: &SshSnapshotShell| {
+        owner
+            .capture(&handle, "snapshot", Duration::from_secs(2), 8192)
+            .await
+            .unwrap()
+    };
+    let first = read(&ports).await;
+    assert_eq!(first.stdout, "answer\n");
+    assert_eq!(first.stderr, "warning\n");
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(20)).await;
+    tokio::time::resume();
+    read(&logs).await;
+    read(&ports).await;
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(12)).await;
+    tokio::time::resume();
+    let last = read(&ports).await;
+    assert_eq!(last.stdout, "answer\n");
+    let channels = counts.payload_channels.lock().unwrap().clone();
+    assert_ne!(channels[0], channels[1]);
+    assert_eq!(
+        channels,
+        [channels[0], channels[1], channels[0], channels[0]]
+    );
+    assert_eq!(&*counts.stdin.lock().unwrap(), b"2\ryes\r2\ryes\r");
+    drop(logs);
+    counts.wait_for_close(channels[1]).await;
+    ports.set_idle_timeout(Duration::from_secs(15));
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(16)).await;
+    tokio::time::resume();
+    counts.wait_for_close(channels[0]).await;
+    read(&ports).await;
+    assert_ne!(counts.payload_channels.lock().unwrap()[4], channels[0]);
+    assert_eq!(&*counts.stdin.lock().unwrap(), b"2\ryes\r2\ryes\r2\ryes\r");
+    let previous = counts.payload_channels.lock().unwrap()[4];
+    let (replacement, other, other_server) = fixture(Mode::LoginShell).await;
+    // Keep the old transport live so disconnection cannot masquerade as channel cleanup.
+    let old_transport = handle.physical::<PooledSshConnection>().unwrap();
+    handle.set_physical(replacement.physical::<PooledSshConnection>().unwrap());
+    assert_eq!(handle.remote_env(), None);
+    handle.set_remote_env(replacement.remote_env().unwrap());
+    read(&ports).await;
+    counts.wait_for_close(previous).await;
+    drop(old_transport);
+    assert_eq!(counts.payloads.load(Ordering::SeqCst), 5);
+    assert_eq!(other.payloads.load(Ordering::SeqCst), 1);
+    assert_eq!(&*other.stdin.lock().unwrap(), b"2\ryes\r");
+    drop(ports);
+    handle.clear_physical().await;
+    replacement.clear_physical().await;
+    other_server.abort();
+    server.abort();
+}
+
+#[tokio::test]
+async fn snapshot_cancel_and_timeout_close_the_pty_without_replaying_the_command() {
+    let (handle, counts, server) = fixture(Mode::LoginPty).await;
+    let shell = SshSnapshotShell::new(Duration::from_secs(30));
+    let timeout = Duration::from_secs(1);
+    let mut report = SshSnapshotDiagnostics::default();
+    let output = handle
+        .capture_snapshot_observed(Some(&shell), "snapshot", timeout, 8192, &mut report)
+        .await
+        .unwrap();
+    assert_eq!(output.stdout, "answer\nwarning\n");
+    assert_eq!(report.channel, Some(SshCommandChannel::PtyShell));
+    assert!(
+        report.attempts.is_empty(),
+        "a successful fallback clears the failed alternatives"
+    );
+    tokio::select! {
+        _ = counts.selected.notified() => {}
+        _ = shell.capture(&handle, "withhold-response", timeout, 8192) => panic!("expected a pending command"),
+    }
+    let cancelled = counts.payload_channels.lock().unwrap()[0];
+    counts.wait_for_close(cancelled).await;
+    assert!(matches!(
+        handle
+            .capture_snapshot_observed(
+                Some(&shell),
+                "withhold-response",
+                timeout,
+                8192,
+                &mut report
+            )
+            .await,
+        Err(SshTransportError::CommandOutcomeUnknown)
+    ));
+    assert_eq!(
+        (report.channel, report.failure),
+        (
+            Some(SshCommandChannel::PtyShell),
+            Some(crate::RemoteEnvFailure::Timeout)
+        )
+    );
+    let channels = counts.payload_channels.lock().unwrap().clone();
+    assert_eq!(channels, [cancelled, cancelled, channels[2]]);
+    assert_ne!(channels[2], cancelled);
+    counts.wait_for_close(channels[2]).await;
+    assert_eq!(
+        handle.ensure_command_channel().await.unwrap(),
+        SshCommandChannel::PtyShell
+    );
+    assert_eq!(counts.probes.load(Ordering::SeqCst), 0);
+    assert_eq!(counts.shells.load(Ordering::SeqCst), 3);
+    handle.clear_physical().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn shell_login_waits_for_progress_and_only_retries_the_marker() {
+    let (handle, counts, server) = fixture(Mode::Connecting).await;
+    let mut report = ProbeCapture::default();
+    let pooled = handle.sampling_transport().unwrap();
+    let opened = handle.open_command_shell(
+        &pooled,
+        "initialize\n",
+        false,
+        Duration::from_secs(2),
+        None,
+        &mut report,
+    );
+    let gateway = async {
+        counts.selected.notified().await;
+        let (peer, id) = counts.progress.lock().unwrap().take().unwrap();
+        for n in 1..=4 {
+            peer.data(id, format!("\rConnecting {n}").into_bytes())
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        }
+        // A fixed one-second delay would already have sent a command.
+        assert_eq!(&*counts.stdin.lock().unwrap(), b"2\ryes\r");
+        peer.data(id, b"\r\x1b[2Kready$ ".to_vec()).await.unwrap();
+    };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(13), async {
+        tokio::join!(opened, gateway)
+    })
+    .await
+    .unwrap();
+    assert!(matches!(
+        result,
+        Err(SshTransportError::ShellReadiness(
+            crate::RemoteEnvFailure::Timeout
+        ))
+    ));
+    assert_eq!(report.stage, crate::RemoteEnvStage::WaitForShell);
+    // Neither the selected account nor the initialization script may be replayed.
+    {
+        let sent = counts.stdin.lock().unwrap();
+        let commands = std::str::from_utf8(&sent)
+            .unwrap()
+            .strip_prefix("2\ryes\r")
+            .unwrap();
+        let marker = commands.lines().next().unwrap();
+        assert!(marker.starts_with("echo __OXIDE_PROBE_"));
+        assert_eq!(commands, format!("{marker}\n").repeat(3));
+    }
+    handle.clear_physical().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn shell_login_continuous_output_times_out_without_sending_commands() {
+    let (handle, counts, server) = fixture(Mode::Connecting).await;
+    let mut report = ProbeCapture::default();
+    let pooled = handle.sampling_transport().unwrap();
+    let opened =
+        handle.open_command_shell(&pooled, "", true, Duration::from_secs(2), None, &mut report);
+    let start = Instant::now();
+    let result = tokio::time::timeout(Duration::from_secs(18), async {
+        tokio::select! {
+            result = opened => result,
+            _ = async {
+                counts.selected.notified().await;
+                let (peer, id) = counts.progress.lock().unwrap().take().unwrap();
+                let mut ticks = 0;
+                loop {
+                    ticks += 1;
+                    peer.extended_data(id, 1, format!("\rConnecting {ticks} token=private-example").into_bytes()).await.unwrap();
+                    tokio::time::sleep(Duration::from_millis(400)).await;
+                }
+            } => unreachable!()
+        }
+    }).await.unwrap();
+    assert!(matches!(
+        result,
+        Err(SshTransportError::ShellReadiness(
+            crate::RemoteEnvFailure::Timeout
+        ))
+    ));
+    let failure = report.finish();
+    assert_eq!(failure.stage, crate::RemoteEnvStage::WaitForStableOutput);
+    assert!(
+        start.elapsed() >= Duration::from_secs(15),
+        "the short channel-open timeout must not cut settling short"
+    );
+    let progress = failure
+        .last_line()
+        .unwrap()
+        .strip_prefix("Connecting ")
+        .unwrap()
+        .strip_suffix(" token=[REDACTED]")
+        .unwrap();
+    assert!(
+        progress.parse::<usize>().unwrap() > 1,
+        "show the updated progress, not the first line"
+    );
+    assert_eq!(&*counts.stdin.lock().unwrap(), b"2\ryes\r");
+    handle.clear_physical().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn shell_login_stops_before_credentials_and_reports_the_blocked_step() {
+    use crate::{RemoteEnvFailure::CredentialRequired, RemoteEnvStage::LoginAction};
+    use oxideterm_connection_monitor::{ProfilerFailure, ProfilerRegistry, ProfilerState};
+    let (handle, counts, server) = fixture(Mode::Credential).await;
+    assert_eq!(handle.ensure_remote_env().await, None);
+    let report = handle.remote_env_diagnostics().unwrap();
+    let [(SshCommandChannel::Shell, probe)] = report.attempts.as_slice() else {
+        panic!("the credential step must stop before PTY or Exec");
+    };
+    assert_eq!(
+        (probe.stage, probe.failure),
+        (LoginAction(2), CredentialRequired)
+    );
+    assert_eq!(
+        handle.command_channel_state(),
+        CommandChannelState::NeedsConfirmation
+    );
+
+    assert!(matches!(
+        handle.ensure_command_channel().await,
+        Err(SshTransportError::LoginAction(CredentialRequired))
+    ));
+    let attempts = handle.command_channel_failures();
+    let methods: Vec<_> = attempts
+        .iter()
+        .map(|(channel, probe)| (*channel, probe.stage))
+        .collect();
+    assert_eq!(methods, [(SshCommandChannel::Shell, LoginAction(2))]);
+
+    let shell = SshSnapshotShell::new(Duration::from_secs(30));
+    let mut snapshot = SshSnapshotDiagnostics::default();
+    assert!(matches!(
+        handle
+            .capture_snapshot_observed(
+                Some(&shell),
+                "snapshot",
+                Duration::from_secs(1),
+                8192,
+                &mut snapshot
+            )
+            .await,
+        Err(SshTransportError::LoginAction(CredentialRequired))
+    ));
+    assert_eq!(
+        snapshot
+            .attempts
+            .iter()
+            .map(|(channel, probe)| (*channel, probe.stage))
+            .collect::<Vec<_>>(),
+        methods,
+    );
+    assert_eq!(snapshot.attempts[0].1.failure, CredentialRequired);
+    assert_eq!(counts.payloads.load(Ordering::SeqCst), 0);
+
+    let diagnostics = crate::SshSamplerDiagnostics::default();
+    let profiler = ProfilerRegistry::new();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    // Count exactly one sampler here. The default container worker races the
+    // metrics worker on an independent shell and can publish the first update.
+    profiler.start_with_sampler_on_config(
+        "profile",
+        diagnostics.sampler(handle.clone()),
+        "Linux",
+        oxideterm_connection_monitor::ResourceSamplingConfig {
+            containers: false,
+            ..Default::default()
+        },
+        Some(tx),
+        tokio::runtime::Handle::current(),
+    );
+    tokio::time::timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        profiler.failure("profile"),
+        Some(ProfilerFailure::CredentialRequired)
+    );
+    assert_eq!(profiler.state("profile"), Some(ProfilerState::Degraded));
+    let report = diagnostics.failure().unwrap();
+    assert_eq!(
+        report
+            .attempts
+            .iter()
+            .map(|(channel, probe)| (*channel, probe.stage, probe.failure))
+            .collect::<Vec<_>>(),
+        [(SshCommandChannel::Shell, LoginAction(2), CredentialRequired)]
+    );
+    profiler.stop("profile");
+    // A round trip guarantees that previously queued SSH writes reached the peer.
+    let channel = handle.open_session_channel().await.unwrap();
+    assert_eq!(&*counts.stdin.lock().unwrap(), b"2\r");
+    assert_eq!(counts.probes.load(Ordering::SeqCst), 0);
+    channel.close().await.unwrap();
+    handle.clear_physical().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn shell_login_requires_fresh_prompts_and_reports_each_timeout() {
+    let (handle, counts, server) = fixture(Mode::ChangedMenu).await;
+    assert!(matches!(
+        handle.ensure_command_channel().await,
+        Err(SshTransportError::CommandChannelUnavailable)
+    ));
+    let attempts = handle.command_channel_failures();
+    let stages: Vec<_> = attempts
+        .iter()
+        .map(|(channel, probe)| (*channel, probe.stage, probe.failure, probe.last_line()))
+        .collect();
+    assert_eq!(
+        stages,
+        [SshCommandChannel::Shell, SshCommandChannel::PtyShell].map(|channel| (
+            channel,
+            crate::RemoteEnvStage::LoginAction(2),
+            crate::RemoteEnvFailure::Timeout,
+            Some("New menu token=[REDACTED]")
+        ))
+    );
+    assert_eq!(&*counts.stdin.lock().unwrap(), b"2\r2\r");
+    let mut echo = ProbeCapture::default();
+    echo.observe(&ChannelMsg::Data {
+        data: b"2Next prompt> ".to_vec().into(),
+    });
+    let mut echo = echo.finish();
+    echo.redact_login_echo(handle.config().shell_login.as_ref().unwrap());
+    assert_eq!(echo.last_line(), Some("•Next prompt>"));
+    handle.clear_physical().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn channel_selection_requires_real_probe_output_and_reuses_physical_cache() {
     for (mode, expected) in [
         (Mode::Exec, SshCommandChannel::Exec),
         (Mode::Shell, SshCommandChannel::Shell),
@@ -430,14 +1468,14 @@ async fn ide_channel_selection_requires_real_probe_output_and_reuses_physical_ca
         (Mode::WrongExec, SshCommandChannel::Shell),
     ] {
         let (handle, counts, server) = fixture(mode).await;
-        assert_eq!(handle.select_command_channel().await.unwrap(), expected);
-        assert_eq!(handle.select_command_channel().await.unwrap(), expected);
+        assert_eq!(handle.ensure_command_channel().await.unwrap(), expected);
+        assert_eq!(handle.ensure_command_channel().await.unwrap(), expected);
         assert_eq!(counts.probes.load(Ordering::SeqCst), 1);
         assert_eq!(counts.payloads.load(Ordering::SeqCst), 0);
         assert_eq!(counts.authentications.load(Ordering::SeqCst), 1);
         handle.clear_physical().await;
         assert!(matches!(
-            handle.select_command_channel().await,
+            handle.ensure_command_channel().await,
             Err(SshTransportError::ConnectionFailed(_))
         ));
         server.abort();
@@ -520,6 +1558,8 @@ async fn command_cache_is_discarded_when_physical_transport_is_replaced() {
     );
     let (replacement, replacement_counts, replacement_server) = fixture(Mode::Pty).await;
     handle.set_physical(replacement.physical::<PooledSshConnection>().unwrap());
+    assert_eq!(handle.command_channel_state(), CommandChannelState::Unknown);
+    handle.set_remote_env(replacement.remote_env().unwrap());
     assert_eq!(
         handle
             .execute_command("business-command", Duration::from_secs(2), 8192)

@@ -328,7 +328,7 @@ pub struct HostProcessActionRun {
 
 pub struct HostProcessActionDelivery {
     pub request: HostProcessActionRun,
-    pub result: Result<bool, ()>,
+    pub result: Result<bool, HostCaptureFailure>,
 }
 
 pub struct HostProcessActionsState {
@@ -355,7 +355,7 @@ pub struct HostDockerActionRequest {
 
 pub struct HostDockerActionDelivery {
     pub request: Arc<HostDockerActionRequest>,
-    pub result: Result<bool, ()>,
+    pub result: Result<bool, HostCaptureFailure>,
 }
 
 #[derive(PartialEq)]
@@ -417,11 +417,13 @@ pub struct HostServiceActionRequest {
 
 pub struct HostServiceActionDelivery {
     pub request: HostServiceActionRequest,
-    pub result: Result<bool, ()>,
+    pub result: Result<bool, HostCaptureFailure>,
 }
 
 #[derive(Clone, Eq, PartialEq)]
 pub struct HostServiceLogsRequest {
+    // Closing and reopening the same service must reject the previous capture.
+    pub generation: u64,
     pub connection_id: String,
     pub service_id: String,
     pub description: String,
@@ -451,6 +453,7 @@ pub struct HostServicesState {
     pub snapshot_in_flight: bool,
     pub pending_confirm: Option<HostToolConfirmState<HostServiceActionRequest>>,
     pub action_running: Option<HostServiceActionRequest>,
+    pub(crate) logs_generation: u64,
     pub logs_dialog: Option<HostServiceLogsDialog>,
 }
 
@@ -464,6 +467,7 @@ impl HostServicesState {
             snapshot_in_flight: false,
             pending_confirm: None,
             action_running: None,
+            logs_generation: 0,
             logs_dialog: None,
         }
     }
@@ -601,7 +605,7 @@ pub struct HostRedisMutationRequest {
 
 pub struct HostRedisMutationDelivery {
     pub request: HostRedisMutationRequest,
-    pub result: Result<HostSecretCommandOutput, ()>,
+    pub result: Result<HostSecretCommandOutput, HostCaptureFailure>,
 }
 
 pub struct HostRedisValueDialog {
@@ -717,7 +721,7 @@ pub struct HostRedisCreateKeyRequest {
 
 pub struct HostRedisCreateKeyDelivery {
     pub request: HostRedisCreateKeyRequest,
-    pub result: Result<HostSecretCommandOutput, ()>,
+    pub result: Result<HostSecretCommandOutput, HostCaptureFailure>,
 }
 
 pub struct HostRedisSetValueDialog {
@@ -762,7 +766,7 @@ pub struct HostRedisSetValueRequest {
 
 pub struct HostRedisSetValueDelivery {
     pub request: HostRedisSetValueRequest,
-    pub result: Result<HostSecretCommandOutput, ()>,
+    pub result: Result<HostSecretCommandOutput, HostCaptureFailure>,
 }
 
 pub struct HostRedisState {
@@ -929,7 +933,7 @@ pub struct HostContainerConfirmRequest {
 
 pub struct HostContainerConfirmDelivery {
     pub request: HostContainerConfirmRequest,
-    pub result: Result<HostCommandOutput, ()>,
+    pub result: Result<HostCommandOutput, HostCaptureFailure>,
 }
 
 /// Text-input dialogs for the container tool. Free-form arguments stay raw by
@@ -987,7 +991,7 @@ pub struct HostContainerInputDialog {
     pub run: HostContainerRunParams,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Eq, PartialEq)]
 pub enum HostContainerCaptureKind {
     /// Engine detection; also refreshes the instance switcher.
     Discovery,
@@ -998,6 +1002,8 @@ pub enum HostContainerCaptureKind {
     Registries,
     /// Read-only output rendered in the shared text dialog.
     Text {
+        // A queued reply can outlive the dialog even when the same capture is reopened.
+        generation: u64,
         capture: oxideterm_connection_monitor::container::ContainerCapture,
         title: String,
     },
@@ -1153,9 +1159,8 @@ impl HostContainerState {
         self.text_dialog_generation
     }
 
-    /// Closes the capture dialog and cancels its request. The spawn itself
-    /// cannot be aborted, so the epoch bump is what makes its delivery inert.
-    /// Returns whether a dialog was open.
+    /// A reply may already be queued when the task is aborted. Retire its
+    /// generation even if the dialog has already been removed.
     pub fn invalidate_container_text_dialog(&mut self) -> bool {
         self.text_dialog_generation = self.text_dialog_generation.wrapping_add(1);
         self.text_dialog_running = None;
@@ -1315,7 +1320,7 @@ pub struct HostTmuxActionRun {
 
 pub struct HostTmuxActionDelivery {
     pub request: HostTmuxActionRun,
-    pub result: Result<bool, ()>,
+    pub result: Result<bool, HostCaptureFailure>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1328,9 +1333,11 @@ pub struct HostPortSnapshotRequest {
 pub struct HostPortSnapshotDelivery {
     pub request: HostPortSnapshotRequest,
     pub result: Result<HostCommandOutput, ()>,
+    pub(crate) details: crate::health::snapshot::SnapshotDetails,
 }
 
 pub struct HostPortsState {
+    pub(crate) details: crate::health::snapshot::SnapshotDetails,
     pub filter: PortFilter,
     pub expanded_index: Option<usize>,
     pub snapshot_connection_id: Option<String>,
@@ -1344,6 +1351,7 @@ pub struct HostPortsState {
 impl HostPortsState {
     pub fn new() -> Self {
         Self {
+            details: Default::default(),
             filter: PortFilter::All,
             expanded_index: None,
             snapshot_connection_id: None,
@@ -1370,9 +1378,11 @@ pub struct HostScheduleSnapshotRequest {
 pub struct HostScheduleSnapshotDelivery {
     pub request: HostScheduleSnapshotRequest,
     pub result: Result<HostCommandOutput, ()>,
+    pub(crate) details: crate::health::snapshot::SnapshotDetails,
 }
 
 pub struct HostSchedulesState {
+    pub(crate) details: crate::health::snapshot::SnapshotDetails,
     pub filter: ScheduledTaskFilter,
     pub expanded_index: Option<usize>,
     pub snapshot_connection_id: Option<String>,
@@ -1383,12 +1393,14 @@ pub struct HostSchedulesState {
     pub list_cache: RefCell<VirtualListSignatureCache>,
     pub pending_confirm: Option<HostToolConfirmState<HostScheduleActionRequest>>,
     pub action_running: Option<HostScheduleActionRequest>,
+    pub(crate) logs_generation: u64,
     pub logs_dialog: Option<HostScheduleLogsDialog>,
 }
 
 impl HostSchedulesState {
     pub fn new() -> Self {
         Self {
+            details: Default::default(),
             filter: ScheduledTaskFilter::All,
             expanded_index: None,
             snapshot_connection_id: None,
@@ -1403,6 +1415,7 @@ impl HostSchedulesState {
             list_cache: RefCell::new(VirtualListSignatureCache::default()),
             pending_confirm: None,
             action_running: None,
+            logs_generation: 0,
             logs_dialog: None,
         }
     }
@@ -1436,6 +1449,7 @@ pub struct HostPackageUninstallRequest {
 }
 
 pub struct HostPackagesState {
+    pub(crate) details: crate::health::snapshot::SnapshotDetails,
     pub filter: PackageFilter,
     pub expanded_index: Option<usize>,
     pub pending_confirm: Option<HostToolConfirmState<HostPackageUninstallRequest>>,
@@ -1450,6 +1464,7 @@ pub struct HostPackagesState {
 impl HostPackagesState {
     pub fn new() -> Self {
         Self {
+            details: Default::default(),
             filter: PackageFilter::All,
             expanded_index: None,
             pending_confirm: None,
@@ -1478,11 +1493,13 @@ pub struct HostScheduleActionRequest {
 
 pub struct HostScheduleActionDelivery {
     pub request: HostScheduleActionRequest,
-    pub result: Result<bool, ()>,
+    pub result: Result<bool, HostCaptureFailure>,
 }
 
 #[derive(Clone, Eq, PartialEq)]
 pub struct HostScheduleLogsRequest {
+    // The same task can be reopened while the previous capture is in flight.
+    pub generation: u64,
     pub connection_id: String,
     // Keep sampled commands out of asynchronous deliveries; logs need only
     // the public task identity used by the dialog and follow action.
@@ -1758,7 +1775,7 @@ pub struct MuxActionRun {
 pub struct MuxActionDelivery {
     pub request: MuxActionRun,
     // Action output is reduced to a success bit before it crosses delivery.
-    pub result: Result<bool, ()>,
+    pub result: Result<bool, HostCaptureFailure>,
 }
 
 #[derive(Clone, Eq, PartialEq)]
@@ -1891,17 +1908,21 @@ impl HostToolsVisibility {
 #[derive(Clone, Default)]
 pub struct HostToolsMessages {
     pub service_connection_missing: String,
-    pub service_action_failed: String,
-    pub log_unknown_error: String,
-    pub port_unknown_error: String,
-    pub filesystem_unknown_error: String,
-    pub package_unknown_error: String,
-    pub schedule_unknown_error: String,
-    pub tmux_unknown_error: String,
+    pub service_load_failed: String,
+    pub log_load_failed: String,
+    pub port_load_failed: String,
+    pub filesystem_load_failed: String,
+    pub package_load_failed: String,
+    pub schedule_load_failed: String,
+    pub tmux_load_failed: String,
     pub tmux_unavailable: String,
     pub local_connection_label: String,
     pub redis_connection_missing: String,
     pub redis_probe_failed: String,
+    pub redis_keys_failed: String,
+    pub redis_read_failed: String,
+    pub redis_permission_denied: String,
+    pub input_not_sent: String,
     pub redis_key_action_failed: String,
     pub redis_rename_invalid: String,
     pub redis_auth_required: String,
@@ -1925,21 +1946,25 @@ pub struct HostToolsMessages {
 impl HostToolsMessages {
     pub fn from_i18n(i18n: &I18n) -> Self {
         Self {
-            service_connection_missing: i18n.t("sidebar.host_services.toast.connection_missing"),
-            service_action_failed: i18n.t("sidebar.host_services.toast.action_failed"),
-            log_unknown_error: i18n.t("sidebar.host_logs.toast.unknown_error"),
-            port_unknown_error: i18n.t("sidebar.host_ports.toast.unknown_error"),
-            filesystem_unknown_error: i18n.t("sidebar.host_filesystems.toast.unknown_error"),
-            package_unknown_error: i18n.t("sidebar.host_packages.toast.unknown_error"),
-            schedule_unknown_error: i18n.t("sidebar.host_schedules.toast.unknown_error"),
-            tmux_unknown_error: i18n.t("sidebar.host_tmux.toast.unknown_error"),
+            service_connection_missing: i18n.t("sidebar.host_tools_polling.connection_missing"),
+            service_load_failed: i18n.t("sidebar.host_services.error"),
+            log_load_failed: i18n.t("sidebar.host_logs.error"),
+            port_load_failed: i18n.t("sidebar.host_ports.error"),
+            filesystem_load_failed: i18n.t("sidebar.host_filesystems.error"),
+            package_load_failed: i18n.t("sidebar.host_packages.error"),
+            schedule_load_failed: i18n.t("sidebar.host_schedules.error"),
+            tmux_load_failed: i18n.t("sidebar.host_tmux.error"),
             tmux_unavailable: i18n.t("sidebar.host_tmux.unavailable"),
             local_connection_label: i18n.t("sidebar.host_connection.local_machine"),
-            redis_connection_missing: i18n.t("sidebar.host_redis.toast.connection_missing"),
-            redis_probe_failed: i18n.t("sidebar.host_redis.toast.probe_failed"),
-            // Consumers wrap this text into their own notice, so the fallback
-            // must not carry the notice's own prefix or a placeholder.
-            redis_key_action_failed: i18n.t("sidebar.host_redis.toast.action_failed"),
+            redis_connection_missing: i18n.t("sidebar.host_tools_polling.connection_missing"),
+            redis_probe_failed: i18n.t("sidebar.host_redis.error"),
+            redis_keys_failed: i18n.t("sidebar.host_redis.keys_failed"),
+            redis_read_failed: i18n.t("sidebar.host_redis.read_failed"),
+            redis_permission_denied: i18n.t("sidebar.host_redis.permission_denied"),
+            input_not_sent: i18n.t("sidebar.host_tools_polling.input_not_sent"),
+            redis_key_action_failed: i18n
+                .t("sidebar.host_tools_polling.action_failed")
+                .replace("{{tool}}", &i18n.t(ContextSidebarTool::Redis.label_key())),
             redis_rename_invalid: i18n.t("sidebar.host_redis.rename.invalid"),
             redis_auth_required: i18n.t("sidebar.host_redis.auth_required"),
             redis_key_missing: i18n.t("sidebar.host_redis.value.ttl_missing"),
@@ -1954,7 +1979,7 @@ impl HostToolsMessages {
             redis_create_key_invalid_score: i18n.t("sidebar.host_redis.create_key.invalid_score"),
             container_capture_failed: i18n.t("sidebar.host_container.captures.failed"),
             container_terminal_opened: i18n.t("sidebar.host_container.toast.terminal_opened"),
-            container_terminal_missing: i18n.t("sidebar.host_container.toast.terminal_missing"),
+            container_terminal_missing: i18n.t("sidebar.host_tools_polling.terminal_failed"),
         }
     }
 }

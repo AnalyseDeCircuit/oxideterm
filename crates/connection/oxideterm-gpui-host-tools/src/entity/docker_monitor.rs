@@ -107,10 +107,6 @@ impl HostToolsEntity {
         ) else {
             return;
         };
-        let node = host
-            .router()
-            .and_then(|router| router.node_id_for_connection(&owner.0));
-        let dedicated = host.dedicated_sampler(node);
         let transport = owner.1.clone();
         let instructions = i18n.t("sidebar.host_container.sudo.prompt");
         let password = i18n.t("sidebar.host_container.sudo.password");
@@ -130,7 +126,6 @@ impl HostToolsEntity {
                 let result = DockerMonitor::open(
                     handle,
                     transport,
-                    dedicated,
                     handler.as_ref(),
                     instructions,
                     password,

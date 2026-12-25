@@ -12,6 +12,7 @@
 | 页面、对话框或共用控件 | [GPUI 产品界面](gpui-product-ui.md) |
 | IDE 文件操作或插件提供的能力 | [IDE 文件工作流](gpui-product-ui.md#ide-文件工作流) · [插件发现与已安装插件的生命周期](gpui-product-ui.md#插件发现与已安装插件的生命周期) |
 | SSH 节点复用、跳板、重连、SFTP 或转发的使用方，以及标签页与窗格的生命周期 | [运行时所有权](runtime-ownership.md) · [页面与窗格挂载](runtime-ownership.md#页面窗格与窗口挂载) |
+| 远端命令执行、登录动作、通道回退或 Shell 复用 | [SSH 命令通道](ssh-command-channels.md) |
 | RDP、VNC、SPICE、已安装的辅助程序、输入、剪贴板或 PCM 音频 | [远程桌面](remote-desktop.md) |
 | 容器引擎或 Redis，包括本地和 SSH 执行目标 | [主机工具](host-tools.md) |
 | AI 父级与子级运行、ACP 或 Public MCP 服务 | [OxideSens 智能体与 Public MCP](ai-agents.md) |

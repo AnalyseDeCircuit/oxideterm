@@ -13,6 +13,7 @@ oxideterm-settings.workspace = true
 oxideterm-sftp.workspace = true
 oxideterm-ssh.workspace = true
 oxideterm-terminal.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 chrono.workspace = true

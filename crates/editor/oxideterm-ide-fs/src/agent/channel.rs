@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use oxideterm_ssh::SshCommandChannel;
+#[cfg(test)]
+use oxideterm_ssh::{RemoteEnvFailure, RemoteEnvStage};
 use zeroize::Zeroizing;
 
 /// Only the selected existing terminal has restoration duties toward an interactive parent.
@@ -13,19 +16,20 @@ pub(super) enum IdeChannel {
 pub(super) struct DedicatedIdeChannel {
     channel: Option<russh::Channel<russh::client::Msg>>,
     token: String,
-    pty: bool,
-    exec: bool,
+    kind: SshCommandChannel,
     restored: bool,
     tail: Zeroizing<Vec<u8>>,
     _owner: Arc<BoundNodeOwner>,
+    runtime: tokio::runtime::Handle,
 }
 
 impl Drop for DedicatedIdeChannel {
     fn drop(&mut self) {
         if let Some(channel) = self.channel.take() {
             let owner = self._owner.clone();
-            // Cleanup retains only this IDE consumer until its channel has closed.
-            tokio::spawn(async move {
+            // A picker can drop its prepared channel on the UI thread. Retain the
+            // consumer until bounded cleanup completes on the original runtime.
+            self.runtime.spawn(async move {
                 let _owner = owner;
                 let _ = tokio::time::timeout(Duration::from_secs(5), channel.close()).await;
             });
@@ -43,11 +47,17 @@ impl IdeChannel {
     pub(super) fn with_pty(&self) -> bool {
         match self {
             Self::Terminal(_) => true,
-            Self::Dedicated(c) => c.pty,
+            Self::Dedicated(c) => c.kind == SshCommandChannel::PtyShell,
+        }
+    }
+    pub(super) fn dedicated_kind(&self) -> Option<SshCommandChannel> {
+        match self {
+            Self::Terminal(_) => None,
+            Self::Dedicated(c) => Some(c.kind),
         }
     }
     pub(super) fn is_ssh_shell(&self) -> bool {
-        matches!(self, Self::Dedicated(c) if !c.exec)
+        matches!(self, Self::Dedicated(c) if c.kind != SshCommandChannel::Exec)
     }
     pub(super) async fn write(&self, bytes: &[u8]) -> anyhow::Result<()> {
         self.write_with_timeout(bytes, Duration::from_secs(5)).await
@@ -81,7 +91,8 @@ impl IdeChannel {
                     if c.restored {
                         return None;
                     }
-                    match c.channel.as_mut()?.wait().await? {
+                    let message = c.channel.as_mut()?.wait().await?;
+                    match message {
                         ChannelMsg::Data { data } => {
                             c.tail.extend_from_slice(&data);
                             if memchr::memmem::find(&c.tail, marker.as_bytes()).is_some() {
@@ -137,93 +148,33 @@ impl IdeChannel {
     }
 
     pub(super) async fn open(
-        fs: &NodeAgentIdeFileSystem,
-        node: &NodeId,
-    ) -> Result<Self, AgentError> {
-        let resolved = fs.acquire_ide_connection(node).await?;
-        let selected = resolved.handle.select_command_channel().await
-            .map_err(|_| AgentError::StartFailed("SSH channel unavailable; complete interactive login in a terminal and use the current terminal".into()))?;
-        let exec = selected == oxideterm_ssh::SshCommandChannel::Exec;
-        let mode = match selected {
-            oxideterm_ssh::SshCommandChannel::Exec => None,
-            oxideterm_ssh::SshCommandChannel::Shell => Some(false),
-            oxideterm_ssh::SshCommandChannel::PtyShell => Some(true),
-        };
-        let attempt = async {
-            let channel = resolved
-                .handle
-                .open_session_channel()
+        handle: &SshConnectionHandle,
+        owner: Arc<BoundNodeOwner>,
+    ) -> Result<Self, IdeBindError> {
+        let mut failures = Vec::new();
+        let (kind, channel, token) =
+            handle
+                .open_command_stream(&mut failures)
                 .await
-                .map_err(|_| AgentError::ChannelClosed)?;
-            let pty = mode == Some(true);
-            let mut stream = Self::Dedicated(DedicatedIdeChannel {
-                channel: Some(channel),
-                token: uuid::Uuid::new_v4().simple().to_string(),
-                pty,
-                exec,
-                restored: false,
-                tail: Zeroizing::new(Vec::new()),
-                _owner: fs.scope.clone().ok_or(AgentError::ChannelClosed)?,
-            });
-            let Self::Dedicated(c) = &mut stream else {
-                unreachable!()
-            };
-            let channel = c.channel.as_ref().ok_or(AgentError::ChannelClosed)?;
-            if mode.is_none() {
-                channel
-                    .exec(true, "/bin/sh")
-                    .await
-                    .map_err(|_| AgentError::ChannelClosed)?;
-            } else {
-                if pty {
-                    channel
-                        .request_pty(
-                            true,
-                            "xterm",
-                            120,
-                            40,
-                            0,
-                            0,
-                            &[(russh::Pty::ECHO, 0), (russh::Pty::ICANON, 0)],
-                        )
-                        .await
-                        .map_err(|_| AgentError::ChannelClosed)?;
-                }
-                channel
-                    .request_shell(true)
-                    .await
-                    .map_err(|_| AgentError::ChannelClosed)?;
-            }
-            let marker = format!("\x1e{}:CHANNEL_READY\x1f", stream.token());
-            let command = format!(
-                "printf '\\036%s:CHANNEL_READY\\037\\n' '{}'{}",
-                stream.token(),
-                if pty { "\r" } else { "\n" }
-            );
-            stream
-                .write(command.as_bytes())
-                .await
-                .map_err(|_| AgentError::ChannelClosed)?;
-            let mut output = Zeroizing::new(Vec::new());
-            loop {
-                let bytes = stream.recv().await.ok_or(AgentError::ChannelClosed)?;
-                output.extend_from_slice(&bytes);
-                if memchr::memmem::find(&output, marker.as_bytes()).is_some() {
-                    return Ok(stream);
-                }
-                if output.len() > 64 * 1024 {
-                    return Err(AgentError::ChannelClosed);
-                }
-            }
-        };
-        match tokio::time::timeout(Duration::from_secs(10), attempt).await {
-            Ok(Ok(channel)) => Ok(channel),
-            _ => Err(AgentError::StartFailed(if exec {
-                "SSH exec initialization failed".into()
-            } else {
-                "SSH shell initialization failed; complete interactive login in a terminal and use the current terminal".into()
-            })),
-        }
+                .map_err(|_| IdeBindError {
+                    error: ide_error_from_agent_error(AgentError::StartFailed(
+                        "SSH command channel unavailable".into(),
+                    )),
+                    stage: if failures.is_empty() {
+                        IdeBindStage::Connect
+                    } else {
+                        IdeBindStage::ProbeChannels(failures)
+                    },
+                })?;
+        Ok(Self::Dedicated(DedicatedIdeChannel {
+            channel: Some(channel),
+            token,
+            kind,
+            restored: false,
+            tail: Zeroizing::new(Vec::new()),
+            _owner: owner,
+            runtime: tokio::runtime::Handle::current(),
+        }))
     }
 }
 

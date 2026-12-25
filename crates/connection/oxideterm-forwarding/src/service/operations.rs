@@ -370,7 +370,7 @@ impl ForwardingRuntimeService {
                 ForwardingRuntimeOperation::Stop { .. } | ForwardingRuntimeOperation::Delete { .. }
             )
         {
-            return Err("Port forwarding is disabled for this SSH node".into());
+            return Err(self.forwarding_disabled_error(&node_id));
         }
         // Configuration changes and stopping a listener must never acquire SSH.
         let manager = self.manager_for_node(&node_id);
@@ -495,7 +495,7 @@ impl ForwardingRuntimeService {
                     .enforce_forward_policy(&node_id, &manager, &rule)
                     .await?
                 {
-                    return Err("Port forwarding is disabled for this SSH node".into());
+                    return Err(self.forwarding_disabled_error(&node_id));
                 }
                 let result =
                     self.persist_started_rule(&session_id, owner_connection_id, rule.clone());
@@ -568,13 +568,13 @@ impl ForwardingRuntimeService {
         owner_connection_id: Option<&str>,
     ) -> Result<(Arc<ForwardingManager>, ConnectionConsumerLease), String> {
         if !self.allows_user_forwards(node_id) {
-            return Err("Port forwarding is disabled for this SSH node".into());
+            return Err(self.forwarding_disabled_error(node_id));
         }
         let result = self
             .acquire_forward_manager(node_id, owner_connection_id)
             .await?;
         if !self.allows_user_forwards(node_id) {
-            return Err("Port forwarding is disabled for this SSH node".into());
+            return Err(self.forwarding_disabled_error(node_id));
         }
         Ok(result)
     }
@@ -588,18 +588,8 @@ impl ForwardingRuntimeService {
             return Err(FORWARDING_SESSION_SHUTTING_DOWN.to_string());
         }
         let session_id = Self::session_id_for_node(node_id);
-        if self
-            .node_router
-            .node_runtime_snapshot(node_id)
-            .is_some_and(|snapshot| {
-                snapshot
-                    .config
-                    .ssh_channel_strategy
-                    .requires_dedicated_consumers()
-            })
-        {
-            // Forward listeners can create multiple concurrent SSH channels;
-            // a per-consumer transport cannot make that safe on one-channel appliances.
+        // Internal tunnels can bypass the user preference but still need multiple channels.
+        if self.single_channel_node(node_id) {
             return Err(self.single_channel_forwarding_error.as_ref().clone());
         }
         let _reader = self.track_forward_restore();

@@ -220,6 +220,7 @@ impl IdeSurface {
         self.reset_quick_open();
         #[cfg(not(target_family = "wasm"))]
         {
+            self.desktop.ssh_failure = None;
             self.cancel_agent_sampling();
             self.cancel_tree_transfer();
             if let Some(previous_node_id) = self.node_id.clone()
@@ -410,6 +411,7 @@ impl IdeSurface {
         let fs = self.fs.clone();
         let runtime = self.backend_runtime.clone();
         let node = snapshot.connection_id.clone();
+        self.node_id = Some(node.clone());
         self.cancel_backend_binding();
         let generation = self.generation;
         let progress = self.track_agent_install(access, cx);
@@ -435,11 +437,16 @@ impl IdeSurface {
                         this.fs = fs;
                         this.apply_reconnect_snapshot(snapshot, reconnect_node_id, cx);
                     }
-                    Err(error) => {
-                        this.load_state = IdeLoadState::Error(error.message.clone());
+                    Err(failure) => {
+                        let message = if access == oxideterm_ide_fs::RemoteAccess::Sftp {
+                            failure.error.message
+                        } else {
+                            this.backend_failure_message(access, failure)
+                        };
+                        this.load_state = IdeLoadState::Error(message.clone());
                         cx.emit(IdeSurfaceEvent::ReconnectRestoreProjectFailed {
                             reconnect_node_id,
-                            message: error.message,
+                            message,
                         });
                         cx.notify();
                     }
@@ -515,6 +522,12 @@ impl IdeSurface {
     ) {
         let node_id = node_id.into();
         let initial_path = normalize_remote_path(&initial_path.into());
+        #[cfg(not(target_family = "wasm"))]
+        if let Some((_, path)) = &mut self.desktop.access_request {
+            // A second directory request must still wait for the chosen backend.
+            *path = initial_path;
+            return;
+        }
         self.node_id = Some(node_id.clone());
         self.folder_picker.open = true;
         self.folder_picker.node_id = Some(node_id.clone());
@@ -598,6 +611,10 @@ mod lifecycle_tests {
     }
 
     fn test_surface(cx: &mut TestAppContext) -> Entity<IdeSurface> {
+        cx.new(new_surface)
+    }
+
+    fn new_surface(cx: &mut Context<IdeSurface>) -> IdeSurface {
         let router = NodeRouter::new(SshConnectionRegistry::default());
         let fs = NodeAgentIdeFileSystem::new(router, NodeAgentMode::Ask);
         let backend_runtime = Arc::new(
@@ -606,16 +623,160 @@ mod lifecycle_tests {
                 .build()
                 .expect("build IDE visibility test runtime"),
         );
-        cx.new(move |cx| {
-            IdeSurface::new(
-                fs,
-                default_tokens(),
-                IdeLabels::default(),
-                IdeRuntimeSettings::default(),
-                backend_runtime,
+        IdeSurface::new(
+            fs,
+            default_tokens(),
+            IdeLabels::default(),
+            IdeRuntimeSettings::default(),
+            backend_runtime,
+            cx,
+        )
+    }
+
+    #[gpui::test]
+    fn ide_ssh_failure_names_the_stage_before_expanding_details(cx: &mut TestAppContext) {
+        use oxideterm_ide_fs::{IdeBindError, IdeBindStage, RemoteAccess};
+        use oxideterm_ssh::{ProbeCapture, SshCommandChannel::Exec};
+
+        let (surface, cx) = cx.add_window_view(|_, cx| new_surface(cx));
+        cx.simulate_resize(gpui::size(px(420.), px(360.)));
+        surface.update(cx, |surface, cx| {
+            surface.set_labels(
+                IdeLabels::localized(&oxideterm_i18n::I18n::new(oxideterm_i18n::Locale::ZhCn)),
                 cx,
-            )
-        })
+            );
+            surface.request_backend_selection("gateway".into(), "/".into(), cx);
+        });
+        // A single unsuccessful probe must not be mistaken for a selected channel.
+        for (stage, title, hint) in [
+            (
+                IdeBindStage::ProbeChannels(vec![(Exec, ProbeCapture::default().finish())]),
+                "SSH 命令通道不可用，请重新连接服务器。",
+                "转换为 IDE",
+            ),
+            (
+                IdeBindStage::StartService(Exec),
+                "SSH 文件访问启动失败",
+                "GNU find",
+            ),
+        ] {
+            surface.update(cx, |surface, cx| {
+                let message = surface.backend_failure_message(
+                    RemoteAccess::Commands,
+                    IdeBindError {
+                        error: IdeFileError::new(IdeFileErrorKind::Unsupported, "unavailable"),
+                        stage,
+                    },
+                );
+                assert_eq!(message, title);
+                let failure = surface.desktop.ssh_failure.as_ref().unwrap();
+                assert!(failure.hint(&surface.labels).unwrap().contains(hint));
+                let details = failure.description(&surface.labels);
+                if title.starts_with("SSH 命令通道") {
+                    assert!(details.contains("「编辑连接」→「终端行为」中添加「登录动作」"));
+                    assert!(details.contains("SSH Exec · 打开通道 · 未收到输出"));
+                } else {
+                    assert!(!details.contains("登录动作"));
+                }
+                surface.last_error = Some(message);
+                cx.notify();
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let notice = cx.debug_bounds("ide-ssh-failure").unwrap();
+            let toggle = cx.debug_bounds("ide-ssh-details-toggle").unwrap();
+            assert!(notice.bottom() <= toggle.top() && toggle.bottom() <= px(360.));
+            assert!(cx.debug_bounds("ide-ssh-details").is_none());
+        }
+        surface.read_with(cx, |surface, _| {
+            let picker = |probe| {
+                surface.labels.probe_failure_text(
+                    IdeBindStage::ProbeChannels(vec![(Exec, probe)]),
+                    IdeFileErrorKind::Disconnected,
+                    true,
+                )
+            };
+            let (_, details) = picker(ProbeCapture::default().finish());
+            assert!(details.contains("检查「登录动作」的等待提示和发送内容"));
+            for mode in &surface.labels.agent_choices {
+                assert!(!details.contains(mode));
+            }
+            let mut capture = ProbeCapture::default();
+            capture.stage = oxideterm_ssh::RemoteEnvStage::LoginAction(2);
+            capture.fail(oxideterm_ssh::RemoteEnvFailure::CredentialRequired);
+            let (message, details) = picker(capture.finish());
+            assert_eq!(message, "登录动作需要确认凭据");
+            assert!(details.contains("登录动作第 2 步"));
+            assert!(!details.contains("编辑连接"));
+        });
+    }
+
+    #[gpui::test]
+    fn ide_ssh_picker_blocks_unverified_transport_without_opening_a_backend(
+        cx: &mut TestAppContext,
+    ) {
+        let registry = SshConnectionRegistry::default();
+        let router = NodeRouter::new(registry.clone());
+        let (node, handle) = bind_active_node(&registry, &router, "gateway", "jump.test");
+        let (surface, cx) = cx.add_window_view(|_, cx| new_surface(cx));
+        surface.update(cx, |surface, cx| {
+            surface.fs = NodeAgentIdeFileSystem::new(router, NodeAgentMode::Ask);
+            surface.request_backend_selection(node.0.clone(), "/project".into(), cx);
+            surface.open_remote_folder_picker_for_node(node.0.clone(), "/other", cx);
+            assert!(!surface.folder_picker.open);
+            assert_eq!(
+                surface.desktop.access_request,
+                Some((node.0.clone(), "/other".into()))
+            );
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let ssh = cx.debug_bounds("ide-access-1").unwrap();
+        cx.simulate_click(ssh.center(), gpui::Modifiers::default());
+        cx.update(|window, _| assert!(!window.has_pending_prompt()));
+        assert_eq!(ide_consumer_count(&handle, &node.0), 0);
+    }
+
+    #[gpui::test]
+    fn ide_ssh_failure_details_toggle_and_clear_on_backend_change(cx: &mut TestAppContext) {
+        use oxideterm_ide_fs::RemoteAccess;
+        let (surface, cx) = cx.add_window_view(|_, cx| new_surface(cx));
+        cx.simulate_resize(gpui::size(px(640.), px(480.)));
+        let runtime = surface.update(cx, |surface, cx| {
+            surface.request_backend_selection("missing".into(), "/".into(), cx);
+            surface.last_error = Some(surface.backend_failure_message(
+                RemoteAccess::Commands,
+                IdeFileError::new(IdeFileErrorKind::Disconnected, "missing connection").into(),
+            ));
+            surface.backend_runtime.clone()
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("ide-ssh-details").is_none());
+        for expanded in [true, false, true] {
+            let toggle = cx.debug_bounds("ide-ssh-details-toggle").unwrap();
+            cx.simulate_click(toggle.center(), gpui::Modifiers::default());
+            assert_eq!(cx.debug_bounds("ide-ssh-details").is_some(), expanded);
+        }
+        surface.read_with(cx, |surface, _| {
+            let failure = surface.desktop.ssh_failure.as_ref().unwrap();
+            assert!(
+                failure
+                    .description(&surface.labels)
+                    .contains("Acquiring SSH connection")
+            );
+        });
+        surface.update(cx, |surface, cx| {
+            surface.select_access(RemoteAccess::Sftp, cx)
+        });
+        runtime.block_on(tokio::task::yield_now());
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        surface.read_with(cx, |surface, _| {
+            assert_eq!(
+                surface.last_error.as_ref(),
+                Some(&surface.labels.sftp_unavailable)
+            );
+        });
+        assert!(cx.debug_bounds("ide-ssh-details-toggle").is_none());
+        assert!(cx.debug_bounds("ide-ssh-details").is_none());
     }
 
     #[gpui::test]
@@ -1271,25 +1432,27 @@ impl IdeSurface {
         path: String,
         cx: &mut Context<Self>,
     ) {
+        self.cancel_backend_binding();
+        self.last_error = None;
         self.node_id = Some(node.clone());
         self.desktop.access_request = Some((node, path));
-        cx.notify();
+        self.refresh_ssh_access(cx);
     }
 
     fn select_ssh_access(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.refresh_ssh_access(cx);
+        if self.ssh_access_blocked() {
+            return;
+        }
         let generation = self.generation;
-        let prompt = oxideterm_gpui_ui::choice_dialog::choice_dialog(
+        let (prompt, view) = oxideterm_gpui_ui::choice_dialog::choice_dialog_with_issue(
             self.tokens,
-            oxideterm_gpui_ui::choice_dialog::ChoiceDialog {
-                title: self.labels.access_modes[1].clone(),
-                description: Some(self.labels.agent_choice_hint.clone()),
-                choices: self.labels.agent_choices.to_vec(),
-                cancel: self.labels.cancel.clone(),
-                confirm: self.labels.confirm.clone(),
-            },
+            self.labels.ssh_access_dialog(),
+            None,
             window,
             cx,
         );
+        self.desktop.ssh_choice = Some(view);
         self.load_state = IdeLoadState::Loading;
         cx.spawn(async move |weak, cx| {
             let choice = prompt.await.unwrap_or(2);
@@ -1297,6 +1460,7 @@ impl IdeSurface {
                 if this.generation != generation || this.desktop.access_request.is_none() {
                     return;
                 }
+                this.desktop.ssh_choice = None;
                 match choice {
                     0 => this.select_access(oxideterm_ide_fs::RemoteAccess::Commands, cx),
                     1 => this.select_access(oxideterm_ide_fs::RemoteAccess::Agent, cx),
@@ -1313,17 +1477,25 @@ impl IdeSurface {
         access: oxideterm_ide_fs::RemoteAccess,
         cx: &mut Context<Self>,
     ) {
-        let Some((node, path)) = self.desktop.access_request.clone() else {
+        let Some((node, _)) = self.desktop.access_request.as_ref() else {
             return;
         };
+        let node = node.clone();
+        if access != oxideterm_ide_fs::RemoteAccess::Sftp {
+            self.refresh_ssh_access(cx);
+            if self.ssh_access_blocked() {
+                self.resume_backend_selection(cx);
+                return;
+            }
+        }
+        self.last_error = None;
         self.load_state = IdeLoadState::Loading;
         let fs = self.fs.clone();
         let runtime = self.backend_runtime.clone();
         self.cancel_backend_binding();
         let generation = self.generation;
-        let node_for_job = node.clone();
         let progress = self.track_agent_install(access, cx);
-        let job = runtime.spawn(async move { fs.bind_node(&node_for_job, access, progress).await });
+        let job = runtime.spawn(async move { fs.bind_node(&node, access, progress).await });
         self.desktop.backend_binding_abort = Some(job.abort_handle());
         cx.spawn(async move |weak, cx| {
             let result = await_ide_backend(job).await;
@@ -1343,19 +1515,15 @@ impl IdeSurface {
                                 NodeAgentMode::Enabled
                             };
                         this.fs = fs;
-                        this.desktop.access_request = None;
                         this.load_state = IdeLoadState::Empty;
-                        this.open_remote_folder_picker_for_node(node, path, cx);
+                        if let Some((node, path)) = this.desktop.access_request.take() {
+                            this.open_remote_folder_picker_for_node(node, path, cx);
+                        }
                     }
-                    Err(error) => {
+                    Err(failure) => {
                         this.load_state = IdeLoadState::Empty;
-                        this.last_error = Some(if access == oxideterm_ide_fs::RemoteAccess::Sftp {
-                            this.labels.sftp_unavailable.clone()
-                        } else if error.kind == IdeFileErrorKind::Unsupported {
-                            this.labels.backend_requirements.clone()
-                        } else {
-                            this.labels.ssh_unavailable.clone()
-                        });
+                        this.last_error = Some(this.backend_failure_message(access, failure));
+                        this.refresh_ssh_access(cx);
                         cx.notify();
                     }
                 }
@@ -1401,7 +1569,38 @@ impl IdeSurface {
         }));
         Some(sender)
     }
+    fn backend_failure_message(
+        &mut self,
+        access: oxideterm_ide_fs::RemoteAccess,
+        failure: oxideterm_ide_fs::IdeBindError,
+    ) -> String {
+        if access == oxideterm_ide_fs::RemoteAccess::Sftp {
+            return self.labels.sftp_unavailable.clone();
+        }
+        let login_configured = matches!(
+            failure.stage,
+            oxideterm_ide_fs::IdeBindStage::ProbeChannels(_)
+        ) && self
+            .node_id
+            .as_deref()
+            .and_then(|node| self.fs.ide_connection(node))
+            .is_some_and(|h| h.has_shell_login());
+        let failure = SshStartupFailure {
+            access: Some(access),
+            stage: failure.stage,
+            kind: failure.error.kind,
+            login_configured,
+            expanded: false,
+            blocked_transport: None,
+        };
+        let message = failure.title(&self.labels);
+        self.desktop.ssh_failure = Some(failure);
+        message
+    }
+
     fn cancel_backend_binding(&mut self) {
+        self.desktop.ssh_choice = None;
+        self.desktop.ssh_failure = None;
         self.desktop.agent_install_task = None;
         self.desktop.agent_install_progress = None;
         self.generation = self.generation.wrapping_add(1);

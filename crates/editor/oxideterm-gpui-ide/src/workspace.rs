@@ -15,6 +15,7 @@ use std::{
     sync::Arc,
     time::SystemTime,
 };
+mod access;
 mod shell;
 pub use shell::{ShellOpenError, ShellOpener};
 #[cfg(test)]
@@ -272,7 +273,8 @@ impl IdeWorkspaceEntity {
                 } => {
                     cx.emit(IdeWorkspaceEvent::ReconnectRestoreCompleted {
                         reconnect_node_id: NodeId::new(reconnect_node_id.clone()),
-                        result: PhaseResult::Failed,
+                        // The IDE keeps the error locally. Other consumers share a healthy node.
+                        result: PhaseResult::Skipped,
                         message: message.clone(),
                     });
                 }

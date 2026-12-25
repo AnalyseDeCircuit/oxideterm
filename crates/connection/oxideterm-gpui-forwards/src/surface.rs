@@ -174,6 +174,12 @@ impl ForwardsView {
                 self.frame().node_ready.hash(&mut hasher);
             }
             ForwardsSection::Table | ForwardsSection::RemotePorts => {
+                if matches!(section, ForwardsSection::RemotePorts) {
+                    let ports = &self.frame().ports;
+                    ports.scan_unavailable.hash(&mut hasher);
+                    ports.port_scan_failed.hash(&mut hasher);
+                    ports.detected_ports.len().hash(&mut hasher);
+                }
                 let snapshot = &self.frame().runtime;
                 snapshot.rules.len().hash(&mut hasher);
                 for rule in &snapshot.rules {

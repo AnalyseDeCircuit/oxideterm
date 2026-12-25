@@ -36,7 +36,16 @@ impl HostToolsEntity {
             render_status: &|icon, color, label, cx| {
                 let icon = match icon {
                     FilesystemStatusIcon::Drive => "lucide/hard-drive.svg",
-                    FilesystemStatusIcon::Warning => "lucide/alert-triangle.svg",
+                    FilesystemStatusIcon::Warning => {
+                        return self.render_inventory_failure(
+                            selected_id,
+                            label,
+                            tokens,
+                            i18n,
+                            selectable_text,
+                            cx,
+                        );
+                    }
                 };
                 host_tools_center_state(icon, color, label, selectable_text, cx)
             },
@@ -108,7 +117,7 @@ impl HostToolsEntity {
                     command,
                     title: i18n.t("sidebar.host_filesystems.diagnostic_title"),
                     opened_notice: i18n.t("sidebar.host_filesystems.toast.diagnostic_opened"),
-                    missing_notice: i18n.t("sidebar.host_filesystems.toast.exec_terminal_missing"),
+                    missing_notice: i18n.t("sidebar.host_tools_polling.terminal_failed"),
                 },
             )),
             cx,
@@ -135,24 +144,12 @@ impl HostToolsEntity {
             return Vec::new();
         }
         if self.host_filesystems.refresh_in_flight() {
-            return feedback
-                .should_toast()
-                .then_some(HostToolsNotice::FilesystemSnapshotAlreadyRunning)
-                .into_iter()
-                .collect();
+            return feedback.rejected(HostToolsNotice::SnapshotAlreadyRunning);
         }
         let Some(os_type) = self.connection_os_type(&connection_id) else {
-            return feedback
-                .should_toast()
-                .then_some(HostToolsNotice::FilesystemConnectionMissing)
-                .into_iter()
-                .collect();
+            return feedback.rejected(HostToolsNotice::FilesystemConnectionMissing);
         };
         let command = build_filesystem_snapshot_command(&os_type);
-        let mut notices = Vec::new();
-        if feedback.should_toast() && command.capability == FilesystemCommandCapability::Partial {
-            notices.push(HostToolsNotice::FilesystemPartialSupport { os_type });
-        }
 
         let request = FilesystemSnapshotRequest {
             connection_id,
@@ -171,14 +168,10 @@ impl HostToolsEntity {
         );
         if !spawned {
             self.host_filesystems.take_refresh(&request);
-            return feedback
-                .should_toast()
-                .then_some(HostToolsNotice::FilesystemConnectionMissing)
-                .into_iter()
-                .collect();
+            return feedback.rejected(HostToolsNotice::FilesystemConnectionMissing);
         }
         cx.notify();
-        notices
+        Vec::new()
     }
 
     pub(crate) fn finish_host_filesystems_snapshot(
@@ -217,24 +210,12 @@ impl HostToolsEntity {
             }
             Err(()) => failure_snapshot(),
         };
-        if request.notify {
-            let notice = match &snapshot.status {
-                ResourceFilesystemStatus::Available { .. } => {
-                    Some(HostToolsNotice::FilesystemSnapshotLoaded {
-                        count: snapshot.entries.len(),
-                    })
-                }
-                ResourceFilesystemStatus::Unavailable => {
-                    Some(HostToolsNotice::FilesystemUnavailable)
-                }
-                ResourceFilesystemStatus::Error { .. } => {
-                    Some(HostToolsNotice::FilesystemSnapshotFailed)
-                }
-                ResourceFilesystemStatus::Unknown => None,
-            };
-            if let Some(notice) = notice {
-                cx.emit(HostToolsEvent::ShowNotice(notice));
-            }
+        if request.notify && matches!(snapshot.status, ResourceFilesystemStatus::Available { .. }) {
+            cx.emit(HostToolsEvent::ShowNotice(
+                HostToolsNotice::FilesystemSnapshotLoaded {
+                    count: snapshot.entries.len(),
+                },
+            ));
         }
         self.host_filesystems.store_snapshot(request, snapshot);
         cx.notify();

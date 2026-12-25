@@ -132,7 +132,7 @@ impl HostToolsEntity {
             .map_or_else(|| "Unknown".into(), |env| env.os_type);
         let gpu = resource == "overview" && settings.gpu_enabled;
         let query = if resource == "containers" {
-            Query::Inventory(host.remote_sampler(route.handle, Some(node.clone())), os)
+            Query::Inventory(Arc::new(route.handle), os)
         } else {
             Query::command(resource, &os, gpu, HostCommandTarget::Ssh(route.handle))?
         };

@@ -285,10 +285,11 @@ impl WorkspaceApp {
         &mut self,
         node_id: NodeId,
         path: String,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.close_terminal_cwd_picker(cx);
-        self.open_ide_folder_picker_tab_at_path(node_id, path, cx);
+        self.open_ide_folder_picker_tab_at_path(node_id, path, window, cx);
     }
 
     pub(in crate::workspace) fn select_terminal_cwd_path(

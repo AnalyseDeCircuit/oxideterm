@@ -1,0 +1,411 @@
+use super::{REMOTE_ENV_PHASE_A_CMD, REMOTE_ENV_PHASE_B_UNIX_CMD, REMOTE_ENV_PHASE_B_WINDOWS_CMD};
+use crate::SshTransportError;
+use oxideterm_terminal_encoding::{TerminalEncoding, TerminalOutputDecoder};
+use oxideterm_terminal_engine_core::stream::{TextObserver, TextStream};
+use regex::Regex;
+use russh::ChannelMsg;
+use std::{fmt, sync::LazyLock};
+use zeroize::{Zeroize, Zeroizing};
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct RemoteEnvDiagnostics {
+    pub attempts: Vec<(crate::SshCommandChannel, RemoteEnvProbe)>,
+}
+
+#[derive(Clone, Eq, PartialEq)]
+pub struct RemoteEnvProbe {
+    pub stage: RemoteEnvStage,
+    pub failure: RemoteEnvFailure,
+    last_line: Option<Zeroizing<String>>,
+}
+
+impl RemoteEnvProbe {
+    pub fn last_line(&self) -> Option<&str> {
+        self.last_line.as_ref().map(|line| line.as_str())
+    }
+
+    pub(crate) fn redact_login_echo(&mut self, plan: &crate::login::ShellLogin) {
+        let Some(line) = &mut self.last_line else {
+            return;
+        };
+        // A gateway can echo a reply without a password label or a line break.
+        for reply in plan.text_replies() {
+            if line.contains(reply) {
+                *line = Zeroizing::new(line.replace(reply, "•"));
+            }
+        }
+    }
+}
+
+// Even sanitized remote text belongs only in the local, expanded view.
+impl fmt::Debug for RemoteEnvProbe {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RemoteEnvProbe")
+            .field("stage", &self.stage)
+            .field("failure", &self.failure)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum RemoteEnvStage {
+    #[default]
+    OpenChannel,
+    RequestPty,
+    StartShell,
+    LoginAction(usize),
+    WaitForStableOutput,
+    WaitForShell,
+    CheckCommand,
+    WaitForChannel,
+    DetectPlatform,
+    ReadEnvironment,
+}
+
+impl RemoteEnvStage {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::OpenChannel => "open_channel",
+            Self::RequestPty => "request_pty",
+            Self::StartShell => "start_shell",
+            Self::LoginAction(_) => "login_action",
+            Self::WaitForStableOutput => "wait_for_stable_output",
+            Self::WaitForShell => "wait_for_shell",
+            Self::CheckCommand => "check_command",
+            Self::WaitForChannel => "wait_for_channel",
+            Self::DetectPlatform => "detect_platform",
+            Self::ReadEnvironment => "read_environment",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RemoteEnvFailure {
+    NoOutput,
+    Unrecognized,
+    Timeout,
+    Rejected,
+    Unavailable,
+    Channel,
+    OutputLimit,
+    CredentialRequired,
+    InvalidLogin,
+    Exit(u32),
+}
+
+impl RemoteEnvFailure {
+    pub(crate) fn from_transport(error: &SshTransportError) -> Self {
+        match error {
+            SshTransportError::Timeout => Self::Timeout,
+            SshTransportError::LoginAction(failure)
+            | SshTransportError::ShellReadiness(failure) => *failure,
+            SshTransportError::CommandChannelUnavailable
+            | SshTransportError::ConnectionFailed(_) => Self::Unavailable,
+            SshTransportError::CommandRejected => Self::Rejected,
+            SshTransportError::SampleOutputLimit { .. } => Self::OutputLimit,
+            _ => Self::Channel,
+        }
+    }
+
+    pub(crate) fn blocks_shell_retry(self) -> bool {
+        matches!(self, Self::CredentialRequired | Self::InvalidLogin)
+    }
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::NoOutput => "no_output",
+            Self::Unrecognized => "unrecognized",
+            Self::Timeout => "timeout",
+            Self::Rejected => "rejected",
+            Self::Unavailable => "unavailable",
+            Self::Channel => "channel",
+            Self::OutputLimit => "output_limit",
+            Self::CredentialRequired => "credential_required",
+            Self::InvalidLogin => "invalid_login",
+            Self::Exit(_) => "exit",
+        }
+    }
+}
+
+/// Short-lived observer for SSH startup probes. Never attach to user traffic.
+#[derive(Default)]
+pub struct ProbeCapture {
+    pub stage: RemoteEnvStage,
+    encoding: TerminalEncoding,
+    pub(crate) login: Option<std::sync::Arc<crate::login::ShellLogin>>,
+    failure: Option<RemoteEnvFailure>,
+    sequence: usize,
+    stdout: Option<Box<ProbeStream>>,
+    stderr: Option<Box<ProbeStream>>,
+}
+
+impl ProbeCapture {
+    pub(crate) fn for_connection(handle: &crate::SshConnectionHandle) -> Self {
+        Self {
+            encoding: handle.config().shell_encoding,
+            // A fresh observer can inherit a shell that already sent its login replies.
+            login: handle
+                .config()
+                .shell_login
+                .clone()
+                .filter(|_| handle.has_shell_login()),
+            ..Default::default()
+        }
+    }
+
+    // A new prompt can start immediately after a reply, without any CR or LF.
+    pub(crate) fn finish_prompt(&mut self) {
+        for stream in [&mut self.stdout, &mut self.stderr].into_iter().flatten() {
+            stream.lines.commit();
+        }
+    }
+
+    pub(crate) fn begin_command(&mut self, command: &str) {
+        // The next command may use a new exec channel. Do not join its text
+        // with a partial line or an escape sequence from a previous step.
+        self.stdout = None;
+        self.stderr = None;
+        self.sequence = 0;
+        self.stage = if command == REMOTE_ENV_PHASE_A_CMD {
+            RemoteEnvStage::DetectPlatform
+        } else {
+            RemoteEnvStage::ReadEnvironment
+        };
+    }
+
+    // Keep evidence for the first failed step. The fallback command may run
+    // on a channel already closed by that failure.
+    pub(crate) fn active(&mut self) -> Option<&mut Self> {
+        self.failure.is_none().then_some(self)
+    }
+
+    pub fn observe(&mut self, message: &ChannelMsg) {
+        let (stream, data) = match message {
+            ChannelMsg::Data { data } => (&mut self.stdout, data),
+            ChannelMsg::ExtendedData { data, ext: 1 } => (&mut self.stderr, data),
+            ChannelMsg::Failure => return self.fail(RemoteEnvFailure::Rejected),
+            ChannelMsg::ExitStatus { exit_status } if *exit_status != 0 => {
+                return self.fail(RemoteEnvFailure::Exit(*exit_status));
+            }
+            _ => return,
+        };
+        if data.is_empty() {
+            return;
+        }
+        self.sequence += 1;
+        let stream = stream.get_or_insert_with(|| {
+            Box::new(ProbeStream {
+                decoder: TerminalOutputDecoder::new(
+                    self.login
+                        .as_ref()
+                        .map_or(self.encoding, |plan| plan.encoding),
+                ),
+                parser: Default::default(),
+                lines: Default::default(),
+            })
+        });
+        stream.lines.sequence = self.sequence;
+        match stream.decoder.decode_to_utf8_bytes(data) {
+            std::borrow::Cow::Borrowed(bytes) => stream.parser.advance(bytes, &mut stream.lines),
+            std::borrow::Cow::Owned(bytes) => stream
+                .parser
+                .advance(&Zeroizing::new(bytes), &mut stream.lines),
+        }
+    }
+
+    pub(crate) fn record_error(&mut self, error: &SshTransportError) {
+        self.fail(RemoteEnvFailure::from_transport(error));
+    }
+
+    pub fn fail(&mut self, failure: RemoteEnvFailure) {
+        self.failure.get_or_insert(failure);
+    }
+
+    pub(crate) fn output_failure(&self) -> RemoteEnvFailure {
+        if self.sequence == 0 {
+            RemoteEnvFailure::NoOutput
+        } else {
+            RemoteEnvFailure::Unrecognized
+        }
+    }
+
+    pub fn finish(self) -> RemoteEnvProbe {
+        let failure = self.failure.unwrap_or_else(|| self.output_failure());
+        let last_line = [self.stdout, self.stderr]
+            .into_iter()
+            .flatten()
+            .filter_map(|mut stream| {
+                // Interactive prompts usually arrive without a trailing newline.
+                stream.lines.commit();
+                stream.lines.last
+            })
+            .max_by_key(|(sequence, _)| *sequence)
+            .map(|(_, line)| redact_line(&line));
+        let mut probe = RemoteEnvProbe {
+            stage: self.stage,
+            failure,
+            last_line,
+        };
+        if let Some(plan) = self.login {
+            probe.redact_login_echo(&plan);
+        }
+        probe
+    }
+}
+
+struct ProbeStream {
+    decoder: TerminalOutputDecoder,
+    parser: TextStream,
+    lines: ProbeLines,
+}
+
+const MAX_LINE_BYTES: usize = 2048;
+
+#[derive(Default)]
+struct ProbeLines {
+    current: Zeroizing<String>,
+    skip_line: bool,
+    sequence: usize,
+    last: Option<(usize, Zeroizing<String>)>,
+}
+
+impl TextObserver for ProbeLines {
+    fn text(&mut self, text: &str, _: bool) {
+        // Never retain a suffix whose credential label may have been truncated.
+        if self.current.len() + text.len() > MAX_LINE_BYTES {
+            self.skip_line = true;
+        }
+        if !self.skip_line {
+            if self.current.is_empty() {
+                self.current.reserve(MAX_LINE_BYTES);
+            }
+            self.current.push_str(text);
+        }
+    }
+
+    fn control(&mut self, byte: u8) {
+        match byte {
+            b'\r' | b'\n' => self.commit(),
+            b'\t' => self.text(" ", true),
+            8 => {
+                self.current.pop();
+            }
+            _ => {}
+        }
+    }
+}
+
+impl ProbeLines {
+    fn commit(&mut self) {
+        self.current.retain(|c| {
+            !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        });
+        if !self.skip_line
+            && let Some(text) = useful_line(&self.current)
+        {
+            self.last = Some((self.sequence, Zeroizing::new(text.to_owned())));
+        }
+        self.current.zeroize();
+        self.skip_line = false;
+    }
+}
+
+fn useful_line(text: &str) -> Option<&str> {
+    // A PTY can echo the probe directly after an unterminated gateway prompt.
+    let mut line = text.trim();
+    const COMMANDS: [&str; 7] = [
+        "echo __OXIDE_MONITOR_READY__",
+        "echo __OXIDE_PROBE_",
+        "echo __OXIDE_READY_",
+        r"printf '\036%s:CHANNEL_READY",
+        REMOTE_ENV_PHASE_A_CMD,
+        REMOTE_ENV_PHASE_B_UNIX_CMD,
+        REMOTE_ENV_PHASE_B_WINDOWS_CMD,
+    ];
+    for command in COMMANDS {
+        if let Some((before, _)) = line.split_once(command) {
+            line = before.trim_end();
+        }
+    }
+    let marker = line.starts_with("===")
+        && line.ends_with("===")
+        && COMMANDS.iter().any(|command| command.contains(line));
+    if line.is_empty()
+        || line.contains("__OXIDE_MONITOR_READY__")
+        || line.contains("__OXIDE_PROBE_")
+        || line.contains("__OXIDE_READY_")
+        || line.contains(":CHANNEL_READY")
+        || marker
+        || line.starts_with("PLATFORM=")
+    {
+        return None;
+    }
+    Some(line)
+}
+
+fn redact_line(line: &str) -> Zeroizing<String> {
+    static EXTRA_SECRETS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?ix)
+            ((?:\b(?:bearer|passcode|otp|pin|password|passwd|passphrase|token|secret|verification\s+code)\b
+                |密码|密碼|口令|验证码|驗證碼)(?:\s*[:=：]\s*|\s+))\S.*
+            |\b[0-9]{6,8}\b|[a-z0-9_+/=-]{32,}
+        ").expect("remote prompt redaction")
+    });
+    let mut safe = oxideterm_audit::redact(line);
+    // An empty password prompt is useful for matching. Only mask an actual answer.
+    if line.ends_with(':') && safe.strip_suffix("[REDACTED]") == Some(line) {
+        safe.truncate(line.len());
+    }
+    if EXTRA_SECRETS.is_match(&safe) {
+        safe = Zeroizing::new(
+            EXTRA_SECRETS
+                .replace_all(&safe, "$1[REDACTED]")
+                .into_owned(),
+        );
+    }
+    safe
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_env_last_line_preserves_prompts_and_redacts_answers_before_display() {
+        for (input, expected) in [
+            ("Password:", "Password:"),
+            ("验证码： 123456", "验证码： [REDACTED]"),
+            (
+                "Authorization: Bearer synthetic-token",
+                "Authorization: [REDACTED]",
+            ),
+            (
+                "Select host> echo __OXIDE_MONITOR_READY__\r\n===END===\n",
+                "Select host>",
+            ),
+            ("Choose> echo __OXIDE_READY_fixture__\r\n", "Choose>"),
+            (
+                "=== Choose environment ===\x1b]0;hidden\x07",
+                "=== Choose environment ===",
+            ),
+        ] {
+            let mut probe = ProbeCapture::default();
+            probe.observe(&ChannelMsg::Data {
+                data: input.as_bytes().to_vec().into(),
+            });
+            let report = probe.finish();
+            assert_eq!(report.last_line(), Some(expected));
+        }
+
+        let mut prompt = ProbeCapture {
+            encoding: TerminalEncoding::Gbk,
+            ..Default::default()
+        };
+        for part in [b"\xd1".as_slice(), b"\xa1\xd4\xf1> "] {
+            prompt.observe(&ChannelMsg::Data {
+                data: part.to_vec().into(),
+            });
+        }
+        assert_eq!(prompt.finish().last_line(), Some("选择>"));
+    }
+}

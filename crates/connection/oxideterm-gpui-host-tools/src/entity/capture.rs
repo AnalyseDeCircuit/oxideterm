@@ -58,6 +58,12 @@ impl HostToolsEntity {
     }
 
     pub(crate) fn cancel_page_reads(&mut self, cx: &mut Context<Self>) {
+        self.page_failure = None;
+        self.pause_page_reads(cx);
+    }
+
+    // Hiding the sidebar keeps the selected page's last snapshot and explanation.
+    pub(crate) fn pause_page_reads(&mut self, cx: &mut Context<Self>) {
         self.abort_snapshot_tasks(None, None);
         self.clear_read_slots(None, cx);
     }
@@ -71,6 +77,15 @@ impl HostToolsEntity {
         use ContextSidebarTool::*;
         if tool.is_none_or(|t| t == self.active_tool()) {
             self.reliable_delivery_tx.invalidate_reads();
+            if tool.is_some() || !self.snapshot_exists() {
+                self.page_failure = None;
+            }
+            self.dialog_failure = None;
+            self.failure_expanded = false;
+            #[cfg(not(target_family = "wasm"))]
+            {
+                self.expanded_probe_connection = None;
+            }
         }
         let clear = |candidate| tool.is_none_or(|tool| tool == candidate);
         if clear(Logs) {
@@ -138,8 +153,9 @@ impl HostToolsEntity {
         max_output_size: usize,
         runtime: HostToolsRuntime,
     ) -> bool {
-        let Some(target) = self.capture_target(
+        let Some(target) = self.capture_target_for(
             &request.connection_id,
+            Some(ContextSidebarTool::Logs),
             #[cfg(not(target_family = "wasm"))]
             request.feedback.should_toast().then(|| {
                 self.host_tool_audit(
@@ -160,13 +176,16 @@ impl HostToolsEntity {
         // resolved target keeps credentials and node lifetime private.
         let owner = request.connection_id.clone();
         let task = runtime.spawn(async move {
-            let result = target
-                .run_command_capture(&command, timeout, max_output_size)
-                .await
-                .map_err(|_| ());
-            let _ = delivery_tx.send(super::delivery::HostToolsReliableDelivery::LogSnapshot(
-                HostLogSnapshotDelivery { request, result },
-            ));
+            let (result, details) = target
+                .capture_observed(&command, timeout, max_output_size)
+                .await;
+            let _ = delivery_tx.send_observed(
+                details,
+                super::delivery::HostToolsReliableDelivery::LogSnapshot(HostLogSnapshotDelivery {
+                    request,
+                    result,
+                }),
+            );
         });
         self.track_snapshot_task(owner, ContextSidebarTool::Logs, &task);
         true
@@ -180,8 +199,9 @@ impl HostToolsEntity {
         max_output_size: usize,
         runtime: HostToolsRuntime,
     ) -> bool {
-        let Some(target) = self.capture_target(
+        let Some(target) = self.capture_target_for(
             &request.connection_id,
+            Some(ContextSidebarTool::Ports),
             #[cfg(not(target_family = "wasm"))]
             request.feedback.should_toast().then(|| {
                 self.host_tool_audit(
@@ -199,12 +219,15 @@ impl HostToolsEntity {
         // its runtime while the generated diagnostic command runs.
         let owner = request.connection_id.clone();
         let task = runtime.spawn(async move {
-            let result = target
-                .run_command_capture(&command, timeout, max_output_size)
-                .await
-                .map_err(|_| ());
+            let (result, details) = target
+                .capture_observed(&command, timeout, max_output_size)
+                .await;
             let _ = delivery_tx.send(super::delivery::HostToolsReliableDelivery::PortSnapshot(
-                HostPortSnapshotDelivery { request, result },
+                HostPortSnapshotDelivery {
+                    request,
+                    result,
+                    details,
+                },
             ));
         });
         self.track_snapshot_task(owner, ContextSidebarTool::Ports, &task);
@@ -219,8 +242,9 @@ impl HostToolsEntity {
         max_output_size: usize,
         runtime: HostToolsRuntime,
     ) -> bool {
-        let Some(target) = self.capture_target(
+        let Some(target) = self.capture_target_for(
             &request.connection_id,
+            Some(ContextSidebarTool::Filesystems),
             #[cfg(not(target_family = "wasm"))]
             request.notify.then(|| {
                 self.host_tool_audit(
@@ -238,11 +262,11 @@ impl HostToolsEntity {
         // credentials or node lifecycle control into the page task.
         let owner = request.connection_id.clone();
         let task = runtime.spawn(async move {
-            let result = target
-                .run_command_capture(&command, timeout, max_output_size)
-                .await
-                .map_err(|_| ());
-            let _ = delivery_tx.send(
+            let (result, details) = target
+                .capture_observed(&command, timeout, max_output_size)
+                .await;
+            let _ = delivery_tx.send_observed(
+                details,
                 super::delivery::HostToolsReliableDelivery::FilesystemSnapshot(
                     HostFilesystemSnapshotDelivery { request, result },
                 ),
@@ -260,8 +284,9 @@ impl HostToolsEntity {
         max_output_size: usize,
         runtime: HostToolsRuntime,
     ) -> bool {
-        let Some(target) = self.capture_target(
+        let Some(target) = self.capture_target_for(
             &request.connection_id,
+            Some(ContextSidebarTool::Packages),
             #[cfg(not(target_family = "wasm"))]
             request.feedback.should_toast().then(|| {
                 self.host_tool_audit(
@@ -279,13 +304,15 @@ impl HostToolsEntity {
         // release the shared node or inspect its authentication material.
         let owner = request.connection_id.clone();
         let task = runtime.spawn(async move {
-            let result = target
-                .run_command_capture(&command, timeout, max_output_size)
-                .await
-                .map_err(|_| ());
-            let _ = delivery_tx.send(super::delivery::HostToolsReliableDelivery::PackageSnapshot(
-                HostPackageSnapshotDelivery { request, result },
-            ));
+            let (result, details) = target
+                .capture_observed(&command, timeout, max_output_size)
+                .await;
+            let _ = delivery_tx.send_observed(
+                details,
+                super::delivery::HostToolsReliableDelivery::PackageSnapshot(
+                    HostPackageSnapshotDelivery { request, result },
+                ),
+            );
         });
         self.track_snapshot_task(owner, ContextSidebarTool::Packages, &task);
         true
@@ -299,8 +326,9 @@ impl HostToolsEntity {
         max_output_size: usize,
         runtime: HostToolsRuntime,
     ) -> bool {
-        let Some(target) = self.capture_target(
+        let Some(target) = self.capture_target_for(
             &request.connection_id,
+            Some(ContextSidebarTool::Schedules),
             #[cfg(not(target_family = "wasm"))]
             request.feedback.should_toast().then(|| {
                 self.host_tool_audit(
@@ -318,13 +346,16 @@ impl HostToolsEntity {
         // cannot acquire node release or authentication capabilities.
         let owner = request.connection_id.clone();
         let task = runtime.spawn(async move {
-            let result = target
-                .run_command_capture(&command, timeout, max_output_size)
-                .await
-                .map_err(|_| ());
+            let (result, details) = target
+                .capture_observed(&command, timeout, max_output_size)
+                .await;
             let _ = delivery_tx.send(
                 super::delivery::HostToolsReliableDelivery::ScheduleSnapshot(
-                    HostScheduleSnapshotDelivery { request, result },
+                    HostScheduleSnapshotDelivery {
+                        request,
+                        result,
+                        details,
+                    },
                 ),
             );
         });
@@ -340,8 +371,9 @@ impl HostToolsEntity {
         max_output_size: usize,
         runtime: HostToolsRuntime,
     ) -> bool {
-        let Some(target) = self.capture_target(
+        let Some(target) = self.capture_target_for(
             &request.connection_id,
+            Some(ContextSidebarTool::Schedules),
             #[cfg(not(target_family = "wasm"))]
             Some(self.host_tool_audit(
                 AuditCaptureKind::Query,
@@ -356,13 +388,15 @@ impl HostToolsEntity {
         // Raw log output stays inside the Entity delivery and dialog state.
         let owner = request.connection_id.clone();
         let task = runtime.spawn(async move {
-            let result = target
-                .run_command_capture(&command, timeout, max_output_size)
-                .await
-                .map_err(|_| ());
-            let _ = delivery_tx.send(super::delivery::HostToolsReliableDelivery::ScheduleLogs(
-                HostScheduleLogsDelivery { request, result },
-            ));
+            let (result, details) = target
+                .capture_observed(&command, timeout, max_output_size)
+                .await;
+            let _ = delivery_tx.send_observed(
+                details,
+                super::delivery::HostToolsReliableDelivery::ScheduleLogs(
+                    HostScheduleLogsDelivery { request, result },
+                ),
+            );
         });
         self.track_snapshot_task(owner, ContextSidebarTool::Schedules, &task);
         true
@@ -392,22 +426,16 @@ impl HostToolsEntity {
             return false;
         };
         let delivery_tx = self.reliable_delivery_tx.clone();
-        // Action output is reduced to a success bit before it enters delivery.
         runtime.spawn(async move {
-            let result = target
-                .run_command_capture(&command, timeout, max_output_size)
-                .await
-                .map(|mut output| {
-                    let succeeded = output.exit_code.unwrap_or(0) == 0;
-                    // Captured action text may contain credentials and has no UI consumer.
-                    zeroize::Zeroize::zeroize(&mut output.stdout);
-                    zeroize::Zeroize::zeroize(&mut output.stderr);
-                    succeeded
-                })
-                .map_err(|_| ());
-            let _ = delivery_tx.send(super::delivery::HostToolsReliableDelivery::ScheduleAction(
-                HostScheduleActionDelivery { request, result },
-            ));
+            let (result, details) = target
+                .capture_action(&command, timeout, max_output_size)
+                .await;
+            let _ = delivery_tx.send_observed(
+                details,
+                super::delivery::HostToolsReliableDelivery::ScheduleAction(
+                    HostScheduleActionDelivery { request, result },
+                ),
+            );
         });
         true
     }
@@ -433,22 +461,16 @@ impl HostToolsEntity {
             return false;
         };
         let delivery_tx = self.reliable_delivery_tx.clone();
-        // Remote process output has no UI consumer. Reduce it in the worker
-        // and clear both buffers before crossing the Entity delivery boundary.
         runtime.spawn(async move {
-            let result = target
-                .run_command_capture(&command, timeout, max_output_size)
-                .await
-                .map(|mut output| {
-                    let succeeded = output.exit_code.unwrap_or(0) == 0;
-                    zeroize::Zeroize::zeroize(&mut output.stdout);
-                    zeroize::Zeroize::zeroize(&mut output.stderr);
-                    succeeded
-                })
-                .map_err(|_| ());
-            let _ = delivery_tx.send(super::delivery::HostToolsReliableDelivery::ProcessAction(
-                HostProcessActionDelivery { request, result },
-            ));
+            let (result, details) = target
+                .capture_action(&command, timeout, max_output_size)
+                .await;
+            let _ = delivery_tx.send_observed(
+                details,
+                super::delivery::HostToolsReliableDelivery::ProcessAction(
+                    HostProcessActionDelivery { request, result },
+                ),
+            );
         });
         true
     }
@@ -475,21 +497,16 @@ impl HostToolsEntity {
             )),
         )?;
         let delivery_tx = self.reliable_delivery_tx.clone();
-        // Docker action output is not product data. Clear it before delivery.
         Some(runtime.spawn(async move {
-            let result = target
-                .run_command_capture(&command, timeout, max_output_size)
-                .await
-                .map(|mut output| {
-                    let succeeded = output.exit_code == Some(0);
-                    zeroize::Zeroize::zeroize(&mut output.stdout);
-                    zeroize::Zeroize::zeroize(&mut output.stderr);
-                    succeeded
-                })
-                .map_err(|_| ());
-            let _ = delivery_tx.send(super::delivery::HostToolsReliableDelivery::DockerAction(
-                HostDockerActionDelivery { request, result },
-            ));
+            let (result, details) = target
+                .capture_action(&command, timeout, max_output_size)
+                .await;
+            let _ = delivery_tx.send_observed(
+                details,
+                super::delivery::HostToolsReliableDelivery::DockerAction(
+                    HostDockerActionDelivery { request, result },
+                ),
+            );
         }))
     }
 
@@ -501,20 +518,27 @@ impl HostToolsEntity {
         max_output_size: usize,
         runtime: HostToolsRuntime,
     ) -> bool {
-        let Some(target) = self.host_command_target(&request.connection_id) else {
+        let Some(target) = self.capture_target_for(
+            &request.connection_id,
+            Some(ContextSidebarTool::Services),
+            #[cfg(not(target_family = "wasm"))]
+            None,
+        ) else {
             return false;
         };
         let delivery_tx = self.reliable_delivery_tx.clone();
         // Inventory output stays inside the Entity and is parsed before render.
         let owner = request.connection_id.clone();
         let task = runtime.spawn(async move {
-            let result = target
-                .run_command_capture(&command, timeout, max_output_size)
-                .await
-                .map_err(|_| ());
-            let _ = delivery_tx.send(super::delivery::HostToolsReliableDelivery::ServiceSnapshot(
-                HostServiceSnapshotDelivery { request, result },
-            ));
+            let (result, details) = target
+                .capture_observed(&command, timeout, max_output_size)
+                .await;
+            let _ = delivery_tx.send_observed(
+                details,
+                super::delivery::HostToolsReliableDelivery::ServiceSnapshot(
+                    HostServiceSnapshotDelivery { request, result },
+                ),
+            );
         });
         self.track_snapshot_task(owner, ContextSidebarTool::Services, &task);
         true
@@ -544,21 +568,16 @@ impl HostToolsEntity {
             return false;
         };
         let delivery_tx = self.reliable_delivery_tx.clone();
-        // Service action output has no UI consumer and is cleared in the worker.
         runtime.spawn(async move {
-            let result = target
-                .run_command_capture(&command, timeout, max_output_size)
-                .await
-                .map(|mut output| {
-                    let succeeded = output.exit_code.unwrap_or(0) == 0;
-                    zeroize::Zeroize::zeroize(&mut output.stdout);
-                    zeroize::Zeroize::zeroize(&mut output.stderr);
-                    succeeded
-                })
-                .map_err(|_| ());
-            let _ = delivery_tx.send(super::delivery::HostToolsReliableDelivery::ServiceAction(
-                HostServiceActionDelivery { request, result },
-            ));
+            let (result, details) = target
+                .capture_action(&command, timeout, max_output_size)
+                .await;
+            let _ = delivery_tx.send_observed(
+                details,
+                super::delivery::HostToolsReliableDelivery::ServiceAction(
+                    HostServiceActionDelivery { request, result },
+                ),
+            );
         });
         true
     }
@@ -571,8 +590,9 @@ impl HostToolsEntity {
         max_output_size: usize,
         runtime: HostToolsRuntime,
     ) -> bool {
-        let Some(target) = self.capture_target(
+        let Some(target) = self.capture_target_for(
             &request.connection_id,
+            Some(ContextSidebarTool::Services),
             #[cfg(not(target_family = "wasm"))]
             Some(self.host_tool_audit(
                 AuditCaptureKind::Query,
@@ -587,13 +607,16 @@ impl HostToolsEntity {
         // Raw service logs never cross the typed workspace event boundary.
         let owner = request.connection_id.clone();
         let task = runtime.spawn(async move {
-            let result = target
-                .run_command_capture(&command, timeout, max_output_size)
-                .await
-                .map_err(|_| ());
-            let _ = delivery_tx.send(super::delivery::HostToolsReliableDelivery::ServiceLogs(
-                HostServiceLogsDelivery { request, result },
-            ));
+            let (result, details) = target
+                .capture_observed(&command, timeout, max_output_size)
+                .await;
+            let _ = delivery_tx.send_observed(
+                details,
+                super::delivery::HostToolsReliableDelivery::ServiceLogs(HostServiceLogsDelivery {
+                    request,
+                    result,
+                }),
+            );
         });
         self.track_snapshot_task(owner, ContextSidebarTool::Services, &task);
         true
@@ -611,8 +634,9 @@ impl HostToolsEntity {
         max_output_size: usize,
         runtime: HostToolsRuntime,
     ) -> Option<HostCaptureTask> {
-        let Some(target) = self.capture_target(
+        let Some(target) = self.capture_target_for(
             &request.connection_id,
+            Some(ContextSidebarTool::Tmux),
             #[cfg(not(target_family = "wasm"))]
             request.feedback.should_toast().then(|| {
                 self.host_tool_audit(
@@ -628,13 +652,16 @@ impl HostToolsEntity {
         let delivery_tx = self.reliable_delivery_tx.clone();
         let owner = request.connection_id.clone();
         let task = runtime.spawn(async move {
-            let result = target
-                .run_command_capture(&command, timeout, max_output_size)
-                .await
-                .map_err(|_| ());
-            let _ = delivery_tx.send(super::delivery::HostToolsReliableDelivery::MuxSnapshot(
-                MuxSnapshotDelivery { request, result },
-            ));
+            let (result, details) = target
+                .capture_observed(&command, timeout, max_output_size)
+                .await;
+            let _ = delivery_tx.send_observed(
+                details,
+                super::delivery::HostToolsReliableDelivery::MuxSnapshot(MuxSnapshotDelivery {
+                    request,
+                    result,
+                }),
+            );
         });
         self.track_snapshot_task(owner, ContextSidebarTool::Tmux, &task);
         Some(task)
@@ -648,8 +675,9 @@ impl HostToolsEntity {
         max_output_size: usize,
         runtime: HostToolsRuntime,
     ) -> Option<HostCaptureTask> {
-        let Some(target) = self.capture_target(
+        let Some(target) = self.capture_target_for(
             &request.connection_id,
+            Some(ContextSidebarTool::Tmux),
             #[cfg(not(target_family = "wasm"))]
             Some(self.host_tool_audit(
                 AuditCaptureKind::Query,
@@ -668,13 +696,16 @@ impl HostToolsEntity {
         // One session's subtree travels the same bounded channel as its list.
         let owner = request.connection_id.clone();
         let task = runtime.spawn(async move {
-            let result = target
-                .run_command_capture(&command, timeout, max_output_size)
-                .await
-                .map_err(|_| ());
-            let _ = delivery_tx.send(super::delivery::HostToolsReliableDelivery::MuxDetail(
-                MuxDetailDelivery { request, result },
-            ));
+            let (result, details) = target
+                .capture_observed(&command, timeout, max_output_size)
+                .await;
+            let _ = delivery_tx.send_observed(
+                details,
+                super::delivery::HostToolsReliableDelivery::MuxDetail(MuxDetailDelivery {
+                    request,
+                    result,
+                }),
+            );
         });
         self.track_snapshot_task(owner, ContextSidebarTool::Tmux, &task);
         Some(task)
@@ -698,7 +729,11 @@ impl HostToolsEntity {
             "manage_multiplexer",
             Some(provider.name()),
         );
-        let Some(target) = self.host_command_target(&request.connection_id) else {
+        let Some(target) = self.capture_target(
+            &request.connection_id,
+            #[cfg(not(target_family = "wasm"))]
+            None,
+        ) else {
             #[cfg(not(target_family = "wasm"))]
             audit.unavailable();
             return None;
@@ -707,32 +742,31 @@ impl HostToolsEntity {
         Some(runtime.spawn(async move {
             #[cfg(not(target_family = "wasm"))]
             let mut audit_exit_code = None;
-            let result = target
-                .run_command_capture(command.as_str(), timeout, max_output_size)
-                .await
-                .map(|mut output| {
-                    #[cfg(not(target_family = "wasm"))]
-                    {
-                        audit_exit_code = output.exit_code;
-                    }
-                    // A provider may report failure inside its envelope while
-                    // still exiting zero, so the envelope decides; a truncated
-                    // capture holds only part of it and decides nothing.
-                    let succeeded = provider.action_succeeded(
-                        &output.stdout,
-                        output.exit_code,
-                        output.truncated,
-                    );
-                    zeroize::Zeroize::zeroize(&mut output.stdout);
-                    zeroize::Zeroize::zeroize(&mut output.stderr);
-                    succeeded
-                })
-                .map_err(|_| ());
+            let (result, details) = target.capture(&command, timeout, max_output_size).await;
+            let result = result.map(|mut output| {
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    audit_exit_code = output.exit_code;
+                }
+                // A provider can report failure inside a successful command.
+                let succeeded =
+                    provider.action_succeeded(&output.stdout, output.exit_code, output.truncated);
+                zeroize_host_snapshot_output(&mut output);
+                succeeded
+            });
             #[cfg(not(target_family = "wasm"))]
-            audit.finish(Some(matches!(result, Ok(true))), audit_exit_code, None);
-            let _ = delivery_tx.send(super::delivery::HostToolsReliableDelivery::MuxAction(
-                MuxActionDelivery { request, result },
-            ));
+            match result {
+                Ok(succeeded) => audit.finish(Some(succeeded), audit_exit_code, None),
+                Err(HostCaptureFailure::NotSubmitted) => audit.unavailable(),
+                Err(HostCaptureFailure::OutcomeUnknown) => audit.finish(None, None, None),
+            }
+            let _ = delivery_tx.send_observed(
+                details,
+                super::delivery::HostToolsReliableDelivery::MuxAction(MuxActionDelivery {
+                    request,
+                    result,
+                }),
+            );
         }))
     }
 
@@ -744,8 +778,9 @@ impl HostToolsEntity {
         max_output_size: usize,
         runtime: HostToolsRuntime,
     ) -> Option<HostCaptureTask> {
-        let Some(target) = self.capture_target(
+        let Some(target) = self.capture_target_for(
             &request.connection_id,
+            Some(ContextSidebarTool::Tmux),
             #[cfg(not(target_family = "wasm"))]
             Some(self.host_tool_audit(
                 AuditCaptureKind::Query,
@@ -764,13 +799,16 @@ impl HostToolsEntity {
         // Raw pane output remains inside the Entity delivery and dialog state.
         let owner = request.connection_id.clone();
         let task = runtime.spawn(async move {
-            let result = target
-                .run_command_capture(&command, timeout, max_output_size)
-                .await
-                .map_err(|_| ());
-            let _ = delivery_tx.send(super::delivery::HostToolsReliableDelivery::MuxRead(
-                MuxReadDelivery { request, result },
-            ));
+            let (result, details) = target
+                .capture_observed(&command, timeout, max_output_size)
+                .await;
+            let _ = delivery_tx.send_observed(
+                details,
+                super::delivery::HostToolsReliableDelivery::MuxRead(MuxReadDelivery {
+                    request,
+                    result,
+                }),
+            );
         });
         self.track_snapshot_task(owner, ContextSidebarTool::Tmux, &task);
         Some(task)
@@ -784,8 +822,9 @@ impl HostToolsEntity {
         max_output_size: usize,
         runtime: HostToolsRuntime,
     ) -> bool {
-        let Some(target) = self.capture_target(
+        let Some(target) = self.capture_target_for(
             &request.connection_id,
+            Some(ContextSidebarTool::Tmux),
             #[cfg(not(target_family = "wasm"))]
             request.feedback.should_toast().then(|| {
                 self.host_tool_audit(
@@ -802,13 +841,15 @@ impl HostToolsEntity {
         // Raw tmux inventory stays inside the Entity delivery boundary.
         let owner = request.connection_id.clone();
         let task = runtime.spawn(async move {
-            let result = target
-                .run_command_capture(&command, timeout, max_output_size)
-                .await
-                .map_err(|_| ());
-            let _ = delivery_tx.send(super::delivery::HostToolsReliableDelivery::TmuxSnapshot(
-                HostTmuxSnapshotDelivery { request, result },
-            ));
+            let (result, details) = target
+                .capture_observed(&command, timeout, max_output_size)
+                .await;
+            let _ = delivery_tx.send_observed(
+                details,
+                super::delivery::HostToolsReliableDelivery::TmuxSnapshot(
+                    HostTmuxSnapshotDelivery { request, result },
+                ),
+            );
         });
         self.track_snapshot_task(owner, ContextSidebarTool::Tmux, &task);
         true
@@ -835,22 +876,17 @@ impl HostToolsEntity {
             return false;
         };
         let delivery_tx = self.reliable_delivery_tx.clone();
-        // The generated command is moved once into the worker. Captured output
-        // is cleared before only a success bit crosses delivery.
         runtime.spawn(async move {
-            let result = target
-                .run_command_capture(command.as_str(), timeout, max_output_size)
-                .await
-                .map(|mut output| {
-                    let succeeded = output.exit_code.unwrap_or(0) == 0;
-                    zeroize::Zeroize::zeroize(&mut output.stdout);
-                    zeroize::Zeroize::zeroize(&mut output.stderr);
-                    succeeded
-                })
-                .map_err(|_| ());
-            let _ = delivery_tx.send(super::delivery::HostToolsReliableDelivery::TmuxAction(
-                HostTmuxActionDelivery { request, result },
-            ));
+            let (result, details) = target
+                .capture_action(&command, timeout, max_output_size)
+                .await;
+            let _ = delivery_tx.send_observed(
+                details,
+                super::delivery::HostToolsReliableDelivery::TmuxAction(HostTmuxActionDelivery {
+                    request,
+                    result,
+                }),
+            );
         });
         true
     }

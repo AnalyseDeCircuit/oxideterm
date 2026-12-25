@@ -79,105 +79,77 @@ impl WorkspaceApp {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.node_allows_ide(&node_id) {
-            return;
-        }
         let initial_path = self
             .ssh_node_default_project_directory(&node_id)
             .or_else(|| self.active_ssh_terminal_cwd_path_for_node(&node_id, cx));
-        if self.ide_workspace.read(cx).tab_for_node(&node_id).is_some() {
-            self.open_ide_folder_picker_tab_with_initial_path(
-                node_id,
-                initial_path,
-                IdeOpenIntent::ActivateOrCreate,
-                None,
-                cx,
-            );
-            return;
-        }
-        let labels = self.ide_labels();
-        let prompt = choice_dialog(
-            self.tokens,
-            ChoiceDialog {
-                title: labels.access_title.clone(),
-                description: None,
-                choices: labels.access_modes.to_vec(),
-                cancel: labels.cancel.clone(),
-                confirm: labels.confirm.clone(),
-            },
+        self.choose_ide_access(
+            node_id,
+            initial_path,
+            IdeOpenIntent::ActivateOrCreate,
             window,
             cx,
         );
-        let window_handle = window.window_handle();
-        cx.spawn(async move |weak, cx| {
-            let access = match prompt.await {
-                Some(0) => oxideterm_ide_fs::RemoteAccess::Sftp,
-                Some(1) => {
-                    let Ok(prompt) = window_handle.update(cx, |_, window, cx| {
-                        weak.update(cx, |this, cx| {
-                            choice_dialog(
-                                this.tokens,
-                                ChoiceDialog {
-                                    title: labels.access_modes[1].clone(),
-                                    description: Some(labels.agent_choice_hint.clone()),
-                                    choices: labels.agent_choices.to_vec(),
-                                    cancel: labels.cancel.clone(),
-                                    confirm: labels.confirm.clone(),
-                                },
-                                window,
-                                cx,
-                            )
-                        })
-                    }) else {
-                        return;
-                    };
-                    let Ok(prompt) = prompt else {
-                        return;
-                    };
-                    match prompt.await {
-                        Some(0) => oxideterm_ide_fs::RemoteAccess::Commands,
-                        Some(1) => oxideterm_ide_fs::RemoteAccess::Agent,
-                        _ => return,
-                    }
-                }
-                _ => return,
-            };
-            // The dialog owns no surface or node consumer; allocate only after confirmation.
-            let _ = window_handle.update(cx, |_, _, cx| {
-                let _ = weak.update(cx, |this, cx| {
-                    if this.ssh_nodes.contains_key(&node_id) {
-                        this.open_ide_folder_picker_tab_with_initial_path(
-                            node_id,
-                            initial_path,
-                            IdeOpenIntent::ActivateOrCreate,
-                            Some(access),
-                            cx,
-                        );
-                    }
-                });
-            });
-        })
-        .detach();
     }
 
     pub(in crate::workspace) fn open_ide_folder_picker_tab_at_path(
         &mut self,
         node_id: NodeId,
         path: String,
+        window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
-        let initial_path = if path.trim().is_empty() {
-            None
-        } else {
-            Some(path)
-        };
-        self.open_ide_folder_picker_tab_with_initial_path(
+        let initial_path = (!path.trim().is_empty()).then_some(path);
+        self.choose_ide_access(
             node_id,
             initial_path,
             IdeOpenIntent::ChooseFolder,
-            None,
+            window,
             cx,
         );
+    }
+
+    fn choose_ide_access(
+        &mut self,
+        node_id: NodeId,
+        initial_path: Option<String>,
+        intent: IdeOpenIntent,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.node_allows_ide(&node_id) {
+            return;
+        }
+        if self.ide_workspace.read(cx).tab_for_node(&node_id).is_some() {
+            self.open_ide_folder_picker_tab_with_initial_path(
+                node_id,
+                initial_path,
+                intent,
+                None,
+                cx,
+            );
+            return;
+        }
+        let labels = self.ide_labels();
+        let prompt = self.ide_workspace.update(cx, |workspace, cx| {
+            workspace.choose_access(node_id.clone(), self.tokens, labels, window, cx)
+        });
+        cx.spawn(async move |weak, cx| {
+            let Some(access) = prompt.await else {
+                return;
+            };
+            let _ = weak.update(cx, |this, cx| {
+                if this.ssh_nodes.contains_key(&node_id) {
+                    this.open_ide_folder_picker_tab_with_initial_path(
+                        node_id,
+                        initial_path,
+                        intent,
+                        Some(access),
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
     }
 
     fn open_ide_folder_picker_tab_with_initial_path(

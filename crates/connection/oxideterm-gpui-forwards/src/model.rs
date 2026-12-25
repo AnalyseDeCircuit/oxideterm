@@ -461,6 +461,8 @@ pub struct PortDetectionViewState {
     pub detected_ports: Vec<DetectedPort>,
     pub new_ports: Vec<DetectedPort>,
     pub has_scanned_ports: bool,
+    // Supplied by the host for the current frame, independently of tunnel readiness.
+    pub scan_unavailable: Option<&'static str>,
     pub port_scan_pending: bool,
     pub port_scan_failed: bool,
     pub last_port_scan_started: Option<Instant>,

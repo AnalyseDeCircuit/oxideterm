@@ -672,7 +672,9 @@
       "ssh": "SSH",
       "agent_choice_hint": "순수 Shell은 에이전트를 설치하지 않습니다. 에이전트는 선택한 환경의 ~/.oxideterm/oxideterm-agent에 설치하거나 기존 것을 재사용합니다.",
       "sftp_unavailable": "SFTP를 사용할 수 없습니다. SSH를 선택하세요.",
-      "ssh_unavailable": "SSH 파일 접근을 시작하지 못했습니다. 환경을 확인하세요. 대화형 로그인이 필요하면 터미널에서 완료한 후 해당 터미널을 마우스 오른쪽 버튼으로 클릭하여 IDE로 변환하세요.",
+      "ssh_unavailable": "SSH 파일 접근을 시작하지 못했습니다",
+      "ssh_probe_failed": "SSH 명령 채널을 사용할 수 없습니다. 서버에 다시 연결하세요.",
+      "ssh_login_hint": "대화형 로그인이 필요하면 터미널에서 로그인한 다음 해당 터미널을 마우스 오른쪽 버튼으로 클릭하고 ‘IDE로 변환’을 선택하세요.",
       "ssh_shell": "SSH (Shell 채널)",
       "agent_installing": "에이전트 설치 중: {{percent}}% ({{transferred}} / {{total}} KiB)",
       "agent_starting": "에이전트 시작 중…"

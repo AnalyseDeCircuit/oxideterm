@@ -26,7 +26,7 @@ enum Control {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
     Set(HostToolChange),
-    Refresh { reprobe: bool },
+    Refresh { retry: bool },
 }
 
 // Keep a menu bound to the same operation even if the host list reorders or sync
@@ -38,6 +38,7 @@ struct Target {
     tool: ContextSidebarTool,
     container: Option<(HostContainerTab, Option<String>)>,
     overrides: HostToolOverride,
+    channel_ready: bool,
     default_enabled: bool,
     default_interval: Option<u64>,
 }
@@ -66,6 +67,7 @@ impl Target {
                 )
             }),
             overrides,
+            channel_ready: id.is_some_and(|id| host.channel_ready(id)),
             default_enabled: tool.monitoring_enabled(host.global_monitoring()),
             default_interval: tool.sampling_interval_secs(host.global_monitoring()),
         }
@@ -88,7 +90,7 @@ impl Target {
     }
 
     fn enabled(&self) -> bool {
-        self.overrides.enabled.unwrap_or(self.default_enabled)
+        self.channel_ready && self.overrides.enabled.unwrap_or(self.default_enabled)
     }
 
     fn interval(&self) -> Option<u64> {
@@ -106,7 +108,7 @@ impl Target {
     fn can_use(&self, control: Control, refresh: HostToolRefreshState) -> bool {
         self.connection_id.is_some()
             && match control {
-                Control::Power => true,
+                Control::Power => self.channel_ready,
                 Control::Refresh => {
                     self.enabled() && !refresh.busy && refresh.retry_after_secs == 0
                 }
@@ -149,7 +151,7 @@ impl Target {
                 actions
             }
             Control::Refresh if refresh.partial_stop && !refresh.stopped => {
-                vec![Action::Refresh { reprobe: true }]
+                vec![Action::Refresh { retry: true }]
             }
             _ => Vec::new(),
         }
@@ -254,7 +256,7 @@ impl HostToolsToolbar {
             Action::Set(HostToolChange::Enabled(_)) => Control::Power,
             Action::Refresh { .. } => Control::Refresh,
         };
-        if !target.valid(host, control) {
+        if !target.channel_ready || !target.valid(host, control) {
             return;
         }
         match action {
@@ -273,16 +275,16 @@ impl HostToolsToolbar {
                     cx,
                 );
             }
-            Action::Refresh { reprobe } => {
+            Action::Refresh { retry } => {
                 let current = host.refresh_state();
                 if !target.can_use(Control::Refresh, current)
-                    || (reprobe && !current.stopped && !current.partial_stop)
-                    || (!reprobe && current.stopped)
+                    || (retry && !current.stopped && !current.partial_stop)
+                    || (!retry && current.stopped)
                 {
                     return;
                 }
                 self.host
-                    .update(cx, |host, cx| host.refresh_current_tool(reprobe, cx));
+                    .update(cx, |host, cx| host.refresh_current_tool(retry, cx));
             }
         }
     }
@@ -325,7 +327,7 @@ impl HostToolsToolbar {
             let action = match control {
                 Control::Power => Action::Set(HostToolChange::Enabled(Some(!target.enabled()))),
                 _ => Action::Refresh {
-                    reprobe: refresh.stopped,
+                    retry: refresh.stopped,
                 },
             };
             self.commit(target, action, window, cx);
@@ -488,14 +490,14 @@ impl HostToolsToolbar {
                                 ("seconds", refresh.retry_after_secs.to_string()),
                             ],
                         )
-                    } else if refresh.stopped {
-                        i18n.t("sidebar.host_tools_polling.reprobe")
+                    } else if target.channel_ready && refresh.stopped {
+                        i18n.t("sidebar.host_tools_polling.retry")
                     } else if refresh.partial_stop {
                         i18n.t("sidebar.host_tools_polling.refresh_partial")
                     } else {
                         i18n.t("sidebar.host_tools_polling.refresh")
                     };
-                    let icon = if refresh.stopped {
+                    let icon = if target.channel_ready && refresh.stopped {
                         LucideIcon::RefreshCcw
                     } else {
                         LucideIcon::RefreshCw
@@ -545,6 +547,8 @@ impl HostToolsToolbar {
             };
             if target.connection_id.is_none() {
                 title = name.to_owned();
+            } else if !target.channel_ready && control == Control::Power {
+                title = i18n.t("profiler.probe.channel_pending");
             }
             let left = target.clone();
             let right = target.clone();
@@ -655,7 +659,7 @@ impl HostToolsToolbar {
                         &[("value", state)],
                     )
                 }
-                Action::Refresh { .. } => i18n.t("sidebar.host_tools_polling.reprobe_partial"),
+                Action::Refresh { .. } => i18n.t("sidebar.host_tools_polling.retry_partial"),
             };
             popup = popup.child(select_option_action(
                 select_option_highlighted(tokens, label, selected, menu.highlighted == index)
@@ -701,7 +705,8 @@ impl Render for HostToolsToolbar {
         let host = self.host.read(cx);
         let target = Target::capture(host, host.selected_connection_id());
         let refresh = host.refresh_state();
-        let (selector, name) = self.connection_trigger(&tokens, &i18n, window, cx);
+        let (selector, name) =
+            self.connection_trigger(&tokens, &i18n, target.enabled(), window, cx);
         if self.menu.as_ref().is_some_and(|menu| {
             !self.control_focus(menu.control).is_focused(window)
                 || menu.target.choices(menu.control, refresh).is_empty()
@@ -744,7 +749,7 @@ impl Render for HostToolsToolbar {
             .flex()
             .items_center()
             .gap_1()
-            .pl_1()
+            .pl_2()
             .child(div().flex_1().min_w(px(44.)).flex().child(selector))
             .child(bar)
     }
@@ -763,10 +768,16 @@ mod tests {
             tool: ContextSidebarTool::Monitor,
             container: None,
             overrides: HostToolOverride::default(),
+            channel_ready: false,
             default_enabled: true,
             default_interval: Some(5),
         };
         let refresh = HostToolRefreshState::default();
+        assert!(!monitor.enabled());
+        assert!(!monitor.can_use(Control::Power, refresh));
+        assert!(monitor.choices(Control::Power, refresh).is_empty());
+        monitor.channel_ready = true;
+        assert!(monitor.enabled() && monitor.can_use(Control::Power, refresh));
         let checked = |target: &Target| {
             target
                 .choices(Control::Interval, refresh)

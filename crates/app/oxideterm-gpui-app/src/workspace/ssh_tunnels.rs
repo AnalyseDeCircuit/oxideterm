@@ -307,7 +307,7 @@ impl WorkspaceApp {
                 );
                 continue;
             };
-            if !host.options.ssh_tools.port_forwarding {
+            if !host.options.available_ssh_tools().port_forwarding {
                 continue;
             }
             if let Some(node) = self.indexed_saved_ssh_node_for_connection(&host_id, &host)
@@ -361,7 +361,7 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> Option<NodeId> {
         let host = self.connection_store.get(&host_id)?;
-        if !host.options.ssh_tools.port_forwarding {
+        if !host.options.available_ssh_tools().port_forwarding {
             return None;
         }
         let title = host.name.clone();
@@ -585,7 +585,7 @@ impl WorkspaceApp {
         rule.owner_connection_id
             .as_deref()
             .and_then(|id| self.connection_store.get(id))
-            .is_some_and(|profile| !profile.options.ssh_tools.port_forwarding)
+            .is_some_and(|profile| !profile.options.available_ssh_tools().port_forwarding)
     }
 
     pub(in crate::workspace) fn ssh_tunnel_status(&self, id: &str) -> ForwardStatus {

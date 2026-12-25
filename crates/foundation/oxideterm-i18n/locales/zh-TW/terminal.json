@@ -672,7 +672,9 @@
       "ssh": "SSH",
       "agent_choice_hint": "純 Shell 不安裝代理；使用代理會在所選環境的 ~/.oxideterm/oxideterm-agent 安裝或重用代理。",
       "sftp_unavailable": "SFTP 無法使用，請選擇 SSH。",
-      "ssh_unavailable": "SSH 檔案存取啟動失敗。請檢查環境；如需互動式登入，請先在終端機完成，再以右鍵選擇「轉換為 IDE」。",
+      "ssh_unavailable": "SSH 檔案存取啟動失敗",
+      "ssh_probe_failed": "SSH 命令通道無法使用，請重新連線至伺服器。",
+      "ssh_login_hint": "如需互動式登入，請先在終端機完成登入，再以滑鼠右鍵按一下該終端機，選擇「轉換為 IDE」。",
       "ssh_shell": "SSH（Shell 通道）",
       "agent_installing": "正在安裝代理：{{percent}}%（{{transferred}} / {{total}} KiB）",
       "agent_starting": "正在啟動代理…"

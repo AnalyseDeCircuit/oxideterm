@@ -1,12 +1,11 @@
 //! Login actions belong to a saved SSH profile, never to an SSH node or login credential.
 
-use oxideterm_connections::{
-    ConnectionStore, LoginActions, LoginStep, PrivilegeResponseMode, SavedConnection,
-};
+use oxideterm_connections::{ConnectionStore, LoginActions, LoginStep, SavedConnection};
 use oxideterm_i18n::I18n;
+use oxideterm_session_adapter::login::{LoginError, compile_steps, credentials};
 use oxideterm_terminal::{
     SshSessionConfig,
-    login::{Credential, MAX_STEPS, Plan, Reply, Step},
+    login::{Credential, Plan},
 };
 use zeroize::Zeroizing;
 
@@ -17,31 +16,6 @@ pub struct LoginEditor {
     pub steps: Vec<LoginStep>,
     pub selected: usize,
     pub credentials: Vec<Credential>,
-}
-
-fn credentials(connection: &SavedConnection) -> Vec<Credential> {
-    connection
-        .privilege_credentials
-        .iter()
-        .filter(|c| {
-            c.enabled
-                && c.connection_id == connection.id
-                && c.response_mode == PrivilegeResponseMode::PasswordOnly
-        })
-        .map(|c| Credential {
-            connection_id: connection.id.clone(),
-            id: c.id.clone(),
-            label: c.label.clone(),
-            revision: format!(
-                "{}:{}:{}:{}:{}",
-                connection.created_at,
-                connection.host,
-                connection.port,
-                connection.username,
-                c.updated_at
-            ),
-        })
-        .collect()
 }
 
 pub fn empty_step() -> LoginStep {
@@ -127,37 +101,13 @@ fn compile(
     credentials: &[Credential],
     i18n: &I18n,
 ) -> Result<Plan, String> {
-    if actions.steps.is_empty()
-        || actions.steps.len() > MAX_STEPS
-        || !(1..=300).contains(&actions.timeout_secs)
-    {
-        return Err(i18n.t("ssh.login_actions.failed"));
-    }
-    let mut steps = std::collections::VecDeque::new();
-    for (i, step) in actions.steps.iter().enumerate() {
-        let invalid = || {
-            i18n.t("ssh.login_actions.invalid")
-                .replace("{{step}}", &(i + 1).to_string())
-        };
-        let reply = match &step.credential_id {
-            Some(id) if step.text.is_empty() => Reply::Credential(
-                credentials
-                    .iter()
-                    .find(|c| c.id == *id)
-                    .cloned()
-                    .ok_or_else(invalid)?,
-            ),
-            Some(_) => return Err(invalid()),
-            None if !step.text.is_empty()
-                && oxideterm_terminal::detect_terminal_privilege_prompt(&step.expect).is_some() =>
-            {
-                return Err(i18n.t("ssh.login_actions.credential_hint"));
-            }
-            None => Reply::Text(Zeroizing::new(step.text.clone())),
-        };
-        steps
-            .push_back(Step::new(&step.expect, step.regex, reply, step.enter).ok_or_else(invalid)?);
-    }
+    let steps = compile_steps(actions, credentials).map_err(|error| match error {
+        LoginError::InvalidPlan => i18n.t("ssh.login_actions.failed"),
+        LoginError::InvalidStep(index) => i18n
+            .t("ssh.login_actions.invalid")
+            .replace("{{step}}", &index.to_string()),
+        LoginError::CredentialRequired => i18n.t("ssh.login_actions.credential_hint"),
+    })?;
     Ok(Plan {
         steps,
         timeout: std::time::Duration::from_secs(actions.timeout_secs),

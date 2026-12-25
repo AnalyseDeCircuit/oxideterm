@@ -6,6 +6,24 @@ pub struct NodeRuntimeStore {
     host_tool_defaults: Arc<parking_lot::RwLock<oxideterm_settings::HostToolsSettings>>,
 }
 
+impl NodeRuntimeEntry {
+    fn available_ssh_tools(&self) -> oxideterm_connections::ConnectionSshTools {
+        let mut tools = self
+            .config
+            .ssh_tools
+            .for_channel_strategy(self.config.ssh_channel_strategy);
+        if let Some(origin) = &self.config.discovery_origin {
+            let assets = origin.allows_asset_channels();
+            tools.sftp &= assets;
+            tools.ide &= assets;
+            tools.port_forwarding &= assets;
+            tools.host_tools &= assets;
+            tools.drill_down = false;
+        }
+        tools
+    }
+}
+
 impl NodeRuntimeStore {
     fn node_ref(&self, node_id: &NodeId) -> Option<Ref<'_, NodeId, NodeRuntimeEntry>> {
         LazyLock::get(&self.nodes)?.get(node_id)
@@ -590,17 +608,7 @@ impl NodeRuntimeStore {
         &self,
         node_id: &NodeId,
     ) -> Option<oxideterm_connections::ConnectionSshTools> {
-        let route = self.node_ref(node_id)?;
-        let mut tools = route.config.ssh_tools;
-        if let Some(origin) = &route.config.discovery_origin {
-            let assets = origin.allows_asset_channels();
-            tools.sftp &= assets;
-            tools.ide &= assets;
-            tools.port_forwarding &= assets;
-            tools.host_tools &= assets;
-            tools.drill_down = false;
-        }
-        Some(tools)
+        Some(self.node_ref(node_id)?.available_ssh_tools())
     }
 
     pub fn set_host_tool_defaults(&self, defaults: &oxideterm_settings::HostToolsSettings) {
@@ -648,7 +656,7 @@ impl NodeRuntimeStore {
             return Ok(false);
         };
         if entry.connection_id.as_deref() != Some(connection_id)
-            || !entry.config.ssh_tools.host_tools
+            || !entry.available_ssh_tools().host_tools
             || entry.config.host_tool_preferences.0.is_some()
         {
             return Ok(false);
@@ -662,13 +670,7 @@ impl NodeRuntimeStore {
         node: &NodeId,
     ) -> Option<oxideterm_settings::HostToolsSettings> {
         let entry = self.node_ref(node)?;
-        if !entry.config.ssh_tools.host_tools
-            || entry
-                .config
-                .discovery_origin
-                .as_ref()
-                .is_some_and(|o| !o.allows_asset_channels())
-        {
+        if !entry.available_ssh_tools().host_tools {
             return None;
         }
         let mut settings = self.host_tool_defaults.read().clone();

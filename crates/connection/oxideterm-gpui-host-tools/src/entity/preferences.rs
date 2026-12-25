@@ -124,6 +124,8 @@ impl HostToolsEntity {
                     }
                 }
             }
+            #[cfg(not(target_family = "wasm"))]
+            self.update_snapshot_timeouts();
             cx.notify();
         } else if changed {
             cx.notify();
@@ -148,6 +150,10 @@ impl HostToolsEntity {
 
     fn clear_tool_snapshot(&mut self, tool: ContextSidebarTool, cx: &mut Context<Self>) {
         use ContextSidebarTool::*;
+        #[cfg(not(target_family = "wasm"))]
+        if let HostBackend::Desktop(host) = &mut self.backend {
+            host.snapshot_shells.get_mut().remove(&tool);
+        }
         match tool {
             Monitor => self.paused_monitor = None,
             Processes => self.ui.host_process_expanded_pid = None,
@@ -162,16 +168,19 @@ impl HostToolsEntity {
                 self.host_logs.snapshot_connection_id = None;
             }
             Ports => {
+                self.host_ports.details = Default::default();
                 self.host_ports.expanded_index = None;
                 self.host_ports.snapshot = None;
                 self.host_ports.snapshot_connection_id = None;
             }
             Schedules => {
+                self.host_schedules.details = Default::default();
                 self.host_schedules.expanded_index = None;
                 self.host_schedules.snapshot = None;
                 self.host_schedules.snapshot_connection_id = None;
             }
             Packages => {
+                self.host_packages.details = Default::default();
                 self.host_packages.expanded_index = None;
                 self.host_packages.snapshot = None;
                 self.host_packages.snapshot_connection_id = None;

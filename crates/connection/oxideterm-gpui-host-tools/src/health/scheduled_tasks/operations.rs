@@ -19,19 +19,11 @@ impl HostToolsEntity {
         task: &ResourceScheduledTask,
         follow: bool,
         limit: usize,
-    ) -> Result<
-        (
-            oxideterm_connection_monitor::ScheduledTaskCaptureCommand,
-            String,
-        ),
-        (),
-    > {
+    ) -> Result<oxideterm_connection_monitor::ScheduledTaskCaptureCommand, ()> {
         let Some(os_type) = self.connection_os_type(connection_id) else {
             return Err(());
         };
-        build_scheduled_task_logs_command(&os_type, task, follow, limit)
-            .map_err(|_| ())
-            .map(|command| (command, os_type))
+        build_scheduled_task_logs_command(&os_type, task, follow, limit).map_err(|_| ())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -45,7 +37,7 @@ impl HostToolsEntity {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (command, os_type) = match self.schedule_logs_command(
+        let command = match self.schedule_logs_command(
             &connection_id,
             &task,
             true,
@@ -59,11 +51,6 @@ impl HostToolsEntity {
                 return;
             }
         };
-        if command.capability == ScheduledTaskCapability::Partial {
-            cx.emit(HostToolsEvent::ShowNotice(
-                HostToolsNotice::SchedulePartialSupport { os_type },
-            ));
-        }
         // The generated command moves into the one-shot window request and is never cloned.
         window.dispatch_action(
             Box::new(HostToolsWindowRequest::new(
@@ -253,24 +240,12 @@ impl HostToolsEntity {
             return Vec::new();
         }
         if self.host_schedules.snapshot_in_flight {
-            return feedback
-                .should_toast()
-                .then_some(HostToolsNotice::ScheduleSnapshotAlreadyRunning)
-                .into_iter()
-                .collect();
+            return feedback.rejected(HostToolsNotice::SnapshotAlreadyRunning);
         }
         let Some(os_type) = self.connection_os_type(&connection_id) else {
-            return feedback
-                .should_toast()
-                .then_some(HostToolsNotice::ScheduleConnectionMissing)
-                .into_iter()
-                .collect();
+            return feedback.rejected(HostToolsNotice::ScheduleConnectionMissing);
         };
         let command = build_scheduled_task_snapshot_command(&os_type);
-        let mut notices = Vec::new();
-        if feedback.should_toast() && command.capability == ScheduledTaskCapability::Partial {
-            notices.push(HostToolsNotice::SchedulePartialSupport { os_type });
-        }
         let request = HostScheduleSnapshotRequest {
             connection_id: connection_id.clone(),
             feedback,
@@ -289,14 +264,10 @@ impl HostToolsEntity {
         if !spawned {
             self.host_schedules.snapshot_in_flight = false;
             self.host_schedules.running = None;
-            return feedback
-                .should_toast()
-                .then_some(HostToolsNotice::ScheduleConnectionMissing)
-                .into_iter()
-                .collect();
+            return feedback.rejected(HostToolsNotice::ScheduleConnectionMissing);
         }
         cx.notify();
-        notices
+        Vec::new()
     }
 
     pub(crate) fn finish_host_schedules_snapshot(
@@ -310,74 +281,45 @@ impl HostToolsEntity {
             }
             return;
         }
-        let feedback = delivery.request.feedback;
-        let failure_fallback = delivery.request.failure_fallback.clone();
-        self.host_schedules.snapshot_in_flight = false;
-        self.host_schedules.running = None;
-        match delivery.result {
-            Ok(mut output) if output.exit_code.unwrap_or(0) == 0 => {
-                let mut snapshot = parse_scheduled_task_snapshot(&output.stdout);
-                if matches!(&snapshot.status, ResourceScheduledTaskStatus::Error { .. }) {
-                    snapshot.status = ResourceScheduledTaskStatus::Error {
-                        message: failure_fallback,
-                    };
-                }
-                zeroize_host_snapshot_output(&mut output);
-                if feedback.should_toast() {
-                    match &snapshot.status {
-                        ResourceScheduledTaskStatus::Available { .. } => {
-                            cx.emit(HostToolsEvent::ShowNotice(
-                                HostToolsNotice::ScheduleSnapshotLoaded {
-                                    count: snapshot.entries.len(),
-                                },
-                            ));
-                        }
-                        ResourceScheduledTaskStatus::Unavailable => {
-                            cx.emit(HostToolsEvent::ShowNotice(
-                                HostToolsNotice::ScheduleUnavailable,
-                            ));
-                        }
-                        ResourceScheduledTaskStatus::Error { .. } => {
-                            cx.emit(HostToolsEvent::ShowNotice(
-                                HostToolsNotice::ScheduleSnapshotFailed,
-                            ));
-                        }
-                        ResourceScheduledTaskStatus::Unknown => {}
+        let state = &mut self.host_schedules;
+        state.snapshot_in_flight = false;
+        state.running = None;
+        let snapshot = delivery
+            .details
+            .parse(
+                delivery.result,
+                "===SCHEDULED_TASKS===",
+                "===SCHEDULED_TASKS_END===",
+                |stdout| {
+                    let snapshot = parse_scheduled_task_snapshot(stdout);
+                    match snapshot.status {
+                        ResourceScheduledTaskStatus::Error { message } => Err(message),
+                        _ => Ok(snapshot),
                     }
-                }
-                self.host_schedules.snapshot_connection_id = Some(delivery.request.connection_id);
-                self.host_schedules.snapshot = Some(snapshot);
-            }
-            Ok(mut output) => {
-                zeroize_host_snapshot_output(&mut output);
-                self.host_schedules.snapshot_connection_id = Some(delivery.request.connection_id);
-                self.host_schedules.snapshot = Some(ResourceScheduledTaskSnapshot {
-                    status: ResourceScheduledTaskStatus::Error {
-                        message: failure_fallback,
-                    },
-                    entries: Vec::new(),
-                });
-                if feedback.should_toast() {
-                    cx.emit(HostToolsEvent::ShowNotice(
-                        HostToolsNotice::ScheduleSnapshotFailed,
-                    ));
-                }
-            }
-            Err(()) => {
-                self.host_schedules.snapshot_connection_id = Some(delivery.request.connection_id);
-                self.host_schedules.snapshot = Some(ResourceScheduledTaskSnapshot {
-                    status: ResourceScheduledTaskStatus::Error {
-                        message: failure_fallback,
-                    },
-                    entries: Vec::new(),
-                });
-                if feedback.should_toast() {
-                    cx.emit(HostToolsEvent::ShowNotice(
-                        HostToolsNotice::ScheduleSnapshotFailed,
-                    ));
-                }
-            }
+                },
+            )
+            .unwrap_or_else(|| ResourceScheduledTaskSnapshot {
+                status: ResourceScheduledTaskStatus::Error {
+                    message: delivery.request.failure_fallback,
+                },
+                entries: Vec::new(),
+            });
+        let failed = matches!(&snapshot.status, ResourceScheduledTaskStatus::Error { .. });
+        state.details.replace(delivery.details, failed);
+        if delivery.request.feedback.should_toast()
+            && matches!(
+                snapshot.status,
+                ResourceScheduledTaskStatus::Available { .. }
+            )
+        {
+            cx.emit(HostToolsEvent::ShowNotice(
+                HostToolsNotice::ScheduleSnapshotLoaded {
+                    count: snapshot.entries.len(),
+                },
+            ));
         }
+        state.snapshot_connection_id = Some(delivery.request.connection_id);
+        state.snapshot = Some(snapshot);
         // A filter the new snapshot does not offer would render an empty list.
         if !self
             .schedule_filter_options()
@@ -494,10 +436,6 @@ impl HostToolsEntity {
             Ok(command) => command,
             Err(_) => return vec![HostToolsNotice::ScheduleActionFailed],
         };
-        let mut notices = Vec::new();
-        if command.capability == ScheduledTaskCapability::Partial {
-            notices.push(HostToolsNotice::SchedulePartialSupport { os_type });
-        }
         self.host_schedules.action_running = Some(request.clone());
         let spawned = self.spawn_schedule_action(
             command.command,
@@ -511,7 +449,7 @@ impl HostToolsEntity {
             return vec![HostToolsNotice::ScheduleConnectionMissing];
         }
         cx.notify();
-        notices
+        Vec::new()
     }
 
     pub(in crate::health) fn request_schedule_logs(
@@ -543,11 +481,9 @@ impl HostToolsEntity {
             Ok(command) => command,
             Err(_) => return vec![HostToolsNotice::ScheduleLogsFailed],
         };
-        let mut notices = Vec::new();
-        if command.capability == ScheduledTaskCapability::Partial {
-            notices.push(HostToolsNotice::SchedulePartialSupport { os_type });
-        }
+        self.host_schedules.logs_generation = self.host_schedules.logs_generation.wrapping_add(1);
         let request = HostScheduleLogsRequest {
+            generation: self.host_schedules.logs_generation,
             connection_id,
             task_id: task.id,
             task_name: task.name,
@@ -556,6 +492,7 @@ impl HostToolsEntity {
             failure_fallback,
             empty_fallback,
         };
+        self.dialog_failure = None;
         self.host_schedules.logs_dialog = Some(HostScheduleLogsDialog {
             request: request.clone(),
             output: None,
@@ -574,7 +511,7 @@ impl HostToolsEntity {
             return vec![HostToolsNotice::ScheduleConnectionMissing];
         }
         cx.notify();
-        notices
+        Vec::new()
     }
 
     pub fn schedule_logs_connection_id(&self) -> Option<&str> {
@@ -590,6 +527,7 @@ impl HostToolsEntity {
 
     pub fn dismiss_schedule_logs_dialog(&mut self, cx: &mut Context<Self>) {
         if self.host_schedules.logs_dialog.take().is_some() {
+            self.dialog_failure = None;
             cx.notify();
         }
     }
@@ -605,6 +543,9 @@ impl HostToolsEntity {
             .as_mut()
             .filter(|dialog| dialog.request == delivery.request)
         else {
+            if let Ok(mut output) = delivery.result {
+                zeroize_host_snapshot_output(&mut output);
+            }
             return;
         };
         dialog.loading = false;
@@ -645,7 +586,11 @@ impl HostToolsEntity {
             return;
         }
         self.host_schedules.action_running = None;
-        let Some(succeeded) = Self::confirmed_action_outcome(delivery.result, cx) else {
+        let Some(succeeded) = Self::confirmed_action_outcome(
+            delivery.result,
+            HostToolsNotice::ScheduleActionFailed,
+            cx,
+        ) else {
             return;
         };
         let HostScheduleActionRequest {

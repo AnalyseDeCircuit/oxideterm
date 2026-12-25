@@ -140,7 +140,7 @@
       "unavailable": "此主機未提供受支援的 GPU / NPU 監控工具。",
       "unsupported": "此作業系統暫不支援 GPU / NPU 監控。",
       "no_devices": "未發現受支援的 GPU / NPU 裝置。",
-      "error": "GPU / NPU 查詢失敗：{{error}}",
+      "error": "無法取得 GPU / NPU 資料",
       "actions": {
         "refresh": "重新整理 GPU / NPU 資料"
       },
@@ -220,35 +220,29 @@
         "renice_desc": "要調整 PID {{pid}}（{{command}}）的優先權嗎？"
       },
       "toast": {
-        "action_already_running": "已有程序操作正在執行。",
-        "invalid_nice": "請輸入 -20 到 19 之間的 nice 值。",
-        "connection_missing": "所選連線已無法使用。",
-        "action_failed": "程序操作失敗。",
-        "action_succeeded": "PID {{pid}} 的程序操作已完成。",
-        "partial_support": "{{os}} 上的程序管理為部分支援。"
+        "invalid_nice": "請輸入 -20 到 19 之間的優先順序值。",
+        "action_succeeded": "PID {{pid}} 的程序操作已完成。"
       },
       "sampling_interval": "{{seconds}} 秒",
       "sampling_interval_tooltip": "處理程序清單每 {{seconds}} 秒重新整理一次，點擊切換間隔。"
     },
     "host_docker": {
       "toast": {
-        "action_already_running": "已有 Docker 操作正在執行。",
-        "connection_missing": "所選連線已無法使用。",
-        "action_failed": "Docker 操作失敗。",
         "action_succeeded": "容器 {{name}} 的 Docker 操作已完成。"
       }
     },
     "host_container": {
+      "stats_failed": "無法讀取容器資源用量",
       "sudo": {
-        "denied": "已偵測到 Docker，但無權存取通訊端",
-        "daemon": "無法連線至 Docker 常駐程式",
-        "missing": "找不到 Docker 命令列工具",
-        "failed": "無法監控 Docker，請檢查常駐程式和存取權限。",
+        "denied": "沒有存取 Docker 的權限",
+        "daemon": "無法連線至 Docker",
+        "missing": "找不到 Docker 工具",
+        "failed": "無法監控 Docker",
         "retry": "使用 sudo 重試",
         "prompt": "使用 sudo 讀取此主機的 Docker 容器清單及資源用量。不會儲存密碼。",
         "password": "遠端主機的 sudo 密碼",
         "active": "Docker · sudo 唯讀監控",
-        "auth_failed": "sudo 授權失敗或已取消。請確認遠端主機允許在無終端機時使用 sudo。",
+        "auth_failed": "sudo 授權失敗或已取消",
         "expired": "sudo 授權已過期，已暫停重新整理。",
         "reauthorize": "重新授權",
         "stop": "停止 sudo 監控"
@@ -279,8 +273,7 @@
       "search_placeholder": "搜尋",
       "loading": "載入中…",
       "unavailable": "無法連線到任何容器引擎。",
-      "unavailable_detail": "無法連線到任何容器引擎。{{detail}}",
-      "error": "容器指令失敗。{{error}}",
+      "error": "無法載入容器資料",
       "counts": {
         "containers": "個容器",
         "images": "個映像",
@@ -291,7 +284,7 @@
       },
       "pod_containers": "{{count}} 個容器",
       "empty": {
-        "discovery_failed": "引擎偵測失敗：{{error}}",
+        "discovery_failed": "容器引擎偵測失敗",
         "containers": "沒有容器",
         "images": "沒有映像",
         "volumes": "沒有磁碟區",
@@ -382,7 +375,7 @@
         "pod_unpause": "繼續 Pod {{name}}？"
       },
       "captures": {
-        "failed": "容器命令失敗。",
+        "failed": "無法載入容器詳細資料",
         "loading": "載入中…",
         "close": "關閉",
         "empty": "沒有內容可顯示。",
@@ -390,12 +383,8 @@
       },
       "toast": {
         "action_succeeded": "{{name}} 已完成。",
-        "action_failed": "容器操作失敗。",
-        "action_already_running": "另一個容器操作仍在執行中。",
-        "connection_missing": "連線已無法使用。",
-        "capture_failed": "容器指令失敗。",
+        "capture_failed": "無法取得容器資訊",
         "terminal_opened": "已開啟終端機。",
-        "terminal_missing": "連線已無法使用。",
         "copied": "已複製：{{name}}"
       },
       "columns": {
@@ -450,16 +439,20 @@
       }
     },
     "host_redis": {
+      "keys_failed": "無法載入 Redis 鍵清單",
+      "read_failed": "無法讀取 Redis 鍵值",
+      "permission_denied": "目前帳號無權執行此操作",
+      "select_endpoint": "請選擇 Redis 服務",
       "loading": "正在探測 Redis...",
-      "unavailable": "此主機上找不到 redis-cli，也沒有正在執行的 Redis 容器。",
+      "unavailable": "此主機無法使用 Redis 工具",
       "no_endpoint": "沒有正在執行的 Redis 服務或容器。",
-      "auth_required": "此 Redis 服務需要驗證，輸入密碼後即可瀏覽 key。",
+      "auth_required": "請輸入 Redis 密碼以瀏覽鍵",
       "password_placeholder": "密碼（選填）",
       "search_placeholder": "搜尋鍵",
-      "keys_empty": "找不到 key。",
+      "keys_empty": "找不到鍵",
       "key_count": "{{count}} 個 key",
       "endpoint_hint": "端點",
-      "browse_unsupported": "瀏覽 key 需要 POSIX 主機 Shell。",
+      "browse_unsupported": "此主機不支援瀏覽 Redis 鍵",
       "tree_current": "{current}",
       "filter_all_databases": "檢視全部 DB",
       "filter_only_with_keys": "只檢視有值的 DB",
@@ -475,7 +468,7 @@
         "size": "大小",
         "ttl": "TTL",
         "ttl_never": "永不過期",
-        "ttl_missing": "key 已不存在",
+        "ttl_missing": "此鍵已不存在",
         "ttl_seconds": "{{seconds}} 秒",
         "loading": "正在讀取 value...",
         "empty": "空 value",
@@ -494,7 +487,7 @@
         "json_hint": "JSON 檢視：value 必須是合法 JSON。",
         "text_hint": "文字檢視：可輸入任意內容。",
         "confirm": "設定",
-        "invalid_json": "JSON 無效：{{error}}"
+        "invalid_json": "JSON 格式有誤，請檢查第 {{line}} 行第 {{column}} 欄"
       },
       "create_key": {
         "ttl": "TTL",
@@ -544,7 +537,7 @@
         "prefix_description": "刪除 {{prefix}} 下的全部 {{count}} 個鍵？",
         "more": "+{{count}} 個"
       },
-      "error": "Redis 探測失敗：{{error}}",
+      "error": "Redis 偵測失敗",
       "actions": {
         "refresh": "探測 Redis",
         "new_key": "新增 key",
@@ -558,17 +551,13 @@
       },
       "toast": {
         "ttl_updated": "TTL 已更新：{{key}}",
-        "action_failed": "Redis 操作失敗。",
-        "connection_missing": "所選連線已無法使用。",
-        "probe_failed": "Redis 探測失敗。",
         "key_copied": "已複製 key：{{key}}",
         "value_copied": "已複製 value：{{key}}",
-        "value_copy_failed": "複製 {{key}} 的 value 失敗。",
+        "value_copy_failed": "無法複製 {{key}} 的值",
         "value_set": "已設定 value：{{key}}",
         "key_deleted": "已刪除 key：{{key}}",
         "key_renamed": "已重新命名為：{{key}}",
         "key_created": "已建立 key：{{key}}",
-        "key_action_failed": "Redis 操作失敗：{{message}}",
         "prefix_delete_incomplete": "鍵清單不完整，未刪除該子樹。"
       }
     },
@@ -578,7 +567,7 @@
       "sampling": "正在取樣服務...",
       "empty": "沒有符合的服務",
       "unavailable": "此主機上服務管理器不可用。",
-      "error": "服務命令失敗：{{error}}",
+      "error": "無法取得服務清單",
       "capability": {
         "full": "完整支援",
         "partial": "部分支援",
@@ -638,15 +627,9 @@
         "disable_desc": "要將服務 {{id}}（{{name}}）設為開機停用嗎？"
       },
       "toast": {
-        "action_already_running": "已有服務操作正在執行。",
-        "logs_already_running": "服務日誌正在載入。",
         "logs_failed": "服務日誌載入失敗。",
-        "exec_terminal_missing": "此服務沒有可用的即時 SSH 終端路由。",
         "follow_opened": "正在追蹤 {{name}} 的日誌。",
-        "connection_missing": "所選連線已不可用。",
-        "action_failed": "服務操作失敗。",
-        "action_succeeded": "服務 {{name}} 的操作已完成。",
-        "partial_support": "{{os}} 上的服務管理為部分支援。"
+        "action_succeeded": "服務 {{name}} 的操作已完成。"
       }
     },
     "host_logs": {
@@ -655,7 +638,7 @@
       "loading": "正在載入日誌...",
       "empty": "沒有符合的日誌",
       "unavailable": "此主機上日誌不可用。",
-      "error": "日誌命令失敗：{{error}}",
+      "error": "無法載入主機日誌",
       "capability": {
         "full": "完整支援",
         "partial": "部分支援",
@@ -688,15 +671,8 @@
       },
       "follow_title": "主機日誌：{{preset}}",
       "toast": {
-        "snapshot_already_running": "已有日誌快照正在執行。",
         "snapshot_loaded": "已載入 {{count}} 則日誌。",
-        "snapshot_failed": "日誌載入失敗：{{reason}}",
-        "unavailable": "此主機上日誌不可用。",
-        "connection_missing": "所選連線已不可用。",
-        "exec_terminal_missing": "主機日誌沒有可用的即時 SSH 終端路由。",
-        "follow_opened": "正在追蹤 {{preset}} 日誌。",
-        "partial_support": "{{os}} 上的主機日誌為部分支援。",
-        "unknown_error": "未知錯誤"
+        "follow_opened": "正在追蹤 {{preset}} 日誌。"
       }
     },
     "multiplexer": {
@@ -709,10 +685,10 @@
       "loading": "載入中…",
       "empty": "沒有符合的工作階段",
       "unavailable": "所選主機未安裝此多工器。",
-      "failed": "命令執行失敗，請檢查已安裝的版本及工作階段狀態。",
+      "failed": "無法取得工作階段資訊",
       "server_not_running": "多工器伺服器未執行。點擊附加按鈕啟動它。",
       "sampling": "正在擷取多工器工作階段…",
-      "error": "多工器指令失敗：{{error}}",
+      "error": "無法取得工作階段清單",
       "sessions_title": "工作階段",
       "search_empty": "無符合項目",
       "search_child_empty": "該工作階段中沒有符合的物件",
@@ -780,12 +756,7 @@
         "close": "關閉"
       },
       "toast": {
-        "snapshot_already_running": "已有多工器快照正在載入。",
-        "connection_missing": "所選連線已無法使用。",
-        "action_already_running": "已有多工器操作正在執行。",
-        "action_failed": "多工器操作失敗。",
         "action_succeeded": "多工器操作已完成：{{target}}。",
-        "read_already_running": "已有窗格輸出正在載入。",
         "read_failed": "讀取窗格輸出失敗。",
         "attach_opened": "已在終端機視窗開啟多工器。"
       }
@@ -796,7 +767,7 @@
       "loading": "正在載入 tmux 會話...",
       "empty": "沒有符合的 tmux 會話",
       "unavailable": "此主機上 tmux 不可用。",
-      "error": "tmux 命令失敗：{{error}}",
+      "error": "無法取得 tmux 工作階段清單",
       "capability": {
         "full": "完整支援",
         "partial": "部分支援",
@@ -839,18 +810,10 @@
         "action_desc": "要對工作階段 {{name}} 中的 {{target}} 執行 tmux 操作嗎？"
       },
       "toast": {
-        "snapshot_already_running": "已有 tmux 快照正在執行。",
         "snapshot_loaded": "已載入 {{count}} 個 tmux 會話。",
-        "snapshot_failed": "tmux 會話載入失敗：{{reason}}",
-        "unavailable": "此主機上 tmux 不可用。",
-        "connection_missing": "所選連線已不可用。",
-        "exec_terminal_missing": "tmux 沒有可用的即時 SSH 終端路由。",
         "attach_opened": "正在連線到 {{name}}。",
         "new_session_opened": "正在開啟 {{name}}。",
-        "action_already_running": "已有 tmux 操作正在執行。",
-        "action_failed": "tmux 操作失敗。",
         "action_succeeded": "tmux 對 {{target}} 的操作已完成。",
-        "unknown_error": "未知錯誤",
         "input_required": "繼續前請輸入內容。"
       },
       "input": {
@@ -871,7 +834,7 @@
       "loading": "正在掃描排程任務...",
       "empty": "沒有符合的排程任務",
       "unavailable": "此主機不支援排程任務工具。",
-      "error": "排程任務命令失敗：{{error}}",
+      "error": "無法取得排程任務清單",
       "capability": {
         "full": "完整支援",
         "partial": "部分支援",
@@ -948,23 +911,13 @@
         "run_now_desc": "現在執行排程任務 {{name}} 嗎？Unit：{{unit}}。"
       },
       "toast": {
-        "snapshot_already_running": "排程任務掃描正在執行。",
         "snapshot_loaded": "已載入 {{count}} 個排程任務。",
-        "snapshot_failed": "掃描排程任務失敗：{{reason}}",
-        "unavailable": "此主機不支援排程任務工具。",
-        "connection_missing": "所選連線已不可用。",
-        "exec_terminal_missing": "沒有可用於診斷的即時 SSH 終端路由。",
         "diagnostic_opened": "已開啟排程任務診斷。",
         "follow_opened": "已開啟 {{name}} 的排程任務日誌跟隨。",
-        "logs_already_running": "排程任務日誌正在載入。",
         "logs_failed": "載入排程任務日誌失敗。",
-        "action_already_running": "已有排程任務操作正在執行。",
-        "action_failed": "排程任務操作失敗。",
         "enable_succeeded": "已啟用 {{name}}。",
         "disable_succeeded": "已停用 {{name}}。",
-        "run_now_started": "已啟動 {{name}}。",
-        "partial_support": "{{os}} 上的排程任務支援為部分支援。",
-        "unknown_error": "未知排程任務錯誤。"
+        "run_now_started": "已啟動 {{name}}。"
       }
     },
     "host_ports": {
@@ -972,8 +925,8 @@
       "count_suffix": "個連接埠",
       "loading": "正在掃描連接埠...",
       "empty": "沒有符合的連接埠",
-      "unavailable": "此主機無法使用連接埠工具。",
-      "error": "連接埠命令失敗：{{error}}",
+      "unavailable": "此主機無法查看連接埠",
+      "error": "無法取得連接埠清單",
       "capability": {
         "full": "完整支援",
         "partial": "部分支援",
@@ -1017,17 +970,10 @@
       },
       "diagnostic_title": "連接埠診斷",
       "toast": {
-        "snapshot_already_running": "連接埠掃描正在執行。",
         "snapshot_loaded": "已載入 {{count}} 個連接埠。",
-        "snapshot_failed": "連接埠掃描失敗：{{reason}}",
-        "unavailable": "此主機無法使用連接埠工具。",
-        "connection_missing": "所選連線已不可用。",
-        "exec_terminal_missing": "沒有可用的 SSH 終端路由可用於診斷。",
         "diagnostic_opened": "已開啟連接埠診斷。",
         "copied_endpoint": "已複製 {{endpoint}}。",
-        "kill_command_copied": "已複製：{{command}}",
-        "partial_support": "{{os}} 上的連接埠檢查為部分支援。",
-        "unknown_error": "未知的連接埠掃描錯誤。"
+        "kill_command_copied": "已複製：{{command}}"
       }
     },
     "host_filesystems": {
@@ -1036,7 +982,7 @@
       "loading": "正在掃描磁碟...",
       "empty": "沒有相符的檔案系統項目",
       "unavailable": "此主機沒有可用的檔案系統工具。",
-      "error": "檔案系統命令失敗：{{error}}",
+      "error": "無法取得檔案系統清單",
       "capability": {
         "full": "完整支援",
         "partial": "部分支援",
@@ -1088,16 +1034,9 @@
       },
       "diagnostic_title": "磁碟診斷",
       "toast": {
-        "snapshot_already_running": "磁碟掃描已在執行。",
         "snapshot_loaded": "已載入 {{count}} 個檔案系統項目。",
-        "snapshot_failed": "磁碟掃描失敗：{{reason}}",
-        "unavailable": "此主機沒有可用的檔案系統工具。",
-        "connection_missing": "選取的連線已不可用。",
-        "exec_terminal_missing": "沒有可用於診斷的即時 SSH 終端路由。",
         "diagnostic_opened": "已開啟磁碟診斷。",
-        "copied_path": "已複製 {{path}}。",
-        "partial_support": "{{os}} 上的檔案系統檢查為部分支援。",
-        "unknown_error": "未知檔案系統掃描錯誤。"
+        "copied_path": "已複製 {{path}}。"
       },
       "attention": {
         "critical_usage": "容量危險",
@@ -1121,7 +1060,14 @@
       "loading": "正在掃描套件...",
       "empty": "沒有相符的套件",
       "unavailable": "此主機上沒有可用的套件管理工具。",
-      "error": "套件命令失敗：{{error}}",
+      "error": "無法取得套件清單",
+      "query_hint": {
+        "cache_missing": "沒有可用的套件庫快取。請聯絡管理員更新快取後再重新整理清單。",
+        "permission_denied": "目前帳號權限不足。請聯絡管理員確認套件查詢權限。",
+        "unsupported_option": "套件管理員不支援此查詢參數。請在終端機檢查套件管理員的版本。",
+        "failed": "無法檢查套件更新。請使用相同帳號在終端機執行下方指令，查看錯誤訊息。",
+        "winget": "無法讀取 winget 傳回的套件清單。請在終端機執行下方指令，檢查輸出內容。"
+      },
       "capability": {
         "full": "完整支援",
         "partial": "唯讀支援",
@@ -1172,12 +1118,7 @@
       },
       "inspect_title": "套件詳細資訊",
       "toast": {
-        "snapshot_already_running": "套件掃描已在執行。",
         "snapshot_loaded": "已載入 {{count}} 個套件。",
-        "snapshot_failed": "掃描套件失敗：{{reason}}",
-        "unavailable": "此主機上沒有可用的套件管理工具。",
-        "connection_missing": "選取的連線已不可用。",
-        "exec_terminal_missing": "沒有可用於套件詳細資訊的即時 SSH 終端路由。",
         "inspect_unsupported": "暫不支援 {{manager}} 的套件詳細資訊命令。",
         "inspect_opened": "已開啟 {{name}} 的詳細資訊。",
         "copied_name": "已複製 {{name}}。",
@@ -1185,14 +1126,19 @@
         "uninstall_opened": "正在終端機中解除安裝 {{name}}。",
         "uninstall_unsupported": "不支援透過 {{manager}} 解除安裝。",
         "upgrade_opened": "正在更新 {{name}}。",
-        "upgrade_unsupported": "暫不支援更新 {{manager}} 套件。",
-        "partial_support": "{{os}} 上的套件檢查為唯讀支援。",
-        "unknown_error": "未知的套件掃描錯誤。"
+        "upgrade_unsupported": "暫不支援更新 {{manager}} 套件。"
       }
     },
     "session_footer_counts": "作用中 {{active}} · 已選取 {{selected}}",
     "host_tools_polling": {
-      "action_outcome_unknown": "結果未知，請重新查詢原目標。",
+      "connection_missing": "連線已無法使用",
+      "busy": "已有操作正在進行",
+      "refreshing": "正在重新整理，請稍候",
+      "action_failed": "{{tool}}操作失敗",
+      "load_failed": "無法載入{{tool}}資料",
+      "terminal_failed": "無法開啟終端機",
+      "input_not_sent": "無法安全傳送，已取消操作",
+      "action_outcome_unknown": "操作結果不明，請重新整理以確認",
       "enabled_field": "啟用狀態",
       "interval_field": "擷取間隔",
       "inherit": "跟隨全域設定",
@@ -1203,12 +1149,12 @@
       "inherit_interval": "間隔跟隨全域設定",
       "inherit_value": "跟隨全域設定（{{value}}）",
       "fix_value": "固定目前值（{{value}}）",
-      "reprobe_partial": "重新偵測已停止的項目",
+      "retry_partial": "重試已停止的項目",
       "fixed": "已固定",
       "interval_source": "擷取間隔 {{value}} · {{source}}",
       "retry_delay": "已連續失敗 {{failures}} 次，{{seconds}} 秒後可重試",
-      "reprobe": "重新偵測",
-      "refresh_partial": "重新整理可用項目，按右鍵可重新偵測已停止的項目",
+      "retry": "重試",
+      "refresh_partial": "重新整理可用項目，按右鍵可重試已停止的項目",
       "refresh": "重新整理",
       "turn_off": "關閉「{{host}}」的{{tool}}工具",
       "turn_on": "啟用「{{host}}」的{{tool}}工具",

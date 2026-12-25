@@ -166,7 +166,7 @@ impl HostToolsEntity {
         let diagnostic_command = self.port_diagnostic_command(&selected_id);
         let diagnostic_title = i18n.t("sidebar.host_ports.diagnostic_title");
         let diagnostic_opened_notice = i18n.t("sidebar.host_ports.toast.diagnostic_opened");
-        let diagnostic_missing_notice = i18n.t("sidebar.host_ports.toast.exec_terminal_missing");
+        let diagnostic_missing_notice = i18n.t("sidebar.host_tools_polling.terminal_failed");
         div()
             .flex()
             .items_center()
@@ -281,7 +281,7 @@ impl HostToolsEntity {
         selectable_text: &HostToolsText,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if loading && rows.is_empty() {
+        if loading && rows.is_empty() && !matches!(&status, ResourcePortStatus::Error { .. }) {
             return host_tools_center_state(
                 "lucide/network.svg",
                 tokens.ui.text_muted,
@@ -301,11 +301,11 @@ impl HostToolsEntity {
                 );
             }
             ResourcePortStatus::Error { message } => {
-                return host_tools_center_state(
-                    "lucide/alert-triangle.svg",
-                    MONITOR_RED,
-                    i18n.t("sidebar.host_ports.error")
-                        .replace("{{error}}", &message),
+                return self.render_inventory_failure(
+                    selected_id,
+                    message,
+                    tokens,
+                    i18n,
                     selectable_text,
                     cx,
                 );
@@ -673,7 +673,7 @@ impl HostToolsEntity {
         let diagnostic_command = self.port_diagnostic_command(connection_id);
         let diagnostic_title = i18n.t("sidebar.host_ports.diagnostic_title");
         let diagnostic_opened_notice = i18n.t("sidebar.host_ports.toast.diagnostic_opened");
-        let diagnostic_missing_notice = i18n.t("sidebar.host_ports.toast.exec_terminal_missing");
+        let diagnostic_missing_notice = i18n.t("sidebar.host_tools_polling.terminal_failed");
         let connection_id = connection_id.to_string();
         // A port owner may need elevation, so the same action is also offered
         // as a command the user can paste into an elevated terminal.
@@ -1041,24 +1041,12 @@ impl HostToolsEntity {
             return Vec::new();
         }
         if self.host_ports.snapshot_in_flight {
-            return feedback
-                .should_toast()
-                .then_some(HostToolsNotice::PortSnapshotAlreadyRunning)
-                .into_iter()
-                .collect();
+            return feedback.rejected(HostToolsNotice::SnapshotAlreadyRunning);
         }
         let Some(os_type) = self.connection_os_type(&connection_id) else {
-            return feedback
-                .should_toast()
-                .then_some(HostToolsNotice::PortConnectionMissing)
-                .into_iter()
-                .collect();
+            return feedback.rejected(HostToolsNotice::PortConnectionMissing);
         };
         let command = build_port_snapshot_command(&os_type);
-        let mut notices = Vec::new();
-        if feedback.should_toast() && command.capability == PortCommandCapability::Partial {
-            notices.push(HostToolsNotice::PortPartialSupport { os_type });
-        }
 
         let request = HostPortSnapshotRequest {
             connection_id: connection_id.clone(),
@@ -1078,14 +1066,10 @@ impl HostToolsEntity {
         if !spawned {
             self.host_ports.snapshot_in_flight = false;
             self.host_ports.running = None;
-            return feedback
-                .should_toast()
-                .then_some(HostToolsNotice::PortConnectionMissing)
-                .into_iter()
-                .collect();
+            return feedback.rejected(HostToolsNotice::PortConnectionMissing);
         }
         cx.notify();
-        notices
+        Vec::new()
     }
 
     pub(crate) fn finish_host_ports_snapshot(
@@ -1099,72 +1083,42 @@ impl HostToolsEntity {
             }
             return;
         }
-        let feedback = delivery.request.feedback;
-        let failure_fallback = delivery.request.failure_fallback.clone();
-        self.host_ports.snapshot_in_flight = false;
-        self.host_ports.running = None;
-        match delivery.result {
-            Ok(mut output) if output.exit_code.unwrap_or(0) == 0 => {
-                let mut snapshot = parse_port_snapshot(&output.stdout);
-                if matches!(&snapshot.status, ResourcePortStatus::Error { .. }) {
-                    snapshot.status = ResourcePortStatus::Error {
-                        message: failure_fallback,
-                    };
-                }
-                zeroize_host_snapshot_output(&mut output);
-                if feedback.should_toast() {
-                    match &snapshot.status {
-                        ResourcePortStatus::Available { .. } => {
-                            cx.emit(HostToolsEvent::ShowNotice(
-                                HostToolsNotice::PortSnapshotLoaded {
-                                    count: snapshot.entries.len(),
-                                },
-                            ));
-                        }
-                        ResourcePortStatus::Unavailable => {
-                            cx.emit(HostToolsEvent::ShowNotice(HostToolsNotice::PortUnavailable));
-                        }
-                        ResourcePortStatus::Error { .. } => {
-                            cx.emit(HostToolsEvent::ShowNotice(
-                                HostToolsNotice::PortSnapshotFailed,
-                            ));
-                        }
-                        ResourcePortStatus::Unknown => {}
+        let state = &mut self.host_ports;
+        state.snapshot_in_flight = false;
+        state.running = None;
+        let snapshot = delivery
+            .details
+            .parse(
+                delivery.result,
+                "===PORTS===",
+                "===PORTS_END===",
+                |stdout| {
+                    let snapshot = parse_port_snapshot(stdout);
+                    match snapshot.status {
+                        ResourcePortStatus::Error { message } => Err(message),
+                        _ => Ok(snapshot),
                     }
-                }
-                self.host_ports.snapshot_connection_id = Some(delivery.request.connection_id);
-                self.host_ports.snapshot = Some(snapshot);
-            }
-            Ok(mut output) => {
-                zeroize_host_snapshot_output(&mut output);
-                self.host_ports.snapshot_connection_id = Some(delivery.request.connection_id);
-                self.host_ports.snapshot = Some(ResourcePortSnapshot {
-                    status: ResourcePortStatus::Error {
-                        message: failure_fallback,
-                    },
-                    entries: Vec::new(),
-                });
-                if feedback.should_toast() {
-                    cx.emit(HostToolsEvent::ShowNotice(
-                        HostToolsNotice::PortSnapshotFailed,
-                    ));
-                }
-            }
-            Err(()) => {
-                self.host_ports.snapshot_connection_id = Some(delivery.request.connection_id);
-                self.host_ports.snapshot = Some(ResourcePortSnapshot {
-                    status: ResourcePortStatus::Error {
-                        message: failure_fallback,
-                    },
-                    entries: Vec::new(),
-                });
-                if feedback.should_toast() {
-                    cx.emit(HostToolsEvent::ShowNotice(
-                        HostToolsNotice::PortSnapshotFailed,
-                    ));
-                }
-            }
+                },
+            )
+            .unwrap_or_else(|| ResourcePortSnapshot {
+                status: ResourcePortStatus::Error {
+                    message: delivery.request.failure_fallback,
+                },
+                entries: Vec::new(),
+            });
+        let failed = matches!(&snapshot.status, ResourcePortStatus::Error { .. });
+        state.details.replace(delivery.details, failed);
+        if delivery.request.feedback.should_toast()
+            && matches!(snapshot.status, ResourcePortStatus::Available { .. })
+        {
+            cx.emit(HostToolsEvent::ShowNotice(
+                HostToolsNotice::PortSnapshotLoaded {
+                    count: snapshot.entries.len(),
+                },
+            ));
         }
+        state.snapshot_connection_id = Some(delivery.request.connection_id);
+        state.snapshot = Some(snapshot);
         cx.notify();
     }
 }
@@ -1235,4 +1189,61 @@ fn host_port_filter_chip(active: bool, tokens: &ThemeTokens) -> Div {
             rgb(theme.text_muted)
         })
         .hover(move |chip| chip.bg(rgb(theme.bg_hover)))
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[gpui::test]
+fn port_failure_shows_exit_code_only_after_opening_details(cx: &mut gpui::TestAppContext) {
+    struct FailedPorts(gpui::Entity<HostToolsEntity>);
+    impl gpui::Render for FailedPorts {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let i18n = I18n::new(oxideterm_i18n::Locale::ZhCn);
+            let text = HostToolsText::new(|_, _, _, label, _, _| {
+                div()
+                    .debug_selector(|| label.clone())
+                    .child(label)
+                    .into_any_element()
+            });
+            self.0.update(cx, |host, cx| {
+                host.render_host_port_list(
+                    Vec::new(),
+                    false,
+                    ResourcePortStatus::Error {
+                        message: i18n.t("sidebar.host_ports.error"),
+                    },
+                    LOCAL_HOST_CONNECTION_ID,
+                    280.,
+                    &oxideterm_theme::default_tokens(),
+                    &i18n,
+                    "monospace".into(),
+                    &text,
+                    cx,
+                )
+            })
+        }
+    }
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    let host = cx.new(|cx| HostToolsEntity::new(tx, rx, SshConnectionRegistry::default(), cx));
+    host.update(cx, |host, cx| {
+        host.select_tool(ContextSidebarTool::Ports, cx);
+        host.select_connection(LOCAL_HOST_CONNECTION_ID.into(), None, cx);
+        host.host_ports.details.record_status(Some(Some(7)));
+    });
+    let (_, window) = cx.add_window_view(|_, cx| {
+        cx.observe(&host, |_, _, cx| cx.notify()).detach();
+        FailedPorts(host)
+    });
+    window.simulate_resize(gpui::size(px(280.), px(420.)));
+    window.update(|w, app| w.draw(app).clear(app));
+    let details = "执行采集命令 · 命令退出码为 7";
+    assert!(window.debug_bounds("无法获取端口列表").is_some());
+    assert!(window.debug_bounds(details).is_none());
+    let toggle = window.debug_bounds("host-tool-failure-toggle").unwrap();
+    let retry = window.debug_bounds("host-tool-failure-refresh").unwrap();
+    assert!(toggle.right() <= retry.left());
+    window.simulate_click(toggle.center(), gpui::Modifiers::default());
+    assert!(window.debug_bounds(details).is_some());
+    let collapse = window.debug_bounds("host-tool-failure-toggle").unwrap();
+    window.simulate_click(collapse.center(), gpui::Modifiers::default());
+    assert!(window.debug_bounds(details).is_none());
 }

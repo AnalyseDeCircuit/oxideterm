@@ -75,11 +75,6 @@ impl HostToolsEntity {
                 return;
             }
         };
-        if command.capability == ServiceCommandCapability::Partial {
-            cx.emit(HostToolsEvent::ShowNotice(
-                HostToolsNotice::ServicePartialSupport { os_type },
-            ));
-        }
         // The command moves into a one-shot action so GPUI cloning never duplicates its contents.
         window.dispatch_action(
             Box::new(HostToolsWindowRequest::new(
@@ -181,35 +176,30 @@ impl HostToolsEntity {
         runtime: HostToolsRuntime,
         cx: &mut Context<Self>,
     ) {
-        let Some(os_type) = self.connection_os_type(&request.connection_id) else {
-            self.host_services.snapshot_connection_id = Some(request.connection_id);
-            self.host_services.snapshot = Some(ResourceServiceSnapshot {
-                status: ResourceServiceStatus::Error {
-                    message: request.connection_fallback,
-                },
-                services: Vec::new(),
+        let spawned = self
+            .connection_os_type(&request.connection_id)
+            .is_some_and(|os_type| {
+                self.spawn_service_snapshot_capture(
+                    build_service_snapshot_command(&os_type).command,
+                    request.clone(),
+                    HOST_SERVICE_SNAPSHOT_TIMEOUT,
+                    HOST_SERVICE_SNAPSHOT_MAX_OUTPUT_SIZE,
+                    runtime,
+                )
             });
-            cx.notify();
-            return;
-        };
-        let command = build_service_snapshot_command(&os_type);
-        if self.host_services.snapshot_connection_id.as_deref()
-            != Some(request.connection_id.as_str())
-        {
-            self.host_services.snapshot = None;
-        }
-        self.host_services.snapshot_running = Some(request.clone());
-        self.host_services.snapshot_in_flight = true;
-        let spawned = self.spawn_service_snapshot_capture(
-            command.command,
-            request.clone(),
-            HOST_SERVICE_SNAPSHOT_TIMEOUT,
-            HOST_SERVICE_SNAPSHOT_MAX_OUTPUT_SIZE,
-            runtime,
-        );
-        if !spawned {
+        self.host_services.snapshot_in_flight = spawned;
+        if spawned {
+            if self.host_services.snapshot_connection_id.as_deref()
+                != Some(request.connection_id.as_str())
+            {
+                self.host_services.snapshot = None;
+            }
+            self.host_services.snapshot_running = Some(request);
+        } else {
+            self.page_failure = None;
+            self.failure_expanded = false;
             self.host_services.snapshot_running = None;
-            self.host_services.snapshot_in_flight = false;
+            self.host_services.snapshot_connection_id = Some(request.connection_id);
             self.host_services.snapshot = Some(ResourceServiceSnapshot {
                 status: ResourceServiceStatus::Error {
                     message: request.connection_fallback,
@@ -232,7 +222,11 @@ impl HostToolsEntity {
         self.host_services.snapshot_running = None;
         let snapshot = match delivery.result {
             Ok(mut output) if output.exit_code.unwrap_or(0) == 0 => {
-                let snapshot = parse_service_snapshot(&output.stdout);
+                let mut snapshot = parse_service_snapshot(&output.stdout);
+                if let ResourceServiceStatus::Error { message } = &mut snapshot.status {
+                    zeroize::Zeroize::zeroize(message);
+                    *message = delivery.request.failure_fallback.clone();
+                }
                 zeroize::Zeroize::zeroize(&mut output.stdout);
                 zeroize::Zeroize::zeroize(&mut output.stderr);
                 snapshot
@@ -371,7 +365,6 @@ impl HostToolsEntity {
             Ok(command) => command,
             Err(_) => return vec![HostToolsNotice::ServiceActionFailed],
         };
-        let partial_support = command.capability == ServiceCommandCapability::Partial;
         self.host_services.action_running = Some(request.clone());
         let spawned = self.spawn_service_action(
             command.command,
@@ -385,11 +378,7 @@ impl HostToolsEntity {
             return vec![HostToolsNotice::ServiceConnectionMissing];
         }
         cx.notify();
-        if partial_support {
-            vec![HostToolsNotice::ServicePartialSupport { os_type }]
-        } else {
-            Vec::new()
-        }
+        Vec::new()
     }
 
     pub(crate) fn finish_host_service_action(
@@ -401,7 +390,11 @@ impl HostToolsEntity {
             return;
         }
         self.host_services.action_running = None;
-        let Some(succeeded) = Self::confirmed_action_outcome(delivery.result, cx) else {
+        let Some(succeeded) = Self::confirmed_action_outcome(
+            delivery.result,
+            HostToolsNotice::ServiceActionFailed,
+            cx,
+        ) else {
             return;
         };
         let HostServiceActionRequest {
@@ -456,14 +449,16 @@ impl HostToolsEntity {
             Ok(command) => command,
             Err(_) => return vec![HostToolsNotice::ServiceLogsFailed],
         };
-        let partial_support = command.capability == ServiceCommandCapability::Partial;
+        self.host_services.logs_generation = self.host_services.logs_generation.wrapping_add(1);
         let request = HostServiceLogsRequest {
+            generation: self.host_services.logs_generation,
             connection_id,
             service_id,
             description,
             failure_fallback,
             empty_fallback,
         };
+        self.dialog_failure = None;
         self.host_services.logs_dialog = Some(HostServiceLogsDialog {
             request: request.clone(),
             output: None,
@@ -482,11 +477,7 @@ impl HostToolsEntity {
             return vec![HostToolsNotice::ServiceConnectionMissing];
         }
         cx.notify();
-        if partial_support {
-            vec![HostToolsNotice::ServicePartialSupport { os_type }]
-        } else {
-            Vec::new()
-        }
+        Vec::new()
     }
 
     pub fn service_logs_connection_id(&self) -> Option<&str> {
@@ -502,6 +493,7 @@ impl HostToolsEntity {
 
     pub fn dismiss_service_logs_dialog(&mut self, cx: &mut Context<Self>) {
         if self.host_services.logs_dialog.take().is_some() {
+            self.dialog_failure = None;
             cx.notify();
         }
     }
@@ -517,6 +509,9 @@ impl HostToolsEntity {
             .as_mut()
             .filter(|dialog| dialog.request == delivery.request)
         else {
+            if let Ok(mut output) = delivery.result {
+                zeroize_host_snapshot_output(&mut output);
+            }
             return;
         };
         dialog.loading = false;

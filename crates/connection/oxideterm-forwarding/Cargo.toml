@@ -13,6 +13,7 @@ runtime = [
   "dep:oxideterm-workspace",
   "dep:oxideterm-backend-classification",
   "dep:oxideterm-ssh",
+  "dep:oxideterm-connection-monitor",
   "dep:oxideterm-x11-forwarding",
   "dep:tokio",
   "dep:tracing",
@@ -25,6 +26,7 @@ chrono.workspace = true
 dashmap = { workspace = true, optional = true }
 oxideterm-backend-classification = { workspace = true, optional = true }
 oxideterm-atomic-file.workspace = true
+oxideterm-connection-monitor = { workspace = true, optional = true }
 oxideterm-ssh = { workspace = true, optional = true }
 oxideterm-x11-forwarding = { workspace = true, optional = true }
 serde.workspace = true

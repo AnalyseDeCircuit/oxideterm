@@ -20,6 +20,16 @@ impl NodeAgentIdeFileSystem {
         }
     }
 
+    /// Pickers observe the foreground route without attaching another consumer.
+    pub fn ide_connection(&self, node: &str) -> Option<SshConnectionHandle> {
+        let node = NodeId::new(node);
+        if !self.router.available_node_ssh_tools(&node)?.ide {
+            return None;
+        }
+        let handle = self.router.resolve_connection_now(&node).ok()?.handle;
+        handle.allows_additional_channels().then_some(handle)
+    }
+
     /// Creates a stable client scope that shares backend connections while
     /// owning independent node sessions and watch subscriptions.
     pub fn scoped_owner(&self) -> Self {

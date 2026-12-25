@@ -1,5 +1,30 @@
 use super::*;
+use oxideterm_ssh::{RemoteEnvProbe, SshCommandChannel};
 use oxideterm_terminal::ShellChannel;
+
+/// Only the requesting IDE may display probe evidence. It is never part of a file error.
+#[derive(Debug)]
+pub struct IdeBindError {
+    pub error: IdeFileError,
+    pub stage: IdeBindStage,
+}
+
+#[derive(Debug)]
+pub enum IdeBindStage {
+    Connect,
+    ProbeChannels(Vec<(SshCommandChannel, RemoteEnvProbe)>),
+    StartService(SshCommandChannel),
+    Handshake(SshCommandChannel),
+}
+
+impl From<IdeFileError> for IdeBindError {
+    fn from(error: IdeFileError) -> Self {
+        Self {
+            error,
+            stage: IdeBindStage::Connect,
+        }
+    }
+}
 
 pub(super) struct RemoteBinding {
     pub id: String,
@@ -26,7 +51,9 @@ impl NodeAgentIdeFileSystem {
             .map_err(|error| IdeFileError::new(IdeFileErrorKind::Unsupported, error.to_string()))?;
         let id = format!("shell:{}", channel.token);
         let audit = channel.audit_context();
-        let session = Self::start_channel(IdeChannel::Terminal(channel), access, progress).await?;
+        let session = Self::start_channel(IdeChannel::Terminal(channel), access, progress)
+            .await
+            .map_err(|failure| failure.error)?;
         let cwd = session
             .transport
             .call("sys/cwd", serde_json::json!({}))
@@ -73,7 +100,8 @@ impl NodeAgentIdeFileSystem {
         channel: IdeChannel,
         access: RemoteAccess,
         progress: Option<watch::Sender<AgentInstallProgress>>,
-    ) -> Result<Arc<AgentSession>, IdeFileError> {
+    ) -> Result<Arc<AgentSession>, IdeBindError> {
+        let selected = channel.dedicated_kind();
         let transport = match access {
             RemoteAccess::Agent => AgentTransport::from_shell(channel, progress).await,
             RemoteAccess::Commands => AgentTransport::commands_terminal(channel).await,
@@ -81,13 +109,20 @@ impl NodeAgentIdeFileSystem {
                 return Err(IdeFileError::new(
                     IdeFileErrorKind::Unsupported,
                     "Select commands or agent for a shell channel",
-                ));
+                )
+                .into());
             }
         }
-        .map_err(ide_error_from_agent_error)?;
+        .map_err(|error| IdeBindError {
+            error: ide_error_from_agent_error(error),
+            stage: selected.map_or(IdeBindStage::Connect, IdeBindStage::StartService),
+        })?;
         let info = handshake_agent(&transport)
             .await
-            .map_err(ide_error_from_agent_error)?;
+            .map_err(|error| IdeBindError {
+                error: ide_error_from_agent_error(error),
+                stage: selected.map_or(IdeBindStage::Connect, IdeBindStage::Handshake),
+            })?;
         Ok(Arc::new(AgentSession::new(transport, info)))
     }
 
@@ -210,23 +245,27 @@ impl NodeAgentIdeFileSystem {
         node: &str,
         access: RemoteAccess,
         progress: Option<watch::Sender<AgentInstallProgress>>,
-    ) -> Result<Self, IdeFileError> {
+    ) -> Result<Self, IdeBindError> {
         let mut fs = self.scoped_owner();
         fs.binding = None;
         fs.scope = None;
         fs.access = access;
-        fs.scope = Some(Arc::new(BoundNodeOwner {
+        let node_id = NodeId::new(node);
+        let owner = Arc::new(BoundNodeOwner {
             sessions: fs.ide_sessions.clone(),
             key: fs.session_key(node),
-            session: fs.ide_session_for_node(&NodeId::new(node)),
-        }));
+            session: fs.ide_session_for_node(&node_id),
+        });
+        fs.scope = Some(owner.clone());
         fs.mode = if access == RemoteAccess::Sftp {
             NodeAgentMode::Disabled
         } else {
             NodeAgentMode::Enabled
         };
-        let node_id = NodeId::new(node);
-        fs.ensure_ide_session_for_node(&node_id).await?;
+        let connection = fs
+            .acquire_ide_connection(&node_id)
+            .await
+            .map_err(crate::node_sftp::map_route_error)?;
         if access == RemoteAccess::Sftp {
             fs.router
                 .acquire_sftp(&node_id)
@@ -234,9 +273,7 @@ impl NodeAgentIdeFileSystem {
                 .map_err(crate::node_sftp::map_route_error)?;
             return Ok(fs);
         }
-        let channel = IdeChannel::open(&fs, &node_id)
-            .await
-            .map_err(ide_error_from_agent_error)?;
+        let channel = IdeChannel::open(&connection.handle, owner).await?;
         let ssh_shell = channel.is_ssh_shell();
         let session = Self::start_channel(channel, access, progress).await?;
         fs.binding = Some(Arc::new(RemoteBinding {
@@ -245,7 +282,7 @@ impl NodeAgentIdeFileSystem {
             terminal: false,
             ssh_shell,
             owns_transport: true,
-            audit: self.router.audit_context(&NodeId::new(node)),
+            audit: self.router.audit_context(&node_id),
             session,
         }));
         Ok(fs)

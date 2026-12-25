@@ -342,13 +342,47 @@ impl WorkspaceApp {
         }
     }
 
+    pub(super) fn port_scan_unavailable(&self, node_id: &NodeId) -> Option<&'static str> {
+        let handle = self
+            .node_router
+            .resolve_connection_now(node_id)
+            .ok()?
+            .handle;
+        if handle.command_channel_state().blocked() {
+            Some("terminal.shell_ide.ssh_probe_failed")
+        } else if handle.remote_env_diagnostics().is_some() {
+            Some("profiler.panel.system_unavailable")
+        } else {
+            None
+        }
+    }
+
+    pub(in crate::workspace) fn refresh_port_scan_availability(
+        &mut self,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        for node in self.forwarding.read(cx).tracked_port_profiler_nodes() {
+            if self.node_router.connection_id_for_node(&node).as_deref() != Some(id) {
+                continue;
+            }
+            if self.port_scan_unavailable(&node).is_some() {
+                self.forwarding_service.registry().stop_port_profiler(id);
+            }
+            self.forwarding
+                .update(cx, |view, cx| view.notify_node(&node, cx));
+        }
+    }
+
     pub(in crate::workspace) fn start_port_scan(
         &mut self,
         node_id: NodeId,
         restart_degraded_profiler: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.forwarding.read(cx).port_scan_pending(&node_id) {
+        if self.forwarding.read(cx).port_scan_pending(&node_id)
+            || self.port_scan_unavailable(&node_id).is_some()
+        {
             return;
         }
         // Port detection follows the same nodeReady gate as Tauri's

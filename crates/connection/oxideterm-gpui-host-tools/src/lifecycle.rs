@@ -129,19 +129,40 @@ impl HostToolsEntity {
         }
     }
 
+    fn snapshot_interval(&self, tool: ContextSidebarTool) -> Option<u64> {
+        tool.sampling_interval_secs(&self.monitoring)
+            .map(oxideterm_settings::clamp_snapshot_sampling_interval_secs)
+            .filter(|secs| *secs > 0)
+    }
+
+    fn poll_period(secs: u64, active: bool) -> Duration {
+        Duration::from_secs(if active { secs } else { secs.saturating_mul(3) })
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn snapshot_idle_timeout(&self, tool: ContextSidebarTool) -> Duration {
+        // Background windows poll less often. Expiring at the next tick
+        // would force a fresh login on every background capture.
+        match self.snapshot_interval(tool) {
+            Some(secs) if tool.supports_optional_snapshot_polling() => {
+                Self::poll_period(secs, self.window_active) * 3
+            }
+            _ => Duration::from_secs(30),
+        }
+    }
+
     fn snapshot_poll_target(&self) -> Option<(ContextSidebarTool, &str, u64, bool)> {
         let tool = self.active_tool();
         if !self.visibility.sidebar_is_visible()
+            || self.commands_paused()
             || !tool.supports_optional_snapshot_polling()
             || !tool.monitoring_enabled(&self.monitoring)
         {
             return None;
         }
-        let secs = oxideterm_settings::clamp_snapshot_sampling_interval_secs(
-            tool.sampling_interval_secs(&self.monitoring)?,
-        );
+        let secs = self.snapshot_interval(tool)?;
         let connection_id = self.selected_connection_id()?;
-        (secs > 0).then_some((tool, connection_id, secs, self.window_active))
+        Some((tool, connection_id, secs, self.window_active))
     }
 
     pub(crate) fn sync_snapshot_polling(&mut self, cx: &mut Context<Self>) {
@@ -159,8 +180,7 @@ impl HostToolsEntity {
         if self.poll_failure().stopped {
             return;
         }
-        let base = if active { secs } else { secs.saturating_mul(3) };
-        let interval = Duration::from_secs(base);
+        let interval = Self::poll_period(secs, active);
         let mut next = self.retry_delay_remaining().unwrap_or(interval);
         let executor = cx.background_executor().clone();
         self.snapshot_poll_task = Some(cx.spawn(async move |host_tools, cx| {
@@ -286,7 +306,7 @@ impl HostToolsEntity {
                 self.cancel_page_prompts(cx);
             }
             self.stop_page_sampling();
-            self.cancel_page_reads(cx);
+            self.pause_page_reads(cx);
             return;
         }
 
@@ -414,7 +434,9 @@ impl HostToolsEntity {
 
     pub(crate) fn sync_selected_sampling(&mut self, cx: &mut Context<Self>) {
         self.sync_page_transport(cx);
-        if self.waiting_for_transport() {
+        #[cfg(not(target_family = "wasm"))]
+        self.prepare_tool_environment();
+        if self.waiting_for_transport() || self.commands_paused() {
             self.stop_page_sampling();
             return;
         }
@@ -470,7 +492,7 @@ impl HostToolsEntity {
         if !visibility.sidebar_is_visible()
             || !self.active_tool().monitoring_enabled(&self.monitoring)
         {
-            self.cancel_page_reads(cx);
+            self.pause_page_reads(cx);
         }
         self.sync_selected_sampling(cx);
         self.sync_snapshot_polling(cx);

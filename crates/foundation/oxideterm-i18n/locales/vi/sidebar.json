@@ -140,7 +140,7 @@
       "unavailable": "Không tìm thấy công cụ giám sát GPU / NPU được hỗ trợ trên máy chủ này.",
       "unsupported": "Hệ điều hành này chưa hỗ trợ giám sát GPU / NPU.",
       "no_devices": "Không tìm thấy thiết bị GPU / NPU được hỗ trợ.",
-      "error": "Truy vấn GPU / NPU thất bại: {{error}}",
+      "error": "Không thể tải dữ liệu GPU / NPU.",
       "actions": {
         "refresh": "Làm mới dữ liệu GPU / NPU"
       },
@@ -220,35 +220,29 @@
         "renice_desc": "Thay đổi độ ưu tiên của PID {{pid}} ({{command}})?"
       },
       "toast": {
-        "action_already_running": "Đang có một thao tác tiến trình chạy.",
-        "invalid_nice": "Nhập giá trị nice từ -20 đến 19.",
-        "connection_missing": "Kết nối đã chọn không còn khả dụng.",
-        "action_failed": "Thao tác tiến trình thất bại.",
-        "action_succeeded": "Đã hoàn tất thao tác tiến trình cho PID {{pid}}.",
-        "partial_support": "Quản lý tiến trình chỉ được hỗ trợ một phần trên {{os}}."
+        "invalid_nice": "Nhập mức ưu tiên từ -20 đến 19.",
+        "action_succeeded": "Đã hoàn tất thao tác tiến trình cho PID {{pid}}."
       },
       "sampling_interval": "{{seconds}} giây",
       "sampling_interval_tooltip": "Làm mới tiến trình mỗi {{seconds}} giây. Nhấp để thay đổi."
     },
     "host_docker": {
       "toast": {
-        "action_already_running": "Đang có một thao tác Docker chạy.",
-        "connection_missing": "Kết nối đã chọn không còn khả dụng.",
-        "action_failed": "Thao tác Docker thất bại.",
         "action_succeeded": "Đã hoàn tất thao tác Docker cho {{name}}."
       }
     },
     "host_container": {
+      "stats_failed": "Không thể đọc mức sử dụng tài nguyên của vùng chứa.",
       "sudo": {
-        "denied": "Đã phát hiện Docker · Không có quyền truy cập socket",
-        "daemon": "Không kết nối được với Docker daemon",
-        "missing": "Không tìm thấy Docker CLI",
-        "failed": "Không thể giám sát Docker. Kiểm tra daemon và quyền truy cập.",
+        "denied": "Không có quyền truy cập Docker.",
+        "daemon": "Không thể kết nối với Docker.",
+        "missing": "Không tìm thấy công cụ Docker.",
+        "failed": "Không thể giám sát Docker.",
         "retry": "Thử lại với sudo",
         "prompt": "Dùng sudo để đọc danh sách container Docker và mức sử dụng tài nguyên trên máy này. Mật khẩu sẽ không được lưu.",
         "password": "Mật khẩu sudo của máy từ xa",
         "active": "Docker · sudo · Chỉ đọc",
-        "auth_failed": "Cấp quyền sudo thất bại hoặc đã hủy. Kiểm tra xem máy từ xa có cho phép sudo khi không có thiết bị đầu cuối không.",
+        "auth_failed": "Cấp quyền sudo thất bại hoặc đã bị hủy.",
         "expired": "Quyền sudo đã hết hạn. Đã tạm dừng làm mới.",
         "reauthorize": "Cấp quyền lại",
         "stop": "Dừng giám sát bằng sudo"
@@ -279,8 +273,7 @@
       "search_placeholder": "Tìm kiếm",
       "loading": "Đang tải…",
       "unavailable": "Không thể kết nối công cụ vùng chứa nào.",
-      "unavailable_detail": "Không thể kết nối công cụ vùng chứa nào. {{detail}}",
-      "error": "Lệnh vùng chứa thất bại. {{error}}",
+      "error": "Không thể tải dữ liệu vùng chứa.",
       "counts": {
         "containers": "vùng chứa",
         "images": "ảnh",
@@ -291,7 +284,7 @@
       },
       "pod_containers": "{{count}} container",
       "empty": {
-        "discovery_failed": "Phát hiện engine thất bại: {{error}}",
+        "discovery_failed": "Không thể dò tìm công cụ quản lý vùng chứa.",
         "containers": "Không có vùng chứa",
         "images": "Không có ảnh",
         "volumes": "Không có volume",
@@ -382,7 +375,7 @@
         "pod_unpause": "Tiếp tục pod {{name}}?"
       },
       "captures": {
-        "failed": "Lệnh container thất bại.",
+        "failed": "Không thể tải thông tin chi tiết về vùng chứa.",
         "loading": "Đang tải…",
         "close": "Đóng",
         "empty": "Không có nội dung để hiển thị.",
@@ -390,12 +383,8 @@
       },
       "toast": {
         "action_succeeded": "Đã hoàn tất {{name}}.",
-        "action_failed": "Thao tác vùng chứa thất bại.",
-        "action_already_running": "Một thao tác vùng chứa khác vẫn đang chạy.",
-        "connection_missing": "Kết nối không còn khả dụng.",
-        "capture_failed": "Lệnh vùng chứa thất bại.",
+        "capture_failed": "Không thể lấy thông tin vùng chứa.",
         "terminal_opened": "Đã mở terminal.",
-        "terminal_missing": "Kết nối không còn khả dụng.",
         "copied": "Đã sao chép: {{name}}"
       },
       "columns": {
@@ -450,16 +439,20 @@
       }
     },
     "host_redis": {
+      "keys_failed": "Không thể tải danh sách khóa Redis.",
+      "read_failed": "Không thể đọc giá trị Redis.",
+      "permission_denied": "Tài khoản hiện tại không có quyền thực hiện thao tác này.",
+      "select_endpoint": "Hãy chọn một dịch vụ Redis.",
       "loading": "Đang dò Redis…",
-      "unavailable": "Máy chủ này không có redis-cli và không có container Redis nào đang chạy.",
+      "unavailable": "Công cụ Redis không khả dụng trên máy chủ này.",
       "no_endpoint": "Không có máy chủ hay container Redis nào đang chạy.",
-      "auth_required": "Máy chủ Redis này yêu cầu xác thực. Nhập mật khẩu để duyệt các key.",
+      "auth_required": "Nhập mật khẩu Redis để xem các khóa.",
       "password_placeholder": "Mật khẩu (tùy chọn)",
       "search_placeholder": "Tìm khóa",
-      "keys_empty": "Không tìm thấy key nào.",
+      "keys_empty": "Không tìm thấy khóa nào.",
       "key_count": "{{count}} key",
       "endpoint_hint": "Điểm cuối",
-      "browse_unsupported": "Duyệt key cần shell POSIX trên máy chủ.",
+      "browse_unsupported": "Máy chủ này không hỗ trợ duyệt khóa Redis.",
       "tree_current": "{current}",
       "filter_all_databases": "Xem tất cả DB",
       "filter_only_with_keys": "Chỉ xem DB có key",
@@ -475,7 +468,7 @@
         "size": "Kích thước",
         "ttl": "TTL",
         "ttl_never": "Không hết hạn",
-        "ttl_missing": "Key không còn tồn tại",
+        "ttl_missing": "Khóa không còn tồn tại",
         "ttl_seconds": "{{seconds}} giây",
         "loading": "Đang tải value...",
         "empty": "Value rỗng",
@@ -494,7 +487,7 @@
         "json_hint": "Chế độ JSON: value phải là JSON hợp lệ.",
         "text_hint": "Chế độ văn bản: chấp nhận mọi nội dung.",
         "confirm": "Đặt",
-        "invalid_json": "JSON không hợp lệ: {{error}}"
+        "invalid_json": "JSON không hợp lệ ở dòng {{line}}, cột {{column}}"
       },
       "create_key": {
         "ttl": "TTL",
@@ -544,7 +537,7 @@
         "prefix_description": "Xóa tất cả {{count}} khóa trong {{prefix}}?",
         "more": "+{{count}} nữa"
       },
-      "error": "Dò Redis thất bại: {{error}}",
+      "error": "Không thể dò tìm Redis.",
       "actions": {
         "refresh": "Dò Redis",
         "new_key": "Tạo key",
@@ -558,17 +551,13 @@
       },
       "toast": {
         "ttl_updated": "Đã cập nhật TTL: {{key}}",
-        "action_failed": "Thao tác Redis thất bại.",
-        "connection_missing": "Kết nối đã chọn không còn khả dụng.",
-        "probe_failed": "Không thể dò Redis.",
         "key_copied": "Đã sao chép key: {{key}}",
         "value_copied": "Đã sao chép value: {{key}}",
-        "value_copy_failed": "Không sao chép được value của {{key}}.",
+        "value_copy_failed": "Không thể sao chép giá trị của {{key}}.",
         "value_set": "Đã đặt value: {{key}}",
         "key_deleted": "Đã xóa key: {{key}}",
         "key_renamed": "Đã đổi tên key thành {{key}}",
         "key_created": "Đã tạo key: {{key}}",
-        "key_action_failed": "Thao tác Redis thất bại: {{message}}",
         "prefix_delete_incomplete": "Danh sách khóa chưa đầy đủ nên cây con chưa bị xóa."
       }
     },
@@ -578,7 +567,7 @@
       "sampling": "Đang lấy mẫu dịch vụ...",
       "empty": "Không có dịch vụ phù hợp",
       "unavailable": "Trình quản lý dịch vụ không khả dụng trên máy chủ này.",
-      "error": "Lệnh dịch vụ thất bại: {{error}}",
+      "error": "Không thể tải danh sách dịch vụ.",
       "capability": {
         "full": "Hỗ trợ đầy đủ",
         "partial": "Hỗ trợ một phần",
@@ -638,15 +627,9 @@
         "disable_desc": "Tắt dịch vụ {{id}} ({{name}}) khi khởi động?"
       },
       "toast": {
-        "action_already_running": "Một thao tác dịch vụ đang chạy.",
-        "logs_already_running": "Nhật ký dịch vụ đang được tải.",
         "logs_failed": "Không tải được nhật ký dịch vụ.",
-        "exec_terminal_missing": "Không có tuyến terminal SSH trực tiếp cho dịch vụ này.",
         "follow_opened": "Đang theo dõi nhật ký của {{name}}.",
-        "connection_missing": "Kết nối đã chọn không còn khả dụng.",
-        "action_failed": "Thao tác dịch vụ thất bại.",
-        "action_succeeded": "Đã hoàn tất thao tác dịch vụ cho {{name}}.",
-        "partial_support": "Quản lý dịch vụ chỉ được hỗ trợ một phần trên {{os}}."
+        "action_succeeded": "Đã hoàn tất thao tác dịch vụ cho {{name}}."
       }
     },
     "host_logs": {
@@ -655,7 +638,7 @@
       "loading": "Đang tải nhật ký...",
       "empty": "Không có nhật ký phù hợp",
       "unavailable": "Nhật ký máy chủ không khả dụng trên máy chủ này.",
-      "error": "Lệnh nhật ký thất bại: {{error}}",
+      "error": "Không thể tải nhật ký máy chủ.",
       "capability": {
         "full": "Hỗ trợ đầy đủ",
         "partial": "Hỗ trợ một phần",
@@ -688,15 +671,8 @@
       },
       "follow_title": "Nhật ký máy chủ: {{preset}}",
       "toast": {
-        "snapshot_already_running": "Một snapshot nhật ký đang chạy.",
         "snapshot_loaded": "Đã tải {{count}} mục nhật ký.",
-        "snapshot_failed": "Không thể tải nhật ký: {{reason}}",
-        "unavailable": "Nhật ký máy chủ không khả dụng trên máy chủ này.",
-        "connection_missing": "Kết nối đã chọn không còn khả dụng.",
-        "exec_terminal_missing": "Không có tuyến terminal SSH đang hoạt động cho nhật ký máy chủ.",
-        "follow_opened": "Đang theo dõi nhật ký {{preset}}.",
-        "partial_support": "Nhật ký máy chủ chỉ được hỗ trợ một phần trên {{os}}.",
-        "unknown_error": "Lỗi không rõ"
+        "follow_opened": "Đang theo dõi nhật ký {{preset}}."
       }
     },
     "multiplexer": {
@@ -709,10 +685,10 @@
       "loading": "Đang tải…",
       "empty": "Không có phiên phù hợp",
       "unavailable": "Máy đã chọn chưa cài bộ ghép kênh này.",
-      "failed": "Lệnh thất bại. Hãy kiểm tra phiên bản đã cài và trạng thái phiên.",
+      "failed": "Không thể lấy thông tin phiên.",
       "server_not_running": "Máy chủ của bộ ghép kênh chưa chạy. Dùng nút kết nối để khởi động.",
       "sampling": "Đang tải các phiên của bộ ghép kênh…",
-      "error": "Lệnh của bộ ghép kênh thất bại: {{error}}",
+      "error": "Không thể tải danh sách phiên.",
       "sessions_title": "Phiên",
       "search_empty": "Không có kết quả",
       "search_child_empty": "Không có đối tượng phù hợp nào trong phiên này",
@@ -780,12 +756,7 @@
         "close": "Đóng"
       },
       "toast": {
-        "snapshot_already_running": "Một ảnh chụp của bộ ghép kênh đang được tải.",
-        "connection_missing": "Kết nối đã chọn không còn khả dụng.",
-        "action_already_running": "Một hành động của bộ ghép kênh đang chạy.",
-        "action_failed": "Hành động của bộ ghép kênh thất bại.",
         "action_succeeded": "Hành động của bộ ghép kênh hoàn tất cho {{target}}.",
-        "read_already_running": "Đầu ra của ngăn đang được tải.",
         "read_failed": "Không thể đọc đầu ra của ngăn.",
         "attach_opened": "Đã mở bộ ghép kênh trong cửa sổ terminal."
       }
@@ -796,7 +767,7 @@
       "loading": "Đang tải phiên tmux...",
       "empty": "Không có phiên tmux phù hợp",
       "unavailable": "tmux không khả dụng trên máy chủ này.",
-      "error": "Lệnh tmux thất bại: {{error}}",
+      "error": "Không thể tải danh sách phiên tmux.",
       "capability": {
         "full": "Hỗ trợ đầy đủ",
         "partial": "Hỗ trợ một phần",
@@ -839,18 +810,10 @@
         "action_desc": "Chạy thao tác tmux trên {{target}} trong phiên {{name}}?"
       },
       "toast": {
-        "snapshot_already_running": "Một snapshot tmux đang chạy.",
         "snapshot_loaded": "Đã tải {{count}} phiên tmux.",
-        "snapshot_failed": "Không thể tải phiên tmux: {{reason}}",
-        "unavailable": "tmux không khả dụng trên máy chủ này.",
-        "connection_missing": "Kết nối đã chọn không còn khả dụng.",
-        "exec_terminal_missing": "Không có tuyến terminal SSH đang hoạt động cho tmux.",
         "attach_opened": "Đang gắn vào {{name}}.",
         "new_session_opened": "Đang mở {{name}}.",
-        "action_already_running": "Một thao tác tmux đang chạy.",
-        "action_failed": "Thao tác tmux thất bại.",
         "action_succeeded": "Đã hoàn tất thao tác tmux cho {{target}}.",
-        "unknown_error": "Lỗi không rõ",
         "input_required": "Nhập một giá trị trước khi tiếp tục."
       },
       "input": {
@@ -871,7 +834,7 @@
       "loading": "Scanning tác vụ đã lên lịchs...",
       "empty": "No tác vụ đã lên lịchs match",
       "unavailable": "Tác vụ đã lên lịch tools are not available on this host.",
-      "error": "Tác vụ đã lên lịch command failed: {{error}}",
+      "error": "Không thể tải danh sách tác vụ đã lên lịch.",
       "capability": {
         "full": "Hỗ trợ đầy đủ",
         "partial": "Hỗ trợ một phần",
@@ -948,23 +911,13 @@
         "run_now_desc": "Run tác vụ đã lên lịch {{name}} now? Unit: {{unit}}."
       },
       "toast": {
-        "snapshot_already_running": "Schedule scan is already running.",
         "snapshot_loaded": "Loaded {{count}} scheduled tasks.",
-        "snapshot_failed": "Failed to scan scheduled tasks: {{reason}}",
-        "unavailable": "Scheduled task tools are not available on this host.",
-        "connection_missing": "The selected connection is no longer available.",
-        "exec_terminal_missing": "No live SSH terminal route is available for diagnostics.",
         "diagnostic_opened": "Opened schedule diagnostics.",
         "follow_opened": "Opened schedule log follow for {{name}}.",
-        "logs_already_running": "Schedule logs are already loading.",
         "logs_failed": "Failed to load schedule logs.",
-        "action_already_running": "A scheduled task action is already running.",
-        "action_failed": "Scheduled task action failed.",
         "enable_succeeded": "Đã bật {{name}}.",
         "disable_succeeded": "Đã tắt {{name}}.",
-        "run_now_started": "Started {{name}}.",
-        "partial_support": "Scheduled task support is partial on {{os}}.",
-        "unknown_error": "Unknown scheduled task error."
+        "run_now_started": "Started {{name}}."
       }
     },
     "host_ports": {
@@ -972,8 +925,8 @@
       "count_suffix": "cổng",
       "loading": "Đang quét cổng...",
       "empty": "Không có cổng khớp",
-      "unavailable": "Công cụ cổng không khả dụng trên máy này.",
-      "error": "Lệnh cổng thất bại: {{error}}",
+      "unavailable": "Không thể xem các cổng trên máy này.",
+      "error": "Không thể tải danh sách cổng.",
       "capability": {
         "full": "Hỗ trợ đầy đủ",
         "partial": "Hỗ trợ một phần",
@@ -1017,17 +970,10 @@
       },
       "diagnostic_title": "Chẩn đoán cổng",
       "toast": {
-        "snapshot_already_running": "Đang quét cổng rồi.",
         "snapshot_loaded": "Đã tải {{count}} cổng.",
-        "snapshot_failed": "Quét cổng thất bại: {{reason}}",
-        "unavailable": "Công cụ cổng không khả dụng trên máy này.",
-        "connection_missing": "Kết nối đã chọn không còn khả dụng.",
-        "exec_terminal_missing": "Không có tuyến terminal SSH đang hoạt động để chẩn đoán.",
         "diagnostic_opened": "Đã mở chẩn đoán cổng.",
         "copied_endpoint": "Đã sao chép {{endpoint}}.",
-        "kill_command_copied": "Đã sao chép: {{command}}",
-        "partial_support": "Kiểm tra cổng chỉ được hỗ trợ một phần trên {{os}}.",
-        "unknown_error": "Lỗi quét cổng không xác định."
+        "kill_command_copied": "Đã sao chép: {{command}}"
       }
     },
     "host_filesystems": {
@@ -1036,7 +982,7 @@
       "loading": "Đang quét ổ đĩa...",
       "empty": "Không có mục hệ thống tệp phù hợp",
       "unavailable": "Công cụ hệ thống tệp không khả dụng trên máy chủ này.",
-      "error": "Lệnh hệ thống tệp thất bại: {{error}}",
+      "error": "Không thể tải danh sách hệ thống tệp.",
       "capability": {
         "full": "Hỗ trợ đầy đủ",
         "partial": "Hỗ trợ một phần",
@@ -1088,16 +1034,9 @@
       },
       "diagnostic_title": "Chẩn đoán ổ đĩa",
       "toast": {
-        "snapshot_already_running": "Quá trình quét ổ đĩa đang chạy.",
         "snapshot_loaded": "Đã tải {{count}} mục hệ thống tệp.",
-        "snapshot_failed": "Quét ổ đĩa thất bại: {{reason}}",
-        "unavailable": "Công cụ hệ thống tệp không khả dụng trên máy chủ này.",
-        "connection_missing": "Kết nối đã chọn không còn khả dụng.",
-        "exec_terminal_missing": "Không có tuyến terminal SSH đang hoạt động cho chẩn đoán.",
         "diagnostic_opened": "Đã mở chẩn đoán ổ đĩa.",
-        "copied_path": "Đã sao chép {{path}}.",
-        "partial_support": "Kiểm tra hệ thống tệp chỉ được hỗ trợ một phần trên {{os}}.",
-        "unknown_error": "Lỗi quét hệ thống tệp không xác định."
+        "copied_path": "Đã sao chép {{path}}."
       },
       "attention": {
         "critical_usage": "Mức dùng nguy hiểm",
@@ -1121,7 +1060,14 @@
       "loading": "Đang quét gói...",
       "empty": "Không có gói khớp",
       "unavailable": "Không có công cụ quản lý gói trên máy chủ này.",
-      "error": "Lệnh gói thất bại: {{error}}",
+      "error": "Không thể tải danh sách gói phần mềm.",
+      "query_hint": {
+        "cache_missing": "Không có bộ nhớ đệm cho kho gói. Hãy nhờ quản trị viên cập nhật bộ nhớ đệm rồi làm mới danh sách.",
+        "permission_denied": "Tài khoản này không có quyền truy vấn gói. Hãy nhờ quản trị viên kiểm tra quyền của tài khoản.",
+        "unsupported_option": "Trình quản lý gói không hỗ trợ tùy chọn này. Hãy kiểm tra phiên bản của trình quản lý gói trong terminal.",
+        "failed": "Không thể kiểm tra bản cập nhật cho các gói. Hãy dùng cùng tài khoản để chạy lệnh bên dưới trong terminal và xem thông báo lỗi.",
+        "winget": "Không thể đọc danh sách gói do winget trả về. Hãy chạy lệnh bên dưới trong terminal và kiểm tra kết quả."
+      },
       "capability": {
         "full": "Hỗ trợ đầy đủ",
         "partial": "Hỗ trợ chỉ đọc",
@@ -1172,12 +1118,7 @@
       },
       "inspect_title": "Chi tiết gói",
       "toast": {
-        "snapshot_already_running": "Quét gói đang chạy.",
         "snapshot_loaded": "Đã tải {{count}} gói.",
-        "snapshot_failed": "Không thể quét gói: {{reason}}",
-        "unavailable": "Không có công cụ quản lý gói trên máy chủ này.",
-        "connection_missing": "Kết nối đã chọn không còn khả dụng.",
-        "exec_terminal_missing": "Không có tuyến terminal SSH trực tiếp cho chi tiết gói.",
         "inspect_unsupported": "Chưa hỗ trợ chi tiết gói cho {{manager}}.",
         "inspect_opened": "Đã mở chi tiết cho {{name}}.",
         "copied_name": "Đã sao chép {{name}}.",
@@ -1185,14 +1126,19 @@
         "uninstall_opened": "Đang gỡ cài đặt {{name}} trong terminal.",
         "uninstall_unsupported": "Gỡ cài đặt qua {{manager}} không được hỗ trợ.",
         "upgrade_opened": "Đang cập nhật {{name}}.",
-        "upgrade_unsupported": "Chưa hỗ trợ cập nhật gói {{manager}}.",
-        "partial_support": "Kiểm tra gói trên {{os}} chỉ hỗ trợ đọc.",
-        "unknown_error": "Lỗi quét gói không xác định."
+        "upgrade_unsupported": "Chưa hỗ trợ cập nhật gói {{manager}}."
       }
     },
     "session_footer_counts": "Đang hoạt động: {{active}} · Đã chọn: {{selected}}",
     "host_tools_polling": {
-      "action_outcome_unknown": "Chưa rõ kết quả. Hãy kiểm tra lại mục tiêu ban đầu.",
+      "connection_missing": "Kết nối không còn khả dụng.",
+      "busy": "Đã có thao tác đang diễn ra.",
+      "refreshing": "Đang làm mới. Vui lòng đợi.",
+      "action_failed": "Thao tác trong “{{tool}}” thất bại.",
+      "load_failed": "Không thể tải dữ liệu cho “{{tool}}”.",
+      "terminal_failed": "Không thể mở cửa sổ dòng lệnh.",
+      "input_not_sent": "Đã hủy thao tác vì không thể gửi dữ liệu an toàn.",
+      "action_outcome_unknown": "Chưa rõ kết quả. Hãy làm mới để kiểm tra.",
       "enabled_field": "Trạng thái bật",
       "interval_field": "Chu kỳ",
       "inherit": "Theo mặc định chung",
@@ -1203,12 +1149,12 @@
       "inherit_interval": "Dùng chu kỳ chung",
       "inherit_value": "Theo mặc định chung ({{value}})",
       "fix_value": "Giữ giá trị hiện tại ({{value}})",
-      "reprobe_partial": "Dò lại các mục đã dừng",
+      "retry_partial": "Thử lại các mục đã dừng",
       "fixed": "Cố định",
       "interval_source": "Chu kỳ {{value}} · {{source}}",
       "retry_delay": "{{failures}} lần thất bại liên tiếp. Có thể thử lại sau {{seconds}} giây.",
-      "reprobe": "Dò lại",
-      "refresh_partial": "Làm mới các mục khả dụng. Nhấp chuột phải để dò lại các mục đã dừng.",
+      "retry": "Thử lại",
+      "refresh_partial": "Làm mới các mục khả dụng. Nhấp chuột phải để thử lại các mục đã dừng.",
       "refresh": "Làm mới",
       "turn_off": "Tắt {{tool}} trên “{{host}}”",
       "turn_on": "Bật {{tool}} trên “{{host}}”",

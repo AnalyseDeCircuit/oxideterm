@@ -262,10 +262,16 @@ impl HostToolsEntity {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let partial_error = match &status {
-            ResourcePackageStatus::Error { message } if !rows.is_empty() => Some(
-                i18n.t("sidebar.host_packages.error")
-                    .replace("{{error}}", message),
-            ),
+            ResourcePackageStatus::Error { message } if !rows.is_empty() => {
+                Some(self.render_inline_failure(
+                    selected_id,
+                    message.clone(),
+                    tokens,
+                    i18n,
+                    selectable_text,
+                    cx,
+                ))
+            }
             _ => None,
         };
         if loading && rows.is_empty() {
@@ -288,11 +294,11 @@ impl HostToolsEntity {
                 );
             }
             ResourcePackageStatus::Error { message } if rows.is_empty() => {
-                return host_tools_center_state(
-                    "lucide/alert-triangle.svg",
-                    MONITOR_RED,
-                    i18n.t("sidebar.host_packages.error")
-                        .replace("{{error}}", &message),
+                return self.render_inventory_failure(
+                    selected_id,
+                    message,
+                    tokens,
+                    i18n,
                     selectable_text,
                     cx,
                 );
@@ -328,17 +334,7 @@ impl HostToolsEntity {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .when_some(partial_error, |panel, message| {
-                panel.child(
-                    div()
-                        .flex_none()
-                        .px_3()
-                        .py_2()
-                        .text_size(px(tokens.metrics.ui_text_2xs))
-                        .text_color(rgb(MONITOR_RED))
-                        .child(message),
-                )
-            })
+            .when_some(partial_error, |panel, error| panel.child(error))
             .child(Self::render_host_package_table_header(
                 show_context_columns,
                 tokens,
@@ -647,7 +643,7 @@ impl HostToolsEntity {
         let inspect_opened_notice = i18n
             .t("sidebar.host_packages.toast.inspect_opened")
             .replace("{{name}}", &entry.name);
-        let inspect_missing_notice = i18n.t("sidebar.host_packages.toast.exec_terminal_missing");
+        let inspect_missing_notice = i18n.t("sidebar.host_tools_polling.terminal_failed");
         // Winget keeps the identifier in the repository column; apt rows put the
         // suite there (`jammy-updates`), so other managers are addressed by name.
         let package_id = if entry.manager == "winget" && !entry.repository.trim().is_empty() {
@@ -669,7 +665,7 @@ impl HostToolsEntity {
         let upgrade_opened_notice = i18n
             .t("sidebar.host_packages.toast.upgrade_opened")
             .replace("{{name}}", &entry.name);
-        let upgrade_missing_notice = i18n.t("sidebar.host_packages.toast.exec_terminal_missing");
+        let upgrade_missing_notice = i18n.t("sidebar.host_tools_polling.terminal_failed");
         let can_upgrade =
             matches!(entry.manager.as_str(), "winget" | "brew") && entry.status == "upgradable";
         let uninstall_request = HostPackageUninstallRequest {
@@ -1014,7 +1010,7 @@ impl HostToolsEntity {
         let opened_notice = i18n
             .t("sidebar.host_packages.toast.uninstall_opened")
             .replace("{{name}}", &request.package_name);
-        let missing_notice = i18n.t("sidebar.host_packages.toast.exec_terminal_missing");
+        let missing_notice = i18n.t("sidebar.host_tools_polling.terminal_failed");
         self.dispatch_host_package_uninstall_terminal(
             request,
             title,
@@ -1273,6 +1269,174 @@ fn host_package_meta_label(
 mod tests {
     use super::*;
     use gpui::TestAppContext;
+
+    #[cfg(not(target_family = "wasm"))]
+    #[gpui::test]
+    fn package_failure_centers_the_hint_and_command_only_after_expansion(cx: &mut TestAppContext) {
+        use crate::delivery::HostToolsReliableDelivery;
+        use crate::health::snapshot::SnapshotDetails;
+
+        struct Packages(gpui::Entity<HostToolsEntity>);
+        impl gpui::Render for Packages {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let text = HostToolsText::new(|_, _, _, label, _, _| {
+                    assert!(!label.contains("synthetic"));
+                    div()
+                        .debug_selector(|| label.clone())
+                        .child(label)
+                        .into_any_element()
+                });
+                self.0.update(cx, |host, cx| {
+                    let snapshot = host.package_snapshot_for("alpha").unwrap();
+                    host.render_host_package_list(
+                        snapshot.entries.clone(),
+                        host.package_snapshot_in_flight(),
+                        snapshot.status.clone(),
+                        "alpha",
+                        360.,
+                        &oxideterm_theme::default_tokens(),
+                        &I18n::new(oxideterm_i18n::Locale::ZhCn),
+                        "monospace".into(),
+                        &text,
+                        cx,
+                    )
+                })
+            }
+        }
+
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        let host = cx.new(|cx| HostToolsEntity::new(tx, rx, SshConnectionRegistry::default(), cx));
+        host.update(cx, |host, cx| {
+            host.select_tool(ContextSidebarTool::Packages, cx);
+            host.select_connection("alpha".into(), None, cx);
+            let request = HostPackageSnapshotRequest {
+                connection_id: "alpha".into(),
+                feedback: HostSnapshotFeedback::Silent,
+                failure_fallback: "无法获取软件包列表".into(),
+            };
+            host.host_packages.running = Some(request.clone());
+            host.host_packages.snapshot_in_flight = true;
+            let mut details = SnapshotDetails::default();
+            details.ssh.channel = Some(oxideterm_ssh::SshCommandChannel::PtyShell);
+            host.reliable_delivery_tx
+                .send_observed(
+                    details,
+                    HostToolsReliableDelivery::PackageSnapshot(HostPackageSnapshotDelivery {
+                        request,
+                        result: Ok(HostCommandOutput {
+                            stdout: concat!(
+                                "===PACKAGES===\r\nMANAGER\tyum\ttrue\trpm\r\n",
+                                "__OXIDE_PACKAGE_ERROR__\tyum\t1\tcache_missing\r\n",
+                                "===PACKAGES_END===\r\n"
+                            )
+                            .into(),
+                            stderr: "token=synthetic".into(),
+                            exit_code: Some(0),
+                            truncated: false,
+                        }),
+                    }),
+                )
+                .unwrap();
+        });
+        cx.run_until_parked();
+        let (_, window) = cx.add_window_view(|_, cx| {
+            cx.observe(&host, |_, _, cx| cx.notify()).detach();
+            Packages(host.clone())
+        });
+        window.simulate_resize(gpui::size(px(360.), px(420.)));
+        window.update(|w, app| w.draw(app).clear(app));
+        let hint = "没有可用的软件源缓存。请联系管理员更新缓存后再刷新。";
+        let command = "yum --cacheonly check-update -q";
+        assert!(window.debug_bounds("无法获取软件包列表").is_some());
+        assert!(window.debug_bounds(hint).is_none());
+        assert!(window.debug_bounds(command).is_none());
+        let toggle = window.debug_bounds("host-tool-failure-toggle").unwrap();
+        window.simulate_click(toggle.center(), gpui::Modifiers::default());
+        assert!(window.debug_bounds(hint).is_some());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        host.update(window, |host, cx| {
+            for visibility in [
+                HostToolsVisibility::Hidden,
+                HostToolsVisibility::VisibleSidebar,
+            ] {
+                host.apply_monitoring_settings(
+                    visibility,
+                    host.global_monitoring().clone(),
+                    Default::default(),
+                    runtime.handle().clone(),
+                    cx,
+                );
+            }
+            cx.notify();
+        });
+        window.update(|w, app| w.draw(app).clear(app));
+        assert!(window.debug_bounds(hint).is_none());
+        let toggle = window.debug_bounds("host-tool-failure-toggle").unwrap();
+        window.simulate_click(toggle.center(), gpui::Modifiers::default());
+        let body = window.debug_bounds("host-tool-failure").unwrap();
+        let hint = window.debug_bounds(hint).unwrap();
+        let command = window.debug_bounds(command).unwrap();
+        let status = window
+            .debug_bounds("带 PTY 的 Shell · 执行采集命令 · 命令退出码为 1")
+            .unwrap();
+        assert!(hint.bottom() < command.top() && command.bottom() <= status.top());
+        for line in [hint, command, status] {
+            assert!((line.center().x - body.center().x).abs() <= px(1.));
+            assert!(line.left() >= body.left() && line.right() <= body.right());
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[gpui::test]
+    fn package_warning_keeps_usable_entries_and_redacts_host_output(cx: &mut TestAppContext) {
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        let host = cx.new(|cx| HostToolsEntity::new(tx, rx, SshConnectionRegistry::default(), cx));
+        host.update(cx, |host, cx| {
+            host.select_tool(ContextSidebarTool::Packages, cx);
+            host.select_connection("alpha".into(), None, cx);
+            host.select_package_filter(PackageFilter::Brew, cx);
+            for warning in ["__OXIDE_PACKAGE_WARNING__\tcask permission denied token=synthetic\n", ""] {
+                let request = HostPackageSnapshotRequest {
+                    connection_id: "alpha".into(),
+                    feedback: HostSnapshotFeedback::Silent,
+                    failure_fallback: "Unable to load packages".into(),
+                };
+                host.host_packages.running = Some(request.clone());
+                host.finish_host_packages_snapshot(
+                    HostPackageSnapshotDelivery {
+                        request,
+                        result: Ok(HostCommandOutput {
+                            stdout: format!(
+                                "===PACKAGES===\nMANAGER\tbrew\ttrue\tbrew\nBREW_INSTALLED\tformula\tinstalled\t1.0\n{warning}===PACKAGES_END===\n"
+                            ),
+                            stderr: String::new(),
+                            exit_code: Some(0),
+                            truncated: false,
+                        }),
+                    },
+                    Default::default(),
+                    cx,
+                );
+                let snapshot = host.package_snapshot_for("alpha").unwrap();
+                assert_eq!(snapshot.entries[0].id, "brew:formula:installed");
+                assert_eq!(host.package_filter(), PackageFilter::Brew);
+                if warning.is_empty() {
+                    assert!(matches!(snapshot.status, ResourcePackageStatus::Available { .. }));
+                    assert!(!host.host_packages.details.failed());
+                } else {
+                    assert_eq!(snapshot.status, ResourcePackageStatus::Error {
+                        message: "Unable to load packages".into()
+                    });
+                    assert_eq!(
+                        host.host_packages.details.description(&I18n::new(oxideterm_i18n::Locale::En)),
+                        "Running the query · Permission denied"
+                    );
+                }
+            }
+        });
+    }
 
     #[gpui::test]
     fn package_copy_stays_in_entity_and_emits_structured_notice(cx: &mut TestAppContext) {

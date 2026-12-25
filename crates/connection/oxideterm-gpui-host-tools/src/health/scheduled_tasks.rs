@@ -169,7 +169,10 @@ impl HostToolsEntity {
         selectable_text: &HostToolsText,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if loading && rows.is_empty() {
+        if loading
+            && rows.is_empty()
+            && !matches!(&status, ResourceScheduledTaskStatus::Error { .. })
+        {
             return host_tools_center_state(
                 "lucide/clock.svg",
                 tokens.ui.text_muted,
@@ -189,11 +192,11 @@ impl HostToolsEntity {
                 );
             }
             ResourceScheduledTaskStatus::Error { message } => {
-                return host_tools_center_state(
-                    "lucide/alert-triangle.svg",
-                    MONITOR_RED,
-                    i18n.t("sidebar.host_schedules.error")
-                        .replace("{{error}}", &message),
+                return self.render_inventory_failure(
+                    selected_id,
+                    message,
+                    tokens,
+                    i18n,
                     selectable_text,
                     cx,
                 );
@@ -318,8 +321,7 @@ impl HostToolsEntity {
                         let title = i18n.t("sidebar.host_schedules.diagnostic_title");
                         let opened_notice =
                             i18n.t("sidebar.host_schedules.toast.diagnostic_opened");
-                        let missing_notice =
-                            i18n.t("sidebar.host_schedules.toast.exec_terminal_missing");
+                        let missing_notice = i18n.t("sidebar.host_tools_polling.terminal_failed");
                         move |host_tools, _event, window, cx| {
                             host_tools.dispatch_schedule_diagnostic_terminal(
                                 selected_id.clone(),
@@ -748,10 +750,12 @@ impl HostToolsEntity {
     }
 
     fn render_host_schedule_logs_content(
+        &self,
         dialog: &HostScheduleLogsDialog,
         tokens: &ThemeTokens,
         i18n: &I18n,
         mono_font: SharedString,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = tokens.ui;
         if dialog.loading {
@@ -762,11 +766,7 @@ impl HostToolsEntity {
                 .into_any_element();
         }
         if let Some(error) = dialog.error.as_ref() {
-            return div()
-                .p_4()
-                .text_color(rgb(MONITOR_RED))
-                .child(error.clone())
-                .into_any_element();
+            return self.render_dialog_failure(error.clone(), tokens, i18n, cx);
         }
 
         let output = dialog.output.clone().unwrap_or_default();
@@ -850,7 +850,7 @@ impl HostToolsEntity {
         let follow_opened_notice = i18n
             .t("sidebar.host_schedules.toast.follow_opened")
             .replace("{{name}}", &entry.name);
-        let terminal_missing_notice = i18n.t("sidebar.host_schedules.toast.exec_terminal_missing");
+        let terminal_missing_notice = i18n.t("sidebar.host_tools_polling.terminal_failed");
         div()
             .flex_none()
             .flex()
@@ -1060,9 +1060,9 @@ impl HostToolsEntity {
         let follow_opened_notice = i18n
             .t("sidebar.host_schedules.toast.follow_opened")
             .replace("{{name}}", &dialog.request.task_name);
-        let terminal_missing_notice = i18n.t("sidebar.host_schedules.toast.exec_terminal_missing");
+        let terminal_missing_notice = i18n.t("sidebar.host_tools_polling.terminal_failed");
         let content =
-            Self::render_host_schedule_logs_content(&dialog, tokens, i18n, mono_font_family);
+            self.render_host_schedule_logs_content(&dialog, tokens, i18n, mono_font_family, cx);
 
         Some(
             oxideterm_gpui_ui::modal::dismissible_dialog_backdrop()

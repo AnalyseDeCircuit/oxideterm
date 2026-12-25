@@ -124,14 +124,15 @@ async fn open_text_file(
 }
 
 #[cfg(not(target_family = "wasm"))]
-async fn await_ide_backend<T>(
-    handle: tokio::task::JoinHandle<Result<T, oxideterm_ide_core::IdeFileError>>,
-) -> Result<T, oxideterm_ide_core::IdeFileError> {
+async fn await_ide_backend<T, E: From<oxideterm_ide_core::IdeFileError>>(
+    handle: tokio::task::JoinHandle<Result<T, E>>,
+) -> Result<T, E> {
     handle.await.unwrap_or_else(|error| {
         Err(oxideterm_ide_core::IdeFileError::new(
             oxideterm_ide_core::IdeFileErrorKind::Other,
             format!("IDE backend task failed: {error}"),
-        ))
+        )
+        .into())
     })
 }
 

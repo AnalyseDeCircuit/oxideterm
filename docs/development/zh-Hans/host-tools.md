@@ -12,7 +12,7 @@
 | 功能 | [`HostToolsEntity`](../../../crates/connection/oxideterm-gpui-host-tools/src/entity.rs)、[生命周期](../../../crates/connection/oxideterm-gpui-host-tools/src/lifecycle.rs)、[投递](../../../crates/connection/oxideterm-gpui-host-tools/src/delivery.rs) | 主机选择、面板状态、对话框、有界的请求和投递、取消与局部刷新 |
 | 运行时桥接 | [采集约定](../../../crates/connection/oxideterm-gpui-host-tools/src/bridge.rs)、[桌面命令目标](../../../crates/connection/oxideterm-gpui-host-tools/src/exec.rs)、[工作区挂载](../../../crates/app/oxideterm-gpui-app/src/workspace/root/init.rs) | 通过本地子进程或指定 SSH 连接采集命令输出；共享连接与窗口集成仍由工作区负责 |
 
-采集应绑定主机，并限制时间和输出量。生成的命令在本地进程或 SSH exec 通道中运行，不依赖用户的交互式 Shell。所有者结束时取消采集，不要断开共享节点。直接打开容器终端是另一项明确操作。请求应携带主机标识，主机、实例或端点已经切换时，拒绝旧结果。例如切换主机会清空原有容器清单及操作对话框，并取消旧主机上的发现探测。
+采集应绑定主机，并限制时间和输出量。生成的命令在本地进程或独立的 [SSH 命令通道](ssh-command-channels.md)中运行，不依赖用户的交互式 Shell。所有者结束时取消采集，不要断开共享节点。直接打开容器终端是另一项明确操作。请求应携带主机标识，主机、实例或端点已经切换时，拒绝旧结果。例如切换主机会清空原有容器清单及操作对话框，并取消旧主机上的发现探测。
 
 ## 容器引擎、实例与操作
 

@@ -131,6 +131,12 @@ pub struct SshConfig {
     // The session carries only committed overrides. Restored trees reload them from their profile.
     #[serde(skip)]
     pub host_tool_preferences: (Option<String>, oxideterm_settings::HostToolOverrides),
+    /// A local profile authorizes input only for its destination, never an imported snapshot.
+    #[serde(skip)]
+    pub shell_login: Option<std::sync::Arc<crate::login::ShellLogin>>,
+    // Startup diagnostics also decode prompts on connections without login actions.
+    #[serde(skip)]
+    pub shell_encoding: oxideterm_terminal_encoding::TerminalEncoding,
     #[serde(skip)]
     pub discovery_origin: Option<oxideterm_discovery::DiscoveryOrigin>,
     /// Resolves the explicitly bound credential at authentication time.
@@ -450,8 +456,19 @@ impl SshConfig {
             .as_ref()
             .map(|origin| format!("|discovery={}", origin.instance_id))
             .unwrap_or_default();
+        // Remote environment results are shared by pool entry. Different menu
+        // selections on the same gateway can lead to different machines.
+        let login = self
+            .shell_login
+            .as_deref()
+            .map_or("", |plan| plan.pool_suffix());
+        let encoding = if self.shell_login.is_none() && self.shell_encoding != Default::default() {
+            format!("|encoding={}", self.shell_encoding.label())
+        } else {
+            String::new()
+        };
         format!(
-            "{}@{}:{}|{}{}{}{}{}{}{}{}{}{}{keep_alive_key}{host_key_suffix}{instance}",
+            "{}@{}:{}|{}{}{}{}{}{}{}{}{}{}{keep_alive_key}{host_key_suffix}{instance}{login}{encoding}",
             self.username,
             self.host,
             self.port,
@@ -705,6 +722,8 @@ impl Default for SshConfig {
         Self {
             ssh_tools: Default::default(),
             host_tool_preferences: Default::default(),
+            shell_login: None,
+            shell_encoding: Default::default(),
             discovery_origin: None,
             totp: None,
             host: String::new(),

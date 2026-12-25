@@ -141,14 +141,16 @@ impl WorkspaceApp {
         let node_id = forwarding.node_for_tab(tab)?;
         let node = self.ssh_nodes.get(&node_id);
         let settings = self.settings_store.settings();
+        let mut ports = forwarding
+            .port_detection_state(&node_id)
+            .unwrap_or_default();
+        ports.scan_unavailable = self.port_scan_unavailable(&node_id);
         Some(ForwardsFrame {
             tab_id: tab,
             node_ready: node.is_some_and(|node| node.readiness == NodeReadiness::Ready),
             can_save: self.forward_owner_for_node(&node_id).is_some(),
             runtime: forwarding.runtime_snapshot(&node_id),
-            ports: forwarding
-                .port_detection_state(&node_id)
-                .unwrap_or_default(),
+            ports,
             node_id,
             tokens: self.tokens,
             i18n: self.i18n.clone(),

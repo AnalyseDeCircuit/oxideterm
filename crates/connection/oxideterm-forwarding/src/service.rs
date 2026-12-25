@@ -540,6 +540,25 @@ impl ForwardingRuntimeService {
             .is_some_and(|tools| tools.port_forwarding)
     }
 
+    fn single_channel_node(&self, node_id: &NodeId) -> bool {
+        self.node_router
+            .node_runtime_snapshot(node_id)
+            .is_some_and(|snapshot| {
+                snapshot
+                    .config
+                    .ssh_channel_strategy
+                    .requires_dedicated_consumers()
+            })
+    }
+
+    fn forwarding_disabled_error(&self, node_id: &NodeId) -> String {
+        if self.single_channel_node(node_id) {
+            self.single_channel_forwarding_error.as_ref().clone()
+        } else {
+            "Port forwarding is disabled for this SSH node".into()
+        }
+    }
+
     pub fn stop_node_forwards_for_policy(&self, node_id: NodeId) {
         let service = self.clone();
         self.task_runtime.spawn(async move {
@@ -669,7 +688,7 @@ impl ForwardingRuntimeService {
         original: Option<&ForwardRule>,
     ) -> Result<PublicMcpForwardMutation, String> {
         if !self.enforce_forward_policy(node_id, manager, &rule).await? {
-            return Err("Port forwarding is disabled for this SSH node".into());
+            return Err(self.forwarding_disabled_error(node_id));
         }
         let result = {
             let state = self

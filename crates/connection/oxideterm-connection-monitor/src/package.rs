@@ -95,6 +95,47 @@ const PACKAGE_UNAVAILABLE_MARKER: &str = "__OXIDE_PACKAGE_UNAVAILABLE__";
 const PACKAGE_ERROR_MARKER: &str = "__OXIDE_PACKAGE_ERROR__";
 const PACKAGE_CAPABILITY_MARKER: &str = "__OXIDE_PACKAGE_CAPABILITY__";
 
+/// Only locally defined commands may be suggested for copying into a terminal.
+pub struct PackageQueryFailure {
+    pub command: &'static str,
+    pub exit_code: Option<u8>,
+    pub hint_key: &'static str,
+}
+
+impl PackageQueryFailure {
+    pub fn from_marker(payload: &str) -> Option<Self> {
+        let payload = payload.trim_start_matches('\t');
+        if payload == "winget_list_unavailable" {
+            return Some(Self {
+                command: "winget list",
+                exit_code: None,
+                hint_key: "sidebar.host_packages.query_hint.winget",
+            });
+        }
+        let mut fields = payload.split('\t');
+        let command = match fields.next()? {
+            "dnf" => "dnf --cacheonly check-update -q",
+            "yum" => "yum --cacheonly check-update -q",
+            _ => return None,
+        };
+        let code = fields.next()?.parse::<u8>().ok()?;
+        if matches!(code, 0 | 100) {
+            return None;
+        }
+        let hint_key = match fields.next()? {
+            "cache_missing" => "sidebar.host_packages.query_hint.cache_missing",
+            "permission_denied" => "sidebar.host_packages.query_hint.permission_denied",
+            "unsupported_option" => "sidebar.host_packages.query_hint.unsupported_option",
+            _ => "sidebar.host_packages.query_hint.failed",
+        };
+        Some(Self {
+            command,
+            exit_code: Some(code),
+            hint_key,
+        })
+    }
+}
+
 pub fn build_package_snapshot_command(os_type: &str) -> PackageCaptureCommand {
     let (command, capability) = match package_os(os_type) {
         PackageOs::MacOs => (
@@ -465,14 +506,22 @@ fn build_linux_package_snapshot_command() -> String {
         "fi; ",
         "oxide_rpm_manager=''; if command -v dnf >/dev/null 2>&1 && command -v rpm >/dev/null 2>&1; then oxide_rpm_manager='dnf'; elif command -v yum >/dev/null 2>&1 && command -v rpm >/dev/null 2>&1; then oxide_rpm_manager='yum'; fi; ",
         "if [ -n \"$oxide_rpm_manager\" ]; then oxide_pkg_any=1; printf 'MANAGER\\t%s\\ttrue\\trpm\\n' \"$oxide_rpm_manager\"; ",
-        "oxide_rpm_out=$($oxide_rpm_manager --cacheonly check-update -q 2>&1); oxide_rpm_status=$?; ",
+        "oxide_rpm_out=$(LC_ALL=C $oxide_rpm_manager --cacheonly check-update -q 2>&1); oxide_rpm_status=$?; ",
         // dnf4 exits 100 when updates are listed and dnf5 exits 0; any other
         // status is a real failure (for example an empty cache-only metadata
         // store) that must reach the UI instead of looking like zero packages.
         // Use `[.]` instead of `\\.` so Fish never collapses double backslashes
         // inside the outer single-quoted /bin/sh -c argument.
         "if [ \"$oxide_rpm_status\" -eq 0 ] || [ \"$oxide_rpm_status\" -eq 100 ]; then printf '%s\\n' \"$oxide_rpm_out\" | awk -v manager=\"$oxide_rpm_manager\" 'NF>=3 && $1 !~ /^(Last|Obsoleting|Security:)/ { arch=$1; sub(/^.*\\./,\"\",arch); name=$1; sub(\"[.]\" arch \"$\",\"\",name); printf \"ROW\\t%s\\t%s\\t\\t%s\\t%s\\t%s\\tupgradable\\t\\t\\t\\t%s\\n\", name, manager, $2, arch, $3, manager }'; ",
-        "else printf '__OXIDE_PACKAGE_ERROR__\\t%s\\n' \"$(printf '%s' \"$oxide_rpm_out\" | head -n 1 | tr '\\t' ' ')\"; fi; ",
+        // Warnings can precede the error and repository URLs can contain credentials.
+        // Keep diagnostics local and avoid nested single quotes on the PTY input line.
+        "else case \"$oxide_rpm_out\" in ",
+        "*[Pp]\"ermission denied\"*|*[Oo]\"peration not permitted\"*) oxide_reason=permission_denied;; ",
+        "*[Nn]\"o cache for \"*|*[Nn]\"o cached metadata\"*) oxide_reason=cache_missing;; ",
+        "*[Uu]\"nknown option\"*|*[Uu]\"nrecognized option\"*|*[Ii]\"nvalid option\"*|*[Ii]\"llegal option\"*|*[Nn]\"o such option\"*|",
+        "*[Uu]\"nknown argument\"*|*\"unrecognized arguments: --cacheonly\"*) oxide_reason=unsupported_option;; ",
+        "*) oxide_reason=failed;; esac; ",
+        "printf \"__OXIDE_PACKAGE_ERROR__\\t%s\\t%s\\t%s\\n\" \"$oxide_rpm_manager\" \"$oxide_rpm_status\" \"$oxide_reason\"; fi; ",
         "fi; ",
         "if command -v pacman >/dev/null 2>&1; then oxide_pkg_any=1; echo 'MANAGER\tpacman\ttrue\tpacman'; ",
         "pacman -Qu 2>/dev/null | awk 'NF>=4 { printf \"ROW\\t%s\\tpacman\\t%s\\t%s\\t\\t\\tupgradable\\t\\t\\t\\tpacman\\n\", $1, $2, $4 }'; ",
@@ -984,7 +1033,13 @@ mod tests {
              printf '%s\\n' 'Last metadata expiration check: 0:00:01 ago' \
              'kernel.x86_64 5.14.0-427.el9 rhel9-baseos'; exit 100; fi\n\
              if [ \"$DNF_MODE\" = empty ]; then exit 0; fi\n\
-             echo 'Cache-only enabled but no cache for repo baseos' >&2; exit 1\n",
+             echo 'warning: token=synthetic' >&2\n\
+             case \"$DNF_MODE\" in\n\
+               cache) echo 'Cache-only enabled but no cache for repo baseos' >&2; exit 1;;\n\
+               permission) echo 'Permission denied: private-path' >&2; exit 2;;\n\
+               option) echo 'no such option: --cacheonly' >&2; exit 3;;\n\
+               *) echo 'unknown error: token=synthetic' >&2; exit 4;;\n\
+             esac\n",
         )
         .unwrap();
         std::fs::set_permissions(&dnf_stub, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1061,13 +1116,22 @@ mod tests {
         );
         assert!(dnf_rows(&empty).is_empty());
 
-        let failed = run("failed");
-        assert_eq!(
-            failed.status,
-            ResourcePackageStatus::Error {
-                message: "Cache-only enabled but no cache for repo baseos".to_string()
-            }
-        );
+        for (mode, code, reason) in [
+            ("cache", 1, "cache_missing"),
+            ("permission", 2, "permission_denied"),
+            ("option", 3, "unsupported_option"),
+            ("other", 4, "failed"),
+        ] {
+            let ResourcePackageStatus::Error { message } = run(mode).status else {
+                panic!("{mode} must not look like an empty list");
+            };
+            assert_eq!(message, format!("dnf\t{code}\t{reason}"), "{mode}");
+            let failure = PackageQueryFailure::from_marker(&message).unwrap();
+            assert_eq!(
+                failure.hint_key,
+                format!("sidebar.host_packages.query_hint.{reason}")
+            );
+        }
         let _ = std::fs::remove_dir_all(&stub_dir);
     }
 

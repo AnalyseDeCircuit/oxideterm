@@ -1174,6 +1174,8 @@ pub(crate) fn public_command_error(error: SshTransportError) -> String {
             "SSH algorithm negotiation failed".to_owned()
         }
         SshTransportError::ConnectionFailed(_)
+        | SshTransportError::LoginAction(_)
+        | SshTransportError::ShellReadiness(_)
         | SshTransportError::Protocol(_)
         | SshTransportError::PreflightComplete
         | SshTransportError::Channel(_) => "The remote command could not be completed".to_owned(),

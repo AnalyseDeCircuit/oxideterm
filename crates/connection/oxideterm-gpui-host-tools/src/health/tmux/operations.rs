@@ -208,18 +208,10 @@ impl HostToolsEntity {
         cx: &mut Context<Self>,
     ) -> Vec<HostToolsNotice> {
         if self.host_tmux.snapshot_in_flight {
-            return if feedback.should_toast() {
-                vec![HostToolsNotice::TmuxSnapshotAlreadyRunning]
-            } else {
-                Vec::new()
-            };
+            return feedback.rejected(HostToolsNotice::SnapshotAlreadyRunning);
         }
         let Some(os_type) = self.connection_os_type(&connection_id) else {
-            return if feedback.should_toast() {
-                vec![HostToolsNotice::TmuxConnectionMissing]
-            } else {
-                Vec::new()
-            };
+            return feedback.rejected(HostToolsNotice::TmuxConnectionMissing);
         };
         let command = build_tmux_snapshot_command(&os_type);
         let request = HostTmuxSnapshotRequest {
@@ -242,11 +234,7 @@ impl HostToolsEntity {
         if !spawned {
             self.host_tmux.snapshot_running = None;
             self.host_tmux.snapshot_in_flight = false;
-            return if feedback.should_toast() {
-                vec![HostToolsNotice::TmuxConnectionMissing]
-            } else {
-                Vec::new()
-            };
+            return feedback.rejected(HostToolsNotice::TmuxConnectionMissing);
         }
         cx.notify();
         Vec::new()
@@ -254,73 +242,57 @@ impl HostToolsEntity {
 
     pub(crate) fn finish_host_tmux_snapshot(
         &mut self,
-        delivery: HostTmuxSnapshotDelivery,
+        mut delivery: HostTmuxSnapshotDelivery,
         cx: &mut Context<Self>,
     ) {
         if self.host_tmux.snapshot_running.as_ref() != Some(&delivery.request) {
+            if let Ok(output) = delivery.result.as_mut() {
+                zeroize_host_snapshot_output(output);
+            }
             return;
         }
-        let feedback = delivery.request.feedback;
+        let request = delivery.request;
         self.host_tmux.snapshot_in_flight = false;
         self.host_tmux.snapshot_running = None;
-        let (snapshot, notice) = match delivery.result {
+        let mut snapshot = match delivery.result {
             Ok(mut output) => {
-                // The error-marker payload quotes raw host output, which can
-                // carry credentials; only the request's fallback copy may
-                // reach renderable state.
-                let mut snapshot =
+                let snapshot =
                     tmux_capture_snapshot(&output.stdout, &output.stderr, output.exit_code);
-                zeroize::Zeroize::zeroize(&mut output.stdout);
-                zeroize::Zeroize::zeroize(&mut output.stderr);
-                let notice = match snapshot.status.clone() {
-                    ResourceTmuxStatus::Available { .. } => {
-                        self.host_tmux.last_error = None;
-                        Some(HostToolsNotice::TmuxSnapshotLoaded {
-                            count: visible_tmux_session_rows(
-                                &snapshot,
-                                &delivery.request.search_query,
-                            )
-                            .len(),
-                        })
-                    }
-                    ResourceTmuxStatus::Unavailable => {
-                        self.host_tmux.last_error =
-                            Some(delivery.request.unavailable_fallback.clone());
-                        Some(HostToolsNotice::TmuxUnavailable)
-                    }
-                    ResourceTmuxStatus::Error { .. } => {
-                        snapshot.status = ResourceTmuxStatus::Error {
-                            message: delivery.request.failure_fallback.clone(),
-                        };
-                        self.host_tmux.last_error = Some(delivery.request.failure_fallback.clone());
-                        Some(HostToolsNotice::TmuxSnapshotFailed)
-                    }
-                    ResourceTmuxStatus::Unknown => None,
-                };
-                (snapshot, notice)
+                zeroize_host_snapshot_output(&mut output);
+                snapshot
             }
-            Err(()) => {
-                self.host_tmux.last_error = Some(delivery.request.failure_fallback.clone());
-                (
-                    ResourceTmuxSnapshot {
-                        status: ResourceTmuxStatus::Error {
-                            message: delivery.request.failure_fallback.clone(),
-                        },
-                        sessions: Vec::new(),
-                        windows: Vec::new(),
-                        panes: Vec::new(),
-                    },
-                    Some(HostToolsNotice::TmuxSnapshotFailed),
-                )
-            }
+            Err(()) => ResourceTmuxSnapshot {
+                status: ResourceTmuxStatus::Error {
+                    message: String::new(),
+                },
+                ..Default::default()
+            },
         };
-        self.host_tmux.snapshot_connection_id = Some(delivery.request.connection_id);
-        self.host_tmux.snapshot = Some(snapshot);
-        if feedback.should_toast()
-            && let Some(notice) = notice
-        {
-            cx.emit(HostToolsEvent::ShowNotice(notice));
+        match &mut snapshot.status {
+            ResourceTmuxStatus::Available { .. } => {
+                self.host_tmux.last_error = None;
+                if request.feedback.should_toast() {
+                    cx.emit(HostToolsEvent::ShowNotice(
+                        HostToolsNotice::TmuxSnapshotLoaded {
+                            count: visible_tmux_session_rows(&snapshot, &request.search_query)
+                                .len(),
+                        },
+                    ));
+                }
+            }
+            ResourceTmuxStatus::Unavailable => {
+                self.host_tmux.last_error = Some(request.unavailable_fallback);
+            }
+            ResourceTmuxStatus::Error { message } => {
+                // The parser may quote host output in its error marker.
+                zeroize::Zeroize::zeroize(message);
+                *message = request.failure_fallback.clone();
+                self.host_tmux.last_error = Some(request.failure_fallback);
+            }
+            ResourceTmuxStatus::Unknown => {}
         }
+        self.host_tmux.snapshot_connection_id = Some(request.connection_id);
+        self.host_tmux.snapshot = Some(snapshot);
         cx.notify();
     }
 
@@ -491,7 +463,9 @@ impl HostToolsEntity {
             return;
         }
         self.host_tmux.action_running = None;
-        let Some(succeeded) = Self::confirmed_action_outcome(delivery.result, cx) else {
+        let Some(succeeded) =
+            Self::confirmed_action_outcome(delivery.result, HostToolsNotice::TmuxActionFailed, cx)
+        else {
             return;
         };
         let HostTmuxActionRun {

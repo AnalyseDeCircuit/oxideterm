@@ -121,7 +121,7 @@
       "dedicated_new_terminal_connection": "Autenticar cada novo terminal separadamente",
       "dedicated_new_terminal_connection_hint": "Usa uma conexão SSH separada para cada terminal adicional. Ative somente se o servidor rejeitar sessões compartilhadas ou exigir nova aprovação da chave de hardware.",
       "single_channel_mode": "Compatibilidade com servidor de canal único",
-      "single_channel_mode_hint": "Usa uma conexão SSH separada para cada terminal, operação SFTP ou tarefa de monitoramento. Ative para servidores ou dispositivos que permitem apenas um canal por conexão. O encaminhamento de Agent, X11 e portas não fica disponível neste modo.",
+      "single_channel_mode_hint": "Para servidores ou dispositivos que permitem apenas um canal por conexão SSH. Cada terminal e operação SFTP usa uma conexão separada. Neste modo, não é possível abrir o IDE separadamente nem usar as Ferramentas do Host ou o encaminhamento de portas, X11 ou agente SSH.",
       "single_channel_forwarding_unavailable": "O encaminhamento de portas não está disponível no modo de compatibilidade com servidor de canal único.",
       "agent_forwarding": "Habilitar encaminhamento de agente SSH",
       "save_connection": "Salvar conexão para uso futuro",

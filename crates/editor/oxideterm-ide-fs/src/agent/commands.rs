@@ -333,6 +333,11 @@ esac
     ))
 }
 
+// Restore ownership before permissions because chown can clear setuid and setgid.
+const PRESERVE_STAGE_OWNER: &str = r#"owner=$(stat -c '%u:%g' -- "$p")
+    stage_owner=$(stat -c '%u:%g' -- "$stage")
+    if [ "$owner" != "$stage_owner" ]; then chown --reference="$p" -- "$stage" || exit 43; fi"#;
+
 fn transfer_script(method: &str, params: &serde_json::Value) -> Result<String, AgentError> {
     let number = |key: &str| params[key].as_u64().ok_or_else(|| command_error(1));
     if method == "transfer/read" {
@@ -386,18 +391,18 @@ printf '%s' {encoded} | base64 -d >> "$ref" "#
             let path = quoted(param(params, "path")?)?;
             let size = number("size")?;
             let install = if params["overwrite"].as_bool() == Some(true) {
-                r#"[ ! -L "$p" ] || exit 45
+                format!(
+                    r#"[ ! -L "$p" ] || exit 45
 if [ -e "$p" ]; then
     [ -f "$p" ] || exit 45
-    owner=$(stat -c '%u:%g' -- "$p")
-    stage_owner=$(stat -c '%u:%g' -- "$stage")
-    if [ "$owner" != "$stage_owner" ]; then chown --reference="$p" -- "$stage" || exit 43; fi
+    {PRESERVE_STAGE_OWNER}
     chmod --reference="$p" -- "$stage"
 fi
 mv -T -- "$stage" "$p""#
+                )
             } else {
                 r#"ln -T -- "$stage" "$p" || { if [ -e "$p" ] || [ -L "$p" ]; then exit 45; else exit 1; fi; }
-rm -f -- "$stage""#
+rm -f -- "$stage""#.to_owned()
             };
             format!(
                 r#"p={path}; stage=$(readlink -- "$ref") || exit 1
@@ -434,18 +439,30 @@ fn write_script(method: &str, params: &serde_json::Value) -> Result<String, Agen
         })
         .unwrap_or_default();
     let install = if create {
-        "ln -- \"$tmp\" \"$p\" || exit 45; rm -- \"$tmp\""
+        "ln -- \"$stage\" \"$p\" || exit 45; rm -- \"$stage\"".to_owned()
     } else {
-        "if [ -e \"$p\" ]; then cp --attributes-only --preserve=mode,ownership -- \"$p\" \"$tmp\"; fi; mv -T -- \"$tmp\" \"$p\""
+        // GNU cp 8.4 lacks --attributes-only. Keep ACL copying where supported,
+        // and never treat an error copying real metadata as an unsupported option.
+        format!(
+            r#"if [ -e "$p" ]; then
+    {PRESERVE_STAGE_OWNER}
+    if cp --attributes-only --help >/dev/null 2>&1; then
+        cp --attributes-only --preserve=mode -- "$p" "$stage"
+    else
+        chmod --reference="$p" -- "$stage"
+    fi
+fi
+mv -T -- "$stage" "$p""#
+        )
     };
     Ok(format!(
         r#"p={path}
 if [ -L "$p" ]; then {symlink}; fi
 {check}
 [ ! -d "$p" ] || exit 1
-tmp=$(mktemp -- "$(dirname -- "$p")/.oxideterm-write.XXXXXXXX")
-trap 'rm -f -- "$tmp"' EXIT HUP INT TERM
-printf '%s' {content} | base64 -d > "$tmp"
+stage=$(mktemp -- "$(dirname -- "$p")/.oxideterm-write.XXXXXXXX")
+trap 'rm -f -- "$stage"' EXIT HUP INT TERM
+printf '%s' {content} | base64 -d > "$stage"
 {install}
 {VERSION}"#,
         path = quoted(param(params, "path")?)?,
@@ -914,6 +931,47 @@ PATH="$root/bin:$PATH" timeout 3 /bin/sh "$root/request"
         assert_eq!(results[7]["size"], 4);
         assert_eq!(results[8][0]["text"], "updated");
         assert_eq!(results[8][0]["line"], 1);
+    }
+
+    #[test]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        ignore = "requires local Docker to run GNU tools on Linux"
+    )]
+    fn shell_save_updates_file_and_preserves_permissions_without_cp_attributes_only() {
+        let operation = CommandOperation::new(
+            "fs/writeIdeFile",
+            json!({"path":"file","content":"dXBkYXRlZAo="}),
+        )
+        .unwrap();
+        let script = format!(
+            r#"set -e
+root=$(mktemp -d)
+trap 'rm -rf -- "$root"' EXIT
+cd -- "$root"
+printf 'original\n' > file
+if [ "$(id -u)" = 0 ]; then chown 1234:2345 file; fi
+chmod 664 file
+owner=$(stat -c '%u:%g' file)
+cp() {{
+    for arg do [ "$arg" != --attributes-only ] || return 1; done
+    command cp "$@"
+}}
+(
+{}
+) >/dev/null
+test "$(stat -c '%u:%g:%a' file)" = "$owner:664"
+cat file
+"#,
+            &*operation.script
+        );
+        let output = run_linux("/bin/sh", &[], script.as_bytes());
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, b"updated\n");
     }
 
     #[test]
