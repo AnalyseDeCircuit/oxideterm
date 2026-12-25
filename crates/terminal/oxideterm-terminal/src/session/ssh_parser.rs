@@ -909,7 +909,15 @@ impl SshParser {
         // Reuse the ordered transport backlog. Only one MIME packet is outstanding.
         let _ = self.send_command(SshTransportCommand::TrackedData {
             bytes,
-            guard: Some((cancel, Box::new(|send| send()))),
+            // The guard reports permission, not write progress. A pending
+            // first poll must remain cancellable and retry when writable.
+            guard: Some((
+                cancel,
+                Box::new(|send| {
+                    send();
+                    true
+                }),
+            )),
             completed: Box::new(move |outcome| {
                 let _ = done.send(matches!(
                     outcome,

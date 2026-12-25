@@ -1377,8 +1377,16 @@ fn ssh_login_actions_require_fresh_prompts_and_separate_credential_approvals() {
         });
         prompt.unwrap()
     };
-    f.send(b"\x1b[33mSel");
-    f.barrier();
+    // A local control barrier only covers output already published by the
+    // transport. Wait for the parser to consume each fragment before testing
+    // a device reply or sending the remainder of a masked echo.
+    let send_fragment = |f: &Fixture, bytes: &[u8]| {
+        let before = f.terminal.shared.core.lock().consumed_sequence;
+        f.send(bytes);
+        wait_until(|| f.terminal.shared.core.lock().consumed_sequence > before);
+    };
+    send_fragment(&f, b"\x1b[33mSel");
+    assert!(f.terminal.buffer_text().contains("Sel"));
     let cancel = tokio_util::sync::CancellationToken::new();
     let reply = b"\x1b]5522;type=read:status=EPERM\x1b\\";
     let ack = f
@@ -1414,8 +1422,8 @@ fn ssh_login_actions_require_fresh_prompts_and_separate_credential_approvals() {
         f.input.recv_timeout(Duration::from_secs(5)).unwrap().0,
         b"fixture-one\r"
     );
-    f.send(b"fixt");
-    f.barrier();
+    send_fragment(&f, b"fixt");
+    assert!(!f.terminal.buffer_text().contains("fixt"));
     f.send(b"ure-one\r\nPassword:");
     let second = next_prompt(&mut f);
     assert_eq!(second.credential.as_ref().unwrap().id, "target");
