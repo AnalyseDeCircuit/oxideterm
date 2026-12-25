@@ -890,6 +890,33 @@ mod tests {
         let chunk = store.get_chunk(&hits[0].chunk_id).unwrap().unwrap();
         assert_eq!(chunk.doc_id, document.id);
         assert_eq!(chunk.content, "seconduniqueterm");
+        // Cancelling on the final progress callback must not publish a partial rebuild.
+        let cancelled = std::sync::atomic::AtomicBool::new(false);
+        let mut progress = Vec::new();
+        let rebuild = bm25::reindex_all(
+            &store,
+            Some(&cancelled),
+            Some(&mut |current, total| {
+                progress.push((current, total));
+                cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
+            }),
+        );
+        assert!(matches!(
+            rebuild,
+            Err(crate::rag::error::RagError::Cancelled)
+        ));
+        assert_eq!(progress, [(1, 1)]);
+        let hits = bm25::search_bm25(
+            &store,
+            "firstuniqueterm seconduniqueterm",
+            &collection_ids,
+            10,
+        )
+        .unwrap();
+        assert_eq!(
+            hits.into_iter().map(|h| h.chunk_id).collect::<Vec<_>>(),
+            [chunk.id]
+        );
     }
 
     #[test]

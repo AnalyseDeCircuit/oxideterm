@@ -35,43 +35,48 @@ pub fn reindex_all(
     let mut total_dl: f64 = 0.0;
     let mut count: usize = 0;
 
-    for (idx, cid) in chunk_ids.iter().enumerate() {
-        // Check cancellation
-        if let Some(flag) = cancel {
-            if flag.load(Ordering::Relaxed) {
-                return Err(RagError::Cancelled);
+    let check_cancel = || {
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(RagError::Cancelled);
+        }
+        Ok(())
+    };
+    let mut processed = 0;
+    for batch in chunk_ids.chunks(256) {
+        check_cancel()?;
+        store.visit_chunks(batch, |cid, chunk| {
+            check_cancel()?;
+            if let Some(chunk) = chunk {
+                // Prepend context_prefix for context-aware indexing
+                let full_text = match &chunk.context_prefix {
+                    Some(prefix) if !prefix.is_empty() => format!("{} {}", prefix, chunk.content),
+                    _ => chunk.content,
+                };
+                let tokens = tokenize(&full_text);
+                let doc_length = estimate_tokens(&full_text);
+                let tf_map = term_frequencies(&tokens);
+
+                for (term, tf) in &tf_map {
+                    postings
+                        .entry(term.clone())
+                        .or_default()
+                        .push(PostingEntry {
+                            chunk_id: cid.to_owned(),
+                            tf: *tf,
+                            doc_length,
+                        });
+                }
+
+                total_dl += doc_length as f64;
+                count += 1;
             }
-        }
 
-        if let Some(chunk) = store.get_chunk(cid)? {
-            // Prepend context_prefix for context-aware indexing
-            let full_text = match &chunk.context_prefix {
-                Some(prefix) if !prefix.is_empty() => format!("{} {}", prefix, chunk.content),
-                _ => chunk.content.clone(),
-            };
-            let tokens = tokenize(&full_text);
-            let doc_length = estimate_tokens(&full_text);
-            let tf_map = term_frequencies(&tokens);
-
-            for (term, tf) in &tf_map {
-                postings
-                    .entry(term.clone())
-                    .or_default()
-                    .push(PostingEntry {
-                        chunk_id: cid.clone(),
-                        tf: *tf,
-                        doc_length,
-                    });
+            processed += 1;
+            if let Some(ref mut cb) = on_progress {
+                cb(processed, total);
             }
-
-            total_dl += doc_length as f64;
-            count += 1;
-        }
-
-        // Report progress
-        if let Some(ref mut cb) = on_progress {
-            cb(idx + 1, total);
-        }
+            check_cancel()
+        })?;
     }
 
     let avg_dl = if count > 0 {
@@ -84,6 +89,7 @@ pub fn reindex_all(
         avg_dl,
     };
 
+    check_cancel()?;
     store.write_bm25_index(&postings, &stats, source_revision)?;
     Ok(count)
 }
@@ -106,67 +112,40 @@ pub fn search_bm25(
     collection_ids: &[String],
     top_k: usize,
 ) -> Result<Vec<Bm25Hit>, RagError> {
-    let query_tokens = tokenize(query);
-    let query_terms: Vec<String> = query_tokens
+    let query_terms = tokenize(query)
         .into_iter()
-        .collect::<std::collections::HashSet<_>>()
-        .into_iter()
-        .collect();
-
+        .collect::<std::collections::HashSet<_>>();
     if query_terms.is_empty() {
         return Ok(Vec::new());
     }
-
-    let stats = store.get_bm25_stats()?;
-    let (doc_count, avg_dl) = match stats {
-        Some(s) => (s.doc_count, s.avg_dl),
-        None => return Ok(Vec::new()),
-    };
-
-    if doc_count == 0 || avg_dl <= 0.0 {
-        return Ok(Vec::new());
-    }
-
-    // Subset of chunk IDs in the target collections (for filtering)
-    let valid_chunks: std::collections::HashSet<String> = if collection_ids.is_empty() {
-        std::collections::HashSet::new()
-    } else {
-        store
-            .get_chunk_ids_in_collections(collection_ids)?
-            .into_iter()
-            .collect()
-    };
-
     let filter = !collection_ids.is_empty();
-
-    // Accumulate scores
     let mut scores: HashMap<String, f64> = HashMap::new();
-
-    for term in &query_terms {
-        let postings = store.get_bm25_postings(term)?;
-        if postings.is_empty() {
-            continue;
-        }
-
-        // IDF: log((N - df + 0.5) / (df + 0.5) + 1)
-        let idf = idf(doc_count, postings.len());
-
-        for entry in &postings {
-            if filter && !valid_chunks.contains(&entry.chunk_id) {
-                continue;
+    store.visit_bm25_postings(
+        &query_terms,
+        collection_ids,
+        |stats, valid_chunks, postings| {
+            if postings.is_empty() {
+                return;
             }
+            let avg_dl = stats.avg_dl;
+            let idf = idf(stats.doc_count, postings.len());
+            for entry in postings {
+                if filter && !valid_chunks.contains(&entry.chunk_id) {
+                    continue;
+                }
 
-            // BM25 TF component: (tf * (k1 + 1)) / (tf + k1 * (1 - b + b * dl/avgdl))
-            let tf = entry.tf as f64;
-            let dl = if entry.doc_length > 0 {
-                entry.doc_length as f64
-            } else {
-                // Fallback for legacy postings without stored doc_length
-                avg_dl
-            };
-            *scores.entry(entry.chunk_id.clone()).or_insert(0.0) += term_score(idf, tf, dl, avg_dl);
-        }
-    }
+                // BM25 TF component: (tf * (k1 + 1)) / (tf + k1 * (1 - b + b * dl/avgdl))
+                let tf = entry.tf as f64;
+                let dl = if entry.doc_length > 0 {
+                    entry.doc_length as f64
+                } else {
+                    // Fallback for legacy postings without stored doc_length
+                    avg_dl
+                };
+                *scores.entry(entry.chunk_id).or_insert(0.0) += term_score(idf, tf, dl, avg_dl);
+            }
+        },
+    )?;
 
     // Sort by score descending
     let mut hits: Vec<Bm25Hit> = scores

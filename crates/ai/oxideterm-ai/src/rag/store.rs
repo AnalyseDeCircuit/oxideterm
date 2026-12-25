@@ -827,16 +827,32 @@ impl RagStore {
         &self,
         chunk_ids: &[String],
     ) -> Result<HashMap<String, DocChunk>, RagError> {
-        let txn = self.db.begin_read()?;
-        let t = txn.open_table(DOC_CHUNKS_TABLE)?;
         let mut result = HashMap::with_capacity(chunk_ids.len());
-        for cid in chunk_ids {
-            if let Some(guard) = t.get(cid.as_str())? {
-                let chunk = self.decode_chunk(guard.value())?;
-                result.insert(cid.clone(), chunk);
+        self.visit_chunks(chunk_ids, |cid, chunk| {
+            if let Some(chunk) = chunk {
+                result.insert(cid.to_owned(), chunk);
             }
-        }
+            Ok(())
+        })?;
         Ok(result)
+    }
+
+    // A rebuild can consume and release each decoded chunk before loading the next.
+    pub(super) fn visit_chunks(
+        &self,
+        ids: &[String],
+        mut visit: impl FnMut(&str, Option<DocChunk>) -> Result<(), RagError>,
+    ) -> Result<(), RagError> {
+        let txn = self.db.begin_read()?;
+        let table = txn.open_table(DOC_CHUNKS_TABLE)?;
+        for id in ids {
+            let chunk = table
+                .get(id.as_str())?
+                .map(|row| self.decode_chunk(row.value()))
+                .transpose()?;
+            visit(id, chunk)?;
+        }
+        Ok(())
     }
 
     /// Batch-load multiple document metadata in a single read transaction.
@@ -874,8 +890,14 @@ impl RagStore {
         &self,
         collection_ids: &[String],
     ) -> Result<Vec<String>, RagError> {
+        Self::chunk_ids_in(&self.db.begin_read()?, collection_ids)
+    }
+
+    fn chunk_ids_in(
+        txn: &redb::ReadTransaction,
+        collection_ids: &[String],
+    ) -> Result<Vec<String>, RagError> {
         let mut all_chunk_ids = Vec::new();
-        let txn = self.db.begin_read()?;
         let cd_t = txn.open_table(COLLECTION_DOCS_TABLE)?;
         let idx_t = txn.open_table(DOC_CHUNK_INDEX_TABLE)?;
 
@@ -1243,22 +1265,35 @@ impl RagStore {
             .store(true, Ordering::SeqCst);
     }
 
-    pub fn get_bm25_postings(&self, term: &str) -> Result<Vec<PostingEntry>, RagError> {
+    // Statistics, collection membership and all posting lists must describe
+    // the same committed revision even if a rebuild finishes during a query.
+    pub(super) fn visit_bm25_postings(
+        &self,
+        terms: &std::collections::HashSet<String>,
+        collections: &[String],
+        mut visit: impl FnMut(&Bm25Stats, &std::collections::HashSet<String>, Vec<PostingEntry>),
+    ) -> Result<(), RagError> {
         let txn = self.db.begin_read()?;
-        let t = txn.open_table(BM25_POSTINGS_TABLE)?;
-        match t.get(term)? {
-            Some(guard) => Ok(rmp_serde::from_slice(guard.value())?),
-            None => Ok(Vec::new()),
+        let meta = txn.open_table(BM25_META_TABLE)?;
+        let Some(row) = meta.get("stats")? else {
+            return Ok(());
+        };
+        let stats: Bm25Stats = rmp_serde::from_slice(row.value())?;
+        if stats.doc_count == 0 || stats.avg_dl <= 0.0 {
+            return Ok(());
         }
-    }
-
-    pub fn get_bm25_stats(&self) -> Result<Option<Bm25Stats>, RagError> {
-        let txn = self.db.begin_read()?;
-        let t = txn.open_table(BM25_META_TABLE)?;
-        match t.get("stats")? {
-            Some(guard) => Ok(Some(rmp_serde::from_slice(guard.value())?)),
-            None => Ok(None),
+        let allowed = if collections.is_empty() {
+            std::collections::HashSet::new()
+        } else {
+            Self::chunk_ids_in(&txn, collections)?.into_iter().collect()
+        };
+        let postings = txn.open_table(BM25_POSTINGS_TABLE)?;
+        for term in terms {
+            if let Some(row) = postings.get(term.as_str())? {
+                visit(&stats, &allowed, rmp_serde::from_slice(row.value())?);
+            }
         }
+        Ok(())
     }
 
     /// Rebuild BM25 index for all collections.
