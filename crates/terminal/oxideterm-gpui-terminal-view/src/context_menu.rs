@@ -106,6 +106,7 @@ pub fn submenu_trigger<H: 'static>(
             gpui::svg()
                 .path("lucide/chevron-right.svg")
                 .size(px(tokens.metrics.ui_menu_indicator_size))
+                .flex_none()
                 .text_color(rgb(tokens.ui.text_muted)),
         )
         .on_hover(cx.listener(move |this, inside: &bool, _window, cx| {

@@ -750,7 +750,9 @@ impl Render for TabMenu {
                     row.child(
                         svg()
                             .path("lucide/chevron-right.svg")
-                            .size(px(t.metrics.ui_menu_indicator_size)),
+                            .size(px(t.metrics.ui_menu_indicator_size))
+                            .flex_none()
+                            .text_color(rgb(t.ui.text_muted)),
                     )
                 })
                 .on_hover(cx.listener(move |m, inside: &bool, _, cx| {
