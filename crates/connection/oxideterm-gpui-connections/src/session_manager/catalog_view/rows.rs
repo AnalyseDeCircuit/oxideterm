@@ -537,7 +537,7 @@ impl CatalogView {
                             .text_color(rgb(if is_selected {
                                 theme.accent
                             } else {
-                                theme.text
+                                theme.text_heading
                             }))
                             .map(|label| self.catalog_name(label, item, true)),
                     )
@@ -682,7 +682,7 @@ impl CatalogView {
                             .text_color(rgb(if is_selected {
                                 theme.accent
                             } else {
-                                theme.text
+                                theme.text_heading
                             }))
                             .map(|label| self.catalog_name(label, item, true)),
                     )
@@ -1519,7 +1519,7 @@ impl CatalogView {
                         MANAGER_ROW_TEXT_SIZE
                     }))
                     .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rgb(theme.text))
+                    .text_color(rgb(theme.text_heading))
                     .child(label),
             )
             .child(if sidebar {
@@ -1531,7 +1531,7 @@ impl CatalogView {
             } else {
                 div()
                     .rounded(px(self.tokens.radii.sm))
-                    .bg(theme_input_bg(theme.bg, has_background))
+                    .bg(rgba((theme.text_muted << 8) | 0x18))
                     .px_2()
                     .py(px(1.0))
                     .text_size(px(MANAGER_ROW_META_TEXT_SIZE))
@@ -2040,7 +2040,7 @@ impl CatalogView {
                             .text_color(rgb(if is_selected && !sidebar {
                                 theme.accent
                             } else {
-                                theme.text
+                                theme.text_heading
                             }))
                             .map(|label| self.catalog_name(label, item, !sidebar)),
                     )

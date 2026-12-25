@@ -1,5 +1,5 @@
 use gpui::{
-    Div, InteractiveElement, ParentElement, Styled, div, prelude::FluentBuilder as _, px, rgb,
+    Div, InteractiveElement, ParentElement, Styled, div, prelude::FluentBuilder as _, px, rgb, rgba,
 };
 use oxideterm_theme::ThemeTokens;
 
@@ -14,9 +14,12 @@ pub fn tabs_list(tokens: &ThemeTokens) -> Div {
         .flex_row()
         .items_center()
         .justify_center()
-        .p(px(tokens.metrics.ui_tabs_list_padding))
-        .rounded(px(tokens.radii.xs))
-        .bg(rgb(tokens.ui.bg_panel))
+        .gap(px(2.0))
+        .p(px(2.0))
+        .rounded(px(tokens.radii.md))
+        .border_1()
+        .border_color(rgba((tokens.ui.border << 8) | 0x80))
+        .bg(rgba((tokens.ui.bg_sunken << 8) | 0xd9))
         .text_color(rgb(tokens.ui.text_muted))
 }
 
@@ -27,25 +30,40 @@ pub fn segmented_tab(tokens: &ThemeTokens, label: String, selected: bool) -> Div
 pub fn tabs_trigger(tokens: &ThemeTokens, label: String, selected: bool) -> Div {
     let theme = tokens.ui;
     let focus_ring = crate::button::tauri_focus_visible_ring(tokens);
+    let active_pill = selected.then(|| {
+        // Exempt the selected pill from enclosing TabSurface tint budgets so
+        // segmented controls never dissolve into floating text over wallpapers.
+        crate::surface::opaque_control_surface(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(tokens.radii.sm))
+                .border_1()
+                .border_color(rgba((theme.border << 8) | 0xb3))
+                .bg(rgb(theme.bg_card))
+                .shadow(crate::surface::theme_card_shadow(tokens)),
+        )
+    });
     div()
+        .relative()
         .flex_1()
         .flex()
         .items_center()
         .justify_center()
         .whitespace_nowrap()
         .cursor_pointer()
-        .rounded(px(tokens.radii.xs))
+        .rounded(px(tokens.radii.sm))
         .px(px(tokens.metrics.ui_tabs_trigger_padding_x))
         .py(px(tokens.metrics.ui_tabs_trigger_padding_y))
-        .bg(if selected {
-            rgb(theme.bg)
-        } else {
-            rgb(theme.bg_panel)
-        })
+        .bg(rgba(0x00000000))
         .text_size(px(tokens.metrics.ui_text_sm))
-        .font_weight(gpui::FontWeight::MEDIUM)
+        .font_weight(if selected {
+            gpui::FontWeight::SEMIBOLD
+        } else {
+            gpui::FontWeight::MEDIUM
+        })
         .text_color(if selected {
-            rgb(theme.text)
+            rgb(theme.text_heading)
         } else {
             rgb(theme.text_muted)
         })
@@ -53,7 +71,8 @@ pub fn tabs_trigger(tokens: &ThemeTokens, label: String, selected: bool) -> Div 
             trigger.hover(move |style| style.text_color(rgb(theme.text)))
         })
         .focus_visible(move |style| style.shadow(focus_ring))
-        .child(label)
+        .when_some(active_pill, |trigger, pill| trigger.child(pill))
+        .child(div().relative().child(label))
 }
 
 pub fn tabs_content(tokens: &ThemeTokens, content: impl gpui::IntoElement) -> Div {

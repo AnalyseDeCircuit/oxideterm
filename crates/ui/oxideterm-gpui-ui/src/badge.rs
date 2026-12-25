@@ -5,10 +5,10 @@ use oxideterm_theme::ThemeTokens;
 
 use crate::surface::color_with_alpha;
 
-const STATUS_PILL_BACKGROUND_ALPHA: u32 = 0x1a;
-const STATUS_PILL_BORDER_ALPHA: u32 = 0x40;
+const STATUS_PILL_BACKGROUND_ALPHA: u32 = 0x1c;
+const STATUS_PILL_BORDER_ALPHA: u32 = 0x24;
 const STATUS_PILL_STRONG_BACKGROUND_ALPHA: u32 = 0x33;
-const STATUS_PILL_STRONG_BORDER_ALPHA: u32 = 0x80;
+const STATUS_PILL_STRONG_BORDER_ALPHA: u32 = 0x66;
 
 #[derive(Clone, Copy, Debug)]
 pub struct IconBadgeMetrics {
@@ -128,14 +128,14 @@ pub fn protocol_micro_badge(
         .items_center()
         .justify_center()
         .max_w(px(72.0))
-        .px(px(4.0))
+        .px(px(5.0))
         .py(px(1.0))
-        .rounded(px(tokens.radii.xs))
+        .rounded(px(tokens.radii.sm))
         .bg(colors.background)
         .text_color(colors.text)
         .text_size(px(9.5))
         .line_height(px(12.0))
-        .font_weight(FontWeight::SEMIBOLD)
+        .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
         .overflow_hidden()
         .truncate()

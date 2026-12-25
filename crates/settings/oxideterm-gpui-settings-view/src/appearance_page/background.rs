@@ -57,8 +57,10 @@ impl CoreAppearancePage<'_> {
         } = controls;
         let terminal = &settings.terminal;
         let mut rows = Vec::new();
-        if let Some(preview) = preview {
+        if self.desktop {
             rows.push(self.appearance_scheme_control("background-scheme", false, cx));
+        }
+        if let Some(preview) = preview {
             rows.push(preview);
         }
         if has_background {

@@ -39,7 +39,7 @@ pub struct TabVisual {
 impl TabVisual {
     pub fn color(tokens: &ThemeTokens, active: bool, bell: bool, unread: bool) -> Rgba {
         rgb(if active {
-            tokens.ui.text
+            tokens.ui.text_heading
         } else if bell {
             tokens.ui.warning
         } else if unread {
@@ -698,6 +698,7 @@ impl Render for MeasuredTabStrip {
                     .flex_1()
                     .whitespace_nowrap()
                     .text_size(px(tokens.metrics.tab_font_size))
+                    .when(active, |title| title.font_weight(gpui::FontWeight::MEDIUM))
                     .child(tab_text),
             )
             .when(has_bell_highlight && !active, |tab| {

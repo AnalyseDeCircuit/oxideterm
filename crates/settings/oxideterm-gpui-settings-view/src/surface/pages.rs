@@ -398,8 +398,9 @@ impl SettingsPageFrame<'_> {
                         }),
                     }
                     .render(&settings, cx),
-                    Some(PreparedSettingsPage::ThemePreview(preview)) => {
-                        appearance.section(section, appearance.settings, Some(preview), cx)
+                    Some(PreparedSettingsPage::ThemePreview(_)) => {
+                        // The live preview card is pinned above the Appearance scroll list.
+                        appearance.section(section, appearance.settings, None, cx)
                     }
                     _ => appearance.section(section, appearance.settings, None, cx),
                 }

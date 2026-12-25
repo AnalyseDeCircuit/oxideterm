@@ -185,7 +185,7 @@ impl<T: SettingsRouteOwner> Sidebar<'_, T> {
             .bg(if frame.has_background {
                 rgba(0x00000000)
             } else {
-                rgb(theme.bg_panel)
+                rgb(theme.shell_bg())
             })
             .border_r_1()
             .border_color(rgb(theme.border));
@@ -338,11 +338,11 @@ impl<T: SettingsRouteOwner> Sidebar<'_, T> {
                 .inset_0()
                 .rounded(px(frame.tokens.radii.md))
                 .border_1()
-                .border_color(rgb(theme.border))
-                .bg(panel_background(frame, theme.bg_panel));
+                .border_color(rgba((theme.border << 8) | 0xb3))
+                .bg(rgb(theme.bg_card));
             let surface = oxideterm_gpui_ui::theme_card_surface_shadow(surface, &frame.tokens);
 
-            match nav_item_index {
+            let rendered = match nav_item_index {
                 Some(index) => self.state.motion.render_vertical(
                     SETTINGS_NAVIGATION_ID,
                     index,
@@ -350,7 +350,10 @@ impl<T: SettingsRouteOwner> Sidebar<'_, T> {
                     surface,
                 ),
                 None => surface.into_any_element(),
-            }
+            };
+            // Exempt the active navigation pill from TabSurface's wallpaper tint
+            // budget so the selected category remains cleanly anchored over images.
+            oxideterm_gpui_ui::surface::opaque_control_surface(rendered)
         });
         let a11y_owner = owner.clone();
         nav_row(&frame.tokens, &frame.i18n, tab, active, selection_surface)
@@ -567,7 +570,11 @@ pub(super) fn nav_row(
         .rounded(px(tokens.radii.md))
         .bg(rgba(0x00000000))
         .text_size(px(tokens.metrics.ui_text_sm))
-        .font_weight(gpui::FontWeight::NORMAL)
+        .font_weight(if active {
+            gpui::FontWeight::MEDIUM
+        } else {
+            gpui::FontWeight::NORMAL
+        })
         .text_color(rgb(if active {
             theme.text_heading
         } else {
@@ -582,10 +589,14 @@ pub(super) fn nav_row(
             }
         })
         .when_some(selection_surface, |item, surface| item.child(surface))
-        .child(
-            div()
-                .flex_none()
-                .child(render_icon(tab_icon(tab), 18.0, rgb(theme.accent))),
-        )
+        .child(div().flex_none().child(render_icon(
+            tab_icon(tab),
+            18.0,
+            rgb(if active {
+                theme.accent
+            } else {
+                theme.text_secondary
+            }),
+        )))
         .child(div().min_w(px(0.0)).flex_1().truncate().child(label))
 }

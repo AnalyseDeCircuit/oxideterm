@@ -101,9 +101,9 @@ impl IdeSurface {
                 .border_color(rgba((self.tokens.ui.border << 8) | IDE_BORDER_HALF_ALPHA))
                 .relative()
                 .bg(if active {
-                    rgb(self.tokens.ui.bg_hover)
+                    self.ide_bg(self.tokens.ui.bg, 0xff)
                 } else {
-                    self.ide_bg(self.tokens.ui.bg, IDE_BG_HALF_ALPHA)
+                    rgba(0x00000000)
                 })
                 .when(!active, |tab| {
                     let hover_bg = rgba((self.tokens.ui.bg_hover << 8) | 0x99);
@@ -170,10 +170,11 @@ impl IdeSurface {
                         .max_w(px(120.0))
                         .truncate()
                         .text_color(rgb(if active {
-                            self.tokens.ui.text
+                            self.tokens.ui.text_heading
                         } else {
                             self.tokens.ui.text_muted
                         }))
+                        .when(active, |this| this.font_weight(gpui::FontWeight::MEDIUM))
                         .when(dirty, |this| this.italic())
                         .child(tab.title.clone()),
                 )
@@ -223,8 +224,8 @@ impl IdeSurface {
                             .absolute()
                             .left_0()
                             .right_0()
-                            .bottom_0()
-                            .h(px(2.0))
+                            .top_0()
+                            .h(px(self.tokens.metrics.tab_active_accent_height))
                             .bg(rgb(self.tokens.ui.accent)),
                     )
                 }),
@@ -240,7 +241,7 @@ impl IdeSurface {
             .overflow_hidden()
             .border_b_1()
             .border_color(rgb(self.tokens.ui.border))
-            .bg(self.ide_bg(self.tokens.ui.bg, IDE_BG_HALF_ALPHA))
+            .bg(self.ide_bg(self.tokens.ui.shell_bg(), 0xff))
             .flex()
             .items_center()
             .child(
