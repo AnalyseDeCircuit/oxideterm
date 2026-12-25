@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="utf-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="600" viewBox="0 0 1120 600">
+  <title>OxideTerm 2.6.0 terminal throughput comparison</title>
+  <style>
+    text { font-family: "Noto Sans SC", "DejaVu Sans", -apple-system, BlinkMacSystemFont, sans-serif; }
+  </style>
+  <rect x="0" y="0" width="1120" height="600" fill="#f8fafc"/>
+  <text x="84" y="44" font-size="24" font-weight="700" fill="#1e293b">OxideTerm 2.6.0 terminal throughput</text>
+  <text x="84" y="68" font-size="13" fill="#64748b">16 MiB fixture · 1 warm-up · median of 3 measured runs · higher is better</text>
+
+  <rect x="84" y="87" width="16" height="12" rx="2" fill="#cbd5e1"/>
+  <text x="106" y="98" font-size="12.5" font-weight="500" fill="#334155">Before optimization</text>
+  <rect x="244" y="87" width="16" height="12" rx="2" fill="#e0f2fe"/>
+  <text x="266" y="98" font-size="12.5" font-weight="500" fill="#334155">2.0.23</text>
+  <rect x="330" y="87" width="16" height="12" rx="2" fill="#cfe4fe"/>
+  <text x="352" y="98" font-size="12.5" font-weight="500" fill="#334155">2.0.28</text>
+  <rect x="416" y="87" width="16" height="12" rx="2" fill="#b2d3fd"/>
+  <text x="438" y="98" font-size="12.5" font-weight="500" fill="#334155">2.1.0</text>
+  <rect x="502" y="87" width="16" height="12" rx="2" fill="#8ec0fc"/>
+  <text x="524" y="98" font-size="12.5" font-weight="500" fill="#334155">2.3.0</text>
+  <rect x="588" y="87" width="16" height="12" rx="2" fill="#60a5fa"/>
+  <text x="610" y="98" font-size="12.5" font-weight="500" fill="#334155">2.4.0</text>
+  <rect x="674" y="87" width="16" height="12" rx="2" fill="#3b82f6"/>
+  <text x="696" y="98" font-size="12.5" font-weight="500" fill="#334155">2.5.0</text>
+  <rect x="760" y="87" width="16" height="12" rx="2" fill="#1d4ed8"/>
+  <text x="782" y="98" font-size="12.5" font-weight="700" fill="#1e293b">2.6.0</text>
+  <line x1="84" y1="486.00" x2="1092" y2="486.00" stroke="#94a3b8" stroke-width="1"/>
+  <text x="74" y="490.00" font-size="12" text-anchor="end" fill="#475569">0</text>
+  <line x1="84" y1="438.78" x2="1092" y2="438.78" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="74" y="442.78" font-size="12" text-anchor="end" fill="#475569">50</text>
+  <line x1="84" y1="391.56" x2="1092" y2="391.56" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="74" y="395.56" font-size="12" text-anchor="end" fill="#475569">100</text>
+  <line x1="84" y1="344.33" x2="1092" y2="344.33" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="74" y="348.33" font-size="12" text-anchor="end" fill="#475569">150</text>
+  <line x1="84" y1="297.11" x2="1092" y2="297.11" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="74" y="301.11" font-size="12" text-anchor="end" fill="#475569">200</text>
+  <line x1="84" y1="249.89" x2="1092" y2="249.89" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="74" y="253.89" font-size="12" text-anchor="end" fill="#475569">250</text>
+  <line x1="84" y1="202.67" x2="1092" y2="202.67" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="74" y="206.67" font-size="12" text-anchor="end" fill="#475569">300</text>
+  <line x1="84" y1="155.44" x2="1092" y2="155.44" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="74" y="159.44" font-size="12" text-anchor="end" fill="#475569">350</text>
+  <rect x="84" y="146" width="1008" height="340" fill="none" stroke="#94a3b8" stroke-width="1"/>
+  <text x="26" y="316.0" font-size="12.5" fill="#1e293b" text-anchor="middle" transform="rotate(-90 26 316.0)">Median throughput (MiB/s)</text>
+  <text x="210.00" y="510" font-size="13" font-weight="500" text-anchor="middle" fill="#1e293b">plain</text>
+  <rect x="103.75" y="483.07" width="23.50" height="2.93" fill="#cbd5e1"/>
+  <text x="115.50" y="478.07" font-size="8.5" font-weight="500" text-anchor="middle" fill="#475569">3.1</text>
+  <rect x="130.75" y="420.83" width="23.50" height="65.17" fill="#e0f2fe"/>
+  <text x="142.50" y="415.83" font-size="8.5" font-weight="500" text-anchor="middle" fill="#475569">69.0</text>
+  <rect x="157.75" y="372.86" width="23.50" height="113.14" fill="#cfe4fe"/>
+  <text x="169.50" y="367.86" font-size="8.5" font-weight="500" text-anchor="middle" fill="#475569">119.8</text>
+  <rect x="184.75" y="350.00" width="23.50" height="136.00" fill="#b2d3fd"/>
+  <text x="196.50" y="345.00" font-size="8.5" font-weight="500" text-anchor="middle" fill="#475569">144.0</text>
+  <rect x="211.75" y="333.00" width="23.50" height="153.00" fill="#8ec0fc"/>
+  <text x="223.50" y="328.00" font-size="8.5" font-weight="500" text-anchor="middle" fill="#475569">162.0</text>
+  <rect x="238.75" y="309.39" width="23.50" height="176.61" fill="#60a5fa"/>
+  <text x="250.50" y="304.39" font-size="8.5" font-weight="500" text-anchor="middle" fill="#475569">187.0</text>
+  <rect x="265.75" y="266.53" width="23.50" height="219.47" fill="#3b82f6"/>
+  <text x="277.50" y="261.53" font-size="8.5" font-weight="500" text-anchor="middle" fill="#475569">232.4</text>
+  <rect x="292.75" y="179.46" width="23.50" height="306.54" fill="#1d4ed8"/>
+  <text x="304.50" y="172.46" font-size="10.5" font-weight="700" text-anchor="middle" fill="#1e293b">324.572</text>
+  <text x="462.00" y="510" font-size="13" font-weight="500" text-anchor="middle" fill="#1e293b">ANSI</text>
+  <rect x="355.75" y="479.11" width="23.50" height="6.89" fill="#cbd5e1"/>
+  <text x="367.50" y="474.11" font-size="8.5" font-weight="500" text-anchor="middle" fill="#475569">7.3</text>
+  <rect x="382.75" y="402.51" width="23.50" height="83.49" fill="#e0f2fe"/>
+  <text x="394.50" y="397.51" font-size="8.5" font-weight="500" text-anchor="middle" fill="#475569">88.4</text>
+  <rect x="409.75" y="391.46" width="23.50" height="94.54" fill="#cfe4fe"/>
+  <text x="421.50" y="386.46" font-size="8.5" font-weight="500" text-anchor="middle" fill="#475569">100.1</text>
+  <rect x="436.75" y="371.44" width="23.50" height="114.56" fill="#b2d3fd"/>
+  <text x="448.50" y="366.44" font-size="8.5" font-weight="500" text-anchor="middle" fill="#475569">121.3</text>
+  <rect x="463.75" y="350.94" width="23.50" height="135.06" fill="#8ec0fc"/>
+  <text x="475.50" y="345.94" font-size="8.5" font-weight="500" text-anchor="middle" fill="#475569">143.0</text>
+  <rect x="490.75" y="339.14" width="23.50" height="146.86" fill="#60a5fa"/>
+  <text x="502.50" y="334.14" font-size="8.5" font-weight="500" text-anchor="middle" fill="#475569">155.5</text>
+  <rect x="517.75" y="331.20" width="23.50" height="154.80" fill="#3b82f6"/>
+  <text x="529.50" y="326.20" font-size="8.5" font-weight="500" text-anchor="middle" fill="#475569">163.9</text>
+  <rect x="544.75" y="213.44" width="23.50" height="272.56" fill="#1d4ed8"/>
+  <text x="556.50" y="206.44" font-size="10.5" font-weight="700" text-anchor="middle" fill="#1e293b">288.591</text>
+  <text x="714.00" y="510" font-size="13" font-weight="500" text-anchor="middle" fill="#1e293b">Unicode</text>
+  <rect x="607.75" y="481.84" width="23.50" height="4.16" fill="#cbd5e1"/>
+  <text x="619.50" y="476.84" font-size="8.5" font-weight="500" text-anchor="middle" fill="#475569">4.4</text>
+  <rect x="634.75" y="421.12" width="23.50" height="64.88" fill="#e0f2fe"/>
+  <text x="646.50" y="416.12" font-size="8.5" font-weight="500" text-anchor="middle" fill="#475569">68.7</text>
+  <rect x="661.75" y="394.86" width="23.50" height="91.14" fill="#cfe4fe"/>
+  <text x="673.50" y="389.86" font-size="8.5" font-weight="500" text-anchor="middle" fill="#475569">96.5</text>
+  <rect x="688.75" y="382.87" width="23.50" height="103.13" fill="#b2d3fd"/>
+  <text x="700.50" y="377.87" font-size="8.5" font-weight="500" text-anchor="middle" fill="#475569">109.2</text>
+  <rect x="715.75" y="400.06" width="23.50" height="85.94" fill="#8ec0fc"/>
+  <text x="727.50" y="395.06" font-size="8.5" font-weight="500" text-anchor="middle" fill="#475569">91.0</text>
+  <rect x="742.75" y="390.52" width="23.50" height="95.48" fill="#60a5fa"/>
+  <text x="754.50" y="385.52" font-size="8.5" font-weight="500" text-anchor="middle" fill="#475569">101.1</text>
+  <rect x="769.75" y="353.62" width="23.50" height="132.38" fill="#3b82f6"/>
+  <text x="777.00" y="348.62" font-size="8.5" font-weight="500" text-anchor="middle" fill="#475569">140.2</text>
+  <rect x="796.75" y="351.33" width="23.50" height="134.67" fill="#1d4ed8"/>
+  <text x="814.00" y="339.33" font-size="10.5" font-weight="700" text-anchor="middle" fill="#1e293b">142.592</text>
+  <text x="966.00" y="510" font-size="13" font-weight="500" text-anchor="middle" fill="#1e293b">long CSI</text>
+  <rect x="859.75" y="476.37" width="23.50" height="9.63" fill="#cbd5e1"/>
+  <text x="871.50" y="471.37" font-size="8.5" font-weight="500" text-anchor="middle" fill="#475569">10.2</text>
+  <rect x="886.75" y="394.67" width="23.50" height="91.33" fill="#e0f2fe"/>
+  <text x="898.50" y="389.67" font-size="8.5" font-weight="500" text-anchor="middle" fill="#475569">96.7</text>
+  <rect x="913.75" y="387.78" width="23.50" height="98.22" fill="#cfe4fe"/>
+  <text x="925.50" y="382.78" font-size="8.5" font-weight="500" text-anchor="middle" fill="#475569">104.0</text>
+  <rect x="940.75" y="364.36" width="23.50" height="121.64" fill="#b2d3fd"/>
+  <text x="952.50" y="359.36" font-size="8.5" font-weight="500" text-anchor="middle" fill="#475569">128.8</text>
+  <rect x="967.75" y="327.33" width="23.50" height="158.67" fill="#8ec0fc"/>
+  <text x="979.50" y="322.33" font-size="8.5" font-weight="500" text-anchor="middle" fill="#475569">168.0</text>
+  <rect x="994.75" y="317.61" width="23.50" height="168.39" fill="#60a5fa"/>
+  <text x="1006.50" y="312.61" font-size="8.5" font-weight="500" text-anchor="middle" fill="#475569">178.3</text>
+  <rect x="1021.75" y="310.58" width="23.50" height="175.42" fill="#3b82f6"/>
+  <text x="1033.50" y="305.58" font-size="8.5" font-weight="500" text-anchor="middle" fill="#475569">185.7</text>
+  <rect x="1048.75" y="195.25" width="23.50" height="290.75" fill="#1d4ed8"/>
+  <text x="1060.50" y="188.25" font-size="10.5" font-weight="700" text-anchor="middle" fill="#1e293b">307.854</text>
+  <text x="84" y="544" font-size="12" fill="#64748b">Measures process-to-PTY throughput; it does not measure completed rendering or input latency.</text>
+  <text x="84" y="568" font-size="12" fill="#64748b">Historical values: recorded 2.0.23–2.5.0 benchmarks · Latest run: 2026-12-25 18:07:50 UTC (OxideTerm 2.6.0)</text>
+</svg>
