@@ -314,6 +314,7 @@ struct ConnectionEntry {
     sftp_generation: AtomicU64,
     sftp_state: RwLock<SftpSessionState>,
     terminal_ready: tokio::sync::Notify,
+    environment_finished: tokio::sync::Notify,
     initial_terminal_admitted: AtomicBool,
     heartbeat_failures: AtomicU64,
     last_active_probe_at: ParkingMutex<Option<std::time::Instant>>,
@@ -371,6 +372,7 @@ impl ConnectionEntry {
             sftp_generation: AtomicU64::new(0),
             sftp_state: RwLock::new(SftpSessionState::default()),
             terminal_ready: tokio::sync::Notify::new(),
+            environment_finished: tokio::sync::Notify::new(),
             initial_terminal_admitted: AtomicBool::new(false),
             heartbeat_failures: AtomicU64::new(0),
             last_active_probe_at: ParkingMutex::new(None),
@@ -523,6 +525,7 @@ impl ConnectionEntry {
     }
 
     fn emit_environment_ready(&self) {
+        self.environment_finished.notify_waiters();
         // Publish only the transport identity. Consumers recheck the current binding
         // and read the cached probe result, including when a command won the race.
         if let Some(registry) = self.registry.upgrade()
@@ -534,17 +537,20 @@ impl ConnectionEntry {
         }
     }
 
-    fn try_begin_remote_env_detection(&self, retry: bool) -> bool {
+    fn try_begin_remote_env_detection(
+        &self,
+        retry: bool,
+    ) -> Option<tokio_util::sync::CancellationToken> {
         let mut physical = self.physical.write();
         if physical.remote_env.is_some()
             || physical.detection_started
             || (!retry && physical.probe_failure.is_some())
         {
-            return false;
+            return None;
         }
         physical.detection_started = true;
         physical.probe_failure = None;
-        true
+        Some(physical.lifetime.clone())
     }
 
     fn mark_first_visible_terminal_started(&self) -> bool {
@@ -771,6 +777,37 @@ impl SshConnectionHandle {
         self.entry.remote_env()
     }
 
+    /// Wait for the registry's verdict without starting a shell ahead of the
+    /// interactive login. A replacement transport must satisfy its own callers.
+    pub async fn wait_for_remote_env(&self, budget: Duration) -> Option<RemoteEnvInfo> {
+        if !self.remote_env_detection_enabled()
+            || self.requires_dedicated_consumers()
+            || !self.allows_additional_channels()
+        {
+            return None;
+        }
+        let finished = self.entry.environment_finished.notified();
+        let lifetime = {
+            let physical = self.entry.physical.read();
+            if physical.remote_env.is_some() {
+                return physical.remote_env.clone();
+            }
+            if physical.transport.is_none() || physical.probe_failure.is_some() {
+                return None;
+            }
+            physical.lifetime.clone()
+        };
+        tokio::select! {
+            biased;
+            _ = lifetime.cancelled() => None,
+            _ = tokio::time::sleep(budget) => None,
+            _ = finished => {
+                let physical = self.entry.physical.read();
+                if lifetime.is_cancelled() { None } else { physical.remote_env.clone() }
+            }
+        }
+    }
+
     pub fn remote_env_detection_enabled(&self) -> bool {
         !self.entry.config.disable_remote_env_detection
     }
@@ -798,6 +835,16 @@ impl SshConnectionHandle {
 
     pub(crate) fn transport_lifetime(&self) -> tokio_util::sync::CancellationToken {
         self.entry.physical.read().lifetime.clone()
+    }
+
+    /// Check identity and take the cancellation token under the same read lock.
+    pub(crate) fn lifetime_for_transport<T: Any + Send + Sync>(
+        &self,
+        expected: &Arc<T>,
+    ) -> Option<tokio_util::sync::CancellationToken> {
+        let physical = self.entry.physical.read();
+        let current = physical.transport.as_ref()?.downcast_ref::<T>()?;
+        std::ptr::eq(current, expected.as_ref()).then(|| physical.lifetime.clone())
     }
 
     pub(crate) fn notify_command_change(&self) {
@@ -1529,10 +1576,9 @@ impl SshConnectionRegistry {
         let Some(runtime) = runtime else {
             return;
         };
-        if !handle.entry.try_begin_remote_env_detection(retry) {
+        let Some(lifetime) = handle.entry.try_begin_remote_env_detection(retry) else {
             return;
-        }
-        let lifetime = handle.transport_lifetime();
+        };
         runtime.spawn(async move {
             tokio::select! {
                 biased;
@@ -2533,6 +2579,7 @@ async fn identify_environment(handle: &SshConnectionHandle) -> RemoteEnvInfo {
     if detected {
         handle.entry.emit_environment_ready();
     } else {
+        handle.entry.environment_finished.notify_waiters();
         handle.notify_command_change();
     }
     env
@@ -3520,12 +3567,12 @@ mod tests {
             ConnectionConsumer::Terminal("a".into()),
         );
 
-        assert!(handle.entry.try_begin_remote_env_detection(false));
+        assert!(handle.entry.try_begin_remote_env_detection(false).is_some());
         assert!(handle.remote_env_detection_running());
         assert!(!handle.set_remote_env(RemoteEnvInfo::unknown()));
         assert_eq!(handle.remote_env(), None);
         assert!(!handle.remote_env_detection_running());
-        assert!(handle.entry.try_begin_remote_env_detection(false));
+        assert!(handle.entry.try_begin_remote_env_detection(false).is_some());
     }
 
     #[tokio::test]
@@ -3537,6 +3584,8 @@ mod tests {
         );
 
         handle.set_physical(Arc::new("first"));
+        let mut awaiting_env = std::pin::pin!(handle.wait_for_remote_env(Duration::from_secs(2)));
+        assert!(futures_util::poll!(&mut awaiting_env).is_pending());
         let mut pending = std::pin::pin!(handle.wait_for_first_terminal());
         assert!(futures_util::poll!(&mut pending).is_pending());
         assert_eq!(
@@ -3550,6 +3599,13 @@ mod tests {
         );
         assert_eq!(registry.mark_visible_terminal_ready("missing"), None);
         handle.set_physical(Arc::new("replacement"));
+        let mut fresh = std::pin::pin!(handle.wait_for_remote_env(Duration::from_secs(2)));
+        assert!(futures_util::poll!(&mut fresh).is_pending());
+        let mut env = RemoteEnvInfo::unknown();
+        env.os_type = "Linux".into();
+        assert!(handle.set_remote_env(env));
+        assert_eq!(awaiting_env.await, None);
+        assert_eq!(fresh.await.unwrap().os_type, "Linux");
         let mut next = std::pin::pin!(handle.wait_for_first_terminal());
         assert!(futures_util::poll!(&mut next).is_pending());
         registry.release(

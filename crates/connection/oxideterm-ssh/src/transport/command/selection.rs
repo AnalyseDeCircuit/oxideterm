@@ -35,6 +35,7 @@ pub(in crate::transport) struct CommandCapabilities {
     ready: tokio::sync::Notify,
     // The file protocol can be unavailable even when one-shot commands work.
     stream: std::sync::OnceLock<Result<SshCommandChannel, Attempts>>,
+    stream_selection: tokio::sync::Mutex<()>,
 }
 
 struct Discovery {
@@ -169,7 +170,9 @@ impl SshConnectionHandle {
     ) -> Result<(SshCommandChannel, &'a Discovery), SshTransportError> {
         let capabilities = &pooled.commands;
         if capabilities.initial.get().is_none() {
-            let lifetime = self.transport_lifetime();
+            let lifetime = self
+                .lifetime_for_transport(pooled)
+                .ok_or(SshTransportError::CommandChannelUnavailable)?;
             // A restored workspace can request the stream while its terminal is opening.
             tokio::select! {
                 biased;
@@ -215,7 +218,9 @@ impl SshConnectionHandle {
     ) -> Result<(SshCommandChannel, Option<SshShellChannel>), SshTransportError> {
         let mut opened = None;
         if !pooled.commands.started.load(Ordering::Acquire) {
-            let lifetime = self.transport_lifetime();
+            let lifetime = self
+                .lifetime_for_transport(pooled)
+                .ok_or(SshTransportError::CommandChannelUnavailable)?;
             tokio::select! {
                 biased;
                 _ = lifetime.cancelled() => return Err(SshTransportError::CommandChannelUnavailable),
@@ -399,6 +404,21 @@ impl SshConnectionHandle {
         let pooled = self.sampling_transport()?;
         let (_, result) = self.selected_channel(&pooled, failures).await?;
         let stream = &pooled.commands.stream;
+        // Only negotiate the first stream once. After publication, every IDE
+        // opens its own session without serializing on another IDE's handshake.
+        let lifetime = self
+            .lifetime_for_transport(&pooled)
+            .ok_or(SshTransportError::CommandChannelUnavailable)?;
+        let selection = if stream.get().is_none() {
+            let guard = tokio::select! {
+                biased;
+                _ = lifetime.cancelled() => return Err(SshTransportError::CommandChannelUnavailable),
+                guard = pooled.commands.stream_selection.lock() => guard,
+            };
+            stream.get().is_none().then_some(guard)
+        } else {
+            None
+        };
         let order = match stream.get() {
             Some(Err(previous)) => {
                 failures.clone_from(previous);
@@ -426,15 +446,18 @@ impl SshConnectionHandle {
                 )
                 .await
             };
-            if !self
-                .physical::<PooledSshConnection>()
-                .is_some_and(|p| Arc::ptr_eq(&p, &pooled))
+            if lifetime.is_cancelled()
+                || !self
+                    .physical::<PooledSshConnection>()
+                    .is_some_and(|p| Arc::ptr_eq(&p, &pooled))
             {
                 return Err(SshTransportError::CommandChannelUnavailable);
             }
             match opened {
                 Ok(mut shell) => {
-                    let _ = stream.set(Ok(kind));
+                    if selection.is_some() {
+                        stream.get_or_init(|| Ok(kind));
+                    }
                     return Ok((
                         kind,
                         shell
@@ -455,7 +478,7 @@ impl SshConnectionHandle {
                 }
             }
         }
-        if stream.set(Err(failures.clone())).is_ok() {
+        if selection.is_some() && stream.set(Err(failures.clone())).is_ok() {
             self.notify_command_change();
         }
         Err(SshTransportError::CommandChannelUnavailable)

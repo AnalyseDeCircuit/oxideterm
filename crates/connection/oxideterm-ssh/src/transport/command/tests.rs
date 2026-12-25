@@ -329,10 +329,12 @@ impl server::Handler for Peer {
         let command = std::str::from_utf8(data).unwrap();
         if command.contains(":CHANNEL_READY") {
             let token = command.split("'").nth(3).unwrap();
-            return session.data(
-                channel,
-                format!("\x1e{token}:CHANNEL_READY\x1f\n").into_bytes(),
-            );
+            let reply = format!("\x1e{token}:CHANNEL_READY\x1f\n").into_bytes();
+            if let Some(sender) = self.counts.hold_reply.lock().unwrap().take() {
+                let _ = sender.send((session.handle(), channel, reply));
+                return Ok(());
+            }
+            return session.data(channel, reply);
         }
         if command.contains("===DETECT===") || command.contains("===ENV===") {
             if self.mode == Mode::OverflowEnvironment && command.contains("===DETECT===") {
@@ -633,6 +635,43 @@ async fn cancelling_first_reader_keeps_one_discovery_for_the_waiter() {
     assert_eq!(counts.shells.load(Ordering::SeqCst), 1);
     assert_eq!(counts.probes.load(Ordering::SeqCst), 1);
     assert_eq!(counts.payloads.load(Ordering::SeqCst), 0);
+    handle.clear_physical().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn concurrent_ide_bind_uses_the_first_verdict_but_opens_its_own_stream() {
+    let (handle, counts, server) = fixture(Mode::Exec).await;
+    handle.ensure_command_channel().await.unwrap();
+    let held = counts.hold_next_marker();
+    let mut first_errors = Vec::new();
+    let mut first = Box::pin(handle.open_command_stream(&mut first_errors));
+    let (peer, id, marker) = tokio::select! {
+        held = held => held.unwrap(),
+        _ = &mut first => panic!("stream opened before the handshake"),
+    };
+    counts.refuse_all_shells.store(true, Ordering::SeqCst);
+    let mut errors = Vec::new();
+    let mut second = Box::pin(handle.open_command_stream(&mut errors));
+    assert!(futures_util::poll!(&mut second).is_pending());
+    peer.data(id, marker).await.unwrap();
+    let (kind, channel, _) = first.await.unwrap();
+    assert_eq!(kind, SshCommandChannel::Exec);
+    assert!(matches!(
+        second.await,
+        Err(SshTransportError::CommandChannelUnavailable)
+    ));
+    // A rejected second session must not renegotiate other transports or poison Exec.
+    assert_eq!(
+        errors.iter().map(|(kind, _)| *kind).collect::<Vec<_>>(),
+        [SshCommandChannel::Exec]
+    );
+    counts.refuse_all_shells.store(false, Ordering::SeqCst);
+    let (kind, third, _) = handle.open_command_stream(&mut Vec::new()).await.unwrap();
+    assert_eq!(kind, SshCommandChannel::Exec);
+    assert_ne!(third.id(), channel.id());
+    third.close().await.unwrap();
+    channel.close().await.unwrap();
     handle.clear_physical().await;
     server.abort();
 }
@@ -1678,7 +1717,11 @@ async fn command_cache_is_discarded_when_physical_transport_is_replaced() {
         SshCommandChannel::Exec
     );
     let (replacement, replacement_counts, replacement_server) = fixture(Mode::Pty).await;
+    let retired = handle.physical::<PooledSshConnection>().unwrap();
+    let lifetime = handle.lifetime_for_transport(&retired).unwrap();
     handle.set_physical(replacement.physical::<PooledSshConnection>().unwrap());
+    assert!(lifetime.is_cancelled());
+    assert!(handle.lifetime_for_transport(&retired).is_none());
     assert_eq!(handle.command_channel_state(), CommandChannelState::Unknown);
     handle.set_remote_env(replacement.remote_env().unwrap());
     handle.ensure_command_channel().await.unwrap();

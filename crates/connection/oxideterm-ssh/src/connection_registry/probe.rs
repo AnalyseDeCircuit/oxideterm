@@ -227,8 +227,23 @@ impl ProbeCapture {
                 stream.lines.commit();
                 stream.lines.last
             })
-            .max_by_key(|(sequence, _)| *sequence)
-            .map(|(_, line)| redact_line(&line, self.login.as_deref()));
+            .max_by_key(|(sequence, _, _)| *sequence)
+            .map(|(_, line, end)| {
+                // A login reply can itself contain the start of a probe command.
+                // Never expose an unmatched prefix after cutting off the echo.
+                let login = self.login.as_deref();
+                if end < line.len()
+                    && login.is_some_and(|plan| {
+                        plan.text_replies().any(|reply| {
+                            line.match_indices(reply)
+                                .any(|(at, _)| at < end && at + reply.len() > end)
+                        })
+                    })
+                {
+                    return Zeroizing::new("[REDACTED]".into());
+                }
+                redact_line(&line[..end], login)
+            });
         RemoteEnvProbe {
             stage: self.stage,
             failure,
@@ -250,7 +265,7 @@ struct ProbeLines {
     current: Zeroizing<String>,
     skip_line: bool,
     sequence: usize,
-    last: Option<(usize, Zeroizing<String>)>,
+    last: Option<(usize, Zeroizing<String>, usize)>,
 }
 
 impl TextObserver for ProbeLines {
@@ -287,7 +302,11 @@ impl ProbeLines {
         if !self.skip_line
             && let Some(text) = useful_line(&self.current)
         {
-            self.last = Some((self.sequence, Zeroizing::new(text.to_owned())));
+            self.last = Some((
+                self.sequence,
+                Zeroizing::new(self.current.trim().to_owned()),
+                text.len(),
+            ));
         }
         self.current.zeroize();
         self.skip_line = false;
@@ -382,7 +401,14 @@ mod tests {
     #[test]
     fn remote_env_login_replies_do_not_break_secret_or_overlapping_matches() {
         use crate::login::{Reply, ShellLogin, Step};
-        let steps = ["1", "abc", "cde", "demotoken=sample"].map(|text| {
+        let steps = [
+            "1",
+            "abc",
+            "cde",
+            "demotoken=sample",
+            "private echo __OXIDE_PROBE_xyz__",
+        ]
+        .map(|text| {
             Step::new(
                 "Choose>",
                 false,
@@ -402,6 +428,8 @@ mod tests {
             ("demotoken=sample", "[REDACTED]"),
             ("Confirm 123456", "[REDACTED]"),
             ("abcde选择> 1", "•选择> •"),
+            ("  private echo __OXIDE_PROBE_xyz__\r\n", "[REDACTED]"),
+            ("Choose host> echo __OXIDE_PROBE_1__", "Choose host>"),
             ("Choose host>", "Choose host>"),
         ] {
             let mut probe = ProbeCapture {

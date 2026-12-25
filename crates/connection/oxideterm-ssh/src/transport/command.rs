@@ -53,8 +53,10 @@ impl SshConnectionHandle {
         snapshot: Option<&SshSnapshotShell>,
         mut report: Option<&mut SshSnapshotDiagnostics>,
     ) -> Result<SshCommandExecution, SshTransportError> {
-        let lifetime = self.transport_lifetime();
         let pooled = self.sampling_transport()?;
+        let lifetime = self
+            .lifetime_for_transport(&pooled)
+            .ok_or(SshTransportError::CommandChannelUnavailable)?;
         let mut slot = match snapshot {
             Some(request) => Some(request.idle.lock().await),
             None => None,

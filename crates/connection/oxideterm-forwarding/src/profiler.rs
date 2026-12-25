@@ -300,10 +300,17 @@ async fn port_scans_do_not_start_environment_detection() {
     // A probe on this transport would cache a failure before the registry can identify it.
     handle.set_physical(Arc::new(()));
     let manager = crate::ForwardingManager::new("ports", handle.clone());
-    assert!(matches!(
-        manager.scan_remote_ports().await,
-        Err(crate::ForwardingError::Ssh(_))
-    ));
+    let mut scan = Box::pin(manager.scan_remote_ports());
+    tokio::select! {
+        biased;
+        _ = &mut scan => panic!("a ready node must wait for environment identification"),
+        _ = std::future::ready(()) => {}
+    }
+    assert!(!handle.remote_env_detection_running());
+    assert!(handle.remote_env_diagnostics().is_none());
+    handle.clear_physical().await;
+    assert!(matches!(scan.await, Err(crate::ForwardingError::Ssh(_))));
+    handle.set_physical(Arc::new(()));
     let (sender, _receiver) = std::sync::mpsc::channel();
     let profiler =
         PortDetectionProfiler::spawn(handle.connection_id().into(), handle.clone(), sender);
