@@ -1218,6 +1218,7 @@ mod tests {
                 x11_forwarding: Default::default(),
                 post_connect_command: None,
                 default_project_directory: None,
+                disable_remote_env_detection: false,
                 terminal: Default::default(),
             })
             .unwrap();

@@ -131,6 +131,8 @@
       "terminal_bell_tab_highlight": "タブをハイライト",
       "dedicated_new_terminal_connection": "新しいターミナルごとに個別認証する",
       "dedicated_new_terminal_connection_hint": "追加する各ターミナルに独立した SSH 接続を使用します。サーバーが共有セッションを拒否する場合や、ハードウェアキーの再承認が必要な場合にのみ有効にしてください。",
+      "remote_env_detection": "リモート環境を自動検出",
+      "remote_env_detection_hint": "接続後にリモートの OS、アーキテクチャ、シェルを検出します。追加のチャネルやコマンドが禁止されている場合はオフにしてください。オフにすると「常に有効化」でもシェル統合は自動設定されず、SSH exec 非対応のサーバーではバックグラウンドコマンドが失敗することがあります。",
       "single_channel_mode": "単一チャネルサーバー互換モード",
       "single_channel_mode_hint": "ターミナル、SFTP 操作、監視タスクごとに独立した SSH 接続を使用します。接続ごとに 1 チャネルしか許可しないサーバーや機器で有効にしてください。このモードでは Agent、X11、ポート転送は利用できません。",
       "single_channel_forwarding_unavailable": "単一チャネルサーバー互換モードではポート転送を利用できません。",

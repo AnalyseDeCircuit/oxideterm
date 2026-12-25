@@ -131,6 +131,8 @@
       "terminal_bell_tab_highlight": "탭 강조 표시",
       "dedicated_new_terminal_connection": "새 터미널마다 별도로 인증",
       "dedicated_new_terminal_connection_hint": "추가 터미널마다 별도의 SSH 연결을 사용합니다. 서버가 공유 세션을 거부하거나 하드웨어 키 재승인을 요구할 때만 활성화하세요.",
+      "remote_env_detection": "원격 환경 자동 감지",
+      "remote_env_detection_hint": "연결 후 원격 OS, 아키텍처, 셸을 감지합니다. 서버가 추가 채널이나 명령을 금지하면 이 옵션을 끄세요. 끄면 ‘항상 활성화’로 설정해도 셸 통합을 자동으로 구성하지 않으며, SSH exec를 지원하지 않는 서버에서는 백그라운드 명령이 실패할 수 있습니다.",
       "single_channel_mode": "단일 채널 서버 호환 모드",
       "single_channel_mode_hint": "각 터미널, SFTP 작업 또는 모니터링 작업에 별도의 SSH 연결을 사용합니다. 연결당 채널 하나만 허용하는 서버나 장치에서 활성화하세요. 이 모드에서는 Agent, X11 및 포트 전달을 사용할 수 없습니다.",
       "single_channel_forwarding_unavailable": "단일 채널 서버 호환 모드에서는 포트 전달을 사용할 수 없습니다.",

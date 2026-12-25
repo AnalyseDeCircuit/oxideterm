@@ -131,6 +131,8 @@
       "terminal_bell_tab_highlight": "Evidenzia scheda",
       "dedicated_new_terminal_connection": "Autentica separatamente ogni nuovo terminale",
       "dedicated_new_terminal_connection_hint": "Usa una connessione SSH distinta per ogni terminale aggiuntivo. Attivala solo se il server rifiuta le sessioni condivise o richiede una nuova approvazione della chiave hardware.",
+      "remote_env_detection": "Rileva automaticamente l'ambiente remoto",
+      "remote_env_detection_hint": "Rileva sistema operativo, architettura e shell remoti alla connessione. Disattiva questa opzione se il server vieta canali o comandi aggiuntivi. La shell non verrà integrata automaticamente, nemmeno con «Abilita sempre». Senza SSH exec, i comandi in background potrebbero non riuscire.",
       "single_channel_mode": "Compatibilità con server a canale singolo",
       "single_channel_mode_hint": "Usa una connessione SSH distinta per ogni terminale, operazione SFTP o attività di monitoraggio. Attivala per server o dispositivi che consentono un solo canale per connessione. In questa modalità l'inoltro Agent, X11 e delle porte non è disponibile.",
       "single_channel_forwarding_unavailable": "L'inoltro delle porte non è disponibile nella modalità di compatibilità con server a canale singolo.",

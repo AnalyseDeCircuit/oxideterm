@@ -144,6 +144,8 @@
       "terminal_bell_tab_highlight": "Highlight tab",
       "dedicated_new_terminal_connection": "Authenticate each new terminal separately",
       "dedicated_new_terminal_connection_hint": "Use a separate SSH connection for every additional terminal. Enable this only when the server rejects shared sessions or requires a new hardware-key approval.",
+      "remote_env_detection": "Detect remote environment automatically",
+      "remote_env_detection_hint": "Detect the remote OS, architecture, and shell after connecting. Turn this off if the server forbids extra channels or commands. This skips automatic shell integration even under “Always enable”. Background commands may fail if the server blocks SSH exec requests.",
       "single_channel_mode": "Single-channel server compatibility",
       "single_channel_mode_hint": "Use a separate SSH connection for each terminal, SFTP operation, or monitor. Enable this for servers or appliances that allow only one channel per connection. Agent, X11, and port forwarding are unavailable in this mode.",
       "single_channel_forwarding_unavailable": "Port forwarding is unavailable in single-channel server compatibility mode.",

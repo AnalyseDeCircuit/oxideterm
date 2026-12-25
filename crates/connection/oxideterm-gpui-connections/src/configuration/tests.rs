@@ -675,3 +675,50 @@ fn standalone_sftp_empty_password_roundtrip_keeps_both_endpoints_independent() {
         assert_eq!(form.standalone_sftp_secondary.empty_password, empty);
     }
 }
+
+#[test]
+fn remote_env_detection_round_trips_through_form_saved_request_and_config() {
+    use crate::conversion::{build_ssh_config, form_from_runtime_config};
+    use std::io::Write;
+
+    let mut file = tempfile::NamedTempFile::new().unwrap();
+    file.write_all(br#"{"connections":[]}"#).unwrap();
+    let store = ConnectionStore::load_read_only(file.path()).unwrap();
+
+    let mut form = base_form();
+    form.auth_tab = SshAuthTab::Agent;
+    assert!(form.remote_env_detection);
+    let (config, _) = build_ssh_config(
+        &mut form,
+        &store,
+        &Default::default(),
+        &Default::default(),
+        RuntimeSecretHandoff::CopyForTest,
+    )
+    .unwrap();
+    assert!(!config.disable_remote_env_detection);
+    let restored = form_from_runtime_config(config, None, "Ungrouped".to_string());
+    assert!(restored.remote_env_detection);
+
+    let mut saved = saved_connection_fixture(SavedAuth::Agent);
+    saved.options.disable_remote_env_detection = true;
+    let mut form = form_from_saved_connection(&saved, None);
+    assert!(!form.remote_env_detection);
+    let request = save_request_from_form(&mut form, Some(saved.id.clone())).unwrap();
+    assert!(request.disable_remote_env_detection);
+
+    let mut form = base_form();
+    form.auth_tab = SshAuthTab::Agent;
+    form.remote_env_detection = false;
+    let (config, _) = build_ssh_config(
+        &mut form,
+        &store,
+        &Default::default(),
+        &Default::default(),
+        RuntimeSecretHandoff::CopyForTest,
+    )
+    .unwrap();
+    assert!(config.disable_remote_env_detection);
+    let restored = form_from_runtime_config(config, None, "Ungrouped".to_string());
+    assert!(!restored.remote_env_detection);
+}

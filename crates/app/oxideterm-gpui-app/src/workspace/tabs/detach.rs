@@ -2479,6 +2479,7 @@ mod tests {
                         post_connect_command: None,
                         default_project_directory: None,
                         pre_connect_command: None,
+                        disable_remote_env_detection: false,
                         terminal: Default::default(),
                     })
                     .expect("saved SSH connection fixture");

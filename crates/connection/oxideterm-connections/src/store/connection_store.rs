@@ -304,6 +304,28 @@ impl ConnectionStore {
             .map(|(connection, _secrets)| connection)
     }
 
+    /// CLI and MCP edits copy options from a previously read profile. Keep
+    /// revision validation and the write under the same reentrant writer gate.
+    pub fn update_ssh_at_revision(
+        &mut self,
+        request: SaveConnectionRequest<impl SftpOnConnectUpdate>,
+        expected: DateTime<Utc>,
+    ) -> Result<ConnectionInfo> {
+        let gate = self.revision.gate.clone();
+        let generation = gate.lock();
+        self.refresh_for_write(generation.get())?;
+        let current = request.id.as_deref().and_then(|id| self.get(id));
+        anyhow::ensure!(
+            current.is_some_and(|profile| {
+                profile.profile_revision() == expected
+                    && profile.options.disable_remote_env_detection
+                        == request.disable_remote_env_detection
+            }),
+            "The saved connection changed after the supplied revision"
+        );
+        self.upsert(request)
+    }
+
     pub fn upsert_with_runtime_secrets(
         &mut self,
         request: SaveConnectionRequest<impl SftpOnConnectUpdate>,
@@ -465,6 +487,7 @@ impl ConnectionStore {
             options.pre_connect_command = normalize_optional_text(request.pre_connect_command);
             options.default_project_directory =
                 normalize_optional_text(request.default_project_directory);
+            options.disable_remote_env_detection = request.disable_remote_env_detection;
             let connection = SavedConnection {
                 id: id.clone(),
                 version: existing

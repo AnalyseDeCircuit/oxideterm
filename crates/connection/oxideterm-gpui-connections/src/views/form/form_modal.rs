@@ -65,6 +65,7 @@ struct ConnectionFormModalSnapshot {
     x11_enabled: bool,
     single_channel_mode: bool,
     dedicated_new_terminal_connection: bool,
+    remote_env_detection: bool,
     ssh_tools: crate::form_model::ConnectionSshTools,
     open_sftp_on_connect: bool,
     appearance_customized: bool,
@@ -164,6 +165,7 @@ impl ConnectionFormModalSnapshot {
             x11_enabled: form.x11_forwarding.enabled,
             single_channel_mode: form.ssh_channel_strategy.requires_dedicated_consumers(),
             dedicated_new_terminal_connection: form.dedicated_new_terminal_connection,
+            remote_env_detection: form.remote_env_detection,
             ssh_tools: form.ssh_tools,
             open_sftp_on_connect: form.ssh_tools.sftp
                 && form.sftp_on_connect_policy
@@ -1602,7 +1604,8 @@ impl ConnectionFormView {
                                     }
                                     let security_highlighted = !security_parts.is_empty()
                                         || form.single_channel_mode
-                                        || form.dedicated_new_terminal_connection;
+                                        || form.dedicated_new_terminal_connection
+                                        || !form.remote_env_detection;
                                     let security_summary = if !security_parts.is_empty() {
                                         security_parts.join(" · ")
                                     } else if security_highlighted {
