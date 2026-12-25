@@ -407,20 +407,45 @@ fn apply_option(options: &mut SshHostOptions, key: &str, values: &[String]) {
 }
 
 fn merge_first_options(base: &mut SshHostOptions, update: &SshHostOptions) {
-    base.hostname = base.hostname.clone().or_else(|| update.hostname.clone());
-    base.user = base.user.clone().or_else(|| update.user.clone());
-    base.port = base.port.or(update.port);
-    base.connect_timeout_seconds = base
-        .connect_timeout_seconds
-        .or(update.connect_timeout_seconds);
-    base.keep_alive_interval_seconds = base
-        .keep_alive_interval_seconds
-        .or(update.keep_alive_interval_seconds);
-    base.keep_alive_count_max = base.keep_alive_count_max.or(update.keep_alive_count_max);
-    base.compression = base
-        .compression
-        .clone()
-        .or_else(|| update.compression.clone());
+    // OpenSSH takes the first value. Never copy an already resolved option again.
+    fn fill<T: Clone>(slot: &mut Option<T>, value: &Option<T>) {
+        if slot.is_none() {
+            slot.clone_from(value);
+        }
+    }
+    fill(&mut base.hostname, &update.hostname);
+    fill(&mut base.user, &update.user);
+    fill(&mut base.port, &update.port);
+    fill(
+        &mut base.connect_timeout_seconds,
+        &update.connect_timeout_seconds,
+    );
+    fill(
+        &mut base.keep_alive_interval_seconds,
+        &update.keep_alive_interval_seconds,
+    );
+    fill(&mut base.keep_alive_count_max, &update.keep_alive_count_max);
+    fill(&mut base.compression, &update.compression);
+    fill(&mut base.identity_file, &update.identity_file);
+    fill(&mut base.certificate_file, &update.certificate_file);
+    fill(
+        &mut base.gssapi_authentication,
+        &update.gssapi_authentication,
+    );
+    fill(
+        &mut base.gssapi_server_identity,
+        &update.gssapi_server_identity,
+    );
+    fill(
+        &mut base.gssapi_delegate_credentials,
+        &update.gssapi_delegate_credentials,
+    );
+    fill(&mut base.identity_agent, &update.identity_agent);
+    fill(&mut base.forward_agent, &update.forward_agent);
+    fill(&mut base.forward_x11, &update.forward_x11);
+    fill(&mut base.forward_x11_trusted, &update.forward_x11_trusted);
+    fill(&mut base.forward_x11_timeout, &update.forward_x11_timeout);
+    fill(&mut base.remote_command, &update.remote_command);
     for (base, update) in [
         (&mut base.ssh_algorithms.kex, &update.ssh_algorithms.kex),
         (
@@ -437,54 +462,10 @@ fn merge_first_options(base: &mut SshHostOptions, update: &SshHostOptions) {
             base.clone_from(update);
         }
     }
-    base.identity_file = base
-        .identity_file
-        .clone()
-        .or_else(|| update.identity_file.clone());
-    base.certificate_file = base
-        .certificate_file
-        .clone()
-        .or_else(|| update.certificate_file.clone());
-    base.gssapi_authentication = base
-        .gssapi_authentication
-        .clone()
-        .or_else(|| update.gssapi_authentication.clone());
-    base.gssapi_server_identity = base
-        .gssapi_server_identity
-        .clone()
-        .or_else(|| update.gssapi_server_identity.clone());
-    base.gssapi_delegate_credentials = base
-        .gssapi_delegate_credentials
-        .clone()
-        .or_else(|| update.gssapi_delegate_credentials.clone());
-    base.identity_agent = base
-        .identity_agent
-        .clone()
-        .or_else(|| update.identity_agent.clone());
-    base.forward_agent = base
-        .forward_agent
-        .clone()
-        .or_else(|| update.forward_agent.clone());
-    base.forward_x11 = base
-        .forward_x11
-        .clone()
-        .or_else(|| update.forward_x11.clone());
-    base.forward_x11_trusted = base
-        .forward_x11_trusted
-        .clone()
-        .or_else(|| update.forward_x11_trusted.clone());
-    base.forward_x11_timeout = base
-        .forward_x11_timeout
-        .clone()
-        .or_else(|| update.forward_x11_timeout.clone());
     if base.proxy_jump.is_none() && base.proxy_command.is_none() {
         base.proxy_jump = update.proxy_jump.clone();
         base.proxy_command = update.proxy_command.clone();
     }
-    base.remote_command = base
-        .remote_command
-        .clone()
-        .or_else(|| update.remote_command.clone());
 }
 
 fn resolve_ssh_config_alias_from_blocks(

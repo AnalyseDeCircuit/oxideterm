@@ -282,6 +282,7 @@ impl PhysicalConnection {
 
 enum RetirementCondition {
     Unconditional,
+    ChildOf(String),
     Idle(u64),
     Unowned(u64),
     DiscoveryUnused,
@@ -1478,7 +1479,7 @@ impl SshConnectionRegistry {
         connection_id: &str,
         state: ConnectionState,
     ) -> Option<ConnectionInfo> {
-        self.mark_state_inner(connection_id, state, true, "connection state changed")
+        self.mark_state_inner(connection_id, state, true, "connection state changed", None)
     }
 
     pub fn mark_state_without_event(
@@ -1486,7 +1487,7 @@ impl SshConnectionRegistry {
         connection_id: &str,
         state: ConnectionState,
     ) -> Option<ConnectionInfo> {
-        self.mark_state_inner(connection_id, state, false, "")
+        self.mark_state_inner(connection_id, state, false, "", None)
     }
 
     fn mark_state_inner(
@@ -1495,12 +1496,20 @@ impl SshConnectionRegistry {
         state: ConnectionState,
         emit_node_event: bool,
         reason: &str,
+        expected_parent: Option<&str>,
     ) -> Option<ConnectionInfo> {
         let slot = self.inner.by_id.get_mut(connection_id)?;
+        let parent = expected_parent.map(|_| slot.parent_connection_id.read());
+        if let Some(current) = &parent
+            && current.as_deref() != expected_parent
+        {
+            return None;
+        }
         let became_active = matches!(state, ConnectionState::Active);
         let lost = matches!(state, ConnectionState::LinkDown);
         let entry = Arc::clone(&slot);
         slot.set_state(state);
+        drop(parent);
         slot.touch();
         let retire_lost =
             lost && entry.config.discovery_origin.is_some() && self.has_only_idle_owners(&entry);
@@ -1671,28 +1680,54 @@ impl SshConnectionRegistry {
         Some(entry.info())
     }
 
-    pub fn descendant_connection_infos(&self, root_connection_id: &str) -> Vec<ConnectionInfo> {
-        if self.get(root_connection_id).is_none() {
+    // Snapshot only physical parent IDs, not consumer lists or transport handles.
+    // Drop all map guards before looking up a child or changing its state.
+    fn descendant_edges(&self, root: &str) -> Vec<(String, String)> {
+        if self.get(root).is_none() {
             return Vec::new();
         }
-        let mut descendants = Vec::new();
-        let mut stack = vec![root_connection_id.to_string()];
-        while let Some(parent_id) = stack.pop() {
-            let children = self
-                .inner
-                .by_id
-                .iter()
-                .filter(|entry| entry.parent_connection_id.read().as_deref() == Some(&parent_id))
-                .map(|entry| entry.connection_id.clone())
-                .collect::<Vec<_>>();
-            for child_id in children {
-                if let Some(handle) = self.get(&child_id) {
-                    descendants.push(handle.info());
-                }
-                stack.push(child_id);
+        let mut children = HashMap::<String, Vec<String>>::new();
+        for entry in self.inner.entries() {
+            if let Some(parent) = entry.parent_connection_id.read().as_ref() {
+                children
+                    .entry(parent.clone())
+                    .or_default()
+                    .push(entry.connection_id.clone());
             }
         }
-        descendants
+
+        let mut edges = Vec::new();
+        let mut stack = vec![root.to_owned()];
+        while let Some(parent) = stack.pop() {
+            // Each connection has one parent. Consuming each adjacency list once
+            // and excluding the root also bounds traversal through a stale cycle.
+            for child in children.remove(&parent).into_iter().flatten() {
+                if child == root
+                    || !self.get(&child).is_some_and(|handle| {
+                        handle.entry.parent_connection_id.read().as_ref() == Some(&parent)
+                    })
+                {
+                    continue;
+                }
+                stack.push(child.clone());
+                edges.push((parent.clone(), child));
+            }
+        }
+        edges
+    }
+
+    pub fn descendant_connection_ids(&self, root: &str) -> Vec<String> {
+        self.descendant_edges(root)
+            .into_iter()
+            .map(|(_, id)| id)
+            .collect()
+    }
+
+    pub fn descendant_connection_infos(&self, root_connection_id: &str) -> Vec<ConnectionInfo> {
+        self.descendant_connection_ids(root_connection_id)
+            .into_iter()
+            .filter_map(|id| self.get(&id).map(|handle| handle.info()))
+            .collect()
     }
 
     pub fn retire_connection(&self, connection_id: &str) -> Option<ConnectionInfo> {
@@ -1714,6 +1749,9 @@ impl SshConnectionRegistry {
             Arc::ptr_eq(slot, entry)
                 && match condition {
                     RetirementCondition::Unconditional => true,
+                    RetirementCondition::ChildOf(ref parent) => {
+                        entry.parent_connection_id.read().as_ref() == Some(parent)
+                    }
                     RetirementCondition::Unowned(generation) => {
                         entry.idle_generation() == generation
                             && entry.ref_count.load(Ordering::SeqCst) == 0
@@ -1778,19 +1816,20 @@ impl SshConnectionRegistry {
         if self.get(root_connection_id).is_none() {
             return Vec::new();
         }
-        let affected_children = self
-            .descendant_connection_infos(root_connection_id)
-            .into_iter()
-            .map(|info| info.connection_id)
-            .collect::<Vec<_>>();
-        let mut connection_ids = vec![root_connection_id.to_string()];
-        connection_ids.extend(affected_children.iter().cloned());
-
+        let descendants = self.descendant_edges(root_connection_id);
+        let mut affected_children = Vec::with_capacity(descendants.len());
         let mut changed = Vec::new();
-        for connection_id in connection_ids {
+        for (parent, connection_id) in std::iter::once((None, root_connection_id.to_owned())).chain(
+            descendants
+                .into_iter()
+                .map(|(parent, id)| (Some(parent), id)),
+        ) {
             let Some(handle) = self.get(&connection_id) else {
                 continue;
             };
+            if parent.is_some() {
+                affected_children.push(connection_id.clone());
+            }
             if !matches!(
                 handle.state(),
                 ConnectionState::Active
@@ -1801,9 +1840,13 @@ impl SshConnectionRegistry {
             ) {
                 continue;
             }
-            if let Some(info) =
-                self.mark_state_inner(&connection_id, ConnectionState::LinkDown, false, "")
-            {
+            if let Some(info) = self.mark_state_inner(
+                &connection_id,
+                ConnectionState::LinkDown,
+                false,
+                "",
+                parent.as_deref(),
+            ) {
                 changed.push(info);
             }
         }
@@ -2291,22 +2334,21 @@ impl SshConnectionRegistry {
             return;
         }
 
-        let affected_children = self
-            .descendant_connection_infos(root_connection_id)
-            .into_iter()
-            .map(|info| info.connection_id)
-            .collect::<Vec<_>>();
+        let descendants = self.descendant_edges(root_connection_id);
         if !self.detach_connection(&root, RetirementCondition::Idle(generation)) {
             return;
         }
-        for connection_id in affected_children.iter().rev() {
-            if let Some(child) = self.get(connection_id)
-                && self.detach_connection(&child, RetirementCondition::Unconditional)
+        let mut affected_children = Vec::with_capacity(descendants.len());
+        for (parent_id, connection_id) in descendants.into_iter().rev() {
+            if let Some(child) = self.get(&connection_id)
+                && self.detach_connection(&child, RetirementCondition::ChildOf(parent_id))
             {
+                affected_children.push(connection_id);
                 self.finish_idle_retirement(child, "ancestor idle timeout cascade")
                     .await;
             }
         }
+        affected_children.reverse();
         self.finish_idle_retirement(root, "idle timeout").await;
         if let Some(emitter) = self.inner.node_event_emitter.read().clone() {
             emitter.emit_connection_status_changed(
@@ -4446,6 +4488,26 @@ mod tests {
         assert_eq!(root.state(), ConnectionState::LinkDown);
         assert_eq!(child.state(), ConnectionState::LinkDown);
         assert_eq!(unrelated.state(), ConnectionState::Active);
+
+        // A stale cycle must neither duplicate the child nor include the root.
+        registry.set_parent_connection_id(root.connection_id(), Some(child.connection_id().into()));
+        assert_eq!(
+            registry.descendant_connection_ids(root.connection_id()),
+            [child.connection_id()]
+        );
+        registry.set_parent_connection_id(root.connection_id(), None);
+        registry.set_parent_connection_id(
+            child.connection_id(),
+            Some(unrelated.connection_id().into()),
+        );
+        assert!(!registry.detach_connection(
+            &child,
+            RetirementCondition::ChildOf(root.connection_id().into())
+        ));
+        assert_eq!(
+            registry.descendant_connection_ids(unrelated.connection_id()),
+            [child.connection_id()]
+        );
     }
 
     #[tokio::test]

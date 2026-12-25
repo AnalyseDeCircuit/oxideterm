@@ -951,22 +951,33 @@ pub fn saved_session_manager_items(
     store: &ConnectionStore,
     tunnels: Vec<PersistedForward>,
 ) -> Vec<SessionManagerDisplayItem> {
-    let tunnel_hosts = store.connection_infos();
-    store
-        .connection_infos()
-        .into_iter()
-        .map(SessionManagerDisplayItem::Connection)
-        .chain(tunnels.into_iter().filter_map(|forward| {
-            let profile = forward.tunnel.clone()?;
-            let host = tunnel_hosts
-                .iter()
-                .find(|host| Some(host.id.as_str()) == forward.owner_connection_id.as_deref());
-            Some(SessionManagerDisplayItem::Tunnel(TunnelDisplayItem {
+    let connections = store.connection_infos();
+    let mut tunnel_items = Vec::new();
+    if !tunnels.is_empty() {
+        let mut hosts = HashMap::with_capacity(connections.len());
+        for host in &connections {
+            hosts.entry(host.id.as_str()).or_insert(host);
+        }
+        for forward in tunnels {
+            let Some(profile) = forward.tunnel.clone() else {
+                continue;
+            };
+            let host = forward
+                .owner_connection_id
+                .as_deref()
+                .and_then(|id| hosts.get(id).copied())
+                .cloned();
+            tunnel_items.push(SessionManagerDisplayItem::Tunnel(TunnelDisplayItem {
                 forward,
                 profile,
-                host: host.cloned(),
-            }))
-        }))
+                host,
+            }));
+        }
+    }
+    connections
+        .into_iter()
+        .map(SessionManagerDisplayItem::Connection)
+        .chain(tunnel_items)
         .chain(
             store
                 .plugin_profiles()

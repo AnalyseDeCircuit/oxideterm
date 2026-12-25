@@ -1,5 +1,5 @@
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::mpsc,
     thread,
@@ -92,14 +92,17 @@ fn sync_resolved_ssh_config_hosts(
     let mut pending = Vec::new();
     let mut outcome = SshConfigSyncOutcome::default();
 
+    // Match the original first, ASCII-case-insensitive lookup. Pending imports
+    // are intentionally invisible until the single transaction below.
+    let mut by_name = HashMap::with_capacity(store.connections().len());
+    for saved in store.connections() {
+        by_name
+            .entry(saved.name.to_ascii_lowercase())
+            .or_insert(saved);
+    }
     for host in hosts {
         let alias = host.alias.clone();
-        let existing = store
-            .connections()
-            .iter()
-            .find(|connection| connection.name.eq_ignore_ascii_case(&alias))
-            .cloned();
-        let Some(existing) = existing else {
+        let Some(&existing) = by_name.get(&alias.to_ascii_lowercase()) else {
             pending.push(saved_connection_from_ssh_host(host)?);
             outcome.imported.push(alias);
             continue;
@@ -143,40 +146,33 @@ fn sync_resolved_ssh_config_hosts(
                 }
             }
         }
-        if ssh_config_fields_match(&existing, &resolved) {
+        if ssh_config_fields_match(existing, &resolved) {
             outcome.skipped.push(alias);
             continue;
         }
-        resolved.id = existing.id;
-        resolved.group = existing.group;
-        resolved.color = existing.color;
-        resolved.icon = existing.icon;
+        resolved.id.clone_from(&existing.id);
+        resolved.group.clone_from(&existing.group);
+        resolved.color.clone_from(&existing.color);
+        resolved.icon.clone_from(&existing.icon);
         resolved.tags = merged_ssh_config_tags(&existing.tags, &resolved.tags);
-        let existing_remote_command_managed = has_remote_command_tag(&existing.tags);
-        let resolved_remote_command_managed = has_remote_command_tag(&resolved.tags);
-        let resolved_post_connect_command = resolved.options.post_connect_command.take();
-        let resolved_agent_forwarding = resolved.options.agent_forwarding;
-        let resolved_connect_timeout_seconds = resolved.options.connect_timeout_seconds;
-        let resolved_identity_agent = resolved.options.identity_agent.clone();
-        let resolved_agent_forwarding_socket = resolved.options.agent_forwarding_socket.clone();
-        let resolved_x11_forwarding = resolved.options.x11_forwarding;
-        resolved.options = existing.options;
-        // These fields remain owned by the imported OpenSSH config while
-        // unrelated application-specific connection options stay untouched.
-        resolved.options.connect_timeout_seconds = resolved_connect_timeout_seconds;
-        resolved.options.agent_forwarding = resolved_agent_forwarding;
-        resolved.options.identity_agent = resolved_identity_agent;
-        resolved.options.agent_forwarding_socket = resolved_agent_forwarding_socket;
-        resolved.options.x11_forwarding = resolved_x11_forwarding;
-        if existing_remote_command_managed || resolved_remote_command_managed {
-            // The marker transfers ownership back to OpenSSH config, including
-            // clearing a command when RemoteCommand is removed or set to none.
-            resolved.options.post_connect_command = resolved_post_connect_command;
+        // Only the imported fields belong to OpenSSH; preserve local settings.
+        let mut options = existing.options.clone();
+        options.connect_timeout_seconds = resolved.options.connect_timeout_seconds;
+        options.agent_forwarding = resolved.options.agent_forwarding;
+        options.identity_agent = resolved.options.identity_agent;
+        options.agent_forwarding_socket = resolved.options.agent_forwarding_socket;
+        options.x11_forwarding = resolved.options.x11_forwarding;
+        if has_remote_command_tag(&existing.tags) || has_remote_command_tag(&resolved.tags) {
+            // Removing RemoteCommand must also clear the previously managed command.
+            options.post_connect_command = resolved.options.post_connect_command;
             resolved.post_connect_command = None;
         } else {
-            resolved.post_connect_command = existing.post_connect_command;
+            resolved
+                .post_connect_command
+                .clone_from(&existing.post_connect_command);
         }
-        resolved.upstream_proxy = existing.upstream_proxy;
+        resolved.options = options;
+        resolved.upstream_proxy.clone_from(&existing.upstream_proxy);
         pending.push(resolved);
         outcome.updated.push(alias);
     }

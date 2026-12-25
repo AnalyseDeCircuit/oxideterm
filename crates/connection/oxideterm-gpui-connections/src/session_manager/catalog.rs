@@ -157,7 +157,7 @@ impl CatalogRow {
 
 /// Group paths with at least one openable (non-tunnel) member, including each
 /// path's ancestors. The row-backed counterpart of the store-derived set in
-/// `groups::openable_group_paths`; menus read it after the content render has
+/// `groups::group_membership`; menus read it after the content render has
 /// taken the item list.
 pub(super) fn connectable_group_paths(rows: &[CatalogRow]) -> HashSet<String> {
     let mut paths = HashSet::new();
@@ -704,7 +704,7 @@ pub(super) fn sort_session_manager_items_with_order<T: CatalogEntry>(
                     .enumerate()
                     .map(|(index, key)| (key.as_str(), index))
                     .collect();
-                items.sort_by_key(|item| {
+                items.sort_by_cached_key(|item| {
                     item.selection_target()
                         .and_then(|target| rank.get(target.order_key().as_str()).copied())
                         .unwrap_or(usize::MAX)

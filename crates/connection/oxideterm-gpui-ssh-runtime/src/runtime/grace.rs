@@ -226,10 +226,7 @@ impl WorkspaceRuntimeEntity {
                     .map(|connection_ids| connection_ids.to_vec())
                     .unwrap_or_else(|| {
                         self.ssh_registry
-                            .descendant_connection_infos(&root_connection_id)
-                            .into_iter()
-                            .map(|info| info.connection_id)
-                            .collect()
+                            .descendant_connection_ids(&root_connection_id)
                     })
                     .into_iter()
                     .filter_map(|connection_id| {

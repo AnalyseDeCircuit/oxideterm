@@ -1084,14 +1084,19 @@ fn openable_group_paths_covers_ancestors_and_skips_declared_empty_groups() {
 
     // A tunnels-only or fully empty folder must not enable Connect Group, and
     // "Fleet" qualifies only through its nested Web subgroup.
+    let (_, dialog_groups) = groups::group_membership(&store, &[], false);
     assert_eq!(
-        openable_group_paths(&store),
+        dialog_groups,
         HashSet::from([
             "Fleet".to_owned(),
             "Fleet/Web".to_owned(),
             "Edge".to_owned()
         ])
     );
+    let (counts, openable) = groups::group_membership(&store, &[], true);
+    assert_eq!(counts["Fleet"], 1);
+    assert_eq!(counts["Fleet/Web"], 1);
+    assert_eq!(openable, dialog_groups);
 }
 
 #[test]

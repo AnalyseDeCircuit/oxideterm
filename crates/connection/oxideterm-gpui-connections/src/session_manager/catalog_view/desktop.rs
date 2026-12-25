@@ -16,16 +16,14 @@ impl CatalogEnvironment {
         tunnels: Vec<oxideterm_forwarding::PersistedForward>,
         include_items: bool,
     ) -> Self {
-        let group_counts = if include_items {
-            crate::session_manager::groups::connection_counts_by_group(store, &tunnels)
-        } else {
-            HashMap::new()
-        };
-        let groups = session_group_tree_with_order(store, &tunnels, &manager.group_manual_order);
-        // The group-manager dialog mount runs with include_items=false, and
-        // menus draw after the content render takes the item list, so Connect
-        // Group enablement must be carried independently of items.
-        let connectable_groups = crate::session_manager::groups::openable_group_paths(store);
+        let (group_counts, connectable_groups) =
+            crate::session_manager::groups::group_membership(store, &tunnels, include_items);
+        let groups = crate::session_manager::groups::group_tree_with_members(
+            store,
+            &tunnels,
+            &manager.group_manual_order,
+            connectable_groups.iter().map(String::as_str),
+        );
         Self {
             items: if include_items {
                 manager.display_catalog(store, tunnels)
