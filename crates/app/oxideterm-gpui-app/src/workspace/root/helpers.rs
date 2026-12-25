@@ -228,7 +228,7 @@ impl WorkspaceApp {
         icon_color: Rgba,
         options: oxideterm_gpui_ui::button::IconButtonOptions,
         tooltip: String,
-        element_id_prefix: &'static str,
+        element_id_prefix: impl Into<gpui::ElementId>,
         flex_none: bool,
         listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
         workspace: gpui::Entity<Self>,
@@ -252,7 +252,7 @@ impl WorkspaceApp {
             Self::render_lucide_icon(icon, icon_size, icon_color),
             options,
         )
-        .id((gpui::ElementId::from(element_id_prefix), tooltip_element_id))
+        .id((element_id_prefix.into(), tooltip_element_id))
         .role(gpui::Role::Button)
         .aria_label(tooltip_for_aria)
         .on_mouse_move(move |event: &MouseMoveEvent, _window, cx| {

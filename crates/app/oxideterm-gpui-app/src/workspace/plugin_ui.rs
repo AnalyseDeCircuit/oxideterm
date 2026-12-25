@@ -61,6 +61,7 @@ impl ControlHost for WorkspaceControlHost {
     }
     fn icon_button(
         &self,
+        key: u64,
         icon: LucideIcon,
         options: oxideterm_gpui_ui::IconButtonOptions,
         label: String,
@@ -77,7 +78,7 @@ impl ControlHost for WorkspaceControlHost {
             rgb(app.tokens.ui.text),
             options,
             label,
-            "native-plugin-icon-button",
+            ("native-plugin-icon-button", key),
             false,
             listener,
             owner.clone(),
@@ -651,6 +652,66 @@ impl WorkspaceApp {
                 "value": value,
             }),
             cx,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspace::session_manager::tests::isolated_workspace_fixture;
+
+    #[gpui::test]
+    fn plugin_icon_buttons_with_identical_labels_have_distinct_accessible_nodes(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let Some(_dir) = isolated_workspace_fixture(cx, "OXIDETERM_PLUGIN_ICONS_DIR") else {
+            return;
+        };
+        cx.executor().allow_parking();
+        struct PluginPage(gpui::Entity<WorkspaceApp>);
+        impl gpui::Render for PluginPage {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let icon = |id: &str| {
+                    serde_json::json!({
+                        "kind": "iconButton", "id": id, "label": "Refresh", "icon": "refresh-cw"
+                    })
+                };
+                let schema = serde_json::from_value(serde_json::json!({
+                    "controls": [icon("first"), icon("second")],
+                    "sections": [{"id": "results", "controls": [icon("first")]}]
+                }))
+                .unwrap();
+                self.0.update(cx, |app, cx| {
+                    app.render_native_plugin_declarative_schema(
+                        "com.example.refresh",
+                        "tab",
+                        "page",
+                        schema,
+                        cx,
+                    )
+                })
+            }
+        }
+
+        let (_page, window) = cx.add_window_view(|window, cx| {
+            PluginPage(cx.new(|cx| WorkspaceApp::new(window, cx, None, None).unwrap()))
+        });
+        window.simulate_accessibility_activation();
+        window.run_until_parked();
+        let json = window.update(|window, _| window.debug_a11y_tree_json().unwrap());
+        let tree: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let ids = tree["nodes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .filter(|node| node["aria"]["role"] == "Button" && node["aria"]["label"] == "Refresh")
+            .map(|node| node["accesskit_id"].as_str().unwrap())
+            .collect::<std::collections::HashSet<_>>();
+        assert_eq!(
+            ids.len(),
+            3,
+            "each control must remain reachable by its own ID"
         );
     }
 }

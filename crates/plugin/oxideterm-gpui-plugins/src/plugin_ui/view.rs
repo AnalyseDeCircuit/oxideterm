@@ -32,6 +32,7 @@ pub trait ControlHost {
     ) -> AnyElement;
     fn icon_button(
         &self,
+        key: u64,
         icon: LucideIcon,
         options: IconButtonOptions,
         label: String,
@@ -411,6 +412,7 @@ impl ControlPanel {
         if matches!(control.kind.as_str(), "iconButton" | "icon-button") {
             let tooltip = label;
             return self.host.icon_button(
+                native_plugin_ui_control_key(&context),
                 icon_name.unwrap_or(LucideIcon::Puzzle),
                 oxideterm_gpui_ui::IconButtonOptions {
                     size: native_plugin_button_icon_size(&self.tokens, control.size.as_deref()),

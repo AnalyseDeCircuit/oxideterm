@@ -118,10 +118,11 @@ impl AiAssistantSidebarView {
             .flex()
             .flex_col()
             .gap(px(self.tokens.spacing.one));
-        for model in self.configured_agent_models() {
+        // Imported model lists can repeat entries, even within a single provider.
+        for (index, model) in self.configured_agent_models().into_iter().enumerate() {
             let target = target.clone();
             list = list.child(self.agent_button(
-                format!("agent-model-{}-{}", model.provider_id, model.model),
+                format!("agent-model-{index}-{}-{}", model.provider_id, model.model),
                 format!("{} / {}", model.provider_id, model.model),
                 move |this, _, cx| this.select_agent_model(target.clone(), model.clone(), cx),
                 cx,
