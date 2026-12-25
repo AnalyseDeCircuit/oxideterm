@@ -442,10 +442,6 @@ impl WorkspaceApp {
             OptionsAction::ResetRules => self.reset_active_connection_highlight_override(cx),
             OptionsAction::Manage => self.open_highlight_rule_settings(window, cx),
             OptionsAction::Semantic => self.toggle_active_semantic_coloring(cx),
-            OptionsAction::Toggle(section) => {
-                self.terminal_options.toggle(section);
-                cx.notify();
-            }
             OptionsAction::Context => self.toggle_active_command_context_highlighting(cx),
             OptionsAction::Selection => self.toggle_active_selection_highlighting(cx),
             OptionsAction::InheritSelection => {
@@ -516,6 +512,9 @@ impl WorkspaceApp {
                 oxideterm_terminal::TerminalEmulationMode::Auto => None,
                 oxideterm_terminal::TerminalEmulationMode::Xterm => {
                     Some(oxideterm_connections::ConnectionTerminalEmulationMode::Xterm)
+                }
+                oxideterm_terminal::TerminalEmulationMode::Vt320 => {
+                    Some(oxideterm_connections::ConnectionTerminalEmulationMode::Vt320)
                 }
                 oxideterm_terminal::TerminalEmulationMode::Vt220 => {
                     Some(oxideterm_connections::ConnectionTerminalEmulationMode::Vt220)

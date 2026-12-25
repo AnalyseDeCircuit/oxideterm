@@ -1066,6 +1066,17 @@ fn persist_ssh_form(
         };
     }
 
+    let login_actions = if form.discovery_origin.is_none() {
+        match form.login_editor.save(i18n) {
+            Ok(plan) => Some(plan),
+            Err(message) => {
+                form.error = Some(message);
+                return None;
+            }
+        }
+    } else {
+        None
+    };
     let request = (|| {
         let mut prefix = prefix?;
         let copies = saved_proxy_hop_auth_copies(
@@ -1113,13 +1124,13 @@ fn persist_ssh_form(
     let saved = match source {
         Some((node, overrides)) => {
             store
-                .save_temporary_ssh_profile(request, overrides)
+                .save_temporary_ssh_profile_with_login_actions(request, overrides, login_actions)
                 .map(|saved| {
                     runtime.sync_host_tool_profile(node, store.get(&saved.0.id));
                     saved
                 })
         }
-        None => store.upsert_with_runtime_secrets(request),
+        None => store.upsert_with_runtime_secrets_and_login_actions(request, login_actions),
     };
     match saved {
         Ok((connection, secrets)) => Some(SavedConnectionRuntimeHandoff {
@@ -1413,6 +1424,10 @@ fn plan_form_submission(
     }
     Some(match action {
         NewConnectionSubmitAction::Connect => {
+            if form.transport == NewConnectionTransport::Ssh && form.login_editor.enabled {
+                form.error = Some(i18n.t("ssh.login_actions.save_required"));
+                return None;
+            }
             form.save_connection = false;
             let terminal_options = SshTerminalConnectionOptions::from_form(form);
             FormSubmission::Connect(match parent {

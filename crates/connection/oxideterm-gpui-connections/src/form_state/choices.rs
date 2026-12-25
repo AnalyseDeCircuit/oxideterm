@@ -292,6 +292,7 @@ pub fn is_valid_terminal_type(term: &str) -> bool {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConnectionTerminalEmulationMode {
     Xterm,
+    Vt320,
     Vt220,
     Vt100,
     Vt52,

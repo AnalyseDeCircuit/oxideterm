@@ -8783,6 +8783,9 @@ impl ConnectionFormView {
             Some(ConnectionTerminalEmulationMode::Xterm) => {
                 self.i18n.t("ssh.form.emulation_mode_xterm")
             }
+            Some(ConnectionTerminalEmulationMode::Vt320) => {
+                self.i18n.t("ssh.form.emulation_mode_vt320")
+            }
             Some(ConnectionTerminalEmulationMode::Vt220) => {
                 self.i18n.t("ssh.form.emulation_mode_vt220")
             }
@@ -8808,7 +8811,13 @@ impl ConnectionFormView {
         if supports_term_type {
             controls.push(form_field(
                 &self.tokens,
-                self.i18n.t("ssh.form.term_type"),
+                self.render_connection_label_with_help(
+                    "connection-terminal-term-type-help",
+                    "connection-terminal-term-type-help",
+                    "ssh.form.term_type",
+                    "ssh.form.term_type_hint",
+                    cx,
+                ),
                 self.render_new_connection_select_control(
                     NewConnectionSelect::SshTerm,
                     term_select_label,
@@ -8821,7 +8830,13 @@ impl ConnectionFormView {
         if supports_emulation_mode {
             controls.push(form_field(
                 &self.tokens,
-                self.i18n.t("ssh.form.emulation_mode"),
+                self.render_connection_label_with_help(
+                    "connection-terminal-emulation-mode-help",
+                    "connection-terminal-emulation-mode-help",
+                    "ssh.form.emulation_mode",
+                    "ssh.form.emulation_mode_hint",
+                    cx,
+                ),
                 self.render_new_connection_select_control(
                     NewConnectionSelect::TerminalEmulationMode,
                     emulation_mode_label,

@@ -283,6 +283,7 @@ pub fn normalize_terminal_type(raw: Option<&str>) -> Option<String> {
 #[serde(rename_all = "kebab-case")]
 pub enum ConnectionTerminalEmulationMode {
     Xterm,
+    Vt320,
     Vt220,
     Vt100,
     Vt52,

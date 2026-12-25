@@ -71,6 +71,8 @@ struct ConnectionFormModalSnapshot {
     appearance_customized: bool,
     ssh_algorithms_custom_count: usize,
     terminal_customized: bool,
+    login_actions_enabled: bool,
+    login_actions_step_count: usize,
     // True when the selected BLE service offers both notify and write, i.e. it
     // can back a read/write terminal channel.
     ble_can_open: bool,
@@ -187,6 +189,14 @@ impl ConnectionFormModalSnapshot {
                 || !form.default_project_directory.trim().is_empty()
                 || !form.pre_connect_command.trim().is_empty()
                 || !form.post_connect_command.trim().is_empty(),
+            #[cfg(not(target_family = "wasm"))]
+            login_actions_enabled: form.login_editor.enabled,
+            #[cfg(target_family = "wasm")]
+            login_actions_enabled: false,
+            #[cfg(not(target_family = "wasm"))]
+            login_actions_step_count: form.login_editor.steps.len(),
+            #[cfg(target_family = "wasm")]
+            login_actions_step_count: 0,
             #[cfg(target_family = "wasm")]
             ble_can_open: form.ble.web_device_id.is_some()
                 && form.ble.selected_service_uuid.is_some_and(|uuid| {
@@ -646,6 +656,9 @@ impl ConnectionFormView {
                 ),
                 ConnectionFormDrawer::Terminal => {
                     (None, root_label, self.i18n.t("ssh.form.terminal_options"))
+                }
+                ConnectionFormDrawer::LoginActions => {
+                    (None, root_label, self.i18n.t("ssh.login_actions.title"))
                 }
                 ConnectionFormDrawer::Notes => {
                     (None, root_label, self.i18n.t("ssh.form.appearance"))
@@ -1618,6 +1631,23 @@ impl ConnectionFormView {
                                     } else {
                                         self.i18n.t("ssh.form.ssh_algorithms_default")
                                     };
+                                    let shows_login_actions = !demo_ssh
+                                        && !form.discovery
+                                        && matches!(
+                                            mode,
+                                            NewConnectionFormMode::NewConnection
+                                                | NewConnectionFormMode::EditProperties
+                                        );
+                                    let login_actions_summary = if form.login_actions_enabled {
+                                        self.i18n
+                                            .t("ssh.login_actions.summary_enabled")
+                                            .replace(
+                                                "{{count}}",
+                                                &form.login_actions_step_count.to_string(),
+                                            )
+                                    } else {
+                                        self.i18n.t("ssh.login_actions.summary_off")
+                                    };
                                     let notes_trimmed = form.notes.trim();
                                     let notes_highlighted =
                                         !notes_trimmed.is_empty() || form.appearance_customized;
@@ -1667,6 +1697,16 @@ impl ConnectionFormView {
                                                 terminal_summary,
                                                 form.terminal_customized,
                                                 ConnectionFormDrawer::Terminal,
+                                                cx,
+                                            )))
+                                            .when(shows_login_actions, |row| row.child(self.form_hairline())
+                                            .child(self.render_connection_disclosure_row(
+                                                "ssh-summary-LoginActions",
+                                                LucideIcon::ListChecks,
+                                                self.i18n.t("ssh.login_actions.title"),
+                                                login_actions_summary,
+                                                form.login_actions_enabled,
+                                                ConnectionFormDrawer::LoginActions,
                                                 cx,
                                             )))
                                             .child(self.form_hairline())
@@ -1870,13 +1910,21 @@ impl ConnectionFormView {
                                                                 NewConnectionField::PostConnectCommand,
                                                                 false,
                                                                 cx,
-                                                            ))
-                                                            .when(mode == NewConnectionFormMode::EditProperties
-                                                                && form.transport == NewConnectionTransport::Ssh && !form.discovery,
-                                                                |body| body.child(self.render_login_actions(cx))),
+                                                            )),
                                                     )
                                                     .into_any_element(),
                                             ),
+                                            Some(ConnectionFormDrawer::LoginActions)
+                                                if matches!(
+                                                    mode,
+                                                    NewConnectionFormMode::NewConnection
+                                                        | NewConnectionFormMode::EditProperties
+                                                ) && form.transport
+                                                    == NewConnectionTransport::Ssh
+                                                    && !form.discovery =>
+                                            {
+                                                Some(self.render_login_actions(cx))
+                                            }
                                             Some(ConnectionFormDrawer::Notes) => Some(
                                                 div()
                                                     .flex()

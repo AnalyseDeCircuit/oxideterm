@@ -67,9 +67,12 @@ impl WorkspaceApp {
             let saved = runtime
                 .host_tool_preferences(&node.id)
                 .and_then(|(id, _)| id);
-            let Some(id) = saved
-                .as_deref()
-                .or_else(|| node.origin.ssh_tools_profile_id())
+            // Prefer the node's authoritative saved-profile origin so a stale
+            // cached owner id cannot mask updated SSH tool policies.
+            let Some(id) = node
+                .origin
+                .ssh_tools_profile_id()
+                .or(saved.as_deref())
             else {
                 continue;
             };

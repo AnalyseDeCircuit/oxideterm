@@ -330,7 +330,15 @@ impl ConnectionStore {
         &mut self,
         request: SaveConnectionRequest<impl SftpOnConnectUpdate>,
     ) -> Result<(ConnectionInfo, SavedConnectionRuntimeSecrets)> {
-        self.upsert_ssh(request, Default::default(), None)
+        self.upsert_with_runtime_secrets_and_login_actions(request, None)
+    }
+
+    pub fn upsert_with_runtime_secrets_and_login_actions(
+        &mut self,
+        request: SaveConnectionRequest<impl SftpOnConnectUpdate>,
+        login_edit: Option<LoginActions>,
+    ) -> Result<(ConnectionInfo, SavedConnectionRuntimeSecrets)> {
+        self.upsert_ssh(request, Default::default(), login_edit)
     }
 
     /// A live temporary node changes owners only after its entire profile is durable.
@@ -339,9 +347,18 @@ impl ConnectionStore {
         request: SaveConnectionRequest<impl SftpOnConnectUpdate>,
         overrides: oxideterm_settings::HostToolOverrides,
     ) -> Result<(ConnectionInfo, SavedConnectionRuntimeSecrets)> {
+        self.save_temporary_ssh_profile_with_login_actions(request, overrides, None)
+    }
+
+    pub fn save_temporary_ssh_profile_with_login_actions(
+        &mut self,
+        request: SaveConnectionRequest<impl SftpOnConnectUpdate>,
+        overrides: oxideterm_settings::HostToolOverrides,
+        login_edit: Option<LoginActions>,
+    ) -> Result<(ConnectionInfo, SavedConnectionRuntimeSecrets)> {
         anyhow::ensure!(request.id.is_none(), "Expected a new SSH profile");
         let mut candidate = self.clone();
-        let saved = candidate.upsert_ssh(request, overrides, None)?;
+        let saved = candidate.upsert_ssh(request, overrides, login_edit)?;
         *self = candidate;
         Ok(saved)
     }

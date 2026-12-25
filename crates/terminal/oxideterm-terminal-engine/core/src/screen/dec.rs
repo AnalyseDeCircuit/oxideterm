@@ -15,6 +15,7 @@ pub enum TerminalEmulationMode {
     #[default]
     Auto,
     Xterm,
+    Vt320,
     Vt220,
     Vt100,
     Vt52,
@@ -23,6 +24,7 @@ pub enum TerminalEmulationMode {
 pub const TERMINAL_EMULATION_MODES: &[TerminalEmulationMode] = &[
     TerminalEmulationMode::Auto,
     TerminalEmulationMode::Xterm,
+    TerminalEmulationMode::Vt320,
     TerminalEmulationMode::Vt220,
     TerminalEmulationMode::Vt100,
     TerminalEmulationMode::Vt52,
@@ -58,6 +60,7 @@ impl<T> Term<T> {
                 0 => TerminalEmulationMode::Auto,
                 61 => TerminalEmulationMode::Vt100,
                 62 => TerminalEmulationMode::Vt220,
+                63 => TerminalEmulationMode::Vt320,
                 _ => TerminalEmulationMode::Xterm,
             }
         }
@@ -75,6 +78,11 @@ impl<T> Term<T> {
             TerminalEmulationMode::Xterm => {
                 self.mode.remove(TermMode::VT52);
                 self.dec.level = 64;
+                self.dec.c1 = false;
+            }
+            TerminalEmulationMode::Vt320 => {
+                self.mode.remove(TermMode::VT52);
+                self.dec.level = 63;
                 self.dec.c1 = false;
             }
             TerminalEmulationMode::Vt220 => {

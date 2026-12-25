@@ -1996,6 +1996,11 @@ fn set_emulation_mode_switches_vt52_and_da1_level_without_clearing_grid() {
     parser.advance(&mut term, b"\x1b[c");
     assert_eq!(term.event_proxy.0.borrow_mut().pop().as_deref(), Some("\x1b[?62;6;22c"));
 
+    term.set_emulation_mode(TerminalEmulationMode::Vt320);
+    assert_eq!(term.emulation_mode(), TerminalEmulationMode::Vt320);
+    parser.advance(&mut term, b"\x1b[c");
+    assert_eq!(term.event_proxy.0.borrow_mut().pop().as_deref(), Some("\x1b[?63;6;22c"));
+
     term.set_emulation_mode(TerminalEmulationMode::Xterm);
     assert_eq!(term.emulation_mode(), TerminalEmulationMode::Xterm);
     parser.advance(&mut term, b"\x1b[c");

@@ -256,17 +256,11 @@ impl ConnectionFormState {
                 #[cfg(not(target_family = "wasm"))]
                 if form.transport == NewConnectionTransport::Ssh
                     && form.login_editor.enabled
-                    && form.active_drawer == Some(crate::form_state::ConnectionFormDrawer::Terminal)
+                    && form.active_drawer
+                        == Some(crate::form_state::ConnectionFormDrawer::LoginActions)
                 {
                     use NewConnectionField::*;
-                    let mut fields = vec![
-                        SshTerm,
-                        DefaultProjectDirectory,
-                        PreConnectCommand,
-                        PostConnectCommand,
-                        LoginTimeout,
-                        LoginExpect,
-                    ];
+                    let mut fields = vec![LoginTimeout, LoginExpect];
                     if form.login_editor.current().credential_id.is_none() {
                         fields.push(LoginText);
                     }

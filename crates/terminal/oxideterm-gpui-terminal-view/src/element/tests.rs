@@ -1264,3 +1264,20 @@ fn timestamp_runs_share_text_run_cache_across_matching_labels_and_frames() {
         restyled.timestamp_runs[0].cache.as_ref().unwrap()
     ));
 }
+
+#[test]
+fn snap_pixels_to_device_aligns_fractional_scroll_offsets() {
+    for (input, scale, expected) in [
+        (3.37_f32, 1.0_f32, 3.0_f32),
+        (3.6_f32, 1.0_f32, 4.0_f32),
+        (3.37_f32, 1.25_f32, 3.2_f32),
+        (-2.3_f32, 2.0_f32, -2.5_f32),
+        (1.25_f32, 0.0_f32, 1.25_f32),
+    ] {
+        let actual = f32::from(snap_pixels_to_device(px(input), scale));
+        assert!(
+            (actual - expected).abs() < 1e-5,
+            "input={input} scale={scale}: expected {expected}, got {actual}"
+        );
+    }
+}

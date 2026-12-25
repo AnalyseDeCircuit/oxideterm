@@ -1424,7 +1424,11 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
             terminal_timestamp_gutter_width(&self.metrics, self.row_timestamps.is_some());
         let viewport_timestamp_origin =
             bounds.origin + point(px(TERMINAL_CONTENT_PADDING), px(TERMINAL_CONTENT_PADDING));
-        let timestamp_origin = viewport_timestamp_origin + point(px(0.0), self.scroll_y_offset);
+        // Snap sub-pixel animation offsets to integer device pixels so text
+        // baselines and row fills stay crisp at fractional DPI scaling.
+        let scroll_y_offset =
+            snap_pixels_to_device(self.scroll_y_offset, window.scale_factor());
+        let timestamp_origin = viewport_timestamp_origin + point(px(0.0), scroll_y_offset);
         // The timestamp gutter and the terminal grid use separate origins so
         // timestamps remain a paint-only overlay and never affect text runs.
         let grid_gutter_width = timestamp_gutter_width + self.command_mark_gutter_width;
@@ -1700,7 +1704,7 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                 for overlay in &layout.command_mark_overlays {
                     paint_command_mark_overlay(
                         overlay,
-                        viewport_origin + point(px(0.0), self.scroll_y_offset),
+                        viewport_origin + point(px(0.0), scroll_y_offset),
                         grid_viewport_width,
                         &self.metrics,
                         self.command_mark_decorations,
@@ -1934,6 +1938,13 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
             }
         }
     }
+}
+
+fn snap_pixels_to_device(value: Pixels, scale_factor: f32) -> Pixels {
+    if !scale_factor.is_finite() || scale_factor <= 0.0 {
+        return value;
+    }
+    px((f32::from(value) * scale_factor).round() / scale_factor)
 }
 
 #[cfg(test)]

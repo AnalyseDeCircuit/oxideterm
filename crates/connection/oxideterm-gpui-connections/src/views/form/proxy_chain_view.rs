@@ -664,6 +664,10 @@ impl ConnectionFormView {
                         "ssh.form.emulation_mode_xterm",
                     ),
                     (
+                        ConnectionTerminalEmulationMode::Vt320,
+                        "ssh.form.emulation_mode_vt320",
+                    ),
+                    (
                         ConnectionTerminalEmulationMode::Vt220,
                         "ssh.form.emulation_mode_vt220",
                     ),

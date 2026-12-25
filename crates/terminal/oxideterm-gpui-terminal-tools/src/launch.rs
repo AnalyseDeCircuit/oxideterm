@@ -54,6 +54,9 @@ pub fn terminal_preference_overrides(
             ConnectionTerminalEmulationMode::Xterm => {
                 oxideterm_terminal::TerminalEmulationMode::Xterm
             }
+            ConnectionTerminalEmulationMode::Vt320 => {
+                oxideterm_terminal::TerminalEmulationMode::Vt320
+            }
             ConnectionTerminalEmulationMode::Vt220 => {
                 oxideterm_terminal::TerminalEmulationMode::Vt220
             }

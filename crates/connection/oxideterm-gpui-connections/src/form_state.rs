@@ -914,6 +914,7 @@ pub enum ConnectionFormDrawer {
     SshSecurity,
     SshAlgorithms,
     Terminal,
+    LoginActions,
     Notes,
     MoshOptions,
     EtOptions,

@@ -63,7 +63,6 @@ impl ConnectionFormView {
             .w_full()
             .min_w_0()
             .gap_2()
-            .child(self.form_hairline())
             .child(self.render_connection_switch_row(
                 "ssh-login-actions",
                 self.i18n.t("ssh.login_actions.title"),
