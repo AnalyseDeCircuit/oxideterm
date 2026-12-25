@@ -103,6 +103,8 @@ bitflags! {
         const MODIFY_OTHER_KEYS       = 1 << 26;
         const MODIFY_OTHER_KEYS_ALL   = 1 << 27;
         const LR_MARGIN              = 1 << 28;
+        const PIXEL_MOUSE            = 1 << 29;
+        const IN_BAND_RESIZE         = 1 << 30;
         const MOUSE_MODE              = Self::MOUSE_REPORT_CLICK.bits() | Self::MOUSE_MOTION.bits() | Self::MOUSE_DRAG.bits();
         const KITTY_KEYBOARD_PROTOCOL = Self::DISAMBIGUATE_ESC_CODES.bits()
                                       | Self::REPORT_EVENT_TYPES.bits()
@@ -170,6 +172,7 @@ pub struct BatchStats {
 }
 
 pub struct Term<T> {
+    cell_pixels: (u16, u16),
     #[cfg(feature = "bench")]
     pub batch_stats: BatchStats,
 
@@ -467,6 +470,7 @@ impl<T> Term<T> {
             scroll_region,
             horizontal: 0..num_cols,
             mouse_shapes: Default::default(),
+            cell_pixels: dimensions.cell_pixels(),
             last_notification: None,
             pending_notifications: Vec::new(),
             event_proxy,
@@ -855,14 +859,37 @@ impl<T> Term<T> {
     }
 
     /// Resize terminal to new dimensions.
-    pub fn resize<S: Dimensions>(&mut self, size: S) {
+    fn report_geometry(&self)
+    where
+        T: EventListener,
+    {
+        if !self.mode.contains(TermMode::IN_BAND_RESIZE) {
+            return;
+        }
+        let (width, height) = self.cell_pixels;
+        let (rows, cols) = (self.screen_lines(), self.columns());
+        self.event_proxy.send_event(Event::PtyWrite(format!(
+            "\x1b[48;{rows};{cols};{};{}t",
+            rows.saturating_mul(height as usize),
+            cols.saturating_mul(width as usize)
+        )));
+    }
+
+    pub fn resize<S: Dimensions>(&mut self, size: S)
+    where
+        T: EventListener,
+    {
         let old_cols = self.columns();
         let old_lines = self.screen_lines();
 
         let num_cols = size.columns();
         let num_lines = size.screen_lines();
 
+        let old_pixels = mem::replace(&mut self.cell_pixels, size.cell_pixels());
         if old_cols == num_cols && old_lines == num_lines {
+            if old_pixels != self.cell_pixels {
+                self.report_geometry();
+            }
             debug!("Term::resize dimensions unchanged");
             return;
         }
@@ -924,6 +951,7 @@ impl<T> Term<T> {
 
         // Resize damage information.
         self.damage.resize(num_cols, num_lines);
+        self.report_geometry();
     }
 
     /// Active terminal modes.

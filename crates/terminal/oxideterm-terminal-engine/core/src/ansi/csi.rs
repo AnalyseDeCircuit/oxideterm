@@ -268,6 +268,7 @@ impl<H: Handler, T: Timeout, O: crate::stream::TextObserver> Performer<'_, H, T,
             },
             ('t', []) => match next_param_or(1) as usize {
                 14 => handler.text_area_size_pixels(),
+                16 => handler.cell_size_pixels(),
                 18 => handler.text_area_size_chars(),
                 22 => handler.push_title(),
                 23 => handler.pop_title(),

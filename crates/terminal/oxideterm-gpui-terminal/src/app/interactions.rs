@@ -691,7 +691,7 @@ impl TerminalPane {
             if rows == 0 {
                 return;
             }
-            let point = self.tmux_local_point(self.terminal_point_for_position(event.position));
+            let point = self.report_point(event.position, mode);
             let report_count = rows.unsigned_abs().max(1);
             if let Some(report) = mouse_scroll_report(point, event, mode) {
                 for _ in 0..report_count {
@@ -1503,6 +1503,34 @@ impl TerminalPane {
         }
     }
 
+    fn report_point(&self, position: gpui::Point<Pixels>, mode: TermMode) -> TerminalPoint {
+        if !mode.contains(TermMode::PIXEL_MOUSE) {
+            return self.tmux_local_point(self.terminal_point_for_position(position));
+        }
+        let local = position - self.content_origin();
+        let cw = self.metrics.cell_width_f32();
+        let ch = self.metrics.line_height_f32();
+        let mut x = f32::from(local.x) - self.terminal_content_padding_x();
+        let mut y =
+            f32::from(local.y) - TERMINAL_CONTENT_PADDING - f32::from(self.smooth_scroll_offset_px);
+        if self.is_tmux_control_mode() {
+            let global = TerminalPoint {
+                col: (x / cw) as usize,
+                row: (y / ch) as usize,
+            };
+            let pane = self.tmux_local_point(global);
+            x -= global.col.saturating_sub(pane.col) as f32 * cw;
+            y -= global.row.saturating_sub(pane.row) as f32 * ch;
+        }
+        oxideterm_gpui_terminal_view::input::pixel_mouse_point(
+            x,
+            y,
+            self.viewport_scale_factor_bits.map_or(1., f32::from_bits),
+            cw * self.snapshot.cols as f32,
+            ch * self.snapshot.rows as f32,
+        )
+    }
+
     fn tmux_local_point(&self, point: TerminalPoint) -> TerminalPoint {
         let (col, row) = self.terminal.lock().tmux_local_point(point.col, point.row);
         TerminalPoint { row, col }
@@ -2193,7 +2221,7 @@ impl TerminalPane {
             if event.button == MouseButton::Left {
                 self.left_mouse_gesture = Some(LeftMouseGesture::Application { modifiers });
             }
-            let point = self.tmux_local_point(self.terminal_point_for_position(event.position));
+            let point = self.report_point(event.position, mode);
             self.last_mouse_report_point = Some(point);
             if let Some(report) = mouse_button_report(point, event.button, modifiers, true, mode) {
                 self.send_protocol_bytes(&report, cx);
@@ -2516,7 +2544,7 @@ impl TerminalPane {
             if self.command_gutter_contains(event.position) {
                 return;
             }
-            let point = self.tmux_local_point(self.terminal_point_for_position(event.position));
+            let point = self.report_point(event.position, mode);
             if self.last_mouse_report_point == Some(point) {
                 return;
             }
@@ -2613,9 +2641,9 @@ impl TerminalPane {
         let last_point = self.last_mouse_report_point.take();
         if let Some(modifiers) = modifiers {
             // Outside coordinates are not part of the application's grid.
-            let point = last_point.filter(|_| outside).unwrap_or_else(|| {
-                self.tmux_local_point(self.terminal_point_for_position(event.position))
-            });
+            let point = last_point
+                .filter(|_| outside)
+                .unwrap_or_else(|| self.report_point(event.position, mode));
             if let Some(report) = mouse_button_report(point, event.button, modifiers, false, mode) {
                 self.send_protocol_bytes(&report, cx);
             }

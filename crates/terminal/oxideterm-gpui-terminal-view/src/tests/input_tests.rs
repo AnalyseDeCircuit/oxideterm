@@ -557,6 +557,13 @@ fn mouse_reports_preserve_protocol_coordinates_buttons_and_release_encoding() {
     let sgr_mode = TermMode::MOUSE_REPORT_CLICK | TermMode::SGR_MOUSE;
     let cases = [
         (
+            pixel_mouse_point(4.25, 3.75, 2., 80., 24.),
+            MouseButton::Left,
+            false,
+            TermMode::PIXEL_MOUSE | TermMode::MOUSE_REPORT_CLICK,
+            b"\x1b[<0;9;8m".as_slice(),
+        ),
+        (
             TerminalPoint { row: 4, col: 7 },
             MouseButton::Left,
             true,

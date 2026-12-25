@@ -490,6 +490,42 @@ fn ssh_palette_changes_rebuild_rows_and_answer_color_and_size_queries() {
             .0,
         b"\x1b[4;960;1600t"
     );
+    fixture.send(b"\x1b[16t\x1b[?2048h\x1b[?2048h");
+    for reply in [
+        b"\x1b[6;40;20t".as_slice(),
+        b"\x1b[48;24;80;960;1600t",
+        b"\x1b[48;24;80;960;1600t",
+    ] {
+        assert_eq!(
+            fixture
+                .input
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .0,
+            reply
+        );
+    }
+    fixture
+        .terminal
+        .resize_with_cell_size(TerminalResize::new(80, 24, 10, 20))
+        .unwrap();
+    assert_eq!(
+        fixture
+            .input
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .0,
+        b"\x1b[48;24;80;480;800t"
+    );
+    fixture.send(b"\x1b[?2048l\x1b[?2048$p");
+    assert_eq!(
+        fixture
+            .input
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .0,
+        b"\x1b[?2048;2$y"
+    );
 }
 
 #[test]

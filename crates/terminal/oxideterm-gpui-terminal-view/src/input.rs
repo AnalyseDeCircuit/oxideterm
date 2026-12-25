@@ -155,9 +155,21 @@ pub fn should_blink_cursor_for_mode(
         }
 }
 
+/// Pixel reports are relative to the text area, never the window or a snapped cell.
+pub fn pixel_mouse_point(x: f32, y: f32, scale: f32, width: f32, height: f32) -> TerminalPoint {
+    let coordinate = |v: f32, extent: f32| {
+        ((v * scale).floor().max(0.) as usize)
+            .min(((extent * scale).ceil() as usize).saturating_sub(1))
+    };
+    TerminalPoint {
+        col: coordinate(x, width),
+        row: coordinate(y, height),
+    }
+}
+
 impl MouseFormat {
     fn from_mode(mode: TermMode) -> Self {
-        if mode.contains(TermMode::SGR_MOUSE) {
+        if mode.intersects(TermMode::SGR_MOUSE | TermMode::PIXEL_MOUSE) {
             MouseFormat::Sgr
         } else {
             MouseFormat::Normal {

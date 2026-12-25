@@ -702,6 +702,11 @@ impl<T: GridCell> Grid<T> {
 
 /// Grid dimensions.
 pub trait Dimensions {
+    /// Hosts without a pixel grid report unknown dimensions.
+    fn cell_pixels(&self) -> (u16, u16) {
+        (0, 0)
+    }
+
     /// Total number of lines in the buffer, this includes scrollback and visible lines.
     fn total_lines(&self) -> usize;
 

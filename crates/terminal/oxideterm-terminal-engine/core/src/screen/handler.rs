@@ -1309,13 +1309,23 @@ impl<T: EventListener> Handler for Term<T> {
             NamedPrivateMode::BracketedPaste => self.mode.insert(TermMode::BRACKETED_PASTE),
             NamedPrivateMode::ReportColorScheme => self.mode.insert(TermMode::REPORT_COLOR_SCHEME),
             NamedPrivateMode::Win32Input => self.mode.insert(TermMode::WIN32_INPUT),
+            NamedPrivateMode::InBandResize => {
+                self.mode.insert(TermMode::IN_BAND_RESIZE);
+                self.report_geometry();
+            }
+            NamedPrivateMode::PixelMouse => {
+                self.mode.remove(TermMode::SGR_MOUSE | TermMode::UTF8_MOUSE);
+                self.mode.insert(TermMode::PIXEL_MOUSE);
+            }
             // Mouse encodings are mutually exclusive.
             NamedPrivateMode::SgrMouse => {
-                self.mode.remove(TermMode::UTF8_MOUSE);
+                self.mode
+                    .remove(TermMode::UTF8_MOUSE | TermMode::PIXEL_MOUSE);
                 self.mode.insert(TermMode::SGR_MOUSE);
             },
             NamedPrivateMode::Utf8Mouse => {
-                self.mode.remove(TermMode::SGR_MOUSE);
+                self.mode
+                    .remove(TermMode::SGR_MOUSE | TermMode::PIXEL_MOUSE);
                 self.mode.insert(TermMode::UTF8_MOUSE);
             },
             NamedPrivateMode::AlternateScroll => self.mode.insert(TermMode::ALTERNATE_SCROLL),
@@ -1386,6 +1396,8 @@ impl<T: EventListener> Handler for Term<T> {
             NamedPrivateMode::BracketedPaste => self.mode.remove(TermMode::BRACKETED_PASTE),
             NamedPrivateMode::ReportColorScheme => self.mode.remove(TermMode::REPORT_COLOR_SCHEME),
             NamedPrivateMode::Win32Input => self.mode.remove(TermMode::WIN32_INPUT),
+            NamedPrivateMode::InBandResize => self.mode.remove(TermMode::IN_BAND_RESIZE),
+            NamedPrivateMode::PixelMouse => self.mode.remove(TermMode::PIXEL_MOUSE),
             NamedPrivateMode::SgrMouse => self.mode.remove(TermMode::SGR_MOUSE),
             NamedPrivateMode::Utf8Mouse => self.mode.remove(TermMode::UTF8_MOUSE),
             NamedPrivateMode::AlternateScroll => self.mode.remove(TermMode::ALTERNATE_SCROLL),
@@ -1448,6 +1460,10 @@ impl<T: EventListener> Handler for Term<T> {
                 },
                 NamedPrivateMode::Utf8Mouse => self.mode.contains(TermMode::UTF8_MOUSE).into(),
                 NamedPrivateMode::SgrMouse => self.mode.contains(TermMode::SGR_MOUSE).into(),
+                NamedPrivateMode::PixelMouse => self.mode.contains(TermMode::PIXEL_MOUSE).into(),
+                NamedPrivateMode::InBandResize => {
+                    self.mode.contains(TermMode::IN_BAND_RESIZE).into()
+                }
                 NamedPrivateMode::AlternateScroll => {
                     self.mode.contains(TermMode::ALTERNATE_SCROLL).into()
                 },
@@ -1658,10 +1674,16 @@ impl<T: EventListener> Handler for Term<T> {
     }
 
     #[inline]
+    fn cell_size_pixels(&mut self) {
+        let (width, height) = self.cell_pixels;
+        self.event_proxy
+            .send_event(Event::PtyWrite(format!("\x1b[6;{height};{width}t")));
+    }
+
     fn text_area_size_pixels(&mut self) {
         self.event_proxy.send_event(Event::TextAreaSizeRequest(Arc::new(move |window_size| {
-            let height = window_size.num_lines * window_size.cell_height;
-            let width = window_size.num_cols * window_size.cell_width;
+            let height = u32::from(window_size.num_lines) * u32::from(window_size.cell_height);
+            let width = u32::from(window_size.num_cols) * u32::from(window_size.cell_width);
             format!("\x1b[4;{height};{width}t")
         })));
     }

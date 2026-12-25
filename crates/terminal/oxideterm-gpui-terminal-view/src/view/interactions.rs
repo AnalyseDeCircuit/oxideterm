@@ -205,6 +205,28 @@ impl TerminalView {
         }
     }
 
+    fn report_point(
+        &self,
+        position: Point<Pixels>,
+        point: TerminalPoint,
+        mode: TermMode,
+    ) -> TerminalPoint {
+        if !mode.contains(TermMode::PIXEL_MOUSE) {
+            return point;
+        }
+        let Some((bounds, scale)) = self.viewport else {
+            return point;
+        };
+        let local = position - bounds.origin;
+        crate::input::pixel_mouse_point(
+            f32::from(local.x) - TERMINAL_CONTENT_PADDING,
+            f32::from(local.y) - TERMINAL_CONTENT_PADDING,
+            scale,
+            self.metrics.cell_width_f32() * self.size.cols as f32,
+            self.metrics.line_height_f32() * self.size.rows as f32,
+        )
+    }
+
     fn point_at(&self, position: Point<Pixels>) -> Option<TerminalPoint> {
         let (bounds, _) = self.viewport?;
         let local = position
@@ -276,6 +298,7 @@ impl TerminalView {
         {
             cx.emit(TerminalViewEvent::OpenUrl(link.target.to_string()));
         } else if mouse_mode(mode, m.shift) {
+            let point = self.report_point(event.position, point, mode);
             if let Some(bytes) = mouse_button_report(point, event.button, m, true, mode) {
                 self.pointer.reported_button = Some(event.button);
                 self.pointer.last_report = Some(point);
@@ -344,6 +367,7 @@ impl TerminalView {
         if self.pointer.selecting && event.pressed_button == Some(MouseButton::Left) {
             self.drag_to(point, cx);
         } else if mouse_mode(mode, event.modifiers.shift) {
+            let point = self.report_point(event.position, point, mode);
             if self.pointer.last_report != Some(point)
                 && let Some(bytes) =
                     mouse_moved_report(point, event.pressed_button, event.modifiers, mode)
@@ -373,6 +397,7 @@ impl TerminalView {
             return;
         };
         if self.pointer.reported_button == Some(event.button) {
+            let point = self.report_point(event.position, point, self.mode());
             self.pointer.reported_button = None;
             self.pointer.last_report = None;
             if let Some(bytes) =
@@ -418,7 +443,8 @@ impl TerminalView {
         self.pointer.scroll_remainder -= height * rows as f32;
         if report_mouse {
             if let Some(point) = self.point_at(event.position)
-                && let Some(bytes) = mouse_scroll_report(point, event, mode)
+                && let Some(bytes) =
+                    mouse_scroll_report(self.report_point(event.position, point, mode), event, mode)
             {
                 cx.emit(TerminalViewEvent::SendBytes(
                     bytes.repeat(rows.unsigned_abs() as usize),

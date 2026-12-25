@@ -9,6 +9,10 @@ pub struct TerminalSize {
 }
 
 impl Dimensions for TerminalSize {
+    fn cell_pixels(&self) -> (u16, u16) {
+        (self.cell_width, self.cell_height)
+    }
+
     fn total_lines(&self) -> usize {
         self.rows
     }
