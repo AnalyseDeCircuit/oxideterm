@@ -217,18 +217,82 @@ mod native {
         Failure::Transport(operation.into())
     }
 
+    fn quote_script(script: &str) -> String {
+        let mut result = String::from("'");
+        for ch in script.chars() {
+            match ch {
+                '\'' => result.push_str(r"'\''"),
+                '\\' => result.push_str(r"'\\'"),
+                _ => result.push(ch),
+            }
+        }
+        result.push('\'');
+        result
+    }
+
+    fn build_probe_sftp_server_path_command() -> String {
+        let mut command = String::new();
+        for path in STANDARD_SFTP_SERVER_PATHS {
+            command.push_str(&format!(
+                "[ -x {path} ] && printf '%s\\n' {path} && exit 0; "
+            ));
+        }
+        command.push_str("command -v sftp-server 2>/dev/null && exit 0;");
+
+        let sh_script = r#"
+        extract_path() {
+            awk 'tolower($1) == "subsystem" && $2 == "sftp" {
+                p = $3
+                if (p ~ /^"[^"]+"$/)
+                    p = substr(p, 2, length(p) - 2)
+                if (p ~ /^\/[^"[:space:]]+$/) {
+                    print p
+                    exit
+                }
+            }'
+        }
+
+        check_path() {
+            [ -f "$1" ] && [ -x "$1" ] || return 1
+            printf '%s\n' "$1"
+        }
+
+        for daemon in "$(command -v sshd 2>/dev/null)" \
+            /usr/sbin/sshd \
+            /usr/local/sbin/sshd \
+            /run/current-system/sw/bin/sshd \
+            /run/current-system/sw/sbin/sshd
+        do
+            [ -x "$daemon" ] || continue
+
+            if conf=$("$daemon" -G -f /etc/ssh/sshd_config 2>/dev/null) ||
+               conf=$("$daemon" -T -f /etc/ssh/sshd_config 2>/dev/null)
+            then
+                path=$(printf '%s\n' "$conf" | extract_path)
+                check_path "$path" && exit 0
+                exit 1
+            fi
+        done
+
+        path=$(extract_path 2>/dev/null < /etc/ssh/sshd_config)
+        check_path "$path" && exit 0
+
+        exit 1
+        "#
+        .trim();
+
+        command.push_str(sh_script);
+
+        format!("/bin/sh -c {}", quote_script(&command))
+    }
+
     pub async fn probe_sftp_server_path<O: SftpExecChannelOpener>(
         opener: &O,
         timeout: Duration,
     ) -> Result<String, Failure> {
         tokio::time::timeout(timeout, async {
-            let mut command = String::new();
-            for path in STANDARD_SFTP_SERVER_PATHS {
-                command.push_str(&format!(
-                    "[ -x {path} ] && printf '%s\\n' {path} && exit 0; "
-                ));
-            }
-            command.push_str("command -v sftp-server 2>/dev/null");
+            let command = build_probe_sftp_server_path_command();
+
             let mut channel = opener
                 .open_exec_channel()
                 .await
