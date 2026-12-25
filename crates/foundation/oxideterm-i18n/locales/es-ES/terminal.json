@@ -751,7 +751,11 @@
       "section_rules": "Reglas",
       "timestamps": "Marcas de tiempo",
       "long_line": "Vista de líneas largas",
-      "back": "Volver"
+      "back": "Volver",
+      "emulation_submenu": "Modo de terminal",
+      "emulation_live_section": "Emulación local (en vivo)",
+      "term_reconnect_section": "TERM (al reconectar)",
+      "term_reconnect_apply": "Reconectar para aplicar TERM"
     },
     "encoding_hint": {
       "detected": "Salida no UTF-8 detectada"

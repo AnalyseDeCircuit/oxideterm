@@ -1,5 +1,5 @@
 const TELNET_DEFAULT_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
-const TELNET_TERMINAL_TYPE: &[u8] = b"xterm-256color";
+const TELNET_DEFAULT_TERMINAL_TYPE: &str = "xterm-256color";
 const TELNET_COMMAND_IAC: u8 = 255;
 const TELNET_COMMAND_DONT: u8 = 254;
 const TELNET_COMMAND_DO: u8 = 253;
@@ -90,11 +90,31 @@ enum TelnetWorkerEvent {
 struct TelnetCodec {
     cols: u16,
     rows: u16,
+    term_type: String,
 }
 
 impl TelnetCodec {
+    #[cfg(test)]
     fn new(cols: u16, rows: u16) -> Self {
-        Self { cols, rows }
+        Self::with_terminal_type(cols, rows, None)
+    }
+
+    fn with_terminal_type(cols: u16, rows: u16, term_type: Option<&str>) -> Self {
+        let term = term_type
+            .map(str::trim)
+            .filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 128
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"+._-".contains(&b))
+            })
+            .unwrap_or(TELNET_DEFAULT_TERMINAL_TYPE)
+            .to_owned();
+        Self {
+            cols,
+            rows,
+            term_type: term,
+        }
     }
 
     fn set_window_size(&mut self, cols: u16, rows: u16) {
@@ -224,7 +244,7 @@ impl TelnetCodec {
                 TELNET_OPTION_TERMINAL_TYPE,
                 TELNET_TERMINAL_TYPE_IS,
             ];
-            response.extend_from_slice(TELNET_TERMINAL_TYPE);
+            response.extend_from_slice(self.term_type.as_bytes());
             response.extend_from_slice(&[TELNET_COMMAND_IAC, TELNET_COMMAND_SE]);
             return vec![response];
         }
@@ -260,6 +280,7 @@ impl TelnetSession {
         let (command_tx, command_rx) = tokio::sync::mpsc::channel(256);
         let term_config = interactive_terminal_config(scrollback_lines);
         let term = Arc::new(FairMutex::new(Term::new(term_config, &size, listener)));
+        term.lock().set_terminal_name(config.term_type.as_deref());
         let connect_audit = Some(oxideterm_audit::AuditOperation::in_context(
             audit.as_ref(),
             oxideterm_audit::AuditCategory::Connection,
@@ -1477,7 +1498,11 @@ async fn run_telnet_worker(
 
     let _ = worker_tx.send_control(TelnetWorkerEvent::Connected);
     let (mut reader, mut writer) = stream.into_split();
-    let mut codec = TelnetCodec::new(initial_resize.cols as u16, initial_resize.rows as u16);
+    let mut codec = TelnetCodec::with_terminal_type(
+        initial_resize.cols as u16,
+        initial_resize.rows as u16,
+        config.term_type.as_deref(),
+    );
     let mut login = login.map(|(credentials, count)| {
         (
             TelnetLoginAutomation::new(encode_telnet_login(credentials, encoding)),
@@ -1683,6 +1708,7 @@ mod telnet_tests {
             TelnetSessionConfig {
                 pre_connect_command: None,
                 line_endings: Default::default(),
+                term_type: None,
                 host: "127.0.0.1".into(),
                 port,
             },
@@ -1827,6 +1853,7 @@ mod telnet_tests {
             TelnetSessionConfig {
                 pre_connect_command: None,
                 line_endings: Default::default(),
+                term_type: None,
                 host: "127.0.0.1".to_string(),
                 port,
             },
@@ -1994,6 +2021,7 @@ mod telnet_tests {
                 TelnetSessionConfig {
                     pre_connect_command: None,
                     line_endings: Default::default(),
+                    term_type: None,
                     host: "127.0.0.1".into(),
                     port,
                 },
@@ -2109,6 +2137,7 @@ mod telnet_tests {
             TelnetSessionConfig {
                 pre_connect_command: None,
                 line_endings: Default::default(),
+                term_type: None,
                 host: "127.0.0.1".to_string(),
                 port,
             },
@@ -2172,6 +2201,7 @@ mod telnet_tests {
             TelnetSessionConfig {
                 pre_connect_command: None,
                 line_endings: Default::default(),
+                term_type: None,
                 host: "127.0.0.1".to_string(),
                 port,
             },
@@ -2296,6 +2326,41 @@ mod telnet_tests {
             codec.encode_client_data(&[b'a', TELNET_COMMAND_IAC, b'b']),
             vec![b'a', TELNET_COMMAND_IAC, TELNET_COMMAND_IAC, b'b']
         );
+    }
+
+    #[test]
+    fn telnet_codec_replies_with_configured_term_type_and_rejects_invalid() {
+        let ttype_send = [
+            TELNET_COMMAND_IAC,
+            TELNET_COMMAND_SB,
+            TELNET_OPTION_TERMINAL_TYPE,
+            TELNET_TERMINAL_TYPE_SEND,
+            TELNET_COMMAND_IAC,
+            TELNET_COMMAND_SE,
+        ];
+        let custom = TelnetCodec::with_terminal_type(80, 24, Some(" vt220 "));
+        let (_, responses) = custom.filter_server_bytes(&ttype_send);
+        let mut expected_custom = vec![
+            TELNET_COMMAND_IAC,
+            TELNET_COMMAND_SB,
+            TELNET_OPTION_TERMINAL_TYPE,
+            TELNET_TERMINAL_TYPE_IS,
+        ];
+        expected_custom.extend_from_slice(b"vt220");
+        expected_custom.extend_from_slice(&[TELNET_COMMAND_IAC, TELNET_COMMAND_SE]);
+        assert_eq!(responses, vec![expected_custom]);
+
+        let invalid = TelnetCodec::with_terminal_type(80, 24, Some("vt220 bad\r\n"));
+        let (_, fallback_responses) = invalid.filter_server_bytes(&ttype_send);
+        let mut expected_default = vec![
+            TELNET_COMMAND_IAC,
+            TELNET_COMMAND_SB,
+            TELNET_OPTION_TERMINAL_TYPE,
+            TELNET_TERMINAL_TYPE_IS,
+        ];
+        expected_default.extend_from_slice(TELNET_DEFAULT_TERMINAL_TYPE.as_bytes());
+        expected_default.extend_from_slice(&[TELNET_COMMAND_IAC, TELNET_COMMAND_SE]);
+        assert_eq!(fallback_responses, vec![expected_default]);
     }
 
     #[test]

@@ -1,4 +1,17 @@
 //! Values consumed by the shared form, independent of a transport runtime.
+pub const TERMINAL_TYPE_PRESETS: &[&str] = &[
+    "xterm-256color",
+    "xterm-direct",
+    "xterm",
+    "tmux-256color",
+    "vt220",
+    "vt100",
+    "vt102",
+    "linux",
+    "ansi",
+    "oxideterm",
+];
+
 #[cfg(not(target_family = "wasm"))]
 pub use oxideterm_connections::{
     ET_DEFAULT_PORT_TEXT, ET_SSH_DEFAULT_PORT_TEXT as ET_DEFAULT_SSH_PORT_TEXT, EtIpFamily,
@@ -17,15 +30,17 @@ pub use choices::*;
 pub use oxideterm_connections::{
     AuthType, ConnectionInfo, ConnectionSftpOnConnectPolicy, ConnectionSshTools,
     ConnectionTerminalBackspaceSequence, ConnectionTerminalBellPolicy,
-    ConnectionTerminalDeleteSequence, ConnectionTerminalEncoding, ConnectionTerminalOptions,
-    ConnectionTerminalSessionLogPolicy, ConnectionTransport, ConnectionX11ForwardingMode,
-    ConnectionX11ForwardingOptions, DEFAULT_SSH_CONNECT_TIMEOUT_SECONDS,
-    DEFAULT_SSH_KEEP_ALIVE_COUNT_MAX, DEFAULT_SSH_KEEP_ALIVE_INTERVAL_SECONDS, ManagedSshKeyInfo,
+    ConnectionTerminalDeleteSequence, ConnectionTerminalEmulationMode, ConnectionTerminalEncoding,
+    ConnectionTerminalOptions, ConnectionTerminalSessionLogPolicy, ConnectionTransport,
+    ConnectionX11ForwardingMode, ConnectionX11ForwardingOptions,
+    DEFAULT_SSH_CONNECT_TIMEOUT_SECONDS, DEFAULT_SSH_KEEP_ALIVE_COUNT_MAX,
+    DEFAULT_SSH_KEEP_ALIVE_INTERVAL_SECONDS, DEFAULT_TERMINAL_TYPE, ManagedSshKeyInfo,
     MoshIpFamily, MoshPredictionMode, MoshUdpPortSelection, RDP_DEFAULT_PORT_TEXT,
     SSH_DEFAULT_PORT_TEXT, SavedUpstreamProxyProtocol, SerialDisplayMode, SerialLineEnding,
     SerialSendMode, SshAlgorithmPreferences, SshChannelStrategy, StandaloneSftpTransferMode,
     TELNET_DEFAULT_PORT_TEXT, TransportUsernameTransition, VNC_DEFAULT_PORT_TEXT,
-    transport_is_persistable, transport_port_replacement, transport_username_transition,
+    is_valid_terminal_type, transport_is_persistable, transport_port_replacement,
+    transport_username_transition,
 };
 #[cfg(not(target_family = "wasm"))]
 pub use oxideterm_ssh::{

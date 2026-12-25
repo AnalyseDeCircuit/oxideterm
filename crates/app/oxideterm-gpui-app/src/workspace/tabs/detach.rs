@@ -2495,6 +2495,7 @@ mod tests {
                             shell_id: None,
                             cwd: None,
                             pre_connect_command: None,
+                            terminal: Default::default(),
                         },
                     )
                     .expect("saved local profile fixture");

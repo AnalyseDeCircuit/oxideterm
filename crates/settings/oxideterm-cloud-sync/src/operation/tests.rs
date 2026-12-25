@@ -619,6 +619,7 @@ fn local_profile_cloud_merge_and_selection_preserve_independent_edits() {
         shell_id: Some("zsh".into()),
         cwd: Some("~/base".into()),
         pre_connect_command: None,
+        terminal: Default::default(),
         created_at: now,
         updated_at: now,
         last_used_at: None,

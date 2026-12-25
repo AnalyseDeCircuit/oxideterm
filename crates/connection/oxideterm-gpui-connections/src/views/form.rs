@@ -42,8 +42,9 @@ use super::{
 use crate::entity::ConnectionFlowEntity;
 use crate::form_model::{
     ConnectionTerminalBackspaceSequence, ConnectionTerminalDeleteSequence,
-    ConnectionTerminalEncoding, ConnectionX11ForwardingMode, MoshIpFamily, MoshPredictionMode,
-    SavedUpstreamProxyProtocol, StandaloneSftpTransferMode,
+    ConnectionTerminalEmulationMode, ConnectionTerminalEncoding, ConnectionX11ForwardingMode,
+    DEFAULT_TERMINAL_TYPE, MoshIpFamily, MoshPredictionMode, SavedUpstreamProxyProtocol,
+    StandaloneSftpTransferMode, TERMINAL_TYPE_PRESETS, is_valid_terminal_type,
 };
 #[cfg(not(target_family = "wasm"))]
 use crate::form_state::ContainerFormLaunchMode;

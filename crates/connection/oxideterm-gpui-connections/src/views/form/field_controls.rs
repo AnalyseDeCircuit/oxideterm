@@ -2116,7 +2116,9 @@ impl ConnectionFormView {
                     | NewConnectionSelect::SerialStopBits
                     | NewConnectionSelect::SerialParity
                     | NewConnectionSelect::SerialFlowControl
+                    | NewConnectionSelect::SshTerm
                     | NewConnectionSelect::TerminalEncoding
+                    | NewConnectionSelect::TerminalEmulationMode
                     | NewConnectionSelect::TerminalBackspaceSequence
                     | NewConnectionSelect::TerminalDeleteSequence
                     | NewConnectionSelect::TelnetInputLineEnding
@@ -3688,6 +3690,9 @@ impl ConnectionFormView {
             || !form.color.trim().is_empty()
             || !form.icon_background_color.trim().is_empty();
         let selected_shell_id = form.local_shell_id.as_deref();
+        if active_drawer == Some(ConnectionFormDrawer::Terminal) {
+            return self.render_connection_terminal_options(layout.narrow_content, cx);
+        }
         if active_drawer == Some(ConnectionFormDrawer::Notes) {
             return div()
                 .flex()
@@ -3806,6 +3811,28 @@ impl ConnectionFormView {
             ))
             .child(self.form_hairline())
             .child(self.render_connection_pre_connect_command(cx))
+            .child(self.form_hairline())
+            .child({
+                let terminal_custom = self
+                    .connection_form_state(cx)
+                    .form
+                    .as_ref()
+                    .is_some_and(|form| !form.terminal.inherits_application_defaults());
+                let terminal_summary = if terminal_custom {
+                    self.i18n.t("ssh.form.ssh_algorithms_custom")
+                } else {
+                    self.i18n.t("ssh.form.ssh_algorithms_default")
+                };
+                self.render_connection_disclosure_row(
+                    "local-summary-Terminal",
+                    LucideIcon::Terminal,
+                    self.i18n.t("ssh.form.terminal_options"),
+                    terminal_summary,
+                    terminal_custom,
+                    ConnectionFormDrawer::Terminal,
+                    cx,
+                )
+            })
             .child(self.form_hairline())
             .child(self.render_connection_disclosure_row(
                 "local-summary-Notes",
@@ -8564,14 +8591,27 @@ impl ConnectionFormView {
     ) -> AnyElement {
         // Saved host controls are optional overrides so application defaults
         // continue to govern legacy records and temporary local terminals.
-        let Some(terminal) = self
-            .connection_form_state(cx)
-            .form
-            .as_ref()
-            .map(|form| form.terminal.clone())
+        let Some((transport, terminal, terminal_term_custom)) =
+            self.connection_form_state(cx).form.as_ref().map(|form| {
+                (
+                    form.transport,
+                    form.terminal.clone(),
+                    form.terminal_term_custom,
+                )
+            })
         else {
             return div().into_any_element();
         };
+        let supports_term_type = match transport {
+            NewConnectionTransport::Ssh
+            | NewConnectionTransport::LocalTerminal
+            | NewConnectionTransport::Telnet
+            | NewConnectionTransport::Et => true,
+            #[cfg(not(target_family = "wasm"))]
+            NewConnectionTransport::Container => true,
+            _ => false,
+        };
+        let supports_emulation_mode = transport != NewConnectionTransport::Mosh;
         let telnet_line_endings = self
             .connection_form_state(cx)
             .form
@@ -8723,18 +8763,75 @@ impl ConnectionFormView {
                 .t("settings_view.terminal.bell_style_header_strip"),
         };
 
-        let mut controls: Vec<AnyElement> = vec![
-            form_field(
+        let term_trimmed = terminal
+            .term_type
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let custom_term_open = supports_term_type
+            && (terminal_term_custom
+                || term_trimmed.is_some_and(|value| !TERMINAL_TYPE_PRESETS.contains(&value)));
+        let term_select_label = if custom_term_open {
+            self.i18n.t("ssh.form.term_type_custom_option")
+        } else if let Some(value) = term_trimmed {
+            value.to_string()
+        } else {
+            inherited_label(DEFAULT_TERMINAL_TYPE)
+        };
+        let emulation_mode_label = match terminal.emulation_mode {
+            None => inherited_label(&self.i18n.t("ssh.form.emulation_mode_auto")),
+            Some(ConnectionTerminalEmulationMode::Xterm) => {
+                self.i18n.t("ssh.form.emulation_mode_xterm")
+            }
+            Some(ConnectionTerminalEmulationMode::Vt220) => {
+                self.i18n.t("ssh.form.emulation_mode_vt220")
+            }
+            Some(ConnectionTerminalEmulationMode::Vt100) => {
+                self.i18n.t("ssh.form.emulation_mode_vt100")
+            }
+            Some(ConnectionTerminalEmulationMode::Vt52) => {
+                self.i18n.t("ssh.form.emulation_mode_vt52")
+            }
+        };
+
+        let mut controls: Vec<AnyElement> = vec![form_field(
+            &self.tokens,
+            self.i18n.t("settings_view.terminal.encoding"),
+            self.render_new_connection_select_control(
+                NewConnectionSelect::TerminalEncoding,
+                encoding_label,
+                false,
+                false,
+                cx,
+            ),
+        )];
+        if supports_term_type {
+            controls.push(form_field(
                 &self.tokens,
-                self.i18n.t("settings_view.terminal.encoding"),
+                self.i18n.t("ssh.form.term_type"),
                 self.render_new_connection_select_control(
-                    NewConnectionSelect::TerminalEncoding,
-                    encoding_label,
+                    NewConnectionSelect::SshTerm,
+                    term_select_label,
                     false,
                     false,
                     cx,
                 ),
-            ),
+            ));
+        }
+        if supports_emulation_mode {
+            controls.push(form_field(
+                &self.tokens,
+                self.i18n.t("ssh.form.emulation_mode"),
+                self.render_new_connection_select_control(
+                    NewConnectionSelect::TerminalEmulationMode,
+                    emulation_mode_label,
+                    false,
+                    false,
+                    cx,
+                ),
+            ));
+        }
+        controls.extend([
             form_field(
                 &self.tokens,
                 self.i18n.t("settings_view.terminal.backspace_sequence"),
@@ -8757,7 +8854,7 @@ impl ConnectionFormView {
                     cx,
                 ),
             ),
-        ];
+        ]);
         if let Some((input, output)) = telnet_line_endings {
             for (select, label, value) in [
                 (
@@ -8921,6 +9018,38 @@ impl ConnectionFormView {
                         }),
                 );
             }
+        }
+        if custom_term_open {
+            let raw_term = terminal.term_type.as_deref().unwrap_or("");
+            let trimmed = raw_term.trim();
+            let invalid = !trimmed.is_empty() && !is_valid_terminal_type(trimmed);
+            let mut custom_block =
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(self.render_connection_field(
+                        self.i18n.t("ssh.form.term_type_custom"),
+                        raw_term,
+                        DEFAULT_TERMINAL_TYPE.into(),
+                        NewConnectionField::SshTerm,
+                        false,
+                        cx,
+                    ));
+            if invalid {
+                custom_block = custom_block.child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(rgb(self.tokens.ui.error))
+                        .child(self.i18n.t("ssh.form.term_type_invalid")),
+                );
+            }
+            grid = grid.child(custom_block);
+        }
+        if supports_term_type && term_trimmed == Some("oxideterm") {
+            grid = grid.child(
+                self.render_connection_hint(self.i18n.t("ssh.form.term_type_oxideterm_hint")),
+            );
         }
         if let Some(row) = ble_local_echo_row {
             grid = grid.child(self.form_hairline()).child(row);
@@ -9884,6 +10013,51 @@ impl ConnectionFormView {
             SerialDisplayMode::Hex => "terminal.serial_control.hex_mode",
             SerialDisplayMode::Mixed => "terminal.serial_control.mixed_mode",
         })
+    }
+
+    pub(super) fn select_terminal_term(&mut self, term: Option<&str>, cx: &mut Context<Self>) {
+        self.update_connection_form_state(cx, |state| {
+            if let Some(form) = state.form.as_mut() {
+                form.terminal_term_custom = false;
+                form.terminal.term_type = term.map(str::to_owned);
+                form.field_focused = false;
+                clear_connection_selection(form);
+                form.error = None;
+            }
+        });
+        self.request(FormAction::ClearComposition, None, cx);
+        cx.notify();
+    }
+
+    pub(super) fn select_custom_terminal_term(&mut self, cx: &mut Context<Self>) {
+        self.update_connection_form_state(cx, |state| {
+            if let Some(form) = state.form.as_mut() {
+                form.terminal_term_custom = true;
+                form.focused_field = NewConnectionField::SshTerm;
+                form.field_focused = true;
+                clear_connection_selection(form);
+                form.error = None;
+            }
+        });
+        self.request(FormAction::ClearComposition, None, cx);
+        cx.notify();
+    }
+
+    pub(super) fn set_new_connection_terminal_emulation_mode(
+        &mut self,
+        mode: Option<ConnectionTerminalEmulationMode>,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_connection_form_state(cx, |state| {
+            if let Some(form) = state.form.as_mut() {
+                form.terminal.emulation_mode = mode;
+                form.field_focused = false;
+                clear_connection_selection(form);
+                form.error = None;
+            }
+        });
+        self.request(FormAction::ClearComposition, None, cx);
+        cx.notify();
     }
 
     pub(super) fn set_new_connection_terminal_encoding(

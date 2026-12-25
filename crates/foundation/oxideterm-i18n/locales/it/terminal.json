@@ -751,7 +751,11 @@
       "section_rules": "Regole",
       "timestamps": "Timestamp per riga",
       "long_line": "Vista righe lunghe",
-      "back": "Indietro"
+      "back": "Indietro",
+      "emulation_submenu": "Modalità terminale",
+      "emulation_live_section": "Emulazione locale (immediata)",
+      "term_reconnect_section": "TERM (alla riconnessione)",
+      "term_reconnect_apply": "Riconnetti per applicare TERM"
     },
     "encoding_hint": {
       "detected": "Output non UTF-8 rilevato"

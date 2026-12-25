@@ -436,7 +436,7 @@ impl ConnectionFlowEntity {
                 terminal_options: SshTerminalConnectionOptions {
                     preflight_attempt_id: None,
                     origin,
-                    terminal: connection.options.terminal.clone(),
+                    terminal: connection.options.ssh_terminal(),
                     dedicated_new_terminal_connection: connection
                         .options
                         .dedicated_new_terminal_connection,
@@ -842,6 +842,7 @@ impl ConnectionFlowEntity {
                 pod_container,
                 user: is_docker_engine.then_some(user).flatten(),
                 working_dir: is_docker_engine.then_some(working_dir).flatten(),
+                term_type: terminal_options.term_type.clone(),
                 launch,
             },
             terminal_options,
@@ -1615,6 +1616,7 @@ pub fn prepare_telnet_form(
             input: terminal_serial_line_ending_from_profile(form.telnet_input_line_ending),
             output: terminal_serial_line_ending_from_profile(form.telnet_output_line_ending),
         },
+        term_type: form.terminal.term_type.clone(),
     };
     let terminal_options = form.terminal.clone();
     form.pending = true;

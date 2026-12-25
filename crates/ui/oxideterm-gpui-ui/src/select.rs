@@ -306,7 +306,9 @@ pub enum SelectAnchorId {
     NewConnectionSerialStopBits,
     NewConnectionSerialParity,
     NewConnectionSerialFlowControl,
+    NewConnectionSshTerm,
     NewConnectionTerminalEncoding,
+    NewConnectionTerminalEmulationMode,
     NewConnectionTerminalBackspaceSequence,
     NewConnectionTerminalDeleteSequence,
     NewConnectionTelnetInputLineEnding,
@@ -487,7 +489,9 @@ impl SelectAnchorId {
                 | Self::NewConnectionSerialStopBits
                 | Self::NewConnectionSerialParity
                 | Self::NewConnectionSerialFlowControl
+                | Self::NewConnectionSshTerm
                 | Self::NewConnectionTerminalEncoding
+                | Self::NewConnectionTerminalEmulationMode
                 | Self::NewConnectionTerminalBackspaceSequence
                 | Self::NewConnectionTerminalDeleteSequence
                 | Self::NewConnectionTelnetInputLineEnding

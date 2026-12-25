@@ -473,6 +473,7 @@ mod tests {
                         pod_container: None,
                         user: None,
                         working_dir: None,
+                        term_type: None,
                         launch: oxideterm_docker::ContainerLaunchMode::Shell { shell: None },
                     },
                     Default::default(),

@@ -240,6 +240,7 @@ pub enum NewConnectionField {
     StandaloneSftpSecondaryUpstreamProxyNoProxy,
     StandaloneSftpSecondaryUpstreamProxyUsername,
     StandaloneSftpSecondaryUpstreamProxyPassword,
+    SshTerm,
     PostConnectCommand,
     #[cfg(not(target_family = "wasm"))]
     LoginExpect,
@@ -986,6 +987,8 @@ pub struct NewConnectionForm {
     pub telnet_profile_id: Option<String>,
     pub telnet_input_line_ending: form_model::SerialLineEnding,
     pub telnet_output_line_ending: form_model::SerialLineEnding,
+    /// Keeps the custom TERM text field open when the user chooses "Custom..." or edits a non-preset value.
+    pub terminal_term_custom: bool,
     pub ftp_profile_id: Option<String>,
     pub ftp_tls: bool,
     pub ftp_passive_mode: form_model::FtpPassiveMode,
@@ -1723,6 +1726,7 @@ impl Default for NewConnectionForm {
             telnet_profile_id: None,
             telnet_input_line_ending: Default::default(),
             telnet_output_line_ending: Default::default(),
+            terminal_term_custom: false,
             ftp_profile_id: None,
             ftp_tls: true,
             ftp_passive_mode: Default::default(),

@@ -279,8 +279,28 @@ pub enum ConnectionTerminalBellPolicy {
     HeaderStrip,
 }
 
+pub const DEFAULT_TERMINAL_TYPE: &str = "xterm-256color";
+
+pub fn is_valid_terminal_type(term: &str) -> bool {
+    !term.is_empty()
+        && term.len() <= 128
+        && term
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"+._-".contains(&b))
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConnectionTerminalEmulationMode {
+    Xterm,
+    Vt220,
+    Vt100,
+    Vt52,
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ConnectionTerminalOptions {
+    pub term_type: Option<String>,
+    pub emulation_mode: Option<ConnectionTerminalEmulationMode>,
     pub encoding: Option<ConnectionTerminalEncoding>,
     pub backspace_sequence: Option<ConnectionTerminalBackspaceSequence>,
     pub delete_sequence: Option<ConnectionTerminalDeleteSequence>,

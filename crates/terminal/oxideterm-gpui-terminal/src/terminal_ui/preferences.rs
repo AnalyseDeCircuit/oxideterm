@@ -152,7 +152,9 @@ impl TerminalUiPreferences {
             command_marks_heuristic_detection: terminal.command_marks.heuristic_detection,
             command_marks_show_hover_actions: terminal.command_marks.show_hover_actions,
             command_history: SharedTerminalCommandHistory::default(),
-            terminal_encoding: terminal_encoding,
+            terminal_encoding,
+            emulation_mode: oxideterm_terminal::TerminalEmulationMode::Auto,
+            term_type: None,
             show_performance_overlay: terminal.show_fps_overlay,
             performance_overlay_labels: TerminalPerformanceOverlayLabels {
                 tier_boost: i18n.t("terminal.performance_overlay.tier_boost"),

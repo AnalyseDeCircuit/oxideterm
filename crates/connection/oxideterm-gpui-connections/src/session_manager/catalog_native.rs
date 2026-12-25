@@ -85,6 +85,7 @@ pub fn prepare_saved_console_launch(
                     line_endings: terminal_telnet_line_endings_from_profile(profile),
                     host: profile.host.clone(),
                     port: profile.port,
+                    term_type: profile.terminal.term_type.clone(),
                 },
                 proxy: profile.upstream_proxy.clone(),
                 terminal: profile.terminal.clone(),

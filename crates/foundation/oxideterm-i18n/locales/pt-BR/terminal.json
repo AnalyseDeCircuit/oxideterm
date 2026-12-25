@@ -751,7 +751,11 @@
       "section_rules": "Regras",
       "timestamps": "Carimbo de hora por linha",
       "long_line": "Modo linha longa",
-      "back": "Voltar"
+      "back": "Voltar",
+      "emulation_submenu": "Modo do terminal",
+      "emulation_live_section": "Emulação local (imediata)",
+      "term_reconnect_section": "TERM (na próxima reconexão)",
+      "term_reconnect_apply": "Reconectar para aplicar TERM"
     },
     "encoding_hint": {
       "detected": "Saída não UTF-8 detectada"

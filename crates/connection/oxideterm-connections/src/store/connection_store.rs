@@ -422,6 +422,9 @@ impl ConnectionStore {
                 options.login_actions = None;
             }
             options.terminal = request.terminal;
+            if let Some(term) = options.terminal.term_type.take() {
+                options.term_type = normalize_terminal_type(Some(&term));
+            }
             let (auth, auth_secret) =
                 self.materialize_auth_with_runtime_secret(request.auth, existing_auth.as_ref())?;
             let (proxy_chain, proxy_chain_secrets) =
@@ -1595,6 +1598,7 @@ impl ConnectionStore {
                 profile.output_line_ending = line_ending;
             }
             profile.terminal = request.terminal;
+            profile.terminal.normalize();
             profile.pre_connect_command = normalize_optional_text(request.pre_connect_command);
             profile.connect_on_open = request.connect_on_open.unwrap_or(false);
             if !self
@@ -1760,6 +1764,7 @@ impl ConnectionStore {
             profile.working_dir = normalize_optional_text(request.working_dir);
             profile.launch = request.launch;
             profile.terminal = request.terminal;
+            profile.terminal.normalize();
             if !self
                 .data
                 .container_profiles
@@ -2022,6 +2027,7 @@ impl ConnectionStore {
             )?;
             let next_proxy_ids = collect_keychain_ids_for_upstream_proxy(&profile.upstream_proxy);
             profile.terminal = request.terminal;
+            profile.terminal.normalize();
             profile.pre_connect_command = normalize_optional_text(request.pre_connect_command);
             profile.connect_on_open = request.connect_on_open.unwrap_or(false);
             if !self
@@ -2619,6 +2625,7 @@ impl ConnectionStore {
             profile.legacy_ssh_compatibility = request.legacy_ssh_compatibility;
             profile.ssh_algorithms = request.ssh_algorithms;
             profile.terminal = request.terminal;
+            profile.terminal.normalize();
             profile.pre_connect_command = normalize_optional_text(request.pre_connect_command);
             profile.post_connect_command = normalize_optional_text(request.post_connect_command);
             profile.default_project_directory =

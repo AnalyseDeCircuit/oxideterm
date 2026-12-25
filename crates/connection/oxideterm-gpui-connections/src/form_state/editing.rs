@@ -209,6 +209,7 @@ pub fn current_connection_field_mut(form: &mut NewConnectionForm) -> &mut String
         NewConnectionField::StandaloneSftpSecondaryUpstreamProxyPassword => {
             &mut form.standalone_sftp_secondary.upstream_proxy_password
         }
+        NewConnectionField::SshTerm => form.terminal.term_type.get_or_insert_default(),
         NewConnectionField::PostConnectCommand => &mut form.post_connect_command,
         #[cfg(not(target_family = "wasm"))]
         NewConnectionField::LoginExpect => &mut form.login_editor.current_mut().expect,
@@ -419,6 +420,7 @@ pub fn current_connection_field(form: &NewConnectionForm) -> &str {
         NewConnectionField::StandaloneSftpSecondaryUpstreamProxyPassword => {
             &form.standalone_sftp_secondary.upstream_proxy_password
         }
+        NewConnectionField::SshTerm => form.terminal.term_type.as_deref().unwrap_or(""),
         NewConnectionField::PostConnectCommand => &form.post_connect_command,
         #[cfg(not(target_family = "wasm"))]
         NewConnectionField::LoginExpect => &form.login_editor.current().expect,

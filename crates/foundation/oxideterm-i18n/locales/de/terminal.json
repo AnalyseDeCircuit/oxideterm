@@ -751,7 +751,11 @@
       "section_rules": "Regeln",
       "timestamps": "Zeilenzeitstempel",
       "long_line": "Langzeilenansicht",
-      "back": "Zurück"
+      "back": "Zurück",
+      "emulation_submenu": "Terminalmodus",
+      "emulation_live_section": "Lokale Emulation (sofort)",
+      "term_reconnect_section": "TERM (beim nächsten Verbinden)",
+      "term_reconnect_apply": "Neu verbinden, um TERM anzuwenden"
     },
     "encoding_hint": {
       "detected": "Nicht-UTF-8-Ausgabe erkannt"

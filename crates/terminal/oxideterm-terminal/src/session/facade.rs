@@ -27,6 +27,8 @@ pub struct TelnetSessionConfig {
     pub pre_connect_command: Option<String>,
     #[serde(default)]
     pub line_endings: TelnetLineEndings,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub term_type: Option<String>,
 }
 
 /// One-shot URI credentials consumed by the Telnet worker and never persisted.

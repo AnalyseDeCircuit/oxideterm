@@ -188,6 +188,7 @@ pub fn container_launch_config_from_profile(
         pod_container: profile.pod_container.clone(),
         user: profile.user.clone(),
         working_dir: profile.working_dir.clone(),
+        term_type: profile.terminal.term_type.clone(),
         launch: profile.launch.clone(),
     }
 }
@@ -255,6 +256,7 @@ pub async fn resolve_saved_container_launch(
         pod_container,
         user: profile.user,
         working_dir: profile.working_dir,
+        term_type: profile.terminal.term_type,
         launch: profile.launch,
     })
 }
@@ -519,6 +521,7 @@ impl StandaloneConnectionRegistry {
                                 ),
                             host: profile.host.clone(),
                             port: profile.port,
+                            term_type: profile.terminal.term_type.clone(),
                         },
                     ),
                     terminal_options: current_profile.map_or_else(
@@ -758,6 +761,7 @@ mod tests {
             pod_container: None,
             user: None,
             working_dir: None,
+            term_type: None,
             launch: oxideterm_docker::ContainerLaunchMode::Shell { shell: None },
         }
     }

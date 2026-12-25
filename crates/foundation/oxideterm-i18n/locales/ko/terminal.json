@@ -751,7 +751,11 @@
       "section_rules": "규칙",
       "timestamps": "줄 타임스탬프",
       "long_line": "긴 줄 보기",
-      "back": "뒤로"
+      "back": "뒤로",
+      "emulation_submenu": "터미널 모드",
+      "emulation_live_section": "로컬 에뮬레이션(즉시 적용)",
+      "term_reconnect_section": "TERM(다음 재연결 시 적용)",
+      "term_reconnect_apply": "재연결하여 TERM 적용"
     },
     "encoding_hint": {
       "detected": "UTF-8이 아닌 출력이 감지되었습니다"

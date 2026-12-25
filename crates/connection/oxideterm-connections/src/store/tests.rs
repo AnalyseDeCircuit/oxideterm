@@ -6137,4 +6137,78 @@ mod tests {
             .unwrap();
         assert_eq!(store.local_terminal_profiles()[0].id, "project");
     }
+
+    #[test]
+    fn terminal_term_type_and_emulation_persist_across_profiles_and_normalize_invalid() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("connections.json");
+        let mut store = ConnectionStore::load(&path).unwrap();
+
+        let local = store
+            .upsert_local_terminal_profile(SaveLocalTerminalProfileRequest {
+                name: "Legacy Local".into(),
+                terminal: ConnectionTerminalOptions {
+                    term_type: Some(" vt220 ".into()),
+                    emulation_mode: Some(ConnectionTerminalEmulationMode::Vt220),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(local.terminal.term_type.as_deref(), Some("vt220"));
+        assert_eq!(
+            local.terminal.emulation_mode,
+            Some(ConnectionTerminalEmulationMode::Vt220)
+        );
+
+        let telnet = store
+            .upsert_telnet_profile(SaveTelnetProfileRequest {
+                name: "Switch".into(),
+                host: "192.0.2.10".into(),
+                port: 23,
+                terminal: ConnectionTerminalOptions {
+                    term_type: Some("bad term\n".into()),
+                    emulation_mode: Some(ConnectionTerminalEmulationMode::Vt52),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(telnet.terminal.term_type, None);
+        assert_eq!(
+            telnet.terminal.emulation_mode,
+            Some(ConnectionTerminalEmulationMode::Vt52)
+        );
+
+        let reloaded = ConnectionStore::load(&path).unwrap();
+        assert_eq!(
+            reloaded.local_terminal_profiles()[0]
+                .terminal
+                .term_type
+                .as_deref(),
+            Some("vt220")
+        );
+        assert_eq!(
+            reloaded.local_terminal_profiles()[0].terminal.emulation_mode,
+            Some(ConnectionTerminalEmulationMode::Vt220)
+        );
+        assert_eq!(
+            reloaded.telnet_profiles()[0].terminal.emulation_mode,
+            Some(ConnectionTerminalEmulationMode::Vt52)
+        );
+        assert_eq!(reloaded.telnet_profiles()[0].terminal.term_type, None);
+
+        // Saving an SSH profile with an explicit empty term_type clears legacy options.term_type.
+        let mut ssh_req = request("ssh-term-host", SavedAuth::Agent);
+        ssh_req.terminal.term_type = Some("xterm-direct".into());
+        let ssh = store.upsert(ssh_req).unwrap();
+        assert_eq!(
+            store.get(&ssh.id).unwrap().options.term_type.as_deref(),
+            Some("xterm-direct")
+        );
+        let mut clear_req = request(&ssh.id, SavedAuth::Agent);
+        clear_req.terminal.term_type = Some(String::new());
+        store.upsert(clear_req).unwrap();
+        assert_eq!(store.get(&ssh.id).unwrap().options.term_type, None);
+    }
 }

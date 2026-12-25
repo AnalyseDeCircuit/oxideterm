@@ -751,7 +751,11 @@
       "section_rules": "规则",
       "timestamps": "行级时间戳",
       "long_line": "长行查看",
-      "back": "返回"
+      "back": "返回",
+      "emulation_submenu": "终端模式",
+      "emulation_live_section": "本地仿真模式（立即生效）",
+      "term_reconnect_section": "TERM（重连后生效）",
+      "term_reconnect_apply": "重连以应用 TERM"
     },
     "encoding_hint": {
       "detected": "检测到非 UTF-8 输出"

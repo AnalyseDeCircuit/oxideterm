@@ -233,6 +233,19 @@ async fn dial_docker_exec(
     initial_cols: u16,
     initial_rows: u16,
 ) -> Result<ContainerExecTransport, ExecAttempt> {
+    let term_env = config
+        .term_type
+        .as_deref()
+        .map(str::trim)
+        .filter(|term| {
+            !term.is_empty()
+                && term.len() <= 128
+                && term
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"+._-".contains(&b))
+        })
+        .map(|term| format!("TERM={term}"))
+        .unwrap_or_else(|| TERM_ENV.to_string());
     let options = bollard::exec::CreateExecOptions {
         attach_stdin: Some(true),
         attach_stdout: Some(true),
@@ -241,7 +254,7 @@ async fn dial_docker_exec(
         user: config.user.clone(),
         working_dir: config.working_dir.clone(),
         cmd: Some(argv.to_vec()),
-        env: Some(vec![TERM_ENV.to_string()]),
+        env: Some(vec![term_env]),
         ..Default::default()
     };
     let created = docker
@@ -1045,6 +1058,7 @@ mod tests {
             pod_container: None,
             user: None,
             working_dir: None,
+            term_type: None,
             launch: ContainerLaunchMode::Shell {
                 shell: Some("/usr/bin/zsh".into()),
             },

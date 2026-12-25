@@ -120,6 +120,7 @@ pub(crate) fn field_value(form: &NewConnectionForm, field: NewConnectionField) -
         NewConnectionField::IdentityAgent => &form.identity_agent,
         NewConnectionField::Group => &form.group,
         NewConnectionField::Notes => &form.notes,
+        NewConnectionField::SshTerm => form.terminal.term_type.as_deref().unwrap_or(""),
         NewConnectionField::PostConnectCommand => &form.post_connect_command,
         #[cfg(not(target_family = "wasm"))]
         NewConnectionField::LoginExpect => &form.login_editor.current().expect,
@@ -278,6 +279,7 @@ fn connection_field_value_mut(
         NewConnectionField::IdentityAgent => &mut form.identity_agent,
         NewConnectionField::Group => &mut form.group,
         NewConnectionField::Notes => &mut form.notes,
+        NewConnectionField::SshTerm => form.terminal.term_type.get_or_insert_default(),
         NewConnectionField::PostConnectCommand => &mut form.post_connect_command,
         #[cfg(not(target_family = "wasm"))]
         NewConnectionField::LoginExpect => &mut form.login_editor.current_mut().expect,

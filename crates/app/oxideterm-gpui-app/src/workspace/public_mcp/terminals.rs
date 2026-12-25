@@ -261,6 +261,7 @@ impl WorkspaceApp {
                         ),
                     host: profile.host,
                     port: profile.port,
+                    term_type: profile.terminal.term_type.clone(),
                 };
                 match self.create_telnet_terminal_tab_with_title(
                     config,

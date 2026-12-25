@@ -751,7 +751,11 @@
       "section_rules": "Quy tắc",
       "timestamps": "Dấu thời gian dòng",
       "long_line": "Xem dòng dài",
-      "back": "Quay lại"
+      "back": "Quay lại",
+      "emulation_submenu": "Chế độ thiết bị đầu cuối",
+      "emulation_live_section": "Giả lập cục bộ (tức thì)",
+      "term_reconnect_section": "TERM (khi kết nối lại)",
+      "term_reconnect_apply": "Kết nối lại để áp dụng TERM"
     },
     "encoding_hint": {
       "detected": "Phát hiện đầu ra không phải UTF-8"

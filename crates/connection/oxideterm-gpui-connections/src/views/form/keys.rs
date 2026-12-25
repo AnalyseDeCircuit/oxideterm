@@ -260,6 +260,7 @@ impl ConnectionFormState {
                 {
                     use NewConnectionField::*;
                     let mut fields = vec![
+                        SshTerm,
                         DefaultProjectDirectory,
                         PreConnectCommand,
                         PostConnectCommand,

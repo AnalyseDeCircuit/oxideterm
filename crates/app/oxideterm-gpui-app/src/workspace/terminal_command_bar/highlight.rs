@@ -331,6 +331,28 @@ impl WorkspaceApp {
             pane.supports_encoding_switch()
                 .then(|| pane.terminal_encoding())
         });
+        let (emulation, term_type, term_type_pending_reconnect, can_reconnect_with_term) = self
+            .active_pane(cx)
+            .map(|pane| {
+                let pane = pane.read(cx);
+                let emulation = pane
+                    .supports_emulation_switch()
+                    .then(|| pane.emulation_mode());
+                let term_type = pane
+                    .supports_term_type_override()
+                    .then(|| pane.effective_term_type().to_string());
+                let pending = pane.term_type_override_pending_reconnect();
+                let can_reconnect = term_type.is_some()
+                    && (self.active_ssh_terminal_node_id(cx).is_some()
+                        || self
+                            .active_terminal_session_id(cx)
+                            .and_then(|sid| self.standalone_connection_id_for_terminal_session(sid))
+                            .is_some()
+                        || pane.session_kind()
+                            == oxideterm_terminal::TerminalSessionKind::LocalPty);
+                (emulation, term_type, pending, can_reconnect)
+            })
+            .unwrap_or((None, None, false, false));
         let workspace = cx.weak_entity();
         OptionsMenu {
             tokens: self.tokens,
@@ -346,6 +368,10 @@ impl WorkspaceApp {
             timestamps: !highlight && self.active_terminal_timestamps_enabled(cx),
             long_line: !highlight && self.active_terminal_long_line_view_enabled(cx),
             encoding: (!highlight).then_some(encoding).flatten(),
+            emulation: (!highlight).then_some(emulation).flatten(),
+            term_type: (!highlight).then_some(term_type).flatten(),
+            term_type_pending_reconnect: !highlight && term_type_pending_reconnect,
+            can_reconnect_with_term: !highlight && can_reconnect_with_term,
             remote: !highlight && self.active_ssh_terminal_node_id(cx).is_some(),
             pending: !highlight && self.remote_shell_integration_pending(cx),
             saved: highlight && self.active_terminal_saved_profile_id(cx).is_some(),
@@ -379,6 +405,25 @@ impl WorkspaceApp {
                 }
                 cx.notify();
             }
+            OptionsAction::Emulation(mode) => {
+                if let Some(pane) = self.active_pane(cx) {
+                    pane.update(cx, |pane, cx| pane.set_session_emulation_mode(mode, cx));
+                }
+                cx.notify();
+            }
+            OptionsAction::TermType(term_type) => {
+                if let Some(pane) = self.active_pane(cx) {
+                    pane.update(cx, |pane, cx| {
+                        pane.set_session_term_type_override(term_type, cx)
+                    });
+                }
+                cx.notify();
+            }
+            OptionsAction::ReconnectWithTerm => {
+                self.dismiss_terminal_highlight_popover();
+                self.reconnect_active_terminal_with_term(window, cx);
+                cx.notify();
+            }
             OptionsAction::Page(page) => {
                 self.terminal_options.page = page;
                 cx.notify();
@@ -410,6 +455,91 @@ impl WorkspaceApp {
                     });
                 }
                 cx.notify();
+            }
+        }
+    }
+
+    fn reconnect_active_terminal_with_term(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pane) = self.active_pane(cx) else {
+            return;
+        };
+        let Some(session_id) = self.active_terminal_session_id(cx) else {
+            return;
+        };
+        let (session_kind, term_override, effective_term, emulation_mode) = {
+            let p = pane.read(cx);
+            (
+                p.session_kind(),
+                p.session_term_type_override()
+                    .map(|opt| opt.map(str::to_owned)),
+                p.effective_term_type().to_owned(),
+                p.emulation_mode(),
+            )
+        };
+        if let Some(node_id) = self.active_ssh_terminal_node_id(cx) {
+            self.reconnect_ssh_terminal_session_for_term_override(session_id, &node_id, cx);
+            return;
+        }
+        if let Some(connection_id) = self.standalone_connection_id_for_terminal_session(session_id)
+        {
+            self.reconnect_standalone_connection_with_term_override(
+                &connection_id,
+                term_override.flatten(),
+                window,
+                cx,
+            );
+            return;
+        }
+        if session_kind == oxideterm_terminal::TerminalSessionKind::LocalPty {
+            let source_instance = self
+                .tab_host
+                .read(cx)
+                .local_sessions
+                .get(&session_id)
+                .cloned();
+            let mut config = self.local_terminal_config();
+            if let Some(instance) = &source_instance {
+                config.shell = instance.shell.clone();
+                config.cwd = instance.cwd.clone();
+                config.remove_env = instance.remove_env.clone();
+            }
+            config
+                .env
+                .insert("TERM".to_string(), effective_term.clone());
+            let title = source_instance
+                .as_ref()
+                .map(|instance| instance.title.clone())
+                .unwrap_or_else(|| self.local_terminal_tab_title());
+            let mut terminal_options = oxideterm_connections::ConnectionTerminalOptions::default();
+            terminal_options.term_type = Some(effective_term);
+            terminal_options.emulation_mode = match emulation_mode {
+                oxideterm_terminal::TerminalEmulationMode::Auto => None,
+                oxideterm_terminal::TerminalEmulationMode::Xterm => {
+                    Some(oxideterm_connections::ConnectionTerminalEmulationMode::Xterm)
+                }
+                oxideterm_terminal::TerminalEmulationMode::Vt220 => {
+                    Some(oxideterm_connections::ConnectionTerminalEmulationMode::Vt220)
+                }
+                oxideterm_terminal::TerminalEmulationMode::Vt100 => {
+                    Some(oxideterm_connections::ConnectionTerminalEmulationMode::Vt100)
+                }
+                oxideterm_terminal::TerminalEmulationMode::Vt52 => {
+                    Some(oxideterm_connections::ConnectionTerminalEmulationMode::Vt52)
+                }
+            };
+            if self
+                .create_local_terminal_tab_with_terminal_options(
+                    config,
+                    title,
+                    Some(terminal_options),
+                    window,
+                    cx,
+                )
+                .is_ok()
+            {
+                pane.update(cx, |pane, cx| {
+                    pane.clear_term_type_override_pending_reconnect(cx);
+                });
             }
         }
     }

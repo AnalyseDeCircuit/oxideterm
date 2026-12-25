@@ -185,6 +185,9 @@ pub struct ContainerConnectionConfig {
     /// Docker/Podman only: optional working directory (`-w`, e.g. `/app`) for exec.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub working_dir: Option<String>,
+    /// Optional TERM environment variable value requested for interactive container exec.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub term_type: Option<String>,
     pub launch: ContainerLaunchMode,
 }
 
@@ -362,6 +365,7 @@ mod tests {
                 pod_container: (index == 1).then(|| "sidecar".to_string()),
                 user: (index == 0).then(|| "root".to_string()),
                 working_dir: (index == 0).then(|| "/app".to_string()),
+                term_type: None,
                 launch: mode.clone(),
             };
             let encoded = serde_json::to_string(&config).unwrap();

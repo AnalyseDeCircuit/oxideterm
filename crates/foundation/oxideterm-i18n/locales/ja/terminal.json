@@ -751,7 +751,11 @@
       "section_rules": "ルール",
       "timestamps": "行タイムスタンプ",
       "long_line": "長行表示",
-      "back": "戻る"
+      "back": "戻る",
+      "emulation_submenu": "端末モード",
+      "emulation_live_section": "ローカルエミュレーション（即時反映）",
+      "term_reconnect_section": "TERM（次回再接続時に反映）",
+      "term_reconnect_apply": "再接続して TERM を適用"
     },
     "encoding_hint": {
       "detected": "非 UTF-8 の出力を検出しました"

@@ -216,7 +216,7 @@ pub fn form_from_saved_connection(
         form.agent_forwarding = false;
         form.x11_forwarding = ConnectionX11ForwardingOptions::default();
     }
-    form.terminal = conn.options.terminal.clone();
+    form.terminal = conn.options.ssh_terminal();
     // Every saved-connection form receives the complete non-secret route so
     // edit, duplicate, prompt, and SSH-config entry points cannot diverge.
     form.proxy_hops = conn
@@ -522,6 +522,7 @@ pub fn save_request_from_form_with_proxy_hop_prefix(
             form,
             proxy_hop_prefix,
             persist_password_draft,
+            id.is_some(),
         ),
         id,
         None,
@@ -539,7 +540,12 @@ pub fn save_request_from_form_with_existing_auth(
     validate_save_form_non_secret(form, &[])?;
     let persist_password_draft = form.password_loaded && !form.password_from_store;
     let mut request = save_request_from_draft(
-        connection_draft_from_form_with_proxy_hop_prefix(form, &mut [], persist_password_draft),
+        connection_draft_from_form_with_proxy_hop_prefix(
+            form,
+            &mut [],
+            persist_password_draft,
+            id.is_some(),
+        ),
         id,
         existing_auth,
     )?;
@@ -594,6 +600,7 @@ fn connection_draft_from_form_with_proxy_hop_prefix(
     form: &mut NewConnectionForm,
     proxy_hop_prefix: &mut [NewConnectionProxyHop],
     persist_password_draft: bool,
+    editing: bool,
 ) -> ConnectionDraft {
     ConnectionDraft {
         totp_credential_id: form.totp_credential_id.clone(),
@@ -637,7 +644,15 @@ fn connection_draft_from_form_with_proxy_hop_prefix(
         post_connect_command: form.post_connect_command.clone(),
         default_project_directory: form.normalized_project_directory(),
         pre_connect_command: form.pre_connect_command.clone(),
-        terminal: form.terminal.clone(),
+        terminal: {
+            let mut terminal = form.terminal.clone();
+            // When editing an existing SSH profile, an explicit reset back to Default
+            // sends an empty marker so ConnectionStore clears legacy `options.term_type`.
+            if editing && terminal.term_type.is_none() {
+                terminal.term_type = Some(String::new());
+            }
+            terminal
+        },
     }
 }
 

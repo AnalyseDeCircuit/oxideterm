@@ -321,9 +321,33 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(TerminalSessionId, SharedTerminalSession)> {
+        self.create_local_terminal_tab_with_terminal_options(
+            terminal_config,
+            title,
+            None,
+            window,
+            cx,
+        )
+    }
+
+    pub(in crate::workspace) fn create_local_terminal_tab_with_terminal_options(
+        &mut self,
+        terminal_config: LocalPtyConfig,
+        title: String,
+        terminal_options: Option<oxideterm_connections::ConnectionTerminalOptions>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(TerminalSessionId, SharedTerminalSession)> {
         let instance =
             super::super::local_sessions::LocalTerminalInstance::new(&terminal_config, title);
-        self.create_terminal_tab_for_pty(terminal_config, instance, None, window, cx)
+        self.create_terminal_tab_for_pty_with_options(
+            terminal_config,
+            instance,
+            terminal_options,
+            None,
+            window,
+            cx,
+        )
     }
 
     pub(in crate::workspace) fn create_discovery_terminal_tab(
@@ -585,13 +609,48 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(TerminalSessionId, SharedTerminalSession)> {
+        self.create_terminal_tab_for_pty_with_options(
+            terminal_config,
+            instance,
+            None,
+            group,
+            window,
+            cx,
+        )
+    }
+
+    fn create_terminal_tab_for_pty_with_options(
+        &mut self,
+        terminal_config: LocalPtyConfig,
+        instance: super::super::local_sessions::LocalTerminalInstance,
+        terminal_options: Option<oxideterm_connections::ConnectionTerminalOptions>,
+        group: Option<bool>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(TerminalSessionId, SharedTerminalSession)> {
         // Shell Launcher selections must use the same tab and pane lifecycle as
         // the default-shell shortcut; only the PTY configuration differs.
         let tab_id = self.alloc_tab_id(cx);
         let pane_id = self.alloc_pane_id(cx);
         let session_id = self.alloc_session_id(cx);
-        let preference_overrides =
+        let shell_overrides =
             self.terminal_preference_overrides_for_local_shell(terminal_config.shell.as_ref());
+        let preference_overrides = if let Some(options) = terminal_options {
+            let mut overrides =
+                oxideterm_gpui_terminal_tools::launch::terminal_preference_overrides(
+                    options,
+                    &self.settings_store.settings().terminal,
+                );
+            overrides.semantic_shell = shell_overrides.semantic_shell;
+            overrides.local_shell_id = shell_overrides.local_shell_id;
+            if overrides.semantic_scheme.is_none() {
+                overrides.semantic_scheme = shell_overrides.semantic_scheme;
+                overrides.semantic_scheme_id = shell_overrides.semantic_scheme_id;
+            }
+            overrides
+        } else {
+            shell_overrides
+        };
         let mut preferences =
             self.prepare_terminal_preferences_for_tab_kind(&TabKind::LocalTerminal, cx);
         preference_overrides.apply_to(&mut preferences);
@@ -1517,6 +1576,7 @@ impl WorkspaceApp {
             line_endings: Default::default(),
             host: launch.host,
             port: launch.port,
+            term_type: None,
         };
         let login = launch.username.map(|username| {
             // URI user information is consumed by the Telnet worker and never enters the store.
@@ -1788,6 +1848,14 @@ impl WorkspaceApp {
                 &self.i18n,
                 session_id,
             )?
+            .with_terminal_type(self.ssh_nodes.get(node_id).and_then(|node| {
+                // Restored and expanded routes can precede loading the node's UI policy.
+                node.terminal_options.term_type.clone().or_else(|| {
+                    self.connection_store
+                        .get(node.saved_connection_id.as_deref()?)
+                        .and_then(|saved| saved.options.term_type.clone())
+                })
+            }))
             .with_post_connect_command(post_connect_command)
             .with_default_project_directory(
                 working_directory_override

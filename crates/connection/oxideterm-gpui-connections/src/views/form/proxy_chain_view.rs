@@ -572,6 +572,122 @@ impl ConnectionFormView {
                     ));
                 }
             }
+            NewConnectionSelect::SshTerm => {
+                let (selected_term, custom_open) = self
+                    .connection_form_state(cx)
+                    .form
+                    .as_ref()
+                    .map(|form| {
+                        let trimmed = form
+                            .terminal
+                            .term_type
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned);
+                        let is_custom = form.terminal_term_custom
+                            || trimmed
+                                .as_deref()
+                                .is_some_and(|s| !TERMINAL_TYPE_PRESETS.contains(&s));
+                        (trimmed, is_custom)
+                    })
+                    .unwrap_or((None, false));
+                let default_label = self
+                    .i18n
+                    .t("ssh.form.terminal_use_application_default")
+                    .replace("{{value}}", DEFAULT_TERMINAL_TYPE);
+                popup = popup.child(select_option_action(
+                    select_option(
+                        &self.tokens,
+                        default_label,
+                        !custom_open && selected_term.is_none(),
+                    ),
+                    false,
+                    false,
+                    cx.listener(|this, _event, _window, cx| {
+                        this.close_new_connection_select(cx);
+                        this.select_terminal_term(None, cx);
+                        cx.stop_propagation();
+                    }),
+                ));
+                for &term in TERMINAL_TYPE_PRESETS {
+                    let is_selected = !custom_open && selected_term.as_deref() == Some(term);
+                    popup = popup.child(select_option_action(
+                        select_option(&self.tokens, term.to_string(), is_selected),
+                        false,
+                        false,
+                        cx.listener(move |this, _event, _window, cx| {
+                            this.close_new_connection_select(cx);
+                            this.select_terminal_term(Some(term), cx);
+                            cx.stop_propagation();
+                        }),
+                    ));
+                }
+                popup = popup.child(select_option_action(
+                    select_option(
+                        &self.tokens,
+                        self.i18n.t("ssh.form.term_type_custom_option"),
+                        custom_open,
+                    ),
+                    false,
+                    false,
+                    cx.listener(|this, _event, _window, cx| {
+                        this.close_new_connection_select(cx);
+                        this.select_custom_terminal_term(cx);
+                        cx.stop_propagation();
+                    }),
+                ));
+            }
+            NewConnectionSelect::TerminalEmulationMode => {
+                let selected = self
+                    .connection_form_state(cx)
+                    .form
+                    .as_ref()
+                    .and_then(|form| form.terminal.emulation_mode);
+                let default_label = self
+                    .i18n
+                    .t("ssh.form.terminal_use_application_default")
+                    .replace("{{value}}", &self.i18n.t("ssh.form.emulation_mode_auto"));
+                popup = popup.child(select_option_action(
+                    select_option(&self.tokens, default_label, selected.is_none()),
+                    false,
+                    false,
+                    cx.listener(|this, _event, _window, cx| {
+                        this.close_new_connection_select(cx);
+                        this.set_new_connection_terminal_emulation_mode(None, cx);
+                        cx.stop_propagation();
+                    }),
+                ));
+                for (mode, label_key) in [
+                    (
+                        ConnectionTerminalEmulationMode::Xterm,
+                        "ssh.form.emulation_mode_xterm",
+                    ),
+                    (
+                        ConnectionTerminalEmulationMode::Vt220,
+                        "ssh.form.emulation_mode_vt220",
+                    ),
+                    (
+                        ConnectionTerminalEmulationMode::Vt100,
+                        "ssh.form.emulation_mode_vt100",
+                    ),
+                    (
+                        ConnectionTerminalEmulationMode::Vt52,
+                        "ssh.form.emulation_mode_vt52",
+                    ),
+                ] {
+                    popup = popup.child(select_option_action(
+                        select_option(&self.tokens, self.i18n.t(label_key), selected == Some(mode)),
+                        false,
+                        false,
+                        cx.listener(move |this, _event, _window, cx| {
+                            this.close_new_connection_select(cx);
+                            this.set_new_connection_terminal_emulation_mode(Some(mode), cx);
+                            cx.stop_propagation();
+                        }),
+                    ));
+                }
+            }
             NewConnectionSelect::TerminalEncoding => {
                 let selected = self
                     .connection_form_state(cx)

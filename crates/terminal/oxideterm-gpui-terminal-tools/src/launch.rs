@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use oxideterm_connections::{
-    ConnectionTerminalBellPolicy, ConnectionTerminalOptions, ConnectionTerminalSessionLogPolicy,
+    ConnectionTerminalBellPolicy, ConnectionTerminalEmulationMode, ConnectionTerminalOptions,
+    ConnectionTerminalSessionLogPolicy, normalize_terminal_type,
 };
 use oxideterm_gpui_terminal::{
     SharedTerminalCommandHistory, TerminalBellPolicy, TerminalSemanticSchemeSource,
@@ -49,6 +50,21 @@ pub fn terminal_preference_overrides(
         highlight_rule_set.map(|rule_set| terminal_highlight_rules(&rule_set.rules));
     TerminalUiPreferenceOverrides {
         terminal_encoding: options.encoding.map(terminal_encoding_from_connection),
+        emulation_mode: options.emulation_mode.map(|mode| match mode {
+            ConnectionTerminalEmulationMode::Xterm => {
+                oxideterm_terminal::TerminalEmulationMode::Xterm
+            }
+            ConnectionTerminalEmulationMode::Vt220 => {
+                oxideterm_terminal::TerminalEmulationMode::Vt220
+            }
+            ConnectionTerminalEmulationMode::Vt100 => {
+                oxideterm_terminal::TerminalEmulationMode::Vt100
+            }
+            ConnectionTerminalEmulationMode::Vt52 => {
+                oxideterm_terminal::TerminalEmulationMode::Vt52
+            }
+        }),
+        term_type: normalize_terminal_type(options.term_type.as_deref()),
         backspace_sequence: options
             .backspace_sequence
             .map(terminal_backspace_sequence_from_connection),

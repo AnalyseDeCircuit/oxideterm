@@ -532,6 +532,12 @@ pub struct TerminalPane {
     // Temporary per-pane encoding override. Survives global preference pushes
     // without mutating application defaults or saved connection profiles.
     session_encoding_override: Option<oxideterm_terminal::TerminalEncoding>,
+    // Temporary per-pane local emulation override. Applies immediately without
+    // clearing screen contents or mutating saved connection profiles.
+    session_emulation_override: Option<oxideterm_terminal::TerminalEmulationMode>,
+    // Temporary per-pane TERM override applied when the session reconnects or reopens.
+    session_term_type_override: Option<Option<String>>,
+    term_type_override_pending_reconnect: bool,
     encoding_hint: Option<oxideterm_terminal::EncodingHint>,
     encoding_hint_dismissed: bool,
     // Command-derived query highlighting is session-only and never becomes a
@@ -1384,6 +1390,13 @@ impl TerminalPane {
             // The pane owns the visible theme; apply it before the first snapshot is taken.
             terminal.set_palette(preferences.theme.palette());
             terminal.set_unicode_width_policy(preferences.unicode_width_policy);
+            terminal.set_legacy_keys(oxideterm_gpui_terminal_view::input::legacy_keys(
+                preferences.backspace_sequence,
+                preferences.delete_sequence,
+            ));
+            if preferences.emulation_mode != oxideterm_terminal::TerminalEmulationMode::Auto {
+                terminal.set_emulation_mode(preferences.emulation_mode);
+            }
             (
                 terminal.snapshot().with_generation(1),
                 terminal.kind(),
@@ -1577,6 +1590,9 @@ impl TerminalPane {
             session_highlight_override: None,
             session_semantic_coloring_override: None,
             session_encoding_override: None,
+            session_emulation_override: None,
+            session_term_type_override: None,
+            term_type_override_pending_reconnect: false,
             encoding_hint: None,
             encoding_hint_dismissed: false,
             command_context_highlighting_enabled: true,
@@ -2673,8 +2689,31 @@ impl TerminalPane {
                 .lock()
                 .set_encoding(preferences.terminal_encoding);
         }
+        if !self.supports_emulation_switch() {
+            preferences.emulation_mode = oxideterm_terminal::TerminalEmulationMode::Auto;
+        } else if let Some(emulation_override) = self.session_emulation_override {
+            preferences.emulation_mode = emulation_override;
+        }
+        if self.preferences.emulation_mode != preferences.emulation_mode {
+            self.terminal
+                .lock()
+                .set_emulation_mode(preferences.emulation_mode);
+        }
+        if let Some(term_override) = &self.session_term_type_override {
+            preferences.term_type = term_override.clone();
+        }
         if !preferences.terminal_encoding.is_utf8() {
             self.encoding_hint = None;
+        }
+        if self.preferences.backspace_sequence != preferences.backspace_sequence
+            || self.preferences.delete_sequence != preferences.delete_sequence
+        {
+            self.terminal
+                .lock()
+                .set_legacy_keys(oxideterm_gpui_terminal_view::input::legacy_keys(
+                    preferences.backspace_sequence,
+                    preferences.delete_sequence,
+                ));
         }
         if self.preferences.unicode_width_policy != preferences.unicode_width_policy {
             self.terminal
@@ -3049,6 +3088,13 @@ impl TerminalPane {
             let mut terminal = next.lock();
             terminal.set_palette(self.preferences.theme.palette());
             terminal.set_unicode_width_policy(self.preferences.unicode_width_policy);
+            terminal.set_legacy_keys(oxideterm_gpui_terminal_view::input::legacy_keys(
+                self.preferences.backspace_sequence,
+                self.preferences.delete_sequence,
+            ));
+            if self.preferences.emulation_mode != oxideterm_terminal::TerminalEmulationMode::Auto {
+                terminal.set_emulation_mode(self.preferences.emulation_mode);
+            }
             terminal.set_focused(self.focused)?;
             self.kitty_file_transmission = terminal.kitty_file_transmission_control();
         }
@@ -3080,6 +3126,12 @@ impl TerminalPane {
         }
         self.ssh_reconnect_generation = self.ssh_reconnect_generation.wrapping_add(1);
         self.ssh_reconnect_state = SshReconnectState::StartingShell;
+        self.term_type_override_pending_reconnect = false;
+        if self.preferences.emulation_mode != oxideterm_terminal::TerminalEmulationMode::Auto {
+            self.terminal
+                .lock()
+                .set_emulation_mode(self.preferences.emulation_mode);
+        }
         tracing::info!(
             session_kind = ?self.session_kind,
             reconnect_generation = self.ssh_reconnect_generation,
@@ -3470,6 +3522,89 @@ impl TerminalPane {
 
     pub fn terminal_encoding(&self) -> oxideterm_terminal::TerminalEncoding {
         self.preferences.terminal_encoding
+    }
+
+    pub fn supports_emulation_switch(&self) -> bool {
+        !self.recording_playback && !matches!(self.session_kind, TerminalSessionKind::Mosh)
+    }
+
+    pub fn emulation_mode(&self) -> oxideterm_terminal::TerminalEmulationMode {
+        self.preferences.emulation_mode
+    }
+
+    pub fn set_session_emulation_mode(
+        &mut self,
+        mode: oxideterm_terminal::TerminalEmulationMode,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.supports_emulation_switch() {
+            return;
+        }
+        self.session_emulation_override = Some(mode);
+        if self.preferences.emulation_mode != mode {
+            self.preferences.emulation_mode = mode;
+            self.terminal.lock().set_emulation_mode(mode);
+        }
+        cx.notify();
+    }
+
+    pub fn supports_term_type_override(&self) -> bool {
+        !self.recording_playback
+            && matches!(
+                self.session_kind,
+                TerminalSessionKind::SshPty
+                    | TerminalSessionKind::LocalPty
+                    | TerminalSessionKind::Telnet
+                    | TerminalSessionKind::ContainerExec
+                    | TerminalSessionKind::Et
+            )
+    }
+
+    pub fn effective_term_type(&self) -> &str {
+        self.session_term_type_override
+            .as_ref()
+            .and_then(|override_val| override_val.as_deref())
+            .or(self.preferences.term_type.as_deref())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("xterm-256color")
+    }
+
+    pub fn session_term_type_override(&self) -> Option<Option<&str>> {
+        self.session_term_type_override
+            .as_ref()
+            .map(|value| value.as_deref())
+    }
+
+    pub fn term_type_override_pending_reconnect(&self) -> bool {
+        self.term_type_override_pending_reconnect
+    }
+
+    pub fn set_session_term_type_override(
+        &mut self,
+        term_type: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.supports_term_type_override() {
+            return;
+        }
+        let normalized = term_type
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        let previous = self.effective_term_type().to_owned();
+        self.session_term_type_override = Some(normalized.clone());
+        self.preferences.term_type = normalized;
+        let next = self.effective_term_type();
+        if next != previous {
+            self.term_type_override_pending_reconnect = true;
+        }
+        cx.notify();
+    }
+
+    pub fn clear_term_type_override_pending_reconnect(&mut self, cx: &mut Context<Self>) {
+        if self.term_type_override_pending_reconnect {
+            self.term_type_override_pending_reconnect = false;
+            cx.notify();
+        }
     }
 
     pub fn buffer_text(&self) -> Zeroizing<String> {

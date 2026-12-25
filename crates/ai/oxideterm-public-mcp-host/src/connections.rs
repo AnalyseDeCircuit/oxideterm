@@ -918,6 +918,8 @@ fn saved_upstream_proxy(
 
 fn terminal_options(options: &PublicTerminalOptions) -> ConnectionTerminalOptions {
     ConnectionTerminalOptions {
+        term_type: None,
+        emulation_mode: None,
         encoding: options.encoding.map(|encoding| match encoding {
             PublicTerminalEncoding::Utf8 => ConnectionTerminalEncoding::Utf8,
             PublicTerminalEncoding::Gbk => ConnectionTerminalEncoding::Gbk,

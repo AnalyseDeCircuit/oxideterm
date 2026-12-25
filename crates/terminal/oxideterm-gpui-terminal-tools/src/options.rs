@@ -8,7 +8,9 @@ use oxideterm_gpui_ui::{
 };
 use oxideterm_i18n::I18n;
 use oxideterm_settings::{GLOBAL_HIGHLIGHT_RULE_SET_ID, TerminalSettings};
-use oxideterm_terminal::{TERMINAL_ENCODINGS, TerminalEncoding};
+use oxideterm_terminal::{
+    TERMINAL_EMULATION_MODES, TERMINAL_ENCODINGS, TerminalEmulationMode, TerminalEncoding,
+};
 use oxideterm_theme::ThemeTokens;
 use oxideterm_workspace::PaneId;
 use std::rc::Rc;
@@ -26,6 +28,7 @@ pub enum TerminalOptionsPopoverPage {
     Main,
     Highlight,
     Encoding,
+    Emulation,
 }
 
 #[derive(Clone, Copy)]
@@ -76,6 +79,9 @@ pub enum OptionsAction {
     Timestamps,
     LongLine,
     Encoding(TerminalEncoding),
+    Emulation(TerminalEmulationMode),
+    TermType(Option<String>),
+    ReconnectWithTerm,
     Page(TerminalOptionsPopoverPage),
     Triggers(PaneId),
     Integration,
@@ -101,6 +107,10 @@ pub struct OptionsMenu<'a> {
     pub timestamps: bool,
     pub long_line: bool,
     pub encoding: Option<TerminalEncoding>,
+    pub emulation: Option<TerminalEmulationMode>,
+    pub term_type: Option<String>,
+    pub term_type_pending_reconnect: bool,
+    pub can_reconnect_with_term: bool,
     pub remote: bool,
     pub pending: bool,
     pub saved: bool,
@@ -115,6 +125,7 @@ impl OptionsMenu<'_> {
             TerminalOptionsPopoverPage::Main => self.render_terminal_view_menu_popover(),
             TerminalOptionsPopoverPage::Highlight => self.render_terminal_highlight_popover(cx),
             TerminalOptionsPopoverPage::Encoding => self.render_terminal_encoding_popover(),
+            TerminalOptionsPopoverPage::Emulation => self.render_terminal_emulation_popover(),
         }
     }
     fn listener(
@@ -323,6 +334,75 @@ impl OptionsMenu<'_> {
                     .on_mouse_down(
                         MouseButton::Left,
                         self.listener(OptionsAction::Page(TerminalOptionsPopoverPage::Encoding)),
+                    ),
+            );
+        }
+
+        if let Some(emulation) = self.emulation {
+            let emulation_label = self.emulation_mode_label(emulation);
+            let highlight_active =
+                emulation != TerminalEmulationMode::Auto || self.term_type_pending_reconnect;
+            popover = popover.child(
+                div()
+                    .h(px(32.0))
+                    .w_full()
+                    .px(px(8.0))
+                    .rounded(px(self.tokens.radii.md))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .cursor_pointer()
+                    .hover(|row| row.bg(rgba((theme.bg_hover << 8) | 0xb3)))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .min_w(px(0.0))
+                            .text_color(rgb(theme.text))
+                            .child(Self::render_lucide_icon(
+                                LucideIcon::Terminal,
+                                13.0,
+                                rgb(if highlight_active {
+                                    theme.accent
+                                } else {
+                                    theme.text_muted
+                                }),
+                            ))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .child(self.i18n.t("terminal.view_menu.emulation_submenu")),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .flex_none()
+                            .child(
+                                div()
+                                    .max_w(px(110.0))
+                                    .truncate()
+                                    .text_size(px(11.0))
+                                    .text_color(rgb(if self.term_type_pending_reconnect {
+                                        theme.accent
+                                    } else {
+                                        theme.text_muted
+                                    }))
+                                    .child(emulation_label),
+                            )
+                            .child(Self::render_lucide_icon(
+                                LucideIcon::ChevronRight,
+                                13.0,
+                                rgb(theme.text_muted),
+                            )),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        self.listener(OptionsAction::Page(TerminalOptionsPopoverPage::Emulation)),
                     ),
             );
         }
@@ -892,6 +972,161 @@ impl OptionsMenu<'_> {
         )
         .child((self.separator)())
         .child(choices)
+        .into_any_element()
+    }
+
+    fn emulation_mode_label(&self, mode: TerminalEmulationMode) -> String {
+        self.i18n.t(match mode {
+            TerminalEmulationMode::Auto => "ssh.form.emulation_mode_auto",
+            TerminalEmulationMode::Xterm => "ssh.form.emulation_mode_xterm",
+            TerminalEmulationMode::Vt220 => "ssh.form.emulation_mode_vt220",
+            TerminalEmulationMode::Vt100 => "ssh.form.emulation_mode_vt100",
+            TerminalEmulationMode::Vt52 => "ssh.form.emulation_mode_vt52",
+        })
+    }
+
+    fn render_terminal_emulation_popover(&self) -> AnyElement {
+        let Some(current_mode) = self.emulation else {
+            return div().into_any_element();
+        };
+        let theme = self.tokens.ui;
+        let anchor_left = self
+            .anchor_right
+            .map(|right| (right - TERMINAL_OPTIONS_POPOVER_WIDTH).max(12.0));
+        let section_label = |title: String| {
+            div()
+                .px(px(8.0))
+                .pt(px(5.0))
+                .pb(px(3.0))
+                .text_size(px(10.5))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(theme.text_muted))
+                .child(title)
+        };
+
+        let mut emulation_choices = div().w_full().flex().flex_col();
+        for &mode in TERMINAL_EMULATION_MODES {
+            emulation_choices = emulation_choices.child(self.terminal_highlight_choice_row(
+                self.emulation_mode_label(mode),
+                mode == current_mode,
+                self.listener(OptionsAction::Emulation(mode)),
+            ));
+        }
+
+        let mut body = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(section_label(
+                self.i18n.t("terminal.view_menu.emulation_live_section"),
+            ))
+            .child(emulation_choices);
+
+        if let Some(active_term) = self.term_type.as_deref() {
+            const POPOVER_TERM_PRESETS: &[&str] = &[
+                "xterm-256color",
+                "xterm-direct",
+                "xterm",
+                "tmux-256color",
+                "vt220",
+                "vt100",
+                "vt102",
+                "linux",
+                "ansi",
+                "oxideterm",
+            ];
+            let mut term_list = div()
+                .id("terminal-options-term-scroll")
+                .w_full()
+                .max_h(px(164.0))
+                .flex()
+                .flex_col();
+            for &preset in POPOVER_TERM_PRESETS {
+                term_list = term_list.child(self.terminal_highlight_choice_row(
+                    preset.to_string(),
+                    active_term == preset,
+                    self.listener(OptionsAction::TermType(Some(preset.to_string()))),
+                ));
+            }
+            body = body
+                .child((self.separator)())
+                .child(section_label(
+                    self.i18n.t("terminal.view_menu.term_reconnect_section"),
+                ))
+                .child(term_list.overflow_y_scrollbar());
+            if self.term_type_pending_reconnect && self.can_reconnect_with_term {
+                body = body
+                    .child((self.separator)())
+                    .child(self.terminal_highlight_action_row(
+                        LucideIcon::RefreshCw,
+                        self.i18n.t("terminal.view_menu.term_reconnect_apply"),
+                        self.listener(OptionsAction::ReconnectWithTerm),
+                    ));
+            }
+        }
+
+        context_menu_event_boundary({
+            let popover = div()
+                .absolute()
+                .bottom(px(TERMINAL_HIGHLIGHT_POPOVER_BOTTOM))
+                .w(px(TERMINAL_OPTIONS_POPOVER_WIDTH))
+                .rounded(px(self.tokens.radii.lg))
+                .border_1()
+                .border_color(rgb(theme.border))
+                .bg(rgba((theme.bg_elevated << 8) | 0xf7))
+                .shadow_lg()
+                .p(px(8.0))
+                .text_size(px(12.0));
+            if let Some(left) = anchor_left {
+                popover.left(px(left))
+            } else {
+                popover.right(px(12.0))
+            }
+        })
+        .child(
+            div()
+                .px(px(4.0))
+                .py(px(4.0))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .h(px(24.0))
+                        .px(px(6.0))
+                        .rounded(px(self.tokens.radii.sm))
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .cursor_pointer()
+                        .text_size(px(12.0))
+                        .text_color(rgb(theme.text_muted))
+                        .hover(|btn| {
+                            btn.bg(rgba((theme.bg_hover << 8) | 0xb3))
+                                .text_color(rgb(theme.text))
+                        })
+                        .child(Self::render_lucide_icon(
+                            LucideIcon::ChevronLeft,
+                            13.0,
+                            rgb(theme.text_muted),
+                        ))
+                        .child(self.i18n.t("terminal.view_menu.back"))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            self.listener(OptionsAction::Page(TerminalOptionsPopoverPage::Main)),
+                        ),
+                )
+                .child(
+                    div()
+                        .px(px(4.0))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rgb(theme.text))
+                        .child(self.i18n.t("terminal.view_menu.emulation_submenu")),
+                ),
+        )
+        .child((self.separator)())
+        .child(body)
         .into_any_element()
     }
 

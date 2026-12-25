@@ -684,6 +684,7 @@ mod tests {
                             port: 0,
                             pre_connect_command: None,
                             line_endings: Default::default(),
+                            term_type: None,
                         },
                         Default::default(),
                         Default::default(),

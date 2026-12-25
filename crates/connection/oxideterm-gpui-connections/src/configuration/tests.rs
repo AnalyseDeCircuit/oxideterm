@@ -256,6 +256,8 @@ fn edit_properties_preserves_transport_policy_and_terminal_overrides() {
     saved_connection.options.open_sftp_on_connect = true;
 
     saved_connection.options.terminal = ConnectionTerminalOptions {
+        term_type: None,
+        emulation_mode: None,
         encoding: Some(oxideterm_connections::ConnectionTerminalEncoding::Gb18030),
         backspace_sequence: Some(
             oxideterm_connections::ConnectionTerminalBackspaceSequence::ControlH,
@@ -285,7 +287,17 @@ fn edit_properties_preserves_transport_policy_and_terminal_overrides() {
         oxideterm_connections::ConnectionSftpOnConnectPolicy::Enabled
     );
     assert_eq!(form.terminal, saved_connection.options.terminal);
-    assert_eq!(request.terminal, saved_connection.options.terminal);
+    assert_eq!(
+        request.terminal.encoding,
+        saved_connection.options.terminal.encoding
+    );
+    assert_eq!(request.terminal.term_type.as_deref(), Some(""));
+    saved_connection.options.term_type = Some("vt220".into());
+    let mut form = form_from_saved_connection(&saved_connection, None);
+    assert_eq!(form.terminal.term_type.as_deref(), Some("vt220"));
+    form.terminal.term_type = Some("tmux-256color".into());
+    let request = save_request_from_form(&mut form, Some(saved_connection.id.clone())).unwrap();
+    assert_eq!(request.terminal.term_type.as_deref(), Some("tmux-256color"));
 }
 
 #[test]
