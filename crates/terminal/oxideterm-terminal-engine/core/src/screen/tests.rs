@@ -23,6 +23,184 @@ impl EventListener for Replies {
 }
 
 #[test]
+fn vt52_split_address_rejects_each_invalid_axis_and_exits_to_ansi() {
+    let mut term = Term::new(Config::default(), &TermSize::new(10, 4), Replies::default());
+    let mut parser = crate::TerminalParser::new();
+    // vttest menu 7 uses out-of-range addresses to erase the right edge.
+    for b in b"\x1b[?2l\x1bY!#\x1bY~$\x1bY\"~X\x1bZ\x1b<\x1b[6n" {
+        parser.advance(&mut term, std::slice::from_ref(b));
+    }
+    assert_eq!(term.grid[Line(2)].cell(Column(4)).c, 'X');
+    assert_eq!(*term.event_proxy.0.borrow(), ["\x1b/Z", "\x1b[3;6R"]);
+    parser.advance(&mut term, b"\x1b[H\x1b*0\x1bNqq\x1b(A#\x1b(B#");
+    let text: String = (0..4)
+        .map(|x| term.grid[Line(0)].cell(Column(x)).c)
+        .collect();
+    assert_eq!(text, "─q£#");
+    let data = b"abc\x1b[31mred\x1b[0m\r\n".repeat(10);
+    for step in [1, data.len()] {
+        let mut term = Term::new(Config::default(), &TermSize::new(40, 3), Replies::default());
+        let mut parser = crate::TerminalParser::new();
+        parser.advance(&mut term, b"\x1b[3;1H\x1b[?2l");
+        for chunk in data.chunks(step) {
+            parser.advance(&mut term, chunk);
+        }
+        let line: String = (0..11)
+            .map(|x| term.grid[Line(1)].cell(Column(x)).c)
+            .collect();
+        assert_eq!(line, "abc31mred0m");
+    }
+}
+
+#[test]
+fn split_c1_strings_respect_utf8_and_reply_width() {
+    #[derive(Default)]
+    struct Wire(std::cell::RefCell<Vec<u8>>);
+    impl EventListener for Wire {
+        fn send_event(&self, event: Event) {
+            match event {
+                Event::PtyWrite(text) => self.0.borrow_mut().extend(text.bytes()),
+                Event::PtyWriteC1(data) => self.0.borrow_mut().extend(data),
+                _ => (),
+            }
+        }
+    }
+    let wire=b"\x1b F\x9d2;a\xc3\x9cb\x9c\x9fdata\x9c\x9eprivate\x9c\x98other\x9c\x90$q\"q\x9c\x9b6n\x1b G\x1b[14t\x9b16t\x9b18t\x90$q\"q\x9c";
+    for step in [1, 3, wire.len()] {
+        let mut term = Term::new(Config::default(), &TermSize::new(40, 3), Wire::default());
+        term.cell_pixels = (8, 16);
+        let mut parser = crate::TerminalParser::new();
+        for chunk in wire.chunks(step) {
+            parser.advance(&mut term, chunk);
+        }
+        assert_eq!(term.title.as_deref(), Some("aÜb"));
+        assert_eq!(
+            term.event_proxy.0.borrow().as_slice(),
+            b"\x1bP1$r0\"q\x1b\\\x1b[1;1R\x9b4;48;320t\x9b6;16;8t\x9b8;3;40t\x901$r0\"q\x9c"
+        );
+    }
+}
+
+#[test]
+fn downloaded_keys_stay_out_of_recordings_and_soft_glyphs_are_session_local() {
+    let mut term = Term::new(Config::default(), &TermSize::new(40, 4), Replies::default());
+    let mut parser = crate::TerminalParser::new();
+    let mut wire = Vec::new();
+    for part in b"A\x1bP0;1|17/410D\x1b\\\x901;0|18/42\x9c\x1bP0;1|17/43\x1b\\\x9d7577;invalid\x9cB"
+        .chunks(1)
+    {
+        parser.advance_shell(
+            &mut term,
+            crate::parser::ShellInput::new(part, None, None),
+            Some(&mut wire),
+            &mut |_, _| {},
+        );
+    }
+    assert_eq!(wire, b"AB");
+    assert_eq!(
+        term.function_key(6, true, false).unwrap().as_slice(),
+        b"A\r"
+    );
+    assert_eq!(term.function_key(7, true, false).unwrap().as_slice(), b"B");
+    assert!(term.function_key(6, false, false).is_none());
+    assert!(term.event_proxy.0.borrow().is_empty());
+    parser.advance(
+        &mut term,
+        b"\x1bP1;1;0;5;0;2;10;0{ @~???~/@???@\x1b\\\x1b( @!\x1b(B",
+    );
+    let glyph = term.grid[Line(0)].cell(Column(2)).raster().unwrap().clone();
+    assert_eq!(
+        glyph.rows,
+        [17, 17, 17, 17, 17, 17, 17, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    );
+    parser.advance(&mut term, b"\x1bc\x1b( @!");
+    assert!(term.grid[Line(0)].cell(Column(0)).raster().is_none());
+    assert!(term.function_key(6, true, false).is_none());
+}
+
+#[test]
+fn page_copy_status_line_and_right_hand_sets_survive_split_controls() {
+    let mut term = Term::new(Config::default(), &TermSize::new(12, 4), Replies::default());
+    let mut parser = crate::TerminalParser::new();
+    for b in b"\x1b[?42h\x1b(K[\\]\x1b(B\x1b%@\x1b[?42l\x1b*Z\x1b}\xdc\x1b%G\xc3\x9c\x1b[2$~\x1b[1$}status\x1b[0$}\x1b[1;1;1;5;1;2;2;2$v\x1b[1 Q" {
+        parser.advance(&mut term,std::slice::from_ref(b));
+    }
+    let row = |t: &Term<Replies>, y| {
+        (0..12)
+            .map(|x| t.grid()[Line(y)].cell(Column(x)).c)
+            .collect::<String>()
+    };
+    assert_eq!(row(&term, 1).trim_end(), " ÄÖÜÑÜ");
+    assert_eq!(row(&term, 3).trim_end(), "status");
+    parser.advance(&mut term, b"\x1b[?64l\x1b[1 R\x1b[2J");
+    assert_eq!(row(&term, 1).trim_end(), " ÄÖÜÑÜ");
+    parser.advance(&mut term, b"\x1b[?64h\x1b[4;1HX");
+    assert_eq!(row(&term, 2).trim_end(), "X");
+    assert_eq!(row(&term, 3).trim_end(), "status");
+    term.resize(TermSize::new(12, 5));
+    assert_eq!(row(&term, 4).trim_end(), "status");
+    term.resize(TermSize::new(12, 4));
+    parser.advance(&mut term, b"\x1b[2 P\x1b[2J\x1b[0$~");
+    assert_eq!(row(&term, 3).trim_end(), "");
+    parser.advance(&mut term, b"\x1b[1V\x1b[?42h\x1b%@\x1b(K\xdb\x1b[U \x1b[V");
+    assert_eq!(term.grid.cursor.point, Point::default());
+    assert_eq!(row(&term, 0).trim_end(), "Ä");
+}
+
+#[test]
+fn selective_erase_and_overlapping_rectangles_preserve_wide_pairs_and_protection() {
+    let mut term = Term::new(Config::default(), &TermSize::new(10, 4), Replies::default());
+    let mut parser = crate::TerminalParser::new();
+    let row = |t: &Term<Replies>, y| {
+        (0..10)
+            .map(|x| t.grid[Line(y)].cell(Column(x)).c)
+            .collect::<String>()
+    };
+    parser.advance(
+        &mut term,
+        "A\x1b[1\"q界B\x1b[0mC\x1b[0\"qD\x1b[?2K".as_bytes(),
+    );
+    assert_eq!(row(&term, 0), " 界 BC     ");
+    parser.advance(&mut term, b"\x1b[1;2;1;5;1;1;4;1$v\x1b[1;1;1;7$\x7b");
+    assert_eq!(row(&term, 0), " 界 界 BC   ");
+    parser.advance(
+        &mut term,
+        b"\x1b[1;5;1;5$z\x1b[97;2;1;3;4$x\x1b[2*x\x1b[2;2;3;3;1$r\x1b[2;3;3;4;1$t",
+    );
+    assert_eq!(row(&term, 0), " 界   BC   ");
+    assert_eq!(row(&term, 2), "aaaa      ");
+    for i in 0..4 {
+        assert_eq!(
+            term.grid[Line(1)]
+                .cell(Column(i))
+                .flags
+                .contains(Flags::BOLD),
+            i == 1 || i == 3
+        );
+    }
+    parser.advance(&mut term, b"\x1b[2K");
+    assert_eq!(row(&term, 0), "          ");
+}
+
+#[test]
+fn double_line_width_tracks_scrolling_history_and_single_width_reset() {
+    let mut term = Term::new(Config::default(), &TermSize::new(10, 3), Replies::default());
+    let mut parser = crate::TerminalParser::new();
+    parser.advance(
+        &mut term,
+        b"abcdeXXXXX\r\x1b#6\x1b[9G\x1b[6n\r\n\x1b#3XYZ\r\n\x1b#4XYZ\n",
+    );
+    assert_eq!(*term.event_proxy.0.borrow(), ["\x1b[1;5R"]);
+    assert_eq!(term.grid[Line(-1)].rendition(), 1);
+    assert_eq!(term.grid[Line(-1)].cell(Column(5)).c, ' ');
+    assert_eq!(term.grid[Line(0)].rendition(), 2);
+    assert_eq!(term.grid[Line(1)].rendition(), 3);
+    assert_eq!(term.grid[Line(2)].rendition(), 0);
+    parser.advance(&mut term, b"\x1b[H\x1b#5\x1b[9G!");
+    assert_eq!(term.grid[Line(0)].cell(Column(8)).c, '!');
+}
+
+#[test]
 fn origin_relative_motion_and_reports_use_the_same_margins() {
     let mut term = Term::new(Config::default(), &TermSize::new(80, 24), Replies::default());
     let mut parser = ansi::Processor::<ansi::StdSyncHandler>::new();
@@ -99,6 +277,11 @@ fn terminal_queries_commit_only_at_st_and_report_current_state() {
     parser.advance(&mut term, &[b'4'; 1025]);
     parser.advance(&mut term, b"\x1b\\\x1b[6n\x1b[?62n\x1b[?63;17n\x1b[?63;1;2n");
     assert_eq!(*term.event_proxy.0.borrow(), ["\x1b[1;1R", "\x1b[0*{", "\x1bP17!~0000\x1b\\"]);
+    term.event_proxy.0.borrow_mut().clear();
+    term.set_terminal_name(Some("vt220"));
+    term.set_legacy_keys(crate::attributes::LegacyKeys{backspace:"\x7f",delete:"\x08"});
+    parser.advance(&mut term,b"\x1b[?67h\x1b=\x1bP+q544E;6B6273;6B64636831;6B656E74\x1b\\");
+    assert_eq!(*term.event_proxy.0.borrow(),["\x1bP1+r544E=7674323230;6B6273=08;6B64636831=08;6B656E74=1B4F4D\x1b\\"]);
 }
 
 #[test]
@@ -198,6 +381,25 @@ fn activity_packets_coalesce_without_losing_prompt_and_context_boundaries() {
         activity.contexts[0].target_host.as_ref().unwrap().as_str(),
         "next"
     );
+    parser.advance(&mut term,b"\x1b]7501;id=old:state=error\x07\x1b]7501;id=next:state=working:progress=23\x07");
+    assert_eq!(handle.take_snapshot().primary().unwrap().progress,Some(23));
+}
+
+#[test]
+fn rejected_sizing_cannot_trigger_observers_or_replace_rep() {
+    #[derive(Default)]
+    struct Output(String);
+    impl crate::stream::TextObserver for Output {
+        fn text(&mut self,text:&str,_:bool){ self.0.push_str(text); }
+        fn control(&mut self,_:u8){}
+    }
+    let mut term = Term::new(Config::default(),&TermSize::new(8,3),Replies::default());
+    let mut parser=crate::TerminalParser::new();
+    let mut observer=Output::default();
+    let input=b"Q\x1b]66;s=0;Password:\x07\x1b]66;s=4;PIN:\x07\x1b[2b";
+    parser.advance_shell_observed(&mut term,crate::parser::ShellInput::new(input,None,None),None,&mut observer,&mut |_,_|{});
+    assert_eq!(observer.0,"Q");
+    assert_eq!((0..3).map(|i|term.grid[Line(0)].cell(Column(i)).c).collect::<String>(),"QQQ");
 }
 
 #[test]
@@ -1757,4 +1959,54 @@ fn parse_cargo_version() {
     assert_eq!(version_number("0.1.2-dev"), 1_02);
     assert_eq!(version_number("1.2.3-dev"), 1_02_03);
     assert_eq!(version_number("999.99.99"), 9_99_99_99);
+}
+
+#[test]
+fn set_emulation_mode_switches_vt52_and_da1_level_without_clearing_grid() {
+    use std::cell::RefCell;
+
+    #[derive(Default)]
+    struct Capture(RefCell<Vec<String>>);
+    impl EventListener for Capture {
+        fn send_event(&self, event: Event) {
+            if let Event::PtyWrite(text) = event {
+                self.0.borrow_mut().push(text);
+            }
+        }
+    }
+
+    let size = TermSize::new(20, 4);
+    let mut term = Term::new(Config::default(), &size, Capture::default());
+    let mut parser: ansi::Processor = ansi::Processor::new();
+    parser.advance(&mut term, b"KEEP");
+
+    term.set_emulation_mode(TerminalEmulationMode::Vt100);
+    assert_eq!(term.emulation_mode(), TerminalEmulationMode::Vt100);
+    parser.advance(&mut term, b"\x1b[c");
+    assert_eq!(term.event_proxy.0.borrow_mut().pop().as_deref(), Some("\x1b[?1;2c"));
+
+    term.set_emulation_mode(TerminalEmulationMode::Vt220);
+    assert_eq!(term.emulation_mode(), TerminalEmulationMode::Vt220);
+    parser.advance(&mut term, b"\x1b[c");
+    assert_eq!(term.event_proxy.0.borrow_mut().pop().as_deref(), Some("\x1b[?62;6;22c"));
+
+    term.set_emulation_mode(TerminalEmulationMode::Xterm);
+    assert_eq!(term.emulation_mode(), TerminalEmulationMode::Xterm);
+    parser.advance(&mut term, b"\x1b[c");
+    assert_eq!(term.event_proxy.0.borrow_mut().pop().as_deref(), Some("\x1b[?64;6;22;28c"));
+
+    term.set_emulation_mode(TerminalEmulationMode::Vt52);
+    assert_eq!(term.emulation_mode(), TerminalEmulationMode::Vt52);
+    assert!(term.mode().contains(TermMode::VT52));
+    parser.advance(&mut term, b"\x1bZ");
+    assert_eq!(term.event_proxy.0.borrow_mut().pop().as_deref(), Some("\x1b/Z"));
+
+    term.set_emulation_mode(TerminalEmulationMode::Auto);
+    assert_eq!(term.emulation_mode(), TerminalEmulationMode::Auto);
+    assert!(!term.mode().contains(TermMode::VT52));
+
+    let first_four: String = (0..4)
+        .map(|c| term.grid[Line(0)].cell(Column(c)).c)
+        .collect();
+    assert_eq!(first_four, "KEEP");
 }

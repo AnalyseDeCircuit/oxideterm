@@ -5,6 +5,7 @@ mod control;
 mod ground;
 mod scan;
 mod strings;
+pub(super) use strings::CLIPBOARD_LIMIT;
 
 use arrayvec::ArrayVec;
 
@@ -16,6 +17,8 @@ enum State {
     #[default]
     Ground,
     Escape,
+    Vt52Row,
+    Vt52Column(u8),
     Csi(Phase),
     Dcs(Phase),
     DcsData,
@@ -42,9 +45,10 @@ pub struct ByteParser {
     state: State,
     params: ParamBuffer,
     value: u16,
-    intermediates: ArrayVec<u8, 2>,
+    intermediates: ArrayVec<u8, 3>,
     ignored: bool,
     partial: ArrayVec<u8, 4>,
+    string_pending: u8,
     osc: strings::Osc,
 }
 
@@ -85,11 +89,13 @@ impl ByteParser {
             let rest = &bytes[pos..];
             // Binary controls may leave the cursor inside a valid scalar.
             pos += match self.state {
+                State::Ground if sink.legacy_encoding() => self.legacy_byte(sink, rest[0]),
                 State::Ground => match valid.and_then(|text| text.get(pos..)) {
                     Some(text) => self.advance_valid_ground(sink, text),
                     None => self.advance_ground(sink, rest),
                 },
                 State::Escape | State::ApcEscape | State::DcsEscape => self.escape(sink, rest),
+                State::Vt52Row | State::Vt52Column(_) => self.vt52_coordinate(sink, rest[0]),
                 State::Csi(phase) => self.header::<false>(sink, phase, rest),
                 State::Dcs(phase) => self.header::<true>(sink, phase, rest),
                 State::Osc => self.osc_bytes(sink, rest),

@@ -6,6 +6,8 @@ use unicode_width::UnicodeWidthStr;
 
 fn parse(meta: &[u8]) -> Option<SizedCell> {
     let mut size = SizedCell {
+        raster: None,
+        stretch: false,
         text: Arc::from(""),
         x: 0,
         y: 0,
@@ -147,12 +149,19 @@ impl<T> Term<T> {
                     };
                     let left = x.checked_sub(b.x as usize);
                     let intact = left.is_some_and(|l| {
+                        let top = row.0 - i32::from(b.y);
                         l + b.cols as usize <= grid.columns()
-                            && [l, l + b.cols as usize - 1].iter().all(|c| {
-                                grid[row]
-                                    .cell(Column(*c))
-                                    .sized()
-                                    .is_some_and(|s| Arc::ptr_eq(&s.text, &b.text))
+                            && top >= grid.topmost_line().0
+                            && top + i32::from(b.scale) <= grid.screen_lines() as i32
+                            && (0..b.scale).all(|dy| {
+                                (0..b.cols).all(|dx| {
+                                    grid[Line(top + i32::from(dy))]
+                                        .cell(Column(l + usize::from(dx)))
+                                        .sized()
+                                        .is_some_and(|s| {
+                                            s.x == dx && s.y == dy && Arc::ptr_eq(&s.text, &b.text)
+                                        })
+                                })
                             })
                     });
                     if intact {
@@ -265,8 +274,10 @@ impl<T: EventListener> Term<T> {
             }
             let bottom = if self.scroll_region.contains(&p.line) {
                 self.scroll_region.end.0 as usize
-            } else {
+            } else if self.dec.writing_status {
                 self.screen_lines()
+            } else {
+                self.page_lines()
             };
             if height > bottom
                 || self.scroll_region.contains(&p.line)
@@ -290,7 +301,7 @@ impl<T: EventListener> Term<T> {
         false
     }
 
-    pub(super) fn write_sized(&mut self, meta: &[u8], text: &str) {
+    pub(super) fn write_sized(&mut self, meta: &[u8], text: &str, accepted: &mut dyn FnMut(&str)) {
         let Some(mut size) = parse(meta) else {
             return;
         };
@@ -298,14 +309,15 @@ impl<T: EventListener> Term<T> {
         self.clear_grapheme_state();
         if size.cols != 0 {
             size.cols *= size.scale;
-            if !text.is_empty() {
-                self.write_block(size, text);
+            if !text.is_empty() && self.write_block(size, text) {
+                accepted(text);
             }
         } else {
             for cluster in text.graphemes(true) {
                 let width = cluster.width();
                 if width == 0 {
                     self.input_text(cluster);
+                    accepted(cluster);
                     continue;
                 }
                 if width > 7 {
@@ -313,26 +325,34 @@ impl<T: EventListener> Term<T> {
                 }
                 let mut next = size.clone();
                 next.cols = width as u8 * size.scale;
-                self.write_block(next, cluster);
+                if self.write_block(next, cluster) {
+                    accepted(cluster);
+                }
             }
         }
     }
 
-    fn write_block(&mut self, mut block: SizedCell, text: &str) {
+    fn write_block(&mut self, mut block: SizedCell, text: &str) -> bool {
         let width = block.cols as usize;
         let height = block.scale as usize;
-        if width > self.write_limit() - self.left_limit() || height > self.screen_lines() {
-            return;
+        if width > self.write_limit().saturating_sub(self.left_limit())
+            || height > self.screen_lines()
+        {
+            return false;
         }
         if self.grid.cursor.input_needs_wrap {
             self.wrapline();
         }
         if !self.place_sized(width, height) {
-            return;
+            return false;
         }
         let p = self.grid.cursor.point;
         let left = p.column.0;
         let end = left + width;
+        if (0..height).any(|dy| end > self.line_columns(p.line + dy)) {
+            return false;
+        }
+        self.sized_used = true;
         block.text = Arc::from(text);
         let template = self.grid.cursor.template.clone();
         for y in 0..height {
@@ -364,5 +384,6 @@ impl<T: EventListener> Term<T> {
         let limit = self.write_limit();
         self.grid.cursor.input_needs_wrap = end == limit;
         self.grid.cursor.point.column = Column(end.min(limit - 1));
+        true
     }
 }

@@ -517,6 +517,23 @@ fn ssh_palette_changes_rebuild_rows_and_answer_color_and_size_queries() {
             .0,
         b"\x1b[48;24;80;480;800t"
     );
+    for (pitch, expected) in [
+        (8.25, b"\x1b[48;24;80;480;660t"),
+        (8.5, b"\x1b[48;24;80;480;680t"),
+    ] {
+        fixture
+            .terminal
+            .resize_with_cell_size(TerminalResize::measured(80, 24, pitch, 20.))
+            .unwrap();
+        assert_eq!(
+            fixture
+                .input
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .0,
+            expected
+        );
+    }
     fixture.send(b"\x1b[?2048l\x1b[?2048$p");
     assert_eq!(
         fixture
@@ -1362,6 +1379,20 @@ fn ssh_login_actions_require_fresh_prompts_and_separate_credential_approvals() {
     };
     f.send(b"\x1b[33mSel");
     f.barrier();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let reply = b"\x1b]5522;type=read:status=EPERM\x1b\\";
+    let ack = f
+        .terminal
+        .queue_device_reply(reply, cancel.clone())
+        .unwrap();
+    assert_eq!(
+        f.input.recv_timeout(Duration::from_secs(5)).unwrap().0,
+        reply
+    );
+    assert!(ack.blocking_recv().unwrap());
+    cancel.cancel();
+    let rejected = f.terminal.queue_device_reply(b"cancelled", cancel).unwrap();
+    assert!(!rejected.blocking_recv().unwrap());
     f.send(b"ect >\x1b[0m Password:");
     assert_eq!(
         f.input.recv_timeout(Duration::from_secs(5)).unwrap().0,

@@ -144,7 +144,7 @@ pub enum PrivateMode {
 }
 
 impl PrivateMode {
-    pub(super) fn new(mode: u16) -> Self {
+    pub(crate) fn new(mode: u16) -> Self {
         match mode {
             1 => Self::Named(NamedPrivateMode::CursorKeys),
             3 => Self::Named(NamedPrivateMode::ColumnMode),

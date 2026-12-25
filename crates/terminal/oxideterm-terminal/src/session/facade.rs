@@ -625,6 +625,27 @@ impl TerminalSession {
         Ok(())
     }
 
+    pub fn queue_device_reply(
+        &mut self,
+        bytes: &[u8],
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> Result<tokio::sync::oneshot::Receiver<bool>> {
+        self.backend.queue_device_reply(bytes, cancel)
+    }
+
+    pub fn write_function_key(
+        &mut self,
+        number: u8,
+        shift: bool,
+        alt: bool,
+        approved: std::sync::Arc<zeroize::Zeroizing<Vec<u8>>>,
+    ) -> Result<()> {
+        self.backend
+            .write_function_key(number, shift, alt, approved)?;
+        self.accepted_input(true);
+        Ok(())
+    }
+
     pub fn write_protocol_bytes(&mut self, bytes: &[u8]) -> Result<()> {
         self.backend.write_protocol_bytes(bytes)?;
         self.accepted_input(!bytes.is_empty());
@@ -661,6 +682,23 @@ impl TerminalSession {
 
     pub fn set_palette(&mut self, palette: TerminalPalette) {
         self.backend.set_palette(palette);
+    }
+
+    pub fn function_key(
+        &self,
+        n: u8,
+        shift: bool,
+        alt: bool,
+    ) -> Option<std::sync::Arc<zeroize::Zeroizing<Vec<u8>>>> {
+        self.backend.function_key(n, shift, alt)
+    }
+
+    pub fn set_legacy_keys(&mut self, keys: oxideterm_terminal_engine::attributes::LegacyKeys) {
+        self.backend.set_legacy_keys(keys);
+    }
+
+    pub fn set_emulation_mode(&mut self, mode: crate::TerminalEmulationMode) {
+        self.backend.set_emulation_mode(mode);
     }
 
     pub fn set_unicode_width_policy(&mut self, policy: crate::UnicodeWidthPolicy) {
@@ -1058,6 +1096,10 @@ impl TerminalSession {
     }
 
     /// Queue UI geometry without requiring a synchronous local-history reflow.
+    pub fn request_measured_resize(&mut self,resize:TerminalResize)->Result<()>{
+        self.backend.request_resize(resize)
+    }
+
     pub fn request_resize(
         &mut self,
         cols: usize,

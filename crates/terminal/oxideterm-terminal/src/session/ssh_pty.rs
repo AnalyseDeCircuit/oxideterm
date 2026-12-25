@@ -40,6 +40,15 @@ pub(crate) struct SshPtyCore {
 }
 
 impl SshPtyCore {
+    pub(super) fn device_reply(
+        &mut self,
+        bytes: zeroize::Zeroizing<Vec<u8>>,
+        cancel: tokio_util::sync::CancellationToken,
+        done: tokio::sync::oneshot::Sender<bool>,
+    ) {
+        self.parser_state.device_reply(bytes, cancel, done);
+    }
+
     fn render_from(&self, source: oxideterm_terminal_emulator::convert::SnapshotSource<'_>) -> TerminalSnapshot {
         let size = TerminalSize {
             cols: self.parser_state.resize.cols,
@@ -147,6 +156,7 @@ impl SshPtyCore {
             encoding,
             scrollback_lines,
         );
+        parser_state.term.lock().set_terminal_name(config.term_type.as_deref());
 
         // GPUI owns a backend runtime for SSH-adjacent work; standalone
         // terminal sessions keep this fallback runtime alive for compatibility.
@@ -313,6 +323,7 @@ impl SshPtyCore {
         // The node and any SFTP/forwarding consumers retain their own transport owners.
         self.handle.take();
         self.parser_state.restart_transport(config.trzsz_policy());
+        self.parser_state.term.lock().set_terminal_name(config.term_type.as_deref());
         self.output_queue.clear();
         self.output_queue_bytes = 0;
         self.consumed_sequence = 0;
@@ -851,6 +862,18 @@ impl TerminalSessionBackend for SshPtyCore {
 
     fn set_palette(&mut self, palette: TerminalPalette) {
         self.parser_state.set_palette(palette)
+    }
+
+    fn function_key(&self,n:u8,shift:bool,alt:bool)->Option<std::sync::Arc<zeroize::Zeroizing<Vec<u8>>>> {
+        self.parser_state.display_term().lock().function_key(n,shift,alt)
+    }
+
+    fn set_legacy_keys(&mut self,keys:oxideterm_terminal_engine::attributes::LegacyKeys) {
+        self.parser_state.set_legacy_keys(keys);
+    }
+
+    fn set_emulation_mode(&mut self, mode: crate::TerminalEmulationMode) {
+        self.parser_state.set_emulation_mode(mode);
     }
 
     fn set_unicode_width_policy(&mut self, policy: crate::UnicodeWidthPolicy) {

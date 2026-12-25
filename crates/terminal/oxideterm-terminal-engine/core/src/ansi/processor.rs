@@ -26,7 +26,8 @@ pub(super) struct ProcessorState<T: Timeout> {
 }
 
 struct DeviceQuery {
-    status: bool,
+    kind: char,
+    params: Vec<u16>,
     data: zeroize::Zeroizing<Vec<u8>>,
 }
 
@@ -65,7 +66,7 @@ impl<T: Timeout> Processor<T> {
     /// A frame captured by shell integration can bypass byte assembly only
     /// between controls. Never apply it ahead of a pending synchronized update.
     pub(crate) fn advance_osc<H: Handler>(&mut self, handler: &mut H, raw: &[u8], payload: &[u8], observer: &mut impl TextObserver) {
-        if !self.state.sync_state.timeout.pending_timeout() {
+        if !handler.vt52() && !self.state.sync_state.timeout.pending_timeout() {
             let mut performer = Performer::new(&mut self.state, handler, observer);
             if self.parser.try_dispatch_osc(&mut performer, payload, raw.ends_with(b"\x07")) {
                 return;
@@ -181,20 +182,26 @@ where
 
     fn hook(&mut self, params: &Params<'_>, intermediates: &[u8], ignore: bool, action: char) {
         self.state.query = None;
-        if ignore || action != 'q' || params.plain() != Some(&[0]) {
-            return;
-        }
-        if matches!(intermediates, b"$" | b"+") {
-            self.state.query = Some(Box::new(DeviceQuery {
-                status: intermediates == b"$",
-                data: zeroize::Zeroizing::new(Vec::new()),
-            }));
-        }
+        let Some(fields) = params.plain() else { return };
+        if ignore { return; }
+        let kind = match (action, intermediates) {
+            ('q', b"$") if fields == [0] => '$',
+            ('q', b"+") if fields == [0] => '+',
+            ('{', []) if fields.len() <= 8 => '{',
+            ('|', []) if fields.len() <= 3 => '|',
+            _ => return,
+        };
+        self.state.query = Some(Box::new(DeviceQuery {
+            kind,
+            params: if action == 'q' { Vec::new() } else { fields.to_vec() },
+            data: zeroize::Zeroizing::new(Vec::new()),
+        }));
     }
 
     fn put(&mut self, byte: u8) {
         let Some(query) = self.state.query.as_mut() else { return };
-        if query.data.len() == 1024 || !(b' '..=b'~').contains(&byte) {
+        let limit = match query.kind { '{' => 8192, '|' => 4096, _ => 1024 };
+        if query.data.len() == limit || !(b' '..=b'~').contains(&byte) {
             self.state.query = None;
             return;
         }
@@ -204,12 +211,13 @@ where
     fn finish_dcs(&mut self, complete: bool) {
         let Some(query) = self.state.query.take() else { return };
         if !complete { return; }
-        if query.status {
-            self.handler.request_status_string(&query.data);
-        } else {
-            self.handler.request_termcap(&query.data);
+        match query.kind {
+            '$' => self.handler.request_status_string(&query.data),
+            '+' => self.handler.request_termcap(&query.data),
+            kind => self.handler.download(kind, &query.params, &query.data),
         }
     }
+
 
     #[inline]
     fn osc_dispatch(&mut self, params: &[&[u8]], bell_terminated: bool) {
@@ -218,13 +226,14 @@ where
                 && let Ok(text) = std::str::from_utf8(raw)
                 && !text.chars().any(char::is_control)
             {
-                self.handler.sized_text(meta, text);
-                if self.observer.enabled() {
-                    self.observer.text(text, text.is_ascii());
-                }
-                if let Some(ch) = text.chars().next_back() {
-                    self.state.preceding_char = Some(ch);
-                }
+                self.handler.sized_text(meta, text, &mut |written| {
+                    if self.observer.enabled() {
+                        self.observer.text(written, written.is_ascii());
+                    }
+                    if let Some(ch) = written.chars().next_back() {
+                        self.state.preceding_char = Some(ch);
+                    }
+                });
             }
             return;
         }
@@ -244,7 +253,24 @@ where
     }
 
     #[inline]
-    fn esc_dispatch(&mut self, intermediates: &[u8], _ignore: bool, byte: u8) {
+    fn vt52(&self) -> bool {
+        self.handler.vt52()
+    }
+    fn legacy_encoding(&self) -> bool { self.handler.legacy_encoding() }
+    fn national_encoding(&self) -> bool { self.handler.national_encoding() }
+    fn c1_controls(&self) -> bool {
+        self.handler.c1_controls()
+    }
+    fn vt52_address(&mut self, row: u8, col: u8) {
+        self.handler.vt52_address(row, col);
+    }
+
+    fn esc_dispatch(&mut self, intermediates: &[u8], ignore: bool, byte: u8) {
+        if ignore { return; }
+        if self.handler.vt52() {
+            self.handler.dec_escape(&[], byte);
+            return;
+        }
         if intermediates.is_empty() && byte == b'c' {
             self.state.preceding_char = None;
         }

@@ -168,6 +168,18 @@ impl TerminalSessionBackend for LocalPtySession {
         LocalPtySession::set_palette(self, palette);
     }
 
+    fn function_key(&self,n:u8,shift:bool,alt:bool)->Option<std::sync::Arc<zeroize::Zeroizing<Vec<u8>>>> {
+        self.display_term().lock().function_key(n,shift,alt)
+    }
+
+    fn set_legacy_keys(&mut self,keys:oxideterm_terminal_engine::attributes::LegacyKeys) {
+        self.apply_legacy_keys(keys);
+    }
+
+    fn set_emulation_mode(&mut self, mode: crate::TerminalEmulationMode) {
+        LocalPtySession::set_emulation_mode(self, mode);
+    }
+
     fn set_unicode_width_policy(&mut self, policy: crate::UnicodeWidthPolicy) {
         LocalPtySession::set_unicode_width_policy(self, policy);
     }

@@ -62,6 +62,7 @@ pub enum Event {
 
     /// Write some text to the PTY.
     PtyWrite(String),
+    PtyWriteC1(Vec<u8>),
 
     /// Request to write the text area size.
     TextAreaSizeRequest(Arc<dyn Fn(WindowSize) -> String + Sync + Send + 'static>),
@@ -94,6 +95,7 @@ impl Debug for Event {
             Event::ColorRequest(index, _) => write!(f, "ColorRequest({index})"),
             Event::ColorSchemeRequest => write!(f, "ColorSchemeRequest"),
             Event::PtyWrite(text) => write!(f, "PtyWrite({text})"),
+            Event::PtyWriteC1(_) => write!(f, "PtyWriteC1"),
             Event::Title(title) => write!(f, "Title({title})"),
             Event::CursorBlinkingChange => write!(f, "CursorBlinkingChange"),
             Event::MouseCursorDirty => write!(f, "MouseCursorDirty"),

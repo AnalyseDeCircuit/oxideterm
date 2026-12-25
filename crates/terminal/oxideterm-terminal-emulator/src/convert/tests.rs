@@ -533,6 +533,16 @@ fn incremental_snapshot_reuses_undamaged_rows() {
         &recolored,
         &snapshot_from_term(&term, size, &graphics, &changed),
     );
+    parser.advance(&mut term, b"\x1b[?5h");
+    let reversed = incremental_snapshot_from_term(&mut term, size, &graphics, &changed, &recolored);
+    for (before, after) in recolored.lines.iter().zip(&reversed.lines) {
+        for (old, new) in before.cells.iter().zip(after.cells.iter()) {
+            assert_eq!((new.fg, new.bg), (old.bg, old.fg));
+        }
+    }
+    parser.advance(&mut term, b"\x1b[?5l");
+    let reset = incremental_snapshot_from_term(&mut term, size, &graphics, &changed, &reversed);
+    assert_snapshot_content_eq(&reset, &recolored);
 }
 
 #[test]

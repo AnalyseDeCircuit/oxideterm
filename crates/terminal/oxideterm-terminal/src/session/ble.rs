@@ -897,7 +897,7 @@ impl TerminalSessionBackend for BleSession {
         };
         let replies = {
             let mut term = self.term.lock();
-            term.resize(size);
+            term.resize_with_area(size,resize.area());
             self.shell_integration
                 .reflow_command_marks(&term, |event| self.pending_events.push(event));
             self.engine.sync_graphics(&mut self.graphics)

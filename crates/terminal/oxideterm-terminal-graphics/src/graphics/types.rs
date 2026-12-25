@@ -435,6 +435,7 @@ pub struct GraphicsIngress {
     options: GraphicsOptions,
     state: ParserState,
     utf8_remaining: u8,
+    opaque_osc: bool,
     next_image_id: u64,
     // Continuations have no stream ID; only one transfer can be pending.
     kitty_chunks: Option<Box<KittyChunkAssembly>>,

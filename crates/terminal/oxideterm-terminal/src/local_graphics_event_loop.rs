@@ -66,7 +66,11 @@ pub(crate) enum LocalGraphicsMsg {
     },
     CloseShell(String),
     Shutdown,
-    Resize(WindowSize, Option<(u64, Arc<std::sync::atomic::AtomicU64>)>),
+    Resize(
+        WindowSize,
+        Option<crate::TerminalResize>,
+        Option<(u64, Arc<std::sync::atomic::AtomicU64>)>,
+    ),
     SetEncoding(TerminalEncoding),
     SetPalette(TerminalPalette),
     SetOutputProcessor(Option<TerminalOutputProcessor>),
@@ -127,7 +131,7 @@ pub(crate) struct LocalGraphicsEventLoop<U: EventListener> {
     #[cfg(target_os = "macos")]
     read_ahead_unavailable: bool,
     parse_slice: usize,
-    pub(crate) published_mode: Arc<std::sync::atomic::AtomicU32>,
+    pub(crate) published_mode: Arc<std::sync::atomic::AtomicU64>,
     pty: tty::Pty,
     process_tree: Arc<crate::LocalPtyProcessTree>,
     rx: PeekableReceiver<LocalGraphicsMsg>,
@@ -180,7 +184,7 @@ where
             #[cfg(target_os = "macos")]
             read_ahead_unavailable: false,
             parse_slice: LOCAL_PTY_READ_BUFFER_BYTES,
-            published_mode: Arc::new(std::sync::atomic::AtomicU32::new(initial_mode)),
+            published_mode: Arc::new(std::sync::atomic::AtomicU64::new(initial_mode)),
             pty,
             process_tree,
             rx: PeekableReceiver::new(rx),
@@ -513,6 +517,9 @@ where
             let mut wait = Duration::ZERO;
             self.advance_guarded_bytes(state, &[], &mut wait, true, None);
         }
+        if eof {
+            self.terminal.lock().finish_peer();
+        }
         if let Some(controller) = &mut state.tmux_controller
             && controller
                 .sync_deadline()
@@ -652,15 +659,17 @@ where
                         state.push_external_tmux_write(input, reply);
                     }
                 }
-                LocalGraphicsMsg::Resize(mut window_size, mut completion) => {
+                LocalGraphicsMsg::Resize(mut window_size, mut measured, mut completion) => {
                     // Only adjacent resizes can supersede one another; input and
                     // protocol controls keep their position in the command stream.
                     while matches!(self.rx.peek(), Some(LocalGraphicsMsg::Resize(..))) {
-                        let Some(LocalGraphicsMsg::Resize(next, next_completion)) = self.rx.recv()
+                        let Some(LocalGraphicsMsg::Resize(next, next_metrics, next_completion)) =
+                            self.rx.recv()
                         else {
                             unreachable!()
                         };
                         window_size = next;
+                        measured = next_metrics;
                         if next_completion.is_some() {
                             completion = next_completion;
                         }
@@ -675,7 +684,7 @@ where
                     };
                     {
                         let mut terminal = self.terminal.lock();
-                        terminal.resize(self.size);
+                        terminal.resize_with_area(self.size, measured.and_then(|r| r.area()));
                         // Synchronous callers may already have resized the grid,
                         // including a round trip back to the worker's current size.
                         state
@@ -696,7 +705,8 @@ where
                         }
                     }
                     if let Some(controller) = state.tmux_controller.as_mut() {
-                        controller.resize(self.size);
+                        let outcome = controller.resize(self.size, measured);
+                        state.push_tmux_writes(outcome.commands, outcome.replies);
                     }
                     if let Some((sequence, completed)) = completion {
                         completed.store(sequence, std::sync::atomic::Ordering::Release);
@@ -1438,7 +1448,9 @@ impl Notify for LocalGraphicsNotifier {
 
 impl OnResize for LocalGraphicsNotifier {
     fn on_resize(&mut self, window_size: WindowSize) {
-        let _ = self.0.send(LocalGraphicsMsg::Resize(window_size, None));
+        let _ = self
+            .0
+            .send(LocalGraphicsMsg::Resize(window_size, None, None));
     }
 }
 

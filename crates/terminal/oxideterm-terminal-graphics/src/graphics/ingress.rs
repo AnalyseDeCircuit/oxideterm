@@ -39,9 +39,9 @@ fn sync_marker(buffer: &[u8], bytes: &[u8]) -> Option<(usize, bool)> {
 /// reach the state machine so the next packet can complete a sync marker.
 fn terminal_span(bytes: &[u8], pending: u8) -> usize {
     let mut i = 0;
-    while let Some(offset) = memchr::memchr2(0x1b, 0x90, &bytes[i..]) {
+    while let Some(offset) = memchr::memchr3(0x1b, 0x90, 0x9f, &bytes[i..]) {
         i += offset;
-        if bytes[i] == 0x90 {
+        if bytes[i] != 0x1b {
             if utf8_tail_pending(&bytes[..i], pending) == 0 {
                 return i;
             }
@@ -81,7 +81,7 @@ fn complete_graphics_string(bytes: &[u8]) -> Option<&[u8]> {
     if end > limit.saturating_sub(2) || !body[end..].starts_with(b"\x1b\\") {
         return None;
     }
-    if bytes[1] == b'P' && memchr::memchr(0x9c, &body[..end]).is_some() {
+    if memchr::memchr(0x9c, &body[..end]).is_some() {
         return None;
     }
     Some(&bytes[..end + 4])
@@ -163,6 +163,7 @@ impl GraphicsIngress {
             options,
             state: ParserState::Ground,
             utf8_remaining: 0,
+            opaque_osc: false,
             next_image_id: u64::from(u32::MAX) + 1,
             kitty_chunks: None,
             kitty_images: HashMap::new(),
@@ -298,7 +299,7 @@ impl GraphicsIngress {
             if !self.options.enabled {
                 return false;
             }
-            if bytes[i] == 0x90 {
+            if bytes[i] != 0x1b {
                 return utf8_tail_pending(&bytes[..i], self.utf8_remaining) == 0;
             }
             let suffix = &bytes[i..];
@@ -383,6 +384,7 @@ impl GraphicsIngress {
                     .saturating_sub(1)
                     .saturating_sub(parser_state_len(&self.state));
                 let run = &bytes[index..index + remaining.min(bytes.len() - index)];
+                let osc = matches!(self.state, ParserState::Osc(_));
                 let (data, stop): (&mut Vec<u8>, _) = match &mut self.state {
                     ParserState::Osc(data) => (data, memchr::memchr2(7, 0x1b, run)),
                     ParserState::Apc(data) => (data, memchr::memchr3(0x18, 0x1a, 0x1b, run)),
@@ -393,7 +395,12 @@ impl GraphicsIngress {
                     }
                     _ => unreachable!(),
                 };
-                let len = stop.unwrap_or(run.len());
+                let end = stop.unwrap_or(run.len());
+                let len = if osc && self.opaque_osc {
+                    end
+                } else {
+                    raw_st(&run[..end], utf8_tail_pending(data, 0)).unwrap_or(end)
+                };
                 if len != 0 {
                     data.extend_from_slice(&run[..len]);
                     index += len;
@@ -444,7 +451,7 @@ impl GraphicsIngress {
                 (
                     ParserState::DcsEsc(_) | ParserState::ApcEsc(_) | ParserState::OscEsc(_),
                     b'\\'
-                ) | (ParserState::Dcs(_), 0x9c)
+                ) | (ParserState::Dcs(_) | ParserState::Osc(_) | ParserState::Apc(_), 0x9c)
                     | (ParserState::Osc(_), 0x07)
             ) {
                 // Apply the preceding grid changes before the command creates new
@@ -664,11 +671,15 @@ impl GraphicsIngress {
             ParserState::Ground => match byte {
                 0x1b => self.state = ParserState::Esc,
                 0x90 => self.state = ParserState::Dcs(Vec::new()),
+                0x9f => self.state = ParserState::Apc(Vec::new()),
                 _ => result.terminal_bytes.push(byte),
             },
             ParserState::Esc => match byte {
                 b'[' => self.state = ParserState::SyncStart(2),
-                b']' => self.state = ParserState::Osc(Zeroizing::new(b"\x1b]".to_vec())),
+                b']' => {
+                    self.opaque_osc = false;
+                    self.state = ParserState::Osc(Zeroizing::new(b"\x1b]".to_vec()));
+                }
                 b'P' => self.state = ParserState::Dcs(Vec::new()),
                 b'_' => self.state = ParserState::Apc(Vec::new()),
                 _ => {
@@ -690,7 +701,14 @@ impl GraphicsIngress {
                 }
             }
             ParserState::Osc(mut data) => match byte {
-                0x07 => self.finish_osc(data, emit, cursor, result),
+                // Binary OSC owners retain their original framing. Classify
+                // once, even when the payload contains thousands of C1 bytes.
+                0x9c if std::str::from_utf8(&data).is_err() => {
+                    self.opaque_osc = true;
+                    data.push(byte);
+                    self.state = self.parser_state_or_size_error(ParserState::Osc(data), result);
+                }
+                0x07 | 0x9c => self.finish_osc(data, emit, cursor, result),
                 0x1b => self.state = ParserState::OscEsc(data),
                 _ => {
                     data.push(byte);
@@ -722,6 +740,7 @@ impl GraphicsIngress {
                 }
             },
             ParserState::Apc(mut data) => match byte {
+                0x9c => self.dispatch_apc(data, cursor(), result),
                 0x18 | 0x1a => {}
                 0x1b => self.state = ParserState::ApcEsc(data),
                 _ => {

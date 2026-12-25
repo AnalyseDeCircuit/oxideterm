@@ -303,6 +303,7 @@ impl SshParser {
 
     pub(super) fn finish_transport(&mut self) {
         self.engine.end_stream();
+        self.term.lock().finish_peer();
         self.transport_running = false;
         self.shell_channel.take();
         self.tmux_display.reset();
@@ -779,6 +780,10 @@ impl SshParser {
                     .push(TerminalEvent::BlinkChanged(blinking));
                 true
             }
+            AlacEvent::PtyWriteC1(bytes) => {
+                let _ = self.write_protocol_bytes(&bytes);
+                false
+            }
             AlacEvent::PtyWrite(text) => {
                 let _ = self.write_protocol_bytes(text.as_bytes());
                 false
@@ -880,6 +885,38 @@ impl SshParser {
                 .as_ref()
                 .is_some_and(TrzszConsumer::is_transferring)
             && self.modem_consumer.active_transfer_input().is_none()
+    }
+
+    pub(super) fn device_reply(
+        &mut self,
+        bytes: zeroize::Zeroizing<Vec<u8>>,
+        cancel: tokio_util::sync::CancellationToken,
+        done: tokio::sync::oneshot::Sender<bool>,
+    ) {
+        if cancel.is_cancelled()
+            || !self.transport_running
+            || self.shell_channel_active()
+            || self.tmux_display.is_active()
+            || self.modem_consumer.active_transfer_input().is_some()
+            || self
+                .trzsz_consumer
+                .as_ref()
+                .is_some_and(TrzszConsumer::is_transferring)
+        {
+            let _ = done.send(false);
+            return;
+        }
+        // Reuse the ordered transport backlog. Only one MIME packet is outstanding.
+        let _ = self.send_command(SshTransportCommand::TrackedData {
+            bytes,
+            guard: Some((cancel, Box::new(|send| send()))),
+            completed: Box::new(move |outcome| {
+                let _ = done.send(matches!(
+                    outcome,
+                    oxideterm_ssh::SshTrackedWriteOutcome::Completed
+                ));
+            }),
+        });
     }
 
     pub(super) fn write_observed_input(
@@ -1024,6 +1061,18 @@ impl SshParser {
         if !commands.is_empty() {
             self.queue_tmux_commands(commands);
         }
+    }
+
+    pub(super) fn set_legacy_keys(
+        &mut self,
+        keys: oxideterm_terminal_engine::attributes::LegacyKeys,
+    ) {
+        self.term.lock().set_legacy_keys(keys);
+        self.tmux_display.set_legacy_keys(keys);
+    }
+
+    pub(super) fn set_emulation_mode(&mut self, mode: crate::TerminalEmulationMode) {
+        self.term.lock().set_emulation_mode(mode);
     }
 
     pub(super) fn set_unicode_width_policy(&mut self, policy: crate::UnicodeWidthPolicy) {
@@ -1236,7 +1285,7 @@ impl SshParser {
         };
         let replies = {
             let mut term = self.term.lock();
-            term.resize(size);
+            term.resize_with_area(size, resize.area());
             self.shell_integration
                 .reflow_command_marks(&term, |event| self.pending_events.push(event));
             self.engine.sync_graphics(&mut self.graphics)
@@ -1253,7 +1302,8 @@ impl SshParser {
             }
         }
         if let Some(controller) = self.tmux_controller.as_mut() {
-            controller.resize(size);
+            let outcome = controller.resize(size, Some(resize));
+            self.queue_internal_tmux_commands(outcome.commands, outcome.replies);
         }
         let _ = self.send_command(SshTransportCommand::Resize {
             cols: resize.cols as u16,

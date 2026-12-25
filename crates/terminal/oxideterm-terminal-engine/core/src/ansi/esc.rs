@@ -5,25 +5,18 @@
 // project (https://github.com/alacritty/alacritty).
 // Adapted by OxideTerm from vte 0.15.0, src/ansi.rs. See ../../NOTICE.
 
-use super::{CharsetIndex, Handler, StandardCharset};
+use super::{CharsetIndex, Handler};
 
 #[inline]
 pub(super) fn dispatch(handler: &mut impl Handler, intermediates: &[u8], byte: u8) {
-    macro_rules! configure_charset {
-        ($charset:path, $intermediates:expr) => {{
-            let index: CharsetIndex = match $intermediates {
-                [b'('] => CharsetIndex::G0,
-                [b')'] => CharsetIndex::G1,
-                [b'*'] => CharsetIndex::G2,
-                [b'+'] => CharsetIndex::G3,
-                _ => return,
-            };
-            handler.configure_charset(index, $charset)
-        }};
-    }
-
     match (byte, intermediates) {
-        (b'B', intermediates) => configure_charset!(StandardCharset::Ascii, intermediates),
+        (_, [b'('..=b'+' | b'-'..=b'/', ..]) => handler.designate_charset(intermediates, byte),
+        (_, [b'%']) | (b'~' | b'}' | b'|', []) => handler.dec_escape(intermediates, byte),
+        (b'n', []) => handler.set_active_charset(CharsetIndex::G2),
+        (b'o', []) => handler.set_active_charset(CharsetIndex::G3),
+        (b'N' | b'O' | b'6' | b'9' | b'V' | b'W', [])
+        | (b'3'..=b'6', [b'#'])
+        | (b'F' | b'G', [b' ']) => handler.dec_escape(intermediates, byte),
         (b'D', []) => handler.linefeed(),
         (b'E', []) => {
             handler.linefeed();
@@ -33,9 +26,6 @@ pub(super) fn dispatch(handler: &mut impl Handler, intermediates: &[u8], byte: u
         (b'M', []) => handler.reverse_index(),
         (b'Z', []) => handler.identify_terminal(None),
         (b'c', []) => handler.reset_state(),
-        (b'0', intermediates) => {
-            configure_charset!(StandardCharset::SpecialCharacterAndLineDrawing, intermediates)
-        },
         (b'7', []) => handler.save_cursor_position(),
         (b'8', [b'#']) => handler.decaln(),
         (b'8', []) => handler.restore_cursor_position(),

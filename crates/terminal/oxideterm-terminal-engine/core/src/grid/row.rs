@@ -393,7 +393,7 @@ impl<T: GridCell> Clone for Row<T> {
     fn clone(&self) -> Self {
         Self {
             identity: next_row_identity(),
-            revision: 0,
+            revision: self.revision & Self::RENDITION,
             data: self.data.clone(),
             len: self.len,
             occ: self.occ,
@@ -446,14 +446,25 @@ impl<T: GridCell> Row<T> {
         self.revision
     }
 
+    // Keep the two line attributes in the revision so packed history and
+    // the 56-byte hot row retain their layout and cache identity.
+    const RENDITION: u64 = 3 << 62;
+    pub fn rendition(&self) -> u8 {
+        (self.revision >> 62) as u8
+    }
+    pub(crate) fn set_rendition(&mut self, kind: u8) {
+        self.revision = (self.revision & !Self::RENDITION) | ((kind as u64) << 62);
+        self.invalidate_content();
+    }
+
     #[inline]
     fn invalidate_content(&mut self) {
-        if let Some(revision) = self.revision.checked_add(1) {
-            self.revision = revision;
+        if self.revision & !Self::RENDITION != !Self::RENDITION {
+            self.revision += 1;
         } else {
             // Reusing a version after wraparound must not alias an old snapshot.
             self.identity = next_row_identity();
-            self.revision = 0;
+            self.revision &= Self::RENDITION;
         }
     }
 
@@ -820,6 +831,7 @@ impl<T: GridCell> Row<T> {
         D: PartialEq,
     {
         self.identity = next_row_identity();
+        self.revision = 0;
         let len = self.len();
         let occ = self.occupied_len();
         if len == 0 {

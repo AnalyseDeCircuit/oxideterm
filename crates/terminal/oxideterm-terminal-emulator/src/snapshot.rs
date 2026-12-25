@@ -222,6 +222,7 @@ impl IntoIterator for SnapshotRows {
 
 #[derive(Debug)]
 pub struct TerminalSnapshotRowReuse {
+    pub(crate) reverse_video: bool,
     pub(crate) history: (u64, u64, u64),
     pub(crate) prefix: (u64, u64, usize),
     pub(crate) history_len: usize,

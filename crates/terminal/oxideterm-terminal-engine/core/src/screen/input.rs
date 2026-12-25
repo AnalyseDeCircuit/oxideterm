@@ -65,9 +65,10 @@ impl<T: EventListener> Term<T> {
         if self.has_sizing() && !self.place_sized(width, 1) {
             return;
         }
-        let columns = self.write_limit();
+        let mut columns = self.write_limit();
         self.insert_evicted_tail = None;
         if self.mode.contains(TermMode::INSERT) && self.grid.cursor.point.column + width < columns {
+            if self.has_sizing() { self.edit_sizing(width, true); }
             let line = self.grid.cursor.point.line;
             let col = self.grid.cursor.point.column;
             self.split_wide_at(line, col.0);
@@ -111,9 +112,14 @@ impl<T: EventListener> Term<T> {
                     self.write_at_cursor(' ');
                     self.grid.cursor.template = saved_template;
                     wrapped_source_line = self.wrapline();
+                    columns = self.write_limit();
+                    if columns < 2 {
+                        return;
+                    }
                     written_col = self.grid.cursor.point.column;
                     let left = written_col.0;
                     if self.mode.contains(TermMode::INSERT) && left + 2 < columns {
+                        if self.has_sizing() { self.edit_sizing(2, true); }
                         let new_line = self.grid.cursor.point.line;
                         self.split_wide_at(new_line, left);
                         self.split_wide_at(new_line, columns);
@@ -148,7 +154,7 @@ impl<T: EventListener> Term<T> {
             self.grid.cursor.template.flags.remove(Flags::WIDE_CHAR_SPACER);
 
             if let Some(source_line) = wrapped_source_line {
-                let last_col = self.last_column();
+                let last_col = Column(self.line_columns(source_line) - 1);
                 self.grid[source_line]
                     .cell_mut(last_col)
                     .flags
@@ -388,7 +394,23 @@ impl<T: EventListener> Term<T> {
     /// A character to be displayed.
     #[inline(never)]
     pub(super) fn input_character(&mut self, c: char) {
-        let mapped = self.grid.cursor.charsets[self.active_charset].map(c);
+        let shift = self.dec.shift.take();
+        let (charset, code) = if self.dec.legacy && ('\u{a0}'..='ÿ').contains(&c) {
+            let set = shift.or(self.dec.gr).map_or(StandardCharset::Latin1, |i| self.grid.cursor.charsets[i]);
+            (set, char::from(c as u8 - 128))
+        } else {
+            (self.grid.cursor.charsets[shift.unwrap_or(self.active_charset)], c)
+        };
+        if let StandardCharset::Soft(slot) = charset {
+            if let Some(glyph) = self.soft_glyph(slot, code) {
+                let old = self.grid.cursor.template.extra.clone();
+                Arc::make_mut(self.grid.cursor.template.extra.get_or_insert_default()).raster = Some(glyph);
+                self.write_grapheme_sequence(&[code], 1);
+                self.grid.cursor.template.extra = old;
+                return;
+            }
+        }
+        let mapped = charset.map(code);
         let grapheme_mode = self.mode.contains(TermMode::GRAPHEME_CLUSTER);
         if grapheme_mode && mapped != '\u{10eeee}' {
             if self.pending_grapheme_prepend.is_empty() {

@@ -47,6 +47,8 @@ pub struct SgrLines<'a> {
 impl<'a> SgrLines<'a> {
     #[inline]
     pub(super) fn dispatch(sink: &mut impl EventSink, bytes: &'a [u8], prefix: usize) -> usize {
+        // Both the printable-prefix probe and the CSI suffix probe enter here.
+        if sink.vt52() {return 0;}
         let mut cursor = Self { bytes, prefix };
         sink.print_sgr_lines(&mut cursor);
         bytes.len() - cursor.bytes.len()
@@ -98,6 +100,9 @@ impl ByteParser {
         &mut self, sink: &mut impl EventSink, bytes: &[u8], pos: usize,
     ) -> usize {
         self.start_escape();
+        if sink.vt52() {
+            return pos + 1;
+        }
         if bytes.get(pos + 1) == Some(&b'[') {
             let private = bytes.get(pos + 2) == Some(&b'?');
             let begin = pos + 2 + usize::from(private);
@@ -146,11 +151,36 @@ impl ByteParser {
     }
 
     fn collect(&mut self, byte: u8) {
-        self.ignored |= self.intermediates.try_push(byte).is_err();
+        self.ignored |= self.intermediates.len() >= 2 || self.intermediates.try_push(byte).is_err();
+    }
+
+    pub(super) fn vt52_coordinate(&mut self, sink: &mut impl EventSink, b: u8) -> usize {
+        match b {
+            0x18 | 0x1a | 0x1b => self.cancel_or_escape(sink, b),
+            0..=31 => sink.execute(b),
+            _ => {
+                if let State::Vt52Column(y) = self.state {
+                    self.state = State::Ground;
+                    sink.vt52_address(y, b - 32);
+                } else {
+                    self.state = State::Vt52Column(b - 32)
+                }
+            }
+        }
+        1
     }
 
     pub(super) fn escape<S: EventSink>(&mut self, sink: &mut S, bytes: &[u8]) -> usize {
         let byte = bytes[0];
+        if self.state == State::Escape && byte >= 32 && sink.vt52() {
+            self.state = if byte == b'Y' {
+                State::Vt52Row
+            } else {
+                sink.esc_dispatch(&[], false, byte);
+                State::Ground
+            };
+            return 1;
+        }
         if self.state == State::DcsEscape {
             sink.finish_dcs(byte == b'\\');
             self.state = State::Escape;
@@ -164,6 +194,11 @@ impl ByteParser {
         match byte {
             0x18 | 0x1a | 0x1b => self.cancel_or_escape(sink, byte),
             0..=0x1f => sink.execute(byte),
+            // A soft set has a two-byte intermediate name in addition to
+            // its G-set selector. Do not expand CSI/DCS header grammar.
+            0x20..=0x2f if self.intermediates.len() == 2
+                && matches!(self.intermediates[0], b'('..=b'+' | b'-'..=b'/')
+                && sink.c1_controls() => self.intermediates.push(byte),
             0x20..=0x2f => self.collect(byte),
             b'[' | b'P' if self.intermediates.is_empty() => {
                 self.params.clear();

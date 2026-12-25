@@ -52,6 +52,7 @@ impl Listener {
         for event in self.0.borrow_mut().drain(..) {
             let reply = |text: String| Output::PtyWrite(Zeroizing::new(text.into_bytes()));
             out.push(match event {
+                Event::PtyWriteC1(bytes) => Output::PtyWrite(Zeroizing::new(bytes)),
                 Event::PtyWrite(text) => reply(text),
                 Event::ColorRequest(index, format) => reply(format(color_for_alacritty_request(
                     index,
@@ -182,8 +183,15 @@ impl TerminalEmulator {
     }
 
     pub fn resize(&mut self, size: TerminalSize) -> TerminalEmulatorEvents {
+        self.resize_with_area(size, None)
+    }
+    pub fn resize_with_area(
+        &mut self,
+        size: TerminalSize,
+        area: Option<(u32, u32)>,
+    ) -> TerminalEmulatorEvents {
         self.size = grid_size(size);
-        self.term.resize(self.size);
+        self.term.resize_with_area(self.size, area);
         let mut out = Vec::new();
         self.listener
             .drain(&self.term, self.size, &self.palette, &mut out);
@@ -270,6 +278,18 @@ impl TerminalEmulator {
 
     pub fn set_palette(&mut self, palette: TerminalPalette) {
         *self.palette_mut() = palette;
+    }
+
+    pub fn set_legacy_keys(&mut self, keys: crate::LegacyKeys) {
+        self.term.set_legacy_keys(keys);
+    }
+
+    pub fn emulation_mode(&self) -> crate::TerminalEmulationMode {
+        self.term.emulation_mode()
+    }
+
+    pub fn set_emulation_mode(&mut self, mode: crate::TerminalEmulationMode) {
+        self.term.set_emulation_mode(mode);
     }
 
     pub fn set_unicode_width_policy(

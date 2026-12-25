@@ -50,6 +50,37 @@ impl AsciiRun {
 }
 
 impl ByteParser {
+    fn c1(&mut self, sink: &mut impl EventSink, code: u8) {
+        match code {
+            0x90 | 0x98 | 0x9b | 0x9d..=0x9f => {
+                self.start_escape();
+                self.escape(sink, &[code - 64]);
+            }
+            0x84 | 0x85 | 0x88 | 0x8d..=0x8f | 0x96 | 0x97 => {
+                sink.esc_dispatch(&[], false, code - 64);
+            }
+            _ => sink.execute(code),
+        }
+    }
+
+    pub(super) fn legacy_byte(&mut self, sink: &mut impl EventSink, b: u8) -> usize {
+        // DECNRCM applies only inside the explicit ISO 2022 decoder. Never
+        // turn the high bit of untrusted data into an escape or another C0.
+        if sink.national_encoding() && b >= 0x80 {
+            if let c @ 0x20..=0x7e = b & 0x7f {
+                sink.print(char::from(c));
+            }
+            return 1;
+        }
+        match b {
+            27 => self.start_escape(),
+            0x80..=0x9f if sink.c1_controls() => self.c1(sink, b),
+            0x20..=0x7e | 0xa0..=0xff => sink.print(char::from(b)),
+            _ => sink.execute(b),
+        }
+        1
+    }
+
     // An escape or the end of the packet after a single printable span
     // (with an optional CRLF) needs no multi-line index. On a miss, hand
     // the proven prefix to the line scanner rather than starting over.
@@ -161,6 +192,16 @@ impl ByteParser {
             let Some(error) = error else { break };
             if let Some(len) = error.error_len() {
                 if len == 1 && bytes[offset] <= 0x9f {
+                    // Never reinterpret a continuation byte of a valid UTF-8 scalar.
+                    if performer.c1_controls() {
+                        let code = bytes[offset];
+                        self.c1(performer, code);
+                        if matches!(code, 0x90 | 0x98 | 0x9b | 0x9d..=0x9f) {
+                            return offset + 1;
+                        }
+                        offset += 1;
+                        continue;
+                    }
                     performer.execute(bytes[offset]);
                 } else {
                     performer.print('�');

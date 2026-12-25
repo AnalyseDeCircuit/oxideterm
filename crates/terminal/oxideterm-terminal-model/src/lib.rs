@@ -371,6 +371,15 @@ pub struct RowContentSignature {
 pub struct RowHints(u8);
 
 impl RowHints {
+    pub fn rendition(self) -> u8 {
+        self.0 >> 6
+    }
+    pub fn with_rendition(self, kind: u8) -> Self {
+        Self((self.0 & 63) | (kind << 6))
+    }
+    pub fn column_scale(self) -> usize {
+        1 + usize::from(self.rendition() != 0)
+    }
     const KNOWN: u8 = 1;
     const BIDI: u8 = 2;
     const COLON: u8 = 4;
@@ -498,7 +507,7 @@ impl TerminalRow {
     pub fn cells_mut(&mut self) -> &mut Vec<TerminalCell> {
         // Snapshot rows can share unchanged cell buffers across frames. Writers
         // use copy-on-write so older snapshots remain stable.
-        self.hints = RowHints::default();
+        self.hints = RowHints::default().with_rendition(self.hints.rendition());
         Arc::make_mut(&mut self.cells)
     }
 
@@ -507,7 +516,8 @@ impl TerminalRow {
     }
 
     pub fn finish_scan(&mut self, scan: RowScan) {
-        self.hints = RowHints(scan.hints.0 | RowHints::KNOWN);
+        self.hints =
+            RowHints(scan.hints.0 | RowHints::KNOWN).with_rendition(self.hints.rendition());
         (self.signature, self.timestamp_signature) = self.signatures(&scan);
     }
 
@@ -521,6 +531,9 @@ impl TerminalRow {
         let (paint, content) = self.cell_digest(0..self.cells.len(), end, uniform);
         let mut header = ROW_SIGNATURE_HASHER.build_hasher();
         self.wrapped.hash(&mut header);
+        if self.hints.rendition() != 0 {
+            self.hints.rendition().hash(&mut header);
+        }
         let timestamp = std::num::NonZeroUsize::new(end).map(|end| RowContentSignature {
             digest: content ^ header.finish(),
             end,

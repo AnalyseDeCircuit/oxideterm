@@ -657,6 +657,10 @@ pub struct CellRef<'a> {
 }
 
 impl<'a> CellRef<'a> {
+    pub fn raster(&self) -> Option<&'a std::sync::Arc<crate::attributes::SoftGlyph>> {
+        self.extra.and_then(|extra| extra.raster.as_ref())
+    }
+
     pub fn sized(&self) -> Option<&'a crate::attributes::SizedCell> {
         self.extra.and_then(|extra| extra.sized.as_ref())
     }
