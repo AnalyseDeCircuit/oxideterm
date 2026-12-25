@@ -198,8 +198,8 @@ fn prepare_appearance<H: SettingsSurfaceHost>(
     let animated = state.update(cx, |state, cx| {
         state.background_media_is_animated(resolved.terminal.background_image.as_deref(), cx)
     });
-    // The shared Appearance preview is pinned at the top of the page, so avoid
-    // duplicating a second live preview inside the Background card.
+    // Keep a single live Appearance preview inside the Theme section so the
+    // Background card stays compact and avoids repeating the same preview.
     Some(PreparedSettingsPage::Background {
         settings: Box::new(resolved),
         preview: None,

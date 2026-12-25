@@ -462,22 +462,10 @@ impl Render for SettingsSurfaceView {
         let tokens = frame.tokens;
         let has_background = frame.has_background;
         let counts = frame.counts;
-        // Pin one live preview card at the top of the Appearance page so Theme
-        // and Background controls share a single always-visible preview stage.
-        let pinned_preview = (tab == SettingsTab::Appearance
-            && self.settings.read(cx).theme_editor().is_none())
-        .then(
-            || match prepare_page(SettingsSectionId::AppearanceTheme, cx) {
-                Some(PreparedSettingsPage::ThemePreview(preview)) => Some(preview),
-                _ => None,
-            },
-        )
-        .flatten();
         let content = settings_content(
             frame,
             tab,
             state,
-            pinned_preview,
             move |index| settings_tab_section_at(tab, index, counts),
             move |s, color, cx| keybinding_note(s, color, cx),
             move |cx| scrolled(cx),
@@ -505,7 +493,6 @@ impl Render for SettingsSurfaceView {
                     div().into_any_element()
                 }
             },
-            cx,
         );
         settings_layout(
             &tokens,
@@ -522,13 +509,11 @@ fn settings_content(
     frame: SettingsSurfaceFrame,
     tab: SettingsTab,
     state: gpui::ListState,
-    pinned_preview: Option<AnyElement>,
     section_at: impl Fn(usize) -> Option<SettingsSectionId> + 'static,
     keybinding_note: impl Fn(String, u32, &mut App) -> Option<AnyElement> + 'static,
     scrolled: impl Fn(&mut App) + 'static,
     mut render_section: impl FnMut(&SettingsSurfaceFrame, SettingsSectionId, &mut App) -> AnyElement
     + 'static,
-    cx: &mut App,
 ) -> AnyElement {
     let tokens = frame.tokens;
     // Use one shared cap across all settings pages so switching tabs never
@@ -544,31 +529,6 @@ fn settings_content(
                 | SettingsSectionId::AiPageSwitcher
         )
     );
-    let has_pinned_preview = pinned_preview.is_some();
-    let pinned_stage = pinned_preview.map(|preview| {
-        let padding = tokens.metrics.settings_content_padding;
-        div()
-            .flex_none()
-            .w_full()
-            .min_w(px(0.0))
-            .px(px(padding))
-            .pt(px(padding))
-            .pb(px(tokens.spacing.three))
-            .border_b_1()
-            .border_color(rgba((tokens.ui.border << 8) | 0x66))
-            .child(
-                div()
-                    .w_full()
-                    .min_w(px(0.0))
-                    .max_w(px(content_max_width))
-                    .mx_auto()
-                    .flex()
-                    .flex_col()
-                    .gap(px(tokens.spacing.three))
-                    .child(page_header(&frame, tab, false, &keybinding_note, cx))
-                    .child(preview),
-            )
-    });
     let rows = tauri_virtual_list(
         state,
         SettingsSectionList::spec(tab),
@@ -576,14 +536,6 @@ fn settings_content(
             let section = index
                 .checked_sub(SETTINGS_SECTION_HEADER_ITEM_COUNT)
                 .and_then(&section_at);
-            if has_pinned_preview && index == 0 {
-                // Keep header slot height minimal while preserving section indices
-                // for search-to-section jump targeting.
-                return div()
-                    .w_full()
-                    .h(px(tokens.spacing.three))
-                    .into_any_element();
-            }
             let row = match section {
                 Some(id) => render_section(&frame, id, cx),
                 None if index == 0 => {
@@ -618,24 +570,15 @@ fn settings_content(
                 .into_any_element()
         },
     );
-    let scroll_region = div()
+    let body = div()
         .id("settings-content-scroll")
-        .flex_1()
-        .w_full()
+        .size_full()
         .min_w(px(0.0))
         .min_h(px(0.0))
         .on_scroll(move |_, _, cx| scrolled(cx))
         .relative()
         .child(rows)
         .child(scrollbar);
-    let body = div()
-        .size_full()
-        .min_w(px(0.0))
-        .min_h(px(0.0))
-        .flex()
-        .flex_col()
-        .when_some(pinned_stage, |body, stage| body.child(stage))
-        .child(scroll_region);
     div()
         .flex_1()
         .min_w(px(0.0))
