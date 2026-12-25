@@ -60,7 +60,17 @@ Before asking an AI coding tool to make changes, ensure it reads and follows the
 
 AI-assisted contributions are welcome, including from contributors still learning Rust or the codebase. Explain the problem you want to solve and the behavior you expect. AI tools may run the required compilation checks and tests, but those checks must actually run and pass before you submit a code PR. Read the output and report the results; an AI-generated statement that the code works does not replace verification. You can use AI tools to work through review feedback as well.
 
+## Promotional, automated, and low-effort PRs
+
+To protect maintainer time and keep official documentation trustworthy, the following PRs will be closed without review:
+
+- **Promotional and third-party pitch PRs**: PRs that insert third-party product pitches, marketing copy, self-reported benchmarks, or pinned external package install commands (such as `npx -y <package>@<version>`) into documentation, READMEs, or examples. Official examples must stay neutral and vendor-agnostic.
+- **Undisclosed or misrepresented affiliation**: If a proposal references an external project, package, or service that you maintain, contribute to, or are affiliated with, state that relationship accurately. Claiming to be unaffiliated when public evidence shows otherwise will result in immediate closure and may result in being blocked from the repository.
+- **Automated or drive-by PR farming**: Bulk-generated PRs, speculative drive-by patches across unrelated areas, or trivial churn submitted without a real problem to solve.
+
 ## Reports and questions
+
+GitHub is the canonical home for issues, discussions, and pull requests. Mirror repositories (such as AtomGit) are for distribution only.
 
 Use the [issue templates](https://github.com/AnalyseDeCircuit/oxideterm/issues/new/choose) for bug reports and feature requests. Include the application version, platform, reproduction steps, and expected behavior. Remove credentials and private connection details from logs and screenshots.
 
