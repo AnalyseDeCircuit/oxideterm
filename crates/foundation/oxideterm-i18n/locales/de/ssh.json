@@ -121,7 +121,7 @@
       "dedicated_new_terminal_connection": "Jedes neue Terminal separat authentifizieren",
       "dedicated_new_terminal_connection_hint": "Verwendet für jedes zusätzliche Terminal eine eigene SSH-Verbindung. Nur aktivieren, wenn der Server gemeinsame Sitzungen ablehnt oder eine neue Hardware-Schlüssel-Freigabe verlangt.",
       "remote_env_detection": "Remote-Umgebung automatisch erkennen",
-      "remote_env_detection_hint": "Führt eine verborgene Prüfung nach dem Verbinden für Betriebssystem, Architektur und Shell des Remote-Systems aus. Deaktivieren, wenn der Server zusätzliche Kanäle oder Befehle verbietet. Wenn sie deaktiviert ist, wird für dieses Profil auch die automatische Einrichtung der Remote-Shell-Integration übersprungen, selbst wenn die Richtlinie auf „Immer aktivieren“ steht.",
+      "remote_env_detection_hint": "Erkennt nach dem Verbinden Betriebssystem, Architektur und Shell des Servers. Deaktivieren Sie die Erkennung, wenn der Server zusätzliche Kanäle oder Befehle verbietet. Die Shell-Integration wird dann auch bei „Immer aktivieren“ nicht automatisch eingerichtet. Ohne SSH exec können Hintergrundbefehle fehlschlagen.",
       "single_channel_mode": "Kompatibilität für Einkanal-Server",
       "single_channel_mode_hint": "Verwendet für jedes Terminal, jeden SFTP-Vorgang und jede Überwachung eine eigene SSH-Verbindung. Für Server oder Geräte, die pro Verbindung nur einen Kanal erlauben. Agent-, X11- und Portweiterleitung sind in diesem Modus nicht verfügbar.",
       "single_channel_forwarding_unavailable": "Portweiterleitung ist im Kompatibilitätsmodus für Einkanal-Server nicht verfügbar.",

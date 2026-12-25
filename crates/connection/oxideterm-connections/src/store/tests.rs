@@ -332,6 +332,41 @@ mod tests {
     }
 
     #[test]
+    fn stale_ssh_edit_cannot_reenable_remote_env_detection() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("connections.json");
+        let mut editor = ConnectionStore::load(&path).unwrap();
+        let mut edit = request("target", SavedAuth::Agent);
+        editor.upsert(edit.clone()).unwrap();
+        let revision = editor.get("target").unwrap().profile_revision();
+
+        // CLI and MCP build a full request before the other window saves.
+        let mut other = ConnectionStore::load(&path).unwrap();
+        let mut settings = edit.clone();
+        settings.disable_remote_env_detection = true;
+        other.upsert(settings).unwrap();
+        edit.name = "Renamed".into();
+        assert!(
+            editor
+                .update_ssh_at_revision(edit.clone(), revision)
+                .is_err()
+        );
+        let saved = ConnectionStore::load_read_only(&path).unwrap();
+        let current = saved.get("target").unwrap();
+        assert_eq!(current.name, "Home");
+        assert!(current.options.disable_remote_env_detection);
+
+        edit.disable_remote_env_detection = true;
+        editor
+            .update_ssh_at_revision(edit, current.profile_revision())
+            .unwrap();
+        let saved = ConnectionStore::load_read_only(&path).unwrap();
+        let current = saved.get("target").unwrap();
+        assert_eq!(current.name, "Renamed");
+        assert!(current.options.disable_remote_env_detection);
+    }
+
+    #[test]
     fn saved_ssh_identity_rejects_stale_edits_after_a_gateway_change() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("connections.json");

@@ -1078,6 +1078,10 @@ fn is_default_ssh_connect_timeout_seconds(value: &u64) -> bool {
 }
 
 impl SavedConnection {
+    pub fn profile_revision(&self) -> DateTime<Utc> {
+        self.updated_at.unwrap_or(self.created_at)
+    }
+
     pub fn touch(&mut self) {
         let now = Utc::now();
         self.last_used_at = Some(now);

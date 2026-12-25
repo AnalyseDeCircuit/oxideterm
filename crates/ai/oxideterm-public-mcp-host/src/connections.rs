@@ -47,6 +47,12 @@ impl PublicMcpHost {
         let PublicToolCall::SaveConnection(args) = &request.call else {
             return;
         };
+        if args.connection_ref.is_some()
+            && let Err(error) = store.refresh_if_changed()
+        {
+            request.finish(ToolEnvelope::failed(public_store_error(error)));
+            return;
+        }
         let existing_key = match &args.connection_ref {
             Some(connection_ref) => {
                 match self.connection_key(&request.client_ref, connection_ref, store) {
@@ -435,7 +441,17 @@ fn save_profile(
                     .and_then(|connection| connection.options.pre_connect_command.clone()),
                 terminal: terminal_options(&profile.terminal),
             };
-            let saved = store.upsert(request).map_err(public_store_error)?;
+            let saved = match existing {
+                Some(connection) => {
+                    let revision = connection.profile_revision();
+                    store.update_ssh_at_revision(request, revision)
+                }
+                None if existing_id.is_some() => {
+                    return Err("The connection handle is unavailable".into());
+                }
+                None => store.upsert(request),
+            }
+            .map_err(public_store_error)?;
             Ok(format!("{CONNECTION_KEY_SSH_PREFIX}{}", saved.id))
         }
         PublicSavedConnectionProfile::Serial(profile) => {
@@ -1256,7 +1272,7 @@ pub fn connection_revision(
 ) -> Option<String> {
     let timestamp = if let Some(id) = key.strip_prefix(CONNECTION_KEY_SSH_PREFIX) {
         let connection = store.get(id)?;
-        connection.updated_at.unwrap_or(connection.created_at)
+        connection.profile_revision()
     } else if let Some(id) = key.strip_prefix(CONNECTION_KEY_SERIAL_PREFIX) {
         store
             .serial_profiles()
