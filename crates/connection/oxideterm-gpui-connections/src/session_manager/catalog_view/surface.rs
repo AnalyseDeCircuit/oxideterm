@@ -1,5 +1,4 @@
 use super::*;
-use gpui::StatefulInteractiveElement;
 use oxideterm_gpui_ui::{
     MaterialRole,
     button::ToolbarButtonIconPosition,
@@ -734,26 +733,32 @@ impl CatalogView {
             MANAGER_BATCH_MOVE_MENU_HEIGHT,
             8.0,
         );
-        let popup = material_surface(&self.tokens, div(), MaterialRole::Popover)
-            .id("session-manager-batch-move-scroll")
-            .w(px(MANAGER_BATCH_MOVE_MENU_WIDTH))
-            .max_h(px(MANAGER_BATCH_MOVE_MENU_HEIGHT))
-            .overflow_y_scroll()
-            .track_scroll(&self.batch_move_scroll)
-            .rounded(px(self.tokens.radii.md))
-            .border_1()
-            .border_color(rgb(theme.border))
-            .shadow_lg()
-            .child(self.render_batch_move_item(
-                None,
-                self.i18n.t("sessionManager.folder_tree.ungrouped"),
-                cx,
-            ))
-            .children(
-                groups
-                    .into_iter()
-                    .map(|group| self.render_batch_move_item(Some(group.clone()), group, cx)),
-            );
+        let popup = {
+            use oxideterm_gpui_ui::scroll::ScrollableElement;
+            material_surface(&self.tokens, div(), MaterialRole::Popover)
+                .w(px(MANAGER_BATCH_MOVE_MENU_WIDTH))
+                .max_h(px(MANAGER_BATCH_MOVE_MENU_HEIGHT))
+                .rounded(px(self.tokens.radii.md))
+                .border_1()
+                .border_color(rgb(theme.border))
+                .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
+                    &self.tokens,
+                ))
+                .overflow_y_scrollbar()
+                .id("session-manager-batch-move-scroll")
+                .track_scroll(&self.batch_move_scroll)
+                .stop_scroll_propagation()
+                .child(self.render_batch_move_item(
+                    None,
+                    self.i18n.t("sessionManager.folder_tree.ungrouped"),
+                    cx,
+                ))
+                .children(
+                    groups
+                        .into_iter()
+                        .map(|group| self.render_batch_move_item(Some(group.clone()), group, cx)),
+                )
+        };
 
         // Batch move is a Radix dropdown in Tauri; keep it anchored to the
         // actual trigger instead of the old toolbar-relative hard-coded corner.

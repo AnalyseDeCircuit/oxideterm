@@ -967,7 +967,9 @@ impl Render for SessionManagerDrag {
                 .bg(self.background)
                 .text_color(self.text)
                 .text_size(px(MANAGER_ROW_TEXT_SIZE))
-                .shadow_lg()
+                .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow_for_rgba(
+                    self.background,
+                ))
                 .child(self.label.clone()),
         )
     }
@@ -985,7 +987,9 @@ impl Render for SessionManagerGroupDrag {
                 .bg(self.background)
                 .text_color(self.text)
                 .text_size(px(MANAGER_ROW_TEXT_SIZE))
-                .shadow_lg()
+                .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow_for_rgba(
+                    self.background,
+                ))
                 .child(self.label.clone()),
         )
     }

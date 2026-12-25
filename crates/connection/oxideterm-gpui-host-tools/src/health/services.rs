@@ -670,7 +670,7 @@ impl HostToolsEntity {
         let state_label = i18n.t(service_state_label_key(&service.active_state));
         let enabled_label = i18n.t(service_enabled_label_key(&service.enabled_state));
         let main_pid = service.main_pid.clone().unwrap_or_else(|| "—".to_string());
-        let state_color = service_state_color(&service.active_state, theme.text_muted);
+        let state_color = service_state_color(&service.active_state, &theme);
 
         div()
             .id(host_tools_row_id(
@@ -947,7 +947,7 @@ impl HostToolsEntity {
         let unsupported =
             !self.service_action_supported(connection_id, &service.id, action.clone());
         let disabled = disabled || unsupported;
-        let icon_color = if danger { MONITOR_RED } else { theme.text };
+        let icon_color = if danger { theme.error } else { theme.text };
         host_tools_tooltip_icon_button(
             tokens,
             icon,
@@ -958,12 +958,12 @@ impl HostToolsEntity {
                 disabled,
                 has_background: true,
                 background: Some(if danger {
-                    rgba((MONITOR_RED << 8) | MONITOR_TINT_ALPHA)
+                    rgba((theme.error << 8) | MONITOR_TINT_ALPHA)
                 } else {
                     rgb(theme.bg_hover)
                 }),
                 hover_background: Some(if danger {
-                    rgba((MONITOR_RED << 8) | 0x30)
+                    rgba((theme.error << 8) | 0x30)
                 } else {
                     rgb(theme.bg_panel)
                 }),
@@ -1185,11 +1185,11 @@ fn host_service_confirm_label_key(action: &ServiceActionKind) -> &'static str {
     }
 }
 
-fn service_state_color(state: &str, muted_color: u32) -> u32 {
+fn service_state_color(state: &str, theme: &AppUiColors) -> u32 {
     match state.trim().to_lowercase().as_str() {
-        "active" | "running" => MONITOR_EMERALD,
-        "activating" | "deactivating" | "reloading" => MONITOR_AMBER,
-        "failed" => MONITOR_RED,
-        _ => muted_color,
+        "active" | "running" => theme.success,
+        "activating" | "deactivating" | "reloading" => theme.warning,
+        "failed" => theme.error,
+        _ => theme.text_muted,
     }
 }

@@ -887,7 +887,7 @@ impl HostToolsEntity {
                     div()
                         .flex_none()
                         .text_size(px(tokens.metrics.ui_text_2xs))
-                        .text_color(rgb(MONITOR_RED))
+                        .text_color(rgb(theme.error))
                         .child(i18n.t("sidebar.multiplexer.restore_error")),
                 )
             })
@@ -1032,9 +1032,9 @@ impl HostToolsEntity {
     ) -> Option<Div> {
         let status = status?;
         let color = match status {
-            "working" => MONITOR_EMERALD,
-            "blocked" => MONITOR_RED,
-            "idle" | "done" => MONITOR_AMBER,
+            "working" => tokens.ui.success,
+            "blocked" => tokens.ui.error,
+            "idle" | "done" => tokens.ui.warning,
             _ => return None,
         };
         Some(

@@ -205,7 +205,7 @@ impl HostToolsEntity {
                 "lucide/activity.svg"
             },
             if failed {
-                MONITOR_RED
+                render.tokens.ui.error
             } else {
                 render.tokens.ui.text_muted
             },

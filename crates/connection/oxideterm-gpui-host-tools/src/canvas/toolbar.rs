@@ -14,9 +14,7 @@ use oxideterm_theme::ThemeTokens;
 use oxideterm_topology::ConnectionCanvasLayout;
 
 use super::{CanvasFrameInput, CanvasPoolEntry, CanvasWindowRequest, ConnectionCanvasView};
-use crate::{
-    LocalGatewayTelemetry, MONITOR_AMBER, MONITOR_EMERALD_DARK, MONITOR_RED, RuntimeCanvasFilter,
-};
+use crate::{LocalGatewayTelemetry, RuntimeCanvasFilter};
 
 impl ConnectionCanvasView {
     #[allow(clippy::too_many_arguments)]
@@ -47,12 +45,12 @@ impl ConnectionCanvasView {
                     ConnectionPoolEntryState::LinkDown | ConnectionPoolEntryState::Error(_)
                 )
             }) {
-                MONITOR_RED
+                theme.error
             } else {
-                MONITOR_AMBER
+                theme.warning
             }
         } else {
-            MONITOR_EMERALD_DARK
+            theme.success
         };
 
         let r = (theme.bg >> 16) & 0xff;
@@ -142,7 +140,7 @@ impl ConnectionCanvasView {
                                 if layout.hosts.is_empty() {
                                     theme.text_muted
                                 } else {
-                                    MONITOR_EMERALD_DARK
+                                    theme.success
                                 },
                             )))
                             .child(

@@ -533,7 +533,7 @@ impl HostToolsToolbar {
                         ));
                     }
                     let ink = if !disabled && target.enabled() {
-                        rgb(MONITOR_EMERALD)
+                        rgb(tokens.ui.success)
                     } else {
                         color
                     };

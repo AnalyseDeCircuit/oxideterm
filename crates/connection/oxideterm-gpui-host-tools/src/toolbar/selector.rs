@@ -160,7 +160,7 @@ impl HostToolsToolbar {
                 "lucide/server.svg",
                 12.,
                 rgb(if running {
-                    MONITOR_EMERALD
+                    theme.success
                 } else {
                     theme.text_muted
                 }),
@@ -365,7 +365,7 @@ impl HostToolsToolbar {
                     .border_1()
                     .border_color(rgb(tokens.ui.border))
                     .bg(rgb(tokens.ui.bg_panel))
-                    .shadow_lg(),
+                    .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(tokens)),
             )
             .child(options)
             .vertical_scrollbar(host.selector_scroll_handle());

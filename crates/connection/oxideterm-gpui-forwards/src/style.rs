@@ -15,28 +15,8 @@ pub(crate) const FORWARDS_TW_ALPHA_50: u32 = 0x80; // Tauri /50
 pub(crate) const FORWARDS_ALPHA_TRANSPARENT: u32 = 0x00; // Tauri transparent root when tab background is active
 pub(crate) const FORWARDS_DEFAULT_BIND_ADDRESS: &str = "localhost"; // Tauri create form default bindAddress
 pub(crate) const FORWARDS_DEFAULT_TARGET_HOST: &str = "localhost"; // Tauri create form default targetHost
-// Tailwind palette literals used by the Tauri ForwardsView source.
+// Neutral black literal used for modal backdrop scrims and transparent fill.
 pub(crate) const TW_BLACK: u32 = 0x000000;
-pub(crate) const TW_BLUE_300: u32 = 0x93c5fd;
-pub(crate) const TW_BLUE_400: u32 = 0x60a5fa;
-pub(crate) const TW_BLUE_500: u32 = 0x3b82f6;
-pub(crate) const TW_BLUE_900: u32 = 0x1e3a8a;
-pub(crate) const TW_CYAN_500: u32 = 0x06b6d4;
-pub(crate) const TW_EMERALD_400: u32 = 0x34d399;
-pub(crate) const TW_EMERALD_800: u32 = 0x065f46;
-pub(crate) const TW_EMERALD_900: u32 = 0x064e3b;
-pub(crate) const TW_GREEN_400: u32 = 0x4ade80;
-pub(crate) const TW_GREEN_500: u32 = 0x22c55e;
-pub(crate) const TW_ORANGE_400: u32 = 0xfb923c;
-pub(crate) const TW_ORANGE_500: u32 = 0xf97316;
-pub(crate) const TW_PURPLE_400: u32 = 0xc084fc;
-pub(crate) const TW_PURPLE_900: u32 = 0x581c87;
-pub(crate) const TW_RED_400: u32 = 0xf87171;
-pub(crate) const TW_RED_500: u32 = 0xef4444;
-pub(crate) const TW_RED_900: u32 = 0x7f1d1d;
-pub(crate) const TW_RED_950: u32 = 0x450a0a;
-pub(crate) const TW_YELLOW_400: u32 = 0xfacc15;
-pub(crate) const TW_YELLOW_900: u32 = 0x713f12;
 
 pub(crate) const FORWARDS_SECTION_LIST_INITIAL_ITEM_COUNT: usize = 5;
 pub(crate) const FORWARDS_SECTION_LIST_ESTIMATED_HEIGHT: f32 = 180.0;

@@ -303,8 +303,8 @@ impl HostToolsDialogs {
         // text instead of adding a line of their own.
         let (meta_text, meta_color) = match (dialog.rename_error.clone(), dialog.ttl_error.clone())
         {
-            (Some(error), _) => (error, MONITOR_RED),
-            (None, Some(error)) => (error, MONITOR_RED),
+            (Some(error), _) => (error, theme.error),
+            (None, Some(error)) => (error, theme.error),
             (None, None) => (metadata, theme.text_muted),
         };
         div()
@@ -427,7 +427,7 @@ impl HostToolsDialogs {
                         tokens,
                         "lucide/trash-2.svg",
                         13.0,
-                        rgb(MONITOR_RED),
+                        rgb(theme.error),
                         IconButtonOptions {
                             size: 24.0,
                             has_background: true,
@@ -683,7 +683,7 @@ impl HostToolsDialogs {
                                         .cursor_pointer()
                                         .text_size(px(self.tokens.metrics.ui_text_2xs))
                                         .text_color(rgb(theme.text_muted))
-                                        .hover(|button| button.text_color(rgb(MONITOR_RED)))
+                                        .hover(|button| button.text_color(rgb(theme.error)))
                                         .child(i18n.t("sidebar.host_redis.create_key.remove_entry"))
                                         .on_mouse_down(
                                             MouseButton::Left,
@@ -706,7 +706,7 @@ impl HostToolsDialogs {
             body = body.child(
                 div()
                     .text_size(px(self.tokens.metrics.ui_text_2xs))
-                    .text_color(rgb(MONITOR_RED))
+                    .text_color(rgb(theme.error))
                     .child(error),
             );
         } else if let HostRedisValueBody::Error(error) = &dialog.body {
@@ -719,7 +719,7 @@ impl HostToolsDialogs {
             body = body.child(
                 div()
                     .text_size(px(self.tokens.metrics.ui_text_2xs))
-                    .text_color(rgb(MONITOR_RED))
+                    .text_color(rgb(theme.error))
                     .child(i18n.t("sidebar.host_redis.value.edit_unsupported")),
             );
         }

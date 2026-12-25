@@ -150,7 +150,7 @@ impl HostToolsDialogs {
                         body.child(
                             div()
                                 .text_size(px(self.tokens.metrics.ui_text_2xs))
-                                .text_color(rgb(MONITOR_RED))
+                                .text_color(rgb(theme.error))
                                 .child(self.i18n.t(key)),
                         )
                     }),

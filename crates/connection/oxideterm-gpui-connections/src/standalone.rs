@@ -264,6 +264,7 @@ pub async fn resolve_saved_container_launch(
 #[derive(Default)]
 pub struct StandaloneConnectionRegistry {
     records: Vec<StandaloneConnectionRecord>,
+    surface_revision: u64,
     snapshot_path: Option<PathBuf>,
 }
 
@@ -972,7 +973,13 @@ impl StandaloneConnectionRegistry {
         self.records.iter().find(|record| record.id == id)
     }
 
+    // A reconnect can change the owner of an existing pane without a tab edit.
+    pub fn surface_revision(&self) -> u64 {
+        self.surface_revision
+    }
+
     pub fn record_mut(&mut self, id: &str) -> Option<&mut StandaloneConnectionRecord> {
+        self.surface_revision = self.surface_revision.wrapping_add(1);
         self.records.iter_mut().find(|record| record.id == id)
     }
 
@@ -1020,6 +1027,7 @@ impl StandaloneConnectionRegistry {
         launch: StandaloneConnectionLaunch,
         surface: StandaloneConnectionSurface,
     ) -> StandaloneConnectionId {
+        self.surface_revision = self.surface_revision.wrapping_add(1);
         let id = uuid::Uuid::new_v4().to_string();
         self.records.push(StandaloneConnectionRecord {
             pending_ble: None,
@@ -1072,6 +1080,7 @@ impl StandaloneConnectionRegistry {
             return false;
         };
         record.surface = Some(surface);
+        self.surface_revision = self.surface_revision.wrapping_add(1);
         record.pending_ble = None;
         record.readiness = ActiveSessionReadiness::Connecting;
         true
@@ -1086,6 +1095,7 @@ impl StandaloneConnectionRegistry {
             return;
         };
         // The logical connection remains available for a fresh surface after teardown.
+        self.surface_revision = self.surface_revision.wrapping_add(1);
         record.surface = None;
         record.readiness = ActiveSessionReadiness::Disconnected;
     }
@@ -1099,6 +1109,7 @@ impl StandaloneConnectionRegistry {
             if record.readiness != ActiveSessionReadiness::Connecting {
                 return;
             }
+            self.surface_revision = self.surface_revision.wrapping_add(1);
             record.surface = None;
             record.readiness = ActiveSessionReadiness::Error;
             record.pending_ble = None;
@@ -1291,11 +1302,13 @@ impl StandaloneConnectionRegistry {
             .position(|record| record.attempt_id == attempt_id)
         {
             self.records.remove(index);
+            self.surface_revision = self.surface_revision.wrapping_add(1);
             self.persist();
         }
     }
 
     pub fn remove_closed_records(&mut self, ids: &HashSet<String>) {
+        self.surface_revision = self.surface_revision.wrapping_add(1);
         self.records.retain(|record| !ids.contains(&record.id));
         self.persist();
     }
@@ -1303,6 +1316,7 @@ impl StandaloneConnectionRegistry {
     pub fn remove(&mut self, id: &str) -> Option<StandaloneConnectionRecord> {
         let index = self.records.iter().position(|record| record.id == id)?;
         let mut record = self.records.remove(index);
+        self.surface_revision = self.surface_revision.wrapping_add(1);
         record.pending_ble = None;
         self.persist();
         Some(record)

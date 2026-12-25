@@ -13,18 +13,17 @@ use super::{
     FORWARDS_TABLE_HEADER_H, FORWARDS_TABLE_ROW_H, FORWARDS_TW_ALPHA_05, FORWARDS_TW_ALPHA_30,
     FORWARDS_TW_ALPHA_40, FORWARDS_TW_ALPHA_50, FORWARDS_TYPE_BADGE_H, ForwardRule, ForwardStats,
     ForwardStatus, ForwardType, ForwardsView, IconButtonOptions, LucideIcon, MouseDownEvent,
-    NodeId, SharedString, TW_BLUE_300, TW_BLUE_400, TW_BLUE_500, TW_BLUE_900, TW_EMERALD_400,
-    TW_EMERALD_800, TW_EMERALD_900, TW_GREEN_500, TW_ORANGE_400, TW_ORANGE_500, TW_PURPLE_400,
-    TW_PURPLE_900, TW_RED_400, TW_RED_500, TW_RED_900, TW_RED_950, TW_YELLOW_400, TW_YELLOW_900,
-    TabId, ToolbarButtonOptions, UiButtonVariant, Window, div, px, rgb, rounded_shell_child_radius,
+    NodeId, SharedString, TabId, ToolbarButtonOptions, UiButtonVariant, Window, div, px, rgb,
+    rounded_shell_child_radius,
 };
 
 impl ForwardsView {
     pub(super) fn render_forward_type_badge(&self, forward_type: ForwardType) -> AnyElement {
-        let (bg, text) = match forward_type {
-            ForwardType::Local => (TW_BLUE_900, TW_BLUE_400),
-            ForwardType::Remote => (TW_PURPLE_900, TW_PURPLE_400),
-            ForwardType::Dynamic => (TW_YELLOW_900, TW_YELLOW_400),
+        let theme = self.tokens.ui;
+        let accent = match forward_type {
+            ForwardType::Local => theme.info,
+            ForwardType::Remote => theme.accent,
+            ForwardType::Dynamic => theme.warning,
         };
         div()
             .h(px(FORWARDS_TYPE_BADGE_H))
@@ -32,10 +31,10 @@ impl ForwardsView {
             .flex()
             .items_center()
             .rounded(px(self.tokens.radii.sm))
-            .bg(forwards_palette_alpha(bg, FORWARDS_TW_ALPHA_30))
+            .bg(forwards_palette_alpha(accent, 0x24))
             .text_size(px(self.tokens.metrics.ui_text_xs))
             .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(forwards_palette_color(text))
+            .text_color(rgb(accent))
             .child(self.render_forward_ui_text(forward_type_key(forward_type, &self.i18n)))
             .into_any_element()
     }
@@ -45,12 +44,13 @@ impl ForwardsView {
         status: &ForwardStatus,
         stats: Option<ForwardStats>,
     ) -> AnyElement {
+        let theme = self.tokens.ui;
         let (dot, text_color) = match status {
-            ForwardStatus::Active => (TW_GREEN_500, self.tokens.ui.text_muted),
-            ForwardStatus::Stopped => (self.tokens.ui.text_muted, self.tokens.ui.text_muted),
-            ForwardStatus::Suspended => (TW_ORANGE_500, TW_ORANGE_400),
-            ForwardStatus::Starting => (TW_BLUE_500, self.tokens.ui.text_muted),
-            ForwardStatus::Error => (TW_RED_500, self.tokens.ui.text_muted),
+            ForwardStatus::Active => (theme.success, theme.text_muted),
+            ForwardStatus::Stopped => (theme.text_muted, theme.text_muted),
+            ForwardStatus::Suspended => (theme.warning, theme.warning),
+            ForwardStatus::Starting => (theme.info, theme.text_muted),
+            ForwardStatus::Error => (theme.error, theme.text_muted),
         };
         div()
             .flex()
@@ -150,14 +150,20 @@ impl ForwardsView {
         .child(self.render_forward_ui_text(label))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_forward_icon_button(
         &self,
+        id: impl Into<gpui::ElementId>,
         icon: LucideIcon,
         color: u32,
+        tooltip: String,
+        hover_background: Option<gpui::Rgba>,
         has_background: bool,
         listener: impl Fn(&mut Self, &MouseDownEvent, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let tooltip_tokens = self.tokens;
+        let tooltip_label = tooltip.clone();
         // Forwards table actions are Tauri icon Buttons. Use the workspace
         // wrapper so disabled/loading action semantics stay shared with other
         // toolbar-style controls.
@@ -167,11 +173,22 @@ impl ForwardsView {
             forwards_palette_color(color),
             IconButtonOptions {
                 has_background,
+                hover_background,
                 ..IconButtonOptions::opaque_toolbar(28.0, ButtonRadius::Md)
             },
             listener,
             cx,
         )
+        .id(id)
+        .aria_label(tooltip)
+        .tooltip(move |_window, cx| {
+            oxideterm_gpui_ui::tooltip::tooltip_view(
+                tooltip_tokens,
+                tooltip_label.clone(),
+                None,
+                cx,
+            )
+        })
         .debug_selector(|| format!("forward-icon-{}", icon.path()))
         .into_any_element()
     }
@@ -223,11 +240,12 @@ impl ForwardsView {
         };
         #[cfg(target_family = "wasm")]
         let message = error.to_string();
+        let error_color = self.tokens.ui.error;
         div()
             .rounded(px(self.tokens.radii.xs))
             .border_1()
-            .border_color(forwards_palette_alpha(TW_RED_900, FORWARDS_TW_ALPHA_50))
-            .bg(forwards_palette_alpha(TW_RED_950, FORWARDS_TW_ALPHA_30))
+            .border_color(forwards_palette_alpha(error_color, FORWARDS_TW_ALPHA_40))
+            .bg(forwards_palette_alpha(error_color, 0x1a))
             .p_3()
             .flex()
             .flex_col()
@@ -236,7 +254,7 @@ impl ForwardsView {
                 div()
                     .text_size(px(self.tokens.metrics.ui_text_xs))
                     .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(forwards_palette_color(TW_RED_400))
+                    .text_color(rgb(error_color))
                     .child(format!("⚠ {}", self.i18n.t("forwards.toast.error_title"))),
             )
             .child(
@@ -265,6 +283,7 @@ impl ForwardsView {
                 let dismiss_port = port.port;
                 let forward_port = port.clone();
                 let forward_node_id = node_id.clone();
+                let info_color = self.tokens.ui.info;
                 div()
                     .min_h(px(36.0))
                     .w_full()
@@ -276,8 +295,8 @@ impl ForwardsView {
                     .gap(px(12.0))
                     .rounded(px(self.tokens.radii.md))
                     .border_1()
-                    .border_color(forwards_palette_alpha(TW_BLUE_500, FORWARDS_TW_ALPHA_30))
-                    .bg(forwards_palette_alpha(TW_BLUE_500, FORWARDS_TW_ALPHA_05))
+                    .border_color(forwards_palette_alpha(info_color, FORWARDS_TW_ALPHA_30))
+                    .bg(forwards_palette_alpha(info_color, FORWARDS_TW_ALPHA_05))
                     .text_size(px(self.tokens.metrics.ui_text_sm))
                     .child(
                         div()
@@ -289,7 +308,7 @@ impl ForwardsView {
                             .child(Self::render_lucide_icon(
                                 LucideIcon::Radio,
                                 14.0,
-                                forwards_palette_color(TW_BLUE_400),
+                                rgb(info_color),
                             ))
                             .child(
                                 div()
@@ -304,7 +323,7 @@ impl ForwardsView {
                                         div()
                                             .font_family(self.forward_mono_font())
                                             .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(forwards_palette_color(TW_BLUE_300))
+                                            .text_color(rgb(info_color))
                                             .child(format!(":{}", port.port)),
                                     )
                                     .when_some(port.process_name.as_ref(), |text, process| {
@@ -347,11 +366,14 @@ impl ForwardsView {
                                 .h(px(24.0))
                                 .px_2()
                                 .text_size(px(self.tokens.metrics.ui_text_xs))
-                                .text_color(forwards_palette_color(TW_BLUE_400)),
+                                .text_color(rgb(info_color)),
                             )
                             .child(self.render_forward_icon_button(
+                                ("forward-dismiss-port", dismiss_port as usize),
                                 LucideIcon::X,
                                 self.tokens.ui.text_muted,
+                                self.i18n.t("sftp.preview.close"),
+                                None,
                                 has_background,
                                 move |this, _event, _window, cx| {
                                     this.dismiss_detected_port(dismiss_port, cx);
@@ -425,7 +447,7 @@ impl ForwardsView {
                             .child(Self::render_lucide_icon(
                                 LucideIcon::Radio,
                                 16.0,
-                                forwards_palette_color(TW_EMERALD_400),
+                                rgb(theme.success),
                             ))
                             .child(self.render_forwards_section_title(
                                 self.i18n.t("forwards.detection.remotePorts"),
@@ -460,7 +482,7 @@ impl ForwardsView {
                                         active_filter,
                                         self.i18n.t("forwards.detection.filterMine"),
                                         mine_count,
-                                        Some((TW_PURPLE_900, TW_PURPLE_400)),
+                                        Some(theme.accent),
                                         has_background,
                                         cx,
                                     ))
@@ -471,7 +493,7 @@ impl ForwardsView {
                                         active_filter,
                                         self.i18n.t("forwards.detection.otherSsh"),
                                         other_ssh_count,
-                                        Some((TW_YELLOW_900, TW_ORANGE_400)),
+                                        Some(theme.warning),
                                         has_background,
                                         cx,
                                     ))
@@ -603,7 +625,7 @@ impl ForwardsView {
         active_filter: RemotePortFilter,
         label: String,
         count: usize,
-        accent: Option<(u32, u32)>,
+        accent: Option<u32>,
         has_background: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -611,10 +633,10 @@ impl ForwardsView {
         let selected = filter == active_filter;
         let (bg, border, text_color) = if selected {
             match accent {
-                Some((accent_bg, accent_fg)) => (
-                    forwards_palette_alpha(accent_bg, FORWARDS_TW_ALPHA_40),
-                    forwards_palette_alpha(accent_fg, FORWARDS_TW_ALPHA_50),
-                    forwards_palette_color(accent_fg),
+                Some(accent_color) => (
+                    forwards_palette_alpha(accent_color, 0x24),
+                    forwards_palette_alpha(accent_color, FORWARDS_TW_ALPHA_50),
+                    rgb(accent_color),
                 ),
                 None => (
                     forwards_theme_panel_bg(theme.bg_panel, has_background),
@@ -624,9 +646,7 @@ impl ForwardsView {
             }
         } else {
             let fg = match accent {
-                Some((_, accent_fg)) if filter == RemotePortFilter::OtherSsh => {
-                    forwards_palette_color(accent_fg)
-                }
+                Some(accent_color) if filter == RemotePortFilter::OtherSsh => rgb(accent_color),
                 _ => rgb(theme.text_muted),
             };
             (
@@ -686,14 +706,14 @@ impl ForwardsView {
         let already_forwarded = item.locally_forwarded;
         let forward_port = port.clone();
         let row_bg = if ownership == RemotePortOwnership::OtherSshTunnel {
-            forwards_palette_alpha(TW_YELLOW_900, FORWARDS_TW_ALPHA_05)
+            forwards_palette_alpha(theme.warning, 0x12)
         } else {
             forwards_theme_sunken_bg(theme.bg_sunken, has_background)
         };
         let port_color = match ownership {
-            RemotePortOwnership::MyRemoteForward => forwards_palette_color(TW_PURPLE_400),
-            RemotePortOwnership::OtherSshTunnel => forwards_palette_color(TW_ORANGE_400),
-            RemotePortOwnership::Service => forwards_palette_color(TW_EMERALD_400),
+            RemotePortOwnership::MyRemoteForward => rgb(theme.accent),
+            RemotePortOwnership::OtherSshTunnel => rgb(theme.warning),
+            RemotePortOwnership::Service => rgb(theme.success),
         };
         self.forward_row_base(
             FORWARDS_TABLE_ROW_H,
@@ -766,17 +786,17 @@ impl ForwardsView {
                                 .rounded(px(self.tokens.radii.sm))
                                 .border_1()
                                 .border_color(forwards_palette_alpha(
-                                    TW_ORANGE_400,
+                                    theme.warning,
                                     FORWARDS_TW_ALPHA_40,
                                 ))
-                                .bg(forwards_palette_alpha(TW_YELLOW_900, FORWARDS_TW_ALPHA_30))
+                                .bg(forwards_palette_alpha(theme.warning, 0x1f))
                                 .text_size(px(self.tokens.metrics.ui_text_xs))
                                 .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(forwards_palette_color(TW_ORANGE_400))
+                                .text_color(rgb(theme.warning))
                                 .child(Self::render_lucide_icon(
                                     LucideIcon::ShieldAlert,
                                     11.0,
-                                    forwards_palette_color(TW_ORANGE_400),
+                                    rgb(theme.warning),
                                 ))
                                 .child(self.render_forward_ui_text(
                                     self.i18n.t("forwards.detection.otherSsh"),
@@ -796,15 +816,15 @@ impl ForwardsView {
                     .gap(px(4.0))
                     .rounded(px(self.tokens.radii.sm))
                     .border_1()
-                    .border_color(forwards_palette_alpha(TW_PURPLE_400, FORWARDS_TW_ALPHA_40))
-                    .bg(forwards_palette_alpha(TW_PURPLE_900, FORWARDS_TW_ALPHA_30))
+                    .border_color(forwards_palette_alpha(theme.accent, FORWARDS_TW_ALPHA_40))
+                    .bg(forwards_palette_alpha(theme.accent, 0x1f))
                     .text_size(px(self.tokens.metrics.ui_text_xs))
                     .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(forwards_palette_color(TW_PURPLE_400))
+                    .text_color(rgb(theme.accent))
                     .child(Self::render_lucide_icon(
                         LucideIcon::Radio,
                         12.0,
-                        forwards_palette_color(TW_PURPLE_400),
+                        rgb(theme.accent),
                     ))
                     .child(self.render_forward_ui_text(self.i18n.t("forwards.detection.myTunnel")))
                     .into_any_element()
@@ -817,15 +837,15 @@ impl ForwardsView {
                     .gap(px(4.0))
                     .rounded(px(self.tokens.radii.sm))
                     .border_1()
-                    .border_color(forwards_palette_alpha(TW_EMERALD_800, FORWARDS_TW_ALPHA_40))
-                    .bg(forwards_palette_alpha(TW_EMERALD_900, FORWARDS_TW_ALPHA_30))
+                    .border_color(forwards_palette_alpha(theme.success, FORWARDS_TW_ALPHA_40))
+                    .bg(forwards_palette_alpha(theme.success, 0x1f))
                     .text_size(px(self.tokens.metrics.ui_text_xs))
                     .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(forwards_palette_color(TW_EMERALD_400))
+                    .text_color(rgb(theme.success))
                     .child(Self::render_lucide_icon(
                         LucideIcon::Activity,
                         12.0,
-                        forwards_palette_color(TW_EMERALD_400),
+                        rgb(theme.success),
                     ))
                     .child(
                         self.render_forward_ui_text(
@@ -900,11 +920,10 @@ impl ForwardsView {
 
     pub(super) fn forward_cell_element(&self, flex: f32, child: AnyElement) -> AnyElement {
         div()
-            .flex_grow_1()
+            .flex_grow(flex)
             .flex_basis(px(0.0))
             .min_w(px(0.0))
             .px_4()
-            .when(flex > 1.0, |cell| cell.flex_grow_1())
             .child(child)
             .into_any_element()
     }

@@ -188,7 +188,9 @@ impl DialogRenderer<'_, HostKeyDecision> {
                     .rounded(px(self.tokens.radii.lg))
                     .border_1()
                     .border_color(rgb(theme.border))
-                    .shadow_lg()
+                    .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
+                        &self.tokens,
+                    ))
                     .overflow_hidden()
                     .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
                         cx.stop_propagation();

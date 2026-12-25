@@ -402,11 +402,17 @@ impl SnapshotDetails {
                     .px_3()
                     .pt_2()
                     .text_size(px(tokens.metrics.ui_text_xs))
-                    .text_color(rgb(MONITOR_RED))
+                    .text_color(rgb(tokens.ui.error))
                     .child(message)
                     .into_any_element()
             } else {
-                host_tools_center_state("lucide/alert-triangle.svg", MONITOR_RED, message, text, cx)
+                host_tools_center_state(
+                    "lucide/alert-triangle.svg",
+                    tokens.ui.error,
+                    message,
+                    text,
+                    cx,
+                )
             })
             .child(actions)
             .when(expanded && self.failed(), |body| {
@@ -525,7 +531,7 @@ impl HostToolsEntity {
             .flex_col()
             .items_start()
             .gap_2()
-            .child(div().text_color(rgb(MONITOR_RED)).child(message))
+            .child(div().text_color(rgb(tokens.ui.error)).child(message))
             .when_some(details, |body, details| {
                 body.child(
                     SnapshotDetails::details_button(details.expanded, tokens, i18n)

@@ -233,28 +233,10 @@ impl AuditView {
             self.save_audit_policy(policy, cx);
             return;
         }
-        let prompt = window.prompt(
-            gpui::PromptLevel::Warning,
-            &self.i18n.t("event_log.recordings.enable"),
-            Some(&self.i18n.t("event_log.recordings.consent")),
-            &[
-                self.i18n.t("common.actions.cancel").as_str(),
-                self.i18n.t("event_log.recordings.enable").as_str(),
-            ],
-            cx,
-        );
-        self.audit.settings_task = Some(cx.spawn(async move |weak, cx| {
-            let enabled = matches!(prompt.await, Ok(1));
-            let _ = weak.update(cx, |this, cx| {
-                this.audit.settings_task = None;
-                if enabled {
-                    let mut policy = this.audit.policy;
-                    policy.record_output = true;
-                    this.save_audit_policy(policy, cx);
-                }
-                cx.notify();
-            });
-        }));
+        self.audit.open_filter = None;
+        self.audit.confirm_dialog = Some(super::AuditConfirmDialog::EnableRecording);
+        window.focus(&self.inputs.focus, cx);
+        cx.notify();
     }
 
     fn open_audit_recording(

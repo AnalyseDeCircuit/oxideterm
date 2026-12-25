@@ -13,7 +13,7 @@ use oxideterm_gpui_ui::{
 use oxideterm_topology::ConnectionCanvasLayout;
 
 use super::{CanvasFrameInput, CanvasPoolEntry, CanvasWindowRequest, ConnectionCanvasView};
-use crate::{MONITOR_AMBER, MONITOR_BLUE, MONITOR_EMERALD_DARK, MONITOR_RED, RuntimeCanvasFilter};
+use crate::RuntimeCanvasFilter;
 
 impl ConnectionCanvasView {
     pub(super) fn render_canvas_attention_popover(
@@ -57,9 +57,9 @@ impl ConnectionCanvasView {
                             LucideIcon::ShieldAlert,
                             14.0,
                             rgb(if attention_connections.is_empty() {
-                                MONITOR_EMERALD_DARK
+                                theme.success
                             } else {
-                                MONITOR_AMBER
+                                theme.warning
                             }),
                         ))
                         .child(
@@ -105,16 +105,16 @@ impl ConnectionCanvasView {
             let (state_label, state_color) = match &summary.state {
                 ConnectionPoolEntryState::Reconnecting => (
                     frame.i18n.t("connections.monitor.reconnecting"),
-                    MONITOR_AMBER,
+                    theme.warning,
                 ),
                 ConnectionPoolEntryState::LinkDown => {
-                    (frame.i18n.t("connections.monitor.link_down"), MONITOR_RED)
+                    (frame.i18n.t("connections.monitor.link_down"), theme.error)
                 }
                 ConnectionPoolEntryState::Error(_) => (
                     frame.i18n.t("connections.monitor.overview_error"),
-                    MONITOR_RED,
+                    theme.error,
                 ),
-                _ => (frame.i18n.t("connections.monitor.active"), MONITOR_BLUE),
+                _ => (frame.i18n.t("connections.monitor.active"), theme.info),
             };
             let node_id = entry.node_id.clone();
             let endpoint = format!("{}@{}:{}", summary.username, summary.host, summary.port);
@@ -201,7 +201,7 @@ impl ConnectionCanvasView {
                                     &frame.tokens,
                                     LucideIcon::Power,
                                     13.0,
-                                    rgb(MONITOR_RED),
+                                    rgb(theme.error),
                                     IconButtonOptions::compact(24.0),
                                     frame.i18n.t("topology.menu.disconnect"),
                                     "canvas-attn-disconnect",

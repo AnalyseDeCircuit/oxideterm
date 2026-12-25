@@ -102,6 +102,7 @@ impl StandaloneConnectionRegistry {
             .collect();
         Self {
             records,
+            surface_revision: 0,
             snapshot_path: Some(path),
         }
     }

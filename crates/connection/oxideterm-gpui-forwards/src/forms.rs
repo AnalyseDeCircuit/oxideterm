@@ -220,8 +220,11 @@ impl ForwardsView {
                                         )),
                                 )
                                 .child(self.render_forward_icon_button(
+                                    "forward-edit-close",
                                     LucideIcon::X,
                                     theme.text_muted,
+                                    self.i18n.t("sftp.preview.close"),
+                                    None,
                                     has_background,
                                     |this, _event, _window, cx| {
                                         this.begin_forward_edit_form_exit(cx);

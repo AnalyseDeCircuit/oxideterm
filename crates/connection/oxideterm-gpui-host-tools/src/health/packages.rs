@@ -517,10 +517,7 @@ impl HostToolsEntity {
                             .when(!show_context_columns, |col| col.max_w(px(120.0)))
                             .truncate()
                             .text_size(px(tokens.metrics.ui_text_2xs))
-                            .text_color(rgb(host_package_status_color(
-                                &entry.status,
-                                theme.text_muted,
-                            )))
+                            .text_color(rgb(host_package_status_color(&entry.status, &theme)))
                             .font_family(mono_font_family.clone())
                             .child(status),
                     )
@@ -728,12 +725,12 @@ impl HostToolsEntity {
                     tokens,
                     "lucide/trash-2.svg",
                     12.0,
-                    rgb(MONITOR_RED),
+                    rgb(tokens.ui.error),
                     oxideterm_gpui_ui::button::IconButtonOptions {
                         size: 22.0,
                         has_background: true,
-                        background: Some(rgba((MONITOR_RED << 8) | MONITOR_TINT_ALPHA)),
-                        hover_background: Some(rgba((MONITOR_RED << 8) | 0x30)),
+                        background: Some(rgba((tokens.ui.error << 8) | MONITOR_TINT_ALPHA)),
+                        hover_background: Some(rgba((tokens.ui.error << 8) | 0x30)),
                         idle_opacity: 1.0,
                         ..oxideterm_gpui_ui::button::IconButtonOptions::compact(22.0)
                     },
@@ -1196,11 +1193,11 @@ fn host_package_status_display(i18n: &I18n, status: &str) -> String {
     }
 }
 
-fn host_package_status_color(status: &str, muted_color: u32) -> u32 {
+fn host_package_status_color(status: &str, theme: &AppUiColors) -> u32 {
     match status.trim().to_lowercase().as_str() {
-        "upgradable" | "outdated" => MONITOR_AMBER,
-        "installed" => MONITOR_EMERALD,
-        _ => muted_color,
+        "upgradable" | "outdated" => theme.warning,
+        "installed" => theme.success,
+        _ => theme.text_muted,
     }
 }
 

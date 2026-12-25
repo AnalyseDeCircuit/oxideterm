@@ -560,10 +560,7 @@ impl HostToolsEntity {
                             })
                             .truncate()
                             .text_size(px(tokens.metrics.ui_text_2xs))
-                            .text_color(rgb(tmux_attached_color(
-                                session.attached,
-                                theme.text_muted,
-                            )))
+                            .text_color(rgb(tmux_attached_color(session.attached, &theme)))
                             .font_family(mono_font.clone())
                             .child(attached_label),
                     )
@@ -774,13 +771,13 @@ impl HostToolsEntity {
                 tokens,
                 "lucide/trash-2.svg",
                 13.0,
-                rgb(MONITOR_RED),
+                rgb(tokens.ui.error),
                 oxideterm_gpui_ui::button::IconButtonOptions {
                     size: 22.0,
                     disabled: is_running,
                     has_background: true,
-                    background: Some(rgba((MONITOR_RED << 8) | MONITOR_TINT_ALPHA)),
-                    hover_background: Some(rgba((MONITOR_RED << 8) | 0x30)),
+                    background: Some(rgba((tokens.ui.error << 8) | MONITOR_TINT_ALPHA)),
+                    hover_background: Some(rgba((tokens.ui.error << 8) | 0x30)),
                     idle_opacity: 1.0,
                     ..oxideterm_gpui_ui::button::IconButtonOptions::compact(22.0)
                 },
@@ -873,13 +870,13 @@ impl HostToolsEntity {
                 tokens,
                 "lucide/trash-2.svg",
                 12.0,
-                rgb(MONITOR_RED),
+                rgb(tokens.ui.error),
                 oxideterm_gpui_ui::button::IconButtonOptions {
                     size: 20.0,
                     disabled: is_running,
                     has_background: true,
-                    background: Some(rgba((MONITOR_RED << 8) | MONITOR_TINT_ALPHA)),
-                    hover_background: Some(rgba((MONITOR_RED << 8) | 0x30)),
+                    background: Some(rgba((tokens.ui.error << 8) | MONITOR_TINT_ALPHA)),
+                    hover_background: Some(rgba((tokens.ui.error << 8) | 0x30)),
                     idle_opacity: 1.0,
                     ..oxideterm_gpui_ui::button::IconButtonOptions::compact(20.0)
                 },
@@ -971,13 +968,13 @@ impl HostToolsEntity {
                 tokens,
                 "lucide/trash-2.svg",
                 12.0,
-                rgb(MONITOR_RED),
+                rgb(tokens.ui.error),
                 oxideterm_gpui_ui::button::IconButtonOptions {
                     size: 20.0,
                     disabled: is_running,
                     has_background: true,
-                    background: Some(rgba((MONITOR_RED << 8) | MONITOR_TINT_ALPHA)),
-                    hover_background: Some(rgba((MONITOR_RED << 8) | 0x30)),
+                    background: Some(rgba((tokens.ui.error << 8) | MONITOR_TINT_ALPHA)),
+                    hover_background: Some(rgba((tokens.ui.error << 8) | 0x30)),
                     idle_opacity: 1.0,
                     ..oxideterm_gpui_ui::button::IconButtonOptions::compact(20.0)
                 },
@@ -1176,7 +1173,7 @@ impl HostToolsEntity {
                     .flex_none()
                     .w(px(42.0))
                     .text_color(rgb(if pane.active {
-                        MONITOR_EMERALD
+                        theme.success
                     } else {
                         theme.text_muted
                     }))
@@ -1306,11 +1303,11 @@ pub fn host_tmux_input_submit_key(kind: &HostTmuxInputDialogKind) -> &'static st
     }
 }
 
-fn tmux_attached_color(attached: bool, muted_color: u32) -> u32 {
+fn tmux_attached_color(attached: bool, theme: &AppUiColors) -> u32 {
     if attached {
-        MONITOR_EMERALD
+        theme.success
     } else {
-        muted_color
+        theme.text_muted
     }
 }
 

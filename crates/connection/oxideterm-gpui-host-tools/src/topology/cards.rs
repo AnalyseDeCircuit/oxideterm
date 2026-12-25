@@ -23,8 +23,8 @@ use oxideterm_topology::{
 
 use super::wires::{canvas_view_status_color, forward_wire_color};
 use crate::{
-    HostToolsText, HostToolsTextRole, MONITOR_AMBER, MONITOR_BLUE, MONITOR_EMERALD_DARK,
-    MONITOR_RED, TopologyTransform, helpers::host_tools_scoped_tooltip_icon_button,
+    HostToolsText, HostToolsTextRole, TopologyTransform,
+    helpers::host_tools_scoped_tooltip_icon_button,
 };
 
 #[derive(Clone, Copy, Default)]
@@ -380,7 +380,7 @@ pub fn render_local_hub_card(
                             labels.pool_label.clone(),
                             pool_value,
                             if telemetry.active_connections > 0 {
-                                MONITOR_EMERALD_DARK
+                                theme.success
                             } else {
                                 theme.text_heading
                             },
@@ -510,7 +510,7 @@ pub fn render_host_matrix_card(
     let h = host.height * k;
     let radius = (tokens.radii.lg * k).max(6.0);
     let mono_family: SharedString = mono_font.to_owned().into();
-    let status_color = canvas_view_status_color(host.view_status);
+    let status_color = canvas_view_status_color(host.view_status, &theme);
     let conn_id = host.connection_id.clone();
 
     let on_begin_drag = actions.on_begin_node_drag.clone();
@@ -596,7 +596,7 @@ pub fn render_host_matrix_card(
             icon_size,
             btn_size,
             rgb(if connected {
-                MONITOR_EMERALD_DARK
+                theme.success
             } else {
                 theme.text_muted
             }),
@@ -622,7 +622,7 @@ pub fn render_host_matrix_card(
                 icon_size,
                 btn_size,
                 rgb(if connected {
-                    0xeab308
+                    theme.warning
                 } else {
                     theme.text_muted
                 }),
@@ -648,7 +648,7 @@ pub fn render_host_matrix_card(
                 LucideIcon::ArrowLeftRight.path(),
                 icon_size,
                 btn_size,
-                rgb(MONITOR_BLUE),
+                rgb(theme.info),
                 false,
                 labels.tip_open_forwards.clone(),
                 gpui::ElementId::from((gpui::ElementId::from("canvas-fwd"), conn_id.clone())),
@@ -906,14 +906,14 @@ pub fn render_host_matrix_card(
                 consumer_chips = consumer_chips.child(consumer_chip(
                     LucideIcon::Terminal.path(),
                     host.consumers.terminals,
-                    MONITOR_EMERALD_DARK,
+                    theme.success,
                 ));
             }
             if host.consumers.sftp > 0 {
                 consumer_chips = consumer_chips.child(consumer_chip(
                     LucideIcon::FolderOpen.path(),
                     host.consumers.sftp,
-                    0xeab308,
+                    theme.warning,
                 ));
             }
             if host.ide_count > 0 {
@@ -1104,8 +1104,8 @@ fn render_forward_row(
         CanvasForwardState::Active => (&labels.fwd_active, accent),
         CanvasForwardState::Starting => (&labels.fwd_starting, accent),
         CanvasForwardState::Stopped => (&labels.fwd_stopped, theme.text_muted),
-        CanvasForwardState::Error => (&labels.fwd_error, MONITOR_RED),
-        CanvasForwardState::Suspended => (&labels.fwd_suspended, MONITOR_AMBER),
+        CanvasForwardState::Error => (&labels.fwd_error, theme.error),
+        CanvasForwardState::Suspended => (&labels.fwd_suspended, theme.warning),
     };
 
     let traffic = format!(
@@ -1121,13 +1121,13 @@ fn render_forward_row(
     let (toggle_icon, toggle_color, toggle_tip) = if live {
         (
             LucideIcon::Square.path(),
-            rgb(MONITOR_RED),
+            rgb(theme.error),
             labels.tip_stop_forward.clone(),
         )
     } else {
         (
             LucideIcon::Play.path(),
-            rgb(MONITOR_EMERALD_DARK),
+            rgb(theme.success),
             labels.tip_start_forward.clone(),
         )
     };

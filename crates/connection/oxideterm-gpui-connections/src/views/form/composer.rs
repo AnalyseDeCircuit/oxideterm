@@ -864,13 +864,9 @@ impl ConnectionFormView {
             .bg(rgb(theme.bg_elevated))
             .border_1()
             .border_color(rgb(theme.border))
-            .shadow(vec![gpui::BoxShadow {
-                color: rgba(0x00000050).into(),
-                offset: point(px(0.0), px(14.0)),
-                blur_radius: px(32.0),
-                spread_radius: px(-4.0),
-                inset: false,
-            }])
+            .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
+                &self.tokens,
+            ))
             .p(px(18.0))
             .flex()
             .flex_col()

@@ -322,7 +322,7 @@ impl HostToolsDialogs {
                                         .cursor_pointer()
                                         .text_size(px(self.tokens.metrics.ui_text_2xs))
                                         .text_color(rgb(theme.text_muted))
-                                        .hover(|button| button.text_color(rgb(MONITOR_RED)))
+                                        .hover(|button| button.text_color(rgb(theme.error)))
                                         .child(i18n.t("sidebar.host_redis.create_key.remove_entry"))
                                         .on_mouse_down(
                                             MouseButton::Left,
@@ -345,7 +345,7 @@ impl HostToolsDialogs {
             body.child(
                 div()
                     .text_size(px(self.tokens.metrics.ui_text_2xs))
-                    .text_color(rgb(MONITOR_RED))
+                    .text_color(rgb(theme.error))
                     .child(error),
             )
         });

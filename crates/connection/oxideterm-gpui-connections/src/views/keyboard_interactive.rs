@@ -393,7 +393,6 @@ impl DialogRenderer<'_, KeyboardAction> {
                         ..Default::default()
                     },
                 )
-                .id("ssh-prompt-save-password")
                 .on_mouse_down(
                     MouseButton::Left,
                     self.on_action(KeyboardAction::ToggleRemember),

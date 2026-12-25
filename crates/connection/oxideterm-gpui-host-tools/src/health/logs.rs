@@ -531,7 +531,7 @@ impl HostToolsEntity {
                             .w(px(HOST_LOG_LEVEL_COLUMN_WIDTH))
                             .truncate()
                             .text_size(px(tokens.metrics.ui_text_2xs))
-                            .text_color(rgb(log_level_color(&entry.level, theme.text_muted)))
+                            .text_color(rgb(log_level_color(&entry.level, &theme)))
                             .font_family(mono_font_family.clone())
                             .child(level_label),
                     )
@@ -876,13 +876,13 @@ fn host_log_timestamp_label(timestamp: &str) -> String {
     trimmed.chars().take(12).collect()
 }
 
-fn log_level_color(level: &str, muted_color: u32) -> u32 {
+fn log_level_color(level: &str, theme: &AppUiColors) -> u32 {
     match level.trim().to_lowercase().as_str() {
-        "error" | "critical" | "crit" | "err" | "failed" => MONITOR_RED,
-        "warning" | "warn" => MONITOR_AMBER,
-        "debug" => muted_color,
-        "info" | "notice" => MONITOR_EMERALD,
-        _ => muted_color,
+        "error" | "critical" | "crit" | "err" | "failed" => theme.error,
+        "warning" | "warn" => theme.warning,
+        "debug" => theme.text_muted,
+        "info" | "notice" => theme.success,
+        _ => theme.text_muted,
     }
 }
 

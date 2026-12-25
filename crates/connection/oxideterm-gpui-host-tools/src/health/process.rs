@@ -560,8 +560,8 @@ impl HostToolsEntity {
             .map(|value| format!("{value:.1}%"))
             .unwrap_or_else(|| "—".to_string());
         let memory = format!("{:.1}%", process.memory_percent);
-        let cpu_color = threshold_color(process.cpu_percent);
-        let memory_color = threshold_color(Some(process.memory_percent));
+        let cpu_color = threshold_color(process.cpu_percent, tokens);
+        let memory_color = threshold_color(Some(process.memory_percent), tokens);
         let inline_actions =
             self.render_host_process_inline_actions(connection_id, &process, tokens, i18n, cx);
         let detail = self.process_is_expanded(&process.pid).then(|| {
@@ -1030,7 +1030,7 @@ impl HostToolsEntity {
         let unsupported =
             !self.process_action_supported(connection_id, &process.pid, action.clone());
         let disabled = disabled || unsupported;
-        let icon_color = if danger { MONITOR_RED } else { theme.text };
+        let icon_color = if danger { theme.error } else { theme.text };
         let connection_id = connection_id.to_string();
         let pid = process.pid.clone();
         // Share one zeroizing display value with the listener and confirmation state.
@@ -1045,12 +1045,12 @@ impl HostToolsEntity {
                 disabled,
                 has_background: true,
                 background: Some(if danger {
-                    rgba((MONITOR_RED << 8) | MONITOR_TINT_ALPHA)
+                    rgba((theme.error << 8) | MONITOR_TINT_ALPHA)
                 } else {
                     rgb(theme.bg_hover)
                 }),
                 hover_background: Some(if danger {
-                    rgba((MONITOR_RED << 8) | 0x30)
+                    rgba((theme.error << 8) | 0x30)
                 } else {
                     rgb(theme.bg_panel)
                 }),

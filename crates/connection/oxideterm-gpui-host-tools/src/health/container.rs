@@ -167,9 +167,9 @@ fn image_row_identity(image: &oxideterm_connection_monitor::container::Image) ->
 
 fn container_state_color(tokens: &ThemeTokens, state: &str) -> u32 {
     match state.trim().to_ascii_lowercase().as_str() {
-        "running" => MONITOR_EMERALD,
-        "paused" | "restarting" | "degraded" => MONITOR_AMBER,
-        "dead" | "removing" => MONITOR_RED,
+        "running" => tokens.ui.success,
+        "paused" | "restarting" | "degraded" => tokens.ui.warning,
+        "dead" | "removing" => tokens.ui.error,
         _ => tokens.ui.text_muted,
     }
 }

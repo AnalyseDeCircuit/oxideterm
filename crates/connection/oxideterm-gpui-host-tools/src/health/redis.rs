@@ -1295,7 +1295,7 @@ impl HostToolsEntity {
                     tokens,
                     "lucide/trash-2.svg",
                     12.0,
-                    rgb(MONITOR_RED),
+                    rgb(tokens.ui.error),
                     oxideterm_gpui_ui::button::IconButtonOptions {
                         size: 20.0,
                         has_background: false,
@@ -1321,7 +1321,7 @@ impl HostToolsEntity {
                 tokens,
                 "lucide/trash-2.svg",
                 12.0,
-                rgb(MONITOR_RED),
+                rgb(tokens.ui.error),
                 oxideterm_gpui_ui::button::IconButtonOptions {
                     size: 20.0,
                     has_background: false,

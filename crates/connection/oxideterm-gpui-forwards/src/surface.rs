@@ -1,23 +1,21 @@
 use gpui::prelude::*;
 
 use super::helpers::{
-    ForwardButtonVariant, ForwardRowCorners, forward_addresses, forwards_palette_alpha,
-    forwards_palette_color, forwards_theme_border, forwards_theme_border_half,
-    forwards_theme_card_bg, forwards_theme_card_surface, forwards_theme_hover_bg,
-    forwards_theme_panel_bg, forwards_theme_sunken_bg, forwards_theme_with_alpha,
-    forwards_transparent,
+    ForwardButtonVariant, ForwardRowCorners, forward_addresses, forwards_palette_color,
+    forwards_theme_border, forwards_theme_border_half, forwards_theme_card_bg,
+    forwards_theme_card_surface, forwards_theme_hover_bg, forwards_theme_panel_bg,
+    forwards_theme_sunken_bg, forwards_theme_with_alpha, forwards_transparent,
 };
 use super::{
     AnyElement, App, ButtonOptions, ButtonRadius, ButtonSize, ClipboardItem, Context,
     DefaultHasher, Duration, FORWARDS_PAGE_PADDING, FORWARDS_SECTION_GAP,
     FORWARDS_SECTION_LIST_ESTIMATED_HEIGHT, FORWARDS_SECTION_LIST_OVERSCAN,
     FORWARDS_TABLE_HEADER_H, FORWARDS_TABLE_ROW_H, FORWARDS_TABLE_ROW_LIST_OVERSCAN,
-    FORWARDS_TW_ALPHA_30, FORWARDS_TW_ALPHA_50, ForwardRule, ForwardStats, ForwardStatus,
-    ForwardType, ForwardingQuickAction, ForwardingRuntimeOperation, ForwardsView, Hash, HashMap,
-    Hasher, LucideIcon, MouseButton, NodeId, TW_BLUE_500, TW_CYAN_500, TW_GREEN_400, TW_ORANGE_400,
-    TW_ORANGE_500, TabId, TauriVirtualListSpec, ToolbarButtonOptions, UiButtonVariant, div, px,
-    rgb, rounded_shell_child_radius, sync_tauri_variable_list_state_by_signatures,
-    tauri_virtual_list,
+    FORWARDS_TW_ALPHA_30, ForwardRule, ForwardStats, ForwardStatus, ForwardType,
+    ForwardingQuickAction, ForwardingRuntimeOperation, ForwardsView, Hash, HashMap, Hasher,
+    LucideIcon, MouseButton, NodeId, TabId, TauriVirtualListSpec, ToolbarButtonOptions,
+    UiButtonVariant, div, px, rgb, rounded_shell_child_radius,
+    sync_tauri_variable_list_state_by_signatures, tauri_virtual_list,
 };
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -134,7 +132,9 @@ impl ForwardsView {
         if forwarding_view.show_new_form {
             sections.push(ForwardsSection::CreateForm);
         }
-        if forwarding_view.error.is_some() {
+        // The create form already embeds `render_forwards_error` when open;
+        // avoid mounting a duplicate page-level error banner right underneath it.
+        if forwarding_view.error.is_some() && !forwarding_view.show_new_form {
             sections.push(ForwardsSection::Error);
         }
         if self.preview_focus.is_none() {
@@ -305,6 +305,7 @@ impl ForwardsView {
         has_background: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let theme = self.tokens.ui;
         div()
             .flex()
             .flex_col()
@@ -317,7 +318,7 @@ impl ForwardsView {
                     .gap(px(8.0))
                     .child(self.render_forwards_quick_button(
                         "forwards.quick.jupyter",
-                        TW_ORANGE_500,
+                        theme.warning,
                         node_id.clone(),
                         tab_id,
                         8888,
@@ -327,7 +328,7 @@ impl ForwardsView {
                     ))
                     .child(self.render_forwards_quick_button(
                         "forwards.quick.tensorboard",
-                        TW_BLUE_500,
+                        theme.info,
                         node_id.clone(),
                         tab_id,
                         6006,
@@ -337,7 +338,7 @@ impl ForwardsView {
                     ))
                     .child(self.render_forwards_quick_button(
                         "forwards.quick.vscode",
-                        TW_CYAN_500,
+                        theme.accent,
                         node_id,
                         tab_id,
                         8080,
@@ -450,8 +451,11 @@ impl ForwardsView {
                             .gap(px(8.0))
                             .when(self.preview_focus.is_none(), |bar| {
                                 bar.child(self.render_forward_icon_button(
+                                    "forward-refresh-list",
                                     LucideIcon::RefreshCcw,
                                     theme.text_muted,
+                                    self.i18n.t("fileManager.refresh"),
+                                    None,
                                     has_background,
                                     move |this, _event, _window, cx| {
                                         this.request(crate::ForwardsRequest::Refresh, None, cx);
@@ -660,8 +664,14 @@ impl ForwardsView {
                 .gap(px(4.0))
                 .when(active, |actions| {
                     actions.child(self.render_forward_icon_button(
+                        (
+                            gpui::ElementId::from("forward-stop"),
+                            rule_for_stop.id.clone(),
+                        ),
                         LucideIcon::Square,
                         theme.text_muted,
+                        self.i18n.t("forwards.actions.stop"),
+                        None,
                         has_background,
                         {
                             let node_id = node_id.clone();
@@ -685,8 +695,14 @@ impl ForwardsView {
                     actions
                         .when(self.preview_focus.is_none(), |actions| {
                             actions.child(self.render_forward_icon_button(
+                                (
+                                    gpui::ElementId::from("forward-restart"),
+                                    rule_for_restart.id.clone(),
+                                ),
                                 LucideIcon::Play,
                                 theme.text_muted,
+                                self.i18n.t("forwards.actions.restart"),
+                                None,
                                 has_background,
                                 {
                                     let node_id = node_id.clone();
@@ -707,8 +723,14 @@ impl ForwardsView {
                             ))
                         })
                         .child(self.render_forward_icon_button(
+                            (
+                                gpui::ElementId::from("forward-edit"),
+                                rule_for_edit.id.clone(),
+                            ),
                             LucideIcon::Pencil,
                             theme.text_muted,
+                            self.i18n.t("forwards.actions.edit"),
+                            None,
                             has_background,
                             move |this, _event, _window, cx| {
                                 this.open_forward_edit_form(rule_for_edit.clone(), cx);
@@ -722,15 +744,21 @@ impl ForwardsView {
                         div()
                             .px_2()
                             .text_size(px(self.tokens.metrics.ui_text_xs))
-                            .text_color(forwards_palette_alpha(TW_ORANGE_400, FORWARDS_TW_ALPHA_50))
+                            .text_color(rgb(theme.warning))
                             .child(self.render_forward_ui_text(
                                 self.i18n.t("forwards.actions.will_recover"),
                             )),
                     )
                 })
                 .child(self.render_forward_icon_button(
+                    (
+                        gpui::ElementId::from("forward-delete"),
+                        rule_for_delete.id.clone(),
+                    ),
                     LucideIcon::Trash2,
-                    theme.text_muted,
+                    theme.error,
+                    self.i18n.t("forwards.actions.delete"),
+                    Some(gpui::rgba((theme.error << 8) | 0x1f)),
                     has_background,
                     move |this, _event, _window, cx| {
                         this.state.update(cx, |forwarding, cx| {
@@ -783,7 +811,7 @@ impl ForwardsView {
                     },
                     12.0,
                     if copied {
-                        forwards_palette_color(TW_GREEN_400)
+                        rgb(self.tokens.ui.success)
                     } else {
                         rgb(self.tokens.ui.text_muted)
                     },

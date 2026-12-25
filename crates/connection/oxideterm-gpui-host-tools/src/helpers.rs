@@ -50,7 +50,8 @@ pub(crate) fn host_tools_scoped_tooltip_icon_button(
     listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let actionable = !(options.disabled || options.loading);
-    let tooltip_label = tooltip;
+    let tooltip_label = tooltip.clone();
+    let aria_label = tooltip;
     let tooltip_tokens = *tokens;
 
     oxideterm_gpui_ui::button::icon_button(
@@ -63,6 +64,8 @@ pub(crate) fn host_tools_scoped_tooltip_icon_button(
         options,
     )
     .id(element_id)
+    .role(gpui::Role::Button)
+    .aria_label(aria_label)
     .tooltip(move |_window, cx| {
         oxideterm_gpui_ui::tooltip::tooltip_view(tooltip_tokens, tooltip_label.clone(), None, cx)
     })
@@ -208,25 +211,26 @@ pub fn topology_transform_y(y: f32, transform: TopologyTransform) -> f32 {
     transform.y + y * transform.k
 }
 
-pub fn topology_view_status_color(status: TopologyViewStatus) -> u32 {
+pub fn topology_view_status_color(status: TopologyViewStatus, theme: &AppUiColors) -> u32 {
     match status {
-        TopologyViewStatus::Connected => TOPOLOGY_CONNECTED,
-        TopologyViewStatus::Connecting => TOPOLOGY_CONNECTING,
-        TopologyViewStatus::Failed => TOPOLOGY_FAILED,
-        TopologyViewStatus::Disconnected => TOPOLOGY_DISCONNECTED,
-        TopologyViewStatus::Pending => TOPOLOGY_PENDING,
+        TopologyViewStatus::Connected => theme.success,
+        TopologyViewStatus::Connecting | TopologyViewStatus::Pending => theme.warning,
+        TopologyViewStatus::Failed => theme.error,
+        TopologyViewStatus::Disconnected => theme.text_muted,
     }
 }
 
-pub(crate) fn threshold_color(value: Option<f64>) -> u32 {
-    monitor_value_level_color(percent_level(value), 0x94a3b8)
+pub(crate) fn threshold_color(value: Option<f64>, tokens: &ThemeTokens) -> u32 {
+    monitor_value_level_color(percent_level(value), tokens)
 }
 
-pub(crate) fn monitor_value_level_color(level: MonitorValueLevel, muted_color: u32) -> u32 {
+pub(crate) fn monitor_value_level_color(level: MonitorValueLevel, tokens: &ThemeTokens) -> u32 {
     match level {
-        MonitorValueLevel::Muted => muted_color,
-        MonitorValueLevel::Normal => MONITOR_EMERALD,
-        MonitorValueLevel::Warning => MONITOR_AMBER,
-        MonitorValueLevel::Critical => MONITOR_RED,
+        MonitorValueLevel::Muted => tokens.ui.text_muted,
+        // Keep nominal process CPU/memory readouts neutral so warning and
+        // critical thresholds stand out without visual noise.
+        MonitorValueLevel::Normal => tokens.ui.text,
+        MonitorValueLevel::Warning => tokens.ui.warning,
+        MonitorValueLevel::Critical => tokens.ui.error,
     }
 }

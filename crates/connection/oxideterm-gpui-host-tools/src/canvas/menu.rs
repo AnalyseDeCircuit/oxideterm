@@ -14,10 +14,7 @@ use oxideterm_gpui_ui::{
 };
 
 use super::{CanvasFrameInput, CanvasNodeTools, CanvasWindowRequest, ConnectionCanvasView};
-use crate::{
-    HostToolsTextRole, MONITOR_BLUE, MONITOR_EMERALD_DARK, MONITOR_RED,
-    TOPOLOGY_PANEL_BORDER_ALPHA_50, TopologyNodeMenuState,
-};
+use crate::{HostToolsTextRole, TOPOLOGY_PANEL_BORDER_ALPHA_50, TopologyNodeMenuState};
 
 impl ConnectionCanvasView {
     pub(super) fn render_topology_menu_overlay(
@@ -78,7 +75,7 @@ impl ConnectionCanvasView {
         if let Some(node_id) = node_id.as_ref().filter(|_| is_connected) {
             actions = actions.child(self.render_topology_menu_action(
                 LucideIcon::Terminal,
-                MONITOR_EMERALD_DARK,
+                theme.success,
                 frame.i18n.t("topology.menu.new_terminal"),
                 frame,
                 {
@@ -97,14 +94,14 @@ impl ConnectionCanvasView {
                 (
                     tools.sftp,
                     LucideIcon::FolderOpen,
-                    0xeab308,
+                    theme.warning,
                     frame.i18n.t("topology.menu.open_sftp"),
                     CanvasWindowRequest::OpenSftp(node_id.clone()),
                 ),
                 (
                     tools.port_forwarding,
                     LucideIcon::ArrowLeftRight,
-                    MONITOR_BLUE,
+                    theme.info,
                     frame.i18n.t("topology.menu.open_forwards"),
                     CanvasWindowRequest::OpenForwards(node_id.clone()),
                 ),
@@ -144,7 +141,7 @@ impl ConnectionCanvasView {
         {
             actions = actions.child(self.render_topology_menu_action(
                 LucideIcon::Power,
-                MONITOR_RED,
+                theme.error,
                 frame.i18n.t("topology.menu.disconnect"),
                 frame,
                 move |_| Some(request.clone()),
@@ -163,7 +160,9 @@ impl ConnectionCanvasView {
                 .border_1()
                 .border_color(rgb(theme.border))
                 .bg(rgba((theme.bg_elevated << 8) | 0xf2))
-                .shadow_lg(),
+                .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
+                    &frame.tokens,
+                )),
         )
         .child(
             div()

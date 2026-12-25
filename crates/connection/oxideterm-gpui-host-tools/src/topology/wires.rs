@@ -14,17 +14,14 @@ use oxideterm_topology::{
     ConnectionCanvasLayout, TopologyViewStatus,
 };
 
-use crate::{
-    MONITOR_AMBER, MONITOR_EMERALD, MONITOR_RED, TOPOLOGY_CONNECTED, TOPOLOGY_CONNECTING,
-    TOPOLOGY_DISCONNECTED, TOPOLOGY_FAILED, TopologyTransform,
-};
+use crate::TopologyTransform;
 
-pub fn canvas_view_status_color(status: TopologyViewStatus) -> u32 {
+pub fn canvas_view_status_color(status: TopologyViewStatus, theme: &AppUiColors) -> u32 {
     match status {
-        TopologyViewStatus::Connected => TOPOLOGY_CONNECTED,
-        TopologyViewStatus::Connecting | TopologyViewStatus::Pending => TOPOLOGY_CONNECTING,
-        TopologyViewStatus::Failed => TOPOLOGY_FAILED,
-        TopologyViewStatus::Disconnected => TOPOLOGY_DISCONNECTED,
+        TopologyViewStatus::Connected => theme.success,
+        TopologyViewStatus::Connecting | TopologyViewStatus::Pending => theme.warning,
+        TopologyViewStatus::Failed => theme.error,
+        TopologyViewStatus::Disconnected => theme.text_muted,
     }
 }
 
@@ -35,13 +32,13 @@ pub fn forward_wire_color(
     theme: &AppUiColors,
 ) -> u32 {
     match state {
-        CanvasForwardState::Error => MONITOR_RED,
-        CanvasForwardState::Suspended => MONITOR_AMBER,
+        CanvasForwardState::Error => theme.error,
+        CanvasForwardState::Suspended => theme.warning,
         CanvasForwardState::Stopped => theme.text_muted,
         CanvasForwardState::Active | CanvasForwardState::Starting => match kind {
             CanvasForwardKind::Local => theme.accent,
-            CanvasForwardKind::Remote => MONITOR_EMERALD,
-            CanvasForwardKind::Dynamic => MONITOR_AMBER,
+            CanvasForwardKind::Remote => theme.success,
+            CanvasForwardKind::Dynamic => theme.warning,
         },
     }
 }
@@ -346,8 +343,8 @@ pub fn runtime_canvas_backdrop_and_wires(
                             }
                         } else {
                             let (stroke_color, alpha) = match state {
-                                CanvasForwardState::Error => (MONITOR_RED, 0xb0),
-                                CanvasForwardState::Suspended => (MONITOR_AMBER, 0x99),
+                                CanvasForwardState::Error => (theme.error, 0xb0),
+                                CanvasForwardState::Suspended => (theme.warning, 0x99),
                                 _ => (theme.text_muted, if is_wire_focused { 0xaa } else { 0x60 }),
                             };
                             let mut dashed = PathBuilder::stroke(px(1.5 * k))
@@ -376,9 +373,9 @@ pub fn runtime_canvas_backdrop_and_wires(
                     }
                     CanvasWireKind::SshTunnel { is_jump, status } => {
                         let color = if *is_jump && status.is_connected() {
-                            MONITOR_EMERALD
+                            theme.success
                         } else {
-                            canvas_view_status_color(*status)
+                            canvas_view_status_color(*status, &theme)
                         };
                         if status.is_connecting() || status.is_down() {
                             let mut dashed = PathBuilder::stroke(px(1.75 * k))
@@ -478,7 +475,7 @@ pub fn render_canvas_minimap(
                 h.y,
                 h.width,
                 h.height,
-                canvas_view_status_color(h.view_status),
+                canvas_view_status_color(h.view_status, &theme),
             )
         })
         .collect();

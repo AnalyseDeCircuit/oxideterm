@@ -77,7 +77,7 @@ pub fn topology_canvas(
                         window.paint_path(
                             path,
                             rgba(
-                                (topology_view_status_color(edge.source_status) << 8)
+                                (topology_view_status_color(edge.source_status, &theme) << 8)
                                     | TOPOLOGY_LINE_GLOW_ALPHA,
                             ),
                         );
@@ -92,7 +92,7 @@ pub fn topology_canvas(
                     window.paint_path(
                         path,
                         rgba(
-                            (topology_view_status_color(edge.source_status) << 8)
+                            (topology_view_status_color(edge.source_status, &theme) << 8)
                                 | if edge.active {
                                     0xff
                                 } else {
@@ -117,7 +117,7 @@ pub fn topology_node(
     mono_font: SharedString,
 ) -> gpui::Div {
     let theme = tokens.ui;
-    let status_color = topology_view_status_color(node.view_status);
+    let status_color = topology_view_status_color(node.view_status, &theme);
     let is_down = node.view_status.is_down();
     let is_connecting = node.view_status.is_connecting();
     let scale = transform.k;
@@ -146,7 +146,7 @@ pub fn topology_node(
         .rounded(px(tokens.radii.lg * scale))
         .border_1()
         .border_color(if is_down {
-            rgba((TOPOLOGY_FAILED << 8) | 0x66)
+            rgba((theme.error << 8) | 0x66)
         } else {
             rgba((theme.border << 8) | TOPOLOGY_PANEL_BORDER_ALPHA_50)
         })

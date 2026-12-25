@@ -49,18 +49,18 @@ impl HostToolsEntity {
                     tokens,
                     icon,
                     icon_size,
-                    rgb(if danger { MONITOR_RED } else { theme.text }),
+                    rgb(if danger { theme.error } else { theme.text }),
                     oxideterm_gpui_ui::button::IconButtonOptions {
                         size: 22.0,
                         disabled,
                         has_background: true,
                         background: Some(if danger {
-                            rgba((MONITOR_RED << 8) | MONITOR_TINT_ALPHA)
+                            rgba((theme.error << 8) | MONITOR_TINT_ALPHA)
                         } else {
                             rgb(theme.bg_hover)
                         }),
                         hover_background: Some(if danger {
-                            rgba((MONITOR_RED << 8) | 0x30)
+                            rgba((theme.error << 8) | 0x30)
                         } else {
                             rgb(theme.bg_panel)
                         }),

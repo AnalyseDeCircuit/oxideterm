@@ -556,10 +556,7 @@ impl HostToolsEntity {
                             .when(!show_context_columns, |col| col.max_w(px(110.0)))
                             .truncate()
                             .text_size(px(tokens.metrics.ui_text_2xs))
-                            .text_color(rgb(host_schedule_active_color(
-                                &entry.active,
-                                theme.text_muted,
-                            )))
+                            .text_color(rgb(host_schedule_active_color(&entry.active, &theme)))
                             .font_family(mono_font.clone())
                             .child(active),
                     )
@@ -572,7 +569,7 @@ impl HostToolsEntity {
                                 .text_size(px(tokens.metrics.ui_text_2xs))
                                 .text_color(rgb(host_schedule_enabled_color(
                                     &entry.enabled,
-                                    theme.text_muted,
+                                    &theme,
                                 )))
                                 .font_family(mono_font.clone())
                                 .child(enabled.clone()),
@@ -966,7 +963,7 @@ impl HostToolsEntity {
                 rgb(if should_enable {
                     theme.text
                 } else {
-                    MONITOR_RED
+                    theme.error
                 }),
                 oxideterm_gpui_ui::button::IconButtonOptions {
                     size: 22.0,
@@ -1322,22 +1319,22 @@ fn host_schedule_active_display(i18n: &I18n, active: &str) -> String {
     }
 }
 
-fn host_schedule_active_color(active: &str, muted_color: u32) -> u32 {
+fn host_schedule_active_color(active: &str, theme: &AppUiColors) -> u32 {
     match active.trim().to_lowercase().as_str() {
-        "active" | "running" | "loaded" | "ready" => MONITOR_EMERALD,
-        "failed" | "error" => MONITOR_RED,
-        "activating" | "waiting" | "queued" => MONITOR_AMBER,
-        _ => muted_color,
+        "active" | "running" | "loaded" | "ready" => theme.success,
+        "failed" | "error" => theme.error,
+        "activating" | "waiting" | "queued" => theme.warning,
+        _ => theme.text_muted,
     }
 }
 
-fn host_schedule_enabled_color(enabled: &str, muted_color: u32) -> u32 {
+fn host_schedule_enabled_color(enabled: &str, theme: &AppUiColors) -> u32 {
     match enabled.trim().to_lowercase().as_str() {
-        "enabled" => MONITOR_EMERALD,
-        "masked" => MONITOR_RED,
-        "static" | "generated" | "indirect" | "transient" => MONITOR_AMBER,
-        "disabled" => muted_color,
-        _ => muted_color,
+        "enabled" => theme.success,
+        "masked" => theme.error,
+        "static" | "generated" | "indirect" | "transient" => theme.warning,
+        "disabled" => theme.text_muted,
+        _ => theme.text_muted,
     }
 }
 

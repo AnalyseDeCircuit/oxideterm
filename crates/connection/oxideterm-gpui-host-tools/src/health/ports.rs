@@ -499,7 +499,7 @@ impl HostToolsEntity {
                             .truncate()
                             .text_size(px(tokens.metrics.ui_text_xs))
                             .text_color(rgb(if port_is_risky_exposure(&entry) {
-                                MONITOR_AMBER
+                                theme.warning
                             } else {
                                 theme.text
                             }))
@@ -527,7 +527,7 @@ impl HostToolsEntity {
                                         .truncate()
                                         .text_color(rgb(host_port_state_color(
                                             &entry.state,
-                                            theme.text_muted,
+                                            &theme,
                                         )))
                                         .child(state.clone()),
                                 ),
@@ -550,10 +550,7 @@ impl HostToolsEntity {
                                 .w(px(HOST_PORT_STATE_COLUMN_WIDTH))
                                 .truncate()
                                 .text_size(px(tokens.metrics.ui_text_2xs))
-                                .text_color(rgb(host_port_state_color(
-                                    &entry.state,
-                                    theme.text_muted,
-                                )))
+                                .text_color(rgb(host_port_state_color(&entry.state, &theme)))
                                 .font_family(mono_font_family.clone())
                                 .child(state),
                         )
@@ -698,13 +695,13 @@ impl HostToolsEntity {
                 tokens,
                 "lucide/power.svg",
                 12.0,
-                rgb(MONITOR_RED),
+                rgb(tokens.ui.error),
                 oxideterm_gpui_ui::button::IconButtonOptions {
                     size: 22.0,
                     disabled: !has_process,
                     has_background: true,
-                    background: Some(rgba((MONITOR_RED << 8) | MONITOR_TINT_ALPHA)),
-                    hover_background: Some(rgba((MONITOR_RED << 8) | 0x30)),
+                    background: Some(rgba((tokens.ui.error << 8) | MONITOR_TINT_ALPHA)),
+                    hover_background: Some(rgba((tokens.ui.error << 8) | 0x30)),
                     idle_opacity: if has_process { 1.0 } else { 0.45 },
                     ..oxideterm_gpui_ui::button::IconButtonOptions::compact(22.0)
                 },
@@ -1155,13 +1152,13 @@ fn host_port_state_display(i18n: &I18n, state: &str) -> String {
     }
 }
 
-fn host_port_state_color(state: &str, muted_color: u32) -> u32 {
+fn host_port_state_color(state: &str, theme: &AppUiColors) -> u32 {
     match state.trim().to_lowercase().as_str() {
-        "listen" | "listening" | "udp" | "unconn" | "open" => MONITOR_EMERALD,
-        "estab" | "established" => MONITOR_BLUE,
-        "syn-sent" | "syn-recv" | "close-wait" => MONITOR_AMBER,
-        "time-wait" | "time_wait" => muted_color,
-        _ => muted_color,
+        "listen" | "listening" | "udp" | "unconn" | "open" => theme.success,
+        "estab" | "established" => theme.info,
+        "syn-sent" | "syn-recv" | "close-wait" => theme.warning,
+        "time-wait" | "time_wait" => theme.text_muted,
+        _ => theme.text_muted,
     }
 }
 

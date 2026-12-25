@@ -123,7 +123,17 @@ pub(in crate::views) fn labelled_select(
 ) -> AnyElement {
     let dispatch = dispatch.clone();
     let owner = flow.clone();
+    let is_open = flow.state(cx).open_select == Some(select);
+    let aria_label = label.clone();
+    let aria_value = value.clone();
     let trigger = select_trigger(flow.state(cx), tokens, select, value, placeholder, disabled)
+        .id(gpui::SharedString::from(format!(
+            "connection-select-{select:?}"
+        )))
+        .role(gpui::Role::ComboBox)
+        .aria_label(aria_label)
+        .aria_value(aria_value)
+        .aria_expanded(is_open)
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             if !disabled {
                 owner.update(cx, |state| {

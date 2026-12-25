@@ -576,7 +576,7 @@ impl OxideDialogs {
         label: String,
         checked: bool,
         listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-    ) -> gpui::Div {
+    ) -> gpui::Stateful<gpui::Div> {
         checkbox(&self.tokens, id, label, checked).on_mouse_down(MouseButton::Left, listener)
     }
 
