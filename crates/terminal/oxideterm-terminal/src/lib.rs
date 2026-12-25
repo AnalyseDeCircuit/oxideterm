@@ -30,6 +30,7 @@ mod local_shell;
 mod local_shell_integration;
 mod output;
 mod privilege_prompt;
+pub mod resume;
 pub use output::OutputCapture;
 pub mod login;
 mod process;

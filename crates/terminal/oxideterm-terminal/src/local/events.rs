@@ -119,6 +119,7 @@ impl EventListener for LocalEventListener {
 
 #[derive(Clone)]
 pub enum TerminalEvent {
+    SaveResume(Arc<crate::resume::Update>),
     MimeClipboard(Arc<crate::mime_clipboard::Request>),
     Activity(crate::signals::Signals),
     Output(Vec<u8>),

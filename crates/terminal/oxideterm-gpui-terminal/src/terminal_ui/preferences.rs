@@ -107,6 +107,7 @@ impl TerminalUiPreferences {
             osc52_clipboard_read: terminal.osc52_clipboard_read,
             osc_png_read: terminal.osc_png_read,
             osc_png_write: terminal.osc_png_write,
+            local_resume: terminal.local_resume,
             copy_on_select: terminal.copy_on_select,
             middle_click_paste: terminal.middle_click_paste,
             right_click_action: terminal.right_click_action(),

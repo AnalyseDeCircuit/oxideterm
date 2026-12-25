@@ -131,7 +131,7 @@ impl PlaybackTerminalSession {
                 AlacEvent::Bell => {
                     self.pending_events.push(TerminalEvent::Bell);
                 }
-                AlacEvent::MimeClipboard(_) => {},
+                AlacEvent::MimeClipboard(_) | AlacEvent::ProgramResume(_) => {},
                 AlacEvent::Notification(_) | AlacEvent::Activity(_) => {},
                 AlacEvent::Wakeup => {
                     self.pending_events.push(TerminalEvent::Wakeup);

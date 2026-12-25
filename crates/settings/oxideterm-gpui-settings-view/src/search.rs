@@ -283,6 +283,8 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
                 "settings_view.terminal.osc_png_read_hint",
                 "settings_view.terminal.osc_png_write",
                 "settings_view.terminal.osc_png_write_hint",
+                "settings_view.terminal.local_resume",
+                "settings_view.terminal.local_resume_hint",
                 "settings_view.terminal.copy_on_select",
                 "settings_view.terminal.copy_on_select_hint",
                 "settings_view.terminal.middle_click_paste",

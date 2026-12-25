@@ -67,6 +67,10 @@ pub fn set_osc_png_write(settings: &mut PersistedSettings, value: bool) {
     settings.terminal.osc_png_write = value;
 }
 
+pub fn set_local_resume(settings: &mut PersistedSettings, value: bool) {
+    settings.terminal.local_resume = value;
+}
+
 pub fn set_osc_notifications(settings: &mut PersistedSettings, value: bool) {
     settings.terminal.osc_notifications = value;
 }

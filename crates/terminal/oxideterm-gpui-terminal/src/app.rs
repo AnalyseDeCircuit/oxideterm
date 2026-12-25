@@ -5433,6 +5433,20 @@ impl TerminalPane {
                 }
                 TerminalEventEffect::notify()
             }
+            TerminalEvent::SaveResume(update) => {
+                if self.session_kind == TerminalSessionKind::LocalPty
+                    && self.preferences.local_resume
+                {
+                    cx.background_executor()
+                        .spawn(async move {
+                            if update.save().is_err() {
+                                tracing::warn!("Could not update protected program resume data");
+                            }
+                        })
+                        .detach();
+                }
+                TerminalEventEffect::default()
+            }
             TerminalEvent::MimeClipboard(request) => {
                 self.handle_mime(&request, cx);
                 TerminalEventEffect::default()

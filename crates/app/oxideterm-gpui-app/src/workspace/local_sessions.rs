@@ -79,6 +79,7 @@ impl WorkspaceApp {
             .collect();
 
         LocalPtyConfig {
+            program_resume: false,
             command: None,
             shell,
             cwd,

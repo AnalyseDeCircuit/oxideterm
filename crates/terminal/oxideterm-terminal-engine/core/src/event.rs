@@ -31,6 +31,7 @@ impl NotificationWhen {
 #[derive(Clone)]
 pub enum Event {
     MimeClipboard(Arc<crate::clipboard::Request>),
+    ProgramResume(Arc<zeroize::Zeroizing<Vec<u8>>>),
     Activity(crate::signals::Signals),
     /// Grid has changed possibly requiring a mouse cursor shape change.
     MouseCursorDirty,
@@ -102,6 +103,7 @@ impl Debug for Event {
             Event::Notification(_) => write!(f, "Notification"),
             Event::Activity(_) => write!(f, "Activity"),
             Event::MimeClipboard(_) => write!(f, "MimeClipboard"),
+            Event::ProgramResume(_) => write!(f, "ProgramResume"),
             Event::Exit => write!(f, "Exit"),
             Event::ChildExit(status) => write!(f, "ChildExit({status:?})"),
         }

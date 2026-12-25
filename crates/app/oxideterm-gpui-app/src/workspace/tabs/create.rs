@@ -195,9 +195,92 @@ impl WorkspaceApp {
         if self.onboarding_disclaimer_locked() {
             return Ok(());
         }
-        let terminal_config = self.local_terminal_config();
+        let mut terminal_config = self.local_terminal_config();
+        terminal_config.program_resume = self.settings_store.settings().terminal.local_resume;
         let title = self.local_terminal_tab_title();
-        self.create_local_terminal_tab_with_config(terminal_config, title, window, cx)
+        self.create_local_terminal_tab_with_config(terminal_config, title, window, cx)?;
+        self.offer_previous_program(window, cx);
+        Ok(())
+    }
+
+    fn offer_previous_program(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static CHECKED: AtomicBool = AtomicBool::new(false);
+        if !self.settings_store.settings().terminal.local_resume
+            || self.app_lock.locked
+            || self.privacy_mode
+            || CHECKED.swap(true, Ordering::Relaxed)
+        {
+            return;
+        }
+        let load = cx
+            .background_executor()
+            .spawn(async { oxideterm_terminal::resume::take_previous() });
+        cx.spawn_in(window, async move |workspace, cx| {
+            let candidate = match load.await {
+                Ok(Some(candidate)) => candidate,
+                Ok(None) => return,
+                Err(_) => {
+                    tracing::warn!("Could not read protected program resume data");
+                    return;
+                }
+            };
+            let Ok(Some(prompt)) = workspace.update_in(cx, |this, window, cx| {
+                if this.app_lock.locked
+                    || this.privacy_mode
+                    || !this.settings_store.settings().terminal.local_resume
+                {
+                    return None;
+                }
+                let title = this.i18n.t("settings_view.terminal.resume_confirm");
+                let cancel = this.i18n.t("common.actions.cancel");
+                let action = this.i18n.t("settings_view.terminal.resume_action");
+                Some(window.prompt(
+                    gpui::PromptLevel::Warning,
+                    &title,
+                    Some(&candidate.preview()),
+                    &[cancel.as_str(), action.as_str()],
+                    cx,
+                ))
+            }) else {
+                return;
+            };
+            if let Ok(1) = prompt.await {
+                let _ = workspace.update_in(cx, |this, window, cx| {
+                    if this.app_lock.locked
+                        || this.privacy_mode
+                        || this.onboarding_disclaimer_locked()
+                        || !this.settings_store.settings().terminal.local_resume
+                    {
+                        return;
+                    }
+                    let mut config = this.local_terminal_config();
+                    config.program_resume = true;
+                    config.command = Some(candidate.command);
+                    if candidate.cwd.is_some() {
+                        config.cwd = candidate.cwd;
+                    }
+                    if this
+                        .create_local_terminal_tab_with_config(
+                            config,
+                            this.local_terminal_tab_title(),
+                            window,
+                            cx,
+                        )
+                        .is_err()
+                    {
+                        let _ = window.prompt(
+                            gpui::PromptLevel::Warning,
+                            &this.i18n.t("settings_view.terminal.resume_failed"),
+                            None,
+                            &[this.i18n.t("common.actions.cancel").as_str()],
+                            cx,
+                        );
+                    }
+                });
+            }
+        })
+        .detach();
     }
 
     pub(in crate::workspace) fn create_local_terminal_tab_with_config(
@@ -281,13 +364,17 @@ impl WorkspaceApp {
         if self.onboarding_disclaimer_locked() {
             return;
         }
-        let config = self.local_terminal_config();
+        let mut config = self.local_terminal_config();
+        config.program_resume = self.settings_store.settings().terminal.local_resume;
         let instance = super::super::local_sessions::LocalTerminalInstance::new(
             &config,
             self.local_terminal_tab_title(),
         );
         match self.create_terminal_tab_for_pty(config, instance, Some(right), window, cx) {
-            Ok((id, _)) => self.mark_manual_terminal_created(id, cx),
+            Ok((id, _)) => {
+                self.mark_manual_terminal_created(id, cx);
+                self.offer_previous_program(window, cx);
+            }
             Err(_) => tracing::warn!("Could not start local terminal in tab group"),
         }
     }

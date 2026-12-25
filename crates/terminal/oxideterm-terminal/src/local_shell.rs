@@ -98,6 +98,7 @@ impl ShellInfo {
 
 #[derive(Clone, Debug)]
 pub struct LocalPtyConfig {
+    pub program_resume: bool,
     pub command: Option<LocalCommand>,
     pub shell: Option<ShellInfo>,
     pub cwd: Option<PathBuf>,
@@ -116,6 +117,7 @@ pub struct LocalPtyConfig {
 impl Default for LocalPtyConfig {
     fn default() -> Self {
         Self {
+            program_resume: false,
             command: None,
             shell: None,
             cwd: None,

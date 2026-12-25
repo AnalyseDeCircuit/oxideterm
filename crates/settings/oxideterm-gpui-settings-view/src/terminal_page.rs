@@ -835,6 +835,22 @@ impl SettingsControls<'_> {
                         cx,
                     ));
                 }
+                if cfg!(target_family = "wasm") {
+                    rows.push(
+                        self.web_unavailable_terminal_row(
+                            "settings_view.terminal.local_resume",
+                            cx,
+                        ),
+                    );
+                } else {
+                    rows.push(self.bool_row(
+                        "settings_view.terminal.local_resume",
+                        "settings_view.terminal.local_resume_hint",
+                        settings.terminal.local_resume,
+                        set_local_resume,
+                        cx,
+                    ));
+                }
                 if !cfg!(target_os = "macos") {
                     rows.push(self.bool_row(
                         "settings_view.terminal.smart_copy",

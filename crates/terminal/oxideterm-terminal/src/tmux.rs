@@ -1676,6 +1676,7 @@ impl TmuxController {
                         crate::mime_clipboard::packet(kind, &request.id, "EPERM").as_bytes(),
                     ));
                 }
+                AlacEvent::ProgramResume(_) => {}
                 AlacEvent::ClipboardLoad(_, formatter) if !active => {
                     // Background panes must not read the user's clipboard.
                     pane_inputs.extend(pane_reply_commands(pane, formatter("").as_bytes()));

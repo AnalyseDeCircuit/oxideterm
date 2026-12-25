@@ -429,6 +429,7 @@ impl DockerExecSession {
                 self.pending_events.push(TerminalEvent::MimeClipboard(request));
                 false
             }
+            AlacEvent::ProgramResume(_) => false,
             AlacEvent::Activity(signals) => {
                 self.pending_events.push(TerminalEvent::Activity(signals));
                 false

@@ -288,6 +288,7 @@ pub struct Config {
 
     /// OSC52 support mode.
     pub osc52: Osc52,
+    pub local_resume: bool,
 
     /// Unicode grapheme width policy for DEC Mode 2027.
     pub unicode_width_policy: UnicodeWidthPolicy,
@@ -303,6 +304,7 @@ impl Default for Config {
             vi_mode_cursor_style: Default::default(),
             kitty_keyboard: Default::default(),
             osc52: Default::default(),
+            local_resume: false,
             unicode_width_policy: Default::default(),
         }
     }

@@ -1253,6 +1253,15 @@ impl<T: EventListener> Handler for Term<T> {
         }
     }
 
+    fn resume_program(&mut self, body: &[u8]) {
+        if self.config.local_resume && body.len() <= 16384 && body != b"?" {
+            self.event_proxy
+                .send_event(Event::ProgramResume(Arc::new(zeroize::Zeroizing::new(
+                    body.to_vec(),
+                ))));
+        }
+    }
+
     fn sized_text(&mut self, metadata: &[u8], text: &str) {
         self.write_sized(metadata, text);
     }

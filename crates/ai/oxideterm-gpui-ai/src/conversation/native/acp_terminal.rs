@@ -43,6 +43,7 @@ impl AcpTerminalBridge<oxideterm_gpui_terminal::SharedTerminalSession> {
                     .unwrap_or("ACP")
                     .to_string();
                 let config = LocalPtyConfig {
+                    program_resume: false,
                     command: None,
                     shell: Some(
                         ShellInfo::new(

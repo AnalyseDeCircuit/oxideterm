@@ -12,6 +12,11 @@ default = []
 bench = ["oxideterm-terminal-engine/bench"]
 
 [dependencies]
+rand10.workspace = true
+base64.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+oxideterm-secret-store.workspace = true
 oxideterm-environment.workspace = true
 oxideterm-audit.workspace = true
 oxideterm-pty.workspace = true
@@ -61,7 +66,6 @@ windows = { workspace = true }
 [dev-dependencies]
 oxideterm-discovery.workspace = true
 russh.workspace = true
-rand10.workspace = true
 criterion.workspace = true
 foldhash = "0.2"
 
