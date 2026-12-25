@@ -1807,10 +1807,12 @@ impl<T: EventListener> Handler for Term<T> {
     #[inline]
     fn set_scrolling_region(&mut self, top: usize, bottom: Option<usize>) {
         if self.dec.writing_status { return; }
-        // Fallback to the last line as default.
-        let bottom = bottom.unwrap_or_else(|| self.page_lines()).min(self.page_lines());
+        let page_lines = self.page_lines();
+        let bottom = bottom.unwrap_or(page_lines);
 
-        if top == 0 || top >= bottom {
+        // Validate before clipping: a region starting on the last row can
+        // legitimately shrink to one row, but must never become empty.
+        if top == 0 || top > page_lines || top >= bottom {
             debug!("Invalid scrolling region: ({top};{bottom})");
             return;
         }
@@ -1820,7 +1822,7 @@ impl<T: EventListener> Handler for Term<T> {
         // range, but instead we just let the open range end be 1
         // higher.
         let start = Line(top as i32 - 1);
-        let end = Line(bottom as i32);
+        let end = Line(bottom.min(page_lines) as i32);
 
         trace!("Setting scrolling region: ({start};{end})");
 
