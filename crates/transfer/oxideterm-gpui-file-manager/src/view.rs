@@ -790,6 +790,9 @@ impl FileManagerState {
         let normalized = normalize_local_path(&path);
         if self.path != normalized {
             self.clear_files();
+            // Reset now, not when the listing arrives: the user may already be
+            // filtering the destination while it loads.
+            self.filter.clear();
         }
         self.path = normalized.clone();
         self.path_input = normalized;
@@ -1267,6 +1270,46 @@ mod tests {
                 state.single_selected_file().unwrap().path,
                 child.join("report.txt").to_string_lossy()
             );
+        });
+    }
+
+    #[gpui::test]
+    fn opening_a_filtered_directory_lists_all_of_its_files(cx: &mut TestAppContext) {
+        let root = tempfile::tempdir().unwrap();
+        let child = root.path().join("etc");
+        std::fs::create_dir(&child).unwrap();
+        std::fs::write(child.join("hosts"), b"").unwrap();
+        std::fs::write(child.join("passwd"), b"").unwrap();
+        std::fs::write(root.path().join("notes.txt"), b"").unwrap();
+        let views = cx.update(|cx| test_views(&root.path().join("settings.json"), |_, _| {}, cx));
+        let names = |state: &FileManagerState| {
+            state
+                .sorted_files()
+                .iter()
+                .map(|file| file.name.clone())
+                .collect::<Vec<_>>()
+        };
+        views.body.update(cx, |view, cx| {
+            view.set_file_manager_path(root.path().to_string_lossy().into_owned(), cx);
+        });
+        cx.run_until_parked();
+        views.update(cx, |state, _| state.filter = "etc".into());
+        views
+            .body
+            .update(cx, |view, cx| view.refresh_file_manager(cx));
+        cx.run_until_parked();
+        let entry = views.read_with(cx, |state, _| {
+            assert_eq!(names(state), ["etc"], "a refresh keeps the filter");
+            state.sorted_files()[0].clone()
+        });
+
+        views
+            .body
+            .update(cx, |view, cx| view.open_file_manager_entry(entry, cx));
+        cx.run_until_parked();
+        views.read_with(cx, |state, _| {
+            assert_eq!(state.path, child.to_string_lossy());
+            assert_eq!(names(state), ["hosts", "passwd"]);
         });
     }
 
