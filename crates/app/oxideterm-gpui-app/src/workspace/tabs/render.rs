@@ -185,7 +185,7 @@ impl WorkspaceApp {
                     tooltip.push_str(&oxideterm_gpui_terminal::activity::details(
                         activity, &self.i18n,
                     ));
-                    activity.primary()?.progress
+                    oxideterm_gpui_terminal::activity::progress(activity, &self.tokens)
                 });
                 let bell = bells.contains(&tab.id);
                 let unread = unread.contains(&tab.id);

@@ -70,7 +70,14 @@ pub struct Activity {
 
 impl Activity {
     pub fn primary(&self) -> Option<&Record> {
-        self.records.iter().max_by_key(|record| record.state)
+        // Records are replaced in delivery order. Pending interaction wins;
+        // otherwise the newest active task supersedes stale failures.
+        self.records.iter().max_by_key(|r| match r.state {
+            State::Blocked => 3,
+            State::Working | State::Warning | State::Error => 2,
+            State::Done => 1,
+            State::Idle => 0,
+        })
     }
 
     pub fn application(&self, record: &Record) -> Option<&str> {

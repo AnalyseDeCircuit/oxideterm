@@ -25,7 +25,7 @@ pub enum ShellTabRequest {
 }
 
 pub struct TabVisual {
-    pub progress: Option<u8>,
+    pub progress: Option<(Option<u8>, u32)>,
     pub title: String,
     pub tooltip: Option<String>,
     pub icon: AnyElement,
@@ -662,16 +662,22 @@ impl Render for MeasuredTabStrip {
                 })
                 .when_some(
                     visual.progress.filter(|_| !show_reconnect_progress),
-                    |tab, percent| {
-                        tab.child(
-                            div()
-                                .absolute()
-                                .bottom_0()
-                                .left_0()
-                                .h(px(tokens.metrics.tab_active_accent_height))
-                                .w(gpui::relative(f32::from(percent) / 100.))
-                                .bg(rgb(theme.accent)),
-                        )
+                    |tab, (percent, color)| {
+                        let bar = div()
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .h(px(tokens.metrics.tab_active_accent_height));
+                        if let Some(p) = percent {
+                            tab.child(bar.w(gpui::relative(f32::from(p) / 100.)).bg(rgb(color)))
+                        } else {
+                            // An unknown duration is not a percentage. Avoid an idle animation clock.
+                            tab.child(
+                                bar.w_full().flex().gap(px(3.)).children(
+                                    (0..12).map(|_| div().flex_1().h_full().bg(rgb(color))),
+                                ),
+                            )
+                        }
                     },
                 )
                 .child(visual.icon)
