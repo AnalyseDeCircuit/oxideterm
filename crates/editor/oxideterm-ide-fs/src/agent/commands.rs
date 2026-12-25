@@ -41,6 +41,21 @@ impl CommandContext {
             .and_then(|v| v.parse::<i32>().ok())
             .ok_or(AgentError::ChannelClosed)?;
         let encoded = read_payload_line(channel, buffer).await?;
+        // A failed rollback leaves the target in conflict. Only display a
+        // validated recovery filename, never arbitrary output from the peer.
+        if status == 49
+            && encoded.len() <= 96
+            && let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(&*encoded)
+            && let Ok(path) = std::str::from_utf8(&bytes)
+            && let Some(id) = path.strip_prefix("/tmp/oxideterm-recovery.")
+            && id.len() == 12
+            && id.bytes().all(|b| b.is_ascii_alphanumeric())
+        {
+            return Err(AgentError::Rpc {
+                code: -4,
+                message: format!("Save and rollback failed. Original file preserved at {path}"),
+            });
+        }
         if status != 0 {
             return Err(command_error(status));
         }
@@ -82,6 +97,10 @@ fn command_error(status: i32) -> AgentError {
         46 => (-32602, "Expected a regular file"),
         47 => (-3, "Could not preserve file permissions"),
         48 => (-3, "Could not preserve file ownership"),
+        49 => (
+            -4,
+            "Save and rollback failed. Check the remote recovery file in /tmp",
+        ),
         69 => (-32601, "Linux GNU file utilities are required"),
         _ => (-32000, "File command failed"),
     };
@@ -227,9 +246,12 @@ impl CommandOperation {
                         json!({"size":size,"mtime":mtime,"hash":hash,"encoding":"base64","content":base64::engine::general_purpose::STANDARD.encode(fields.next().ok_or(AgentError::ChannelClosed)?)}),
                     )
                 } else {
-                    Ok(
-                        json!({"size":size,"mtime":mtime,"hash":hash,"atomic":self.method!="fs/createFile"}),
-                    )
+                    let atomic = match fields.next() {
+                        Some(b"0") => self.method != "fs/createFile",
+                        Some(b"1") => false,
+                        _ => return Err(AgentError::ChannelClosed),
+                    };
+                    Ok(json!({"size":size,"mtime":mtime,"hash":hash,"atomic":atomic}))
                 }
             }
             "fs/listDir" => {
@@ -432,7 +454,7 @@ const WRITE_SHARED: &str = r#"(
     [ "$(stat -Lc %h "$target")" = 1 ] && [ ! -u "$target" ] && [ ! -g "$target" ] || exit 48
     [ "$(stat -Lc %s "$target")" -le "$max_size" ] || exit 45
     command -v truncate >/dev/null && command -v dd >/dev/null || exit 69
-    backup=$(mktemp) || exit 1
+    backup=$(mktemp /tmp/oxideterm-recovery.XXXXXXXXXXXX) || exit 1
     trap 'rm -f -- "$backup"' EXIT
     cat <&3 > "$backup" || exit 1
     if [ -n "$expected" ]; then
@@ -446,7 +468,11 @@ const WRITE_SHARED: &str = r#"(
     [ ! -L "$p" ] && [ "$target" -ef "$p" ] || exit 45
     trap '' HUP INT TERM
     if ! write_contents "$stage"; then
-        write_contents "$backup" || exit 1
+        if ! write_contents "$backup"; then
+            trap - EXIT
+            printf '%s' "$backup"
+            exit 49
+        fi
         exit 1
     fi
     [ "$target" -ef "$p" ] || exit 45
@@ -514,7 +540,8 @@ fi
 trap 'rm -f -- "$stage"' EXIT HUP INT TERM
 printf '%s' {content} | base64 -d > "$stage"
 {install}
-{VERSION}"#,
+{VERSION}
+printf '%s' "$shared""#,
         path = quoted(param(params, "path")?)?,
         overwrite = u8::from(!create),
         max_size = oxideterm_ide_core::MAX_EDITABLE_FILE_SIZE,
@@ -978,6 +1005,8 @@ PATH="$root/bin:$PATH" timeout 3 /bin/sh "$root/request"
         );
         assert_eq!(results[1]["content"], "aGVsbG8K");
         assert_eq!(results[1]["hash"], expected);
+        assert_eq!(results[2]["atomic"], true);
+        assert_eq!(results[7]["atomic"], false);
         assert_eq!(results[3]["content"], "dXBkYXRlZAo=");
         assert_eq!(results[4]["permissions"], "640");
         assert_eq!(results[7]["size"], 4);
@@ -1027,8 +1056,20 @@ with tempfile.TemporaryDirectory() as root:
   result=subprocess.run(['/bin/sh','-c',scripts['save' if privileged else 'writer']],
                         preexec_fn=member if privileged else None, stdout=subprocess.PIPE)
   assert result.returncode==status, result.returncode
+  if privileged and status==0: assert result.stdout.split(b'\0')[-1]==b'1'
   assert identity()==before
   with open('shared','rb') as f: assert f.read()==b'ok\n'
+ # Simulate a short write and a second I/O failure during recovery.
+ with open('shared','wb') as f: f.write(b'hello\n')
+ failed=subprocess.run(['/bin/sh','-c','dd() { printf x > "$target"; return 1; }\n'+scripts['writer']],
+                       stdout=subprocess.PIPE)
+ assert failed.returncode==49, failed.returncode
+ assert failed.stdout.startswith(b'/tmp/oxideterm-recovery.')
+ try:
+  with open(failed.stdout,'rb') as f: assert f.read()==b'hello\n'
+  assert os.stat(failed.stdout).st_mode & 0o077 == 0
+ finally:
+  os.unlink(failed.stdout)
 "#;
         let output = run_linux("python3", &["-c", python], input.to_string().as_bytes());
         assert!(
