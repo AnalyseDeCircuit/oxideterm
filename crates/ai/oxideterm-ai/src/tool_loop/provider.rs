@@ -1701,11 +1701,7 @@ async fn execute_ai_chat_tool_loop(
             .system_instructions
             .saturating_add(prompt_breakdown.tool_definitions)
             .min(prompt_breakdown.prompt_tokens());
-        let regular_messages = history
-            .iter()
-            .filter(|message| message.role != AiChatRole::System)
-            .collect::<Vec<_>>();
-        let summary_eligible_tokens = ai_summary_eligible_tokens(&regular_messages);
+        let summary_eligible_tokens = ai_summary_eligible_tokens(history);
         let tool_loop_budget = determine_ai_compression_level(AiPromptBudgetInput {
             context_window: model_runtime.context_window,
             response_reserve,

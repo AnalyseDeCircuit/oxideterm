@@ -201,6 +201,31 @@ fn history_trimming_reserves_tool_overhead_and_keeps_latest_when_exhausted() {
             .collect::<Vec<_>>(),
         ["system", "user-2"]
     );
+
+    let mut grouped = vec![
+        message("old", AiChatRole::User, "older request"),
+        message("memory-context", AiChatRole::System, "older memory"),
+        message("assistant", AiChatRole::Assistant, "calling tools"),
+        message("tool-1", AiChatRole::Tool, "first"),
+        message("pinned", AiChatRole::System, "always retain"),
+        message("tool-2", AiChatRole::Tool, "second"),
+        message(
+            "current-terminal-context",
+            AiChatRole::System,
+            "latest context",
+        ),
+    ];
+    assert_eq!(trim_ai_stream_history_to_budget(&mut grouped, 100, 100), 2);
+    assert_eq!(
+        grouped.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        [
+            "assistant",
+            "tool-1",
+            "pinned",
+            "tool-2",
+            "current-terminal-context"
+        ]
+    );
 }
 
 #[test]

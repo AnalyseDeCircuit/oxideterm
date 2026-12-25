@@ -55,72 +55,17 @@ fn append_deduped_context_message(history: &mut Vec<AiChatMessage>, id: &str, co
     });
 }
 
-fn insert_transcript_lookup(history: &mut Vec<AiChatMessage>, content: String) {
+pub(super) fn insert_transcript_lookup(history: &mut Vec<AiChatMessage>, content: String) -> bool {
     // Append as a trailing user-context message instead of inserting at index 1
     // so crossing budget level 3 never mutates the cached static system prefix.
+    let len = history.len();
     append_deduped_context_message(history, "transcript-lookup-reference", content);
+    history.len() != len
 }
 
 impl<Skills: AiSkillCatalogHost + ?Sized> AiConversationPrompt<'_, Skills> {
     fn context_window(&self, config: &AiChatStreamConfig) -> usize {
         ai_model_context_window(self.settings, config.provider_id.as_deref(), &config.model)
-    }
-
-    pub fn should_force_ai_pre_send_compaction(
-        &self,
-        conversation_id: &str,
-        config: &AiChatStreamConfig,
-        request_content: Option<&str>,
-        task_system_prompt: Option<&str>,
-        rag_system_prompt: Option<&str>,
-    ) -> bool {
-        if !self.settings.compaction.auto_compact {
-            return false;
-        }
-        let Some(conversation) = self
-            .state
-            .history
-            .model_contexts
-            .get(conversation_id)
-            .or_else(|| {
-                self.state
-                    .conversation_state()
-                    .conversations
-                    .iter()
-                    .find(|c| c.id == conversation_id)
-            })
-        else {
-            return false;
-        };
-        let history = self.compose_ai_stream_history_for_conversation(
-            Some(conversation_id),
-            conversation.messages.clone(),
-            config,
-            request_content.map(str::to_owned),
-            task_system_prompt,
-            rag_system_prompt,
-        );
-        let context_window = self.context_window(config);
-        let threshold_percent = self.settings.compaction.normalized_threshold_percent();
-        history
-            .iter()
-            .filter(|m| m.role != AiChatRole::System)
-            .take(4)
-            .count()
-            == 4
-            && ai_input_needs_compaction_with_threshold(
-                ai_request_token_breakdown(&history, config, 0).prompt_tokens(),
-                context_window,
-                threshold_percent,
-            )
-            // Verify a compaction split exists so already-minimal histories skip a no-op round.
-            && ai_compaction_plan_for_provider(
-                &conversation.messages,
-                context_window,
-                true,
-                &config.provider_type,
-            )
-            .is_some()
     }
 
     pub fn should_auto_compact_history(
@@ -159,62 +104,6 @@ impl<Skills: AiSkillCatalogHost + ?Sized> AiConversationPrompt<'_, Skills> {
         )
     }
 
-    pub fn build_ai_stream_history(
-        &self,
-        conversation_id: &str,
-        config: &AiChatStreamConfig,
-        request_content: Option<String>,
-        task_system_prompt: Option<String>,
-        rag_system_prompt: Option<String>,
-    ) -> Option<(Vec<AiChatMessage>, usize)> {
-        let transcript_lookup_prompt = self.ai_transcript_lookup_prompt_for_conversation(
-            conversation_id,
-            config,
-            request_content.as_deref(),
-            task_system_prompt.as_deref(),
-            rag_system_prompt.as_deref(),
-        );
-        let history = self
-            .state
-            .history
-            .model_contexts
-            .get(conversation_id)
-            .map(|conversation| conversation.messages.clone())?;
-        let mut history = self.compose_ai_stream_history_for_conversation(
-            Some(conversation_id),
-            history,
-            config,
-            request_content,
-            task_system_prompt.as_deref(),
-            rag_system_prompt.as_deref(),
-        );
-        let context_window = self.context_window(config);
-        if let Some(transcript_lookup_prompt) = transcript_lookup_prompt {
-            insert_transcript_lookup(&mut history, transcript_lookup_prompt);
-        }
-        let reserve = config
-            .max_response_tokens
-            .and_then(|tokens| usize::try_from(tokens).ok())
-            .filter(|tokens| *tokens > 0)
-            .unwrap_or_else(|| ai_response_reserve(context_window));
-        let breakdown = ai_request_token_breakdown(&history, config, reserve);
-        let trimmed_count = if breakdown.next_input.is_some()
-            && breakdown.prompt_tokens()
-                <= compute_ai_prompt_budget(context_window, reserve, 0, None).usable_prompt_budget
-        {
-            0
-        } else {
-            trim_ai_stream_history_to_request_budget(
-                &mut history,
-                &config.tools,
-                &config.provider_type,
-                context_window,
-                reserve,
-            )
-        };
-        Some((history, trimmed_count))
-    }
-
     pub fn compose_ai_stream_history(
         &self,
         history: Vec<AiChatMessage>,
@@ -233,7 +122,7 @@ impl<Skills: AiSkillCatalogHost + ?Sized> AiConversationPrompt<'_, Skills> {
         )
     }
 
-    fn compose_ai_stream_history_for_conversation(
+    pub(super) fn compose_ai_stream_history_for_conversation(
         &self,
         conversation_id: Option<&str>,
         history: Vec<AiChatMessage>,
@@ -269,87 +158,6 @@ impl<Skills: AiSkillCatalogHost + ?Sized> AiConversationPrompt<'_, Skills> {
             append_deduped_context_message(&mut history, "memory-context", memory);
         }
         history
-    }
-
-    pub fn ai_send_budget_decision(
-        &self,
-        conversation: &AiConversation,
-        config: &AiChatStreamConfig,
-        request_content: Option<&str>,
-        task_system_prompt: Option<&str>,
-        rag_system_prompt: Option<&str>,
-    ) -> Option<AiPromptBudgetDecision> {
-        let context_window = self.context_window(config);
-        let history = self.compose_ai_stream_history_for_conversation(
-            Some(&conversation.id),
-            conversation.messages.clone(),
-            config,
-            request_content.map(str::to_string),
-            task_system_prompt,
-            rag_system_prompt,
-        );
-        Some(ai_send_budget_decision(
-            conversation,
-            config,
-            &history,
-            context_window,
-        ))
-    }
-
-    pub fn ai_budget_diagnostic_payload(
-        &self,
-        conversation: &AiConversation,
-        config: &AiChatStreamConfig,
-        request_content: Option<&str>,
-        task_system_prompt: Option<&str>,
-        rag_system_prompt: Option<&str>,
-        decision: Option<AiPromptBudgetDecision>,
-        trimmed_count: usize,
-    ) -> serde_json::Value {
-        let context_window = self.context_window(config);
-        let history = self.compose_ai_stream_history_for_conversation(
-            Some(&conversation.id),
-            conversation.messages.clone(),
-            config,
-            request_content.map(str::to_string),
-            task_system_prompt,
-            rag_system_prompt,
-        );
-        ai_budget_diagnostic_payload(
-            conversation,
-            config,
-            &history,
-            context_window,
-            decision,
-            trimmed_count,
-        )
-    }
-
-    pub fn ai_transcript_lookup_prompt_for_conversation(
-        &self,
-        conversation_id: &str,
-        config: &AiChatStreamConfig,
-        request_content: Option<&str>,
-        task_system_prompt: Option<&str>,
-        rag_system_prompt: Option<&str>,
-    ) -> Option<String> {
-        let conversation = self
-            .state
-            .conversation_state()
-            .conversations
-            .iter()
-            .find(|conversation| conversation.id == conversation_id)?;
-        let decision = self.ai_send_budget_decision(
-            conversation,
-            config,
-            request_content,
-            task_system_prompt,
-            rag_system_prompt,
-        )?;
-        (decision.level >= 3)
-            .then(|| ai_find_prompt_transcript_lookup_reference(&conversation.messages))
-            .flatten()
-            .map(ai_build_transcript_lookup_prompt_reference)
     }
 
     fn active_ai_acp_usage(&self) -> Option<(usize, usize)> {
@@ -493,28 +301,17 @@ impl<Skills: AiSkillCatalogHost + ?Sized> AiConversationPrompt<'_, Skills> {
                 None,
                 None,
             );
+            let reserve = ai_chat_response_reserve(config, max_tokens);
+            let mut breakdown = ai_request_token_breakdown(&history, config, reserve);
             if let Some(conversation) = conversation
-                && let Some(transcript_lookup_prompt) = self
-                    .ai_transcript_lookup_prompt_for_conversation(
-                        &conversation.id,
-                        config,
-                        None,
-                        None,
-                        None,
-                    )
+                && let (_, Some(lookup)) =
+                    ai_send_budget(conversation, config, &history, max_tokens, &breakdown)
+                && insert_transcript_lookup(&mut history, lookup)
             {
-                insert_transcript_lookup(&mut history, transcript_lookup_prompt);
+                breakdown = ai_request_token_breakdown(&history, config, reserve);
             }
-            let reserved_output = config
-                .max_response_tokens
-                .and_then(|tokens| usize::try_from(tokens).ok())
-                .filter(|tokens| *tokens > 0)
-                .unwrap_or_else(|| ai_response_reserve(max_tokens));
             // Show the proposed input before automatic compaction or emergency trimming.
-            ai_context_token_breakdown_from_prompt(
-                ai_request_token_breakdown(&history, config, reserved_output),
-                max_tokens,
-            )
+            ai_context_token_breakdown_from_prompt(breakdown, max_tokens)
         } else {
             AiContextTokenBreakdown {
                 request_scope: 0,

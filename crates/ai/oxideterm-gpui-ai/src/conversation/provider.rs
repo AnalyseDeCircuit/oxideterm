@@ -9,7 +9,10 @@ use oxideterm_ai::{
     AiChatMessage, AiChatRole, AiChatStreamConfig, ToolSessionId,
     agent::{AgentExecution, AgentModel},
     stream_state::{
-        ai_diagnostic_event, ai_request_token_breakdown, ai_response_reserve, ai_transcript_entry,
+        AiPromptTokenBreakdown, ai_budget_diagnostic_payload, ai_chat_response_reserve,
+        ai_compaction_plan_for_provider, ai_diagnostic_event, ai_estimated_tokens,
+        ai_input_needs_compaction_with_threshold, ai_request_token_breakdown, ai_send_budget,
+        ai_transcript_entry, compute_ai_prompt_budget, trim_ai_stream_history_to_request_budget,
     },
     tool_loop::{AiModelBackendServices, AiModelRuntimeState, run_ai_chat_tool_loop},
 };
@@ -23,6 +26,7 @@ pub struct AiProviderTurn {
     pub history: Vec<AiChatMessage>,
     pub trimmed_count: usize,
     pub context_window: usize,
+    prompt_usage: AiPromptTokenBreakdown,
     pub budget_level: u8,
     pub budget_diagnostic_payload: serde_json::Value,
 }
@@ -39,81 +43,127 @@ impl super::AiConversationPrompt<'_> {
         allow_pre_send_compaction: bool,
     ) -> Option<AiProviderSendPlan> {
         pending.config.input_usage = self.state.input_usage_for(&pending.conversation_id);
-        if allow_pre_send_compaction
-            && self.should_force_ai_pre_send_compaction(
-                &pending.conversation_id,
-                &pending.config,
-                pending.request_content.as_deref(),
-                pending.task_system_prompt.as_deref(),
-                pending.rag_system_prompt.as_deref(),
-            )
-        {
-            return Some(AiProviderSendPlan::Compact(pending));
-        }
-        let crate::state::AiPendingChatStream {
-            conversation_id,
-            config,
-            request_content,
-            task_system_prompt,
-            rag_system_prompt,
-            ..
-        } = pending;
-        let (history, trimmed_count) = self.build_ai_stream_history(
-            &conversation_id,
-            &config,
-            request_content.clone(),
-            task_system_prompt.clone(),
-            rag_system_prompt.clone(),
-        )?;
+        let id = &pending.conversation_id;
+        let config = &pending.config;
         let context_window = super::ai_model_context_window(
             self.settings,
             config.provider_id.as_deref(),
             &config.model,
         );
-        let (budget_decision, budget_diagnostic_payload) = self.state
+        let reserve = ai_chat_response_reserve(config, context_window);
+        let model = self.state.history.model_contexts.get(id);
+        let visible = self
+            .state
             .conversation_state()
             .conversations
             .iter()
-            .find(|conversation| conversation.id == conversation_id)
-            .map(|conversation| {
-                let decision = self.ai_send_budget_decision(
+            .find(|conversation| &conversation.id == id);
+        let compose = |conversation: &oxideterm_ai::AiConversation| {
+            self.compose_ai_stream_history_for_conversation(
+                Some(id),
+                conversation.messages.clone(),
+                config,
+                pending.request_content.clone(),
+                pending.task_system_prompt.as_deref(),
+                pending.rag_system_prompt.as_deref(),
+            )
+        };
+        let source = model.or(visible)?;
+        let mut history = compose(source);
+        let mut prompt_usage = ai_request_token_breakdown(&history, config, reserve);
+        if allow_pre_send_compaction
+            && self.settings.compaction.auto_compact
+            && history
+                .iter()
+                .filter(|m| m.role != AiChatRole::System)
+                .take(4)
+                .count()
+                == 4
+            && ai_input_needs_compaction_with_threshold(
+                prompt_usage.prompt_tokens(),
+                context_window,
+                self.settings.compaction.normalized_threshold_percent(),
+            )
+            && ai_compaction_plan_for_provider(
+                &source.messages,
+                context_window,
+                true,
+                &config.provider_type,
+            )
+            .is_some()
+        {
+            return Some(AiProviderSendPlan::Compact(pending));
+        }
+        // The visible window can be paged independently of the model history.
+        // Its pre-trim budget drives diagnostics, never the actual request body.
+        let model = model?;
+        let budget = visible.map(|conversation| {
+            let alternate =
+                (conversation.messages != model.messages).then(|| compose(conversation));
+            let (messages, usage) = match alternate.as_ref() {
+                Some(other) => (other, ai_request_token_breakdown(other, config, reserve)),
+                None => (&history, prompt_usage.clone()),
+            };
+            let (decision, lookup) =
+                ai_send_budget(conversation, config, messages, context_window, &usage);
+            let lookup_tokens = lookup.as_deref().map_or(0, ai_estimated_tokens);
+            if let Some(prompt) = lookup
+                && super::prompt::insert_transcript_lookup(&mut history, prompt)
+            {
+                prompt_usage = ai_request_token_breakdown(&history, config, reserve);
+            }
+            (conversation, usage, decision, lookup_tokens)
+        });
+        let trimmed_count = if prompt_usage.next_input.is_some()
+            && prompt_usage.prompt_tokens()
+                <= compute_ai_prompt_budget(context_window, reserve, 0, None).usable_prompt_budget
+        {
+            0
+        } else {
+            trim_ai_stream_history_to_request_budget(
+                &mut history,
+                &config.tools,
+                &config.provider_type,
+                context_window,
+                reserve,
+            )
+        };
+        if trimmed_count > 0 {
+            prompt_usage = ai_request_token_breakdown(&history, config, reserve);
+        }
+        let (budget_level, budget_diagnostic_payload) = match budget {
+            Some((conversation, usage, decision, lookup_tokens)) => (
+                decision.level,
+                ai_budget_diagnostic_payload(
                     conversation,
-                    &config,
-                    request_content.as_deref(),
-                    task_system_prompt.as_deref(),
-                    rag_system_prompt.as_deref(),
-                );
-                let payload = self.ai_budget_diagnostic_payload(
-                    conversation,
-                    &config,
-                    request_content.as_deref(),
-                    task_system_prompt.as_deref(),
-                    rag_system_prompt.as_deref(),
+                    &usage,
+                    context_window,
                     decision,
+                    lookup_tokens,
                     trimmed_count,
-                );
-                (decision, payload)
-            })
-            .unwrap_or_else(|| {
-                let decision = None;
-                let payload = serde_json::json!({
+                ),
+            ),
+            None => (
+                0,
+                serde_json::json!({
                     "requestKind": "chat",
                     "budgetLevel": 0,
                     "nextLevel": 0,
-                    "contextWindow": super::ai_model_context_window(self.settings, config.provider_id.as_deref(), &config.model),
+                    "contextWindow": context_window,
                     "responseReserve": config.max_response_tokens,
                     "trimmedCount": trimmed_count,
-                });
-                (decision, payload)
-            });
+                }),
+            ),
+        };
         Some(AiProviderSendPlan::Launch(Box::new(AiProviderTurn {
-            conversation_id,
-            config,
-            request_content,
+            conversation_id: pending.conversation_id,
+            config: pending.config,
+            request_content: pending.request_content,
             history,
             trimmed_count,
             context_window,
-            budget_level: budget_decision.map_or(0, |decision| decision.level),
+            prompt_usage,
+            budget_level,
             budget_diagnostic_payload,
         })))
     }
@@ -164,6 +214,7 @@ impl<Node: Clone + Eq + Hash + 'static, Terminal: Clone + 'static>
             history,
             trimmed_count,
             context_window,
+            prompt_usage,
             budget_level,
             budget_diagnostic_payload,
         } = turn;
@@ -172,7 +223,14 @@ impl<Node: Clone + Eq + Hash + 'static, Terminal: Clone + 'static>
             if trimmed_count > 0 {
                 show_trim_notice(ai, trimmed_count, cx);
             }
-            record_prompt_usage(ai, &conversation_id, &config, &history, context_window);
+            record_prompt_usage(
+                ai,
+                &conversation_id,
+                &config,
+                &history,
+                context_window,
+                prompt_usage,
+            );
         });
         let now = ai_now_ms();
         let assistant_id = self.state.update(cx, |ai, _| ai.next_chat_id(now));
@@ -414,16 +472,9 @@ fn record_prompt_usage(
     config: &AiChatStreamConfig,
     history: &[AiChatMessage],
     max_tokens: usize,
+    prompt_usage: AiPromptTokenBreakdown,
 ) {
-    let reserved = config
-        .max_response_tokens
-        .and_then(|v| usize::try_from(v).ok())
-        .filter(|v| *v > 0)
-        .unwrap_or_else(|| ai_response_reserve(max_tokens));
-    let breakdown = ai_context_token_breakdown_from_prompt(
-        ai_request_token_breakdown(history, config, reserved),
-        max_tokens,
-    );
+    let breakdown = ai_context_token_breakdown_from_prompt(prompt_usage, max_tokens);
     ai.set_prepared_prompt_usage(AiPreparedPromptUsage {
         conversation_id: conversation_id.to_owned(),
         last_user_message_id: history
