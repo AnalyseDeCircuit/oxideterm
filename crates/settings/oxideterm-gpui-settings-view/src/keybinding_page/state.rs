@@ -101,6 +101,7 @@ pub struct KeybindingResetConfirmSnapshot {
 }
 
 pub struct KeybindingState {
+    pub(super) sections: std::cell::RefCell<Vec<(super::ActionScope, Vec<usize>)>>,
     keybinding_scope_filter: SettingsKeybindingScopeFilter,
     pub(crate) keybinding_search_query: String,
     keybinding_recording_action_id: Option<String>,
@@ -114,6 +115,7 @@ impl Default for KeybindingState {
     fn default() -> Self {
         Self {
             keybinding_scope_filter: SettingsKeybindingScopeFilter::All,
+            sections: Default::default(),
             keybinding_search_query: String::new(),
             keybinding_recording_action_id: None,
             keybinding_conflict_action_ids: Vec::new(),

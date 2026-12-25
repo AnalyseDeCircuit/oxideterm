@@ -1673,6 +1673,24 @@ mod tests {
             Some("")
         );
         assert!(!settings.ai.user_context_windows.contains_key("openai"));
+
+        // Filtering and pinning must not redirect the editor to a different JSON slot.
+        settings.ai.providers.insert(0, serde_json::Value::Null);
+        settings.ai.providers[1]["models"] = serde_json::json!(["other", null, "gpt-4o", "gpt-5"]);
+        settings.ai.active_provider_id = Some("openai".into());
+        settings.ai.active_model = Some("gpt-5".into());
+        let (panels, _) = crate::ai_model_context_window_panels(&settings, "gpt", false).unwrap();
+        let panel = &panels[0];
+        assert_eq!(
+            panel.models,
+            [(3, "gpt-5".to_owned()), (2, "gpt-4o".to_owned())]
+        );
+        let pinned = SettingsInput::AiModelContextWindow(panel.provider_index, panel.models[0].0);
+        apply_persisted_settings_input_draft(&mut settings, pinned, "128k");
+        assert_eq!(
+            settings.ai.user_context_windows["openai"],
+            serde_json::json!({"gpt-5":128000})
+        );
     }
 
     #[test]

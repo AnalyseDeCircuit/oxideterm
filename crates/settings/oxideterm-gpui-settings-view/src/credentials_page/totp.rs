@@ -95,6 +95,12 @@ impl CredentialPage<'_> {
                     )),
             );
         }
+        let mut names = std::collections::HashMap::new();
+        for credential in self.store.totp_credentials() {
+            names
+                .entry(credential.id.as_str())
+                .or_insert(credential.name.as_str());
+        }
         for connection in self.store.connections() {
             let id = connection.id.clone();
             let selected = connection_ids.contains(&id);
@@ -104,11 +110,9 @@ impl CredentialPage<'_> {
                 .as_deref()
                 .filter(|id| Some(*id) != credential_id)
                 .map(|id| {
-                    self.store
-                        .totp_credentials()
-                        .iter()
-                        .find(|credential| credential.id == id)
-                        .map(|credential| credential.name.clone())
+                    names
+                        .get(id)
+                        .map(|name| (*name).to_owned())
                         .unwrap_or_else(|| self.i18n.t("settings_view.totp.unavailable"))
                 });
             grid = grid.child(
@@ -248,7 +252,6 @@ impl CredentialPage<'_> {
         let theme = tokens.ui;
         let state = self.state.read(cx);
         let editor_open = state.totp_draft.is_some();
-        let entries = self.store.totp_credentials().to_vec();
 
         let header_actions = self
             .workspace_toolbar_action_button(
@@ -282,7 +285,7 @@ impl CredentialPage<'_> {
             .into_any_element();
 
         let mut rows: Vec<AnyElement> = Vec::new();
-        for credential in entries {
+        for credential in self.store.totp_credentials() {
             let edit = credential.id.clone();
             let id = credential.id.clone();
             rows.push(
@@ -368,14 +371,13 @@ impl CredentialPage<'_> {
         });
 
         if let Some(draft) = state.totp_draft.as_ref() {
-            let id = draft.id.clone();
+            let id = draft.id.as_deref();
             let name = draft.name.clone();
             let pattern = draft.pattern.clone();
             let period = draft.period.clone();
             let algorithm = draft.algorithm;
             let digits = draft.digits;
             let enabled = draft.enabled;
-            let connection_ids = draft.connection_ids.clone();
 
             rows.push(self.credential_text_row(
                 "settings_view.totp.name",
@@ -473,7 +475,7 @@ impl CredentialPage<'_> {
                     cx,
                 ),
             );
-            rows.push(self.settings_totp_connection_list(id.as_deref(), &connection_ids, cx));
+            rows.push(self.settings_totp_connection_list(id, &draft.connection_ids, cx));
 
             if let Some(message) = error_message {
                 rows.push(

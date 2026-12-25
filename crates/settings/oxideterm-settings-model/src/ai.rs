@@ -152,9 +152,9 @@ pub struct AiProviderModelPanel {
     pub provider_index: usize,
     pub provider_id: String,
     pub provider_name: String,
-    pub model_count: usize,
+    pub is_active_provider: bool,
     pub override_count: usize,
-    pub models: Vec<String>,
+    pub models: Vec<(usize, String)>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -645,37 +645,76 @@ pub fn ai_tool_policy_groups(settings: &PersistedSettings) -> Vec<AiToolPolicyGr
     ]
 }
 
+/// None means no configured models; an empty list means the filter hid them all.
 pub fn ai_model_context_window_panels(
     settings: &PersistedSettings,
-    providers: &[AiProviderView],
-) -> Vec<AiProviderModelPanel> {
-    providers
-        .iter()
-        .enumerate()
-        .filter(|(_, provider)| !provider.models.is_empty())
-        .map(|(provider_index, provider)| {
-            let override_count = provider
-                .models
-                .iter()
-                .filter(|model| {
-                    settings
-                        .ai
-                        .user_context_windows
-                        .get(&provider.id)
-                        .and_then(|windows| windows.get(model.as_str()))
-                        .is_some()
-                })
-                .count();
-            AiProviderModelPanel {
-                provider_index,
-                provider_id: provider.id.clone(),
-                provider_name: provider.name.clone(),
-                model_count: provider.models.len(),
-                override_count,
-                models: provider.models.clone(),
+    query: &str,
+    customized_only: bool,
+) -> Option<(Vec<AiProviderModelPanel>, usize)> {
+    let query = query.trim().to_ascii_lowercase();
+    let mut panels = Vec::new();
+    let mut total_overrides = 0;
+    let mut has_models = false;
+    for (provider_index, raw) in settings.ai.providers.iter().enumerate() {
+        let Some(provider) = oxideterm_ai::provider_view(raw) else {
+            continue;
+        };
+        if provider.models.is_empty() {
+            continue;
+        }
+        has_models = true;
+        let is_active_provider = settings.ai.active_provider_id.as_deref() == Some(&provider.id);
+        let matches_provider =
+            query.is_empty() || provider.name.to_ascii_lowercase().contains(&query);
+        let overrides = settings
+            .ai
+            .user_context_windows
+            .get(&provider.id)
+            .and_then(serde_json::Value::as_object);
+        let mut models = Vec::new();
+        let mut override_count = 0;
+        let mut active_index = None;
+        // The public provider view skips non-string slots. Draft edits still address
+        // the original JSON array, even after filtering or pinning the active model.
+        let Some(slots) = raw["models"].as_array() else {
+            continue;
+        };
+        let sparse = slots.len() != provider.models.len();
+        let indices = (0..slots.len()).filter(|&i| !sparse || slots[i].is_string());
+        for (model_index, model) in indices.zip(provider.models) {
+            let customized = overrides.is_some_and(|entries| entries.contains_key(&model));
+            total_overrides += usize::from(customized);
+            if (customized_only && !customized)
+                || (!matches_provider && !model.to_ascii_lowercase().contains(&query))
+            {
+                continue;
             }
-        })
-        .collect()
+            if is_active_provider
+                && active_index.is_none()
+                && settings.ai.active_model.as_deref() == Some(&model)
+            {
+                active_index = Some(models.len());
+            }
+            override_count += usize::from(customized);
+            models.push((model_index, model));
+        }
+        if models.is_empty() {
+            continue;
+        }
+        if let Some(index) = active_index {
+            models[..=index].rotate_right(1);
+        }
+        panels.push(AiProviderModelPanel {
+            provider_index,
+            provider_id: provider.id,
+            provider_name: provider.name,
+            is_active_provider,
+            override_count,
+            models,
+        });
+    }
+    panels.sort_by_key(|panel| !panel.is_active_provider);
+    has_models.then_some((panels, total_overrides))
 }
 
 pub fn ai_model_context_window_row(

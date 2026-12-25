@@ -226,6 +226,9 @@ pub fn visible_scope_count(
     keybinding_state: &crate::entity::SettingsWorkspaceEntity,
     label: impl Fn(&ActionDefinition) -> String,
 ) -> usize {
+    if keybinding_state.route_snapshot().active_tab != crate::SettingsTab::Keybindings {
+        return 0;
+    }
     scope_count(catalog, &keybinding_state.shortcuts, label)
 }
 
@@ -239,34 +242,41 @@ pub(crate) fn scope_count(
         .trim()
         .to_lowercase();
     let scope_filter = keybinding_state.keybinding_scope_filter();
-    [
-        ActionScope::Global,
-        ActionScope::Terminal,
-        ActionScope::Split,
-        ActionScope::Palette,
-        ActionScope::Editor,
-        ActionScope::Sftp,
-        ActionScope::FileManager,
-        ActionScope::Preview,
-        ActionScope::RemoteDesktop,
-        ActionScope::Plugin,
-        ActionScope::AiPanel,
-    ]
-    .into_iter()
-    .filter(|scope| {
-        catalog
-            .iter()
-            .filter(|definition| definition.scope == *scope)
-            .filter(|definition| settings_keybinding_scope_matches(scope_filter, definition.scope))
-            .any(|definition| {
-                if query.is_empty() {
-                    return true;
-                }
-                let label = label(definition).to_lowercase();
-                label.contains(&query) || definition.id.to_lowercase().contains(&query)
-            })
-    })
-    .count()
+    // Both hosts calculate the section count before requesting virtual rows.
+    // Keep their exact indices for this layout, including dynamic plugin actions.
+    let mut groups: [Vec<usize>; 11] = std::array::from_fn(|_| Vec::new());
+    for (index, definition) in catalog.iter().enumerate() {
+        if !settings_keybinding_scope_matches(scope_filter, definition.scope) {
+            continue;
+        }
+        if !query.is_empty()
+            && !label(definition).to_lowercase().contains(&query)
+            && !definition.id.to_lowercase().contains(&query)
+        {
+            continue;
+        }
+        let position = match definition.scope {
+            ActionScope::Global => 0,
+            ActionScope::Terminal => 1,
+            ActionScope::Split => 2,
+            ActionScope::Palette => 3,
+            ActionScope::Editor => 4,
+            ActionScope::Sftp => 5,
+            ActionScope::FileManager => 6,
+            ActionScope::Preview => 7,
+            ActionScope::RemoteDesktop => 8,
+            ActionScope::Plugin => 9,
+            ActionScope::AiPanel => 10,
+        };
+        groups[position].push(index);
+    }
+    let mut sections = keybinding_state.sections.borrow_mut();
+    sections.clear();
+    sections.extend(groups.into_iter().filter_map(|indices| {
+        let scope = catalog[*indices.first()?].scope;
+        Some((scope, indices))
+    }));
+    sections.len()
 }
 
 pub fn settings_keybinding_scope_matches(
@@ -287,6 +297,41 @@ pub fn settings_keybinding_scope_matches(
         SettingsKeybindingScopeFilter::Split => scope == ActionScope::Split,
         SettingsKeybindingScopeFilter::Palette => scope == ActionScope::Palette,
     }
+}
+
+#[cfg(test)]
+#[test]
+fn filtered_shortcut_sections_keep_action_identity_after_catalog_changes() {
+    let mut catalog = oxideterm_gpui_shell::shortcuts::workspace_definitions();
+    catalog.retain(|a| {
+        matches!(
+            a.id.as_ref(),
+            "app.closeTab" | "terminal.copy" | "app.settings"
+        )
+    });
+    catalog.reverse();
+    let mut state = KeybindingState::default();
+    state.keybinding_search_query = "COPY".into();
+    let label = |action: &ActionDefinition| {
+        if action.id == "app.closeTab" {
+            "Copy label".into()
+        } else {
+            String::new()
+        }
+    };
+    let visible = |catalog: &[ActionDefinition]| {
+        scope_count(catalog, &state, label);
+        state
+            .sections
+            .borrow()
+            .iter()
+            .flat_map(|(_, slots)| slots)
+            .map(|&index| catalog[index].id.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(visible(&catalog), ["app.closeTab", "terminal.copy"]);
+    catalog.retain(|a| a.id != "terminal.copy");
+    assert_eq!(visible(&catalog), ["app.closeTab"]);
 }
 
 impl KeybindingToolbarAction {
@@ -354,81 +399,43 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
     }
 
     pub fn settings_keybindings_section(&self, section: SettingsSectionId, cx: &App) -> AnyElement {
-        let settings = self.settings;
-        let modified = self
-            .catalog
-            .iter()
-            .filter(|a| settings.keybindings.overrides.contains_key(a.id.as_ref()))
-            .count();
-        let section_index = match section {
-            SettingsSectionId::KeybindingsToolbar => return self.keybinding_toolbar(modified, cx),
-            SettingsSectionId::KeybindingsScope(scope_index) => scope_index + 1,
+        let index = match section {
+            SettingsSectionId::KeybindingsToolbar => {
+                let modified = self
+                    .catalog
+                    .iter()
+                    .filter(|a| {
+                        self.settings
+                            .keybindings
+                            .overrides
+                            .contains_key(a.id.as_ref())
+                    })
+                    .count();
+                return self.keybinding_toolbar(modified, cx);
+            }
+            SettingsSectionId::KeybindingsScope(index) => index,
             _ => return div().into_any_element(),
         };
-
-        let side = KeybindingSide::current();
-        let query = self
-            .state
-            .read(cx)
-            .shortcuts()
-            .keybinding_search_query()
-            .trim()
-            .to_lowercase();
-        let scope_filter = self.state.read(cx).shortcuts().keybinding_scope_filter();
-        let mut visible_index = 0;
-        for scope in [
-            ActionScope::Global,
-            ActionScope::Terminal,
-            ActionScope::Split,
-            ActionScope::Palette,
-            ActionScope::Editor,
-            ActionScope::Sftp,
-            ActionScope::FileManager,
-            ActionScope::Preview,
-            ActionScope::RemoteDesktop,
-            ActionScope::Plugin,
-            ActionScope::AiPanel,
-        ] {
-            let definitions = self
-                .catalog
-                .iter()
-                .filter(|definition| definition.scope == scope)
-                .filter(|definition| {
-                    settings_keybinding_scope_matches(scope_filter, definition.scope)
-                })
-                .filter(|definition| {
-                    if query.is_empty() {
-                        return true;
-                    }
-                    let label = self.keybinding_label(definition).to_lowercase();
-                    label.contains(&query) || definition.id.to_lowercase().contains(&query)
-                })
-                .collect::<Vec<_>>();
-            if !definitions.is_empty() {
-                visible_index += 1;
-                if visible_index == section_index {
-                    let table = self.keybinding_scope_table(scope, &definitions, side, cx);
-                    if scope == ActionScope::RemoteDesktop {
-                        return div()
-                            .w_full()
-                            .min_w(px(0.0))
-                            .flex()
-                            .flex_col()
-                            .gap(px(12.0))
-                            .child(table)
-                            .child(self.remote_desktop_mapping_card(cx))
-                            .into_any_element();
-                    }
-                    return table;
-                }
-            }
-        }
-
-        if section_index == 1 && visible_index == 0 {
+        let sections = self.state.read(cx).shortcuts().sections.borrow();
+        if index == 0 && sections.is_empty() {
             return self.keybinding_no_results(cx);
         }
-
-        div().into_any_element()
+        let Some((scope, indices)) = sections.get(index) else {
+            return div().into_any_element();
+        };
+        let table = self.keybinding_scope_table(*scope, indices, KeybindingSide::current(), cx);
+        if *scope == ActionScope::RemoteDesktop {
+            return div()
+                .w_full()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(table)
+                .child(self.remote_desktop_mapping_card(cx))
+                .into_any_element();
+        }
+        table
     }
 
     fn shortcut_priority(&self) -> AnyElement {
@@ -697,7 +704,7 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
     fn keybinding_scope_table(
         &self,
         scope: ActionScope,
-        definitions: &[&ActionDefinition],
+        indices: &[usize],
         side: KeybindingSide,
         cx: &App,
     ) -> AnyElement {
@@ -754,11 +761,14 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
 
         let mut table = self.settings_card_surface(table_surface, theme.bg_card);
 
-        for (index, definition) in definitions.iter().enumerate() {
+        for (index, &slot) in indices.iter().enumerate() {
+            let Some(definition) = self.catalog.get(slot).filter(|a| a.scope == scope) else {
+                continue;
+            };
             table = table.child(self.keybinding_action_row(
                 definition,
                 side,
-                index + 1 == definitions.len(),
+                index + 1 == indices.len(),
                 cx,
             ));
         }

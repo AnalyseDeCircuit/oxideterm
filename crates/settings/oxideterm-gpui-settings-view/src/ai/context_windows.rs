@@ -22,7 +22,7 @@ use oxideterm_gpui_ui::{
 };
 use oxideterm_settings_model::{
     AiProviderModelPanel, ai_model_context_window_panels, ai_model_context_window_row,
-    ai_provider_model_row_signature, ai_provider_views, format_ai_context_window_label,
+    ai_provider_model_row_signature, format_ai_context_window_label,
     persisted_settings_input_value, set_ai_user_context_window,
 };
 
@@ -181,17 +181,6 @@ fn render_compaction_settings(controls: &SettingsControls<'_>, cx: &App) -> AnyE
     )
 }
 
-struct VisibleProviderPanel {
-    provider_index: usize,
-    provider_id: String,
-    provider_name: String,
-    is_active_provider: bool,
-    override_count: usize,
-    /// `(original_model_index, model_name)` so edits always target the exact
-    /// persisted slot in `settings.ai.providers[provider_index]["models"]`.
-    models: Vec<(usize, String)>,
-}
-
 fn render_catalog_sync_row(controls: &SettingsControls<'_>, cx: &App) -> AnyElement {
     let settings = controls.settings;
     let offline_mode = settings.general.effective_offline_mode();
@@ -237,8 +226,13 @@ fn render_model_context_windows(
         card_rows.push(render_catalog_sync_row(controls, cx));
         card_rows.push(controls.card_separator());
     }
-    let mut panels = ai_model_context_window_panels(settings, &ai_provider_views(settings));
-    if panels.is_empty() {
+    let state = owner.read(cx).context_windows();
+    let query = state.search_query.trim();
+    let customized_only = state.customized_only;
+    let filter_active = !query.is_empty() || customized_only;
+    let Some((visible_panels, total_overrides)) =
+        ai_model_context_window_panels(settings, query, customized_only)
+    else {
         card_rows.push(settings_ai_model_empty_text(
             controls.tokens,
             controls
@@ -250,89 +244,7 @@ fn render_model_context_windows(
             "settings_view.ai.model_context_windows_hint",
             card_rows,
         );
-    }
-    let active_provider_id = settings.ai.active_provider_id.as_deref();
-    let active_model = settings.ai.active_model.as_deref();
-    // Place the active provider first so the active model is immediately visible.
-    panels.sort_by_key(|panel| active_provider_id != Some(panel.provider_id.as_str()));
-
-    let total_overrides: usize = panels.iter().map(|panel| panel.override_count).sum();
-    let (query, customized_only) = {
-        let state = owner.read(cx).context_windows();
-        (
-            state.search_query.trim().to_ascii_lowercase(),
-            state.customized_only,
-        )
     };
-    let filter_active = !query.is_empty() || customized_only;
-
-    let visible_panels = panels
-        .into_iter()
-        .filter_map(|panel| {
-            let AiProviderModelPanel {
-                provider_index,
-                provider_id,
-                provider_name,
-                models,
-                ..
-            } = panel;
-            let is_active_provider = active_provider_id == Some(provider_id.as_str());
-            let provider_overrides = settings.ai.user_context_windows.get(&provider_id);
-            let provider_matches_query =
-                !query.is_empty() && provider_name.to_ascii_lowercase().contains(&query);
-
-            let mut filtered_models: Vec<(usize, String)> = models
-                .into_iter()
-                .enumerate()
-                .filter(|(_, model)| {
-                    let has_override = provider_overrides
-                        .and_then(|entries| entries.get(model.as_str()))
-                        .is_some();
-                    if customized_only && !has_override {
-                        return false;
-                    }
-                    if query.is_empty() || provider_matches_query {
-                        return true;
-                    }
-                    model.to_ascii_lowercase().contains(&query)
-                })
-                .collect();
-
-            if filter_active && filtered_models.is_empty() {
-                return None;
-            }
-
-            // Pin the active model to the top of its provider list.
-            if is_active_provider
-                && let Some(active_name) = active_model
-                && let Some(pos) = filtered_models
-                    .iter()
-                    .position(|(_, model)| model == active_name)
-                && pos > 0
-            {
-                let active_entry = filtered_models.remove(pos);
-                filtered_models.insert(0, active_entry);
-            }
-
-            let override_count = filtered_models
-                .iter()
-                .filter(|(_, model)| {
-                    provider_overrides
-                        .and_then(|entries| entries.get(model.as_str()))
-                        .is_some()
-                })
-                .count();
-
-            Some(VisibleProviderPanel {
-                provider_index,
-                provider_id,
-                provider_name,
-                is_active_provider,
-                override_count,
-                models: filtered_models,
-            })
-        })
-        .collect::<Vec<_>>();
 
     card_rows.reserve(visible_panels.len() * 2 + 2);
     card_rows.push(render_filter_bar(
@@ -467,12 +379,12 @@ fn provider(
     controls: &SettingsControls<'_>,
     owner: &Entity<impl AiContextOwner>,
     source: SettingsControlsSource,
-    data: VisibleProviderPanel,
+    data: AiProviderModelPanel,
     panel_count: usize,
     filter_active: bool,
     cx: &App,
 ) -> AnyElement {
-    let VisibleProviderPanel {
+    let AiProviderModelPanel {
         provider_id,
         provider_name,
         provider_index,
