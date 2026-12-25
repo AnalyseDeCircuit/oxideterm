@@ -533,24 +533,33 @@ fn custom_sort_orders_manual_items_first_and_falls_back_to_previous_field_sort()
         "PROD/Web".to_owned(),
         "PROD/DB".to_owned(),
     ];
-    let (roots, children) =
-        super::catalog::group_tree_from_paths_with_order(paths, &group_order);
+    let (roots, children) = super::catalog::group_tree_from_paths_with_order(paths, &group_order);
     assert_eq!(roots, ["UAT", "中文组", "DEV", "PROD"]);
     assert_eq!(children["PROD"], ["PROD/Web", "PROD/DB", "PROD/API"]);
 
-    assert!(rename_group_in_manual_order(&mut group_order, "PROD", "Production"));
+    assert!(rename_group_in_manual_order(
+        &mut group_order,
+        "PROD",
+        "Production"
+    ));
     assert_eq!(
         group_order,
         ["UAT", "中文组", "Production/Web", "Production/DB"]
     );
-    assert!(remove_group_from_manual_order(&mut group_order, "Production"));
+    assert!(remove_group_from_manual_order(
+        &mut group_order,
+        "Production"
+    ));
     assert_eq!(group_order, ["UAT", "中文组"]);
 }
 
 #[test]
 fn reorder_manual_keys_handles_before_after_multi_select_and_preserves_other_groups() {
     let mut order = Vec::new();
-    let group1: Vec<String> = ["a", "b", "c", "d"].into_iter().map(str::to_owned).collect();
+    let group1: Vec<String> = ["a", "b", "c", "d"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
     let group2: Vec<String> = ["x", "y", "z"].into_iter().map(str::to_owned).collect();
 
     assert!(reorder_manual_keys(

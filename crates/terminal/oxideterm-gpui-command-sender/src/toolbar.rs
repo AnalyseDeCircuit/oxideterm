@@ -311,7 +311,10 @@ impl Toolbar<'_> {
                 ))
             });
         for (max_width, chip) in [
-            (TERMINAL_COMMAND_CONTEXT_CHIP_MAX_WIDTH, self.directory.take()),
+            (
+                TERMINAL_COMMAND_CONTEXT_CHIP_MAX_WIDTH,
+                self.directory.take(),
+            ),
             (TERMINAL_COMMAND_CONTEXT_CHIP_MAX_WIDTH, self.git.take()),
             (TERMINAL_COMMAND_PROJECT_CHIP_MAX_WIDTH, self.project.take()),
         ] {

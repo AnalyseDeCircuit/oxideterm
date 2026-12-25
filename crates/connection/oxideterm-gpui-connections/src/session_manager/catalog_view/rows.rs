@@ -1270,7 +1270,9 @@ impl CatalogView {
                                     && candidate.group() == item.group()
                             })
                             .filter_map(|candidate| {
-                                candidate.selection_target().map(|target| target.order_key())
+                                candidate
+                                    .selection_target()
+                                    .map(|target| target.order_key())
                             })
                             .collect::<Vec<_>>()
                     } else {
@@ -1303,13 +1305,13 @@ impl CatalogView {
                                           _window,
                                           cx| {
                                         if event.bounds.contains(&event.event.position) {
-                                            let placement =
-                                                if event.event.position.y < event.bounds.center().y
-                                                {
-                                                    SessionManagerDropPlacement::Before
-                                                } else {
-                                                    SessionManagerDropPlacement::After
-                                                };
+                                            let placement = if event.event.position.y
+                                                < event.bounds.center().y
+                                            {
+                                                SessionManagerDropPlacement::Before
+                                            } else {
+                                                SessionManagerDropPlacement::After
+                                            };
                                             this.set_drop_indicator(
                                                 Some((move_target.clone(), placement)),
                                                 cx,
@@ -1317,23 +1319,21 @@ impl CatalogView {
                                         }
                                     },
                                 ))
-                                .drag_over::<SessionManagerDrag>(
-                                    move |row, drag, _window, _cx| {
-                                        if drag.targets.contains(&over_target) {
-                                            return row;
+                                .drag_over::<SessionManagerDrag>(move |row, drag, _window, _cx| {
+                                    if drag.targets.contains(&over_target) {
+                                        return row;
+                                    }
+                                    match current_placement
+                                        .unwrap_or(SessionManagerDropPlacement::After)
+                                    {
+                                        SessionManagerDropPlacement::Before => {
+                                            row.border_t_2().border_color(rgb(theme.accent))
                                         }
-                                        match current_placement
-                                            .unwrap_or(SessionManagerDropPlacement::After)
-                                        {
-                                            SessionManagerDropPlacement::Before => {
-                                                row.border_t_2().border_color(rgb(theme.accent))
-                                            }
-                                            SessionManagerDropPlacement::After => {
-                                                row.border_b_2().border_color(rgb(theme.accent))
-                                            }
+                                        SessionManagerDropPlacement::After => {
+                                            row.border_b_2().border_color(rgb(theme.accent))
                                         }
-                                    },
-                                )
+                                    }
+                                })
                                 .can_drop(move |drag, _window, _cx| {
                                     drag.downcast_ref::<SessionManagerDrag>()
                                         .is_some_and(|d| !d.targets.contains(&can_drop_target))
@@ -1676,9 +1676,11 @@ impl CatalogView {
         })
         .can_drop(move |drag, _window, _cx| {
             drag.is::<SessionManagerDrag>()
-                || drag.downcast_ref::<SessionManagerGroupDrag>().is_some_and(|g| {
-                    g.parent == group_can_drop_parent && g.path != group_can_drop_path
-                })
+                || drag
+                    .downcast_ref::<SessionManagerGroupDrag>()
+                    .is_some_and(|g| {
+                        g.parent == group_can_drop_parent && g.path != group_can_drop_path
+                    })
         })
         .on_drop(
             cx.listener(move |this, drag: &SessionManagerDrag, _window, cx| {

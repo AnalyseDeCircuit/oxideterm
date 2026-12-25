@@ -57,13 +57,8 @@ impl ConnectionFormView {
         else {
             return div().into_any_element();
         };
-        let mut body = div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .min_w_0()
-            .gap_2()
-            .child(self.render_connection_switch_row(
+        let mut body = div().flex().flex_col().w_full().min_w_0().gap_2().child(
+            self.render_connection_switch_row(
                 "ssh-login-actions",
                 self.i18n.t("ssh.login_actions.title"),
                 editor.enabled,
@@ -74,7 +69,8 @@ impl ConnectionFormView {
                     clear_connection_selection(form);
                 },
                 cx,
-            ));
+            ),
+        );
         if !editor.enabled {
             return body.into_any_element();
         }

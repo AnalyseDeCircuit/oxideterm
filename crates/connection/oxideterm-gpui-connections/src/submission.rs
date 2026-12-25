@@ -1122,14 +1122,12 @@ fn persist_ssh_form(
         owner.is_none().then_some((node, overrides))
     });
     let saved = match source {
-        Some((node, overrides)) => {
-            store
-                .save_temporary_ssh_profile_with_login_actions(request, overrides, login_actions)
-                .map(|saved| {
-                    runtime.sync_host_tool_profile(node, store.get(&saved.0.id));
-                    saved
-                })
-        }
+        Some((node, overrides)) => store
+            .save_temporary_ssh_profile_with_login_actions(request, overrides, login_actions)
+            .map(|saved| {
+                runtime.sync_host_tool_profile(node, store.get(&saved.0.id));
+                saved
+            }),
         None => store.upsert_with_runtime_secrets_and_login_actions(request, login_actions),
     };
     match saved {

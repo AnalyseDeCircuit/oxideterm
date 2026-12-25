@@ -69,11 +69,7 @@ impl WorkspaceApp {
                 .and_then(|(id, _)| id);
             // Prefer the node's authoritative saved-profile origin so a stale
             // cached owner id cannot mask updated SSH tool policies.
-            let Some(id) = node
-                .origin
-                .ssh_tools_profile_id()
-                .or(saved.as_deref())
-            else {
+            let Some(id) = node.origin.ssh_tools_profile_id().or(saved.as_deref()) else {
                 continue;
             };
             let profile = self.connection_store.get(id);

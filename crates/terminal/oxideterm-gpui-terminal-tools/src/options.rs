@@ -744,44 +744,44 @@ impl OptionsMenu<'_> {
             ));
         }
 
-        let mut body = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .child(self.render_switch_row(
-                "terminal-highlight-semantic-switch",
-                LucideIcon::Sparkles,
-                self.i18n
-                    .t("settings_view.terminal.highlight_rules.semantic_coloring"),
-                semantic_coloring_enabled,
-                None,
-                OptionsAction::Semantic,
-            ))
-            .child(self.render_switch_row(
-                "terminal-highlight-context-switch",
-                LucideIcon::Terminal,
-                self.i18n.t("terminal.highlight_override.command_context"),
-                command_context_highlighting_enabled,
-                None,
-                OptionsAction::Context,
-            ))
-            .child(self.render_switch_row(
-                "terminal-highlight-selection-switch",
-                LucideIcon::Search,
-                self.i18n.t("terminal.highlight_override.selection_matches"),
-                selection_highlighting_enabled,
-                selection_reset,
-                OptionsAction::Selection,
-            ))
-            .child((self.separator)())
-            .child(
-                self.render_section_label(
-                    self.i18n
-                        .t("settings_view.terminal.highlight_rules.title"),
-                ),
-            )
-            .child(choices.overflow_y_scrollbar())
-            .child((self.separator)());
+        let mut body =
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(
+                    self.render_switch_row(
+                        "terminal-highlight-semantic-switch",
+                        LucideIcon::Sparkles,
+                        self.i18n
+                            .t("settings_view.terminal.highlight_rules.semantic_coloring"),
+                        semantic_coloring_enabled,
+                        None,
+                        OptionsAction::Semantic,
+                    ),
+                )
+                .child(self.render_switch_row(
+                    "terminal-highlight-context-switch",
+                    LucideIcon::Terminal,
+                    self.i18n.t("terminal.highlight_override.command_context"),
+                    command_context_highlighting_enabled,
+                    None,
+                    OptionsAction::Context,
+                ))
+                .child(self.render_switch_row(
+                    "terminal-highlight-selection-switch",
+                    LucideIcon::Search,
+                    self.i18n.t("terminal.highlight_override.selection_matches"),
+                    selection_highlighting_enabled,
+                    selection_reset,
+                    OptionsAction::Selection,
+                ))
+                .child((self.separator)())
+                .child(self.render_section_label(
+                    self.i18n.t("settings_view.terminal.highlight_rules.title"),
+                ))
+                .child(choices.overflow_y_scrollbar())
+                .child((self.separator)());
 
         if self.saved && session_rule_set_id.is_some() {
             body = body.child(
@@ -857,9 +857,9 @@ impl OptionsMenu<'_> {
             .w_full()
             .flex()
             .flex_col()
-            .child(self.render_section_label(
-                self.i18n.t("terminal.view_menu.emulation_live_section"),
-            ))
+            .child(
+                self.render_section_label(self.i18n.t("terminal.view_menu.emulation_live_section")),
+            )
             .child(emulation_choices);
 
         if let Some(active_term) = self.term_type.as_deref() {
@@ -891,12 +891,12 @@ impl OptionsMenu<'_> {
                     self.listener(OptionsAction::TermType(Some(preset.to_string()))),
                 ));
             }
-            body = body
-                .child((self.separator)())
-                .child(self.render_section_label(
-                    self.i18n.t("terminal.view_menu.term_reconnect_section"),
-                ))
-                .child(term_list.overflow_y_scrollbar());
+            body =
+                body.child((self.separator)())
+                    .child(self.render_section_label(
+                        self.i18n.t("terminal.view_menu.term_reconnect_section"),
+                    ))
+                    .child(term_list.overflow_y_scrollbar());
             if self.term_type_pending_reconnect && self.can_reconnect_with_term {
                 body = body
                     .child((self.separator)())

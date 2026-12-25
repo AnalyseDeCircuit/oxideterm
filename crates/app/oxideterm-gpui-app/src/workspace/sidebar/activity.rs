@@ -98,9 +98,8 @@ impl WorkspaceApp {
             bottom,
             self.rail_surface_background(RailSide::Left, theme.shell_bg()),
             |section, icon| {
-                (section == SidebarSection::Settings
-                    || !hidden.contains(section.as_settings_key()))
-                .then(|| self.render_activity_icon(section, icon, cx))
+                (section == SidebarSection::Settings || !hidden.contains(section.as_settings_key()))
+                    .then(|| self.render_activity_icon(section, icon, cx))
             },
             popover,
         );
