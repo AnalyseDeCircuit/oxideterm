@@ -1347,6 +1347,16 @@ impl Workspace {
             overlays.at(1);
             overlays.extend([target.preview(w, &t)]);
         }
+        if let Some(menu) = &self.rails.toolbar_menu {
+            overlays.at(60);
+            overlays.extend([menu.render(
+                &self.settings.read(cx).settings(cx).sidebar_ui,
+                &self.tokens,
+                &self.i18n,
+                w,
+                cx,
+            )]);
+        }
         if let Some(menu) = self.render_context_tools_menu(w, cx) {
             overlays.at(60);
             overlays.extend([menu]);
@@ -1664,6 +1674,15 @@ impl Workspace {
             }
             w.prevent_default();
             cx.stop_propagation();
+            return;
+        }
+        if let Some(menu) = &mut self.rails.toolbar_menu {
+            if let Some(choice) = menu.key(&e.keystroke.key) {
+                self.request(ShellRequest::ToolbarChoice(choice), w, cx);
+            }
+            w.prevent_default();
+            cx.stop_propagation();
+            cx.notify();
             return;
         }
         if self.context_tools_key(&e.keystroke.key, w, cx) {
@@ -2013,7 +2032,59 @@ fn dark(w: &Window) -> bool {
 }
 impl ShellHost for Workspace {
     fn request(&mut self, r: ShellRequest, w: &mut Window, cx: &mut Context<Self>) {
+        use oxideterm_gpui_shell::toolbar_menu::{Area, Choice, ToolbarMenu};
         match r {
+            ShellRequest::CustomizeToolbar(area, position) => {
+                self.context_tools_menu = None;
+                self.session_sort_menu_open = false;
+                let mut menu = ToolbarMenu::new(area, position);
+                match area {
+                    Area::Navigation => menu.navigation(|section| {
+                        self.navigation_label(section, cx)
+                            .map(|key| self.i18n.t(key))
+                    }),
+                    Area::Tools => oxideterm_gpui_host_tools::rail::menu_items(
+                        |entry| match entry {
+                            Some((id, label)) => menu.add(id, label),
+                            None => menu.separator(),
+                        },
+                        &self.i18n,
+                        self.tools.monitor.is_some(),
+                        false,
+                    ),
+                    Area::Terminal => {
+                        use oxideterm_gpui_command_sender::toolbar::BarButton::*;
+                        for (group_index, group) in [
+                            &[Directory][..],
+                            &[Sender, Expand, Horizontal, Vertical][..],
+                            &[Quick, Search][..],
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            if group_index > 0 {
+                                menu.separator();
+                            }
+                            for &button in group {
+                                if button != Quick || self.demo {
+                                    menu.add(button.id(), button.label(&self.i18n));
+                                }
+                            }
+                        }
+                    }
+                }
+                self.rails.toolbar_menu = Some(menu);
+            }
+            ShellRequest::ToolbarChoice(choice) => {
+                if matches!(choice, Choice::Dismiss) {
+                    self.rails.toolbar_menu = None;
+                } else if let Some(menu) = &self.rails.toolbar_menu {
+                    self.settings.update(cx, |s, cx| {
+                        s.edit_preferences(cx, |prefs| menu.apply(choice, &mut prefs.sidebar_ui))
+                    });
+                    App::notify(cx, self.sender.entity_id());
+                }
+            }
             ShellRequest::ExitZen => self.toggle_zen(cx),
             ShellRequest::HoverZenStrip(hovered) => {
                 self.zen_exit.set_hot_zone_hovered(hovered);

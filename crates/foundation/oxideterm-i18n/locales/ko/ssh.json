@@ -12,7 +12,7 @@
       "local_server_not_installed": "로컬 X11 서버를 찾을 수 없습니다. macOS에 XQuartz를 설치하고 필요 시 로그아웃 후 다시 로그인한 다음 X11 포워딩을 사용하세요.",
       "macos_checking": "XQuartz 상태 확인 중…",
       "macos_ready": "XQuartz 감지됨",
-      "macos_installed_not_running": "XQuartz가 설치되어 있으며 연결 시 백그라운드에서 자동으로 시작됩니다.",
+      "macos_installed_not_running": "XQuartz가 설치되어 있어 연결 시 자동 시작을 시도합니다. 시작되지 않으면 macOS에서 로그아웃한 후 다시 로그인하거나 XQuartz를 직접 시작하세요.",
       "macos_not_installed": "macOS에서 X11 포워딩을 사용하려면 XQuartz가 필요합니다.",
       "macos_download_xquartz": "XQuartz 다운로드",
       "macos_copy_brew_command": "brew install --cask xquartz 복사",

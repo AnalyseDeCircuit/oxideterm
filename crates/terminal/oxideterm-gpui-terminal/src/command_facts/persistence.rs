@@ -314,6 +314,7 @@ fn forget_pruned(store: &StoreState, removed: Vec<(String, String)>) {
                 }
             });
             state.persistent_ids.retain(|id| !ids.contains(id));
+            state.revision = state.revision.wrapping_add(1);
         }
     }
 }
@@ -324,6 +325,7 @@ fn clear_scope_history(history: &SharedTerminalCommandHistory) {
         record.command.zeroize();
     }
     state.records.clear();
+    state.revision = state.revision.wrapping_add(1);
     state.persistent_ids.clear();
     for mut command in state.removed_before_restore.drain() {
         command.zeroize();
@@ -408,6 +410,7 @@ fn restore(db: &Connection, store: &Arc<StoreState>) -> rusqlite::Result<()> {
         {
             state.persistent_ids.insert(record.command_id.clone());
             state.records.push(record);
+            state.revision = state.revision.wrapping_add(1);
         } else {
             record.command.zeroize();
         }
@@ -424,6 +427,7 @@ fn restore(db: &Connection, store: &Arc<StoreState>) -> rusqlite::Result<()> {
         let mut state = history.state.lock();
         state.records.sort_by_key(|record| record.finished_at);
         super::trim_autosuggest_records(&mut state.records);
+        state.revision = state.revision.wrapping_add(1);
         state.restored = true;
         for mut command in state.removed_before_restore.drain() {
             command.zeroize();

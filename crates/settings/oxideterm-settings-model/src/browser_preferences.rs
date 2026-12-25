@@ -207,6 +207,8 @@ impl Default for CommandBar {
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 struct Rails {
     #[serde(default)]
+    hidden_toolbar_items: HiddenToolbarItems,
+    #[serde(default)]
     navigation_hidden: bool,
     #[serde(default)]
     tools_hidden: bool,
@@ -312,6 +314,7 @@ impl BrowserPreferences {
                 command_bar: CommandBar::from(&settings.terminal.command_bar),
             },
             sidebar_ui: Rails {
+                hidden_toolbar_items: settings.sidebar_ui.hidden_toolbar_items.clone(),
                 navigation_hidden: settings.sidebar_ui.navigation_hidden,
                 tools_hidden: settings.sidebar_ui.tools_hidden,
                 navigation_floating: settings.sidebar_ui.navigation_floating,
@@ -414,6 +417,7 @@ impl BrowserPreferences {
         bar.quick_bar_category = saved.quick_bar_category;
         bar.quick_commands_confirm_before_run = saved.quick_commands_confirm_before_run;
         bar.quick_commands_show_toast = saved.quick_commands_show_toast;
+        settings.sidebar_ui.hidden_toolbar_items = self.sidebar_ui.hidden_toolbar_items;
         settings.sidebar_ui.navigation_hidden = self.sidebar_ui.navigation_hidden;
         settings.sidebar_ui.tools_hidden = self.sidebar_ui.tools_hidden;
         settings.sidebar_ui.navigation_floating = self.sidebar_ui.navigation_floating;

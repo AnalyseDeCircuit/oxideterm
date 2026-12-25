@@ -38,7 +38,12 @@ pub trait CompactHost: Sized + 'static {
     fn focus_input(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>);
     fn drag_input(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>);
     fn update_anchor(&mut self, anchor: TextInputAnchor, cx: &mut Context<Self>);
-    fn toggle_commands(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    fn compact_toolbar_action(
+        &mut self,
+        action: crate::toolbar::ToolbarAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    );
 }
 
 struct CompactView<H: 'static> {
@@ -159,8 +164,10 @@ impl<H: CompactHost> Render for CompactView<H> {
             frame.menu,
             input,
             focus,
-            move |_, window, cx| {
-                let _ = quick_owner.update(cx, |host, cx| host.toggle_commands(window, cx));
+            move |action, window, cx| {
+                let _ = quick_owner.update(cx, |host, cx| {
+                    host.compact_toolbar_action(action, window, cx)
+                });
             },
             None,
         )

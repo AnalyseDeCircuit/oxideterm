@@ -574,6 +574,7 @@ pub struct RailElements {
 }
 
 pub struct WorkspaceRails {
+    pub toolbar_menu: Option<crate::toolbar_menu::ToolbarMenu>,
     pub left: RailState,
     pub right: RailState,
     pub section: SidebarSection,
@@ -593,6 +594,7 @@ impl WorkspaceRails {
         Self {
             left,
             right,
+            toolbar_menu: None,
             section,
             context_panel,
             return_focus: None,
@@ -1426,6 +1428,18 @@ pub fn activity_rail<H: ShellHost>(
             )
             .child(rail_panel_toggle(side, panel_open, env, cx))
         })
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |host, event: &gpui::MouseDownEvent, w, cx| {
+                use crate::toolbar_menu::Area;
+                let area = match side {
+                    RailSide::Left => Area::Navigation,
+                    RailSide::Right => Area::Tools,
+                };
+                host.request(ShellRequest::CustomizeToolbar(area, event.position), w, cx);
+                cx.stop_propagation();
+            }),
+        )
         .child(body)
         .into_any_element()
 }

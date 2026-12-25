@@ -1,5 +1,15 @@
 {
   "terminal": {
+    "toolbar_customize": {
+      "restore_defaults": "기본값 복원",
+      "sender_toggle": "명령 입력줄 토글",
+      "sender_expand": "명령 전송 패널",
+      "directory": "작업 디렉터리",
+      "git": "Git 상태",
+      "project": "프로젝트 작업",
+      "latency": "SSH 지연 시간",
+      "search": "검색"
+    },
     "function_key_confirm": "프로그램에서 이 기능 키에 지정한 내용을 보낼까요? 명령이 즉시 실행될 수 있습니다.",
     "function_key_send": "한 번만 보내기",
     "demo_shell_welcome": "브라우저 데모 터미널입니다. help를 입력하면 명령 목록을 볼 수 있습니다.",

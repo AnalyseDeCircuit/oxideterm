@@ -23,6 +23,7 @@ pub(crate) fn icon(glyph: LucideIcon, size: f32, color: Rgba) -> AnyElement {
 
 #[derive(Clone, Copy)]
 pub enum ToolbarAction {
+    Customize(Point<Pixels>),
     Visibility,
     Split(SplitDirection),
     Expand,
@@ -86,7 +87,113 @@ pub fn toolbar_base(background: Rgba, border: Rgba) -> Div {
         .py(px(4.0))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum BarButton {
+    Sender,
+    Directory,
+    Git,
+    Project,
+    Latency,
+    Horizontal,
+    Vertical,
+    Expand,
+    Quick,
+    Broadcast,
+    Search,
+    Options,
+    Capture,
+}
+
+impl BarButton {
+    pub const ALL: [Self; 13] = [
+        Self::Sender,
+        Self::Directory,
+        Self::Git,
+        Self::Project,
+        Self::Latency,
+        Self::Horizontal,
+        Self::Vertical,
+        Self::Expand,
+        Self::Quick,
+        Self::Broadcast,
+        Self::Search,
+        Self::Options,
+        Self::Capture,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Sender => "sender",
+            Self::Directory => "directory",
+            Self::Git => "git",
+            Self::Project => "project",
+            Self::Latency => "latency",
+            Self::Horizontal => "split_horizontal",
+            Self::Vertical => "split_vertical",
+            Self::Expand => "expand",
+            Self::Quick => "quick_commands",
+            Self::Broadcast => "broadcast",
+            Self::Search => "search",
+            Self::Options => "options",
+            Self::Capture => "capture",
+        }
+    }
+
+    pub fn label(self, i18n: &I18n) -> String {
+        i18n.t(match self {
+            Self::Sender => "terminal.toolbar_customize.sender_toggle",
+            Self::Directory => "terminal.toolbar_customize.directory",
+            Self::Git => "terminal.toolbar_customize.git",
+            Self::Project => "terminal.toolbar_customize.project",
+            Self::Latency => "terminal.toolbar_customize.latency",
+            Self::Horizontal => "command_palette.cmd_split_horizontal",
+            Self::Vertical => "command_palette.cmd_split_vertical",
+            Self::Expand => "terminal.toolbar_customize.sender_expand",
+            Self::Quick => "terminal.quick_commands.title",
+            Self::Broadcast => "terminal.broadcast.select_targets",
+            Self::Search => "terminal.toolbar_customize.search",
+            Self::Options => "terminal.view_menu.title",
+            Self::Capture => "terminal.recording.title",
+        })
+    }
+
+    /// Logical menu groups for the terminal bottom bar customization menu.
+    pub const MENU_GROUPS: &'static [&'static [Self]] = &[
+        &[Self::Directory, Self::Git, Self::Project, Self::Latency],
+        &[Self::Sender, Self::Expand, Self::Horizontal, Self::Vertical],
+        &[
+            Self::Quick,
+            Self::Broadcast,
+            Self::Search,
+            Self::Options,
+            Self::Capture,
+        ],
+    ];
+}
+
+/// Keep the frame snapshot independent of the host settings borrow.
+#[derive(Clone, Copy)]
+pub struct Buttons(u16);
+
+impl Buttons {
+    pub fn new(hidden: &std::collections::BTreeSet<String>) -> Self {
+        let mut bits = 0;
+        if !hidden.is_empty() {
+            for button in BarButton::ALL {
+                if hidden.contains(button.id()) {
+                    bits |= 1 << button as u8;
+                }
+            }
+        }
+        Self(bits)
+    }
+    pub fn shows(self, button: BarButton) -> bool {
+        self.0 & (1 << button as u8) == 0
+    }
+}
+
 pub struct Toolbar<'a> {
+    pub buttons: Buttons,
     pub tokens: &'a ThemeTokens,
     pub i18n: &'a I18n,
     pub divider: Rgba,
@@ -100,7 +207,7 @@ pub struct Toolbar<'a> {
     pub search: Option<bool>,
 }
 impl Toolbar<'_> {
-    fn chip(&self, max_width: f32, chip: AnyElement) -> AnyElement {
+    fn chip(&self, max_width: f32, with_divider: bool, chip: AnyElement) -> AnyElement {
         // Context chips should measure to their content, then shrink only when
         // the command bar is too narrow to keep action buttons visible.
         div()
@@ -111,7 +218,9 @@ impl Toolbar<'_> {
             .flex()
             .items_center()
             .gap(px(self.tokens.spacing.one))
-            .child(div().w(px(1.0)).h(px(12.0)).flex_none().bg(self.divider))
+            .when(with_divider, |row| {
+                row.child(div().w(px(1.0)).h(px(12.0)).flex_none().bg(self.divider))
+            })
             .child(div().min_w(px(0.0)).overflow_hidden().child(chip))
             .into_any_element()
     }
@@ -130,8 +239,21 @@ impl Toolbar<'_> {
         let command_sender_visible = sender.is_visible();
         let command_sender_expanded = sender.is_expanded();
         let command_sender_running_count = sender.running_count();
-        let quick_commands_enabled = self.quick.is_some();
+        let buttons = self.buttons;
+        let quick_commands_enabled =
+            self.quick.is_some() && (buttons.shows(BarButton::Quick) || self.quick == Some(true));
         let quick_commands_open = self.quick == Some(true);
+        let show_quick =
+            quick_commands_enabled && (!command_sender_visible || command_sender_expanded);
+        let show_expand = buttons.shows(BarButton::Expand)
+            || command_sender_expanded
+            || command_sender_running_count > 0;
+        let show_search = self.search.is_some()
+            && (buttons.shows(BarButton::Search) || self.search == Some(true));
+        let has_actions = show_expand || show_quick || self.broadcast.is_some() || show_search;
+        let has_split = self.split.is_some()
+            && (buttons.shows(BarButton::Horizontal) || buttons.shows(BarButton::Vertical));
+        let has_left_group = self.latency.is_some() || has_split;
         let button = |icon, color, disabled, background, id, title, action| {
             action_button(
                 self.tokens,
@@ -157,102 +279,112 @@ impl Toolbar<'_> {
                 .flex_none()
                 .bg(rgba((theme.border << 8) | 0xb3))
         };
-        let left = div()
+        let mut has_left_item = buttons.shows(BarButton::Sender);
+        let mut left = div()
             .flex()
             .items_center()
             .gap(px(4.0))
             .flex_1()
             .min_w(px(0.0))
             .overflow_hidden()
-            .child(button(
-                if command_sender_visible {
-                    LucideIcon::ChevronDown
-                } else {
-                    LucideIcon::ChevronRight
-                },
-                rgb(theme.text_muted),
-                false,
-                Some(if command_sender_visible {
-                    rgba(0x00000000)
-                } else {
-                    rgba((theme.bg_hover << 8) | 0x99)
-                }),
-                "terminal-command-sender-visibility",
-                if command_sender_visible {
-                    self.i18n.t("terminal.sender.hide")
-                } else {
-                    self.i18n.t("terminal.sender.show")
-                },
-                ToolbarAction::Visibility,
-            ))
-            .when_some(self.directory.take(), |row, chip| {
-                row.child(self.chip(TERMINAL_COMMAND_CONTEXT_CHIP_MAX_WIDTH, chip))
-            })
-            .when_some(self.git.take(), |row, chip| {
-                row.child(self.chip(TERMINAL_COMMAND_CONTEXT_CHIP_MAX_WIDTH, chip))
-            })
-            .when_some(self.project.take(), |row, chip| {
-                row.child(self.chip(TERMINAL_COMMAND_PROJECT_CHIP_MAX_WIDTH, chip))
+            .when(buttons.shows(BarButton::Sender), |row| {
+                row.child(button(
+                    if command_sender_visible {
+                        LucideIcon::ChevronDown
+                    } else {
+                        LucideIcon::ChevronRight
+                    },
+                    rgb(theme.text_muted),
+                    false,
+                    Some(if command_sender_visible {
+                        rgba(0x00000000)
+                    } else {
+                        rgba((theme.bg_hover << 8) | 0x99)
+                    }),
+                    "terminal-command-sender-visibility",
+                    if command_sender_visible {
+                        self.i18n.t("terminal.sender.hide")
+                    } else {
+                        self.i18n.t("terminal.sender.show")
+                    },
+                    ToolbarAction::Visibility,
+                ))
             });
+        for (max_width, chip) in [
+            (TERMINAL_COMMAND_CONTEXT_CHIP_MAX_WIDTH, self.directory.take()),
+            (TERMINAL_COMMAND_CONTEXT_CHIP_MAX_WIDTH, self.git.take()),
+            (TERMINAL_COMMAND_PROJECT_CHIP_MAX_WIDTH, self.project.take()),
+        ] {
+            if let Some(chip) = chip {
+                left = left.child(self.chip(max_width, has_left_item, chip));
+                has_left_item = true;
+            }
+        }
         let actions = div()
             .flex()
             .flex_none()
             .items_center()
             .gap(px(4.0))
             .children(self.latency)
-            .when_some(self.split, |actions, can_split| {
+            .when_some(self.split.filter(|_| has_split), |actions, can_split| {
                 // Transport readiness controls the disabled state; keeping SSH
                 // actions visible makes their placement match local terminals.
                 actions
-                    .child(button(
-                        LucideIcon::SplitSquareHorizontal,
-                        rgb(theme.text_muted),
-                        !can_split,
-                        None,
-                        "terminal-command-split-horizontal",
-                        self.i18n.t("command_palette.cmd_split_horizontal"),
-                        ToolbarAction::Split(SplitDirection::Horizontal),
-                    ))
-                    .child(button(
-                        LucideIcon::SplitSquareVertical,
-                        rgb(theme.text_muted),
-                        !can_split,
-                        None,
-                        "terminal-command-split-vertical",
-                        self.i18n.t("command_palette.cmd_split_vertical"),
-                        ToolbarAction::Split(SplitDirection::Vertical),
-                    ))
-                    .child(group_divider())
+                    .when(buttons.shows(BarButton::Horizontal), |row| {
+                        row.child(button(
+                            LucideIcon::SplitSquareHorizontal,
+                            rgb(theme.text_muted),
+                            !can_split,
+                            None,
+                            "terminal-command-split-horizontal",
+                            self.i18n.t("command_palette.cmd_split_horizontal"),
+                            ToolbarAction::Split(SplitDirection::Horizontal),
+                        ))
+                    })
+                    .when(buttons.shows(BarButton::Vertical), |row| {
+                        row.child(button(
+                            LucideIcon::SplitSquareVertical,
+                            rgb(theme.text_muted),
+                            !can_split,
+                            None,
+                            "terminal-command-split-vertical",
+                            self.i18n.t("command_palette.cmd_split_vertical"),
+                            ToolbarAction::Split(SplitDirection::Vertical),
+                        ))
+                    })
+                    .when(has_actions, |row| row.child(group_divider()))
             })
-            .child(button(
-                LucideIcon::ListChecks,
-                if command_sender_expanded {
-                    rgb(theme.accent)
-                } else if command_sender_running_count > 0 {
-                    rgb(theme.warning)
-                } else {
-                    rgb(theme.text_muted)
-                },
-                false,
-                Some(if command_sender_expanded {
-                    rgba((theme.accent << 8) | 0x26)
-                } else {
-                    rgba(0x00000000)
-                }),
-                "terminal-command-sender-toggle",
-                if command_sender_expanded {
-                    self.i18n.t("terminal.sender.collapse")
-                } else if command_sender_running_count > 0 {
-                    format!(
-                        "{} ({})",
-                        self.i18n.t("terminal.sender.running"),
-                        command_sender_running_count
-                    )
-                } else {
-                    self.i18n.t("terminal.sender.expand")
-                },
-                ToolbarAction::Expand,
-            ))
+            .when(show_expand, |row| {
+                row.child(button(
+                    LucideIcon::ListChecks,
+                    if command_sender_expanded {
+                        rgb(theme.accent)
+                    } else if command_sender_running_count > 0 {
+                        rgb(theme.warning)
+                    } else {
+                        rgb(theme.text_muted)
+                    },
+                    false,
+                    Some(if command_sender_expanded {
+                        rgba((theme.accent << 8) | 0x26)
+                    } else {
+                        rgba(0x00000000)
+                    }),
+                    "terminal-command-sender-toggle",
+                    if command_sender_expanded {
+                        self.i18n.t("terminal.sender.collapse")
+                    } else if command_sender_running_count > 0 {
+                        format!(
+                            "{} ({})",
+                            self.i18n.t("terminal.sender.running"),
+                            command_sender_running_count
+                        )
+                    } else {
+                        self.i18n.t("terminal.sender.expand")
+                    },
+                    ToolbarAction::Expand,
+                ))
+            })
             .when(command_sender_running_count > 0, |actions| {
                 actions.child(
                     div()
@@ -269,54 +401,66 @@ impl Toolbar<'_> {
                         .child(command_sender_running_count.to_string()),
                 )
             })
-            .when(
-                quick_commands_enabled && (!command_sender_visible || command_sender_expanded),
-                |actions| {
-                    actions.child(button(
-                        LucideIcon::Zap,
-                        if quick_commands_open {
-                            rgb(theme.accent)
-                        } else {
-                            rgb(theme.text_muted)
-                        },
-                        false,
-                        Some(if quick_commands_open {
-                            rgba((theme.accent << 8) | 0x26)
-                        } else {
-                            rgba(0x00000000)
-                        }),
-                        "terminal-command-quick-commands",
-                        self.i18n.t("terminal.quick_commands.title"),
-                        ToolbarAction::QuickCommands,
-                    ))
-                },
-            )
-            .children(self.broadcast)
-            .when_some(self.search, |actions, search_visible| {
+            .when(show_quick, |actions| {
                 actions.child(button(
-                    LucideIcon::Search,
-                    if search_visible {
+                    LucideIcon::Zap,
+                    if quick_commands_open {
                         rgb(theme.accent)
                     } else {
                         rgb(theme.text_muted)
                     },
                     false,
-                    Some(if search_visible {
+                    Some(if quick_commands_open {
                         rgba((theme.accent << 8) | 0x26)
                     } else {
                         rgba(0x00000000)
                     }),
-                    "terminal-command-search",
-                    self.i18n.t("search.placeholder"),
-                    ToolbarAction::Search,
+                    "terminal-command-quick-commands",
+                    self.i18n.t("terminal.quick_commands.title"),
+                    ToolbarAction::QuickCommands,
                 ))
-            });
+            })
+            .children(self.broadcast)
+            .when_some(
+                self.search.filter(|_| show_search),
+                |actions, search_visible| {
+                    actions.child(button(
+                        LucideIcon::Search,
+                        if search_visible {
+                            rgb(theme.accent)
+                        } else {
+                            rgb(theme.text_muted)
+                        },
+                        false,
+                        Some(if search_visible {
+                            rgba((theme.accent << 8) | 0x26)
+                        } else {
+                            rgba(0x00000000)
+                        }),
+                        "terminal-command-search",
+                        self.i18n.t("search.placeholder"),
+                        ToolbarAction::Search,
+                    ))
+                },
+            );
         let actions = if let Some(append) = trailing {
-            append(actions.child(group_divider()), cx)
+            append(
+                actions.when(has_left_group || has_actions, |row| {
+                    row.child(group_divider())
+                }),
+                cx,
+            )
         } else {
             actions
         };
-        bar.child(
+        bar.on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                dispatch(this, ToolbarAction::Customize(event.position), window, cx);
+                cx.stop_propagation();
+            }),
+        )
+        .child(
             div()
                 .w_full()
                 .min_w(px(0.0))

@@ -12,7 +12,7 @@
       "local_server_not_installed": "No local X11 server was found. Install XQuartz on macOS and restart or log out and back in before using X11 forwarding.",
       "macos_checking": "Checking XQuartz availability…",
       "macos_ready": "XQuartz detected",
-      "macos_installed_not_running": "XQuartz is installed and will start automatically when connecting.",
+      "macos_installed_not_running": "XQuartz is installed. OxideTerm will try to start it when you connect. If it doesn’t start, log out of macOS and back in, or start XQuartz manually.",
       "macos_not_installed": "XQuartz is required on macOS for X11 forwarding.",
       "macos_download_xquartz": "Download XQuartz",
       "macos_copy_brew_command": "Copy brew install --cask xquartz",

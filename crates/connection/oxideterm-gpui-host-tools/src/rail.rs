@@ -19,28 +19,89 @@ pub const TOOLS: [ContextSidebarTool; 12] = [
 
 pub const MONITORING_TOOL_COUNT: usize = 4;
 
-pub fn visible_tool_count(available_height: f32, row_height: f32, separator_height: f32) -> usize {
-    // Reserve More only for overflow, and the second divider only when both groups show.
-    (0..=TOOLS.len())
-        .rev()
-        .find(|&count| {
-            let more_height = if count < TOOLS.len() { row_height } else { 0.0 };
-            tool_stack_height(count, row_height, separator_height) + more_height <= available_height
-        })
-        .unwrap_or(0)
+/// The pinned prefix and More always share a single ordering, including keyboard navigation.
+pub struct ToolOrder {
+    tools: [ContextSidebarTool; TOOLS.len()],
+    pinned: usize,
+    monitoring: usize,
+    assistant: bool,
 }
 
-pub fn tool_stack_height(count: usize, row_height: f32, separator_height: f32) -> f32 {
-    let separators = if count > MONITORING_TOOL_COUNT {
-        2.0
-    } else {
-        1.0
-    };
-    (count + 1) as f32 * row_height + separators * separator_height
+impl ToolOrder {
+    pub fn new(hidden: &std::collections::BTreeSet<String>) -> Self {
+        let mut order = Self {
+            tools: TOOLS,
+            pinned: TOOLS.len(),
+            monitoring: MONITORING_TOOL_COUNT,
+            assistant: !hidden.contains("ai"),
+        };
+        if !hidden.is_empty() {
+            order.pinned = 0;
+            order.monitoring = 0;
+            for (index, tool) in TOOLS.into_iter().enumerate() {
+                if !hidden.contains(oxideterm_settings::HostToolId::from(tool).as_str()) {
+                    order.tools[order.pinned..=index].rotate_right(1);
+                    order.pinned += 1;
+                    order.monitoring += usize::from(index < MONITORING_TOOL_COUNT);
+                }
+            }
+        }
+        order
+    }
+
+    fn visible_tool_count(
+        &self,
+        available_height: f32,
+        row_height: f32,
+        separator_height: f32,
+    ) -> usize {
+        (0..=self.pinned)
+            .rev()
+            .find(|&count| {
+                let more = if count < TOOLS.len() { row_height } else { 0. };
+                self.tool_stack_height(count, row_height, separator_height) + more
+                    <= available_height
+            })
+            .unwrap_or(0)
+    }
+
+    fn tool_stack_height(&self, count: usize, row_height: f32, separator_height: f32) -> f32 {
+        let groups = usize::from(self.monitoring > 0 && count > self.monitoring);
+        let assistant = usize::from(self.assistant);
+        (count + assistant) as f32 * row_height + (assistant + groups) as f32 * separator_height
+    }
+
+    pub fn overflow_tools(&self, visible: usize) -> &[ContextSidebarTool] {
+        &self.tools[visible..]
+    }
 }
 
-pub fn overflow_tools(visible: usize) -> Vec<ContextSidebarTool> {
-    TOOLS[visible..].to_vec()
+pub fn menu_items(
+    mut emit: impl FnMut(Option<(&'static str, String)>),
+    i18n: &oxideterm_i18n::I18n,
+    available: bool,
+    lock: bool,
+) {
+    emit(Some(("ai", i18n.t("sidebar.panels.ai"))));
+    if available {
+        emit(None);
+        for (index, tool) in TOOLS.into_iter().enumerate() {
+            if index == MONITORING_TOOL_COUNT {
+                emit(None);
+            }
+            emit(Some((
+                oxideterm_settings::HostToolId::from(tool).as_str(),
+                i18n.t(tool.label_key()),
+            )));
+        }
+    }
+    if lock {
+        emit(None);
+        emit(Some((
+            "app_lock",
+            i18n.t("settings_view.general.app_lock_title"),
+        )));
+    }
 }
 
 pub enum OverflowKey {
@@ -51,14 +112,13 @@ pub enum OverflowKey {
 
 /// Resolve the highlight by tool identity again after a rail resize.
 pub fn overflow_key<H: 'static>(
-    visible: usize,
+    options: &[ContextSidebarTool],
     key: &str,
     highlighted: &mut Option<ContextSidebarTool>,
     scroll: &gpui::ScrollHandle,
     cx: &mut gpui::Context<H>,
 ) -> OverflowKey {
     use oxideterm_gpui_ui::select::{OpenSelectKey, open_select_key};
-    let options = &TOOLS[visible..];
     if options.is_empty() {
         *highlighted = None;
         return OverflowKey::Inactive;
@@ -95,39 +155,54 @@ mod tests {
 
     #[test]
     fn shrinking_the_rail_moves_only_trailing_tools_into_more() {
+        let order = ToolOrder::new(&Default::default());
         let row_height = 40.0;
         let separator_height = 9.0;
-        let stack = |count| tool_stack_height(count, row_height, separator_height);
+        let stack = |count| order.tool_stack_height(count, row_height, separator_height);
         // All tools fit exactly without reserving an unnecessary More button.
         let tall = 13.0 * row_height + 2.0 * separator_height;
         assert_eq!(
-            visible_tool_count(tall, row_height, separator_height),
+            order.visible_tool_count(tall, row_height, separator_height),
             TOOLS.len()
         );
-        assert_eq!(overflow_tools(TOOLS.len()), vec![]);
         assert_eq!(
-            visible_tool_count(tall + 200.0, row_height, separator_height),
+            order.overflow_tools(TOOLS.len()),
+            &[] as &[ContextSidebarTool]
+        );
+        assert_eq!(
+            order.visible_tool_count(tall + 200.0, row_height, separator_height),
             TOOLS.len()
         );
         // Once the stack no longer fits, More needs a row of its own and only
         // trailing tools move into it.
-        let tight = visible_tool_count(tall - 1.0, row_height, separator_height);
+        let tight = order.visible_tool_count(tall - 1.0, row_height, separator_height);
         assert_eq!(tight, 10);
         assert_eq!(
-            overflow_tools(tight),
+            order.overflow_tools(tight),
             [ContextSidebarTool::Packages, ContextSidebarTool::Redis]
         );
         // Below the group divider only leading monitoring tools stay visible.
-        let below_divider = visible_tool_count(
+        let below_divider = order.visible_tool_count(
             stack(MONITORING_TOOL_COUNT) - 1.0,
             row_height,
             separator_height,
         );
         assert!(below_divider < MONITORING_TOOL_COUNT);
         assert_eq!(
-            overflow_tools(below_divider),
+            order.overflow_tools(below_divider),
             TOOLS[below_divider..].to_vec()
         );
-        assert_eq!(visible_tool_count(80.0, 40.0, 9.0), 0);
+        assert_eq!(order.visible_tool_count(80.0, 40.0, 9.0), 0);
+        let custom = ToolOrder::new(&["ai".to_string(), "monitor".to_string()].into());
+        let count = custom.visible_tool_count(tall, row_height, separator_height);
+        assert_eq!(custom.overflow_tools(count), &[ContextSidebarTool::Monitor]);
+        assert_eq!(
+            &custom.tools[..2],
+            &[ContextSidebarTool::Processes, ContextSidebarTool::Gpu]
+        );
+        assert_eq!(
+            custom.visible_tool_count(row_height * 4., row_height, separator_height),
+            3
+        );
     }
 }

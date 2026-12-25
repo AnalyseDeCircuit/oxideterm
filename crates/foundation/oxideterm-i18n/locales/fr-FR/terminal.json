@@ -1,5 +1,15 @@
 {
   "terminal": {
+    "toolbar_customize": {
+      "restore_defaults": "Rétablir par défaut",
+      "sender_toggle": "Barre de commandes",
+      "sender_expand": "Panneau d’envoi de commandes",
+      "directory": "Répertoire de travail",
+      "git": "État Git",
+      "project": "Tâches du projet",
+      "latency": "Latence SSH",
+      "search": "Recherche"
+    },
     "function_key_confirm": "Envoyer la séquence définie par le programme pour cette touche de fonction ? Des commandes peuvent s’exécuter immédiatement.",
     "function_key_send": "Envoyer une fois",
     "demo_shell_welcome": "Terminal de démonstration dans le navigateur. Tapez help pour afficher les commandes.",

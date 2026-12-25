@@ -351,9 +351,20 @@ pub enum PluginMarketplaceSort {
     NewestListings,
 }
 
+/// Only user-hidden entries are stored, so new tools appear by default.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct HiddenToolbarItems {
+    pub navigation: std::collections::BTreeSet<String>,
+    pub tools: std::collections::BTreeSet<String>,
+    pub terminal: std::collections::BTreeSet<String>,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SidebarUiState {
+    #[serde(default)]
+    pub hidden_toolbar_items: HiddenToolbarItems,
     #[serde(default)]
     pub swap_sidebars: bool,
     #[serde(default)]
@@ -405,6 +416,7 @@ pub struct SidebarUiState {
 impl Default for SidebarUiState {
     fn default() -> Self {
         Self {
+            hidden_toolbar_items: Default::default(),
             swap_sidebars: false,
             navigation_hidden: Default::default(),
             tools_hidden: Default::default(),

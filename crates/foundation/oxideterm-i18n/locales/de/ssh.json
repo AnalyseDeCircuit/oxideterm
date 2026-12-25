@@ -12,7 +12,7 @@
       "local_server_not_installed": "Es wurde kein lokaler X11-Server gefunden. Installiere XQuartz unter macOS und melde dich bei Bedarf ab und wieder an, bevor du X11-Weiterleitung nutzt.",
       "macos_checking": "XQuartz-Verfügbarkeit wird geprüft…",
       "macos_ready": "XQuartz erkannt",
-      "macos_installed_not_running": "XQuartz ist installiert und wird beim Verbinden automatisch im Hintergrund gestartet.",
+      "macos_installed_not_running": "XQuartz ist installiert. OxideTerm versucht, es beim Verbinden zu starten. Falls das nicht gelingt, melden Sie sich bei macOS ab und wieder an oder starten Sie XQuartz manuell.",
       "macos_not_installed": "Für die X11-Weiterleitung unter macOS ist XQuartz erforderlich.",
       "macos_download_xquartz": "XQuartz herunterladen",
       "macos_copy_brew_command": "brew install --cask xquartz kopieren",

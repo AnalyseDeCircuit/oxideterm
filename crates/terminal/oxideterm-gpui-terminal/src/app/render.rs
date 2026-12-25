@@ -730,6 +730,11 @@ impl Render for TerminalPane {
             }
             _ => None,
         });
+        let autosuggest_overlay = {
+            let candidates = self.popup_candidates(cx);
+            (!candidates.is_empty())
+                .then(|| self.render_terminal_autosuggest_overlay(candidates, terminal_top, cx))
+        };
         let cursor_cell = std::cell::LazyCell::new(|| {
             snapshot
                 .lines
@@ -827,11 +832,6 @@ impl Render for TerminalPane {
         #[cfg(feature = "bench")]
         let performance_metrics_enabled =
             performance_metrics_enabled || self.benchmark_performance_metrics_enabled;
-        let autosuggest_overlay = {
-            let candidates = self.autosuggest_candidates_for(true);
-            (!candidates.is_empty())
-                .then(|| self.render_terminal_autosuggest_overlay(candidates, terminal_top, cx))
-        };
         let scrollbar_active = self.scrollbar_hovered || self.scrollbar_drag.is_some();
         let scrollbar_animated = self.theme.tokens.motion.enabled && !cx.reduce_motion();
         let (scrollbar_opacity, scrollbar_emphasis, scrollbar_animating) =
@@ -1314,7 +1314,7 @@ impl TerminalPane {
         let labels = &self.preferences.autosuggest_labels;
         let (navigation_hint, dismiss_hint) =
             terminal_autosuggest_hints(labels, cfg!(target_os = "macos"));
-        let query = zeroize::Zeroizing::new(self.input_tracker.state().value);
+        let query = self.input_tracker.value.as_str();
         let row_height = tokens.metrics.ui_text_sm + tokens.metrics.ui_menu_item_padding_y * 2.0;
         let header_height = 28.0;
         let footer_height = 44.0;
@@ -1361,7 +1361,7 @@ impl TerminalPane {
             let active = selected == Some(index);
             let fill_command = zeroize::Zeroizing::new(candidate.command.clone());
             let remove_command = zeroize::Zeroizing::new(candidate.command.clone());
-            let highlights = terminal_autosuggest_highlight_ranges(&candidate.command, &query)
+            let highlights = terminal_autosuggest_highlight_ranges(&candidate.command, query)
                 .into_iter()
                 .map(|range| {
                     (

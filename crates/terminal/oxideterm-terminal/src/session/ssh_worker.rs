@@ -381,6 +381,7 @@ fn run_worker(shared: &Shared, state: WorkerState) -> Option<Park> {
         mut redraw_pending,
     } = state;
     let started = Instant::now();
+    let mut batch_started = None;
     loop {
         if shared.cancelled.load(Ordering::Acquire) || shared.failed.load(Ordering::Acquire) {
             break;
@@ -390,6 +391,7 @@ fn run_worker(shared: &Shared, state: WorkerState) -> Option<Park> {
         let mut wait_writer = None;
         let mut notify = false;
         let mut drained = None;
+        let continue_burst;
         {
             let mut core = shared.core.lock();
             if shared.cancelled.load(Ordering::Acquire) {
@@ -627,7 +629,11 @@ fn run_worker(shared: &Shared, state: WorkerState) -> Option<Park> {
             }
             core.worker_control_pending = control.is_some();
             redraw_pending |= progress || !core.parser_state.pending_events.is_empty();
-            let urgent = publish(shared, &mut core);
+            let (urgent, mode) = publish(shared, &mut core);
+            let now = Instant::now();
+            continue_burst = wait_writer.is_none()
+                && progress
+                && now.duration_since(started) < ACTIVE_BURST_LIMIT;
             if urgent || redraw_pending {
                 let background = shared.background.load(Ordering::Acquire);
                 if !background {
@@ -637,31 +643,48 @@ fn run_worker(shared: &Shared, state: WorkerState) -> Option<Park> {
                 // frame, and the last redraw survives even if the stream goes quiet.
                 let remaining = if !urgent && background {
                     last_background_redraw.map_or(Duration::ZERO, |last: Instant| {
-                        BACKGROUND_REDRAW_INTERVAL.saturating_sub(last.elapsed())
+                        BACKGROUND_REDRAW_INTERVAL.saturating_sub(now.duration_since(last))
                     })
                 } else {
                     Duration::ZERO
                 };
-                if remaining.is_zero() {
+                // Merge only ordinary redraws with work already queued for the
+                // next turn. Never hold the core across turns or wait for bytes.
+                let merge = continue_burst
+                    && !urgent
+                    && !background
+                    && control.is_none()
+                    && drained.as_ref().is_some_and(|r| r.drained_bytes != 0 && r.budget_exhausted)
+                    // The event budget can also be exhausted by a non-output
+                    // event. Only a newer or partly consumed chunk counts.
+                    && core.handle.as_ref().is_some_and(|handle| {
+                        handle.output_rx.published_sequence() > core.consumed_sequence
+                    })
+                    && !mode.intersects(TermMode::ALT_SCREEN | TermMode::MOUSE_MODE)
+                    && core.parser_state.can_parse_bulk_output()
+                    && now.duration_since(*batch_started.get_or_insert(now))
+                        < crate::backpressure::PARSER_TURN_BUDGET;
+                if !remaining.is_zero() {
+                    delay = Some(delay.map_or(remaining, |flush| flush.min(remaining)));
+                } else if !merge {
                     notify = true;
                     redraw_pending = false;
                     if background {
-                        last_background_redraw = Some(Instant::now());
+                        last_background_redraw = Some(now);
                     }
-                } else {
-                    delay = Some(delay.map_or(remaining, |flush| flush.min(remaining)));
                 }
             }
         }
         if notify {
+            batch_started = None;
             shared.ui.notify();
+        }
+        if continue_burst {
+            continue;
         }
         if wait_writer.is_none() && progress {
             // Requeue continuous producers behind other runnable panes. Each
             // individual turn still releases the core lock at its own budget.
-            if started.elapsed() < ACTIVE_BURST_LIMIT {
-                continue;
-            }
             delay = Some(Duration::ZERO);
         }
         return Some(Park {
@@ -774,7 +797,7 @@ fn finish_worker(shared: &Shared) {
 }
 
 // Return true for state transitions and events that must bypass redraw pacing.
-fn publish(shared: &Shared, core: &mut SshPtyCore) -> bool {
+fn publish(shared: &Shared, core: &mut SshPtyCore) -> (bool, TermMode) {
     let mut urgent = false;
     let mode = core.mode();
     {
@@ -838,7 +861,10 @@ fn publish(shared: &Shared, core: &mut SshPtyCore) -> bool {
             status.interaction_changes = status.interaction_changes.wrapping_add(prompts);
         }
     }
-    urgent || shared.event_bytes.load(Ordering::Acquire) >= EVENT_BYTES
+    (
+        urgent || shared.event_bytes.load(Ordering::Acquire) >= EVENT_BYTES,
+        mode,
+    )
 }
 
 fn event_bytes(event: &TerminalEvent) -> usize {

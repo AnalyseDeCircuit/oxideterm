@@ -1,5 +1,15 @@
 {
   "terminal": {
+    "toolbar_customize": {
+      "restore_defaults": "恢復預設顯示",
+      "sender_toggle": "命令輸入列開關",
+      "sender_expand": "命令傳送面板",
+      "directory": "工作目錄",
+      "git": "Git 狀態",
+      "project": "專案任務",
+      "latency": "SSH 延遲",
+      "search": "搜尋"
+    },
     "function_key_confirm": "傳送程式為此功能鍵定義的內容？其中可能包含會立即執行的命令。",
     "function_key_send": "僅傳送一次",
     "demo_shell_welcome": "瀏覽器模擬終端機。輸入 help 查看可用指令。",

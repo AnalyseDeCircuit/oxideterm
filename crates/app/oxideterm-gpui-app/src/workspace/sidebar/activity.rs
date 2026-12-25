@@ -1,6 +1,7 @@
 use super::*;
 use gpui::StatefulInteractiveElement;
 use oxideterm_gpui_shell::activity;
+use oxideterm_gpui_shell::toolbar_menu::{Area, Choice, ToolbarMenu};
 use std::{
     collections::hash_map::DefaultHasher,
     hash::{Hash, Hasher},
@@ -14,21 +15,45 @@ impl WorkspaceApp {
     ) -> AnyElement {
         let theme = self.tokens.ui;
         let divider = self.workspace_chrome_divider();
+        let popover = self.render_detached_local_terminals_popover(cx);
+        let hidden = &self
+            .settings_store
+            .settings()
+            .sidebar_ui
+            .hidden_toolbar_items
+            .navigation;
         let mut primary_items = activity::primary(&self.tokens, divider, true, |section, icon| {
-            Some(self.render_activity_icon(section, icon, cx))
+            (!hidden.contains(section.as_settings_key()))
+                .then(|| self.render_activity_icon(section, icon, cx))
         });
-        let plugin_activity_items = self
+        let mut plugin_activity_items = self
             .plugin_entity
             .read(cx)
             .registry()
             .contributions()
             .runtime_activity_bar_items();
-        let plugin_sidebar_panels = self
+        let mut plugin_sidebar_panels = self
             .plugin_entity
             .read(cx)
             .registry()
             .contributions()
             .runtime_sidebar_panels();
+        if !hidden.is_empty() {
+            plugin_activity_items.retain(|item| {
+                !hidden.contains(&ToolbarMenu::plugin_id(
+                    "action",
+                    &item.plugin_id,
+                    &item.item_id,
+                ))
+            });
+            plugin_sidebar_panels.retain(|panel| {
+                !hidden.contains(&ToolbarMenu::plugin_id(
+                    "panel",
+                    &panel.plugin_id,
+                    &panel.panel_id,
+                ))
+            });
+        }
         // Keep built-in entries stationary as plugins are enabled or disabled.
         if plugin_sidebar_panels
             .iter()
@@ -68,12 +93,15 @@ impl WorkspaceApp {
         {
             bottom = bottom.child(self.render_plugin_activity_action_icon(item, cx));
         }
-        let popover = self.render_detached_local_terminals_popover(cx);
         let body = activity::left_body(
             primary_items,
             bottom,
             self.rail_surface_background(RailSide::Left, theme.shell_bg()),
-            |section, icon| Some(self.render_activity_icon(section, icon, cx)),
+            |section, icon| {
+                (section == SidebarSection::Settings
+                    || !hidden.contains(section.as_settings_key()))
+                .then(|| self.render_activity_icon(section, icon, cx))
+            },
             popover,
         );
         oxideterm_gpui_shell::activity_rail(
@@ -477,6 +505,78 @@ pub(in crate::workspace) fn native_plugin_sidebar_activity_id(
 impl ShellHost for WorkspaceApp {
     fn request(&mut self, request: ShellRequest, window: &mut Window, cx: &mut Context<Self>) {
         match request {
+            ShellRequest::CustomizeToolbar(area, position) => {
+                if self.onboarding_disclaimer_locked() {
+                    return;
+                }
+                self.prepare_modal_interaction_boundary(cx);
+                self.close_terminal_command_overlays(cx);
+                self.clear_all_workspace_tooltips(cx);
+                let mut menu = ToolbarMenu::new(area, position);
+                menu.allow_swap =
+                    area != Area::Terminal && !self.settings_store.settings().sidebar_ui.zen_mode;
+                match area {
+                    Area::Navigation => {
+                        menu.navigation(|section| Some(self.activity_icon_tooltip(section)));
+                        let contributions = self.plugin_entity.read(cx).registry().contributions();
+                        let panels = contributions.runtime_sidebar_panels();
+                        let actions = contributions.runtime_activity_bar_items();
+                        if !panels.is_empty() || !actions.is_empty() {
+                            menu.separator();
+                        }
+                        for panel in panels {
+                            menu.add(
+                                ToolbarMenu::plugin_id("panel", &panel.plugin_id, &panel.panel_id),
+                                panel.title,
+                            );
+                        }
+                        for item in actions {
+                            menu.add(
+                                ToolbarMenu::plugin_id("action", &item.plugin_id, &item.item_id),
+                                item.title,
+                            );
+                        }
+                    }
+                    Area::Tools => oxideterm_gpui_host_tools::rail::menu_items(
+                        |entry| match entry {
+                            Some((id, label)) => menu.add(id, label),
+                            None => menu.separator(),
+                        },
+                        &self.i18n,
+                        true,
+                        true,
+                    ),
+                    Area::Terminal => {
+                        for (group_index, group) in
+                            oxideterm_gpui_command_sender::toolbar::BarButton::MENU_GROUPS
+                                .iter()
+                                .enumerate()
+                        {
+                            if group_index > 0 {
+                                menu.separator();
+                            }
+                            for &button in *group {
+                                menu.add(button.id(), button.label(&self.i18n));
+                            }
+                        }
+                    }
+                }
+                self.rails.toolbar_menu = Some(menu);
+                cx.notify();
+            }
+            ShellRequest::ToolbarChoice(choice) => {
+                if matches!(choice, Choice::SwapSides) {
+                    self.rails.toolbar_menu = None;
+                    self.swap_sidebars(cx);
+                } else if matches!(choice, Choice::Dismiss) {
+                    self.rails.toolbar_menu = None;
+                } else if let Some(menu) = &self.rails.toolbar_menu {
+                    menu.apply(choice, &mut self.settings_store.settings_mut().sidebar_ui);
+                    self.persist_sidebar_settings_store(cx);
+                    App::notify(cx, self.terminal_command_sender.entity_id());
+                }
+                cx.notify();
+            }
             ShellRequest::ExitZen => self.toggle_zen_mode(cx),
             ShellRequest::HoverZenStrip(hovered) => self.set_zen_exit_hot_zone_hovered(hovered, cx),
             ShellRequest::HoverZenPill(hovered) => self.set_zen_exit_pill_hovered(hovered, cx),

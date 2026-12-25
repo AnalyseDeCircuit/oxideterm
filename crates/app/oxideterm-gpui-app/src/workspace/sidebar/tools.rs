@@ -1,5 +1,5 @@
 use super::*;
-use oxideterm_gpui_host_tools::rail::{TOOLS, overflow_tools, view::ToolRail};
+use oxideterm_gpui_host_tools::rail::{ToolOrder, view::ToolRail};
 
 fn context_host_tools_in_focus(
     active_surface: ActiveSurface,
@@ -34,14 +34,19 @@ fn context_host_tools_in_focus(
 impl WorkspaceApp {
     fn tool_rail(&self, window: &Window) -> ToolRail<'_> {
         ToolRail {
+            order: ToolOrder::new(
+                &self
+                    .settings_store
+                    .settings()
+                    .sidebar_ui
+                    .hidden_toolbar_items
+                    .tools,
+            ),
             tokens: &self.tokens,
             header_height: self.window_titlebar_height(window) + self.tokens.metrics.tabbar_height,
             inset: PRIMARY_SIDEBAR_CONTENT_TOP_INSET,
             lock_visible: self.settings_store.settings().sidebar_ui.show_app_lock_icon,
         }
-    }
-    fn context_tool_count(&self, window: &Window) -> usize {
-        self.tool_rail(window).visible_count(window)
     }
     fn context_tool_active(&self, tool: ContextSidebarTool, cx: &App) -> bool {
         self.context_sidebar_visible()
@@ -87,11 +92,11 @@ impl WorkspaceApp {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let count = self.context_tool_count(window);
+        let rail = self.tool_rail(window);
         let dimmed = self.context_host_tools_dimmed(cx);
         let assistant =
             self.render_activity_icon(SidebarSection::Assistant, LucideIcon::Sparkles, cx);
-        self.tool_rail(window).column(
+        rail.column(
             window,
             assistant,
             true,
@@ -105,7 +110,8 @@ impl WorkspaceApp {
                 let active = tool.map_or_else(
                     || {
                         self.context_tools_menu.is_some()
-                            || TOOLS[count..]
+                            || rail
+                                .overflow(window)
                                 .iter()
                                 .any(|t| self.context_tool_active(*t, cx))
                     },
@@ -141,7 +147,8 @@ impl WorkspaceApp {
                         let open = this.context_tools_menu.is_none();
                         this.prepare_modal_interaction_boundary(cx);
                         if open {
-                            let overflow = overflow_tools(this.context_tool_count(window));
+                            let rail = this.tool_rail(window);
+                            let overflow = rail.overflow(window);
                             if overflow.is_empty() {
                                 return;
                             }
@@ -203,8 +210,11 @@ impl WorkspaceApp {
         if self.context_tools_menu.is_none() {
             return false;
         }
+        let rail = self.tool_rail(window);
+        let count = rail.visible_count(window);
+        let order = rail.order;
         match overflow_key(
-            self.context_tool_count(window),
+            order.overflow_tools(count),
             key,
             &mut self.context_tools_menu,
             &self.context_tools_menu_scroll,
