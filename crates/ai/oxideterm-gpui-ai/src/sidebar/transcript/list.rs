@@ -142,7 +142,8 @@ impl AiAssistantSidebarView {
         let Some((conversation_id, items, signatures, prompts, message_end)) = ({
             let ai = self.state.read(cx);
             let conversation = ai.conversation_state().active_conversation();
-            conversation.and_then(|conversation| {
+            let scrolls = self.tool_scrolls.get_mut();
+            let rows = conversation.and_then(|conversation| {
                 if conversation.messages.is_empty() {
                     return None;
                 }
@@ -168,6 +169,9 @@ impl AiAssistantSidebarView {
                 let mut signature_cache = chat_ui.message_signature_cache.borrow_mut();
                 signature_cache.select_conversation(&conversation.id);
                 for (index, message) in conversation.messages.iter().enumerate() {
+                    if let Some(group) = scrolls.get_mut(&message.id) {
+                        group.retained = true;
+                    }
                     let base_signature = signature_cache
                         .signature_for(&message.id, || ai_chat_message_base_signature(message));
                     let signature = ai_chat_message_list_signature(
@@ -225,7 +229,19 @@ impl AiAssistantSidebarView {
                     prompts,
                     message_end,
                 ))
-            })
+            });
+            // Reuse the list walk, not the virtual viewport: off-screen cards
+            // remain scrollable until the message leaves the loaded page.
+            scrolls.retain(|id, group| {
+                std::mem::take(&mut group.retained)
+                    || ai.agents.message_runs.contains_key(id)
+                    || ai
+                        .history
+                        .auxiliary_pages
+                        .values()
+                        .any(|page| page.descriptions.contains_key(id))
+            });
+            rows
         }) else {
             return self.render_ai_sidebar_empty_chat(cx);
         };

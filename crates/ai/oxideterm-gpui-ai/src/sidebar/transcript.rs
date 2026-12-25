@@ -334,6 +334,12 @@ impl From<AiTranscriptBindings> for PortableTranscriptBindings {
     }
 }
 
+#[derive(Default)]
+struct ToolScrolls {
+    retained: bool,
+    handles: HashMap<String, ScrollHandle>,
+}
+
 pub struct AiAssistantSidebarView {
     state: Entity<AiWorkspaceEntity>,
     message_editor: gpui::AnyView,
@@ -343,7 +349,8 @@ pub struct AiAssistantSidebarView {
     tokens: ThemeTokens,
     i18n: I18n,
     disclosure_motions: DisclosureMotions,
-    scroll_handles: RefCell<HashMap<String, ScrollHandle>>,
+    conversation_scroll: ScrollHandle,
+    tool_scrolls: RefCell<HashMap<String, ToolScrolls>>,
 }
 
 impl AiAssistantSidebarView {
@@ -387,7 +394,8 @@ impl AiAssistantSidebarView {
             tokens,
             i18n,
             disclosure_motions: DisclosureMotions::default(),
-            scroll_handles: RefCell::new(HashMap::new()),
+            conversation_scroll: ScrollHandle::new(),
+            tool_scrolls: RefCell::default(),
         }
     }
 
@@ -435,12 +443,20 @@ impl AiAssistantSidebarView {
         self.frame().divider
     }
 
-    fn selectable_text_scroll_handle(&self, key: impl Into<String>) -> ScrollHandle {
-        self.scroll_handles
-            .borrow_mut()
-            .entry(key.into())
-            .or_default()
-            .clone()
+    fn tool_scroll_handle(&self, owner: &str, key: String) -> ScrollHandle {
+        let mut scrolls = self.tool_scrolls.borrow_mut();
+        if let Some(group) = scrolls.get_mut(owner) {
+            return group.handles.entry(key).or_default().clone();
+        }
+        let handle = ScrollHandle::new();
+        scrolls.insert(
+            owner.to_owned(),
+            ToolScrolls {
+                retained: false,
+                handles: HashMap::from([(key, handle.clone())]),
+            },
+        );
+        handle
     }
 
     fn localized_markdown_options(&self) -> MarkdownOptions {

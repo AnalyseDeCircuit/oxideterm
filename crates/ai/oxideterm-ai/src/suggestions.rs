@@ -1,3 +1,5 @@
+use std::sync::LazyLock;
+
 use regex::Regex;
 
 use crate::AiFollowUpSuggestion;
@@ -13,15 +15,13 @@ const MAX_SUGGESTIONS: usize = 5;
 const MAX_SUGGESTION_TEXT_LEN: usize = 200;
 const MAX_SUGGESTION_ICON_LEN: usize = 30;
 
+static BLOCK: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?s)<suggestions>\s*(.*?)\s*</suggestions>\s*$").unwrap());
+static ITEM: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?s)<s\s+icon="([^"]+)">(.*?)</s>"#).unwrap());
+
 pub fn parse_ai_suggestions(content: &str) -> AiSuggestionParseResult {
-    let Ok(block_re) = Regex::new(r"(?s)<suggestions>\s*(.*?)\s*</suggestions>\s*$") else {
-        return AiSuggestionParseResult {
-            clean_content: content.to_string(),
-            suggestions: Vec::new(),
-            has_suggestions_block: false,
-        };
-    };
-    let Some(block_match) = block_re.captures(content) else {
+    let Some(block_match) = BLOCK.captures(content) else {
         return AiSuggestionParseResult {
             clean_content: content.to_string(),
             suggestions: Vec::new(),
@@ -39,15 +39,7 @@ pub fn parse_ai_suggestions(content: &str) -> AiSuggestionParseResult {
         .get(1)
         .map(|matched| matched.as_str())
         .unwrap_or_default();
-    let Ok(item_re) = Regex::new(r#"(?s)<s\s+icon="([^"]+)">(.*?)</s>"#) else {
-        return AiSuggestionParseResult {
-            clean_content: content[..whole_block.start()].trim_end().to_string(),
-            suggestions: Vec::new(),
-            has_suggestions_block: true,
-        };
-    };
-
-    let suggestions = item_re
+    let suggestions = ITEM
         .captures_iter(block_inner)
         .filter_map(|captures| {
             let icon = captures.get(1)?.as_str().trim();
@@ -76,15 +68,13 @@ pub fn ai_has_partial_suggestions_block(content: &str) -> bool {
     content.contains("<suggestions>") && !content.contains("</suggestions>")
 }
 
-pub fn ai_visible_suggestion_content(content: &str) -> String {
-    let parsed = parse_ai_suggestions(content);
-    if parsed.has_suggestions_block {
-        return parsed.clean_content;
+pub fn ai_visible_suggestion_content(content: &str) -> &str {
+    // Rendering only needs the text boundary. Parse items when the turn ends.
+    let Some(start) = content.find("<suggestions>") else {
+        return content;
+    };
+    if !content.contains("</suggestions>") || BLOCK.is_match(&content[start..]) {
+        return content[..start].trim_end();
     }
-    if ai_has_partial_suggestions_block(content)
-        && let Some(start) = content.find("<suggestions>")
-    {
-        return content[..start].trim_end().to_string();
-    }
-    content.to_string()
+    content
 }

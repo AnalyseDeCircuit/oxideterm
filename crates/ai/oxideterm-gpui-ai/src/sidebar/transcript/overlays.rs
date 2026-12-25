@@ -101,7 +101,7 @@ impl AiAssistantSidebarView {
             AI_CONVERSATION_EMPTY_HEIGHT + 36.0,
             AI_CONVERSATION_MAX_HEIGHT,
         );
-        let scroll_handle = self.selectable_text_scroll_handle("ai-conversation-dropdown-scroll");
+        let scroll_handle = self.conversation_scroll.clone();
         let mut list = div()
             .id("ai-conversation-dropdown-scroll")
             .w_full()
