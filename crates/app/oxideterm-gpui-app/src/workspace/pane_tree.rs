@@ -441,6 +441,10 @@ impl WorkspaceApp {
             }
             // TabHost consumes BellActivity for background tab highlighting.
             TerminalPaneEvent::BellActivity => {}
+            TerminalPaneEvent::ProgramActivity => {
+                App::notify(cx, self.active_sessions.panel.entity_id());
+                cx.notify();
+            }
             TerminalPaneEvent::NotificationRequested => {
                 if self.app_lock.locked
                     || self.privacy_mode

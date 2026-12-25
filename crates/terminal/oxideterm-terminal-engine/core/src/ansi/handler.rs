@@ -167,6 +167,7 @@ pub trait Handler {
     fn bell(&mut self) {}
 
     fn sized_text(&mut self, _metadata: &[u8], _text: &str) {}
+    fn program_activity(&mut self, _fields: &[&[u8]]) {}
 
     fn request_notification(&mut self, _id: &[u8], _when: crate::event::NotificationWhen, _done: bool, _content: bool) {}
 

@@ -148,6 +148,7 @@ pub enum TerminalPaneEvent {
     // Connection-level Bell notifications highlight background tabs when opted in.
     BellActivity,
     NotificationRequested,
+    ProgramActivity,
     // CWD payloads stay pane-owned; Workspace only recomputes the active metadata key.
     CurrentDirectoryChanged,
     CommandCompleted,
@@ -627,6 +628,7 @@ pub struct TerminalPane {
     tracked_right_application_modifiers: Option<gpui::Modifiers>,
     mouse_paste_button: Option<gpui::MouseButton>,
     title: SharedString,
+    pub program_activity: oxideterm_terminal::signals::Activity,
     cwd: Option<String>,
     cwd_source: Option<TerminalWorkingDirectorySource>,
     pending_cwd: Option<PendingTerminalCwd>,
@@ -1655,6 +1657,7 @@ impl TerminalPane {
             tracked_right_application_modifiers: None,
             mouse_paste_button: None,
             title: SharedString::from("OxideTerm"),
+            program_activity: Default::default(),
             cwd: None,
             cwd_source: None,
             pending_cwd: None,
@@ -4976,6 +4979,11 @@ impl TerminalPane {
                 self.title = SharedString::from("OxideTerm");
                 TerminalEventEffect::notify()
             }
+            TerminalEvent::Activity(signals) => {
+                self.program_activity = signals.take_snapshot();
+                cx.emit(TerminalPaneEvent::ProgramActivity);
+                TerminalEventEffect::default()
+            }
             TerminalEvent::Notification(when) => {
                 let visible = self.is_presented() && self.window_active;
                 if when.allows(visible, visible && self.focused) {
@@ -5038,6 +5046,7 @@ impl TerminalPane {
                 TerminalEventEffect::notify()
             }
             TerminalEvent::SessionRestarted => {
+                self.program_activity = Default::default();
                 self.login_notice = None;
                 self.cancel_search_refresh();
                 self.schedule_search_refresh(cx);
@@ -5123,6 +5132,7 @@ impl TerminalPane {
                 TerminalEventEffect::notify()
             }
             TerminalEvent::ChildExited(code) => {
+                self.program_activity.disconnect();
                 self.login_notice = None;
                 tracing::info!(
                     session_kind = ?self.session_kind,

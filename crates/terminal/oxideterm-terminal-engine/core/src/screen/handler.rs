@@ -1171,6 +1171,9 @@ impl<T: EventListener> Handler for Term<T> {
     #[inline]
     fn reset_state(&mut self) {
         self.sized_bottom = [0; 2];
+        if let Some(signals) = &self.signals {
+            signals.reset(&self.event_proxy, false);
+        }
         self.pending_notifications.clear();
         self.mouse_shapes = Default::default();
         self.record_graphics_change(graphics::GraphicsGridChange::Reset);
@@ -1243,6 +1246,19 @@ impl<T: EventListener> Handler for Term<T> {
 
     fn sized_text(&mut self, metadata: &[u8], text: &str) {
         self.write_sized(metadata, text);
+    }
+
+    fn program_activity(&mut self, fields: &[&[u8]]) {
+        if matches!(fields[0], b"133" | b"633") {
+            if fields.get(1) == Some(&b"A".as_slice())
+                && !fields.contains(&b"k=s".as_slice())
+                && let Some(signals) = &self.signals
+            {
+                signals.prompt(&self.event_proxy);
+            }
+            return;
+        }
+        crate::signals::update(&mut self.signals, &self.event_proxy, fields);
     }
 
     fn set_mouse_cursor_icon(&mut self, icon: crate::ansi::CursorIcon) {

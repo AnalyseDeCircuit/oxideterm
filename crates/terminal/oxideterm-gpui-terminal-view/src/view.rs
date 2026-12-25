@@ -35,6 +35,7 @@ pub enum TerminalViewEvent {
     ComposeSelection,
     Resized(TerminalSize),
     TitleChanged(Option<String>),
+    ProgramActivity,
     Bell,
     OpenUrl(String),
 }
@@ -51,6 +52,7 @@ impl Drop for TerminalViewEvent {
 }
 
 pub struct TerminalView {
+    pub program_activity: oxideterm_terminal_emulator::signals::Activity,
     // Copying an offscreen selection temporarily pages the emulator without moving the canvas.
     emulator: RefCell<TerminalEmulator>,
     snapshot: Arc<TerminalSnapshot>,
@@ -120,6 +122,7 @@ impl TerminalView {
             composition: Default::default(),
             cursor_visible: true,
             cursor_layer: None,
+            program_activity: Default::default(),
             options: Default::default(),
             menu: None,
             menu_locale: None,
@@ -199,6 +202,8 @@ impl TerminalView {
     }
 
     pub fn finish_stream(&mut self, cx: &mut Context<Self>) {
+        self.program_activity.disconnect();
+        cx.emit(TerminalViewEvent::ProgramActivity);
         self.sync_task = None;
         self.emulator.get_mut().finish_stream();
         self.publish_snapshot(false, cx);
@@ -240,6 +245,10 @@ impl TerminalView {
                     TerminalViewEvent::TitleChanged(Some(mem::take(&mut *title))),
                 ),
                 TerminalEmulatorEvent::ResetTitle => cx.emit(TerminalViewEvent::TitleChanged(None)),
+                TerminalEmulatorEvent::Activity(signals) => {
+                    self.program_activity = signals.take_snapshot();
+                    cx.emit(TerminalViewEvent::ProgramActivity);
+                }
                 TerminalEmulatorEvent::Bell => cx.emit(TerminalViewEvent::Bell),
                 TerminalEmulatorEvent::ClipboardStore(_, mut text) => {
                     if self.options.osc52_copy {

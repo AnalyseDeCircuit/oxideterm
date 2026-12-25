@@ -309,15 +309,24 @@ impl TerminalParser {
         emit: &mut impl FnMut(&Term<T>, ShellEvent<'_>),
     ) {
         let private = is_private_oxideterm_osc(payload);
-        if !private && let Some(recordable) = recordable {
+        let sensitive = state::sensitive_osc(payload);
+        if !private
+            && !sensitive
+            && let Some(recordable) = recordable
+        {
             recordable.extend_from_slice(raw);
         }
         let mut handled = false;
-        emit(term, ShellEvent::Osc {
-            payload: &payload[..payload.len().min(EDITOR_PROTOCOL_PAYLOAD_LIMIT)],
-            handled: &mut handled,
-        });
-        if !private && !handled {
+        if !sensitive {
+            emit(
+                term,
+                ShellEvent::Osc {
+                    payload: &payload[..payload.len().min(EDITOR_PROTOCOL_PAYLOAD_LIMIT)],
+                    handled: &mut handled,
+                },
+            );
+        }
+        if !private && (!handled || payload.starts_with(b"133;A") || payload.starts_with(b"633;A")) {
             let mut visible = crate::stream::Visible { state: &mut self.visibility, sink: observer };
             self.ansi.advance_osc(term, raw, payload, &mut visible);
         }

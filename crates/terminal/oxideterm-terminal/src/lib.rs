@@ -98,6 +98,7 @@ pub use oxideterm_terminal_encoding::{
     TerminalInputEncoder as RawTerminalInputEncoder, TerminalOutputDecoder,
 };
 pub use oxideterm_terminal_engine::screen::{TermMode, UnicodeWidthPolicy};
+pub use oxideterm_terminal_engine::signals;
 pub use oxideterm_trzsz::{TrzszTransferDirection, TrzszTransferPolicy, TrzszTransferSelection};
 pub use privilege_prompt::{
     TerminalPrivilegePrompt, TerminalPrivilegePromptEvent, detect_terminal_privilege_prompt,

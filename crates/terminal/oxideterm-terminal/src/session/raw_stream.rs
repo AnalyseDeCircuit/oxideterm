@@ -506,6 +506,10 @@ macro_rules! raw_stream_inherent_methods {
                     .push(TerminalEvent::TitleChanged(self.title_text()));
                 false
             }
+            AlacEvent::Activity(signals) => {
+                self.pending_events.push(TerminalEvent::Activity(signals));
+                false
+            }
             AlacEvent::Notification(when) => {
                 self.pending_events.push(TerminalEvent::Notification(when));
                 false

@@ -30,6 +30,7 @@ impl NotificationWhen {
 /// itself.
 #[derive(Clone)]
 pub enum Event {
+    Activity(crate::signals::Signals),
     /// Grid has changed possibly requiring a mouse cursor shape change.
     MouseCursorDirty,
 
@@ -98,6 +99,7 @@ impl Debug for Event {
             Event::Wakeup => write!(f, "Wakeup"),
             Event::Bell => write!(f, "Bell"),
             Event::Notification(_) => write!(f, "Notification"),
+            Event::Activity(_) => write!(f, "Activity"),
             Event::Exit => write!(f, "Exit"),
             Event::ChildExit(status) => write!(f, "ChildExit({status:?})"),
         }

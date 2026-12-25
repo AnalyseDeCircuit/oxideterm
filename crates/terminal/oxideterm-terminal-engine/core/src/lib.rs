@@ -9,6 +9,7 @@ pub mod ansi;
 mod clear;
 pub mod parser;
 pub mod stream;
+pub mod signals;
 pub mod sync;
 pub mod event;
 pub mod grid;

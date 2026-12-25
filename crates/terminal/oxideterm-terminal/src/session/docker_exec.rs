@@ -425,6 +425,10 @@ impl DockerExecSession {
                     .push(TerminalEvent::TitleChanged(self.title_text()));
                 false
             }
+            AlacEvent::Activity(signals) => {
+                self.pending_events.push(TerminalEvent::Activity(signals));
+                false
+            }
             AlacEvent::Notification(when) => {
                 self.pending_events.push(TerminalEvent::Notification(when));
                 false

@@ -25,6 +25,7 @@ pub enum ShellTabRequest {
 }
 
 pub struct TabVisual {
+    pub progress: Option<u8>,
     pub title: String,
     pub tooltip: Option<String>,
     pub icon: AnyElement,
@@ -659,6 +660,20 @@ impl Render for MeasuredTabStrip {
                             })),
                     )
                 })
+                .when_some(
+                    visual.progress.filter(|_| !show_reconnect_progress),
+                    |tab, percent| {
+                        tab.child(
+                            div()
+                                .absolute()
+                                .bottom_0()
+                                .left_0()
+                                .h(px(tokens.metrics.tab_active_accent_height))
+                                .w(gpui::relative(f32::from(percent) / 100.))
+                                .bg(rgb(theme.accent)),
+                        )
+                    },
+                )
                 .child(visual.icon)
                 .child(
                     div()

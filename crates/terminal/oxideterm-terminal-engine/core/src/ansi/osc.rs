@@ -97,6 +97,8 @@ pub(super) fn dispatch(handler: &mut impl Handler, params: &[&[u8]], bell_termin
     }
 
     match params[0] {
+        b"7501" | b"3008" | b"133" | b"633" => handler.program_activity(params),
+        b"9" if params.get(1) == Some(&b"4".as_slice()) => handler.program_activity(params),
         // Never forward remote text, identifiers, links or buttons to the desktop.
         b"9" if params.len() >= 2 && !params[1].is_empty() => {
             // Numeric subcommands belong to ConEmu (e.g. OSC 9;4 progress).

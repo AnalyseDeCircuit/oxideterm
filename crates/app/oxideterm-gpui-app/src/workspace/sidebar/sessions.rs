@@ -575,6 +575,18 @@ impl SessionMetadata for WorkspaceApp {
                 super::super::session_icons::session_icon_from_id(profile.icon.as_deref())
             })
             .unwrap_or(LucideIcon::Terminal.into());
+        let mut text = text;
+        let host = self.tab_host.read(cx);
+        if !self.privacy_mode
+            && !self.app_lock.locked
+            && let Some(location) = host.terminal_location(session_id)
+            && let Some(pane) = host.panes().get(&location.pane_id)
+        {
+            text.insert_str(
+                0,
+                &oxideterm_gpui_terminal::activity::badge(&pane.read(cx).program_activity),
+            );
+        }
         (text, icon)
     }
 }

@@ -1790,6 +1790,24 @@ impl Workspace {
         cx.stop_propagation();
     }
     fn strip_frame(&self, s: &TabStripState, w: &Window, cx: &Context<Self>) -> TabStripFrame {
+        let program = |tab: &Tab| {
+            if self.privacy_mode {
+                return None;
+            }
+            let id = tab
+                .root_pane
+                .as_ref()?
+                .session_id_for_pane(tab.active_pane_id?)?;
+            let state = &self.sessions.get(&id)?.view.read(cx).program_activity;
+            (!state.records.is_empty() || !state.contexts.is_empty()).then_some(state)
+        };
+        let label = |tab: &Tab| {
+            let mut title = self.display_title(&tab.title);
+            if let Some(state) = program(tab) {
+                title.insert_str(0, &oxideterm_gpui_terminal_view::activity::badge(state));
+            }
+            title
+        };
         let t = self.tokens;
         let tabs = self.layout.main_tabs().map(|(_, t)| t).collect::<Vec<_>>();
         let layout = s.layout(
@@ -1797,7 +1815,7 @@ impl Workspace {
                 (
                     tab.id,
                     s.natural_width(
-                        &tab.title,
+                        &label(tab),
                         t.metrics.tab_close_button_size,
                         self.ui_font.clone(),
                         &t,
@@ -1821,6 +1839,7 @@ impl Workspace {
                     if let TabStripItemKind::Exiting(i) = item.kind {
                         let exit = &s.exiting_tabs[i];
                         return TabVisual {
+                            progress: None,
                             title: self.display_title(&exit.title),
                             tooltip: None,
                             icon: svg()
@@ -1849,14 +1868,25 @@ impl Workspace {
                         oxideterm_gpui_shell::chrome::tab_icon(&tab.kind)
                     };
                     TabVisual {
-                        title: self.display_title(&tab.title),
-                        tooltip: (tab.kind == TabKind::Sftp).then(|| {
-                            format!(
-                                "{} · {}",
-                                self.i18n.t("sidebar.panels.sftp"),
-                                self.display_title(&tab.title)
-                            )
-                        }),
+                        progress: program(tab).and_then(|a| a.primary()?.progress),
+                        title: label(tab),
+                        tooltip: program(tab)
+                            .map(|a| {
+                                format!(
+                                    "{}\n{}",
+                                    self.display_title(&tab.title),
+                                    oxideterm_gpui_terminal_view::activity::details(a, &self.i18n)
+                                )
+                            })
+                            .or_else(|| {
+                                (tab.kind == TabKind::Sftp).then(|| {
+                                    format!(
+                                        "{} · {}",
+                                        self.i18n.t("sidebar.panels.sftp"),
+                                        self.display_title(&tab.title)
+                                    )
+                                })
+                            }),
                         icon: svg()
                             .path(icon.path())
                             .text_color(TabVisual::color(

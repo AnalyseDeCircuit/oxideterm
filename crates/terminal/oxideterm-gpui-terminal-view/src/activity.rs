@@ -1,0 +1,83 @@
+//! Untrusted labels belong to view-only details, never tab identities or connection routing.
+use oxideterm_terminal_emulator::signals::{Activity, Need, State};
+
+pub fn badge(activity: &Activity) -> String {
+    let Some(r) = activity.primary() else {
+        return String::new();
+    };
+    let icon = match r.state {
+        State::Idle => return String::new(),
+        State::Working => "◔",
+        State::Done => "✓",
+        State::Warning => "⚠",
+        State::Error => "✕",
+        State::Blocked => match r.need {
+            Some(Need::Authentication) => "⚿",
+            Some(Need::Question) => "?",
+            _ => "◈",
+        },
+    };
+    match r.progress {
+        Some(p) => format!("{icon} {p}% "),
+        None => format!("{icon} "),
+    }
+}
+
+pub fn context(activity: &Activity) -> String {
+    let mut parts = Vec::new();
+    for c in activity.contexts.iter().rev().take(4).rev() {
+        let label = c
+            .container
+            .as_ref()
+            .or(c.target_host.as_ref())
+            .or(c.target_user.as_ref())
+            .or(c.command.as_ref())
+            .or(c.host.as_ref())
+            .or(c.user.as_ref())
+            .or(c.kind.as_ref());
+        if let Some(label) = label {
+            parts.push(label.chars().take(28).collect::<String>());
+        }
+    }
+    parts.join(" › ")
+}
+
+pub fn details(activity: &Activity, i18n: &oxideterm_i18n::I18n) -> String {
+    let mut lines = Vec::new();
+    let path = context(activity);
+    if !path.is_empty() {
+        lines.push(path);
+    }
+    for r in activity.records.iter().rev().take(10) {
+        let key = match r.state {
+            State::Working => "settings_view.terminal.task_working",
+            State::Done => "settings_view.terminal.task_done",
+            State::Idle => "settings_view.terminal.task_idle",
+            State::Error => "settings_view.terminal.task_error",
+            State::Warning => "settings_view.terminal.task_warning",
+            State::Blocked => match r.need {
+                Some(Need::Authentication) => "settings_view.terminal.task_auth",
+                Some(Need::Permission) => "settings_view.terminal.task_permission",
+                Some(Need::Question) => "settings_view.terminal.task_question",
+                None => "settings_view.terminal.task_wait",
+            },
+        };
+        let mut line = i18n.t(key);
+        if let Some(p) = r.progress {
+            line.push_str(&format!(" {p}%"));
+        }
+        for field in [
+            activity.application(r),
+            r.title.as_ref().map(|s| s.as_str()),
+            r.message.as_ref().map(|s| s.as_str()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            line.push_str(" · ");
+            line.extend(field.chars().take(100));
+        }
+        lines.push(line);
+    }
+    lines.join("\n")
+}

@@ -32,7 +32,8 @@ impl OscCapture {
         if self.raw.len() < prefix_len {
             let n = (prefix_len - self.raw.len()).min(bytes.len());
             self.raw.extend_from_slice(&bytes[..n]);
-            self.private = is_private_oxideterm_osc(&self.raw[2..]);
+            self.private =
+                is_private_oxideterm_osc(&self.raw[2..]) || sensitive_osc(&self.raw[2..]);
             bytes = &bytes[n..];
         }
         if self.private {
@@ -103,6 +104,13 @@ impl OscCapture {
 pub(super) enum CapturedOsc {
     Complete { raw: Zeroizing<Vec<u8>>, payload_end: usize },
     Replay(Zeroizing<Vec<u8>>),
+}
+
+pub(super) fn sensitive_osc(payload: &[u8]) -> bool {
+    matches!(
+        payload.get(..5),
+        Some(b"7501;" | b"3008;" | b"5522;" | b"7577;")
+    )
 }
 
 pub(super) fn is_private_oxideterm_osc(payload: &[u8]) -> bool {

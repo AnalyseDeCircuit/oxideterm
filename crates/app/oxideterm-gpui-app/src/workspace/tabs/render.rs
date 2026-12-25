@@ -159,6 +159,7 @@ impl WorkspaceApp {
                 if let TabStripItemKind::Exiting(index) = item.kind {
                     let exit = &state.exiting_tabs[index];
                     return TabVisual {
+                        progress: None,
                         title: exit.title.clone(),
                         tooltip: None,
                         icon: self.render_tab_bar_icon(
@@ -177,8 +178,15 @@ impl WorkspaceApp {
                 let tab = self
                     .tab_by_id(item.tab_id, cx)
                     .expect("measured live or returning tab");
-                let title = self.tab_display_title(tab);
-                let tooltip = self.tab_tooltip_title(tab);
+                let title = self.strip_title(tab, cx);
+                let mut tooltip = self.tab_tooltip_title(tab);
+                let progress = self.tab_program(tab, cx).and_then(|activity| {
+                    tooltip.push('\n');
+                    tooltip.push_str(&oxideterm_gpui_terminal::activity::details(
+                        activity, &self.i18n,
+                    ));
+                    activity.primary()?.progress
+                });
                 let bell = bells.contains(&tab.id);
                 let unread = unread.contains(&tab.id);
                 let color = if item.kind == TabStripItemKind::Returning {
@@ -198,6 +206,7 @@ impl WorkspaceApp {
                     })
                     .map(|(node, job)| self.render_tab_reconnect_indicator(&job, node, cx));
                 TabVisual {
+                    progress,
                     title,
                     tooltip: Some(tooltip),
                     icon,

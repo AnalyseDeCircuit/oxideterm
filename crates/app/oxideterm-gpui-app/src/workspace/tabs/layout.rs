@@ -2,6 +2,31 @@ use super::*;
 use oxideterm_gpui_shell::tabs::geometry::{TabStripLayout, TabStripState};
 
 impl WorkspaceApp {
+    pub(super) fn tab_program<'a>(
+        &'a self,
+        tab: &Tab,
+        cx: &'a App,
+    ) -> Option<&'a oxideterm_terminal::signals::Activity> {
+        if self.privacy_mode || self.app_lock.locked {
+            return None;
+        }
+        let pane = self
+            .tab_host
+            .read(cx)
+            .panes()
+            .get(&tab.active_pane_id?)?
+            .read(cx);
+        let activity = &pane.program_activity;
+        (!activity.records.is_empty() || !activity.contexts.is_empty()).then_some(activity)
+    }
+
+    pub(super) fn strip_title(&self, tab: &Tab, cx: &App) -> String {
+        let mut title = self.tab_display_title(tab);
+        if let Some(activity) = self.tab_program(tab, cx) {
+            title.insert_str(0, &oxideterm_gpui_terminal::activity::badge(activity));
+        }
+        title
+    }
     pub(super) fn tab_strip_layout(&self, window: &Window, cx: &App) -> TabStripLayout {
         let right = self.tab_host.read(cx).right_focused();
         self.measure_tab_strip(right, &self.group_strip(right).read(cx).state, window, cx)
@@ -69,7 +94,7 @@ impl WorkspaceApp {
                     self.tab_reconnect_controls_width(state, &job, window)
                 });
             state.natural_width(
-                &self.tab_display_title(tab),
+                &self.strip_title(tab, cx),
                 controls,
                 font,
                 &self.tokens,

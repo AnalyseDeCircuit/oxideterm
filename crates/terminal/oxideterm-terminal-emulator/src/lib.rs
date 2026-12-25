@@ -3,6 +3,7 @@
 pub mod convert;
 pub use oxideterm_terminal_engine::attributes::SizedCell;
 pub use oxideterm_terminal_engine::clear_terminal_buffer;
+pub use oxideterm_terminal_engine::signals;
 mod emulator;
 pub mod graphics;
 mod grid_text;

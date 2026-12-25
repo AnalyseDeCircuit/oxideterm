@@ -800,6 +800,10 @@ impl LocalPtySession {
                 self.pending_events.push(TerminalEvent::TitleReset);
                 false
             }
+            AlacEvent::Activity(signals) => {
+                self.pending_events.push(TerminalEvent::Activity(signals));
+                false
+            }
             AlacEvent::Notification(when) => {
                 self.pending_events.push(TerminalEvent::Notification(when));
                 false

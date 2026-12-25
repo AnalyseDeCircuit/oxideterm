@@ -119,6 +119,7 @@ impl EventListener for LocalEventListener {
 
 #[derive(Clone)]
 pub enum TerminalEvent {
+    Activity(crate::signals::Signals),
     Output(Vec<u8>),
     /// Classified text only, never used for raw recording or replay.
     PrintableOutput(Vec<u8>),

@@ -7,6 +7,7 @@ mod modem_worker;
 mod privilege_prompt;
 mod session_log;
 mod session_log_prompt;
+pub use oxideterm_gpui_terminal_view::activity;
 pub mod terminal_ui;
 mod terminal_view;
 mod trzsz_worker;

@@ -18,6 +18,7 @@ use crate::{
 };
 
 pub enum TerminalEmulatorEvent {
+    Activity(crate::signals::Signals),
     /// Write these bytes to the same peer that supplied the input.
     PtyWrite(Zeroizing<Vec<u8>>),
     Title(Zeroizing<String>),
@@ -62,6 +63,7 @@ impl Listener {
                 Event::Title(text) => Output::Title(Zeroizing::new(text)),
                 Event::ResetTitle => Output::ResetTitle,
                 Event::Bell => Output::Bell,
+                Event::Activity(signals) => Output::Activity(signals),
                 Event::Notification(_) => continue,
                 Event::CursorBlinkingChange => Output::CursorBlinkingChange,
                 Event::ClipboardStore(target, text) => {
@@ -140,6 +142,8 @@ impl TerminalEmulator {
         if self.engine.sync_due(true) {
             self.dispatch(Input::Flush, &mut Vec::new());
         }
+        self.term.finish_peer();
+        self.listener.0.borrow_mut().clear();
         self.engine.restart();
     }
 

@@ -313,6 +313,7 @@ impl Workspace {
                     h.changed(cx);
                 }
             }
+            TerminalViewEvent::ProgramActivity => h.changed(cx),
             TerminalViewEvent::Bell => {
                 if let Some(id) = h.session_tab(session) {
                     h.layout.mark_bell(id);
@@ -423,6 +424,7 @@ impl Workspace {
                     h.changed(cx);
                 }
             }
+            TerminalViewEvent::ProgramActivity => h.changed(cx),
             TerminalViewEvent::Bell => {
                 if let Some(tab_id) = h.session_tab(session) {
                     h.layout.mark_bell(tab_id);

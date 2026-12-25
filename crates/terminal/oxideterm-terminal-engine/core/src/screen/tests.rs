@@ -148,6 +148,59 @@ fn osc_notifications_filter_controls_and_keep_chunk_visibility_until_completion(
 }
 
 #[test]
+fn activity_packets_coalesce_without_losing_prompt_and_context_boundaries() {
+    #[derive(Default)]
+    struct Port(std::cell::RefCell<Vec<Event>>);
+    impl EventListener for Port {
+        fn send_event(&self, event: Event) {
+            self.0.borrow_mut().push(event);
+        }
+    }
+    let mut term = Term::new(Config::default(), &TermSize::new(40, 8), Port::default());
+    let mut parser = crate::TerminalParser::new();
+    let mut recorded = Vec::new();
+    for b in b"X\x1b]7501;?\x07\x1b]9;4;1;65\x07\x1b]7501;state=done:app=build\x07\x1b]7501;id=test:state=blocked:kind=auth:msg=SGk=\x07\x1b]7501;state=error:msg=Cg==\x07\x1b]9;4;0;0\x07\x1b]3008;start=a;type=remote;targethost=host\x07\x1b]3008;start=b;type=container;container=app\x07Y" {
+        parser.advance_shell(&mut term,crate::parser::ShellInput::new(std::slice::from_ref(b),None,None),Some(&mut recorded),&mut |_,_|{});
+    }
+    assert_eq!(recorded, b"X\x1b]9;4;1;65\x07\x1b]9;4;0;0\x07Y");
+    let mut events = term.event_proxy.0.borrow_mut();
+    let [Event::PtyWrite(answer), Event::Activity(handle)] = events.as_slice() else {
+        panic!("expected one reply and one coalesced delivery")
+    };
+    assert_eq!(answer, "\x1b]7501;?\x1b\\");
+    let handle = handle.clone();
+    events.clear();
+    drop(events);
+    let activity = handle.take_snapshot();
+    let task = activity.primary().unwrap();
+    assert!(task.need == Some(crate::signals::Need::Authentication));
+    assert_eq!(activity.application(task), Some("build"));
+    assert_eq!(task.message.as_ref().unwrap().as_str(), "Hi");
+    assert_eq!(
+        activity.contexts[1].container.as_ref().unwrap().as_str(),
+        "app"
+    );
+    parser.advance(
+        &mut term,
+        b"\x1b]133;A\x07\x1b]3008;start=a;targethost=next\x07",
+    );
+    let activity = handle.take_snapshot();
+    assert!(activity.primary().unwrap().state == crate::signals::State::Done);
+    assert_eq!(activity.contexts.len(), 1);
+    assert_eq!(
+        activity.contexts[0].target_host.as_ref().unwrap().as_str(),
+        "next"
+    );
+    parser.advance(&mut term, b"\x1bc");
+    let activity = handle.take_snapshot();
+    assert!(activity.records.is_empty());
+    assert_eq!(
+        activity.contexts[0].target_host.as_ref().unwrap().as_str(),
+        "next"
+    );
+}
+
+#[test]
 fn keyboard_input_modes_negotiate_report_and_reset() {
     let mut term = Term::new(Config::default(), &TermSize::new(80, 24), Replies(Default::default()));
     let mut parser = ansi::Processor::<ansi::StdSyncHandler>::new();

@@ -175,6 +175,7 @@ pub struct BatchStats {
 pub struct Term<T> {
     cell_pixels: (u16, u16),
     sized_bottom: [usize; 2],
+    signals: Option<crate::signals::Signals>,
     #[cfg(feature = "bench")]
     pub batch_stats: BatchStats,
 
@@ -474,6 +475,7 @@ impl<T> Term<T> {
             mouse_shapes: Default::default(),
             cell_pixels: dimensions.cell_pixels(),
             sized_bottom: [0; 2],
+            signals: None,
             last_notification: None,
             pending_notifications: Vec::new(),
             event_proxy,
@@ -815,6 +817,13 @@ impl<T> Term<T> {
         }
     }
 
+    /// Forget peer-owned capabilities before reusing a terminal for a different stream.
+    pub fn finish_peer(&mut self) {
+        self.signals = None;
+        self.mode
+            .remove(TermMode::IN_BAND_RESIZE | TermMode::PIXEL_MOUSE);
+    }
+
     pub fn resize_generation(&self) -> u64 {
         self.resize_generation
     }
@@ -847,6 +856,9 @@ impl<T> Term<T> {
     {
         if self.mode.contains(TermMode::ALT_SCREEN) {
             self.swap_alt();
+        }
+        if let Some(signals) = self.signals.take() {
+            signals.reset(&self.event_proxy, true);
         }
         let empty = Grid::new(self.screen_lines(), self.columns(), 0);
         let mut grid = mem::replace(&mut self.grid, empty);
