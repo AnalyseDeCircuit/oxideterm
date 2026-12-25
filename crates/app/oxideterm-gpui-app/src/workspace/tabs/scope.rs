@@ -5,15 +5,50 @@ impl WorkspaceApp {
         self.tab_host
             .read(cx)
             .unfiltered_main_tabs()
-            .map(|(_, tab)| (tab.id, self.tab_affinities(tab.id, cx)))
+            .map(|(_, tab)| (tab.id, self.tab_affinities(tab, cx)))
             .collect()
+    }
+
+    pub(in crate::workspace) fn invalidate_tab_affinities(&self, cx: &mut App) {
+        self.tab_host
+            .update(cx, |host, _| host.invalidate_affinities());
+    }
+
+    fn current_tab_affinities<'a>(
+        &self,
+        cx: &'a App,
+    ) -> Option<&'a HashMap<TabId, Vec<TabAffinity>>> {
+        let host = self.tab_host.read(cx);
+        if host.standalone_surface_revision != self.standalone_connections.surface_revision() {
+            return None;
+        }
+        host.current_affinities()
+    }
+
+    pub(in crate::workspace) fn refresh_tab_affinities(&self, cx: &mut App) {
+        if self.current_tab_affinities(cx).is_some() {
+            return;
+        }
+        let affinities = self.collect_tab_affinities(cx);
+        self.tab_host.update(cx, |host, _| {
+            host.update_affinities(affinities);
+            host.standalone_surface_revision = self.standalone_connections.surface_revision();
+        });
     }
 
     pub(in crate::workspace) fn tab_scope_counts(
         &self,
         cx: &App,
     ) -> (usize, HashMap<TabAffinity, usize>) {
-        let affinities = self.collect_tab_affinities(cx);
+        // A picker can redraw before its parent after a binding changes.
+        let fresh;
+        let affinities = match self.current_tab_affinities(cx) {
+            Some(current) => current,
+            None => {
+                fresh = self.collect_tab_affinities(cx);
+                &fresh
+            }
+        };
         let total = affinities.len();
         let mut counts = HashMap::new();
         for values in affinities.values() {
@@ -28,37 +63,30 @@ impl WorkspaceApp {
         if *self.tab_host.read(cx).scope() == TabScope::All {
             return;
         }
-        let affinities = self.collect_tab_affinities(cx);
-        let previous = self.tab_host.update(cx, |host, _| {
-            host.update_affinities(affinities);
-            host.reconcile_scope_selection()
-        });
+        self.refresh_tab_affinities(cx);
+        let previous = self
+            .tab_host
+            .update(cx, |host, _| host.reconcile_scope_selection());
         self.apply_main_window_active_tab_change(previous, self.active_tab_id(cx), cx);
     }
 
     pub(in crate::workspace) fn reveal_tab_scope(&mut self, tab: TabId, cx: &mut App) {
-        let scope = self.tab_host.read(cx).scope().clone();
-        if scope == TabScope::All {
+        if *self.tab_host.read(cx).scope() == TabScope::All {
             return;
         }
-        let container = self.tab_host.read(cx).container_tab_id(tab);
-        let affinities = self.collect_tab_affinities(cx);
-        let target = affinities.get(&container).and_then(|values| {
-            if values
-                .iter()
-                .any(|value| scope == TabScope::Affinity(value.clone()))
-            {
-                None
-            } else {
-                values.first().cloned().map(TabScope::Affinity)
-            }
-        });
-        self.tab_host.update(cx, |host, _| {
-            host.update_affinities(affinities);
-            if let Some(scope) = target {
-                host.prepare_scope(scope);
-            }
-        });
+        self.refresh_tab_affinities(cx);
+        let host = self.tab_host.read(cx);
+        let container = host.container_tab_id(tab);
+        if let TabScope::Affinity(current) = host.scope()
+            && let Some(values) = host
+                .current_affinities()
+                .and_then(|map| map.get(&container))
+            && !values.contains(current)
+            && let Some(first) = values.first().cloned()
+        {
+            self.tab_host
+                .update(cx, |host, _| host.prepare_scope(TabScope::Affinity(first)));
+        }
     }
 
     pub(in crate::workspace) fn select_tab_scope(
@@ -69,11 +97,8 @@ impl WorkspaceApp {
     ) {
         self.clear_workspace_tooltip("titlebar-tab-scope", cx);
         self.clear_workspace_tooltip("titlebar-show-all-tabs", cx);
-        let affinities = self.collect_tab_affinities(cx);
-        let previous = self.tab_host.update(cx, |host, _| {
-            host.update_affinities(affinities);
-            host.switch_scope(scope)
-        });
+        self.refresh_tab_affinities(cx);
+        let previous = self.tab_host.update(cx, |host, _| host.switch_scope(scope));
         self.apply_main_window_active_tab_change(previous, self.active_tab_id(cx), cx);
         for strip in [&self.main_window_tabs, &self.right_window_tabs] {
             strip.update(cx, |strip, cx| {

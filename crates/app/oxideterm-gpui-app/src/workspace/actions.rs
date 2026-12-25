@@ -1400,7 +1400,7 @@ impl WorkspaceApp {
         );
     }
 
-    pub(super) fn dispatch_registered_keybinding(
+    pub(super) fn dispatch_workspace_keybinding(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
@@ -1410,7 +1410,9 @@ impl WorkspaceApp {
             &event.keystroke,
             &self.settings_store.settings().keybindings.overrides,
         ) else {
-            return false;
+            // A reserved built-in combination must not reach plugins even
+            // when the terminal needs to receive the key unchanged.
+            return self.dispatch_runtime_plugin_keybinding(event, cx);
         };
 
         let terminal_active = self.keyboard_content_tab(cx).is_some_and(|tab| {
@@ -1444,17 +1446,6 @@ impl WorkspaceApp {
         }
 
         self.dispatch_keybinding_action(&definition.id, window, cx)
-    }
-
-    pub(super) fn registered_keybinding_matches(&self, event: &KeyDownEvent) -> bool {
-        // Tauri's capture dispatcher checks built-in actions before plugin
-        // keybindings. Even when terminal gating lets the key pass through, the
-        // plugin layer must not steal a built-in combo.
-        crate::keybindings::matched_action_for_keystroke(
-            &event.keystroke,
-            &self.settings_store.settings().keybindings.overrides,
-        )
-        .is_some()
     }
 
     pub(super) fn dispatch_keybinding_action(
@@ -3409,6 +3400,17 @@ impl WorkspaceApp {
         });
     }
 
+    pub(in crate::workspace) fn terminal_target_label(
+        &self,
+        session: Option<TerminalSessionId>,
+        pane: &gpui::Entity<TerminalPane>,
+        cx: &App,
+    ) -> String {
+        self.ssh_target_label(session, cx)
+            .map(|node| node.label())
+            .unwrap_or_else(|| pane.read(cx).title().to_string())
+    }
+
     pub(in crate::workspace) fn terminal_broadcast_entries(
         &self,
         cx: &App,
@@ -3419,10 +3421,7 @@ impl WorkspaceApp {
             let Some(pane) = tab_host.panes().get(&pane_id) else {
                 return;
             };
-            let label = self
-                .ssh_target_label(session, cx)
-                .map(|node| node.label())
-                .unwrap_or_else(|| pane.read(cx).title().to_string());
+            let label = self.terminal_target_label(session, pane, cx);
             let saved_connection = session
                 .and_then(|id| self.terminal_saved_connection_refs.get(&id))
                 .map(terminal_broadcast_target_ref);

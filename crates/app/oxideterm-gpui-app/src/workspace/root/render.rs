@@ -619,6 +619,9 @@ impl WorkspaceApp {
             }),
         )
         .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _window, cx| {
+            // Dismiss any visible/pending tooltip immediately on press and keep it
+            // suppressed on the same trigger until the pointer leaves.
+            this.suppress_active_workspace_tooltip(cx);
             let Some(target) = this.active_ime_target(cx) else {
                 return;
             };
@@ -908,17 +911,12 @@ impl WorkspaceApp {
                 .is_some_and(|tab| tab.kind == TabKind::Sftp)
                 && this.sftp_view().read(cx).dialog.is_none()
                 && this.sftp_view().read(cx).focused_input.is_none()
-                && crate::keybindings::ACTION_DEFINITIONS
-                    .iter()
-                    .any(|definition| {
-                        definition.scope == crate::keybindings::ActionScope::Sftp
-                            && crate::keybindings::keystroke_matches_action(
-                                &event.keystroke,
-                                &definition.id,
-                                &this.settings_store.settings().keybindings.overrides,
-                            )
-                    })
-                && this.handle_sftp_key(event, window, cx)
+                && let Some(action) = crate::keybindings::matched_scoped_action(
+                    &event.keystroke,
+                    crate::keybindings::ActionScope::Sftp,
+                    &this.settings_store.settings().keybindings.overrides,
+                )
+                && this.handle_sftp_key_with_action(event, Some(action), window, cx)
             {
                 window.prevent_default();
                 cx.stop_propagation();
@@ -927,22 +925,16 @@ impl WorkspaceApp {
                 .is_some_and(|tab| tab.kind == TabKind::FileManager)
                 && this.file_manager.read(cx).dialog.is_none()
                 && this.file_manager.read(cx).focused_input.is_none()
-                && crate::keybindings::matched_scoped_action(
+                && let Some(action) = crate::keybindings::matched_scoped_action(
                     &event.keystroke,
                     crate::keybindings::ActionScope::FileManager,
                     &this.settings_store.settings().keybindings.overrides,
                 )
-                .is_some()
-                && this.handle_file_manager_key(event, cx)
+                && this.handle_file_manager_key_with_action(event, Some(action), cx)
             {
                 window.prevent_default();
                 cx.stop_propagation();
-            } else if this.dispatch_registered_keybinding(event, window, cx) {
-                window.prevent_default();
-                cx.stop_propagation();
-            } else if !this.registered_keybinding_matches(event)
-                && this.dispatch_runtime_plugin_keybinding(event, cx)
-            {
+            } else if this.dispatch_workspace_keybinding(event, window, cx) {
                 window.prevent_default();
                 cx.stop_propagation();
             } else if this.forward_terminal_tab_from_capture(event, window, cx) {
@@ -1658,7 +1650,19 @@ impl WorkspaceApp {
             )
             .when(self.terminal.read(cx).broadcast.broadcast_menu_open(), |root| {
                 let placement = if self.settings_store.settings().terminal.command_bar.enabled {
-                    actions::TerminalBroadcastMenuPlacement::Bottom(62.0)
+                    let bar_bottom = self
+                        .select_anchors
+                        .get(&SelectAnchorId::TerminalCommandBar)
+                        .map(|anchor| {
+                            let viewport_h = f32::from(window.viewport_size().height);
+                            (viewport_h - f32::from(anchor.bounds.top()))
+                                .max(oxideterm_gpui_command_sender::toolbar::TERMINAL_COMMAND_TOOLBAR_HEIGHT)
+                                + oxideterm_gpui_command_sender::toolbar::TERMINAL_COMMAND_BAR_POPOVER_GAP
+                        })
+                        .unwrap_or(
+                            oxideterm_gpui_command_sender::toolbar::TERMINAL_COMMAND_BAR_POPOVER_BOTTOM,
+                        );
+                    actions::TerminalBroadcastMenuPlacement::Bottom(bar_bottom)
                 } else {
                     actions::TerminalBroadcastMenuPlacement::Top(
                         effective_titlebar_height + self.tokens.metrics.tabbar_height + 6.0,
@@ -2022,6 +2026,24 @@ impl WorkspaceApp {
             WorkspaceOverlayIntent::ClearTooltip { id: id.to_string() },
             cx,
         );
+    }
+
+    pub(in crate::workspace) fn suppress_workspace_tooltip(
+        &mut self,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.apply_workspace_overlay_intent(
+            WorkspaceOverlayIntent::SuppressTooltip { id: id.to_string() },
+            cx,
+        );
+    }
+
+    pub(in crate::workspace) fn suppress_active_workspace_tooltip(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.apply_workspace_overlay_intent(WorkspaceOverlayIntent::SuppressActiveTooltip, cx)
     }
 
     pub(in crate::workspace) fn clear_all_workspace_tooltips(

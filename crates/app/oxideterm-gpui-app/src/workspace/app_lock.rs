@@ -871,7 +871,6 @@ impl WorkspaceApp {
         let form = dialog_content(&self.tokens)
             .w(px(APP_LOCK_DIALOG_WIDTH))
             .max_w(relative(0.92))
-            .shadow_lg()
             .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
                 cx.stop_propagation();
             })

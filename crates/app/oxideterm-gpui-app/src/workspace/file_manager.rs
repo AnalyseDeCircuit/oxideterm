@@ -445,6 +445,15 @@ impl WorkspaceApp {
         event: &KeyDownEvent,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.handle_file_manager_key_with_action(event, None, cx)
+    }
+
+    pub(in crate::workspace) fn handle_file_manager_key_with_action(
+        &mut self,
+        event: &KeyDownEvent,
+        matched: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if event.keystroke.key == "escape" && self.dismiss_workspace_context_menus(cx) {
             cx.notify();
             return true;
@@ -462,7 +471,7 @@ impl WorkspaceApp {
         let overrides = &self.settings_store.settings().keybindings.overrides;
         let scoped =
             |scope| crate::keybindings::matched_scoped_action(&event.keystroke, scope, overrides);
-        let file_action = scoped(crate::keybindings::ActionScope::FileManager);
+        let file_action = matched.or_else(|| scoped(crate::keybindings::ActionScope::FileManager));
         let preview_action = scoped(crate::keybindings::ActionScope::Preview);
         view.update(cx, |view, cx| {
             view.handle_file_manager_key(event, file_action, preview_action, cx)

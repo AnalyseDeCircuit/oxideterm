@@ -679,8 +679,15 @@ impl Workspace {
             crate::files::file_editor_settings(self.settings.read(cx).settings(cx)),
             cx,
         );
+        let has_wallpaper = self.window_wallpaper().is_some();
         self.assistant.update(cx, |a, cx| {
-            a.environment(self.tokens, self.i18n.clone(), self.ui_font.clone(), cx)
+            a.environment(
+                self.tokens,
+                self.i18n.clone(),
+                self.ui_font.clone(),
+                has_wallpaper,
+                cx,
+            )
         });
         if let Some(m) = &self.tools.monitor {
             m.update(cx, |m, cx| {

@@ -168,12 +168,13 @@ impl Workspace {
                 move |_, cx| dismiss.update(cx, Self::close_sort),
             )
         });
+        let has_background = self.window_wallpaper().is_some();
         let content = self.plugin_page().render(
             self.pages
                 .plugin_list
-                .get_or_init(|| PluginPage::list_state(false))
+                .get_or_init(|| PluginPage::list_state(has_background))
                 .clone(),
-            false,
+            has_background,
             cx.listener(|h, _, _, cx| h.close_sort(cx)),
             move |slot, cx| owner.update(cx, |h, cx| h.catalog_section(slot, cx)),
         );
@@ -243,7 +244,7 @@ impl Workspace {
                     self.pages.plugin_previous_tab,
                     0,
                     0,
-                    false,
+                    self.window_wallpaper().is_some(),
                     moving,
                     market.then_some("plugin.browser_catalog_description"),
                     move |tab, _, cx| {

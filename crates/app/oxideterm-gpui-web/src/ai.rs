@@ -64,6 +64,7 @@ pub struct Assistant {
     settings: Entity<PortableSettingsSurface>,
     focus: FocusHandle,
     env: Rc<RefCell<(ThemeTokens, I18n, SharedString)>>,
+    has_wallpaper: Rc<std::cell::Cell<bool>>,
     serial: u64,
     command_target: Rc<std::cell::Cell<bool>>,
     demo: bool,
@@ -84,6 +85,7 @@ impl Assistant {
         cx: &mut Context<Self>,
     ) -> Self {
         let env = Rc::new(RefCell::new((t, i.clone(), ui_font)));
+        let has_wallpaper = Rc::new(std::cell::Cell::new(false));
         let command_target = Rc::new(std::cell::Cell::new(false));
         let can_insert_command = command_target.clone();
         let local = Rc::new(services::LocalOnly);
@@ -131,15 +133,21 @@ impl Assistant {
         });
         let owner = cx.weak_entity();
         let style = env.clone();
+        let header_wallpaper = has_wallpaper.clone();
         let header = cx.new(|_| {
             AiChatHeaderView::new(
                 state.clone(),
                 Rc::new(move |_| {
                     let (t, i, ui_font) = &*style.borrow();
+                    let bg = if header_wallpaper.get() {
+                        rgba(0x00000000)
+                    } else {
+                        rgb(t.ui.shell_bg())
+                    };
                     Some(AiChatHeaderFrame {
                         tokens: *t,
                         i18n: i.clone(),
-                        background: rgb(t.ui.bg_panel),
+                        background: bg,
                         font: ui_font.clone(),
                     })
                 }),
@@ -158,22 +166,28 @@ impl Assistant {
         let jobs =
             cx.new(|cx| AiBackgroundTaskEntity::with_bridge(|_| Box::new(services::LocalOnly), cx));
         let style = env.clone();
+        let bg_wallpaper = has_wallpaper.clone();
         let background = cx.new(|cx| {
             AiBackgroundTaskView::new(
                 state.clone(),
                 jobs,
                 Rc::new(move |_| {
                     let (t, i, _) = &*style.borrow();
+                    let bg = if bg_wallpaper.get() {
+                        rgba(0x00000000)
+                    } else {
+                        rgb(t.ui.shell_bg())
+                    };
                     Some(AiBackgroundTaskFrame {
                         tokens: *t,
                         i18n: i.clone(),
-                        background: rgb(t.ui.bg_panel),
+                        background: bg,
                     })
                 }),
                 AiBackgroundTaskFrame {
                     tokens: t,
                     i18n: i.clone(),
-                    background: rgb(t.ui.bg_panel),
+                    background: rgb(t.ui.shell_bg()),
                 },
                 cx,
             )
@@ -271,6 +285,7 @@ impl Assistant {
 
         let owner = cx.weak_entity();
         let style = env.clone();
+        let sidebar_wallpaper = has_wallpaper.clone();
         let composer_settings = settings.clone();
         let composer_state = state.clone();
         let rename_view = rename.clone();
@@ -292,16 +307,38 @@ impl Assistant {
                     image_bytes: Rc::new(|_, _, _| Box::pin(async { None })),
                     frame: Rc::new(move |cx| {
                         let (t, i, ui_font) = &*style.borrow();
+                        let wallpaper_active = sidebar_wallpaper.get();
+                        let ai = &composer_settings.read(cx).settings(cx).ai;
+                        let providers: Vec<AiProviderView> =
+                            ai.providers.iter().filter_map(provider_view).collect();
+                        let active_provider =
+                            selected_provider(&providers, ai.active_provider_id.as_deref());
+                        let model_selected = active_provider.is_some_and(|p| {
+                            let has_model = ai
+                                .active_model
+                                .as_deref()
+                                .is_some_and(|m| !m.trim().is_empty())
+                                || !p.models.is_empty();
+                            let has_key =
+                                !oxideterm_ai::provider_chat_requires_key(&p.provider_type)
+                                    || p.provider_type == "lmstudio"
+                                    || composer_settings.read(cx).has_provider_api_key(&p.id, cx);
+                            has_model && has_key
+                        });
                         Some(AiTranscriptFrame {
                             can_insert_command: can_insert_command.get(),
                             tokens: *t,
                             i18n: i.clone(),
                             font: ui_font.clone(),
-                            mono_font: "Lilex".into(),
-                            panel_background: rgb(t.ui.bg_panel),
+                            mono_font: t.metrics.markdown_code_font_family.into(),
+                            panel_background: if wallpaper_active {
+                                rgba(0x00000000)
+                            } else {
+                                rgb(t.ui.shell_bg())
+                            },
                             divider: rgb(t.ui.border),
                             scrollbar_right_inset: 0.0,
-                            window_background: false,
+                            window_background: wallpaper_active,
                             thinking_style: Default::default(),
                             thinking_default_expanded: false,
                             agent_models: vec![],
@@ -322,8 +359,8 @@ impl Assistant {
                                 confirm_focus: None,
                             },
                             composer: AiComposerFrame {
-                                enabled: composer_settings.read(cx).settings(cx).ai.enabled,
-                                model_selected: true,
+                                enabled: ai.enabled,
+                                model_selected,
                                 images_allowed: composer_state.read(cx).chat_ui().images.is_empty(),
                                 backend: Default::default(),
                                 context_counts: None,
@@ -473,6 +510,7 @@ impl Assistant {
             settings,
             focus,
             env,
+            has_wallpaper,
             serial: 0,
             command_target,
             demo,
@@ -509,9 +547,11 @@ impl Assistant {
         t: ThemeTokens,
         i: I18n,
         ui_font: SharedString,
+        has_wallpaper: bool,
         cx: &mut Context<Self>,
     ) {
         self.env.replace((t, i, ui_font));
+        self.has_wallpaper.set(has_wallpaper);
         self.composer.update(cx, |c, cx| c.appearance(cx));
         self.message.update(cx, |c, cx| c.appearance(cx));
         App::notify(cx, self.sidebar.entity_id());

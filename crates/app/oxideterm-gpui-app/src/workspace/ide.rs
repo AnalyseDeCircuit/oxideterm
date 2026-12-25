@@ -299,6 +299,7 @@ impl WorkspaceApp {
                 cx,
             )
         });
+        self.invalidate_tab_affinities(cx);
         let (tab_id, same_project_open) = match restore {
             ExistingReconnectRestore::Suppressed | ExistingReconnectRestore::Failed => {
                 return IdeReconnectRestoreStatus::Skipped;

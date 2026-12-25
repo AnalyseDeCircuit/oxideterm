@@ -623,7 +623,15 @@ impl Workspace {
         }
         let m = self.palette.model.read(cx);
         if let Some(r) = key_request(k, m.query(), m.selected_index(), || self.ranked(cx)) {
+            let reveal = matches!(r, ShellPaletteRequest::Select(_));
             self.palette_request(r, w, cx);
+            if reveal {
+                // Only keyboard navigation scrolls the list; pointer hover keeps the viewport still.
+                let items = self.ranked(cx);
+                self.palette
+                    .model
+                    .update(cx, |m, _| m.reveal_selection(&items));
+            }
         }
         true
     }
@@ -848,10 +856,8 @@ impl Workspace {
                 self.changed(cx);
             }
             ShellPaletteRequest::Select(i) => {
-                let items = self.ranked(cx);
                 self.palette.model.update(cx, |m, cx| {
                     m.set_selected_index(Some(i), cx);
-                    m.reveal_selection(&items);
                 });
             }
             ShellPaletteRequest::QueryChanged(q) => self.palette.model.update(cx, |m, cx| {

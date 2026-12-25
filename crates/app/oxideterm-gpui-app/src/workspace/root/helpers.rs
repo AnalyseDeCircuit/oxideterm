@@ -237,7 +237,10 @@ impl WorkspaceApp {
         let tooltip_for_move = tooltip.clone();
         let tooltip_element_id = tooltip.clone();
         let tooltip_request_id = tooltip.clone();
+        let tooltip_for_press = tooltip.clone();
+        let tooltip_for_aria = tooltip.clone();
         let tooltip_workspace = workspace.clone();
+        let press_workspace = workspace.clone();
         let clear_workspace = workspace;
 
         // FileManager, SFTP, and launcher toolbar buttons all map to Tauri
@@ -250,6 +253,8 @@ impl WorkspaceApp {
             options,
         )
         .id((gpui::ElementId::from(element_id_prefix), tooltip_element_id))
+        .role(gpui::Role::Button)
+        .aria_label(tooltip_for_aria)
         .on_mouse_move(move |event: &MouseMoveEvent, _window, cx| {
             let _ = tooltip_workspace.update(cx, |this, cx| {
                 this.queue_workspace_tooltip(
@@ -269,7 +274,12 @@ impl WorkspaceApp {
             }
         })
         .when(actionable, |button| {
-            button.on_mouse_down(MouseButton::Left, listener)
+            button.on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                let _ = press_workspace.update(cx, |this, cx| {
+                    this.suppress_workspace_tooltip(&tooltip_for_press, cx);
+                });
+                listener(event, window, cx);
+            })
         })
         .when(!actionable, |button| {
             // Disabled browser buttons do not activate their parent row. Stop the

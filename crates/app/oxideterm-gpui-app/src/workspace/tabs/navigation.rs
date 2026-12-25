@@ -401,6 +401,7 @@ impl WorkspaceApp {
         if !registered {
             return Err(anyhow::anyhow!("workspace runtime is shutting down"));
         }
+        self.invalidate_tab_affinities(cx);
         if let Some(origin) = self.node_router.runtime_store().discovery_origin(node_id) {
             origin.hand_off_open_request();
         }
@@ -440,6 +441,9 @@ impl WorkspaceApp {
             runtime.sync_background_timers(cx);
             removed
         });
+        if node_id.is_some() {
+            self.invalidate_tab_affinities(cx);
+        }
         // Tauri terminal close only removes the terminal/session mapping.
         // Do not health-probe here: a closed shell channel is not evidence
         // that the node-owned SSH transport died, and probing on the last
@@ -1473,7 +1477,7 @@ impl WorkspaceApp {
     }
 
     fn tab_belongs_to_node(&self, tab: &Tab, node_id: &NodeId, cx: &App) -> bool {
-        self.tab_affinities(tab.id, cx)
+        self.tab_affinities(tab, cx)
             .contains(&TabAffinity::Ssh(node_id.clone()))
     }
 
@@ -1613,8 +1617,7 @@ impl WorkspaceApp {
         title
     }
 
-    pub(in crate::workspace) fn tab_tooltip_title(&self, tab: &Tab) -> String {
-        let display = self.tab_display_title(tab);
+    pub(in crate::workspace) fn tab_tooltip_title(&self, tab: &Tab, display: &str) -> String {
         match tab.kind {
             TabKind::Sftp => {
                 let prefix = self
@@ -1644,7 +1647,7 @@ impl WorkspaceApp {
             }
             TabKind::Ide => format!("IDE · {display}"),
             TabKind::Forwards => format!("{} · {display}", self.i18n.t("forwards.table.title")),
-            _ => display,
+            _ => display.to_owned(),
         }
     }
 

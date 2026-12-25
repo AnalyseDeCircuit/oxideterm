@@ -145,20 +145,62 @@ impl WorkspaceApp {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> TabStripFrame {
-        let layout = self.measure_tab_strip(right, state, window, cx);
         let active = self.tab_host.read(cx).group_selection(right);
         let theme = self.tokens.ui;
         let host = self.tab_host.read(cx);
         let bells = host.bell_highlighted_tab_ids();
         let unread = host.unread_terminal_output_tab_ids();
         let locked = self.onboarding_disclaimer_locked();
-        let visuals = layout
-            .items
-            .iter()
-            .map(|item| {
-                if let TabStripItemKind::Exiting(index) = item.kind {
+        let mut visuals = Vec::new();
+        let mut returning = None;
+        let layout = self.measure_strip_with(right, state, window, cx, |measured| {
+            let tab = measured.tab;
+            let mut tooltip = self.tab_tooltip_title(tab, &measured.title[measured.badge_len..]);
+            let progress = measured.activity.and_then(|activity| {
+                tooltip.push('\n');
+                tooltip.push_str(&oxideterm_gpui_terminal::activity::details(
+                    activity, &self.i18n,
+                ));
+                oxideterm_gpui_terminal::activity::progress(activity, &self.tokens)
+            });
+            let bell = bells.contains(&tab.id);
+            let unread = unread.contains(&tab.id);
+            let color = if measured.returning {
+                rgba((theme.accent << 8) | 0xcc)
+            } else {
+                TabVisual::color(&self.tokens, Some(tab.id) == active, bell, unread)
+            };
+            let icon = self.render_tab_bar_icon(&tab.kind, color, cx);
+            let onboarding = tab.kind == TabKind::Onboarding;
+            let status = measured
+                .reconnect
+                .map(|(node, job)| self.render_tab_reconnect_indicator(&job, node, cx));
+            let visual = TabVisual {
+                progress,
+                title: measured.title,
+                tooltip: Some(tooltip),
+                icon,
+                status,
+                bell,
+                unread,
+                closeable: !onboarding || !locked,
+                draggable: !locked && !onboarding,
+                detachable: !onboarding,
+            };
+            if measured.returning {
+                returning = Some(visual);
+            } else {
+                visuals.push(visual);
+            }
+        });
+        // Layout preserves live tab order and inserts animation slots between them.
+        for (slot, item) in layout.items.iter().enumerate() {
+            let visual = match item.kind {
+                TabStripItemKind::Live => continue,
+                TabStripItemKind::Returning => returning.take().expect("measured returning tab"),
+                TabStripItemKind::Exiting(index) => {
                     let exit = &state.exiting_tabs[index];
-                    return TabVisual {
+                    TabVisual {
                         progress: None,
                         title: exit.title.clone(),
                         tooltip: None,
@@ -173,52 +215,11 @@ impl WorkspaceApp {
                         closeable: false,
                         draggable: false,
                         detachable: false,
-                    };
+                    }
                 }
-                let tab = self
-                    .tab_by_id(item.tab_id, cx)
-                    .expect("measured live or returning tab");
-                let title = self.strip_title(tab, cx);
-                let mut tooltip = self.tab_tooltip_title(tab);
-                let progress = self.tab_program(tab, cx).and_then(|activity| {
-                    tooltip.push('\n');
-                    tooltip.push_str(&oxideterm_gpui_terminal::activity::details(
-                        activity, &self.i18n,
-                    ));
-                    oxideterm_gpui_terminal::activity::progress(activity, &self.tokens)
-                });
-                let bell = bells.contains(&tab.id);
-                let unread = unread.contains(&tab.id);
-                let color = if item.kind == TabStripItemKind::Returning {
-                    rgba((theme.accent << 8) | 0xcc)
-                } else {
-                    TabVisual::color(&self.tokens, Some(tab.id) == active, bell, unread)
-                };
-                let icon = self.render_tab_bar_icon(&tab.kind, color, cx);
-                let onboarding = tab.kind == TabKind::Onboarding;
-                let status = self
-                    .reconnect_node_id_for_tab(tab, cx)
-                    .and_then(|node| {
-                        self.workspace_runtime
-                            .read(cx)
-                            .reconnect_active_progress(&node)
-                            .map(|job| (node, job))
-                    })
-                    .map(|(node, job)| self.render_tab_reconnect_indicator(&job, node, cx));
-                TabVisual {
-                    progress,
-                    title,
-                    tooltip: Some(tooltip),
-                    icon,
-                    status,
-                    bell,
-                    unread,
-                    closeable: !onboarding || !locked,
-                    draggable: !locked && !onboarding,
-                    detachable: !onboarding,
-                }
-            })
-            .collect();
+            };
+            visuals.insert(slot, visual);
+        }
         let zen = !right && self.settings_store.settings().sidebar_ui.zen_mode;
         let quick_actions = zen.then(|| {
             let label = self.i18n.t("zen_mode.exit");
@@ -434,29 +435,21 @@ impl WorkspaceApp {
                 {
                     return Some(node_id);
                 }
-                let mut session_ids = Vec::new();
-                if let Some(root) = tab.root_pane.as_ref() {
-                    root.collect_session_ids(&mut session_ids);
-                }
-                session_ids
-                    .into_iter()
-                    .filter_map(|session_id| {
-                        self.workspace_runtime
-                            .read(cx)
-                            .ssh_terminal_node_id(session_id)
-                    })
-                    .find(|node_id| self.has_active_reconnect_job(node_id, cx))
-                    .or_else(|| {
-                        tab.root_pane.as_ref().and_then(|root| {
-                            let mut session_ids = Vec::new();
-                            root.collect_session_ids(&mut session_ids);
-                            session_ids.first().and_then(|session_id| {
-                                self.workspace_runtime
-                                    .read(cx)
-                                    .ssh_terminal_node_id(*session_id)
-                            })
-                        })
-                    })
+                let root = tab.root_pane.as_ref()?;
+                let runtime = self.workspace_runtime.read(cx);
+                let mut first = None;
+                let mut reconnecting = None;
+                root.visit_leaves(&mut |_, session| {
+                    if let Some(session) = session
+                        && reconnecting.is_none()
+                    {
+                        first.get_or_insert(session);
+                        reconnecting = runtime
+                            .ssh_terminal_node_id(session)
+                            .filter(|id| self.has_active_reconnect_job(id, cx));
+                    }
+                });
+                reconnecting.or_else(|| runtime.ssh_terminal_node_id(first?))
             }
             TabKind::Sftp => self
                 .sftp_tab_nodes
@@ -482,7 +475,7 @@ impl WorkspaceApp {
         &self,
         job: &ReconnectProgress,
         node_id: NodeId,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
         let phase_text = tab_reconnect_phase_text(job);
@@ -493,10 +486,16 @@ impl WorkspaceApp {
             .gap(px(4.0))
             .text_size(px(self.tokens.metrics.ui_text_2xs))
             .text_color(rgb(theme.warning))
-            .child(Self::render_lucide_icon(
-                LucideIcon::RefreshCw,
-                12.0,
-                rgb(theme.warning),
+            .child(oxideterm_gpui_ui::motion::animated_spinner(
+                &self.tokens,
+                (
+                    gpui::ElementId::from("tab-reconnect-spinner"),
+                    node_id.0.clone(),
+                ),
+                gpui::svg()
+                    .path(LucideIcon::RefreshCw.path())
+                    .size(px(12.0))
+                    .text_color(rgb(theme.warning)),
             ))
             .child(self.render_reconnect_phase_strip(job))
             .child(div().whitespace_nowrap().child(phase_text))

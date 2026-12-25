@@ -1,4 +1,4 @@
-use oxideterm_gpui_command_sender::toolbar::TERMINAL_COMMAND_TOOLBAR_HEIGHT;
+use oxideterm_gpui_command_sender::toolbar::TERMINAL_COMMAND_BAR_POPOVER_BOTTOM;
 
 use super::actions::TerminalBroadcastMenuPlacement;
 use super::ime::WorkspaceImeTarget;

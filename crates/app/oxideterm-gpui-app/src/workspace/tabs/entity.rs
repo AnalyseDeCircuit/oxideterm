@@ -10,6 +10,7 @@ const RECORDING_ELAPSED_TICK_INTERVAL: Duration = Duration::from_millis(530);
 /// Owns workspace-wide tab identity, terminal mounts, navigation, and close lifecycle.
 pub(in crate::workspace) struct WorkspaceTabHostEntity {
     layout: TabLayout<TabAffinity, TabMount>,
+    pub(super) standalone_surface_revision: u64,
     pub(super) synced_main_tabs: [Option<TabId>; 2],
     next_session_id: u64,
     panes: HashMap<PaneId, Entity<TerminalPane>>,
@@ -152,6 +153,7 @@ impl WorkspaceTabHostEntity {
     pub(in crate::workspace) fn new() -> Self {
         Self {
             layout: TabLayout::default(),
+            standalone_surface_revision: 0,
             synced_main_tabs: [None; 2],
             next_session_id: 1,
             panes: HashMap::new(),
@@ -359,6 +361,7 @@ impl WorkspaceTabHostEntity {
         // A session may be registered repeatedly at the same mount boundary,
         // but moving it requires the previous pane lifecycle to unbind first.
         let previous = self.terminal_locations.insert(session_id, location);
+        self.invalidate_affinities();
         debug_assert!(
             previous.is_none_or(|previous| previous == location),
             "terminal session was rebound without removing its previous location"
@@ -513,6 +516,7 @@ impl WorkspaceTabHostEntity {
                 (location.pane_id == pane_id).then_some(*session_id)
             })?;
         self.terminal_locations.remove(&session_id);
+        self.invalidate_affinities();
         Some(session_id)
     }
 

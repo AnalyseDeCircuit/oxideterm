@@ -7,6 +7,16 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.handle_sftp_key_with_action(event, None, window, cx)
+    }
+
+    pub(in crate::workspace) fn handle_sftp_key_with_action(
+        &mut self,
+        event: &KeyDownEvent,
+        matched: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         use SftpKeyAction as Action;
 
         let view = self.sftp_view().clone();
@@ -28,7 +38,10 @@ impl WorkspaceApp {
 
         let overrides = &self.settings_store.settings().keybindings.overrides;
         let action = Action::resolve(dialog.as_ref(), |id| {
-            crate::keybindings::keystroke_matches_action(keystroke, id, overrides)
+            matched.map_or_else(
+                || crate::keybindings::keystroke_matches_action(keystroke, id, overrides),
+                |action| action == id,
+            )
         });
         let tree_mode = self.sftp_tree_mode(cx);
         let result = view.update(cx, |state, cx| {

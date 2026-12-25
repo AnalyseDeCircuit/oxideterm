@@ -223,6 +223,13 @@ impl WorkspaceApp {
             badge_color,
         )
         .id(("activity-icon", section as u64))
+        .role(gpui::Role::Button)
+        .aria_label(tooltip.clone())
+        .aria_toggled(if active {
+            gpui::Toggled::True
+        } else {
+            gpui::Toggled::False
+        })
         .when(section == SidebarSection::Workspace, |button| {
             button.debug_selector(|| "local-terminal-activity".into())
         })
@@ -346,6 +353,13 @@ impl WorkspaceApp {
                 "activity-plugin-icon",
                 native_plugin_sidebar_activity_id(&panel),
             ))
+            .role(gpui::Role::Button)
+            .aria_label(tooltip.clone())
+            .aria_toggled(if active {
+                gpui::Toggled::True
+            } else {
+                gpui::Toggled::False
+            })
             .relative()
             .mb(px(self.tokens.metrics.activity_icon_gap))
             .on_mouse_move(cx.listener({

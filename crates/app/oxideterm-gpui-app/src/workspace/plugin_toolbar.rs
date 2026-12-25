@@ -225,7 +225,9 @@ impl WorkspaceApp {
             .border_1()
             .border_color(rgb(theme.border))
             .bg(rgb(theme.bg_panel))
-            .shadow_lg()
+            .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
+                &self.tokens,
+            ))
             // Panel clicks must not fall through to the terminal surface and
             // steal focus; the schema body keeps its own blur/select handling.
             .on_mouse_down(MouseButton::Left, |_, _, cx: &mut App| {

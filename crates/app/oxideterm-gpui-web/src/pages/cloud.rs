@@ -258,7 +258,7 @@ impl Workspace {
         let owner = cx.entity();
         view::render_panel(
             &self.tokens,
-            false,
+            self.window_wallpaper().is_some(),
             p.list.clone(),
             Preview::spec(),
             overlay,
@@ -332,7 +332,7 @@ impl Workspace {
         let ui = CloudPage {
             tokens: self.tokens,
             i18n: &self.i18n,
-            has_background: false,
+            has_background: self.window_wallpaper().is_some(),
             mono_font_family: self.tokens.metrics.markdown_code_font_family.into(),
             selectable_text: &p.text,
         };

@@ -40,13 +40,12 @@ impl WorkspaceApp {
         if !layout.expanded {
             return self.sender_views.compact(&self.terminal_command_sender, cx);
         }
-        let targets = self.terminal_command_sender_target_entries(cx);
         layout.expanded_panel(
             &self.tokens,
             self.workspace_chrome_divider(),
             self.window_background_preferences().is_some(),
             self.terminal_command_sender.clone(),
-            self.expanded_sender(targets, cx),
+            self.expanded_sender(cx),
             cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 this.update_terminal_command_sender_resize(event, window, cx)
             }),
@@ -127,11 +126,7 @@ impl WorkspaceApp {
         self.show_active_input_caret(cx);
     }
 
-    fn expanded_sender(
-        &self,
-        entries: Vec<(TerminalCommandSenderTarget, String, TabKind)>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn expanded_sender(&self, cx: &mut Context<Self>) -> AnyElement {
         use oxideterm_gpui_command_sender::{ExpandedSender, SenderAction, SenderPanelFrame};
         let owner = cx.weak_entity();
         let frame = SenderPanelFrame {
@@ -147,17 +142,7 @@ impl WorkspaceApp {
                     raw
                 }
             },
-            targets: entries
-                .into_iter()
-                .map(|(target, label, _)| {
-                    let label = if self.privacy_mode {
-                        oxideterm_gpui_ui::mask_text_endpoints(&label)
-                    } else {
-                        label
-                    };
-                    (target.pane_id, label)
-                })
-                .collect(),
+            targets: self.terminal_command_sender_labels(cx),
             groups: self
                 .terminal_broadcast_groups()
                 .iter()
@@ -192,39 +177,25 @@ impl WorkspaceApp {
         .into_any_element()
     }
 
-    fn terminal_command_sender_target_entries(
-        &self,
-        cx: &App,
-    ) -> Vec<(TerminalCommandSenderTarget, String, TabKind)> {
-        let tab_host = self.tab_host.read(cx);
-        self.terminal_broadcast_entries(cx)
-            .into_iter()
-            .filter_map(|entry| {
-                tab_host.panes().get(&entry.pane_id).map(|pane| {
-                    let pane = pane.downgrade();
-                    (
-                        TerminalCommandSenderTarget {
-                            pane_id: entry.pane_id,
-                            write: std::rc::Rc::new(move |frame, cx| {
-                                use oxideterm_terminal::TerminalSenderFrame::*;
-                                pane.update(cx, |pane, cx| match frame {
-                                    TextLine(line) => pane.send_command_sender_line(line, cx),
-                                    TextChunk(text) => {
-                                        pane.send_command_sender_text_chunk(text, cx)
-                                    }
-                                    RawBytes(bytes) => {
-                                        pane.send_command_sender_raw_bytes(bytes, cx)
-                                    }
-                                })
-                                .ok()
-                            }),
-                        },
-                        format!("{} · #{}", entry.label, entry.pane_id.0),
-                        entry.kind,
-                    )
-                })
-            })
-            .collect()
+    fn terminal_command_sender_labels(&self, cx: &App) -> Vec<(PaneId, String)> {
+        let host = self.tab_host.read(cx);
+        let mut labels = Vec::new();
+        oxideterm_gpui_terminal_tools::targets::visit_targets(host.tabs(), |_, id, session| {
+            let Some(pane) = host.panes().get(&id) else {
+                return;
+            };
+            let title = self.terminal_target_label(session, pane, cx);
+            let label = format!("{title} · #{}", id.0);
+            labels.push((
+                id,
+                if self.privacy_mode {
+                    oxideterm_gpui_ui::mask_text_endpoints(&label)
+                } else {
+                    label
+                },
+            ));
+        });
+        labels
     }
 
     fn start_terminal_command_sender(
@@ -249,12 +220,29 @@ impl WorkspaceApp {
             });
         }
         let current_pane_id = self.active_pane_id(cx);
-        let entries = self.terminal_command_sender_target_entries(cx);
-        let live_panes = entries
-            .iter()
-            .map(|(target, _, _)| target.pane_id)
-            .collect::<HashSet<_>>();
-        let candidates = entries.into_iter().map(|(target, _, _)| target).collect();
+        // Only a send needs write access. Resolve live targets afresh, in tab order.
+        let host = self.tab_host.read(cx);
+        let mut live_panes = HashSet::new();
+        let mut candidates = Vec::new();
+        oxideterm_gpui_terminal_tools::targets::visit_targets(host.tabs(), |_, pane_id, _| {
+            let Some(pane) = host.panes().get(&pane_id) else {
+                return;
+            };
+            live_panes.insert(pane_id);
+            let pane = pane.downgrade();
+            candidates.push(TerminalCommandSenderTarget {
+                pane_id,
+                write: std::rc::Rc::new(move |frame, cx| {
+                    use oxideterm_terminal::TerminalSenderFrame::*;
+                    pane.update(cx, |pane, cx| match frame {
+                        TextLine(line) => pane.send_command_sender_line(line, cx),
+                        TextChunk(text) => pane.send_command_sender_text_chunk(text, cx),
+                        RawBytes(bytes) => pane.send_command_sender_raw_bytes(bytes, cx),
+                    })
+                    .ok()
+                }),
+            });
+        });
         self.terminal_command_sender.update(cx, |sender, cx| {
             sender.retain_live_targets(&live_panes, cx);
             sender.start(sender_id, current_pane_id, candidates, cx)
@@ -650,6 +638,7 @@ impl WorkspaceApp {
         )
     }
     fn favorites<'a>(&'a self, cx: &'a App) -> Favorites<'a> {
+        let theme = self.tokens.ui;
         Favorites {
             tokens: self.tokens,
             i18n: &self.i18n,
@@ -661,6 +650,8 @@ impl WorkspaceApp {
                 .command_bar
                 .quick_bar_category
                 .as_deref(),
+            background: self.workspace_chrome_background(theme.bg),
+            border: self.workspace_chrome_divider(),
         }
     }
     pub(in crate::workspace) fn quick_bar_category_choices(

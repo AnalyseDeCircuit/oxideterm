@@ -642,6 +642,15 @@ impl WorkspaceApp {
         options.mermaid_expand_label = self.i18n.t("markdown.mermaid_expand");
         options.mermaid_loading_label = self.i18n.t("markdown.mermaid_loading");
         options.html_details_label = self.i18n.t("markdown.html_details");
+        options.code_copy_label = self.i18n.t("markdown.code_copy");
+        options.code_copied_label = self.i18n.t("markdown.code_copied");
+        options.callout_labels = [
+            self.i18n.t("markdown.callout.note"),
+            self.i18n.t("markdown.callout.tip"),
+            self.i18n.t("markdown.callout.important"),
+            self.i18n.t("markdown.callout.warning"),
+            self.i18n.t("markdown.callout.caution"),
+        ];
         options
     }
 

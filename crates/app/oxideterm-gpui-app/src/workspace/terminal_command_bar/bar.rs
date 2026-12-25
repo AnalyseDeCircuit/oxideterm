@@ -174,9 +174,29 @@ impl WorkspaceApp {
         let timestamps_active = self.active_terminal_timestamps_enabled(cx);
         let long_line_view_active = self.active_terminal_long_line_view_enabled(cx);
         let highlight_override_active = self.active_terminal_highlight_override(cx);
+        let (encoding_override_active, emulation_override_active, term_type_pending_reconnect) =
+            self.active_pane(cx)
+                .map(|pane| {
+                    let pane = pane.read(cx);
+                    let non_utf8 =
+                        pane.supports_encoding_switch() && !pane.terminal_encoding().is_utf8();
+                    let custom_emulation = pane.supports_emulation_switch()
+                        && pane.emulation_mode() != oxideterm_terminal::TerminalEmulationMode::Auto;
+                    (
+                        non_utf8,
+                        custom_emulation,
+                        pane.term_type_override_pending_reconnect(),
+                    )
+                })
+                .unwrap_or((false, false, false));
         let options_popover_open = self.is_terminal_options_popover_open();
         let options_has_active_indicator = !options_popover_open
-            && (timestamps_active || highlight_override_active || remote_integration_pending);
+            && (timestamps_active
+                || highlight_override_active
+                || remote_integration_pending
+                || encoding_override_active
+                || emulation_override_active
+                || term_type_pending_reconnect);
         let overlays = [
             self.privilege_credential_picker_is_current(cx)
                 .then(|| self.render_privilege_credential_picker(cx)),
@@ -445,6 +465,13 @@ impl WorkspaceApp {
         } else {
             "terminal.broadcast.sync_disabled"
         };
+        let status_color = if member.isolated {
+            theme.warning
+        } else if enabled {
+            theme.accent
+        } else {
+            theme.text_muted
+        };
         Some(
             div()
                 .w_full()
@@ -462,17 +489,11 @@ impl WorkspaceApp {
                 .border_b_1()
                 .border_color(self.workspace_chrome_divider())
                 .text_size(px(self.tokens.metrics.ui_text_xs))
-                .text_color(rgb(if member.isolated {
-                    theme.warning
-                } else if enabled {
-                    theme.accent
-                } else {
-                    theme.text_muted
-                }))
+                .text_color(rgb(status_color))
                 .child(Self::render_lucide_icon(
                     LucideIcon::Radio,
                     12.0,
-                    rgb(theme.accent),
+                    rgb(status_color),
                 ))
                 .child(
                     div()

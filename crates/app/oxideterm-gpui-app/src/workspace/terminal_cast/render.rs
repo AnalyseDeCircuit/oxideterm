@@ -110,9 +110,11 @@ impl WorkspaceApp {
     ) -> AnyElement {
         let theme = self.tokens.ui;
         let is_paused = status.state == TerminalRecordingState::Paused;
+        // Clear the top-right terminal search bar when both are open at once.
+        let top_offset = if self.search_visible(cx) { 64.0 } else { 12.0 };
         div()
             .absolute()
-            .top(px(12.0))
+            .top(px(top_offset))
             .right(px(12.0))
             .flex()
             .items_center()
@@ -123,7 +125,9 @@ impl WorkspaceApp {
             .bg(rgba((theme.bg_elevated << 8) | 0xe6))
             .px(px(10.0))
             .py(px(6.0))
-            .shadow_lg()
+            .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
+                &self.tokens,
+            ))
             .child(
                 div()
                     .flex()

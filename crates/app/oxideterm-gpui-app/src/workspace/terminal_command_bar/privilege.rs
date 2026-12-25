@@ -152,8 +152,6 @@ impl WorkspaceApp {
             log_privilege_prompt_helper(format_args!("state unavailable: alternate screen active"));
             return None;
         }
-        let visible_text = pane.privilege_prompt_text_snapshot();
-        let visible_shape = privilege_prompt_text_shape(&visible_text);
         let tracked_prompt = pane
             .privilege_prompt_snapshot()
             .map(|snapshot| snapshot.prompt);
@@ -162,10 +160,7 @@ impl WorkspaceApp {
             .map(privilege_prompt_kind_name)
             .unwrap_or("none");
         if tracked_prompt.is_none() && pane.privilege_prompt_fallback_suppressed() {
-            log_privilege_prompt_helper(format_args!(
-                "state unavailable: fallback suppressed visible_chars={}",
-                visible_shape.chars
-            ));
+            log_privilege_prompt_helper(format_args!("state unavailable: fallback suppressed"));
             return None;
         }
         // Tauri keeps the prompt state alive even when credential metadata
@@ -173,27 +168,33 @@ impl WorkspaceApp {
         // keychain/config error suppress the detected sudo/su prompt.
         let Some(scope) = self.active_privilege_scope_credentials(cx) else {
             log_privilege_prompt_helper(format_args!(
-                "state unavailable: no credential scope tracked_prompt={} visible_chars={}",
-                tracked_prompt_kind, visible_shape.chars
+                "state unavailable: no credential scope tracked_prompt={}",
+                tracked_prompt_kind
             ));
             return None;
         };
+        let visible_text = pane.privilege_prompt_text_snapshot();
         let credentials_count = scope.exact.len() + scope.common.len();
         let state = build_privilege_prompt_helper_state_with_tracked_prompt(
             scope,
             &visible_text,
             tracked_prompt,
         );
-        match &state {
-            Some(state) => log_privilege_prompt_helper(format_args!(
+        if !privilege_prompt_debug_enabled() {
+            return state;
+        }
+        if let Some(state) = &state {
+            log_privilege_prompt_helper(format_args!(
                 "state ready: prompt_kind={} matches_count={} credentials_count={} tracked_prompt={} visible_chars={}",
                 privilege_prompt_kind_name(&state.prompt),
                 state.matches.len(),
                 credentials_count,
                 tracked_prompt_kind,
-                visible_shape.chars
-            )),
-            None => log_privilege_prompt_helper(format_args!(
+                visible_text.chars().count()
+            ));
+        } else {
+            let visible_shape = privilege_prompt_text_shape(&visible_text);
+            log_privilege_prompt_helper(format_args!(
                 "state unavailable: no prompt match credentials_count={} tracked_prompt={} visible_chars={} visible_lines={} has_ascii_colon={} has_fullwidth_colon={} ends_colon={} contains_sudo_marker={} starts_sudo_marker={} contains_password_word={} contains_cjk_password={} contains_escape={}",
                 credentials_count,
                 tracked_prompt_kind,
@@ -207,7 +208,7 @@ impl WorkspaceApp {
                 visible_shape.contains_password_word,
                 visible_shape.contains_cjk_password,
                 visible_shape.contains_escape
-            )),
+            ));
         }
         state
     }
@@ -589,7 +590,7 @@ impl WorkspaceApp {
                     .terminal_owned(),
             )
             .absolute()
-            .bottom(px(TERMINAL_COMMAND_TOOLBAR_HEIGHT))
+            .bottom(px(TERMINAL_COMMAND_BAR_POPOVER_BOTTOM))
             .left(px(12.0))
             .occlude(),
         )

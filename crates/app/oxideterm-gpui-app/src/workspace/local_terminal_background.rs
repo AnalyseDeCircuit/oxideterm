@@ -352,7 +352,9 @@ impl WorkspaceApp {
         .bg(rgba(
             (theme.bg_elevated << 8) | DETACHED_TERMINAL_POPOVER_ALPHA,
         ))
-        .shadow_lg()
+        .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
+            &self.tokens,
+        ))
         .child(
             div()
                 .flex()

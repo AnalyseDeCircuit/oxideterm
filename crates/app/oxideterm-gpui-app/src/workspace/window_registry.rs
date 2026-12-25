@@ -270,119 +270,14 @@ where
     }
 }
 
-#[derive(Clone, Copy)]
-pub(in crate::workspace) enum AiWindowEffect {
-    AcpAgentProbeDeliveryReady,
-    AcpModelDiscoveryDeliveryReady,
-    ChatStreamDeliveryReady,
-    CompactionDeliveryReady,
-    CompactionStateChanged,
-    CredentialOperationReady,
-    McpRuntimeChanged,
-    ModelRefreshDeliveryReady,
-    ProviderKeyStatusChanged,
-    SelectorProviderStatusChanged,
-}
-
-impl From<&ai_state::AiWorkspaceEvent> for AiWindowEffect {
-    fn from(event: &ai_state::AiWorkspaceEvent) -> Self {
-        match event {
-            ai_state::AiWorkspaceEvent::AcpAgentProbeDeliveryReady => {
-                Self::AcpAgentProbeDeliveryReady
-            }
-            ai_state::AiWorkspaceEvent::AcpModelDiscoveryDeliveryReady => {
-                Self::AcpModelDiscoveryDeliveryReady
-            }
-            ai_state::AiWorkspaceEvent::ChatStreamDeliveryReady => Self::ChatStreamDeliveryReady,
-            ai_state::AiWorkspaceEvent::CompactionDeliveryReady => Self::CompactionDeliveryReady,
-            ai_state::AiWorkspaceEvent::CompactionStateChanged => Self::CompactionStateChanged,
-            ai_state::AiWorkspaceEvent::CredentialOperationReady => Self::CredentialOperationReady,
-            ai_state::AiWorkspaceEvent::McpRuntimeChanged => Self::McpRuntimeChanged,
-            ai_state::AiWorkspaceEvent::ModelRefreshDeliveryReady => {
-                Self::ModelRefreshDeliveryReady
-            }
-            ai_state::AiWorkspaceEvent::ProviderKeyStatusChanged => Self::ProviderKeyStatusChanged,
-            ai_state::AiWorkspaceEvent::SelectorProviderStatusChanged => {
-                Self::SelectorProviderStatusChanged
-            }
-        }
-    }
-}
-
-impl AiWindowEffect {
-    fn into_event(self) -> ai_state::AiWorkspaceEvent {
-        match self {
-            Self::AcpAgentProbeDeliveryReady => {
-                ai_state::AiWorkspaceEvent::AcpAgentProbeDeliveryReady
-            }
-            Self::AcpModelDiscoveryDeliveryReady => {
-                ai_state::AiWorkspaceEvent::AcpModelDiscoveryDeliveryReady
-            }
-            Self::ChatStreamDeliveryReady => ai_state::AiWorkspaceEvent::ChatStreamDeliveryReady,
-            Self::CompactionDeliveryReady => ai_state::AiWorkspaceEvent::CompactionDeliveryReady,
-            Self::CompactionStateChanged => ai_state::AiWorkspaceEvent::CompactionStateChanged,
-            Self::CredentialOperationReady => ai_state::AiWorkspaceEvent::CredentialOperationReady,
-            Self::McpRuntimeChanged => ai_state::AiWorkspaceEvent::McpRuntimeChanged,
-            Self::ModelRefreshDeliveryReady => {
-                ai_state::AiWorkspaceEvent::ModelRefreshDeliveryReady
-            }
-            Self::ProviderKeyStatusChanged => ai_state::AiWorkspaceEvent::ProviderKeyStatusChanged,
-            Self::SelectorProviderStatusChanged => {
-                ai_state::AiWorkspaceEvent::SelectorProviderStatusChanged
-            }
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub(in crate::workspace) enum PluginWindowEffect {
-    ManagerDeliveryReady,
-    RuntimeRequestsReady,
-    RuntimeSubscriptionSampleDue,
-    RuntimeIntentsReady,
-    OxideImportIntentsReady,
-}
-
-impl From<&plugin_entity::PluginWorkspaceEvent> for PluginWindowEffect {
-    fn from(event: &plugin_entity::PluginWorkspaceEvent) -> Self {
-        match event {
-            plugin_entity::PluginWorkspaceEvent::ManagerDeliveryReady => Self::ManagerDeliveryReady,
-            plugin_entity::PluginWorkspaceEvent::RuntimeRequestsReady => Self::RuntimeRequestsReady,
-            plugin_entity::PluginWorkspaceEvent::RuntimeSubscriptionSampleDue => {
-                Self::RuntimeSubscriptionSampleDue
-            }
-            plugin_entity::PluginWorkspaceEvent::RuntimeIntentsReady => Self::RuntimeIntentsReady,
-            plugin_entity::PluginWorkspaceEvent::OxideImportIntentsReady => {
-                Self::OxideImportIntentsReady
-            }
-        }
-    }
-}
-
-impl PluginWindowEffect {
-    fn into_event(self) -> plugin_entity::PluginWorkspaceEvent {
-        match self {
-            Self::ManagerDeliveryReady => plugin_entity::PluginWorkspaceEvent::ManagerDeliveryReady,
-            Self::RuntimeRequestsReady => plugin_entity::PluginWorkspaceEvent::RuntimeRequestsReady,
-            Self::RuntimeSubscriptionSampleDue => {
-                plugin_entity::PluginWorkspaceEvent::RuntimeSubscriptionSampleDue
-            }
-            Self::RuntimeIntentsReady => plugin_entity::PluginWorkspaceEvent::RuntimeIntentsReady,
-            Self::OxideImportIntentsReady => {
-                plugin_entity::PluginWorkspaceEvent::OxideImportIntentsReady
-            }
-        }
-    }
-}
-
 /// A typed root adapter effect retained until a native window can apply it.
 pub(in crate::workspace) enum WorkspaceWindowEffect {
     WindowIntent(window_intent::WindowIntentAction),
     Runtime(runtime_entity::WorkspaceRuntimeEvent),
     ConnectionFlow,
     CloudSync(cloud_sync::CloudSyncWorkspaceEvent),
-    Ai(AiWindowEffect),
-    Plugin(PluginWindowEffect),
+    Ai(ai_state::AiWorkspaceEvent),
+    Plugin(plugin_entity::PluginWorkspaceEvent),
     PublicMcpNode(public_mcp::PublicMcpNodeWindowEffect),
     PublicMcpTerminal(public_mcp::terminals::PublicMcpTerminalWindowEffect),
     PublicMcpDesktop(public_mcp::desktops::PublicMcpDesktopWindowEffect),
@@ -395,24 +290,10 @@ pub(in crate::workspace) enum WorkspaceWindowEffectKey {
     Runtime(runtime_entity::WorkspaceRuntimeEvent),
     ConnectionFlow,
     CloudSyncDeliveries,
-    Ai(AiWindowEffectKey),
-    Plugin(PluginWindowEffect),
+    Ai(ai_state::AiWorkspaceEvent),
+    Plugin(plugin_entity::PluginWorkspaceEvent),
     TabCloseProcessCheck,
     Graphics,
-}
-
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub(in crate::workspace) enum AiWindowEffectKey {
-    AcpAgentProbe,
-    AcpModelDiscovery,
-    ChatStream,
-    CompactionDelivery,
-    CompactionState,
-    CredentialOperation,
-    McpRuntime,
-    ModelRefresh,
-    ProviderKeyStatus,
-    SelectorProviderStatus,
 }
 
 impl WorkspaceWindowEffect {
@@ -426,22 +307,7 @@ impl WorkspaceWindowEffect {
                 Some(WorkspaceWindowEffectKey::CloudSyncDeliveries)
             }
             Self::CloudSync(_) => None,
-            Self::Ai(effect) => Some(WorkspaceWindowEffectKey::Ai(match effect {
-                AiWindowEffect::AcpAgentProbeDeliveryReady => AiWindowEffectKey::AcpAgentProbe,
-                AiWindowEffect::AcpModelDiscoveryDeliveryReady => {
-                    AiWindowEffectKey::AcpModelDiscovery
-                }
-                AiWindowEffect::ChatStreamDeliveryReady => AiWindowEffectKey::ChatStream,
-                AiWindowEffect::CompactionDeliveryReady => AiWindowEffectKey::CompactionDelivery,
-                AiWindowEffect::CompactionStateChanged => AiWindowEffectKey::CompactionState,
-                AiWindowEffect::CredentialOperationReady => AiWindowEffectKey::CredentialOperation,
-                AiWindowEffect::McpRuntimeChanged => AiWindowEffectKey::McpRuntime,
-                AiWindowEffect::ModelRefreshDeliveryReady => AiWindowEffectKey::ModelRefresh,
-                AiWindowEffect::ProviderKeyStatusChanged => AiWindowEffectKey::ProviderKeyStatus,
-                AiWindowEffect::SelectorProviderStatusChanged => {
-                    AiWindowEffectKey::SelectorProviderStatus
-                }
-            })),
+            Self::Ai(effect) => Some(WorkspaceWindowEffectKey::Ai(*effect)),
             Self::Plugin(effect) => Some(WorkspaceWindowEffectKey::Plugin(*effect)),
             Self::PublicMcpNode(_) => None,
             Self::PublicMcpTerminal(_) => None,
@@ -572,7 +438,7 @@ impl WorkspaceApp {
         event: &ai_state::AiWorkspaceEvent,
         cx: &mut Context<Self>,
     ) {
-        self.enqueue_window_effect(WorkspaceWindowEffect::Ai(event.into()), cx);
+        self.enqueue_window_effect(WorkspaceWindowEffect::Ai(*event), cx);
     }
 
     pub(in crate::workspace) fn enqueue_plugin_window_effect(
@@ -580,7 +446,7 @@ impl WorkspaceApp {
         event: &plugin_entity::PluginWorkspaceEvent,
         cx: &mut Context<Self>,
     ) {
-        self.enqueue_window_effect(WorkspaceWindowEffect::Plugin(event.into()), cx);
+        self.enqueue_window_effect(WorkspaceWindowEffect::Plugin(*event), cx);
     }
 
     pub(in crate::workspace) fn enqueue_public_mcp_terminal_window_effect(
@@ -728,10 +594,10 @@ impl WorkspaceApp {
                 self.handle_cloud_sync_workspace_event(&event, window, cx);
             }
             WorkspaceWindowEffect::Ai(event) => {
-                self.handle_ai_workspace_event(&event.into_event(), window, cx);
+                self.handle_ai_workspace_event(&event, window, cx);
             }
             WorkspaceWindowEffect::Plugin(event) => {
-                self.handle_plugin_workspace_event(&event.into_event(), window_handle, cx);
+                self.handle_plugin_workspace_event(&event, window_handle, cx);
             }
             WorkspaceWindowEffect::PublicMcpNode(event) => {
                 self.apply_public_mcp_node_window_effect(event, window, cx);
@@ -798,18 +664,19 @@ mod tests {
             let key = effect.coalescing_key();
             registry.enqueue(effect, key, WindowTargetHint::MainOrAny);
         }
-        registry.enqueue(
-            WorkspaceWindowEffect::Ai(AiWindowEffect::ChatStreamDeliveryReady),
-            Some(WorkspaceWindowEffectKey::Ai(AiWindowEffectKey::ChatStream)),
-            WindowTargetHint::MainOrAny,
-        );
-        registry.enqueue(
-            WorkspaceWindowEffect::Plugin(PluginWindowEffect::RuntimeRequestsReady),
-            Some(WorkspaceWindowEffectKey::Plugin(
-                PluginWindowEffect::RuntimeRequestsReady,
-            )),
-            WindowTargetHint::MainOrAny,
-        );
+        for effect in [
+            WorkspaceWindowEffect::Ai(ai_state::AiWorkspaceEvent::ChatStreamDeliveryReady),
+            WorkspaceWindowEffect::Ai(ai_state::AiWorkspaceEvent::ChatStreamDeliveryReady),
+            WorkspaceWindowEffect::Plugin(
+                plugin_entity::PluginWorkspaceEvent::RuntimeRequestsReady,
+            ),
+            WorkspaceWindowEffect::Plugin(
+                plugin_entity::PluginWorkspaceEvent::RuntimeRequestsReady,
+            ),
+        ] {
+            let key = effect.coalescing_key();
+            registry.enqueue(effect, key, WindowTargetHint::MainOrAny);
+        }
 
         assert!(registry.release(main, main_handle.window_id()));
         assert_eq!(registry.take_event(), None);
@@ -835,7 +702,7 @@ mod tests {
         assert_eq!(ai_delivery.registration, second_detached);
         assert!(matches!(
             ai_delivery.effect,
-            WorkspaceWindowEffect::Ai(AiWindowEffect::ChatStreamDeliveryReady)
+            WorkspaceWindowEffect::Ai(ai_state::AiWorkspaceEvent::ChatStreamDeliveryReady)
         ));
         let plugin_delivery = registry
             .next_delivery()
@@ -843,8 +710,14 @@ mod tests {
         assert_eq!(plugin_delivery.registration, second_detached);
         assert!(matches!(
             plugin_delivery.effect,
-            WorkspaceWindowEffect::Plugin(PluginWindowEffect::RuntimeRequestsReady)
+            WorkspaceWindowEffect::Plugin(
+                plugin_entity::PluginWorkspaceEvent::RuntimeRequestsReady
+            )
         ));
+        assert!(
+            registry.next_delivery().is_none(),
+            "duplicate readiness notifications must coalesce"
+        );
 
         assert!(registry.release(second_detached, second_detached_handle.window_id()));
         assert_eq!(

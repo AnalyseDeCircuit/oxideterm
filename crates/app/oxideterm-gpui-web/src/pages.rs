@@ -27,8 +27,8 @@ impl Default for PagesState {
         Self {
             canvases: HashMap::new(),
             plugin_list: OnceCell::new(),
-            plugin_tab: PluginManagerTab::Installed,
-            plugin_previous_tab: PluginManagerTab::Installed,
+            plugin_tab: PluginManagerTab::Marketplace,
+            plugin_previous_tab: PluginManagerTab::Marketplace,
             catalog: Default::default(),
             sync: OnceCell::new(),
         }

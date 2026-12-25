@@ -982,7 +982,7 @@ impl WorkspaceApp {
         &self,
         target: WorkspaceImeTarget,
         view: TextInputView<'_>,
-    ) -> gpui::Div {
+    ) -> gpui::Stateful<gpui::Div> {
         self.workspace_text_input_with_align(target, view, TextInputContentAlign::Start)
     }
 
@@ -991,16 +991,31 @@ impl WorkspaceApp {
         target: WorkspaceImeTarget,
         view: TextInputView<'_>,
         align: TextInputContentAlign,
-    ) -> gpui::Div {
+    ) -> gpui::Stateful<gpui::Div> {
         let active = self
             .ime_selection_for_target(target)
             .map(|selection| selection.active_offset());
-        text_input_with_viewport_and_content_align(
+        let aria_label = view.placeholder.clone();
+        let control = text_input_with_viewport_and_content_align(
             &self.tokens,
-            view,
+            TextInputView {
+                value: view.value,
+                placeholder: view.placeholder.clone(),
+                focused: view.focused,
+                caret_visible: view.caret_visible,
+                secret: view.secret,
+                selected_all: view.selected_all,
+                selected_range: view.selected_range.clone(),
+                marked_text: view.marked_text,
+            },
             align,
             &self.text_input_anchors.viewport(target.anchor_id()),
             active,
+        );
+        oxideterm_gpui_ui::text_input_a11y(
+            control.id(("workspace-text-input", target.anchor_id().0)),
+            aria_label,
+            &view,
         )
     }
 

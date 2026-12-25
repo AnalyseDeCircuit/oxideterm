@@ -95,11 +95,13 @@ struct TerminalInputBroadcastRoute {
     terminal: gpui::WeakEntity<WorkspaceTerminalEntity>,
 }
 
+type BroadcastRecipient = (PaneId, TerminalSessionId);
+
 #[derive(Default)]
-struct LinePasteTargets(Vec<(PaneId, gpui::EntityId, u64)>);
+struct LinePasteTargets(Vec<(BroadcastRecipient, gpui::EntityId, u64)>);
 
 impl LinePasteTargets {
-    fn remaining(&mut self, live: Self) -> Vec<PaneId> {
+    fn remaining(&mut self, live: Self) -> Vec<BroadcastRecipient> {
         let live: HashSet<_> = live.0.into_iter().collect();
         // A batch can lose recipients, but never acquire one, even if a pane ID is reused.
         self.0.retain(|target| live.contains(target));
@@ -108,7 +110,7 @@ impl LinePasteTargets {
 }
 
 impl TerminalInputBroadcastRoute {
-    fn targets(&self, cx: &mut App) -> Vec<PaneId> {
+    fn targets(&self, cx: &App) -> Vec<BroadcastRecipient> {
         if self.source_is_sftp_console {
             return Vec::new();
         }
@@ -116,41 +118,26 @@ impl TerminalInputBroadcastRoute {
         else {
             return Vec::new();
         };
-        let (live_panes, mut candidates) = {
-            let tab_host = tab_host.read(cx);
-            // Exclude in-process SFTP consoles so broadcast shell commands never
-            // leak into interactive SFTP prompts. Skip reading the source pane
-            // itself because `targets()` runs synchronously inside that pane's
-            // active `update` lease during text/key input.
-            let live_panes = tab_host
-                .panes()
-                .iter()
-                .filter(|(id, pane)| {
-                    **id == self.source_pane_id
-                        || pane.read(cx).session_kind()
-                            != oxideterm_terminal::TerminalSessionKind::SftpConsole
+        let host = tab_host.read(cx);
+        let mut recipients = Vec::new();
+        // The source pane is leased during synchronous input. Only read eligible
+        // peers, in tab order, and keep the session observed on that same leaf.
+        terminal.read(cx).broadcast.ordered_targets(
+            host.tabs(),
+            self.source_pane_id,
+            |id| {
+                host.panes().get(&id).is_some_and(|pane| {
+                    pane.read(cx).session_kind()
+                        != oxideterm_terminal::TerminalSessionKind::SftpConsole
                 })
-                .map(|(id, _)| *id)
-                .collect::<HashSet<_>>();
-            let mut candidates = Vec::new();
-            for tab in tab_host.tabs() {
-                if let Some(root) = tab.root_pane.as_ref() {
-                    root.collect_pane_ids(&mut candidates);
+            },
+            |id, session| {
+                if let Some(session) = session {
+                    recipients.push((id, session));
                 }
-            }
-            (live_panes, candidates)
-        };
-        candidates
-            .retain(|pane_id| *pane_id != self.source_pane_id && live_panes.contains(pane_id));
-
-        terminal.update(cx, |terminal, _cx| {
-            terminal
-                .broadcast
-                .retain_live_broadcast_targets(&live_panes);
-            terminal
-                .broadcast
-                .filter_broadcast_targets(self.source_pane_id, candidates)
-        })
+            },
+        );
+        recipients
     }
 
     fn line_targets(&self, cx: &mut App) -> LinePasteTargets {
@@ -160,10 +147,10 @@ impl TerminalInputBroadcastRoute {
         };
         LinePasteTargets(
             ids.into_iter()
-                .filter_map(|id| {
-                    let pane = host.read(cx).panes().get(&id)?;
+                .filter_map(|recipient| {
+                    let pane = host.read(cx).panes().get(&recipient.0)?;
                     Some((
-                        id,
+                        recipient,
                         pane.entity_id(),
                         pane.read(cx).ssh_reconnect_generation(),
                     ))
@@ -185,7 +172,7 @@ impl TerminalInputBroadcastRoute {
         &self,
         kind: TerminalBroadcastInputKind,
         bytes: &[u8],
-        targets: Vec<PaneId>,
+        targets: Vec<BroadcastRecipient>,
         cx: &mut App,
     ) -> bool {
         if let Some(runtime) = self.ai_runtime.upgrade() {
@@ -225,20 +212,12 @@ impl TerminalInputBroadcastRoute {
             .map(str::to_string);
         let target_count = targets.len();
         let mut sent_count = 0usize;
-        for pane_id in targets {
-            let session_id = tab_host
-                .read(cx)
-                .tabs()
-                .iter()
-                .find_map(|tab| tab.root_pane.as_ref()?.session_id_for_pane(pane_id));
-            if let Some(runtime) = self.ai_runtime.upgrade() {
-                if let Some(key) =
-                    session_id.and_then(|id| runtime.read(cx).terminal_resource_key(id))
-                {
-                    if self.agent_resources.has_owner(&key) {
-                        self.agent_resources.invalidate(&key);
-                    }
-                }
+        for (pane_id, session_id) in targets {
+            if let Some(runtime) = self.ai_runtime.upgrade()
+                && let Some(key) = runtime.read(cx).terminal_resource_key(session_id)
+                && self.agent_resources.has_owner(&key)
+            {
+                self.agent_resources.invalidate(&key);
             }
             let Some(pane) = tab_host.read(cx).panes().get(&pane_id).cloned() else {
                 continue;
@@ -1737,7 +1716,11 @@ mod tests {
     #[test]
     fn line_paste_never_sends_a_suffix_to_a_new_or_reconnected_receiver() {
         let target = |pane, entity: u64, generation| {
-            (PaneId(pane), gpui::EntityId::from(entity), generation)
+            (
+                (PaneId(pane), TerminalSessionId(pane)),
+                gpui::EntityId::from(entity),
+                generation,
+            )
         };
         let a = target(1, 11, 0);
         let b = target(2, 22, 0);
@@ -1750,10 +1733,10 @@ mod tests {
             target(4, 45, 0),
             target(5, 55, 0),
         ]);
-        assert_eq!(batch.remaining(live), [PaneId(1)]);
+        assert_eq!(batch.remaining(live), [(PaneId(1), TerminalSessionId(1))]);
         assert_eq!(
             batch.remaining(LinePasteTargets(vec![a, b, c, d])),
-            [PaneId(1)]
+            [(PaneId(1), TerminalSessionId(1))]
         );
     }
 
@@ -1917,6 +1900,10 @@ mod tests {
                 terminal.broadcast.toggle_broadcast_target(pane_id);
             }
             terminal.broadcast.toggle_broadcast();
+            // Menu selection must not change the source pane's routing group.
+            terminal
+                .broadcast
+                .select_broadcast_group(uuid::Uuid::new_v4(), &[]);
         });
 
         let make_route = |pane_id: PaneId, session_id: TerminalSessionId, is_console: bool| {
@@ -1933,11 +1920,11 @@ mod tests {
 
         let source_route = make_route(source_id, source_session, false);
         let source_targets = source_pane.update(cx, |_, cx| source_route.targets(cx));
-        assert_eq!(source_targets, vec![target_id]);
+        assert_eq!(source_targets, vec![(target_id, target_session)]);
 
         let target_route = make_route(target_id, target_session, false);
         let target_targets = target_pane.update(cx, |_, cx| target_route.targets(cx));
-        assert_eq!(target_targets, vec![source_id]);
+        assert_eq!(target_targets, vec![(source_id, source_session)]);
 
         let console_route = make_route(console_id, console_session, true);
         let console_targets = console_pane.update(cx, |_, cx| console_route.targets(cx));

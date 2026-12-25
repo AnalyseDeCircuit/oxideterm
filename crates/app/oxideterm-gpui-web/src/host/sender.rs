@@ -524,6 +524,8 @@ impl Workspace {
                 .command_bar
                 .quick_bar_category
                 .as_deref(),
+            background: self.chrome_fill(self.tokens.ui.bg),
+            border: self.chrome_divider(),
         }
     }
 

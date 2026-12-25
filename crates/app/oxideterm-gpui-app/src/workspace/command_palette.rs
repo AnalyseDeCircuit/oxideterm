@@ -85,6 +85,7 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         self.prepare_modal_interaction_boundary(cx);
+        self.refresh_tab_affinities(cx);
         let scope = self.tab_host.read(cx).scope();
         let index = self
             .tab_scope_choices(cx)
@@ -234,23 +235,27 @@ impl WorkspaceApp {
             return;
         }
         let palette = self.command_palette.read(cx);
+        // Navigation and Enter consume the same ranking that resolved the key.
+        // Text edits and dismissal need no catalog at all.
+        let ranked = std::cell::OnceCell::new();
         if let Some(request) = palette::key_request(
             &event.keystroke,
             palette.query(),
             palette.selected_index(),
-            || self.ranked_command_palette_items(cx),
+            || {
+                ranked
+                    .get_or_init(|| self.ranked_command_palette_items(cx))
+                    .as_slice()
+            },
         ) {
-            let reveal = matches!(request, ShellPaletteRequest::Select(_));
-            self.palette_request(request, window, cx);
-            if reveal {
-                self.scroll_selected_command_palette_item_into_view(cx);
-            }
+            self.palette_request(request, ranked.into_inner(), window, cx);
         }
     }
 
     fn palette_request(
         &mut self,
         request: ShellPaletteRequest,
+        ranked: Option<Vec<RankedItem>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -259,9 +264,11 @@ impl WorkspaceApp {
         }
         match request {
             ShellPaletteRequest::Execute(id) => {
-                if let Some(item) = self
-                    .filtered_command_palette_items(cx)
+                // Clicks can outlive their frame. Resolve those IDs against live data.
+                if let Some(item) = ranked
+                    .unwrap_or_else(|| self.ranked_command_palette_items(cx))
                     .into_iter()
+                    .map(|row| row.item)
                     .find(|item| item.id == id)
                 {
                     self.execute_command_palette_item(item, window, cx);
@@ -271,6 +278,9 @@ impl WorkspaceApp {
             ShellPaletteRequest::Select(index) => {
                 self.command_palette
                     .update(cx, |p, cx| p.set_selected_index(Some(index), cx));
+                if let Some(items) = ranked {
+                    self.command_palette.read(cx).reveal_selection(&items);
+                }
             }
             ShellPaletteRequest::QueryChanged(text) => {
                 let len = self.command_palette.read(cx).query().encode_utf16().count();
@@ -899,13 +909,6 @@ impl WorkspaceApp {
         });
     }
 
-    fn filtered_command_palette_items(&self, cx: &Context<Self>) -> Vec<PaletteItem> {
-        self.ranked_command_palette_items(cx)
-            .into_iter()
-            .map(|ranked| ranked.item)
-            .collect()
-    }
-
     fn ranked_command_palette_items(&self, cx: &Context<Self>) -> Vec<RankedItem> {
         let model = self.command_palette.read(cx);
         let query = model.query();
@@ -1045,7 +1048,8 @@ impl WorkspaceApp {
                         .ok()
                 },
                 Rc::new(move |request, window, cx| {
-                    let _ = actions.update(cx, |app, cx| app.palette_request(request, window, cx));
+                    let _ = actions
+                        .update(cx, |app, cx| app.palette_request(request, None, window, cx));
                 }),
                 cx,
             )
@@ -1198,8 +1202,8 @@ mod panel_layout_tests {
                 workspace.command_palette.update(cx, |palette, cx| {
                     palette.push_query_text(query, cx)
                 });
-                let matches = workspace.filtered_command_palette_items(cx);
-                let headings = matches.iter()
+                let matches = workspace.ranked_command_palette_items(cx);
+                let headings = matches.iter().map(|row| &row.item)
                     .filter(|item| item.label == "Palette Desktop")
                     .map(|item| (item.id.as_str(), section_label_key(item.section)))
                     .collect::<Vec<_>>();
@@ -1217,10 +1221,11 @@ mod panel_layout_tests {
                 workspace.command_palette.update(cx, |palette, cx| {
                     palette.push_query_text(query, cx)
                 });
-                let results = workspace.filtered_command_palette_items(cx);
-                let [target] = results.as_slice() else {
+                let results = workspace.ranked_command_palette_items(cx);
+                let [row] = results.as_slice() else {
                     panic!("expected only the discovered database")
                 };
+                let target = &row.item;
                 assert_eq!(target.detail.as_deref(), Some("West · databases · 10.2.3.4 · sql · Prod › DB/A · Duty"));
                 assert!(workspace.palette_frame(window, cx).preview_selected);
                 assert!(matches!(
@@ -1231,8 +1236,8 @@ mod panel_layout_tests {
             }
             workspace.open_command_palette(window, cx);
             workspace.command_palette.update(cx, |palette, cx| palette.push_query_text("#desktop.example", cx));
-            let results = workspace.filtered_command_palette_items(cx);
-            assert_eq!(results.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), vec!["remote-desktop-profile:palette-rdp"]);
+            let results = workspace.ranked_command_palette_items(cx);
+            assert_eq!(results.iter().map(|row| row.item.id.as_str()).collect::<Vec<_>>(), vec!["remote-desktop-profile:palette-rdp"]);
             workspace.handle_command_palette_key(&KeyDownEvent{keystroke:gpui::Keystroke::parse("enter").unwrap(),is_held:false,prefer_character_input:false},window,cx);
             let form = workspace.connection_form_state(cx).form.as_ref().expect("missing RDP password opens the existing connection form");
             assert_eq!(form.transport, crate::workspace::new_connection::NewConnectionTransport::Rdp);
