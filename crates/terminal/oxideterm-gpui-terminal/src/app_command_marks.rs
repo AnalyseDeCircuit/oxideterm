@@ -119,7 +119,11 @@ impl TerminalPane {
         let command_id = mark.command_id.clone();
         // Retain only the current AI command's prompt, independently of the exit ledger.
         self.ai_command_prompt = if source == TerminalCommandMarkDetectionSource::Ai {
-            let live = self.terminal.lock().snapshot_with_display_offset(0, self.snapshot.rows, Some(&self.snapshot));
+            let live = self.terminal.lock().snapshot_with_display_offset(
+                0,
+                self.snapshot.rows,
+                Some(&self.snapshot),
+            );
             Some(AiCommandPrompt {
                 command_id: command_id.clone(),
                 start_line: live.scrollback_lines.saturating_add(live.cursor_row),
@@ -136,12 +140,11 @@ impl TerminalPane {
         self.command_fact_ledger.set_audit_context(audit);
         self.command_fact_ledger.create_from_mark(&mark);
         self.command_marks.push(mark);
-        self.command_marks_render_cache_dirty = true;
+        self.command_marks_changed();
         self.trim_command_marks();
         cx.notify();
         Some(command_id)
     }
-
 }
 impl TerminalPane {
     fn absolute_cursor_line(&self) -> usize {
@@ -213,11 +216,9 @@ impl TerminalPane {
         reference_line: usize,
         command_mark_id: Option<&str>,
     ) -> usize {
-        let Some(mark) = command_mark_id.and_then(|id| {
-            self.command_marks
-                .iter()
-                .find(|mark| mark.command_id == id)
-        }) else {
+        let Some(mark) = command_mark_id
+            .and_then(|id| self.command_marks.iter().find(|mark| mark.command_id == id))
+        else {
             return reference_line;
         };
         // Right-clicking anywhere in a command's output should let "Previous command"
@@ -259,10 +260,7 @@ impl TerminalPane {
             .map(|mark| mark.command_id.clone())
     }
 
-    pub(crate) fn next_command_mark_id_after_line(
-        &self,
-        absolute_line: usize,
-    ) -> Option<String> {
+    pub(crate) fn next_command_mark_id_after_line(&self, absolute_line: usize) -> Option<String> {
         if !self.command_actions_available(self.render_mode) {
             return None;
         }
@@ -394,7 +392,7 @@ impl TerminalPane {
             // to the shell. The cwd parser remains restricted to simple `cd`.
             self.observe_terminal_cwd_action_from_closed_command_mark(&mark, cx);
         }
-        self.command_marks_render_cache_dirty = true;
+        self.command_marks_changed();
     }
 
     pub(crate) fn reset_command_marks_for_terminal_reset(&mut self) {
@@ -420,7 +418,7 @@ impl TerminalPane {
             mark.stale = true;
             self.command_fact_ledger.close_from_mark(mark);
         }
-        self.command_marks_render_cache_dirty = true;
+        self.command_marks_changed();
     }
 
     pub(crate) fn clear_visual_command_marks(&mut self) {
@@ -493,7 +491,6 @@ impl TerminalPane {
             });
         self.command_marks.drain(..remove_count);
         self.prune_command_mark_aliases();
-        self.command_marks_render_cache_dirty = true;
         if removed_selected {
             self.selected_command_mark_id = None;
         }
@@ -501,12 +498,17 @@ impl TerminalPane {
             self.hovered_command_mark_id = None;
         }
     }
-
 }
 impl TerminalPane {
     fn prune_command_mark_aliases(&mut self) {
-        let retained: HashSet<&str> = self.command_marks
-            .iter().map(|mark| mark.command_id.as_str()).collect();
+        if self.command_mark_id_aliases.is_empty() {
+            return;
+        }
+        let retained: HashSet<&str> = self
+            .command_marks
+            .iter()
+            .map(|mark| mark.command_id.as_str())
+            .collect();
         self.command_mark_id_aliases
             .retain(|_, id| retained.contains(id.as_str()));
     }
@@ -517,8 +519,11 @@ impl TerminalPane {
         rows: usize,
         mut marks: Vec<TerminalCommandMark>,
     ) {
-        let submitted_by: HashMap<&str, _> = self.command_marks
-            .iter().map(|mark| (mark.command_id.as_str(), mark.submitted_by)).collect();
+        let submitted_by: HashMap<&str, _> = self
+            .command_marks
+            .iter()
+            .map(|mark| (mark.command_id.as_str(), mark.submitted_by))
+            .collect();
         for mark in &mut marks {
             if let Some(id) = self.command_mark_id_aliases.get(&mark.command_id) {
                 mark.command_id = id.clone();
@@ -530,6 +535,8 @@ impl TerminalPane {
         // Heuristic ranges have no terminal anchors. Preserve their durable facts
         // while retiring only the visual coordinates that cannot be rebased.
         let retained: HashSet<&str> = marks.iter().map(|mark| mark.command_id.as_str()).collect();
+        self.command_mark_id_aliases
+            .retain(|_, id| retained.contains(id.as_str()));
         for old in &mut self.command_marks {
             if !old.is_closed && !retained.contains(old.command_id.as_str()) {
                 old.is_closed = true;
@@ -542,16 +549,18 @@ impl TerminalPane {
         }
         self.command_fact_ledger.reflow_visual_ranges(&marks);
         if let Some(prompt) = &mut self.ai_command_prompt
-            && let Some(mark) = marks.iter().find(|mark| mark.command_id == prompt.command_id)
+            && let Some(mark) = marks
+                .iter()
+                .find(|mark| mark.command_id == prompt.command_id)
         {
             prompt.start_line = mark.command_line;
         }
         self.command_marks = marks;
-        self.command_reflow_pending = self.last_pty_resize
-            .is_some_and(|(expected_cols, expected_rows, _, _)| {
-                (cols, rows) != (expected_cols, expected_rows)
-            });
-        self.command_marks_render_cache_dirty = true;
+        self.command_reflow_pending =
+            self.last_pty_resize
+                .is_some_and(|(expected_cols, expected_rows, _, _)| {
+                    (cols, rows) != (expected_cols, expected_rows)
+                });
         self.snapshot_dirty = true;
         self.clear_smooth_scroll_remainder();
     }
@@ -686,6 +695,31 @@ impl TerminalInputTracker {
             cursor_index: self.cursor_index,
             is_cursor_at_end: self.cursor_index == self.value.len(),
         }
+    }
+
+    fn apply_input(&mut self, bytes: &[u8]) -> (Option<String>, bool) {
+        if bytes.is_empty() {
+            return (None, false);
+        }
+        if !self.untracked
+            && let Ok(text) = std::str::from_utf8(bytes)
+            && text.chars().all(is_printable_input)
+        {
+            self.recovered_input_edited |= self.recovered_from_screen;
+            self.value.insert_str(self.cursor_index, text);
+            self.cursor_index += text.len();
+            return (None, true);
+        }
+
+        // Compound edits can restore both the original length and cursor while
+        // changing the text. Only these inputs need a before/after comparison.
+        let previous = Zeroizing::new(self.value.clone());
+        let cursor = self.cursor_index;
+        let command = self.apply_bytes(bytes);
+        (
+            command,
+            self.cursor_index != cursor || self.value != *previous,
+        )
     }
 
     fn apply_bytes(&mut self, bytes: &[u8]) -> Option<String> {
@@ -1025,8 +1059,22 @@ fn is_simple_cd_shell_meta(ch: char) -> bool {
     // evaluation. Leave those to OSC7/shell integration instead of guessing.
     matches!(
         ch,
-        ';' | '|' | '&' | '<' | '>' | '`' | '$' | '(' | ')' | '{' | '}' | '*'
-            | '?' | '[' | ']' | '!' | '#'
+        ';' | '|'
+            | '&'
+            | '<'
+            | '>'
+            | '`'
+            | '$'
+            | '('
+            | ')'
+            | '{'
+            | '}'
+            | '*'
+            | '?'
+            | '['
+            | ']'
+            | '!'
+            | '#'
     )
 }
 
@@ -1041,8 +1089,7 @@ fn resolve_cd_target(
         || target == "--"
         || target.chars().any(char::is_control)
         || (target.starts_with('~')
-            && (!tilde_expansion_allowed
-                || (target != "~" && !target.starts_with("~/"))))
+            && (!tilde_expansion_allowed || (target != "~" && !target.starts_with("~/"))))
     {
         return None;
     }
@@ -1111,10 +1158,12 @@ fn normalize_posix_display_path(path: &str) -> Option<String> {
 
 #[cfg(test)]
 mod input_tracker_tests {
-    use super::{TerminalInputTracker, command_mark_allows_cwd_fallback, cwd_after_simple_cd_command};
+    use super::{
+        TerminalInputTracker, command_mark_allows_cwd_fallback, cwd_after_simple_cd_command,
+    };
 
     #[test]
-fn input_tracker_handles_submission_editing_state_and_reset_sequences() {
+    fn input_tracker_handles_submission_editing_state_and_reset_sequences() {
         let mut tracker = TerminalInputTracker::default();
 
         assert_eq!(tracker.apply_bytes(b"pwd"), None);
@@ -1144,6 +1193,9 @@ fn input_tracker_handles_submission_editing_state_and_reset_sequences() {
         assert_eq!(state.value, "abZc");
         assert_eq!(state.cursor_index, 3);
         assert!(!state.is_cursor_at_end);
+        assert_eq!(tracker.apply_input("中文".as_bytes()), (None, true));
+        assert_eq!(tracker.cursor_index, "abZ中文".len());
+        assert_eq!(tracker.apply_input(b"\r").0.as_deref(), Some("abZ中文c"));
 
         let mut tracker = TerminalInputTracker::default();
 
@@ -1177,11 +1229,7 @@ fn input_tracker_handles_submission_editing_state_and_reset_sequences() {
                 Some("/home/lipsc"),
                 Some("/home/lipsc/.oxideterm"),
             ),
-            (
-                "cd ..",
-                Some("/home/lipsc/OxideTerm"),
-                Some("/home/lipsc"),
-            ),
+            ("cd ..", Some("/home/lipsc/OxideTerm"), Some("/home/lipsc")),
             ("cd", Some("/home/lipsc"), None),
             (
                 "cd 'dir with spaces'",
@@ -1204,7 +1252,10 @@ fn input_tracker_handles_submission_editing_state_and_reset_sequences() {
         ];
 
         for (command, cwd, expected) in cases {
-            assert_eq!(cwd_after_simple_cd_command(command, cwd).as_deref(), expected);
+            assert_eq!(
+                cwd_after_simple_cd_command(command, cwd).as_deref(),
+                expected
+            );
         }
     }
 
@@ -1495,7 +1546,8 @@ mod ai_prompt_return_tests {
                 signature: 0,
                 timestamp_signature: None,
                 hints: Default::default(),
-            }].into(),
+            }]
+            .into(),
             images: Vec::new(),
         }
     }

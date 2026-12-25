@@ -8498,6 +8498,7 @@ dependencies = [
  "gpui_platform",
  "gpui_platform_apple",
  "image",
+ "indexmap 2.14.0",
  "oxideterm-audit",
  "oxideterm-background-media",
  "oxideterm-ble",

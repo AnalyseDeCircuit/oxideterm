@@ -24,6 +24,7 @@ oxideterm-background-media.workspace = true
 oxideterm-gpui-background.workspace = true
 oxideterm-gpui-terminal-view.workspace = true
 image.workspace = true
+indexmap = "2"
 oxideterm-render-policy.workspace = true
 oxideterm-gpui-ui.workspace = true
 oxideterm-gpui-editor.workspace = true

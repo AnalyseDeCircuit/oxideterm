@@ -315,6 +315,24 @@ pub enum TerminalInputInterceptorResult {
     },
 }
 
+// Only a plugin can replace the caller's buffer. Keep replacements protected
+// through dispatch and observation, including early returns after a hook.
+enum InterceptedInput<'a> {
+    Original(&'a [u8]),
+    Plugin(Zeroizing<Vec<u8>>),
+}
+
+impl std::ops::Deref for InterceptedInput<'_> {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Original(bytes) => bytes,
+            Self::Plugin(bytes) => bytes,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct TerminalSearchStatus {
     pub query: Option<String>,
@@ -3936,19 +3954,17 @@ impl TerminalPane {
         let Some(bytes) = self.apply_plugin_input_interceptor(text.as_bytes(), cx) else {
             return false;
         };
-        let bytes = Zeroizing::new(bytes);
         let mode = self.terminal.lock().mode();
         self.delete_free_type_selection_if_active(mode, cx);
         let now = Instant::now();
         // Privilege input classification runs before command tracking so a password answer never
         // becomes a command merely because it arrived through the clipboard path.
         let privilege_observation = self.observe_privilege_input("paste", &bytes, now, cx);
-        let trackable_single_line_paste = std::str::from_utf8(&bytes)
-            .ok()
-            .filter(|text| !text.contains(['\r', '\n']));
+        let text = std::str::from_utf8(&bytes);
+        let trackable_single_line_paste = text.ok().filter(|text| !text.contains(['\r', '\n']));
         // Preserve bracketed paste encoding when hook output is still text;
         // binary hook output falls back to raw protocol bytes.
-        let result = match std::str::from_utf8(&bytes) {
+        let result = match text {
             Ok(text) if submit_line_ending => self.terminal.lock().paste_line(text),
             Ok(text) => self.terminal.lock().paste_text(text),
             Err(_) => self.terminal.lock().write_protocol_bytes(&bytes),
@@ -4122,7 +4138,6 @@ impl TerminalPane {
         let Some(bytes) = self.apply_plugin_input_interceptor(bytes, cx) else {
             return false;
         };
-        let bytes = zeroize::Zeroizing::new(bytes);
         let secret_reply = self.input_answers_privilege_prompt(&bytes);
         // Hex input is an opaque protocol payload. Recheck lifecycle after the
         // plugin hook, then bypass text recording and command observation.
@@ -4169,7 +4184,7 @@ impl TerminalPane {
         let Some(bytes) = self.apply_plugin_input_interceptor(text.as_bytes(), cx) else {
             return false;
         };
-        let bytes = zeroize::Zeroizing::new(bytes);
+        let intercepted_text = std::str::from_utf8(&bytes);
         // The plugin can run arbitrary code, so the lifecycle check and write
         // must share the same terminal-session lock after interception.
         let write_result = {
@@ -4181,7 +4196,7 @@ impl TerminalPane {
             {
                 return false;
             }
-            match std::str::from_utf8(&bytes) {
+            match intercepted_text {
                 Ok(text) if terminal.kind() == TerminalSessionKind::Serial => {
                     terminal.send_serial_text(text)
                 }
@@ -4214,7 +4229,7 @@ impl TerminalPane {
             self.observe_privilege_input("command-sender-text", &bytes, Instant::now(), cx);
         let at_shell_prompt = self.shell_integration_status.detected
             && self.shell_integration_status.state == ShellIntegrationLifecycleState::Prompt;
-        let text_history_input = std::str::from_utf8(&bytes).is_ok()
+        let text_history_input = intercepted_text.is_ok()
             && !self
                 .terminal
                 .lock()
@@ -4227,7 +4242,7 @@ impl TerminalPane {
             self.autosuggest_prompt_active = false;
         }
         if whole_line && privilege != PrivilegeInputObservation::SecretEntry && at_shell_prompt {
-            let command = std::str::from_utf8(&bytes)
+            let command = intercepted_text
                 .ok()
                 .map(|text| text.trim_end_matches(['\r', '\n']))
                 .filter(|text| !text.trim().is_empty());
@@ -5583,8 +5598,12 @@ impl TerminalPane {
                                 start.line = start.line.checked_sub(lines)?;
                                 Some(start)
                             });
+                        let before = self.command_marks.len();
                         self.command_marks
                             .retain_mut(|mark| mark.trim_history(lines));
+                        if self.command_marks.len() != before {
+                            self.prune_command_mark_aliases();
+                        }
                         self.command_fact_ledger.trim_history(lines);
                     }
                     TerminalCommandMarkEvent::Reflowed { cols, rows, marks } => {
@@ -5608,8 +5627,7 @@ impl TerminalPane {
                 {
                     self.hovered_command_mark_id = None;
                 }
-                self.command_marks_render_cache_dirty = true;
-                self.prune_command_mark_aliases();
+                self.command_marks_changed();
                 TerminalEventEffect::notify()
             }
             TerminalEvent::CwdChanged { cwd, host } => {
@@ -5777,19 +5795,18 @@ impl TerminalPane {
         let Some(bytes) = self.apply_plugin_input_interceptor(semantic_bytes, cx) else {
             return false;
         };
-        let bytes = Zeroizing::new(bytes);
         // Command/secret tracking and plugins consume the logical input. Only
         // the PTY sees the negotiated Windows envelope; plugin replacements
         // remain literal input, matching the existing hook contract.
-        let wire_bytes = if bytes.as_slice() == semantic_bytes {
-            encoded_key.map_or(bytes.as_slice(), |(_, encoded)| encoded)
+        let unchanged =
+            matches!(&bytes, InterceptedInput::Original(_)) || &*bytes == semantic_bytes;
+        let wire_bytes = if unchanged {
+            encoded_key.map_or(semantic_bytes, |(_, encoded)| encoded)
         } else {
             &bytes
         };
         if self.send_terminal_bytes(wire_bytes, true, cx) {
-            if bytes.as_slice() == semantic_bytes
-                && let Some((key, _)) = encoded_key
-            {
+            if unchanged && let Some((key, _)) = encoded_key {
                 // Only delivered Win32 presses own a future release, including repeats.
                 self.win32_pressed_keys.insert(key.to_owned());
             }
@@ -5852,20 +5869,24 @@ impl TerminalPane {
         self.snapshot = self.stamp_snapshot(snapshot);
     }
 
-    fn apply_plugin_input_interceptor(
+    fn apply_plugin_input_interceptor<'a>(
         &mut self,
-        bytes: &[u8],
+        bytes: &'a [u8],
         cx: &mut Context<Self>,
-    ) -> Option<Vec<u8>> {
+    ) -> Option<InterceptedInput<'a>> {
         let Some(interceptor) = &self.plugin_input_interceptor else {
-            return Some(bytes.to_vec());
+            return Some(InterceptedInput::Original(bytes));
         };
         // Plugin input hooks run before command tracking and shell writes so a
         // transformed or suppressed payload has the same boundary as Tauri.
         match interceptor(bytes, self.plugin_session_id.as_deref()) {
-            TerminalInputInterceptorResult::Continue(bytes) => Some(bytes),
+            TerminalInputInterceptorResult::Continue(bytes) => {
+                Some(InterceptedInput::Plugin(Zeroizing::new(bytes)))
+            }
             TerminalInputInterceptorResult::Suppress => None,
             TerminalInputInterceptorResult::LocalEcho { echo, send } => {
+                let echo = Zeroizing::new(echo);
+                let send = send.map(|bytes| InterceptedInput::Plugin(Zeroizing::new(bytes)));
                 if !echo.is_empty() {
                     // Screen-only rendering: bypasses TerminalEvent::Output, so
                     // the recorder and session log never observe these bytes.
@@ -5978,17 +5999,13 @@ impl TerminalPane {
             self.autosuggest_prompt_active = false;
             return None;
         }
-        let previous_value = Zeroizing::new(self.input_tracker.value.clone());
-        let previous_cursor = self.input_tracker.cursor_index;
-        let command = self.input_tracker.apply_bytes(bytes);
+        let (command, changed) = self.input_tracker.apply_input(bytes);
         // History navigation and completion invalidate the reconstructed command,
         // but Enter still transfers input ownership away from the shell prompt.
         if bytes.contains(&b'\r') || bytes.contains(&b'\n') {
             self.autosuggest_prompt_active = false;
         }
-        if self.input_tracker.value != *previous_value
-            || self.input_tracker.cursor_index != previous_cursor
-        {
+        if changed {
             self.autosuggest_scroll.scroll_to_top_of_item(0);
             self.suggestion_draft_changed();
         }
@@ -6079,7 +6096,6 @@ impl TerminalPane {
         let Some(bytes) = self.apply_plugin_input_interceptor(text.as_bytes(), cx) else {
             return false;
         };
-        let bytes = Zeroizing::new(bytes);
         let mode = self.terminal.lock().mode();
         self.delete_free_type_selection_if_active(mode, cx);
         if self.send_terminal_bytes(&bytes, true, cx) {

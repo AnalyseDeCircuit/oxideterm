@@ -54,6 +54,7 @@ pub(super) struct CommandFolding {
     // Pane-local presentation state; the emulator, recording and copied output stay intact.
     collapsed: HashSet<String>,
     ranges: Vec<FoldedOutput>,
+    valid_line_counts: Range<usize>,
     snapshot: Option<TerminalSnapshot>,
     fold_epochs: HashMap<String, u64>,
     next_epoch: u64,
@@ -241,46 +242,48 @@ impl TerminalPane {
         })
     }
 
-    pub(super) fn refresh_command_folding(&mut self) {
-        if !self.preferences.command_folding_enabled {
-            return;
-        }
-        if self.command_reflow_pending || self.long_line_view_enabled() {
-            if !self.command_folding.ranges.is_empty() {
-                self.smooth_scroll_snapshot_cache = None;
-                self.command_marks_render_cache_dirty = true;
+    pub(super) fn command_marks_changed(&mut self) {
+        self.command_marks_render_cache_dirty = true;
+        self.command_folding.valid_line_counts = 0..0;
+    }
+
+    fn rebuild_fold_ranges(&mut self, total: usize) -> bool {
+        let folding = &mut self.command_folding;
+        let mut retained = HashSet::with_capacity(folding.collapsed.len());
+        let mut ranges = Vec::with_capacity(folding.collapsed.len());
+        // Scrolling and appending lines cannot change eligibility until an output
+        // boundary crosses the end of the buffer. Zero denotes unavailable actions.
+        let mut valid = 0..usize::MAX;
+        for mark in &self.command_marks {
+            if mark.stale
+                || mark.command_line_clipped
+                || !folding.collapsed.contains(&mark.command_id)
+            {
+                continue;
             }
-            self.command_folding.search = None;
-            self.command_folding.ranges.clear();
-            self.command_folding.snapshot = None;
-            return;
-        }
-        if self.command_folding.collapsed.is_empty() {
-            if !self.command_folding.ranges.is_empty() {
-                self.smooth_scroll_snapshot_cache = None;
-                self.command_marks_render_cache_dirty = true;
+            retained.insert(mark.command_id.as_str());
+            let Some(lines) = crate::terminal_view::command_mark_foldable_range(mark, usize::MAX)
+            else {
+                continue;
+            };
+            if lines.end > total {
+                valid.end = valid.end.min(lines.end);
+                continue;
             }
-            self.command_folding.search = None;
-            self.command_folding.ranges.clear();
-            self.command_folding.snapshot = None;
-            return;
+            valid.start = valid.start.max(lines.end);
+            ranges.push(FoldedOutput {
+                command_id: mark.command_id.clone(),
+                lines,
+            });
         }
-        let mut ranges = self
-            .command_marks
-            .iter()
-            .filter_map(|mark| {
-                self.command_folding
-                    .collapsed
-                    .contains(&mark.command_id)
-                    .then(|| {
-                        self.foldable_output(mark).map(|lines| FoldedOutput {
-                            command_id: mark.command_id.clone(),
-                            lines,
-                        })
-                    })
-                    .flatten()
-            })
-            .collect::<Vec<_>>();
+        folding.valid_line_counts = valid;
+        folding
+            .collapsed
+            .retain(|id| retained.contains(id.as_str()));
+        folding
+            .fold_epochs
+            .retain(|id, _| folding.collapsed.contains(id));
+
         ranges.sort_by_key(|fold| (fold.lines.start, std::cmp::Reverse(fold.lines.end)));
         let mut end = 0;
         ranges.retain(|fold| {
@@ -290,16 +293,41 @@ impl TerminalPane {
             end = fold.lines.end;
             true
         });
-        self.command_folding.collapsed.retain(|id| {
-            self.command_marks
-                .iter()
-                .any(|mark| &mark.command_id == id && !mark.stale && !mark.command_line_clipped)
-        });
-        let collapsed = &self.command_folding.collapsed;
-        self.command_folding
-            .fold_epochs
-            .retain(|id, _| collapsed.contains(id));
-        if self.command_folding.ranges == ranges
+        if folding.ranges == ranges {
+            return false;
+        }
+        folding.ranges = ranges;
+        folding.search = None;
+        self.smooth_scroll_snapshot_cache = None;
+        self.command_marks_render_cache_dirty = true;
+        true
+    }
+
+    pub(super) fn refresh_command_folding(&mut self) {
+        if !self.preferences.command_folding_enabled {
+            return;
+        }
+        if self.command_reflow_pending
+            || self.long_line_view_enabled()
+            || self.command_folding.collapsed.is_empty()
+        {
+            if !self.command_folding.ranges.is_empty() {
+                self.smooth_scroll_snapshot_cache = None;
+                self.command_marks_render_cache_dirty = true;
+            }
+            self.command_folding.valid_line_counts = 0..0;
+            self.command_folding.ranges.clear();
+            self.command_folding.release_snapshot();
+            return;
+        }
+        let total = if self.command_actions_available(self.render_mode) {
+            self.snapshot.scrollback_lines + self.snapshot.rows
+        } else {
+            0
+        };
+        let changed = !self.command_folding.valid_line_counts.contains(&total)
+            && self.rebuild_fold_ranges(total);
+        if !changed
             && self
                 .command_folding
                 .snapshot
@@ -308,12 +336,6 @@ impl TerminalPane {
         {
             return;
         }
-        if self.command_folding.ranges != ranges {
-            self.command_folding.search = None;
-            self.smooth_scroll_snapshot_cache = None;
-            self.command_marks_render_cache_dirty = true;
-        }
-        self.command_folding.ranges = ranges;
         self.command_folding.snapshot = if self.command_folding.ranges.is_empty() {
             None
         } else {
@@ -327,6 +349,7 @@ impl TerminalPane {
             // coherent original frame and refresh, rather than hiding unrelated rows.
             self.command_folding.search = None;
             self.command_folding.ranges.clear();
+            self.command_folding.valid_line_counts = 0..0;
             self.command_marks_render_cache_dirty = true;
             self.snapshot_dirty = true;
         }
@@ -672,6 +695,7 @@ impl TerminalPane {
         let mut anchor = self.displayed_absolute_line(0);
         let now = Instant::now();
         let was_collapsed = self.command_folding.collapsed.contains(id);
+        self.command_folding.valid_line_counts = 0..0;
         let current_rotation = self
             .command_folding
             .marker_rotations
@@ -770,22 +794,20 @@ impl TerminalPane {
 
     pub(super) fn expand_folds_for_search(&mut self, found: &TerminalSearchMatch) {
         let history = self.snapshot.scrollback_lines as i64;
-        self.command_folding.collapsed.retain(|id| {
-            !self.command_folding.ranges.iter().any(|fold| {
-                &fold.command_id == id && {
-                    let line = (history + i64::from(found.line)).max(0) as usize;
-                    fold.lines.contains(&line)
-                        || found.ranges.iter().any(|range| {
-                            fold.lines
-                                .contains(&((history + i64::from(range.line)).max(0) as usize))
-                        })
-                }
-            })
-        });
-        let collapsed = &self.command_folding.collapsed;
-        self.command_folding
-            .fold_epochs
-            .retain(|id, _| collapsed.contains(id));
+        let line = (history + i64::from(found.line)).max(0) as usize;
+        let folding = &mut self.command_folding;
+        for fold in &folding.ranges {
+            if fold.lines.contains(&line)
+                || found.ranges.iter().any(|range| {
+                    fold.lines
+                        .contains(&((history + i64::from(range.line)).max(0) as usize))
+                })
+            {
+                folding.collapsed.remove(&fold.command_id);
+                folding.fold_epochs.remove(&fold.command_id);
+                folding.valid_line_counts = 0..0;
+            }
+        }
         self.refresh_command_folding();
     }
 
@@ -988,6 +1010,17 @@ pub(super) mod tests {
                 pane.command_folding.marker_rotations["cmd-1"].to, 1.0,
                 "collapsing rotates square 0 -> 45deg"
             );
+
+            // A corrected boundary can arrive without a new screen generation.
+            let mut corrected = foldable_mark("cmd-1");
+            corrected.output_end = Some(TerminalCommandPosition { line: 6, column: 0 });
+            corrected.end_line = Some(6);
+            pane.handle_terminal_event(
+                TerminalEvent::CommandMark(TerminalCommandMarkEvent::Closed(corrected)),
+                cx,
+            );
+            pane.refresh_command_folding();
+            assert_eq!(pane.command_folding.visible_line(6), 2);
 
             pane.toggle_command_fold("cmd-1", cx);
             assert!(!pane.command_folding.collapsed.contains("cmd-1"));
