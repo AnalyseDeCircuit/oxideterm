@@ -661,10 +661,10 @@ impl<T: EventListener> Handler for Term<T> {
     }
 
     fn report_version(&mut self) {
-        let version = self.config.program_version.filter(|v| v.bytes().all(|b| b.is_ascii_graphic()));
+        let version = self.config.program_version.filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_graphic()));
         let text = match version {
             Some(v) => format!("\x1bP>|OxideTerm({v})\x1b\\"),
-            None => concat!("\x1bP>|OxideTerm Engine(", env!("CARGO_PKG_VERSION"), ")\x1b\\").to_owned(),
+            None => "\x1bP>|OxideTerm Engine\x1b\\".to_owned(),
         };
         self.send_dec_reply(text);
     }

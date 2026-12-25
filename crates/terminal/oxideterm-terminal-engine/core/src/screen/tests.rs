@@ -254,6 +254,12 @@ fn alternate_modes_separate_cursor_saves_from_buffer_clears() {
 
 #[test]
 fn terminal_queries_commit_only_at_st_and_report_current_state() {
+    for program_version in [None, Some(""), Some("bad\x1b\\version")] {
+        let config = Config { program_version, ..Config::default() };
+        let mut term = Term::new(config, &TermSize::new(80, 24), Replies::default());
+        crate::TerminalParser::new().advance(&mut term, b"\x1b[>q");
+        assert_eq!(*term.event_proxy.0.borrow(), ["\x1bP>|OxideTerm Engine\x1b\\"]);
+    }
     let config = Config { program_version: Some("2.3.4"), ..Config::default() };
     let mut term = Term::new(config, &TermSize::new(80, 24), Replies::default());
     let mut parser = ansi::Processor::<ansi::StdSyncHandler>::new();
