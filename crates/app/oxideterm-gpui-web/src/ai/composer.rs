@@ -192,28 +192,20 @@ impl Composer {
             .update(cx, |e, cx| e.marked_text_range(w, cx).is_some())
         {
             // An IME confirmation must neither insert a newline nor submit the draft.
-            if matches!(key.key.as_str(), "enter" | "escape") {
+            if submit || matches!(key.key.as_str(), "enter" | "escape") {
                 cx.stop_propagation();
             }
             return;
         }
-        let action = match self.kind {
-            AiEditorKind::Composer => ai_chat_prompt_key_action(key, submit, false, false),
-            AiEditorKind::MessageEdit if !key.modifiers.platform => match key.key.as_str() {
-                "escape" => {
-                    self.state
-                        .update(cx, |state, cx| state.cancel_message_edit(cx));
-                    cx.stop_propagation();
-                    w.prevent_default();
-                    return;
-                }
-                "enter" if key.modifiers.shift => Some(AiChatPromptKeyAction::Newline),
-                "enter" => Some(AiChatPromptKeyAction::Submit),
-                _ => None,
-            },
-            _ => None,
-        };
-        match action {
+        if self.kind == AiEditorKind::MessageEdit && !key.modifiers.platform && key.key == "escape"
+        {
+            self.state
+                .update(cx, |state, cx| state.cancel_message_edit(cx));
+            cx.stop_propagation();
+            w.prevent_default();
+            return;
+        }
+        match ai_chat_prompt_key_action(key, submit, false, false) {
             Some(AiChatPromptKeyAction::Newline) => {
                 self.editor.update(cx, |e, cx| e.insert_text("\n", cx))
             }

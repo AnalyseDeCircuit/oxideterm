@@ -1925,10 +1925,7 @@ impl WorkspaceApp {
             return;
         }
 
-        if self.ai_sidebar_visible()
-            && (self.ai.state.read(cx).chat_ui().input_focused
-                || self.ai.state.read(cx).model_selector_search_focused())
-        {
+        if self.ai_sidebar_visible() && self.ai.state.read(cx).sidebar_keyboard_target_focused() {
             let _ = self.handle_ai_sidebar_key(event, cx);
             return;
         }

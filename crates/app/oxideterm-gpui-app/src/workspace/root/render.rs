@@ -839,6 +839,21 @@ impl WorkspaceApp {
             } else if this.handle_transient_workspace_overlay_escape(event, window, cx) {
                 window.prevent_default();
                 cx.stop_propagation();
+            } else if matches!(
+                active_ime_target,
+                Some(WorkspaceImeTarget::AiChatInput | WorkspaceImeTarget::AiMessageEdit)
+            ) && (matches!(event.keystroke.key.as_str(), "enter" | "tab" | "escape")
+                || crate::keybindings::keystroke_matches_action(
+                    &event.keystroke,
+                    "terminal.aiSubmit",
+                    &this.settings_store.settings().keybindings.overrides,
+                ))
+            {
+                // The focused prompt owns these keys before the underlying
+                // SFTP or file manager tab can open a selected file.
+                let _ = this.handle_ai_sidebar_key(event, cx);
+                window.prevent_default();
+                cx.stop_propagation();
             } else if event.keystroke.key == "escape"
                 && this.rails.overlay().is_some()
                 && !this.ai.state.read(cx).sidebar_keyboard_target_focused()

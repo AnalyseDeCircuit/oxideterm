@@ -40,7 +40,7 @@ impl AiWorkspaceEntity {
         let has_response = !panel.response.trim().is_empty();
         match keystroke.key.as_str() {
             "escape" => Close,
-            "enter" if composing => Handled,
+            _ if composing && (submit || insert) => Handled,
             _ if submit && !panel.loading => {
                 if has_response {
                     Execute
