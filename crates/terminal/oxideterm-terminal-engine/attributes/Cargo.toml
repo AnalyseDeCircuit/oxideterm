@@ -10,7 +10,7 @@ publish = false
 
 [features]
 default = ["std"]
-std = ["dep:log"]
+std = ["dep:log", "serde?/std", "serde?/rc"]
 serde = ["dep:serde"]
 
 [dependencies]

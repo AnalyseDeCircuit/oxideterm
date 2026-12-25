@@ -17,6 +17,7 @@ bitflags! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
     pub struct Flags: u16 {
+        const MULTI_SPACER              = 1 << 15;
         const INVERSE                   = 0b0000_0000_0000_0001;
         const BOLD                      = 0b0000_0000_0000_0010;
         const ITALIC                    = 0b0000_0000_0000_0100;
@@ -131,6 +132,8 @@ impl ResetDiscriminant<Color> for Cell {
 #[derive(Default, Debug, Clone, Eq, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct CellExtra {
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub(crate) sized: Option<crate::attributes::SizedCell>,
     #[cfg_attr(feature = "serde", serde(default))]
     pub(crate) effects: u8,
     pub(crate) zerowidth: Vec<char>,
@@ -276,7 +279,9 @@ impl GridCell for Cell {
                     | Flags::WIDE_CHAR_SPACER
                     | Flags::LEADING_WIDE_CHAR_SPACER,
             )
-            && self.extra.as_ref().is_none_or(|extra| extra.effects == 0 && extra.zerowidth.is_empty())
+            && self.extra.as_ref().is_none_or(|extra| {
+                extra.sized.is_none() && extra.effects == 0 && extra.zerowidth.is_empty()
+            })
     }
 
     #[inline]
@@ -324,7 +329,9 @@ impl LineLength for grid::Row<Cell> {
 
         for (index, cell) in self.iter().rev().enumerate() {
             if cell.c != ' '
-                || cell.extra.as_ref().is_some_and(|extra| extra.effects != 0 || !extra.zerowidth.is_empty())
+                || cell.extra.as_ref().is_some_and(|extra| {
+                    extra.sized.is_some() || extra.effects != 0 || !extra.zerowidth.is_empty()
+                })
             {
                 length = Column(self.len() - index);
                 break;

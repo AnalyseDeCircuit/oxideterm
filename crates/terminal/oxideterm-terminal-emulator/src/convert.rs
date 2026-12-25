@@ -779,6 +779,11 @@ fn visit_styled_cells<'a>(
                 ));
             }
         }
+        if let Some(sized) = cell.sized()
+            && !cell.flags.contains(Flags::HIDDEN)
+        {
+            snapshot_cell.set_sized(sized.clone());
+        }
         emit(snapshot_cell);
     }
     wrapped

@@ -213,6 +213,21 @@ where
 
     #[inline]
     fn osc_dispatch(&mut self, params: &[&[u8]], bell_terminated: bool) {
+        if let [b"66", meta, raw] = params {
+            if raw.len() <= 4096
+                && let Ok(text) = std::str::from_utf8(raw)
+                && !text.chars().any(char::is_control)
+            {
+                self.handler.sized_text(meta, text);
+                if self.observer.enabled() {
+                    self.observer.text(text, text.is_ascii());
+                }
+                if let Some(ch) = text.chars().next_back() {
+                    self.state.preceding_char = Some(ch);
+                }
+            }
+            return;
+        }
         osc::dispatch(self.handler, params, bell_terminated);
     }
 

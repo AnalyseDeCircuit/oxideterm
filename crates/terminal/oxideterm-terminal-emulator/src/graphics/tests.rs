@@ -279,6 +279,48 @@ fn device_queries_survive_graphics_framing_without_becoming_images() {
 }
 
 #[test]
+fn sized_text_survives_split_input_and_reserves_lower_rows_without_duplicate_search_hits() {
+    let size = TerminalSize {
+        cols: 12,
+        rows: 5,
+        cell_width: 8,
+        cell_height: 16,
+    };
+    let mut term = crate::TerminalEmulator::new(size, GraphicsOptions::default());
+    for part in b"\x1b]66;s=2:w=2:n=1:d=2:v=2:h=1;A;B\x1b\\Z".chunks(2) {
+        let _ = term.feed_bytes(part);
+    }
+    let before = term.snapshot();
+    assert_eq!(before.cursor_col, 5);
+    let block = before.lines[1].cells[0]
+        .extra()
+        .unwrap()
+        .sized
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        (block.text.as_ref(), block.cols, block.y, block.horizontal),
+        ("A;B", 4, 1, 1)
+    );
+    let hits = term.search_matches("A;B");
+    assert_eq!(hits.len(), 1);
+    assert_eq!((hits[0].start_col, hits[0].end_col), (0, 4));
+    let _ = term.feed_bytes(b"\x1b[2;1HX");
+    let next = term.incremental_snapshot(&before);
+    assert_eq!(next.lines[1].cells[4].ch, 'X');
+    let _ = term.feed_bytes(b"\x1b[1;3H\x1b[X");
+    let cleared = term.incremental_snapshot(&next);
+    for row in &cleared.lines[..2] {
+        assert!(
+            row.cells[..4]
+                .iter()
+                .all(|c| c.ch == ' ' && c.extra().is_none())
+        );
+    }
+    assert_eq!(cleared.lines[0].cells[4].ch, 'Z');
+}
+
+#[test]
 fn kitty_synchronized_redraw_commits_pixels_at_the_frame_cursor() {
     let size = TerminalSize {
         cols: 20,

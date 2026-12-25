@@ -1,6 +1,7 @@
 //! A transport-independent terminal grid, parser, and snapshot renderer.
 
 pub mod convert;
+pub use oxideterm_terminal_engine::attributes::SizedCell;
 pub use oxideterm_terminal_engine::clear_terminal_buffer;
 mod emulator;
 pub mod graphics;

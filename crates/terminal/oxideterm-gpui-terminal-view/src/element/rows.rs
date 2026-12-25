@@ -90,6 +90,34 @@ impl<H: 'static> TerminalElement<H> {
                 backgrounds.push(rect);
             }
 
+            if let Some(block) = cell.extra().and_then(|extra| extra.sized.as_ref()) {
+                if let Some(run) = current_run.take() {
+                    emit_run(run, &mut spare);
+                }
+                if block.x == 0 {
+                    let (fg, fg_key) = resolve_cell_foreground(cell, foreground, transition_colors);
+                    let style = CellTextRunStyleKey::for_cell(cell, fg, false, &self.metrics.font);
+                    emit_run(
+                        PendingTerminalRowTextRun {
+                            sized: Some(Box::new(block.clone())),
+                            effects: cell.style_origin.effects(),
+                            simple_han: false,
+                            col: paint_col,
+                            cells: block.cols as usize,
+                            text: block.text.to_string(),
+                            style: style.into_text_run(
+                                block.text.len(),
+                                &self.metrics.font,
+                                self.metrics.letter_spacing,
+                            ),
+                            custom_underline: None,
+                            transition_key: fg_key,
+                        },
+                        &mut spare,
+                    );
+                }
+                continue;
+            }
             if visual_line.is_some() {
                 continue;
             }
@@ -141,6 +169,7 @@ impl<H: 'static> TerminalElement<H> {
                     }
                     emit_run(
                         PendingTerminalRowTextRun {
+                            sized: None,
                             effects: cell.style_origin.effects(),
                             col: col_index,
                             simple_han: false,
@@ -208,6 +237,7 @@ impl<H: 'static> TerminalElement<H> {
                     && cell.style_origin.effects() == 0;
                 current_run_style_key = Some(style_key);
                 current_run = Some(PendingTerminalRowTextRun {
+                    sized: None,
                     effects: cell.style_origin.effects(),
                     col: col_index,
                     simple_han,
@@ -593,6 +623,9 @@ fn push_visual_text_runs(
         let Some(cell) = row.cells.get(cluster.logical_col) else {
             continue;
         };
+        if cell.extra().is_some_and(|e| e.sized.is_some()) {
+            continue;
+        }
         if (cell.ch == ' ' && cell.zerowidth().is_empty() && cell.style_origin.effects() & 12 == 0)
             || cell.ch == '\u{10eeee}'
         {
@@ -635,6 +668,7 @@ fn push_visual_text_runs(
                 emit_run(run);
             }
             emit_run(PendingTerminalRowTextRun {
+                sized: None,
                 effects: cell.style_origin.effects(),
                 col: cluster.visual_col,
                 simple_han: false,
@@ -672,6 +706,7 @@ fn push_visual_text_runs(
             emit_run(run);
         }
         let run = PendingTerminalRowTextRun {
+            sized: None,
             effects: cell.style_origin.effects(),
             col: cluster.visual_col,
             simple_han,

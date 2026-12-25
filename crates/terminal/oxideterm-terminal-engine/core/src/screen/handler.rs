@@ -112,7 +112,9 @@ impl<T: EventListener> Term<T> {
 
     #[inline]
     fn can_scroll_records(&self) -> bool {
-        !self.partial_width() && self.grid.cursor.charsets[self.active_charset] == StandardCharset::Ascii
+        !self.partial_width()
+            && !self.has_sizing()
+            && self.grid.cursor.charsets[self.active_charset] == StandardCharset::Ascii
             && self.pending_grapheme_prepend.is_empty()
             && !self.graphics_events.as_ref().is_some_and(|e| {
                 e.has_fixed_sixel(self.mode.contains(TermMode::ALT_SCREEN))
@@ -159,7 +161,11 @@ impl<T: EventListener> Handler for Term<T> {
         let mapped = self.grid.cursor.charsets[self.active_charset].map(c);
         let width = mapped.width().unwrap_or(0);
         let columns = self.columns();
-        if count <= 1 || self.partial_width() || !(1..=2).contains(&width) || width > columns
+        if count <= 1
+            || self.partial_width()
+            || self.has_sizing()
+            || !(1..=2).contains(&width)
+            || width > columns
             || mapped == '\u{10eeee}'
             || !self.mode.contains(TermMode::LINE_WRAP)
             || self.mode.contains(TermMode::INSERT)
@@ -208,7 +214,7 @@ impl<T: EventListener> Handler for Term<T> {
 
     /// Write printable text without splitting UTF-8 or losing terminal cell boundaries.
     fn input_text(&mut self, text: &str) {
-        if self.partial_width() {
+        if self.partial_width() || self.has_sizing() {
             text.chars().for_each(|c| self.input(c));
         } else if text.is_ascii() {
             self.input_ascii(text);
@@ -221,7 +227,9 @@ impl<T: EventListener> Handler for Term<T> {
     fn input_ascii(&mut self, text: &str) {
         debug_assert!(text.is_ascii());
         let active_charset = self.grid.cursor.charsets[self.active_charset];
-        if self.partial_width() || !self.pending_grapheme_prepend.is_empty()
+        if self.partial_width()
+            || self.has_sizing()
+            || !self.pending_grapheme_prepend.is_empty()
             || !self.mode.contains(TermMode::LINE_WRAP)
             || self.mode.contains(TermMode::INSERT)
             || self.grid.cursor.template.flags.intersects(
@@ -378,6 +386,9 @@ impl<T: EventListener> Handler for Term<T> {
 
     #[inline]
     fn insert_blank(&mut self, count: usize) {
+        if self.has_sizing() {
+            self.edit_sizing(count, true);
+        }
         self.clear_grapheme_state();
         let cursor = &self.grid.cursor;
         let bg = cursor.template.bg;
@@ -770,6 +781,14 @@ impl<T: EventListener> Handler for Term<T> {
 
     #[inline]
     fn erase_chars(&mut self, count: usize) {
+        if self.has_sizing() {
+            let p = self.grid.cursor.point;
+            self.erase_sized(
+                p.line,
+                p.column.0,
+                p.column.0.saturating_add(count).min(self.write_limit()),
+            );
+        }
         self.clear_grapheme_state();
         let cursor = &self.grid.cursor;
 
@@ -787,6 +806,9 @@ impl<T: EventListener> Handler for Term<T> {
 
     #[inline]
     fn delete_chars(&mut self, count: usize) {
+        if self.has_sizing() {
+            self.edit_sizing(count, false);
+        }
         self.clear_grapheme_state();
         let columns = self.write_limit();
         let cursor = &self.grid.cursor;
@@ -898,6 +920,9 @@ impl<T: EventListener> Handler for Term<T> {
             ansi::LineClearMode::All => (Column(0), Column(self.columns())),
         };
 
+        if self.has_sizing() {
+            self.erase_sized(point.line, left.0, right.0);
+        }
         let (left, right) = self.wide_bounds(point.line, left.0, right.0);
         self.damage.damage_line(point.line.0 as usize, left, right - 1);
         self.erase_sixel(point.line.0, point.line.0 + 1, left, right);
@@ -998,6 +1023,17 @@ impl<T: EventListener> Handler for Term<T> {
 
     #[inline]
     fn clear_screen(&mut self, mode: ansi::ClearMode) {
+        if self.has_sizing() {
+            let p = self.grid.cursor.point;
+            match mode {
+                ansi::ClearMode::Above => self.erase_sized(p.line, 0, p.column.0 + 1),
+                ansi::ClearMode::Below => self.erase_sized(p.line, p.column.0, self.columns()),
+                ansi::ClearMode::All => {
+                    self.sized_bottom[usize::from(self.mode.contains(TermMode::ALT_SCREEN))] = 0
+                }
+                _ => (),
+            }
+        }
         self.clear_grapheme_state();
         trace!("Clearing screen: {mode:?}");
         // A saved-lines command invalidates shell coordinates even on an empty grid.
@@ -1134,6 +1170,7 @@ impl<T: EventListener> Handler for Term<T> {
     /// Reset all important fields in the term struct.
     #[inline]
     fn reset_state(&mut self) {
+        self.sized_bottom = [0; 2];
         self.pending_notifications.clear();
         self.mouse_shapes = Default::default();
         self.record_graphics_change(graphics::GraphicsGridChange::Reset);
@@ -1202,6 +1239,10 @@ impl<T: EventListener> Handler for Term<T> {
         }
         self.last_notification = Some(web_time::Instant::now());
         self.event_proxy.send_event(Event::Notification(when));
+    }
+
+    fn sized_text(&mut self, metadata: &[u8], text: &str) {
+        self.write_sized(metadata, text);
     }
 
     fn set_mouse_cursor_icon(&mut self, icon: crate::ansi::CursorIcon) {

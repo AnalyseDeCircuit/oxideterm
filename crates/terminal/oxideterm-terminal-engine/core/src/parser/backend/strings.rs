@@ -72,7 +72,12 @@ impl Osc {
         };
         let mut start = 0;
         let mut fields = ArrayVec::<&[u8], FIELD_LIMIT>::new();
-        for &end in &self.ends {
+        let ends = if payload.starts_with(b"66;") {
+            &self.ends[..self.ends.len().min(2)]
+        } else {
+            &self.ends[..]
+        };
+        for &end in ends {
             fields.push(&payload[start..end]);
             start = end + 1;
         }
@@ -113,6 +118,18 @@ impl ByteParser {
         }
     }
 
+    pub(super) fn finish_osc_escape(&mut self, sink: &mut impl EventSink, bytes: &[u8]) -> usize {
+        if bytes[0] == b'\\' {
+            self.osc.dispatch(sink, &[], false);
+            self.state = State::Ground;
+            1
+        } else {
+            self.osc.reset();
+            self.start_escape();
+            self.escape(sink, bytes)
+        }
+    }
+
     pub(super) fn osc_bytes(&mut self, sink: &mut impl EventSink, bytes: &[u8]) -> usize {
         let mut start = 0;
         let mut i = 0;
@@ -134,6 +151,29 @@ impl ByteParser {
                     let _ = self.osc.ends.try_push(self.osc.raw.len() + (i - start));
                 },
                 Some(&byte @ (0x07 | 0x18 | 0x1a | 0x1b)) => {
+                    // Do not apply a pending write, program report or multicell until ST.
+                    if byte != 7 {
+                        let mut prefix = [0u8; 5];
+                        for (to, from) in prefix
+                            .iter_mut()
+                            .zip(self.osc.raw.iter().chain(&bytes[start..i]))
+                        {
+                            *to = *from;
+                        }
+                        if matches!(&prefix, b"5522;" | b"7577;" | b"7501;" | b"3008;")
+                            || prefix.starts_with(b"66;")
+                            || prefix.starts_with(b"9;4;")
+                        {
+                            if byte == 0x1b {
+                                self.osc.append(&bytes[start..i]);
+                                self.state = State::OscEscape;
+                            } else {
+                                self.osc.reset();
+                                self.cancel_or_escape(sink, byte);
+                            }
+                            return i + 1;
+                        }
+                    }
                     self.osc.dispatch(sink, &bytes[start..i], byte == 0x07);
                     if byte == 0x07 {
                         self.state = State::Ground;

@@ -141,16 +141,17 @@ pub fn append_grid_line_text<'a>(
     cell_map: &mut Vec<(i32, usize, usize)>,
 ) {
     for (col, cell) in cells.take(max_cols).enumerate() {
-        if cell
-            .flags
-            .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
-        {
+        if cell.flags.intersects(
+            Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER | Flags::MULTI_SPACER,
+        ) {
             continue;
         }
 
         text.push(if cell.c == '\0' { ' ' } else { cell.c });
         let end_col = (col
-            + if cell.flags.contains(Flags::WIDE_CHAR) {
+            + if let Some(block) = cell.sized() {
+                block.cols as usize
+            } else if cell.flags.contains(Flags::WIDE_CHAR) {
                 2
             } else {
                 1

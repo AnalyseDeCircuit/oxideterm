@@ -335,10 +335,9 @@ fn capture_window<T: EventListener>(
                 Vec::new()
             };
             for (col, cell) in row.iter().enumerate().take(snapshot.cols) {
-                if cell
-                    .flags
-                    .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
-                {
+                if cell.flags.intersects(
+                    Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER | Flags::MULTI_SPACER,
+                ) {
                     continue;
                 }
                 let mut append = |ch: char| {

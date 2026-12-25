@@ -34,6 +34,7 @@ pub mod search;
 mod batch;
 pub mod damage;
 mod handler;
+mod sizing;
 mod reports;
 mod input;
 #[cfg(test)]
@@ -173,6 +174,7 @@ pub struct BatchStats {
 
 pub struct Term<T> {
     cell_pixels: (u16, u16),
+    sized_bottom: [usize; 2],
     #[cfg(feature = "bench")]
     pub batch_stats: BatchStats,
 
@@ -471,6 +473,7 @@ impl<T> Term<T> {
             horizontal: 0..num_cols,
             mouse_shapes: Default::default(),
             cell_pixels: dimensions.cell_pixels(),
+            sized_bottom: [0; 2],
             last_notification: None,
             pending_notifications: Vec::new(),
             event_proxy,
@@ -735,7 +738,9 @@ impl<T> Term<T> {
                 tab_mode = true;
             }
 
-            if !cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+            if !cell.flags.intersects(
+                Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER | Flags::MULTI_SPACER,
+            ) {
                 // Push cells primary character.
                 text.push(cell.c);
 
@@ -951,6 +956,9 @@ impl<T> Term<T> {
 
         // Resize damage information.
         self.damage.resize(num_cols, num_lines);
+        if self.sized_bottom.iter().any(|n| *n > 0) {
+            self.repair_sizing();
+        }
         self.report_geometry();
     }
 
@@ -1026,6 +1034,7 @@ impl<T> Term<T> {
     /// Expects origin to be in scroll range.
     #[inline]
     fn scroll_down_relative(&mut self, origin: Line, mut lines: usize) where T: EventListener {
+        if self.has_sizing(){self.scroll_sizing(origin,lines,true);}
         self.clear_grapheme_state();
         trace!("Scrolling down relative: origin={origin}, lines={lines}");
 
@@ -1060,6 +1069,7 @@ impl<T> Term<T> {
     /// Expects origin to be in scroll range.
     #[inline]
     fn scroll_up_relative(&mut self, origin: Line, mut lines: usize) where T: EventListener {
+        if self.has_sizing(){self.scroll_sizing(origin,lines,false);}
         self.clear_grapheme_state();
         trace!("Scrolling up relative: origin={origin}, lines={lines}");
         if self.partial_width() {

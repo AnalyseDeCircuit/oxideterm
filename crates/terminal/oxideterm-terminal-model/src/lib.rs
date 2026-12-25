@@ -63,6 +63,7 @@ impl std::ops::DerefMut for TerminalCell {
 /// Heap-backed metadata omitted from the common single-codepoint, non-hyperlink cell.
 #[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
 pub struct TerminalCellExtra {
+    pub sized: Option<oxideterm_terminal_attributes::SizedCell>,
     zerowidth: String,
     hyperlink: Option<String>,
     underline_color: Option<TerminalColor>,
@@ -123,6 +124,7 @@ impl TerminalCell {
             self.0 = CellStorage::Inline(**self);
         } else {
             self.set_shared_extra(Arc::new(TerminalCellExtra {
+                sized: None,
                 zerowidth,
                 hyperlink,
                 underline_color,
@@ -146,6 +148,10 @@ impl TerminalCell {
                 }
             }
         }
+    }
+
+    pub fn set_sized(&mut self, sized: oxideterm_terminal_attributes::SizedCell) {
+        self.update_extra(|extra| extra.sized = Some(sized));
     }
 
     pub fn set_zerowidth(&mut self, zerowidth: String) {
@@ -415,6 +421,7 @@ fn has_content(cell: &TerminalCell) -> bool {
         || cell.style_origin.foreground_explicit()
         || cell.style_origin.background_explicit()
         || cell.style_origin.effects() != 0
+        || cell.extra().is_some_and(|e| e.sized.is_some())
         || cell.attrs != Default::default()
         || cell.hyperlink().is_some()
 }

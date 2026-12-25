@@ -657,6 +657,9 @@ pub struct CellRef<'a> {
 }
 
 impl<'a> CellRef<'a> {
+    pub fn sized(&self) -> Option<&'a crate::attributes::SizedCell> {
+        self.extra.and_then(|extra| extra.sized.as_ref())
+    }
     pub fn effects(&self) -> u8 {
         self.extra.map_or(0, |extra| extra.effects)
     }
@@ -758,7 +761,9 @@ impl CellView<Cell> for CellRef<'_> {
                     | Flags::WIDE_CHAR_SPACER
                     | Flags::LEADING_WIDE_CHAR_SPACER,
             )
-            && self.extra.map(|extra| extra.zerowidth.is_empty()) != Some(false)
+            && self.extra.is_none_or(|extra| {
+                extra.sized.is_none() && extra.effects == 0 && extra.zerowidth.is_empty()
+            })
     }
     #[inline]
     fn into_owned(self) -> Cell {

@@ -1383,6 +1383,46 @@ pub(super) fn paint_cached_text_runs_in_layer<'a>(
             )
         });
         let mut paint = |window: &mut Window| {
+            if let Some(block) = &run.sized {
+                // Each row clips its own slice. Scrolling the anchor into history
+                // cannot orphan or double-paint the bottom of a tall glyph.
+                let slice = grid_span_bounds(origin, metrics, row, run.col, run.cells, window);
+                let scale = f32::from(block.scale);
+                let fraction = if block.numerator != 0 && block.denominator != 0 {
+                    f32::from(block.numerator) / f32::from(block.denominator)
+                } else {
+                    1.
+                };
+                let mut style = run.style.clone();
+                style.color = live_color;
+                let font_size = metrics.font_size * (scale * fraction);
+                prepare_terminal_cjk(&run.text, &style.font, cx);
+                let shaped =
+                    window
+                        .text_system()
+                        .shape_line(run.text.clone(), font_size, &[style], None);
+                let align = |value| match value {
+                    1 => 1.,
+                    2 => 0.5,
+                    _ => 0.,
+                };
+                let height = metrics.line_height * scale;
+                let x = slice.origin.x
+                    + (slice.size.width - shaped.width()).max(px(0.)) * align(block.horizontal);
+                let y = slice.origin.y - metrics.line_height * f32::from(block.y)
+                    + height * ((1. - fraction) * align(block.vertical));
+                window.with_content_mask(Some(gpui::ContentMask { bounds: slice }), |window| {
+                    let _ = shaped.paint(
+                        point(x, y),
+                        height * fraction,
+                        TextAlign::Left,
+                        None,
+                        window,
+                        cx,
+                    );
+                });
+                return;
+            }
             if run.effects & 12 != 0 {
                 let mut bounds = grid_span_bounds(origin, metrics, row, run.col, run.cells, window);
                 if run.effects & 8 != 0 {

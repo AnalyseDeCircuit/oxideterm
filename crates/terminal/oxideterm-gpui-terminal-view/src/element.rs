@@ -373,6 +373,7 @@ struct TerminalRowRect {
 
 #[derive(Clone)]
 struct TerminalRowTextRun {
+    sized: Option<Box<oxideterm_terminal_emulator::SizedCell>>,
     effects: u8,
     col: usize,
     text: SharedString,
@@ -385,6 +386,7 @@ struct TerminalRowTextRun {
 }
 
 struct PendingTerminalRowTextRun {
+    sized: Option<Box<oxideterm_terminal_emulator::SizedCell>>,
     effects: u8,
     simple_han: bool,
     col: usize,
@@ -447,6 +449,7 @@ impl PendingTerminalRowTextRun {
             SharedString::from(self.text)
         };
         TerminalRowTextRun {
+            sized: self.sized,
             effects: self.effects,
             col: self.col,
             text,

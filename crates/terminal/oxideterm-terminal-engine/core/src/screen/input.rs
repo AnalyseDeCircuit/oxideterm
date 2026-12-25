@@ -62,6 +62,9 @@ impl<T: EventListener> Term<T> {
             self.wrapline();
         }
 
+        if self.has_sizing() && !self.place_sized(width, 1) {
+            return;
+        }
         let columns = self.write_limit();
         self.insert_evicted_tail = None;
         if self.mode.contains(TermMode::INSERT) && self.grid.cursor.point.column + width < columns {
@@ -441,6 +444,7 @@ impl<T: EventListener> Term<T> {
 
             // Put zerowidth characters over first fullwidth character cell.
             let line = self.grid.cursor.point.line;
+            if self.has_sizing() && self.combine_sized(line,column,mapped) {return;}
             if self.grid[line].cell(column).flags.contains(Flags::WIDE_CHAR_SPACER) {
                 column.0 = column.saturating_sub(1);
             }

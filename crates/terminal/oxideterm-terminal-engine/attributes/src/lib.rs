@@ -10,6 +10,22 @@ use core::str::FromStr;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
+/// Coordinates of one cell inside an OSC 66 block. Text is shared across its rows.
+#[cfg(feature = "std")]
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct SizedCell {
+    pub text: std::sync::Arc<str>,
+    pub x: u8,
+    pub y: u8,
+    pub cols: u8,
+    pub scale: u8,
+    pub numerator: u8,
+    pub denominator: u8,
+    pub horizontal: u8,
+    pub vertical: u8,
+}
+
 #[derive(Debug, Eq, PartialEq, Copy, Clone, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct Rgb {

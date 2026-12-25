@@ -100,10 +100,9 @@ pub fn extract_grid_text_from_term<T: EventListener>(
         let mut keep = text.len();
         let mut excess_padding = false;
         for cell in row.iter().take(to).skip(from) {
-            if cell
-                .flags
-                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
-            {
+            if cell.flags.intersects(
+                Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER | Flags::MULTI_SPACER,
+            ) {
                 continue;
             }
             let base = if cell.c == '\0' { ' ' } else { cell.c };

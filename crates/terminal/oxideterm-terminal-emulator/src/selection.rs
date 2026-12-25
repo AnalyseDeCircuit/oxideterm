@@ -219,10 +219,9 @@ impl DamagedRow {
             let previous_cell = previous_row.cells.get(col);
             // Wide-glyph spacers are layout state; only treat them as unchanged when the
             // previous snapshot cell at this column was already a layout spacer.
-            if cells[col]
-                .flags()
-                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
-            {
+            if cells[col].flags().intersects(
+                Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER | Flags::MULTI_SPACER,
+            ) {
                 let was_trailing_spacer = col > 0
                     && previous_row
                         .cells
