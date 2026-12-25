@@ -13,6 +13,10 @@ pub const COMMAND_BAR_BORDER_ALPHA: u32 = 0xb3;
 pub const TERMINAL_COMMAND_CONTEXT_CHIP_MAX_WIDTH: f32 = 260.0; // Keep context chips compact beside command-bar actions.
 pub const TERMINAL_COMMAND_PROJECT_CHIP_MAX_WIDTH: f32 = 240.0; // Project labels are shorter than cwd/git labels in Tauri.
 pub const TERMINAL_COMMAND_TOOLBAR_HEIGHT: f32 = 32.0;
+/// Consistent vertical gap between the 32px terminal command bar and popovers anchored above it.
+pub const TERMINAL_COMMAND_BAR_POPOVER_GAP: f32 = 4.0;
+pub const TERMINAL_COMMAND_BAR_POPOVER_BOTTOM: f32 =
+    TERMINAL_COMMAND_TOOLBAR_HEIGHT + TERMINAL_COMMAND_BAR_POPOVER_GAP;
 pub(crate) fn icon(glyph: LucideIcon, size: f32, color: Rgba) -> AnyElement {
     svg()
         .path(glyph.path())
@@ -56,8 +60,11 @@ pub fn action_button<H: 'static>(
     } else {
         button.on_mouse_down(MouseButton::Left, cx.listener(listener))
     };
+    let aria_label = tooltip_title.clone();
     button
         .id(tooltip_id)
+        .role(gpui::Role::Button)
+        .aria_label(aria_label)
         .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
             hint(
                 this,

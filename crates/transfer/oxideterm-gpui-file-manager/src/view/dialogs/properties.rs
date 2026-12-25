@@ -278,9 +278,9 @@ impl FileManagerView {
             .text_color(rgb(self.tokens.ui.text));
         for (index, ch) in perms.chars().enumerate() {
             let color = match ch {
-                'r' => 0x34d399,
-                'w' => 0xfbbf24,
-                'x' => 0x38bdf8,
+                'r' => self.tokens.ui.success,
+                'w' => self.tokens.ui.warning,
+                'x' => self.tokens.ui.info,
                 _ => self.tokens.ui.text_muted,
             };
             row = row.child(div().text_color(rgb(color)).child(
@@ -319,20 +319,20 @@ impl FileManagerView {
                 .flex()
                 .items_center()
                 .gap(px(6.0))
-                .text_color(rgb(FILE_MANAGER_BLUE))
+                .text_color(rgb(theme.info))
                 .cursor_pointer()
                 .opacity(if loading { 0.5 } else { 1.0 })
                 .child(if loading {
                     self.render_loading_icon(
                         "file-manager-checksum-loading",
                         FILE_MANAGER_ICON_SM,
-                        rgb(FILE_MANAGER_BLUE),
+                        rgb(theme.info),
                     )
                 } else {
                     Self::render_lucide_icon(
                         LucideIcon::Hash,
                         FILE_MANAGER_ICON_SM,
-                        rgb(FILE_MANAGER_BLUE),
+                        rgb(theme.info),
                     )
                 })
                 .child(if loading {

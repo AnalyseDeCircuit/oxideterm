@@ -83,14 +83,14 @@ impl SftpDialogView {
         let status = if editor_saving {
             Some((self.i18n.t("sftp.preview.saving"), rgb(theme.text_muted)))
         } else if editor_dirty {
-            Some((self.i18n.t("sftp.preview.modified"), rgb(SFTP_YELLOW)))
+            Some((self.i18n.t("sftp.preview.modified"), rgb(theme.warning)))
         } else if let Some(atomic) = editor_last_atomic_write {
             let key = if atomic {
                 "sftp.preview.saved_atomic"
             } else {
                 "sftp.preview.saved_direct"
             };
-            Some((self.i18n.t(key), rgb(SFTP_GREEN)))
+            Some((self.i18n.t(key), rgb(theme.success)))
         } else {
             None
         };
@@ -167,6 +167,7 @@ impl SftpDialogView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ui = self.sftp_ui_metrics();
+        let theme = self.tokens.ui;
         let (save_error, network_error, retry_count) = {
             let sftp_view = self.sftp_view().read(cx);
             (
@@ -191,18 +192,18 @@ impl SftpDialogView {
                             .flex()
                             .items_center()
                             .gap(px(6.0))
-                            .text_color(rgb(SFTP_ORANGE))
+                            .text_color(rgb(theme.warning))
                             .child(render_lucide_icon(
                                 LucideIcon::WifiOff,
                                 ui.size(SFTP_ICON_MD),
-                                rgb(SFTP_ORANGE),
+                                rgb(theme.warning),
                             ))
                             .child(div().max_w(px(320.0)).truncate().child(
                                 self.render_selectable_text_scoped(
                                     "sftp-editor-save-error",
                                     (),
                                     message,
-                                    SFTP_ORANGE,
+                                    theme.warning,
                                     cx,
                                 ),
                             )),
@@ -216,9 +217,9 @@ impl SftpDialogView {
                             .items_center()
                             .gap(px(4.0))
                             .text_size(px(ui.text_xs))
-                            .text_color(rgb(SFTP_ORANGE))
+                            .text_color(rgb(theme.warning))
                             .hover(|style| {
-                                style.bg(rgba((SFTP_ORANGE << 8) | SFTP_EDITOR_RETRY_HOVER_ALPHA))
+                                style.bg(rgba((theme.warning << 8) | SFTP_EDITOR_RETRY_HOVER_ALPHA))
                             })
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -233,7 +234,7 @@ impl SftpDialogView {
                             .child(render_lucide_icon(
                                 LucideIcon::RefreshCcw,
                                 ui.size(SFTP_ICON_SM),
-                                rgb(SFTP_ORANGE),
+                                rgb(theme.warning),
                             ))
                             .child(label),
                     )
@@ -242,7 +243,7 @@ impl SftpDialogView {
             return div()
                 .max_w(px(360.0))
                 .truncate()
-                .text_color(rgb(SFTP_RED))
+                .text_color(rgb(theme.error))
                 .child(message)
                 .into_any_element();
         }

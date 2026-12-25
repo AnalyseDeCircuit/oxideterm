@@ -47,11 +47,6 @@ mod shell;
 const SFTP_ICON_SM: f32 = 12.0; // Tauri h-3 w-3
 const SFTP_ICON_MD: f32 = 14.0; // Tauri h-3.5 w-3.5
 const SFTP_PANEL_80_ALPHA: u32 = 0xcc; // Tauri bg-theme-bg-panel/80
-const SFTP_GREEN: u32 = 0x22c55e; // Tauri text-green-500
-const SFTP_YELLOW: u32 = 0xeab308; // Tauri text-yellow-500
-const SFTP_ORANGE: u32 = 0xfb923c; // Tauri text-orange-400
-const SFTP_RED: u32 = 0xf87171; // Tauri text-red-400
-const SFTP_DIALOG_SHADOW_ALPHA: u32 = 0x40; // Tauri shadow-lg-ish overlay shadow
 const SFTP_DIALOG_BORDER_SUBTLE_ALPHA: u32 = 0x99; // Tauri border-theme-border/60
 const SFTP_DIALOG_BORDER_HALF_ALPHA: u32 = 0x80; // Tauri border-theme-border/50
 const SFTP_DIALOG_DIVIDER_ALPHA: u32 = 0x66; // Tauri border-theme-border/40

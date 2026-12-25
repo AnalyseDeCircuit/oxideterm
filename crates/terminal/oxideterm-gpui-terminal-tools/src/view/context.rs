@@ -270,8 +270,8 @@ impl PanelView {
             )
             .gap(px(6.0))
             .absolute()
-            // The retired command input no longer adds a second row below the toolbar.
-            .bottom(px(TERMINAL_COMMAND_TOOLBAR_HEIGHT))
+            // Anchor cleanly above the 32px command bar with the shared popover gap.
+            .bottom(px(TERMINAL_COMMAND_BAR_POPOVER_BOTTOM))
             .left(px(left))
             .occlude()
             .text_size(px(12.0))

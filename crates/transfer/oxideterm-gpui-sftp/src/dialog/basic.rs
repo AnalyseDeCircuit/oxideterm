@@ -77,10 +77,10 @@ impl SftpDialogView {
                                                         .py(px(2.0))
                                                         .text_size(px(ui.text_small))
                                                         .bg(rgba(
-                                                            (SFTP_YELLOW << 8)
+                                                            (theme.warning << 8)
                                                                 | SFTP_READONLY_BADGE_BG_ALPHA,
                                                         ))
-                                                        .text_color(rgb(SFTP_YELLOW))
+                                                        .text_color(rgb(theme.warning))
                                                         .child(
                                                             self.i18n.t("sftp.dialogs.readOnly"),
                                                         ),

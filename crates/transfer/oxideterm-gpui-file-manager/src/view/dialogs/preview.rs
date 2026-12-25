@@ -43,6 +43,8 @@ fn render_file_manager_archive_row(
         .text_size(px(FILE_MANAGER_TEXT_XS))
         .child(
             div()
+                .flex_1()
+                .min_w(px(0.0))
                 .flex()
                 .items_center()
                 .gap(px(6.0))
@@ -59,6 +61,8 @@ fn render_file_manager_archive_row(
                 // closure does not retain WorkspaceApp through selection state.
                 .child(
                     div()
+                        .min_w(px(0.0))
+                        .flex_1()
                         .truncate()
                         .text_color(rgb(text_color))
                         .child(entry.name.clone()),
@@ -67,7 +71,9 @@ fn render_file_manager_archive_row(
         .child(
             div()
                 .w(px(104.0))
+                .flex_none()
                 .text_align(gpui::TextAlign::Right)
+                .font_features(oxideterm_gpui_ui::tabular_nums_features())
                 .text_color(rgb(muted_text_color))
                 .child(if entry.is_dir {
                     "-".to_string()
@@ -78,7 +84,9 @@ fn render_file_manager_archive_row(
         .child(
             div()
                 .w(px(104.0))
+                .flex_none()
                 .text_align(gpui::TextAlign::Right)
+                .font_features(oxideterm_gpui_ui::tabular_nums_features())
                 .text_color(rgb(muted_text_color))
                 .child(if entry.is_dir {
                     "-".to_string()
@@ -89,7 +97,9 @@ fn render_file_manager_archive_row(
         .child(
             div()
                 .w(px(120.0))
+                .flex_none()
                 .text_align(gpui::TextAlign::Right)
+                .font_features(oxideterm_gpui_ui::tabular_nums_features())
                 .text_color(rgb(muted_text_color))
                 .child(entry.modified.clone().unwrap_or_else(|| "-".to_string())),
         )
@@ -676,12 +686,12 @@ impl FileManagerView {
                         self.tokens.ui.text_muted,
                         cx,
                     ))
-                    .child(div().text_color(rgb(FILE_MANAGER_GREEN)).child(
+                    .child(div().text_color(rgb(self.tokens.ui.success)).child(
                         self.render_selectable_display_text(
                             "file-manager-archive-saved",
                             "archive-summary",
                             format!("{saved}% {}", self.i18n.t("fileManager.saved")),
-                            FILE_MANAGER_GREEN,
+                            self.tokens.ui.success,
                             cx,
                         ),
                     )),

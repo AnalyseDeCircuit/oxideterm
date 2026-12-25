@@ -11,7 +11,7 @@ use oxideterm_environment::{
 };
 use oxideterm_gpui_command_sender::{
     directory::{self, DirectoryAction, TERMINAL_CWD_MENU_MARGIN, terminal_cwd_browse_element_id},
-    toolbar::TERMINAL_COMMAND_TOOLBAR_HEIGHT,
+    toolbar::TERMINAL_COMMAND_BAR_POPOVER_BOTTOM,
 };
 use oxideterm_gpui_ui::button::{ButtonRadius, IconButtonOptions};
 use oxideterm_gpui_ui::context_menu::context_menu_pointer_event_boundary;

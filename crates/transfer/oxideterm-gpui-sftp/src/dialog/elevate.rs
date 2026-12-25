@@ -81,15 +81,15 @@ impl SftpDialogView {
                     .py(px(8.0))
                     .rounded(px(self.tokens.radii.md))
                     .border_1()
-                    .border_color(rgba((SFTP_RED << 8) | 0x66))
-                    .bg(rgba((SFTP_RED << 8) | 0x1a))
+                    .border_color(rgba((theme.error << 8) | 0x66))
+                    .bg(rgba((theme.error << 8) | 0x1a))
                     .flex()
                     .items_start()
                     .gap(px(8.0))
                     .child(div().pt(px(1.0)).flex_none().child(render_lucide_icon(
                         LucideIcon::AlertTriangle,
                         ui.size(SFTP_ICON_MD),
-                        rgb(SFTP_RED),
+                        rgb(theme.error),
                     )))
                     .child(
                         div()

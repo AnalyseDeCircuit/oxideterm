@@ -57,8 +57,12 @@ pub fn tab_kind_allows_privilege_prompt_helper(tab_kind: &TabKind) -> bool {
     )
 }
 
+pub fn privilege_prompt_debug_enabled() -> bool {
+    std::env::var_os(PRIVILEGE_PROMPT_DEBUG_ENV).is_some()
+}
+
 pub fn log_privilege_prompt_helper(args: std::fmt::Arguments<'_>) {
-    if std::env::var_os(PRIVILEGE_PROMPT_DEBUG_ENV).is_some() {
+    if privilege_prompt_debug_enabled() {
         eprintln!("[oxideterm:privilege] {args}");
     }
 }

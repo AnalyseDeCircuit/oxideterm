@@ -207,34 +207,36 @@ impl TerminalPane {
         cx.notify();
     }
 
+    pub(super) fn render_paste_stop_pill(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.line_paste_task.as_ref()?;
+        let tokens = &self.theme.tokens;
+        Some(
+            button_with(
+                tokens,
+                self.preferences.paste_labels.stop_sending.clone(),
+                ButtonOptions {
+                    variant: ButtonVariant::Secondary,
+                    size: ButtonSize::Sm,
+                    ..Default::default()
+                },
+            )
+            .id("paste-stop")
+            .debug_selector(|| "paste-stop".into())
+            .on_click(cx.listener(|pane, _, _, cx| {
+                pane.stop_line_paste();
+                cx.notify();
+            }))
+            .into_any_element(),
+        )
+    }
+
     pub(super) fn render_paste_overlay(
         &self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if self.line_paste_task.is_some() {
-            let tokens = &self.theme.tokens;
-            return Some(
-                button_with(
-                    tokens,
-                    self.preferences.paste_labels.stop_sending.clone(),
-                    ButtonOptions {
-                        variant: ButtonVariant::Secondary,
-                        size: ButtonSize::Sm,
-                        ..Default::default()
-                    },
-                )
-                .id("paste-stop")
-                .debug_selector(|| "paste-stop".into())
-                .absolute()
-                .right(px(tokens.spacing.three))
-                .top(px(tokens.spacing.three))
-                .on_click(cx.listener(|pane, _, _, cx| {
-                    pane.stop_line_paste();
-                    cx.notify();
-                }))
-                .into_any_element(),
-            );
+            return None;
         }
         Some(self.paste_editor.as_ref()?.draft.render::<Self>(
             self.theme.tokens,

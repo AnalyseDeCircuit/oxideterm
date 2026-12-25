@@ -62,6 +62,8 @@ pub struct Favorites<'a> {
     pub i18n: &'a I18n,
     pub commands: &'a TerminalQuickCommandsState,
     pub category: Option<&'a str>,
+    pub background: Rgba,
+    pub border: Rgba,
 }
 impl Favorites<'_> {
     pub fn render<H: 'static>(
@@ -189,9 +191,13 @@ impl Favorites<'_> {
             .flex()
             .items_center()
             .pl(px(self.tokens.spacing.two))
+            .when_some(
+                oxideterm_gpui_ui::in_app_frosted_glass_blur(14.0),
+                |bar, radius| bar.backdrop_blur(radius),
+            )
             .border_t_1()
-            .border_color(rgb(self.tokens.ui.border))
-            .bg(rgb(self.tokens.ui.bg))
+            .border_color(self.border)
+            .bg(self.background)
             .child(selector)
             .child(
                 div()

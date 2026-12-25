@@ -162,23 +162,27 @@ pub fn render_completion_popup(
     accept: impl Fn(usize, &mut App) + Clone + 'static,
 ) -> AnyElement {
     let theme = tokens.ui;
-    let mut popup = div()
-        .id(id)
-        .w(bounds.size.width)
-        .max_h(px(
-            PATH_COMPLETION_ROW_HEIGHT * PATH_COMPLETION_VISIBLE_ROWS as f32
-        ))
-        .flex()
-        .flex_col()
-        .overflow_y_scroll()
-        .track_scroll(&scroll_handle)
-        .rounded(px(tokens.radii.md))
-        .border_1()
-        .border_color(rgb(theme.border))
-        .bg(rgba((theme.bg_elevated << 8) | PATH_COMPLETION_BG_ALPHA))
-        .shadow_lg()
-        // Deferred drawing alone does not prevent the file list behind the popup from hit-testing.
-        .occlude();
+    let mut popup = {
+        use oxideterm_gpui_ui::scroll::ScrollableElement;
+        div()
+            .w(bounds.size.width)
+            .max_h(px(
+                PATH_COMPLETION_ROW_HEIGHT * PATH_COMPLETION_VISIBLE_ROWS as f32
+            ))
+            .flex()
+            .flex_col()
+            .rounded(px(tokens.radii.md))
+            .border_1()
+            .border_color(rgb(theme.border))
+            .bg(rgba((theme.bg_elevated << 8) | PATH_COMPLETION_BG_ALPHA))
+            .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(tokens))
+            // Deferred drawing alone does not prevent the file list behind the popup from hit-testing.
+            .occlude()
+            .overflow_y_scrollbar()
+            .id(id)
+            .track_scroll(&scroll_handle)
+            .stop_scroll_propagation()
+    };
 
     for (index, candidate) in suggestions.iter().enumerate() {
         let label = if candidate.is_directory {

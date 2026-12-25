@@ -11,7 +11,10 @@ use oxideterm_i18n::I18n;
 use oxideterm_theme::ThemeTokens;
 
 const TERMINAL_RECORDING_MENU_WIDTH: f32 = 220.0;
-const TERMINAL_RECORDING_MENU_BOTTOM: f32 = 30.0;
+// The capture trigger is a 24px button vertically centered inside the 32px command bar
+// (4px above the bar bottom), so bottom=32px aligns this menu 4px above the bar top,
+// matching TERMINAL_COMMAND_BAR_POPOVER_BOTTOM.
+const TERMINAL_RECORDING_MENU_BOTTOM: f32 = 32.0;
 
 #[derive(Clone, Copy)]
 pub enum CaptureAction {

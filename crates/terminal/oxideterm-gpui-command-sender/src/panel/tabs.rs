@@ -91,7 +91,18 @@ impl ExpandedView {
                     })
                     .text_color(text_color)
                     .hover(move |tab| tab.bg(rgb(theme.bg_hover)).text_color(rgb(theme.text)))
-                    .child(Self::render_lucide_icon(status_icon, 12.0, icon_color))
+                    .child(if document.status == TerminalCommandSenderStatus::Running {
+                        oxideterm_gpui_ui::motion::animated_spinner(
+                            &self.frame.tokens,
+                            ("sender-task-spinner", sender_id.0),
+                            svg()
+                                .path(status_icon.path())
+                                .size(px(12.0))
+                                .text_color(icon_color),
+                        )
+                    } else {
+                        Self::render_lucide_icon(status_icon, 12.0, icon_color)
+                    })
                     .child(div().truncate().child(label))
                     .on_mouse_down(
                         MouseButton::Left,

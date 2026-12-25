@@ -226,6 +226,7 @@ impl FileManagerView {
         let font_family = self.mono_font_family.clone();
         let font_size = self.mono_font_size;
         let row_height = font_size * 1.5;
+        let loading_label = self.i18n.t("sftp.file_list.loading");
         let body = div()
             .size_full()
             .bg(file_manager_bg(theme.bg_sunken, has_background))
@@ -245,12 +246,12 @@ impl FileManagerView {
                             let font_family = font_family.clone();
                             let lines = lines.clone();
                             let error = error.clone();
+                            let loading_label = loading_label.clone();
                             range
                                 .map(|index| {
                                     if index >= lines.len() {
-                                        let message = error
-                                            .clone()
-                                            .unwrap_or_else(|| "Loading...".to_string());
+                                        let message =
+                                            error.clone().unwrap_or_else(|| loading_label.clone());
                                         return div()
                                             .h(px(row_height))
                                             .w_full()

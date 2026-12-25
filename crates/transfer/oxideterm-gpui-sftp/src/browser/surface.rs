@@ -825,6 +825,8 @@ impl SftpBrowserView {
             .child(
                 div()
                     .min_w(px(SFTP_PANE_HEADER_TITLE_MIN_WIDTH))
+                    .max_w(px(140.0))
+                    .truncate()
                     .text_size(px(ui.text_xs))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(theme.text_muted))
@@ -1236,7 +1238,8 @@ impl SftpBrowserView {
                 let icon = match (field, direction) {
                     (SftpSortField::Name, SftpSortDirection::Asc) => LucideIcon::ArrowUpAZ,
                     (SftpSortField::Name, SftpSortDirection::Desc) => LucideIcon::ArrowDownAZ,
-                    _ => LucideIcon::ArrowUpDown,
+                    (_, SftpSortDirection::Asc) => LucideIcon::ArrowUp,
+                    (_, SftpSortDirection::Desc) => LucideIcon::ArrowDown,
                 };
                 header.child(render_lucide_icon(
                     icon,

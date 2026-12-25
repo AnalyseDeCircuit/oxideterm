@@ -54,8 +54,8 @@ impl SftpBrowserView {
             .justify_between()
             .rounded(px(self.tokens.radii.sm))
             .border_1()
-            .border_color(rgba((SFTP_YELLOW << 8) | 0x66))
-            .bg(rgba((SFTP_YELLOW << 8) | 0x1a))
+            .border_color(rgba((self.tokens.ui.warning << 8) | 0x66))
+            .bg(rgba((self.tokens.ui.warning << 8) | 0x1a))
             .px(px(12.0))
             .py(px(8.0))
             .text_size(px(ui.text_xs))
@@ -142,9 +142,9 @@ impl SftpBrowserView {
             .h(px(ui.size(24.0)))
             .flex_none()
             .px(px(8.0))
-            .bg(rgba((SFTP_YELLOW << 8) | 0x1a))
+            .bg(rgba((theme.warning << 8) | 0x1a))
             .border_b_1()
-            .border_color(rgba((SFTP_YELLOW << 8) | 0x4d))
+            .border_color(rgba((theme.warning << 8) | 0x4d))
             .flex()
             .items_center()
             .justify_between()
@@ -159,14 +159,14 @@ impl SftpBrowserView {
                     .child(render_lucide_icon(
                         LucideIcon::ShieldAlert,
                         ui.size(SFTP_ICON_SM),
-                        rgb(SFTP_YELLOW),
+                        rgb(theme.warning),
                     ))
                     .child(
                         div()
                             .flex_none()
                             .text_size(px(ui.text_xs))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(SFTP_YELLOW))
+                            .text_color(rgb(theme.warning))
                             .child(label),
                     )
                     .when(!compact && !server_path.is_empty(), |row| {
@@ -190,9 +190,9 @@ impl SftpBrowserView {
                     .px(px(6.0))
                     .rounded(px(self.tokens.radii.sm))
                     .border_1()
-                    .border_color(rgba((SFTP_YELLOW << 8) | 0x59))
-                    .bg(rgba((SFTP_YELLOW << 8) | 0x14))
-                    .hover(|btn| btn.bg(rgba((SFTP_YELLOW << 8) | 0x2e)))
+                    .border_color(rgba((theme.warning << 8) | 0x59))
+                    .bg(rgba((theme.warning << 8) | 0x14))
+                    .hover(|btn| btn.bg(rgba((theme.warning << 8) | 0x2e)))
                     .cursor_pointer()
                     .flex()
                     .items_center()
@@ -221,9 +221,9 @@ impl SftpBrowserView {
             .flex_none()
             .px(px(8.0))
             .py(px(6.0))
-            .bg(rgba((SFTP_YELLOW << 8) | 0x1a))
+            .bg(rgba((theme.warning << 8) | 0x1a))
             .border_b_1()
-            .border_color(rgba((SFTP_YELLOW << 8) | 0x4d))
+            .border_color(rgba((theme.warning << 8) | 0x4d))
             .flex()
             .items_center()
             .justify_between()
@@ -251,7 +251,7 @@ impl SftpBrowserView {
                     .items_center()
                     .text_size(px(ui.text_xs))
                     .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rgb(theme.bg))
+                    .text_color(rgb(theme.accent_text))
                     .child(self.i18n.t("sftp.elevation.action_elevate"))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -295,7 +295,7 @@ impl SftpBrowserView {
             )
         });
         let header_accent = if has_attention {
-            SFTP_YELLOW
+            theme.warning
         } else {
             theme.accent
         };
@@ -361,7 +361,7 @@ impl SftpBrowserView {
             .rounded(px(if compact { 0.0 } else { self.tokens.radii.sm }))
             .border_1()
             .border_color(if has_attention {
-                rgba((SFTP_YELLOW << 8) | 0x66)
+                rgba((theme.warning << 8) | 0x66)
             } else {
                 sftp_border(theme.border, has_background)
             })
@@ -402,14 +402,14 @@ impl SftpBrowserView {
                     ),
                     SftpExternalEditState::Conflict => (
                         self.i18n.t("sftp.external_edit.status_conflict"),
-                        SFTP_YELLOW,
+                        theme.warning,
                     ),
                     SftpExternalEditState::UploadFailed(_) => {
-                        (self.i18n.t("sftp.external_edit.status_failed"), SFTP_RED)
+                        (self.i18n.t("sftp.external_edit.status_failed"), theme.error)
                     }
                     SftpExternalEditState::ElevationLost(_) => (
                         self.i18n.t("sftp.external_edit.status_elevation_lost"),
-                        SFTP_YELLOW,
+                        theme.warning,
                     ),
                     SftpExternalEditState::Stopped => (
                         self.i18n.t("sftp.external_edit.status_paused"),
@@ -465,9 +465,9 @@ impl SftpBrowserView {
                                         .flex_none()
                                         .px(px(4.0))
                                         .rounded(px(self.tokens.radii.sm))
-                                        .bg(rgba((SFTP_YELLOW << 8) | 0x22))
+                                        .bg(rgba((theme.warning << 8) | 0x22))
                                         .text_size(px(ui.text_xs))
-                                        .text_color(rgb(SFTP_YELLOW))
+                                        .text_color(rgb(theme.warning))
                                         .child(format!("sudo·{user}")),
                                 )
                             })
@@ -488,10 +488,10 @@ impl SftpBrowserView {
                             .h(px(ui.size(18.0)))
                             .px(px(6.0))
                             .rounded(px(self.tokens.radii.sm))
-                            .bg(rgba((SFTP_YELLOW << 8) | 0x24))
+                            .bg(rgba((theme.warning << 8) | 0x24))
                             .border_1()
-                            .border_color(rgba((SFTP_YELLOW << 8) | 0x66))
-                            .hover(|b| b.bg(rgba((SFTP_YELLOW << 8) | 0x38)))
+                            .border_color(rgba((theme.warning << 8) | 0x66))
+                            .hover(|b| b.bg(rgba((theme.warning << 8) | 0x38)))
                             .cursor_pointer()
                             .flex()
                             .items_center()

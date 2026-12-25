@@ -25,11 +25,9 @@ const SFTP_DIFF_ROW_HEIGHT: f32 = 21.0; // Tauri FileDiffDialog text-xs py-0.5 b
 const SFTP_DIFF_VIRTUAL_OVERSCAN: usize = 15; // Diff dialog keeps the same file-list overdraw budget.
 const SFTP_DIFF_LINE_NUMBER_COL: f32 = 48.0; // Tauri w-12
 const SFTP_DIFF_WRAP_COLUMNS: usize = 64; // max-w-5xl split diff leaves roughly this many mono chars per side.
-const SFTP_GREEN: u32 = 0x22c55e; // Tauri text-green-500
-const SFTP_RED: u32 = 0xf87171; // Tauri text-red-400
 const SFTP_DIALOG_BORDER_HALF_ALPHA: u32 = 0x80; // Tauri border-theme-border/50
-const SFTP_DIFF_HEADER_BG_ALPHA: u32 = 0x33; // Tauri bg-red/green-950/20
-const SFTP_DIFF_LINE_BG_ALPHA: u32 = 0x4d; // Tauri bg-red/green-950/30
+const SFTP_DIFF_HEADER_BG_ALPHA: u32 = 0x1a;
+const SFTP_DIFF_LINE_BG_ALPHA: u32 = 0x1c;
 
 pub struct SftpDiffFrame {
     pub tokens: ThemeTokens,
@@ -111,21 +109,21 @@ impl Render for SftpDiffView {
                             .gap(px(8.0))
                             .px(px(12.0))
                             .py(px(8.0))
-                            .bg(rgba((0x7f1d1d << 8) | SFTP_DIFF_HEADER_BG_ALPHA))
+                            .bg(rgba((theme.error << 8) | SFTP_DIFF_HEADER_BG_ALPHA))
                             .child(render_lucide_icon(
                                 LucideIcon::File,
                                 ui.size(SFTP_ICON_SM),
-                                rgb(SFTP_RED),
+                                rgb(theme.error),
                             ))
                             .child(
                                 div()
-                                    .text_color(rgb(0xfca5a5))
+                                    .text_color(rgb(theme.error))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .child((frame.selectable_text)(
                                         "sftp-diff-local-label",
                                         None,
                                         format!("{}:", frame.i18n.t("sftp.diff.local")),
-                                        0xfca5a5,
+                                        theme.error,
                                     )),
                             )
                             .child(
@@ -140,12 +138,12 @@ impl Render for SftpDiffView {
                                         theme.text_muted,
                                     )),
                             )
-                            .child(div().ml_auto().text_color(rgb(SFTP_RED)).child(
+                            .child(div().ml_auto().text_color(rgb(theme.error)).child(
                                 (frame.selectable_text)(
                                     "sftp-diff-local-removed",
                                     None,
                                     format!("-{}", stats.removed),
-                                    SFTP_RED,
+                                    theme.error,
                                 ),
                             )),
                     )
@@ -157,21 +155,21 @@ impl Render for SftpDiffView {
                             .gap(px(8.0))
                             .px(px(12.0))
                             .py(px(8.0))
-                            .bg(rgba((0x14532d << 8) | SFTP_DIFF_HEADER_BG_ALPHA))
+                            .bg(rgba((theme.success << 8) | SFTP_DIFF_HEADER_BG_ALPHA))
                             .child(render_lucide_icon(
                                 LucideIcon::File,
                                 ui.size(SFTP_ICON_SM),
-                                rgb(SFTP_GREEN),
+                                rgb(theme.success),
                             ))
                             .child(
                                 div()
-                                    .text_color(rgb(0x86efac))
+                                    .text_color(rgb(theme.success))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .child((frame.selectable_text)(
                                         "sftp-diff-remote-label",
                                         None,
                                         format!("{}:", frame.i18n.t("sftp.diff.remote")),
-                                        0x86efac,
+                                        theme.success,
                                     )),
                             )
                             .child(
@@ -186,12 +184,12 @@ impl Render for SftpDiffView {
                                         theme.text_muted,
                                     )),
                             )
-                            .child(div().ml_auto().text_color(rgb(SFTP_GREEN)).child(
+                            .child(div().ml_auto().text_color(rgb(theme.success)).child(
                                 (frame.selectable_text)(
                                     "sftp-diff-remote-added",
                                     None,
                                     format!("+{}", stats.added),
-                                    SFTP_GREEN,
+                                    theme.success,
                                 ),
                             )),
                     ),
@@ -247,7 +245,7 @@ impl Render for SftpDiffView {
                                                     &line.left_line_num,
                                                     &line.left_content,
                                                     removed,
-                                                    theme.border,
+                                                    theme,
                                                     true,
                                                     ui.size(SFTP_DIFF_LINE_NUMBER_COL),
                                                 ))
@@ -255,7 +253,7 @@ impl Render for SftpDiffView {
                                                     &line.right_line_num,
                                                     &line.right_content,
                                                     added,
-                                                    theme.border,
+                                                    theme,
                                                     false,
                                                     ui.size(SFTP_DIFF_LINE_NUMBER_COL),
                                                 ))
@@ -374,21 +372,18 @@ fn diff_cell(
     number: &str,
     content: &str,
     highlighted: bool,
-    border: u32,
+    theme: oxideterm_theme::AppUiColors,
     left: bool,
     number_column_width: f32,
 ) -> AnyElement {
+    let highlight_color = if left { theme.error } else { theme.success };
     div()
         .flex_1()
         .flex()
         .border_r_1()
-        .border_color(rgb(border))
+        .border_color(rgb(theme.border))
         .bg(if highlighted {
-            if left {
-                rgba((0x7f1d1d << 8) | SFTP_DIFF_LINE_BG_ALPHA)
-            } else {
-                rgba((0x14532d << 8) | SFTP_DIFF_LINE_BG_ALPHA)
-            }
+            rgba((highlight_color << 8) | SFTP_DIFF_LINE_BG_ALPHA)
         } else {
             rgba(0x00000000)
         })
@@ -399,13 +394,14 @@ fn diff_cell(
                 .px(px(8.0))
                 .py(px(2.0))
                 .text_align(gpui::TextAlign::Right)
+                .font_features(oxideterm_gpui_ui::tabular_nums_features())
                 .text_color(if highlighted {
-                    if left { rgb(SFTP_RED) } else { rgb(SFTP_GREEN) }
+                    rgb(highlight_color)
                 } else {
-                    rgb(0xa1a1aa)
+                    rgb(theme.text_muted)
                 })
                 .border_r_1()
-                .border_color(rgb(border))
+                .border_color(rgb(theme.border))
                 .child(number.to_string()),
         )
         .child(

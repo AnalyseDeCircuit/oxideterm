@@ -43,9 +43,6 @@ const SFTP_TRANSFER_ERROR_BORDER_ALPHA: u32 = 0x80; // Tauri border-red-500/50
 const SFTP_TRANSFER_CANCELLED_BORDER_ALPHA: u32 = 0x4d; // Tauri border-yellow-500/30
 const SFTP_TRANSFER_INCOMPLETE_BORDER_ALPHA: u32 = 0x4d; // Tauri border-yellow-500/30
 const SFTP_TRANSFER_INCOMPLETE_HOVER_BORDER_ALPHA: u32 = 0x80; // Tauri hover:border-yellow-500/50
-const SFTP_GREEN: u32 = 0x22c55e; // Tauri text-green-500
-const SFTP_YELLOW: u32 = 0xeab308; // Tauri text-yellow-500
-const SFTP_RED: u32 = 0xf87171; // Tauri text-red-400
 
 fn render_lucide_icon(icon: LucideIcon, size: f32, color: Rgba) -> AnyElement {
     svg()
@@ -109,6 +106,8 @@ struct SftpTransferRowLabels {
     discard_tooltip: String,
     reveal_tooltip: String,
     loading: String,
+    upload: String,
+    download: String,
 }
 
 #[derive(Clone)]
@@ -237,8 +236,8 @@ impl<R: Clone + 'static> SftpTransferRowRenderer<R> {
     fn render_transfer_actions(&self, transfer: &SftpTransferItem<R>) -> AnyElement {
         let transfer_id = transfer.id;
         let status_color = match transfer.state {
-            SftpTransferState::Error => SFTP_RED,
-            SftpTransferState::Cancelled => SFTP_YELLOW,
+            SftpTransferState::Error => self.theme.error,
+            SftpTransferState::Cancelled => self.theme.warning,
             _ => self.theme.text_muted,
         };
 
@@ -248,7 +247,7 @@ impl<R: Clone + 'static> SftpTransferRowRenderer<R> {
             .gap(px(4.0))
             .child(match transfer.state {
                 SftpTransferState::Completed => {
-                    render_lucide_icon(LucideIcon::Check, 16.0, rgb(SFTP_GREEN))
+                    render_lucide_icon(LucideIcon::Check, 16.0, rgb(self.theme.success))
                 }
                 SftpTransferState::Cancelled | SftpTransferState::Error => {
                     render_lucide_icon(LucideIcon::AlertCircle, 16.0, rgb(status_color))
@@ -325,8 +324,8 @@ impl<R: Clone + 'static> SftpTransferRowRenderer<R> {
         let indeterminate =
             transfer.size == 0 && matches!(transfer.state, SftpTransferState::Active);
         let status_color = match transfer.state {
-            SftpTransferState::Error => SFTP_RED,
-            SftpTransferState::Cancelled => SFTP_YELLOW,
+            SftpTransferState::Error => self.theme.error,
+            SftpTransferState::Cancelled => self.theme.warning,
             _ => self.theme.text_muted,
         };
         let status_text = self.status_text(&transfer);
@@ -439,8 +438,8 @@ impl<R: Clone + 'static> SftpTransferRowRenderer<R> {
         let indeterminate =
             transfer.size == 0 && matches!(transfer.state, SftpTransferState::Active);
         let status_color = match transfer.state {
-            SftpTransferState::Error => SFTP_RED,
-            SftpTransferState::Cancelled => SFTP_YELLOW,
+            SftpTransferState::Error => theme.error,
+            SftpTransferState::Cancelled => theme.warning,
             _ => theme.text_muted,
         };
         let status_text = self.status_text(&transfer);
@@ -471,10 +470,10 @@ impl<R: Clone + 'static> SftpTransferRowRenderer<R> {
                     .border_1()
                     .border_color(match transfer.state {
                         SftpTransferState::Error => {
-                            rgba((SFTP_RED << 8) | SFTP_TRANSFER_ERROR_BORDER_ALPHA)
+                            rgba((theme.error << 8) | SFTP_TRANSFER_ERROR_BORDER_ALPHA)
                         }
                         SftpTransferState::Cancelled => {
-                            rgba((SFTP_YELLOW << 8) | SFTP_TRANSFER_CANCELLED_BORDER_ALPHA)
+                            rgba((theme.warning << 8) | SFTP_TRANSFER_CANCELLED_BORDER_ALPHA)
                         }
                         _ => rgba((theme.border << 8) | SFTP_TRANSFER_DEFAULT_BORDER_ALPHA),
                     })
@@ -551,6 +550,7 @@ impl<R: Clone + 'static> SftpTransferRowRenderer<R> {
                                 div()
                                     .flex()
                                     .justify_between()
+                                    .font_features(oxideterm_gpui_ui::tabular_nums_features())
                                     .text_size(px(ui.text_small))
                                     .text_color(rgb(theme.text_muted))
                                     .child(if indeterminate {
@@ -571,6 +571,7 @@ impl<R: Clone + 'static> SftpTransferRowRenderer<R> {
                         div()
                             .w(px(96.0))
                             .text_align(gpui::TextAlign::Right)
+                            .font_features(oxideterm_gpui_ui::tabular_nums_features())
                             .text_size(px(ui.text_xs))
                             .font_family(self.mono_font.clone())
                             .text_color(rgb(status_color))
@@ -596,8 +597,8 @@ impl<R: Clone + 'static> SftpTransferRowRenderer<R> {
             .unwrap_or_else(|| transfer.source_path.to_str().unwrap_or(""))
             .to_string();
         let transfer_type = match transfer.transfer_type {
-            RemoteTransferType::Upload => "Upload",
-            RemoteTransferType::Download => "Download",
+            RemoteTransferType::Upload => self.labels.upload.as_str(),
+            RemoteTransferType::Download => self.labels.download.as_str(),
         };
         let protocol = match transfer.protocol {
             RemoteTransferProtocol::Sftp => "SFTP",
@@ -629,16 +630,16 @@ impl<R: Clone + 'static> SftpTransferRowRenderer<R> {
                     .rounded(px(self.radius))
                     .border_1()
                     .border_color(rgba(
-                        (SFTP_YELLOW << 8) | SFTP_TRANSFER_INCOMPLETE_BORDER_ALPHA,
+                        (theme.warning << 8) | SFTP_TRANSFER_INCOMPLETE_BORDER_ALPHA,
                     ))
                     .bg(sftp_panel_bg(
                         theme.bg_panel,
                         has_background,
                         SFTP_PANEL_80_ALPHA,
                     ))
-                    .hover(|row| {
+                    .hover(move |row| {
                         row.border_color(rgba(
-                            (SFTP_YELLOW << 8) | SFTP_TRANSFER_INCOMPLETE_HOVER_BORDER_ALPHA,
+                            (theme.warning << 8) | SFTP_TRANSFER_INCOMPLETE_HOVER_BORDER_ALPHA,
                         ))
                     })
                     .text_size(px(ui.text_xs))
@@ -646,7 +647,7 @@ impl<R: Clone + 'static> SftpTransferRowRenderer<R> {
                         div()
                             .w(px(16.0))
                             .text_center()
-                            .text_color(rgb(SFTP_YELLOW))
+                            .text_color(rgb(theme.warning))
                             .font_weight(gpui::FontWeight::BOLD)
                             .child(match transfer.transfer_type {
                                 RemoteTransferType::Upload => "↑",
@@ -662,6 +663,7 @@ impl<R: Clone + 'static> SftpTransferRowRenderer<R> {
                                 div()
                                     .flex()
                                     .gap(px(8.0))
+                                    .font_features(oxideterm_gpui_ui::tabular_nums_features())
                                     .text_size(px(ui.text_small))
                                     .text_color(rgb(theme.text_muted))
                                     .child(format!("{transfer_type} · {protocol}"))
@@ -678,7 +680,7 @@ impl<R: Clone + 'static> SftpTransferRowRenderer<R> {
                                 row.child(
                                     div()
                                         .text_size(px(ui.text_small))
-                                        .text_color(rgb(SFTP_RED))
+                                        .text_color(rgb(theme.error))
                                         .truncate()
                                         .child(error),
                                 )
@@ -872,6 +874,8 @@ impl<R: Clone + Hash + Eq + 'static> SftpQueueView<R> {
                 discard_tooltip: self.frame.i18n.t("sftp.queue.discard_tooltip"),
                 reveal_tooltip: self.frame.i18n.t("fileManager.revealInFileManager"),
                 loading: self.frame.i18n.t("sftp.queue.loading"),
+                upload: self.frame.i18n.t("fileManager.upload"),
+                download: self.frame.i18n.t("fileManager.download"),
             },
         }
     }

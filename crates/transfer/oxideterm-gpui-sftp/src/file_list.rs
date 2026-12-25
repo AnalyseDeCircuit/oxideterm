@@ -343,7 +343,11 @@ impl SftpFileListView {
                             } else {
                                 rgba(theme.bg << 8)
                             })
-                            .hover(move |row| row.bg(sftp_hover_bg(theme.bg_hover, has_background)))
+                            .when(!is_selected, |row| {
+                                row.hover(move |row| {
+                                    row.bg(sftp_hover_bg(theme.bg_hover, has_background))
+                                })
+                            })
                             .cursor_pointer()
                             .child(div().w(px(12.0 * row.depth as f32)).flex_none())
                             .child(chevron)
@@ -578,7 +582,11 @@ impl Render for SftpFileListView {
                             } else {
                                 rgba(theme.bg << 8)
                             })
-                            .hover(move |row| row.bg(sftp_hover_bg(theme.bg_hover, has_background)))
+                            .when(!is_selected, |row| {
+                                row.hover(move |row| {
+                                    row.bg(sftp_hover_bg(theme.bg_hover, has_background))
+                                })
+                            })
                             .cursor_pointer()
                             .child(
                                 div()
@@ -607,6 +615,7 @@ impl Render for SftpFileListView {
                                         .w(px(ui.size(SFTP_SIZE_COL)))
                                         .flex_none()
                                         .text_align(gpui::TextAlign::Right)
+                                        .font_features(oxideterm_gpui_ui::tabular_nums_features())
                                         .text_color(rgb(theme.text_muted))
                                         .child(size_text),
                                 )
@@ -622,6 +631,7 @@ impl Render for SftpFileListView {
                                         .w(px(ui.size(SFTP_MODIFIED_COL)))
                                         .flex_none()
                                         .text_align(gpui::TextAlign::Right)
+                                        .font_features(oxideterm_gpui_ui::tabular_nums_features())
                                         .text_color(rgb(theme.text_muted))
                                         .child(date)
                                         .id(format!("sftp-mtime-{}:{}", pane as u64, file.path))

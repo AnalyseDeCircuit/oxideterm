@@ -2,7 +2,7 @@
 use crate::{
     cwd::{Entry, Kind},
     toolbar::{
-        TERMINAL_COMMAND_CONTEXT_CHIP_MAX_WIDTH, TERMINAL_COMMAND_TOOLBAR_HEIGHT, icon as glyph,
+        TERMINAL_COMMAND_BAR_POPOVER_BOTTOM, TERMINAL_COMMAND_CONTEXT_CHIP_MAX_WIDTH, icon as glyph,
     },
 };
 use gpui::{prelude::*, *};
@@ -102,8 +102,8 @@ pub fn directory_panel(
         )
         .gap(px(6.0))
         .absolute()
-        // The retired command input no longer adds a second row below the toolbar.
-        .bottom(px(TERMINAL_COMMAND_TOOLBAR_HEIGHT))
+        // Anchor cleanly above the 32px command bar with the shared popover gap.
+        .bottom(px(TERMINAL_COMMAND_BAR_POPOVER_BOTTOM))
         .left(px(left))
         .occlude()
         .text_size(px(12.0))

@@ -243,26 +243,30 @@ impl BroadcastMenu<'_> {
         let anchor_left = trigger_right.map(terminal_broadcast_menu_left_for_trigger_right);
         let theme = tokens.ui;
 
-        let mut menu = context_menu_event_boundary({
-            let menu = div()
+        let mut menu = {
+            use oxideterm_gpui_ui::{
+                SurfaceKind, SurfaceOptions, SurfacePadding, scroll::ScrollableElement,
+                semantic_surface,
+            };
+            context_menu_event_boundary({
+                let menu = semantic_surface(
+                    tokens,
+                    SurfaceOptions::new(SurfaceKind::ElevatedPopover).padding(SurfacePadding::None),
+                )
                 .absolute()
                 .w(px(TERMINAL_BROADCAST_MENU_WIDTH))
                 .max_h(px(TERMINAL_BROADCAST_MENU_MAX_HEIGHT))
-                .rounded(px(tokens.radii.lg))
-                .border_1()
-                .border_color(rgb(theme.border))
-                .bg(rgba((theme.bg_elevated << 8) | 0xf2))
-                .shadow_lg()
                 .p(px(6.0))
                 .text_size(px(12.0));
-            if let Some(left) = anchor_left {
-                menu.left(px(left))
-            } else {
-                menu.right(px(12.0))
-            }
-        })
-        .id("terminal-broadcast-menu-scroll")
-        .overflow_y_scroll()
+                if let Some(left) = anchor_left {
+                    menu.left(px(left))
+                } else {
+                    menu.right(px(12.0))
+                }
+            })
+            .overflow_y_scrollbar()
+            .id("terminal-broadcast-menu-scroll")
+        }
         .child(
             div()
                 .flex()
@@ -364,16 +368,21 @@ impl BroadcastMenu<'_> {
                         div().size(px(12.0)).into_any_element()
                     })
                     .child(div().flex_1().truncate().child(name))
-                    .child(
+                    .child({
+                        let sync_enabled = state.sync_groups().enabled(Some(group_id));
                         div()
                             .text_size(px(10.0))
-                            .text_color(rgb(theme.accent))
-                            .child(i18n.t(if state.sync_groups().enabled(Some(group_id)) {
+                            .text_color(rgb(if sync_enabled {
+                                theme.accent
+                            } else {
+                                theme.text_muted
+                            }))
+                            .child(i18n.t(if sync_enabled {
                                 "terminal.broadcast.sync_enabled"
                             } else {
                                 "terminal.broadcast.sync_disabled"
-                            })),
-                    )
+                            }))
+                    })
                     .child(
                         div()
                             .text_size(px(10.0))

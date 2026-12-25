@@ -185,12 +185,12 @@ impl SftpDialogView {
                         row.child(
                             div()
                                 .text_size(px(ui.text_xs))
-                                .text_color(rgb(SFTP_RED))
+                                .text_color(rgb(theme.error))
                                 .child(self.render_selectable_display_text(
                                     "sftp-preview-audio-error",
                                     path,
                                     error,
-                                    SFTP_RED,
+                                    theme.error,
                                     cx,
                                 )),
                         )
@@ -237,11 +237,14 @@ impl SftpDialogView {
             let snapshot = oxideterm_preview::PlatformVideoBackend::snapshot(
                 &oxideterm_preview::UnsupportedPlatformVideoBackend,
             );
-            let detail = snapshot
-                .error
-                .unwrap_or_else(|| format!("{} backend is unavailable", snapshot.backend));
+            let detail = snapshot.error.unwrap_or_else(|| {
+                self.i18n
+                    .t("sftp.preview.video_backend_unavailable")
+                    .replace("{{backend}}", snapshot.backend)
+            });
+            let title = self.i18n.t("sftp.preview.video");
             self.render_sftp_native_asset_status_with_external(
-                "Video", path, mime_type, &detail, _cx,
+                &title, path, mime_type, &detail, _cx,
             )
             .into_any_element()
         }
@@ -253,14 +256,10 @@ impl SftpDialogView {
         mime_type: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.render_sftp_native_asset_status_with_external(
-            "Office",
-            path,
-            mime_type,
-            "Office preview requires the later Office -> PDF/image conversion pipeline.",
-            cx,
-        )
-        .into_any_element()
+        let title = self.i18n.t("sftp.preview.office");
+        let detail = self.i18n.t("sftp.preview.office_unavailable");
+        self.render_sftp_native_asset_status_with_external(&title, path, mime_type, &detail, cx)
+            .into_any_element()
     }
 
     fn render_sftp_native_asset_status_with_external(

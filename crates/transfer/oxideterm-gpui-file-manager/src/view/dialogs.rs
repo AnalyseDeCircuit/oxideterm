@@ -151,7 +151,7 @@ impl FileManagerView {
                 cx,
             ));
             rows.push(self.render_file_manager_context_menu_guarded_item(
-                LucideIcon::Pencil,
+                LucideIcon::Scissors,
                 self.i18n.t("fileManager.cut"),
                 false,
                 !self.selection_can_move(cx),
@@ -210,7 +210,7 @@ impl FileManagerView {
         }
         if has_clipboard {
             rows.push(self.render_file_manager_context_menu_guarded_item(
-                LucideIcon::Download,
+                LucideIcon::ClipboardPaste,
                 self.i18n.t("fileManager.paste"),
                 false,
                 false,
@@ -487,7 +487,7 @@ impl FileManagerView {
         let disabled = disabled
             || self.file_manager.read(cx).context_menu_presence.phase()
                 == oxideterm_gpui_ui::motion::ExitPhase::Exiting;
-        let color = if danger { FILE_MANAGER_RED } else { theme.text };
+        let color = if danger { theme.error } else { theme.text };
         let item =
             div()
                 .h(px(FILE_MANAGER_CONTEXT_MENU_ITEM_HEIGHT))
@@ -520,7 +520,7 @@ impl FileManagerView {
                     ),
                 ));
         let hover_bg = if danger {
-            rgba((FILE_MANAGER_RED << 8) | 0x1f)
+            rgba((theme.error << 8) | 0x1f)
         } else {
             file_manager_hover_bg(theme.bg_hover, has_background)
         };
@@ -636,7 +636,9 @@ impl FileManagerView {
             .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
                 cx.stop_propagation();
             })
-            .shadow_lg()
+            .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
+                &self.tokens,
+            ))
             .child(
                 div()
                     .h(px(48.0))
@@ -765,7 +767,9 @@ impl FileManagerView {
                     .border_color(rgba(
                         (self.tokens.ui.border << 8) | FILE_MANAGER_DIALOG_BORDER_ALPHA,
                     ))
-                    .shadow_lg()
+                    .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
+                        &self.tokens,
+                    ))
                     .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
                         cx.stop_propagation();
                     })
@@ -834,7 +838,9 @@ impl FileManagerView {
                     .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
                         cx.stop_propagation();
                     })
-                    .shadow_lg()
+                    .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
+                        &self.tokens,
+                    ))
                     .child(
                         div()
                             .px(px(16.0))
@@ -896,7 +902,7 @@ impl FileManagerView {
                             .flex()
                             .justify_end()
                             .child(self.workspace_toolbar_action_button(
-                                "OK".to_string(),
+                                self.i18n.t("modals.host_key.actions.ok"),
                                 None,
                                 ToolbarButtonOptions {
                                     background: Some(file_manager_hover_bg(
@@ -904,7 +910,7 @@ impl FileManagerView {
                                         has_background,
                                     )),
                                     text_color: Some(rgb(theme.text)),
-                                    hover_background: Some(rgb(theme.text_muted)),
+                                    hover_background: Some(rgb(theme.bg_active)),
                                     // The OK footer action is a button boundary, not selectable text.
                                     ..ToolbarButtonOptions::compact_text(
                                         ButtonVariant::Secondary,
@@ -1136,7 +1142,13 @@ impl FileManagerView {
                 if danger {
                     self.i18n.t("fileManager.delete")
                 } else {
-                    self.i18n.t("fileManager.go")
+                    match self.file_manager.read(cx).dialog {
+                        Some(FileManagerDialog::Rename { .. }) => self.i18n.t("fileManager.rename"),
+                        Some(FileManagerDialog::EditBookmark { .. }) => {
+                            self.i18n.t("sftp.preview.save")
+                        }
+                        _ => self.i18n.t("common.actions.confirm"),
+                    }
                 },
                 if danger {
                     ButtonVariant::Destructive
@@ -1224,13 +1236,13 @@ impl FileManagerView {
                             div()
                                 .mt(px(4.0))
                                 .text_size(px(FILE_MANAGER_TEXT_XS))
-                                .text_color(rgb(FILE_MANAGER_ORANGE))
+                                .text_color(rgb(self.tokens.ui.warning))
                                 .child(self.render_display_text_with_role(
                                     SelectableTextRole::PlainDocument,
                                     "file-manager-drive-meta",
                                     (drive.path.as_str(), "read-only"),
                                     self.i18n.t("fileManager.readOnly"),
-                                    FILE_MANAGER_ORANGE,
+                                    self.tokens.ui.warning,
                                     cx,
                                 )),
                         )

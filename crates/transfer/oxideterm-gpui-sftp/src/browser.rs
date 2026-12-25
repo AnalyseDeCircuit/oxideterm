@@ -60,8 +60,6 @@ const SFTP_DRAG_BG_ALPHA: u32 = 0x1a; // Tauri bg-theme-accent/10
 const SFTP_DRAG_RING_ALPHA: u32 = 0x4d; // Tauri ring-oxide-accent/30
 const SFTP_BREADCRUMB_ACTIVE_ALPHA: u32 = 0x4d; // Tauri bg-theme-bg-hover/30
 const SFTP_BREADCRUMB_HOVER_ALPHA: u32 = 0x80; // Tauri hover:bg-theme-bg-hover/50
-const SFTP_YELLOW: u32 = 0xeab308; // Tauri text-yellow-500
-const SFTP_RED: u32 = 0xf87171; // Tauri text-red-400
 const SFTP_CONTEXT_MENU_WIDTH: f32 = 180.0; // Tauri min-w-[180px]
 const SFTP_CONTEXT_MENU_MAX_HEIGHT: f32 = 288.0; // 8 items + separators, clamped like fixed portal menu
 const SFTP_CONTEXT_MENU_PADDING: f32 = 4.0; // Tauri py-1
@@ -1097,6 +1095,7 @@ mod tests {
                 find_next: String::new(),
                 find_previous: String::new(),
                 match_case: String::new(),
+                whole_word: String::new(),
                 toggle_replace: String::new(),
                 close_search: String::new(),
                 replace_btn: String::new(),

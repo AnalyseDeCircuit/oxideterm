@@ -123,11 +123,6 @@ const FILE_MANAGER_SELECTED_BG_ALPHA: u32 = 0x33; // Tauri bg-theme-accent/20.
 const FILE_MANAGER_BREADCRUMB_ACTIVE_ALPHA: u32 = 0x4d; // Tauri bg-theme-bg-hover/30.
 const FILE_MANAGER_BREADCRUMB_HOVER_ALPHA: u32 = 0x80; // Tauri hover:bg-theme-bg-hover/50.
 const FILE_MANAGER_DIALOG_BORDER_ALPHA: u32 = 0x99;
-const FILE_MANAGER_RED: u32 = 0xf87171; // Tauri text-red-400.
-const FILE_MANAGER_BLUE: u32 = 0x60a5fa; // Tauri text-blue-400.
-const FILE_MANAGER_GREEN: u32 = 0x22c55e; // Tauri text-green-500.
-const FILE_MANAGER_ORANGE: u32 = 0xfb923c; // Tauri text-orange-400.
-const FILE_MANAGER_PURPLE: u32 = 0xc084fc; // Tauri preview/file accent family.
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct FileManagerSidebarItemGeometry {

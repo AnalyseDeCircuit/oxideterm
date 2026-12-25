@@ -33,8 +33,8 @@ impl PanelView {
             )
             .gap(px(6.0))
             .absolute()
-            // The retired command input no longer adds a second row below the toolbar.
-            .bottom(px(TERMINAL_COMMAND_TOOLBAR_HEIGHT))
+            // Anchor cleanly above the 32px command bar with the shared popover gap.
+            .bottom(px(TERMINAL_COMMAND_BAR_POPOVER_BOTTOM))
             .left(px(left))
             .occlude()
             .text_size(px(12.0))
@@ -116,7 +116,7 @@ impl PanelView {
                 LucideIcon::ArrowDown,
                 (behind > 0).then_some(behind),
                 if behind > 0 {
-                    rgba(0x67e8f9ff)
+                    rgb(theme.info)
                 } else {
                     rgb(theme.text_muted)
                 },
@@ -128,7 +128,7 @@ impl PanelView {
                 LucideIcon::ArrowUp,
                 (ahead > 0).then_some(ahead),
                 if ahead > 0 {
-                    rgba(0x86efacff)
+                    rgb(theme.success)
                 } else {
                     rgb(theme.text_muted)
                 },
@@ -531,7 +531,7 @@ impl PanelView {
                         .px(px(4.0))
                         .truncate()
                         .text_size(px(11.0))
-                        .text_color(rgba(0xfca5a5ff))
+                        .text_color(rgb(theme.error))
                         .child(error),
                 )
             })
@@ -551,7 +551,7 @@ impl PanelView {
             .child(Self::render_lucide_icon(
                 LucideIcon::CheckCircle,
                 18.0,
-                rgba(0x86efacff),
+                rgb(theme.success),
             ))
             .child(
                 div()
@@ -974,7 +974,7 @@ impl PanelView {
             .gap(px(2.0))
             .text_size(px(10.0))
             .text_color(color)
-            .bg(rgba(0x00000026))
+            .bg(rgba((self.tokens.ui.bg_sunken << 8) | 0xb3))
             .child(Self::render_lucide_icon(icon, 10.0, color))
             .child(count.to_string())
             .into_any_element()
@@ -998,7 +998,7 @@ impl PanelView {
             .idle_text_tone(ActionChipTextTone::Primary)
             .hover_border_accent(true);
         let foreground = if has_error {
-            rgba(0xfca5a5ff)
+            rgb(self.tokens.ui.error)
         } else {
             action_chip_foreground(&self.tokens, options)
         };

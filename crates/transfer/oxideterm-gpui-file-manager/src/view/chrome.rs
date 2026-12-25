@@ -167,7 +167,30 @@ impl FileManagerView {
         #[cfg(not(target_family = "wasm"))]
         {
             let ime = &self.ime[input.index()];
-            text_input_with_viewport(&self.tokens, view, &ime.viewport, ime.active_offset)
+            let aria_label = view.placeholder.clone();
+            let control = text_input_with_viewport(
+                &self.tokens,
+                TextInputView {
+                    value: view.value,
+                    placeholder: view.placeholder.clone(),
+                    focused: view.focused,
+                    caret_visible: view.caret_visible,
+                    secret: view.secret,
+                    selected_all: view.selected_all,
+                    selected_range: view.selected_range.clone(),
+                    marked_text: view.marked_text,
+                },
+                &ime.viewport,
+                ime.active_offset,
+            );
+            div()
+                .w_full()
+                .min_w_0()
+                .child(oxideterm_gpui_ui::text_input_a11y(
+                    control.id(("file-manager-text-input", input.anchor_id().0)),
+                    aria_label,
+                    &view,
+                ))
         }
     }
 
@@ -370,6 +393,7 @@ impl FileManagerView {
         let tooltip_for_move = tooltip.clone();
         let tooltip_element_id = tooltip.clone();
         let tooltip_request_id = tooltip.clone();
+        let tooltip_for_aria = tooltip.clone();
         let tooltip_workspace = workspace.clone();
         let clear_workspace = workspace;
 
@@ -383,6 +407,8 @@ impl FileManagerView {
             options,
         )
         .id((gpui::ElementId::from(element_id_prefix), tooltip_element_id))
+        .role(gpui::Role::Button)
+        .aria_label(tooltip_for_aria)
         .on_mouse_move(move |event: &MouseMoveEvent, _window, cx| {
             let _ = tooltip_workspace.update(cx, |this, cx| {
                 this.queue_workspace_tooltip(

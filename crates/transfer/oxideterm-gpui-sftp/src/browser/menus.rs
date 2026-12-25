@@ -530,7 +530,7 @@ impl SftpBrowserView {
         let disabled = disabled
             || self.sftp_view().read(cx).context_menu_presence.phase()
                 == oxideterm_gpui_ui::motion::ExitPhase::Exiting;
-        let color = if danger { SFTP_RED } else { theme.text };
+        let color = if danger { theme.error } else { theme.text };
         let item =
             div()
                 .h(px(ui.size(SFTP_CONTEXT_MENU_ITEM_HEIGHT)))
@@ -564,7 +564,7 @@ impl SftpBrowserView {
                     ),
                 ));
         let hover_bg = if danger {
-            rgba((SFTP_RED << 8) | 0x1f)
+            rgba((theme.error << 8) | 0x1f)
         } else {
             sftp_hover_bg(theme.bg_hover, has_background)
         };
@@ -1587,7 +1587,7 @@ impl SftpBrowserView {
             .justify_center()
             .rounded(px(self.tokens.radii.sm))
             .cursor_pointer()
-            .hover(|row| row.bg(rgba((SFTP_RED << 8) | 0x1f)))
+            .hover(|row| row.bg(rgba((theme.error << 8) | 0x1f)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _event, _window, cx| {
@@ -1604,7 +1604,7 @@ impl SftpBrowserView {
             .child(render_lucide_icon(
                 LucideIcon::Trash2,
                 ui.size(SFTP_ICON_SM),
-                rgb(SFTP_RED),
+                rgb(theme.error),
             ));
 
         let row = div()

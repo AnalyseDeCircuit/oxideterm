@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use gpui::{prelude::*, *};
+use oxideterm_gpui_command_sender::toolbar::TERMINAL_COMMAND_BAR_POPOVER_BOTTOM;
 use oxideterm_gpui_terminal::TerminalPane;
 use oxideterm_gpui_ui::{
-    context_menu::context_menu_event_boundary, icons::LucideIcon, scroll::ScrollableElement,
+    SurfaceKind, SurfaceOptions, SurfacePadding, context_menu::context_menu_event_boundary,
+    icons::LucideIcon, scroll::ScrollableElement, semantic_surface,
 };
 use oxideterm_i18n::I18n;
 use oxideterm_settings::{GLOBAL_HIGHLIGHT_RULE_SET_ID, TerminalSettings};
@@ -16,7 +18,7 @@ use oxideterm_workspace::PaneId;
 use std::rc::Rc;
 // Hallmark · pre-emit critique: P4 H5 E4 S5 R5 V4
 const TERMINAL_OPTIONS_POPOVER_WIDTH: f32 = 284.0;
-const TERMINAL_OPTIONS_POPOVER_BOTTOM: f32 = 44.0;
+const TERMINAL_OPTIONS_POPOVER_BOTTOM: f32 = TERMINAL_COMMAND_BAR_POPOVER_BOTTOM;
 const TERMINAL_OPTIONS_LIST_MAX_HEIGHT: f32 = 164.0;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -127,19 +129,17 @@ impl OptionsMenu<'_> {
         };
 
         let mut popover = context_menu_event_boundary({
-            let panel = div()
-                .absolute()
-                .bottom(px(TERMINAL_OPTIONS_POPOVER_BOTTOM))
-                .w(px(TERMINAL_OPTIONS_POPOVER_WIDTH))
-                .rounded(px(self.tokens.radii.lg))
-                .border_1()
-                .border_color(rgb(theme.border))
-                .bg(rgba((theme.bg_elevated << 8) | 0xf7))
-                .shadow_lg()
-                .p(px(6.0))
-                .text_size(px(12.0))
-                .flex()
-                .flex_col();
+            let panel = semantic_surface(
+                &self.tokens,
+                SurfaceOptions::new(SurfaceKind::ElevatedPopover).padding(SurfacePadding::None),
+            )
+            .absolute()
+            .bottom(px(TERMINAL_OPTIONS_POPOVER_BOTTOM))
+            .w(px(TERMINAL_OPTIONS_POPOVER_WIDTH))
+            .p(px(6.0))
+            .text_size(px(12.0))
+            .flex()
+            .flex_col();
             if let Some(left) = anchor_left {
                 panel.left(px(left))
             } else {
@@ -526,19 +526,17 @@ impl OptionsMenu<'_> {
             .anchor_right
             .map(|right| (right - TERMINAL_OPTIONS_POPOVER_WIDTH).max(12.0));
         context_menu_event_boundary({
-            let popover = div()
-                .absolute()
-                .bottom(px(TERMINAL_OPTIONS_POPOVER_BOTTOM))
-                .w(px(TERMINAL_OPTIONS_POPOVER_WIDTH))
-                .rounded(px(self.tokens.radii.lg))
-                .border_1()
-                .border_color(rgb(theme.border))
-                .bg(rgba((theme.bg_elevated << 8) | 0xf7))
-                .shadow_lg()
-                .p(px(6.0))
-                .text_size(px(12.0))
-                .flex()
-                .flex_col();
+            let popover = semantic_surface(
+                &self.tokens,
+                SurfaceOptions::new(SurfaceKind::ElevatedPopover).padding(SurfacePadding::None),
+            )
+            .absolute()
+            .bottom(px(TERMINAL_OPTIONS_POPOVER_BOTTOM))
+            .w(px(TERMINAL_OPTIONS_POPOVER_WIDTH))
+            .p(px(6.0))
+            .text_size(px(12.0))
+            .flex()
+            .flex_col();
             if let Some(left) = anchor_left {
                 popover.left(px(left))
             } else {

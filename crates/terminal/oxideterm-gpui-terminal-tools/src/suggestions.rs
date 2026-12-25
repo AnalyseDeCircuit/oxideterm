@@ -60,7 +60,9 @@ impl SuggestionMenu<'_> {
             .border_1()
             .border_color(rgb(theme.border))
             .bg(rgba((theme.bg_elevated << 8) | SUGGESTIONS_BG_ALPHA))
-            .shadow_lg()
+            .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
+                &self.tokens,
+            ))
             .occlude()
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .font_family(self.mono_font.clone());

@@ -610,14 +610,18 @@ impl DesktopChrome<'_> {
             );
         }
 
-        let mut key_grid = div()
-            .id("remote-desktop-custom-key-grid")
-            .w_full()
-            .max_h(px(136.0))
-            .overflow_y_scroll()
-            .flex()
-            .flex_wrap()
-            .gap(px(4.0));
+        let mut key_grid = {
+            use oxideterm_gpui_ui::scroll::ScrollableElement;
+            div()
+                .w_full()
+                .max_h(px(136.0))
+                .flex()
+                .flex_wrap()
+                .gap(px(4.0))
+                .overflow_y_scrollbar()
+                .id("remote-desktop-custom-key-grid")
+                .stop_scroll_propagation()
+        };
         for option in CUSTOM_KEY_OPTIONS
             .iter()
             .filter(|option| option.group == state.custom_group)
@@ -865,13 +869,17 @@ impl DesktopChrome<'_> {
                     .child(self.i18n.t("remote_desktop.keys_mapping_empty")),
             );
         } else {
-            let mut list = div()
-                .id("remote-desktop-keys-mapping-rules")
-                .w_full()
-                .max_h(px(124.0))
-                .overflow_y_scroll()
-                .flex()
-                .flex_col();
+            let mut list = {
+                use oxideterm_gpui_ui::scroll::ScrollableElement;
+                div()
+                    .w_full()
+                    .max_h(px(124.0))
+                    .flex()
+                    .flex_col()
+                    .overflow_y_scrollbar()
+                    .id("remote-desktop-keys-mapping-rules")
+                    .stop_scroll_propagation()
+            };
             for rule in rules {
                 let codes: Vec<&str> = rule.remote_codes.iter().map(String::as_str).collect();
                 let supported = protocol_supports_chord(protocol, &codes);

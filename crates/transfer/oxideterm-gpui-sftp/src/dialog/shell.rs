@@ -243,13 +243,7 @@ impl SftpDialogView {
                     .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
                         cx.stop_propagation();
                     })
-                    .shadow(vec![gpui::BoxShadow {
-                        inset: false,
-                        color: rgba(SFTP_DIALOG_SHADOW_ALPHA).into(),
-                        offset: gpui::point(px(0.0), px(16.0)),
-                        blur_radius: px(32.0),
-                        spread_radius: px(0.0),
-                    }])
+                    .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(&self.tokens))
                     .child(
                         div()
                             .px(px(16.0))
@@ -280,7 +274,7 @@ impl SftpDialogView {
                                             row.child(render_lucide_icon(
                                                 LucideIcon::AlertTriangle,
                                                 18.0,
-                                                rgb(SFTP_YELLOW),
+                                                rgb(theme.warning),
                                             ))
                                         },
                                     )
@@ -302,7 +296,7 @@ impl SftpDialogView {
                                         row.child(render_lucide_icon(
                                             LucideIcon::ShieldAlert,
                                             16.0,
-                                            rgb(SFTP_YELLOW),
+                                            rgb(theme.warning),
                                         ))
                                     })
                                     .when(matches!(&dialog, SftpDialog::Preview { .. }), |row| {
@@ -373,7 +367,7 @@ impl SftpDialogView {
                                                 ))
                                                 .when(remaining > 0, |desc| {
                                                     desc.child(
-                                                        div().text_color(rgb(SFTP_ORANGE)).child(
+                                                        div().text_color(rgb(theme.warning)).child(
                                                             self.render_selectable_text_scoped(
                                                                 "sftp-conflict-remaining",
                                                                 remaining,
@@ -383,7 +377,7 @@ impl SftpDialogView {
                                                                         "{{count}}",
                                                                         &remaining.to_string(),
                                                                     ),
-                                                                SFTP_ORANGE,
+                                                                theme.warning,
                                                                 cx,
                                                             ),
                                                         ),
@@ -619,9 +613,10 @@ impl SftpDialogView {
                     div()
                         .flex()
                         .gap(px(8.0))
-                        .child(self.render_sftp_text_button(
+                        .child(self.render_sftp_text_button_disabled(
                             save_label,
                             true,
+                            saving || !dirty,
                             cx.listener(move |this, _event, _window, cx| {
                                 if !saving && dirty {
                                     this.sftp_view()
@@ -686,7 +681,7 @@ impl SftpDialogView {
                         )
                         .child(", ")
                         .child(
-                            div().text_color(rgb(SFTP_GREEN)).child(
+                            div().text_color(rgb(theme.success)).child(
                                 self.i18n
                                     .t("sftp.diff.added")
                                     .replace("{{count}}", &stats.added.to_string()),
@@ -694,7 +689,7 @@ impl SftpDialogView {
                         )
                         .child(", ")
                         .child(
-                            div().text_color(rgb(SFTP_RED)).child(
+                            div().text_color(rgb(theme.error)).child(
                                 self.i18n
                                     .t("sftp.diff.removed")
                                     .replace("{{count}}", &stats.removed.to_string()),

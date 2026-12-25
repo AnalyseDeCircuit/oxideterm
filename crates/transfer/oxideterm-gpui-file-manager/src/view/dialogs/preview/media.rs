@@ -36,7 +36,7 @@ impl FileManagerView {
             .child(Self::render_lucide_icon(
                 LucideIcon::FileAudio,
                 56.0,
-                rgb(FILE_MANAGER_PURPLE),
+                rgb(theme.accent),
             ))
             .child(
                 div()
@@ -156,13 +156,13 @@ impl FileManagerView {
                         row.child(
                             div()
                                 .text_size(px(FILE_MANAGER_TEXT_XS))
-                                .text_color(rgb(FILE_MANAGER_RED))
+                                .text_color(rgb(theme.error))
                                 .child(self.render_display_text_with_role(
                                     SelectableTextRole::PlainDocument,
                                     "file-preview-audio-error",
                                     error.clone(),
                                     error,
-                                    FILE_MANAGER_RED,
+                                    theme.error,
                                     cx,
                                 )),
                         )
@@ -195,7 +195,7 @@ impl FileManagerView {
         let snapshot = (video_surface.snapshot)();
         let detail = snapshot
             .error
-            .unwrap_or_else(|| "Native video playback is initializing.".to_string());
+            .unwrap_or_else(|| self.i18n.t("fileManager.videoInitializing"));
         let fallback = self
             .render_file_manager_native_asset_status_with_external(
                 name, path, mime_type, &detail, cx,
@@ -383,7 +383,7 @@ impl FileManagerView {
                                 SelectableTextRole::PlainDocument,
                                 "file-preview-font-sample",
                                 "zh",
-                                "中文字体预览：家里的主机 OxideTerm 终端文件管理器",
+                                self.i18n.t("fileManager.fontPreviewSample"),
                                 theme.text,
                                 cx,
                             )),

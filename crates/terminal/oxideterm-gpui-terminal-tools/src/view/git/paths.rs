@@ -360,7 +360,7 @@ impl PanelView {
             .font_family(self.terminal_git_mono_font())
             .text_size(px(10.0))
             .text_color(color)
-            .bg(rgba(0x00000026))
+            .bg(rgba((self.tokens.ui.bg_sunken << 8) | 0xb3))
             .child(count.to_string())
             .into_any_element()
     }
