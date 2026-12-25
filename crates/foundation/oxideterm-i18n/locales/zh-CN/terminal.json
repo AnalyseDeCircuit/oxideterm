@@ -1,5 +1,15 @@
 {
   "terminal": {
+    "toolbar_customize": {
+      "restore_defaults": "恢复默认显示",
+      "sender_toggle": "命令输入栏开关",
+      "sender_expand": "命令发送面板",
+      "directory": "工作目录",
+      "git": "Git 状态",
+      "project": "项目任务",
+      "latency": "SSH 延迟",
+      "search": "搜索"
+    },
     "function_key_confirm": "发送程序为此功能键定义的内容？其中可能包含会立即执行的命令。",
     "function_key_send": "仅发送一次",
     "demo_shell_welcome": "浏览器模拟终端。输入 help 查看可用命令。",

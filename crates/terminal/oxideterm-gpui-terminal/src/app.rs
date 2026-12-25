@@ -131,7 +131,17 @@ const EDITOR_INTEGRATION_HEARTBEAT_TIMEOUT: Duration = Duration::from_millis(250
 const EDITOR_CLIPBOARD_REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 const TERMINAL_SEARCH_DEBOUNCE: Duration = Duration::from_millis(24);
 const BACKGROUND_IMAGE_COMPLETION_POLL_INTERVAL: Duration = Duration::from_millis(32);
-const TERMINAL_AUTOSUGGEST_MAX_CANDIDATES: usize = 8;
+const AUTOSUGGEST_OPEN_DELAY: Duration = Duration::from_millis(120);
+
+// Only automatic opening waits. Dropping the pane or changing the draft
+// cancels the owned timer without retaining input text in an async task.
+enum SuggestionPopup {
+    Hidden,
+    Pending,
+    Waiting { _timer: gpui::Task<()> },
+    Ready,
+    Open,
+}
 
 // ToolbarActionInvoked carries an owned id, so the enum is Clone but not
 // Copy; the workspace consumes it by value in one place.
@@ -659,6 +669,8 @@ pub struct TerminalPane {
     autosuggest_selected_index: Option<usize>,
     autosuggest_scroll: gpui::ScrollHandle,
     autosuggest_dismissed_query: Option<String>,
+    suggestion_popup: SuggestionPopup,
+    suggestion_cache: crate::command_facts::SuggestionCache,
     privilege_prompt_tracker: PrivilegePromptTracker,
     privilege_prompt_expiry_generation: u64,
     privilege_prompt_expiry_task: Option<gpui::Task<()>>,
@@ -1705,6 +1717,8 @@ impl TerminalPane {
             autosuggest_selected_index: None,
             autosuggest_scroll: gpui::ScrollHandle::new(),
             autosuggest_dismissed_query: None,
+            suggestion_popup: SuggestionPopup::Hidden,
+            suggestion_cache: Default::default(),
             privilege_prompt_tracker: PrivilegePromptTracker::default(),
             privilege_prompt_expiry_generation: 0,
             privilege_prompt_expiry_task: None,
@@ -1938,6 +1952,7 @@ impl TerminalPane {
     fn presentation_changed(&mut self, cx: &mut Context<Self>) {
         let presented = self.is_presented();
         if !presented {
+            self.close_suggestion_popup();
             self.mime_sender = None;
             self.mime_grant = None;
         }
@@ -2296,7 +2311,7 @@ impl TerminalPane {
     ) {
         self.preferences.command_history = history.clone();
         self.command_history = history;
-        self.autosuggest_selected_index = None;
+        self.close_suggestion_popup();
         self.autosuggest_dismissed_query = None;
         cx.notify();
     }
@@ -2347,17 +2362,74 @@ impl TerminalPane {
             && !self.ai_waiting_for_secret()
     }
 
-    fn terminal_autosuggest_candidates(&self) -> Vec<TerminalAutosuggestCandidate> {
+    fn reset_history_input(&mut self) {
+        self.input_tracker.reset();
+        self.autosuggest_dismissed_query = None;
+        self.close_suggestion_popup();
+    }
+
+    fn close_suggestion_popup(&mut self) {
+        self.suggestion_popup = SuggestionPopup::Hidden;
+        self.suggestion_cache = Default::default();
+        self.autosuggest_selected_index = None;
+    }
+
+    fn suggestion_draft_changed(&mut self) {
+        self.suggestion_cache = Default::default();
+        self.autosuggest_selected_index = None;
+        self.autosuggest_dismissed_query = None;
+        if !self.preferences.autosuggest_enabled
+            || !self.is_presented()
+            || self.input_tracker.value.is_empty()
+            || self.input_tracker.cursor_index != self.input_tracker.value.len()
+        {
+            self.suggestion_popup = SuggestionPopup::Hidden;
+        } else if !matches!(self.suggestion_popup, SuggestionPopup::Open) {
+            self.suggestion_popup = SuggestionPopup::Pending;
+        }
+    }
+
+    fn popup_candidates(&mut self, cx: &mut Context<Self>) -> Vec<TerminalAutosuggestCandidate> {
+        match self.suggestion_popup {
+            SuggestionPopup::Hidden | SuggestionPopup::Waiting { .. } => return Vec::new(),
+            SuggestionPopup::Pending => {
+                let timer = cx.spawn(async move |pane, cx| {
+                    cx.background_executor().timer(AUTOSUGGEST_OPEN_DELAY).await;
+                    let _ = pane.update(cx, |pane, cx| {
+                        pane.suggestion_popup = SuggestionPopup::Ready;
+                        cx.notify();
+                    });
+                });
+                self.suggestion_popup = SuggestionPopup::Waiting { _timer: timer };
+                return Vec::new();
+            }
+            SuggestionPopup::Ready | SuggestionPopup::Open => {}
+        }
+        // Always recheck live eligibility, including SSH echo and sensitive prompts.
+        let candidates = self.autosuggest_candidates_for(true);
+        self.suggestion_popup = if candidates.is_empty() {
+            SuggestionPopup::Ready
+        } else {
+            SuggestionPopup::Open
+        };
+        candidates
+    }
+
+    fn terminal_autosuggest_candidates(&mut self) -> Vec<TerminalAutosuggestCandidate> {
         self.autosuggest_candidates_for(false)
     }
 
-    fn autosuggest_candidates_for(&self, drawing: bool) -> Vec<TerminalAutosuggestCandidate> {
+    fn autosuggest_candidates_for(&mut self, drawing: bool) -> Vec<TerminalAutosuggestCandidate> {
         let cursor_row_is_active_input = self
             .snapshot
             .lines
             .get(self.snapshot.cursor_row)
             .is_some_and(|row| row.active_input);
         if !self.preferences.autosuggest_enabled
+            || self.input_tracker.value.is_empty()
+            || self.input_tracker.cursor_index != self.input_tracker.value.len()
+            || self.autosuggest_dismissed_query.as_deref()
+                == Some(self.input_tracker.value.as_str())
             || (self.input_tracker.recovered_from_screen && self.autosuggest_input_start.is_none())
             || (!self.autosuggest_prompt_active
                 && !self.is_serial_transport()
@@ -2400,17 +2472,13 @@ impl TerminalPane {
         {
             return Vec::new();
         }
-        let state = self.input_tracker.state();
-        if self.autosuggest_dismissed_query.as_deref() == Some(state.value.as_str()) {
-            return Vec::new();
-        }
         self.command_history
-            .candidates(&state, TERMINAL_AUTOSUGGEST_MAX_CANDIDATES)
+            .pane_candidates(&self.input_tracker.value, &mut self.suggestion_cache)
     }
 
     fn dismiss_terminal_autosuggest(&mut self, cx: &mut Context<Self>) {
         self.autosuggest_dismissed_query = Some(self.input_tracker.state().value);
-        self.autosuggest_selected_index = None;
+        self.close_suggestion_popup();
         cx.notify();
     }
 
@@ -2432,7 +2500,7 @@ impl TerminalPane {
             if self.input_tracker.recovered_from_screen {
                 self.input_tracker.invalidate();
                 self.input_tracker.screen_recovery_allowed = true;
-                self.autosuggest_selected_index = None;
+                self.close_suggestion_popup();
             }
             return;
         };
@@ -2443,8 +2511,7 @@ impl TerminalPane {
             return;
         }
         self.input_tracker.recover(value);
-        self.autosuggest_selected_index = None;
-        self.autosuggest_dismissed_query = None;
+        self.suggestion_draft_changed();
     }
 
     fn fill_terminal_autosuggest_command(
@@ -2663,7 +2730,7 @@ impl TerminalPane {
         if fallback_changed
             || self.preferences.autosuggest_enabled != preferences.autosuggest_enabled
         {
-            self.autosuggest_selected_index = None;
+            self.close_suggestion_popup();
             self.autosuggest_dismissed_query = None;
         }
         if preferences.session_log_options.is_none() && self.session_log.is_some() {
@@ -2786,6 +2853,7 @@ impl TerminalPane {
         self.settings = next_settings;
         self.apply_theme_transition(preferences.theme.clone(), cx);
         self.command_history = preferences.command_history.clone();
+        self.suggestion_cache = Default::default();
         let image_budget_changed = self.preferences.render_policy.image_cache_bytes
             != preferences.render_policy.image_cache_bytes;
         let overlay_enabled_now =
@@ -3371,9 +3439,7 @@ impl TerminalPane {
             previous.display_mode != options.display_mode || previous.send_mode != options.send_mode
         }) {
             // A draft reconstructed as text cannot survive an opaque-input mode change.
-            self.input_tracker.reset();
-            self.autosuggest_selected_index = None;
-            self.autosuggest_dismissed_query = None;
+            self.reset_history_input();
         }
         if let Some(previous) = previous_options
             && (previous.line_ending != options.line_ending
@@ -3891,12 +3957,12 @@ impl TerminalPane {
             self.restore_live_output_after_user_input();
             cx.emit(TerminalPaneEvent::InputActivity);
             if privilege_observation == PrivilegeInputObservation::SecretEntry {
-                self.input_tracker.reset();
+                self.reset_history_input();
             } else if let Some(text) = trackable_single_line_paste {
                 self.observe_autosuggest_input_bytes(text.as_bytes(), cx);
             } else {
                 // Multi-line and binary pastes do not have one reliable shell submission boundary.
-                self.input_tracker.reset();
+                self.reset_history_input();
             }
             self.last_terminal_input = Instant::now();
             self.reset_cursor_blink(cx);
@@ -3928,7 +3994,7 @@ impl TerminalPane {
         {
             self.observe_autosuggest_input_bytes(input.as_bytes(), cx);
         } else {
-            self.input_tracker.reset();
+            self.reset_history_input();
             self.autosuggest_prompt_active = false;
         }
         true
@@ -4157,7 +4223,7 @@ impl TerminalPane {
         if privilege != PrivilegeInputObservation::SecretEntry && text_history_input {
             self.observe_autosuggest_input_bytes(&bytes, cx);
         } else {
-            self.input_tracker.reset();
+            self.reset_history_input();
             self.autosuggest_prompt_active = false;
         }
         if whole_line && privilege != PrivilegeInputObservation::SecretEntry && at_shell_prompt {
@@ -5417,9 +5483,7 @@ impl TerminalPane {
                 if self.ssh_client_side_history_fallback_active()
                     || event.kind == oxideterm_terminal::ShellIntegrationEventKind::PromptStart
                 {
-                    self.input_tracker.reset();
-                    self.autosuggest_selected_index = None;
-                    self.autosuggest_dismissed_query = None;
+                    self.reset_history_input();
                 }
                 self.autosuggest_prompt_active = matches!(
                     event.kind,
@@ -5562,9 +5626,7 @@ impl TerminalPane {
                     && shell_history_input_mode(self.terminal.lock().mode())
                 {
                     if !self.autosuggest_prompt_active {
-                        self.input_tracker.reset();
-                        self.autosuggest_selected_index = None;
-                        self.autosuggest_dismissed_query = None;
+                        self.reset_history_input();
                     }
                     self.autosuggest_prompt_active = true;
                 }
@@ -5617,6 +5679,7 @@ impl TerminalPane {
 
     fn handle_focus_change(&mut self, focused: bool, cx: &mut Context<Self>) {
         if !focused {
+            self.close_suggestion_popup();
             self.mime_grant = None;
             self.mime_sender = None;
         }
@@ -5896,10 +5959,8 @@ impl TerminalPane {
             privilege_input_observation_name(observation)
         ));
         if observation == PrivilegeInputObservation::SecretEntry {
-            self.input_tracker.reset();
+            self.reset_history_input();
             self.autosuggest_prompt_active = false;
-            self.autosuggest_selected_index = None;
-            self.autosuggest_dismissed_query = None;
             if self.clear_privilege_prompt_inline_hint() {
                 cx.notify();
             }
@@ -5913,10 +5974,8 @@ impl TerminalPane {
         _cx: &mut Context<Self>,
     ) -> Option<Zeroizing<String>> {
         if !self.history_input_available(self.terminal.lock().mode()) {
-            self.input_tracker.reset();
+            self.reset_history_input();
             self.autosuggest_prompt_active = false;
-            self.autosuggest_selected_index = None;
-            self.autosuggest_dismissed_query = None;
             return None;
         }
         let previous_value = Zeroizing::new(self.input_tracker.value.clone());
@@ -5931,8 +5990,7 @@ impl TerminalPane {
             || self.input_tracker.cursor_index != previous_cursor
         {
             self.autosuggest_scroll.scroll_to_top_of_item(0);
-            self.autosuggest_selected_index = None;
-            self.autosuggest_dismissed_query = None;
+            self.suggestion_draft_changed();
         }
         let command = Zeroizing::new(command?);
         self.autosuggest_prompt_active = false;
@@ -6124,6 +6182,9 @@ impl TerminalPane {
         let was_presented = self.is_presented();
         self.window_active = active;
         self.window_visible = visible;
+        if !active {
+            self.close_suggestion_popup();
+        }
         self.reset_cursor_blink(cx);
         if was_presented != self.is_presented() {
             self.presentation_changed(cx);
@@ -8132,6 +8193,60 @@ mod tests {
             assert!(!pane.autosuggest_prompt_active);
             assert!(pane.terminal_autosuggest_candidates().is_empty());
         });
+
+        // Matching stays available to explicit shortcuts, but the overlay
+        // must not flash or reuse the first draft's timer during fast typing.
+        pane.update(cx, |pane, cx| {
+            pane.autosuggest_prompt_active = true;
+            pane.observe_autosuggest_input_bytes(b"d", cx);
+            assert!(pane.popup_candidates(cx).is_empty());
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(80));
+        pane.update(cx, |pane, cx| {
+            pane.observe_autosuggest_input_bytes(b"o", cx);
+            assert!(pane.popup_candidates(cx).is_empty());
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(80));
+        cx.run_until_parked();
+        pane.update(cx, |pane, cx| assert!(pane.popup_candidates(cx).is_empty()));
+        cx.executor().advance_clock(Duration::from_millis(40));
+        cx.run_until_parked();
+        pane.update(cx, |pane, cx| {
+            let commands = |pane: &mut TerminalPane, cx: &mut Context<TerminalPane>| {
+                pane.popup_candidates(cx)
+                    .into_iter()
+                    .map(|item| item.command)
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(commands(pane, cx), ["dock", "docker ps"]);
+            pane.observe_autosuggest_input_bytes(b"cker", cx);
+            assert_eq!(
+                commands(pane, cx),
+                ["docker ps"],
+                "an open list should update immediately"
+            );
+            let history = pane.command_history();
+            history.remove("docker ps");
+            assert!(
+                commands(pane, cx).is_empty(),
+                "another pane removed the match"
+            );
+            history.record("docker logs");
+            assert_eq!(commands(pane, cx), ["docker logs"]);
+            pane.observe_autosuggest_input_bytes(b"\r", cx);
+            assert!(commands(pane, cx).is_empty());
+            pane.autosuggest_prompt_active = true;
+            pane.observe_autosuggest_input_bytes(b"d", cx);
+            assert!(commands(pane, cx).is_empty());
+            pane.set_render_cache_visible(false, cx);
+            pane.set_render_cache_visible(true, cx);
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(120));
+        cx.run_until_parked();
+        pane.update(cx, |pane, cx| assert!(pane.popup_candidates(cx).is_empty()));
     }
 
     #[gpui::test]

@@ -905,6 +905,7 @@ impl WorkspaceApp {
     ) {
         self.session_sort_menu_open = false;
         self.chrome_menu = None;
+        self.rails.toolbar_menu = None;
         self.context_tools_menu = None;
         self.detached_local_terminals_popover_open = false;
         // Tauri dialogs are Radix modal roots: opening one dismisses background

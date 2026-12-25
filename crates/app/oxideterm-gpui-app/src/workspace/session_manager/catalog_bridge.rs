@@ -204,13 +204,14 @@ impl WorkspaceApp {
                 let target_key = target.order_key();
                 let (changed, next_order, group_order, sort_direction) = {
                     let sidebar = &mut self.settings_store.settings_mut().sidebar_ui;
-                    let order_changed = oxideterm_gpui_connections::session_manager::reorder_manual_keys(
-                        &mut sidebar.catalog_manual_order,
-                        &visible_siblings,
-                        &moved_keys,
-                        &target_key,
-                        placement,
-                    );
+                    let order_changed =
+                        oxideterm_gpui_connections::session_manager::reorder_manual_keys(
+                            &mut sidebar.catalog_manual_order,
+                            &visible_siblings,
+                            &moved_keys,
+                            &target_key,
+                            placement,
+                        );
                     let field_changed = sidebar.catalog_sort_field != CatalogSortField::Custom;
                     sidebar.catalog_sort_field = CatalogSortField::Custom;
                     (

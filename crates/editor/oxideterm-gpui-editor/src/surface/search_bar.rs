@@ -358,7 +358,8 @@ mod tests {
     #[gpui::test]
     fn contains_focus_includes_sibling_find_and_replace_inputs(cx: &mut TestAppContext) {
         let (editor, cx) = cx.add_window_view(|_, cx| {
-            let mut view = TextEditorView::new("alpha\nbeta", &oxideterm_theme::default_tokens(), cx);
+            let mut view =
+                TextEditorView::new("alpha\nbeta", &oxideterm_theme::default_tokens(), cx);
             view.set_search_labels(labels());
             view
         });
@@ -419,7 +420,10 @@ impl TextEditorView {
         self.focus_handle.contains_focused(window, cx)
             || self.search_bar.as_ref().is_some_and(|bar| {
                 bar.query.focus_handle(cx).contains_focused(window, cx)
-                    || bar.replacement.focus_handle(cx).contains_focused(window, cx)
+                    || bar
+                        .replacement
+                        .focus_handle(cx)
+                        .contains_focused(window, cx)
             })
     }
 

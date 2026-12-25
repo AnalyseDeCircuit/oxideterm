@@ -12,7 +12,7 @@
       "local_server_not_installed": "未检测到本地 X11 服务器。请先在 macOS 上安装 XQuartz，并在需要时注销重新登录后再使用 X11 转发。",
       "macos_checking": "正在检测 XQuartz 状态…",
       "macos_ready": "已检测到 XQuartz",
-      "macos_installed_not_running": "已安装 XQuartz，连接时将在后台自动启动。",
+      "macos_installed_not_running": "已安装 XQuartz，连接时会尝试自动启动。若未启动，请注销并重新登录 macOS，或手动启动 XQuartz。",
       "macos_not_installed": "macOS 需要安装 XQuartz 才能使用 X11 转发。",
       "macos_download_xquartz": "下载 XQuartz",
       "macos_copy_brew_command": "复制 brew install --cask xquartz",

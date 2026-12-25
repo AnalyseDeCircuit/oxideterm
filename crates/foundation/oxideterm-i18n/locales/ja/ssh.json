@@ -12,7 +12,7 @@
       "local_server_not_installed": "ローカルの X11 サーバーが見つかりません。macOS に XQuartz をインストールし、必要に応じてログアウトして再ログインしてから X11 転送を使用してください。",
       "macos_checking": "XQuartz の状態を確認中…",
       "macos_ready": "XQuartz を検出しました",
-      "macos_installed_not_running": "XQuartz はインストール済みです。接続時にバックグラウンドで自動起動します。",
+      "macos_installed_not_running": "XQuartz はインストール済みです。接続時に自動起動を試みます。起動しない場合は macOS に再ログインするか、XQuartz を手動で起動してください。",
       "macos_not_installed": "macOS で X11 転送を使用するには XQuartz が必要です。",
       "macos_download_xquartz": "XQuartz をダウンロード",
       "macos_copy_brew_command": "brew install --cask xquartz をコピー",

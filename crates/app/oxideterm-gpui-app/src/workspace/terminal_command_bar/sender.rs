@@ -757,7 +757,16 @@ impl CompactHost for WorkspaceApp {
         CompactFrame {
             tokens: self.tokens,
             background,
-            quick: quick_commands_enabled.then_some(quick_commands_open),
+            quick: (quick_commands_enabled
+                && (quick_commands_open
+                    || !self
+                        .settings_store
+                        .settings()
+                        .sidebar_ui
+                        .hidden_toolbar_items
+                        .terminal
+                        .contains(oxideterm_gpui_command_sender::toolbar::BarButton::Quick.id())))
+            .then_some(quick_commands_open),
             menu,
             anchor_id: target.anchor_id(),
             caret_visible: self.input_caret.visible(),
@@ -786,8 +795,12 @@ impl CompactHost for WorkspaceApp {
     ) {
         self.update_text_input_anchor(anchor, cx);
     }
-    fn toggle_commands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_terminal_quick_commands_panel(window, cx);
-        cx.stop_propagation();
+    fn compact_toolbar_action(
+        &mut self,
+        action: oxideterm_gpui_command_sender::toolbar::ToolbarAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.toolbar_action(action, window, cx);
     }
 }

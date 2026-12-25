@@ -12,7 +12,7 @@
       "local_server_not_installed": "Aucun serveur X11 local n’a été détecté. Installez XQuartz sur macOS, puis déconnectez-vous et reconnectez-vous si nécessaire avant d’utiliser le transfert X11.",
       "macos_checking": "Vérification de XQuartz…",
       "macos_ready": "XQuartz détecté",
-      "macos_installed_not_running": "XQuartz est installé et démarrera automatiquement en arrière-plan lors de la connexion.",
+      "macos_installed_not_running": "XQuartz est installé. OxideTerm tentera de le lancer à la connexion. En cas d’échec, fermez puis rouvrez votre session macOS ou lancez XQuartz manuellement.",
       "macos_not_installed": "XQuartz est requis sur macOS pour le transfert X11.",
       "macos_download_xquartz": "Télécharger XQuartz",
       "macos_copy_brew_command": "Copier brew install --cask xquartz",

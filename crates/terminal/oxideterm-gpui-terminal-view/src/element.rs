@@ -1426,8 +1426,7 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
             bounds.origin + point(px(TERMINAL_CONTENT_PADDING), px(TERMINAL_CONTENT_PADDING));
         // Snap sub-pixel animation offsets to integer device pixels so text
         // baselines and row fills stay crisp at fractional DPI scaling.
-        let scroll_y_offset =
-            snap_pixels_to_device(self.scroll_y_offset, window.scale_factor());
+        let scroll_y_offset = snap_pixels_to_device(self.scroll_y_offset, window.scale_factor());
         let timestamp_origin = viewport_timestamp_origin + point(px(0.0), scroll_y_offset);
         // The timestamp gutter and the terminal grid use separate origins so
         // timestamps remain a paint-only overlay and never affect text runs.

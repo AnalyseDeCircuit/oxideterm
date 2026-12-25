@@ -12,7 +12,7 @@
       "local_server_not_installed": "Không tìm thấy máy chủ X11 cục bộ. Hãy cài đặt XQuartz trên macOS và đăng xuất rồi đăng nhập lại nếu cần trước khi dùng chuyển tiếp X11.",
       "macos_checking": "Đang kiểm tra XQuartz…",
       "macos_ready": "Đã phát hiện XQuartz",
-      "macos_installed_not_running": "XQuartz đã được cài đặt và sẽ tự động khởi chạy ở chế độ nền khi kết nối.",
+      "macos_installed_not_running": "XQuartz đã được cài đặt. OxideTerm sẽ thử khởi động XQuartz khi kết nối. Nếu không thành công, hãy đăng xuất rồi đăng nhập lại vào macOS hoặc khởi động XQuartz theo cách thủ công.",
       "macos_not_installed": "Cần cài đặt XQuartz trên macOS để sử dụng chuyển tiếp X11.",
       "macos_download_xquartz": "Tải XQuartz",
       "macos_copy_brew_command": "Sao chép brew install --cask xquartz",

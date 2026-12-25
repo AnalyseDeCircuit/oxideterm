@@ -1,5 +1,15 @@
 {
   "terminal": {
+    "toolbar_customize": {
+      "restore_defaults": "Restaurar valores predeterminados",
+      "sender_toggle": "Interruptor de barra de comandos",
+      "sender_expand": "Panel de envío de comandos",
+      "directory": "Directorio de trabajo",
+      "git": "Estado de Git",
+      "project": "Tareas del proyecto",
+      "latency": "Latencia SSH",
+      "search": "Buscar"
+    },
     "function_key_confirm": "¿Enviar la secuencia definida por el programa para esta tecla de función? Puede ejecutar comandos de inmediato.",
     "function_key_send": "Enviar una vez",
     "demo_shell_welcome": "Terminal de demostración en el navegador. Escribe help para ver los comandos.",

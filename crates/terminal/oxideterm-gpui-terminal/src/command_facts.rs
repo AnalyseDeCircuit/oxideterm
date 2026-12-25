@@ -85,6 +85,7 @@ pub(crate) struct TerminalAutosuggestCandidate {
 }
 
 const MAX_AUTOSUGGEST_RECORDS: usize = 10_000;
+const TERMINAL_AUTOSUGGEST_MAX_CANDIDATES: usize = 8;
 const SHELL_HISTORY_PREFIX: &str = "shell-history-";
 
 #[derive(Clone, Default)]
@@ -95,12 +96,31 @@ pub struct SharedTerminalCommandHistory {
 #[derive(Default)]
 struct TerminalCommandHistoryState {
     records: Vec<TerminalAutosuggestCommandRecord>,
+    revision: u64,
     persistence: Option<persistence::HistoryBinding>,
     persistent_ids: std::collections::HashSet<String>,
     removed_before_restore: std::collections::HashSet<String>,
     restore_cleared: bool,
     restored: bool,
     paused: bool,
+}
+
+// The draft belongs to the pane, not the shared (possibly persistent) history.
+// Keep only the last top matches, and erase them with the draft on invalidation.
+#[derive(Default)]
+pub(crate) struct SuggestionCache {
+    revision: u64,
+    query: String,
+    matches: Box<[TerminalAutosuggestCandidate]>,
+}
+
+impl Drop for SuggestionCache {
+    fn drop(&mut self) {
+        self.query.zeroize();
+        for candidate in &mut self.matches {
+            candidate.command.zeroize();
+        }
+    }
 }
 
 impl Drop for TerminalCommandHistoryState {
@@ -123,6 +143,8 @@ impl SharedTerminalCommandHistory {
         let mut pending = pending.state.lock();
         let mut state = self.state.lock();
         state.records.append(&mut pending.records);
+        pending.revision = pending.revision.wrapping_add(1);
+        state.revision = state.revision.wrapping_add(1);
         trim_autosuggest_records(&mut state.records);
     }
 
@@ -163,6 +185,7 @@ impl SharedTerminalCommandHistory {
         }
         trim_autosuggest_records(&mut records);
         state.records = records;
+        state.revision = state.revision.wrapping_add(1);
     }
 
     pub fn records(&self) -> Vec<TerminalAutosuggestCommandRecord> {
@@ -174,7 +197,32 @@ impl SharedTerminalCommandHistory {
         state: &TerminalAutosuggestInputState,
         limit: usize,
     ) -> Vec<TerminalAutosuggestCandidate> {
-        autosuggest_candidates_for_records(&self.state.lock().records, state, limit)
+        if !state.is_cursor_at_end {
+            return Vec::new();
+        }
+        autosuggest_candidates_for_records(&self.state.lock().records, &state.value, limit)
+    }
+
+    pub(crate) fn pane_candidates(
+        &self,
+        query: &str,
+        cache: &mut SuggestionCache,
+    ) -> Vec<TerminalAutosuggestCandidate> {
+        let state = self.state.lock();
+        if cache.revision != state.revision || cache.query != query {
+            *cache = SuggestionCache {
+                revision: state.revision,
+                query: query.to_owned(),
+                matches: autosuggest_candidates_for_records(
+                    &state.records,
+                    query,
+                    TERMINAL_AUTOSUGGEST_MAX_CANDIDATES,
+                )
+                .into_boxed_slice(),
+            };
+        }
+        drop(state);
+        cache.matches.to_vec()
     }
 
     pub(crate) fn ghost_text(&self, state: &TerminalAutosuggestInputState) -> Option<String> {
@@ -206,6 +254,7 @@ impl SharedTerminalCommandHistory {
             started_at: now,
             finished_at: now,
         });
+        state.revision = state.revision.wrapping_add(1);
         trim_autosuggest_records(&mut state.records);
         if state.persistent_ids.len() > MAX_AUTOSUGGEST_RECORDS {
             let retained = state
@@ -247,6 +296,9 @@ impl SharedTerminalCommandHistory {
         }
         let binding = state.persistence.clone();
         let changed = state.records.len() != previous_len;
+        if changed {
+            state.revision = state.revision.wrapping_add(1);
+        }
         drop(state);
         if let Some(binding) = binding {
             binding.changed();
@@ -260,6 +312,7 @@ impl SharedTerminalCommandHistory {
             record.command.zeroize();
         }
         state.records.clear();
+        state.revision = state.revision.wrapping_add(1);
         state.persistent_ids.clear();
         state.restore_cleared = true;
         let binding = state.persistence.clone();
@@ -759,11 +812,10 @@ fn transient_literal_query(command: &str) -> Option<TransientLiteralQuery> {
 
 fn autosuggest_candidates_for_records(
     records: &[TerminalAutosuggestCommandRecord],
-    state: &TerminalAutosuggestInputState,
+    query: &str,
     limit: usize,
 ) -> Vec<TerminalAutosuggestCandidate> {
-    let query = state.value.as_str();
-    if query.trim().is_empty() || !state.is_cursor_at_end || limit == 0 {
+    if query.trim().is_empty() || limit == 0 {
         return Vec::new();
     }
 

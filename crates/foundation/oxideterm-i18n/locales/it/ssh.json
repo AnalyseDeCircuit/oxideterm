@@ -12,7 +12,7 @@
       "local_server_not_installed": "Nessun server X11 locale trovato. Installa XQuartz su macOS e, se necessario, effettua logout e nuovo accesso prima di usare l’inoltro X11.",
       "macos_checking": "Verifica disponibilità di XQuartz…",
       "macos_ready": "XQuartz rilevato",
-      "macos_installed_not_running": "XQuartz è installato e verrà avviato automaticamente in background alla connessione.",
+      "macos_installed_not_running": "XQuartz è installato. OxideTerm proverà ad avviarlo alla connessione. Se non si avvia, esci da macOS e accedi di nuovo oppure avvia XQuartz manualmente.",
       "macos_not_installed": "Per l’inoltro X11 su macOS è richiesto XQuartz.",
       "macos_download_xquartz": "Scarica XQuartz",
       "macos_copy_brew_command": "Copia brew install --cask xquartz",

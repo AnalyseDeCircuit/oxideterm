@@ -21,9 +21,9 @@ use objc2_app_kit::{
     NSF20FunctionKey, NSF21FunctionKey, NSF22FunctionKey, NSF23FunctionKey, NSF24FunctionKey,
     NSF25FunctionKey, NSF26FunctionKey, NSF27FunctionKey, NSF28FunctionKey, NSF29FunctionKey,
     NSF30FunctionKey, NSF31FunctionKey, NSF32FunctionKey, NSF33FunctionKey, NSF34FunctionKey,
-    NSF35FunctionKey, NSHelpFunctionKey, NSHomeFunctionKey, NSLeftArrowFunctionKey,
-    NSModeSwitchFunctionKey, NSPageDownFunctionKey, NSPageUpFunctionKey, NSRightArrowFunctionKey,
-    NSUpArrowFunctionKey,
+    NSF35FunctionKey, NSHelpFunctionKey, NSHomeFunctionKey, NSInsertFunctionKey,
+    NSLeftArrowFunctionKey, NSModeSwitchFunctionKey, NSPageDownFunctionKey, NSPageUpFunctionKey,
+    NSRightArrowFunctionKey, NSUpArrowFunctionKey,
 };
 use std::{borrow::Cow, ffi::c_void};
 
@@ -359,7 +359,7 @@ pub(super) fn parse_keystroke(native_event: &NSEvent) -> Keystroke {
         characters.to_str().to_string()
     };
     let mut key_char = None;
-    let first_char = characters.chars().next().map(|ch| u32::from(ch as u16));
+    let first_char = characters.chars().next().map(u32::from);
     let modifiers = native_event.modifierFlags();
 
     let control = modifiers.contains(NSEventModifierFlags::Control);
@@ -396,8 +396,8 @@ pub(super) fn parse_keystroke(native_event: &NSEvent) -> Keystroke {
         Some(NSHomeFunctionKey) => "home".to_string(),
         Some(NSEndFunctionKey) => "end".to_string(),
         Some(NSDeleteFunctionKey) => "delete".to_string(),
-        // Observed Insert==NSHelpFunctionKey not NSInsertFunctionKey.
-        Some(NSHelpFunctionKey) => "insert".to_string(),
+        // Extended keyboards can report Insert as Help instead of the dedicated Insert code.
+        Some(NSHelpFunctionKey | NSInsertFunctionKey) => "insert".to_string(),
         Some(NSF1FunctionKey) => "f1".to_string(),
         Some(NSF2FunctionKey) => "f2".to_string(),
         Some(NSF3FunctionKey) => "f3".to_string(),

@@ -15,6 +15,7 @@ pub mod sessions;
 pub mod shortcuts;
 pub mod tabs;
 pub mod titlebar;
+pub mod toolbar_menu;
 pub mod welcome;
 pub mod zen;
 

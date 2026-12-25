@@ -557,8 +557,7 @@ impl TerminalPane {
     ) -> bool {
         let key = keystroke.key.as_str();
         let modifiers = keystroke.modifiers;
-        let candidates = self.terminal_autosuggest_candidates();
-        if candidates.is_empty() {
+        if !self.preferences.autosuggest_enabled || self.input_tracker.value.is_empty() {
             self.autosuggest_selected_index = None;
             return false;
         }
@@ -578,6 +577,29 @@ impl TerminalPane {
                     })
                     .flatten()
             });
+        // Resolve custom navigation first. Ordinary typing and an unselected
+        // Enter must never wait for a history scan before reaching the PTY.
+        let navigate = matches!(
+            selection,
+            Some(TerminalShortcut::SuggestNext | TerminalShortcut::SuggestPrevious)
+        );
+        if !navigate
+            && (modifiers.platform
+                || modifiers.control
+                || modifiers.alt
+                || !matches!(key, "escape" | "up" | "down" | "enter" | "delete")
+                || (matches!(key, "enter" | "delete") && self.autosuggest_selected_index.is_none()))
+        {
+            return false;
+        }
+        let candidates = self.terminal_autosuggest_candidates();
+        if candidates.is_empty() {
+            self.autosuggest_selected_index = None;
+            if !navigate && key == "escape" {
+                self.close_suggestion_popup();
+            }
+            return false;
+        }
         match selection {
             Some(TerminalShortcut::SuggestNext) => {
                 self.autosuggest_selected_index = Some(
@@ -597,6 +619,7 @@ impl TerminalPane {
                 return self.handle_terminal_autosuggest_action(key, modifiers, &candidates, cx);
             }
         }
+        self.suggestion_popup = super::SuggestionPopup::Open;
         self.autosuggest_scroll
             .scroll_to_item(self.autosuggest_selected_index.unwrap_or(0));
         cx.notify();

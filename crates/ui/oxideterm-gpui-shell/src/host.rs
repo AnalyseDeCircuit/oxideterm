@@ -4,6 +4,8 @@ use oxideterm_i18n::I18n;
 use oxideterm_theme::ThemeTokens;
 
 pub enum ShellRequest {
+    CustomizeToolbar(crate::toolbar_menu::Area, Point<Pixels>),
+    ToolbarChoice(crate::toolbar_menu::Choice),
     ExitZen,
     HoverZenStrip(bool),
     HoverZenPill(bool),

@@ -895,13 +895,35 @@ fn ssh_busy_snapshot_retries_after_the_final_output_without_another_packet() {
     fixture
         .terminal
         .set_output_processor(Some(Arc::new(move |bytes| {
-            entered_tx.send(()).unwrap();
-            release_rx.recv().unwrap();
+            if bytes == b"frame\r\n" {
+                entered_tx.send(()).unwrap();
+                release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            }
             bytes.to_vec()
         })));
     fixture.barrier();
-    fixture.send(b"last frame\r\n");
+    let activity = fixture.terminal.activity_receiver();
+    let notified = |limit| {
+        fixture.runtime.block_on(async {
+            tokio::time::timeout(limit, activity.notified())
+                .await
+                .unwrap_or(false)
+        })
+    };
+    {
+        // Publish two distinct SSH chunks before the parser can consume either.
+        // Blocking the second exposes a premature wake even on a busy CI host.
+        let core = fixture.terminal.shared.core.lock();
+        while notified(Duration::from_millis(2)) {}
+        let output = &core.handle.as_ref().unwrap().output_rx;
+        for chunk in [b"last ".as_slice(), b"frame\r\n"] {
+            let before = output.published_sequence();
+            fixture.send(chunk);
+            wait_until(|| output.published_sequence() > before);
+        }
+    }
     entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let partial_wake = notified(Duration::from_millis(2));
     assert!(
         fixture
             .terminal
@@ -909,6 +931,11 @@ fn ssh_busy_snapshot_retries_after_the_final_output_without_another_packet() {
             .is_none()
     );
     release_tx.send(()).unwrap();
+    assert!(!partial_wake, "the first queued fragment woke the UI alone");
+    assert!(
+        notified(Duration::from_secs(5)),
+        "the final fragment did not wake the UI"
+    );
     wait_until(|| fixture.terminal.buffer_text().contains("last frame"));
     let (snapshot, _, _) = fixture
         .terminal

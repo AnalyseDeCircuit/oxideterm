@@ -254,7 +254,7 @@ pub fn compact_sender(
     suggestions: Option<AnyElement>,
     compact_input: impl IntoElement,
     focus: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-    toggle_quick: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    quick_action: impl Fn(crate::toolbar::ToolbarAction, &mut Window, &mut App) + 'static,
     pointer_action: Option<AnyElement>,
 ) -> AnyElement {
     let theme = tokens.ui;
@@ -319,7 +319,16 @@ pub fn compact_sender(
                         rgba(0x00000000)
                     })
                     .hover(move |style| style.bg(rgb(theme.bg_hover)))
-                    .on_mouse_down(MouseButton::Left, toggle_quick)
+                    .on_any_mouse_down(move |event, window, cx| {
+                        use crate::toolbar::ToolbarAction;
+                        let action = match event.button {
+                            MouseButton::Left => ToolbarAction::QuickCommands,
+                            MouseButton::Right => ToolbarAction::Customize(event.position),
+                            _ => return,
+                        };
+                        quick_action(action, window, cx);
+                        cx.stop_propagation();
+                    })
                     .child(icon(
                         LucideIcon::Zap,
                         14.0,

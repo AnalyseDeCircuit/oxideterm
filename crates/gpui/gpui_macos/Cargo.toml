@@ -304,6 +304,8 @@ version = "1.1"
 features = ["serde"]
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
+# Exposes AppKit's typed NSEvent constructor for native key routing tests.
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSGraphicsContext"] }
 
 [lints.clippy]
 dbg_macro = "deny"

@@ -201,6 +201,14 @@ impl WorkspaceApp {
             divider: self.workspace_chrome_divider(),
             host: Box::new(ToolWindow(cx.weak_entity())),
             content: BarContent {
+                buttons: oxideterm_gpui_command_sender::toolbar::Buttons::new(
+                    &self
+                        .settings_store
+                        .settings()
+                        .sidebar_ui
+                        .hidden_toolbar_items
+                        .terminal,
+                ),
                 overlays,
                 directory: cwd_supported.then(|| {
                     (
@@ -230,13 +238,21 @@ impl WorkspaceApp {
         }
         .into_any_element()
     }
-    fn toolbar_action(
+    pub(super) fn toolbar_action(
         &mut self,
         action: ToolbarAction,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match action {
+            ToolbarAction::Customize(position) => {
+                use oxideterm_gpui_shell::{ShellHost, ShellRequest, toolbar_menu::Area};
+                self.request(
+                    ShellRequest::CustomizeToolbar(Area::Terminal, position),
+                    window,
+                    cx,
+                );
+            }
             ToolbarAction::Visibility => {
                 let visible = self
                     .terminal_command_sender

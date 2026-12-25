@@ -1,5 +1,15 @@
 {
   "terminal": {
+    "toolbar_customize": {
+      "restore_defaults": "Ripristina predefiniti",
+      "sender_toggle": "Barra comandi",
+      "sender_expand": "Pannello invio comandi",
+      "directory": "Directory di lavoro",
+      "git": "Stato Git",
+      "project": "Attività progetto",
+      "latency": "Latenza SSH",
+      "search": "Cerca"
+    },
     "function_key_confirm": "Inviare la sequenza definita dal programma per questo tasto funzione? Potrebbe eseguire subito dei comandi.",
     "function_key_send": "Invia una volta",
     "demo_shell_welcome": "Terminale dimostrativo nel browser. Digita help per elencare i comandi.",

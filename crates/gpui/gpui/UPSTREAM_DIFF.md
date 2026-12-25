@@ -129,14 +129,14 @@ already modified file affect its maintenance contract.
 
 | Path | Delta | Review focus |
 | --- | --- | --- |
-| `gpui_macos/Cargo.toml` | Changed | Integration: disable publication |
+| `gpui_macos/Cargo.toml` | Changed | Integration: disable publication and expose AppKit key-event construction for tests |
 | `gpui_macos/src/display.rs` | Changed | Integration: physical bounds and scale |
-| `gpui_macos/src/events.rs` | Changed | Integration: relative pointer motion |
+| `gpui_macos/src/events.rs` | Changed | Mixed: relative pointer motion and Insert normalization |
 | `gpui_macos/src/gpui_platform_macos.rs` | Changed | Integration: register haptics module |
 | `gpui_macos/src/haptic_feedback.rs` | Added | CE: macOS haptic feedback |
 | `gpui_macos/src/pasteboard.rs` | Changed | Local: native file paths on pasteboard |
 | `gpui_macos/src/platform.rs` | Changed | Mixed: app activation policy and haptic feedback |
-| `gpui_macos/src/window.rs` | Changed | Local: secure input, frame lifecycle, capture and fullscreen callbacks |
+| `gpui_macos/src/window.rs` | Changed | Local: secure input, IME and function-key routing, frame lifecycle, capture and fullscreen callbacks |
 
 ## gpui_platform_windows
 

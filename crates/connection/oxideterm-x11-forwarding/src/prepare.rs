@@ -22,10 +22,6 @@ const XAUTH_EXPIRY_GRACE_SECONDS: u64 = 60;
 const MAX_XAUTH_TIMEOUT_SECONDS: u64 = u32::MAX as u64;
 #[cfg(target_os = "macos")]
 const XQUARTZ_READY_TIMEOUT: Duration = Duration::from_secs(8);
-#[cfg(target_os = "macos")]
-const XQUARTZ_POLL_INTERVAL: Duration = Duration::from_millis(250);
-#[cfg(target_os = "macos")]
-const XQUARTZ_SOCKET_PROBE_TIMEOUT: Duration = Duration::from_millis(200);
 
 pub struct X11PreparedForwarding {
     pub endpoint: X11LocalEndpoint,
@@ -88,7 +84,7 @@ pub(crate) async fn prepare_x11_forwarding_for_display(
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn should_retry_after_macos_xquartz_launch(error: &X11ForwardingError) -> bool {
+fn recoverable_xquartz_error(error: &X11ForwardingError) -> bool {
     matches!(
         error,
         X11ForwardingError::MissingDisplay
@@ -103,78 +99,51 @@ fn should_retry_after_macos_xquartz_launch(error: &X11ForwardingError) -> bool {
 async fn prepare_x11_forwarding_macos(
     policy: X11ForwardPolicy,
 ) -> X11Result<X11PreparedForwarding> {
-    match resolve_process_display().await {
-        Ok(display_value) => {
-            match prepare_x11_forwarding_for_display(display_value.clone(), policy).await {
-                Ok(prepared) => Ok(prepared),
-                Err(first_error) => {
-                    if matches!(first_error, X11ForwardingError::XauthUnavailable(_))
-                        && !crate::macos_xquartz::xquartz_is_installed()
-                    {
-                        return Err(X11ForwardingError::LocalServerNotInstalled);
-                    }
-                    if !should_retry_after_macos_xquartz_launch(&first_error) {
-                        return Err(first_error);
-                    }
-                    let Some(app_path) = crate::macos_xquartz::find_xquartz_app_path() else {
-                        return Err(first_error);
-                    };
-                    if crate::macos_xquartz::launch_xquartz_in_background(&app_path)
-                        .await
-                        .is_err()
-                    {
-                        return Err(first_error);
-                    }
-                    poll_macos_xquartz_ready(policy, Some(display_value), first_error).await
-                }
-            }
-        }
-        Err(X11ForwardingError::MissingDisplay) => {
-            if !crate::macos_xquartz::xquartz_is_installed() {
-                return Err(X11ForwardingError::LocalServerNotInstalled);
-            }
-            let Some(app_path) = crate::macos_xquartz::find_xquartz_app_path() else {
-                return Err(X11ForwardingError::MissingDisplay);
-            };
-            if crate::macos_xquartz::launch_xquartz_in_background(&app_path)
-                .await
-                .is_err()
-            {
-                return Err(X11ForwardingError::MissingDisplay);
-            }
-            poll_macos_xquartz_ready(policy, None, X11ForwardingError::MissingDisplay).await
-        }
-        Err(error) => Err(error),
-    }
-}
+    use crate::macos_xquartz::{Readiness, ensure_ready, launchd_socket, xquartz_is_installed};
+    use tokio::time::{Instant, timeout_at};
 
-#[cfg(target_os = "macos")]
-async fn poll_macos_xquartz_ready(
-    policy: X11ForwardPolicy,
-    fallback_display: Option<String>,
-    initial_error: X11ForwardingError,
-) -> X11Result<X11PreparedForwarding> {
-    let deadline = tokio::time::Instant::now() + XQUARTZ_READY_TIMEOUT;
-    let mut last_error = initial_error;
-    loop {
-        tokio::time::sleep(XQUARTZ_POLL_INTERVAL).await;
-        let display_value = match resolve_process_display().await {
-            Ok(display) => Some(display),
-            Err(X11ForwardingError::MissingDisplay) => fallback_display.clone(),
-            Err(error) => return Err(error),
-        };
-        if let Some(display_value) = display_value {
-            match prepare_x11_forwarding_for_display(display_value, policy).await {
-                Ok(prepared) => return Ok(prepared),
-                Err(error) if should_retry_after_macos_xquartz_launch(&error) => {
-                    last_error = error;
-                }
-                Err(error) => return Err(error),
+    let deadline = Instant::now() + XQUARTZ_READY_TIMEOUT;
+    let classify_failure = |error| {
+        if matches!(error, X11ForwardingError::MissingDisplay) && !xquartz_is_installed() {
+            X11ForwardingError::LocalServerNotInstalled
+        } else {
+            error
+        }
+    };
+    let display = timeout_at(deadline, resolve_process_display())
+        .await
+        .unwrap_or(Err(X11ForwardingError::MissingDisplay))
+        .map_err(classify_failure)?;
+    let Some(socket) = launchd_socket(&display) else {
+        return prepare_x11_forwarding_for_display(display, policy).await;
+    };
+
+    // Only readiness is shared. Trusted cookies are resolved anew, and each
+    // untrusted request owns its temporary authority file and expiry.
+    let readiness = ensure_ready(socket, deadline, false)
+        .await
+        .map_err(classify_failure)?;
+    let authorize = || async {
+        timeout_at(
+            deadline,
+            prepare_x11_forwarding_for_display(display.clone(), policy),
+        )
+        .await
+        .map_err(|_| X11ForwardingError::XauthTimedOut)?
+    };
+    match authorize().await {
+        Err(first)
+            if readiness == Readiness::Cached
+                && recoverable_xquartz_error(&first)
+                && Instant::now() < deadline =>
+        {
+            // The server can restart between the warm check and authorization.
+            if ensure_ready(socket, deadline, true).await.is_err() {
+                return Err(first);
             }
+            authorize().await
         }
-        if tokio::time::Instant::now() >= deadline {
-            return Err(last_error);
-        }
+        result => result,
     }
 }
 
@@ -281,27 +250,29 @@ async fn resolve_process_display() -> X11Result<String> {
     if let Ok(display) = std::env::var("DISPLAY")
         && !display.trim().is_empty()
     {
-        return Ok(display.trim().to_string());
+        let value = display.trim();
+        #[cfg(not(target_os = "macos"))]
+        return Ok(value.to_owned());
+
+        #[cfg(target_os = "macos")]
+        if crate::macos_xquartz::configured_display(value) {
+            return Ok(value.to_owned());
+        }
     }
     #[cfg(target_os = "macos")]
     {
         let mut command = Command::new("/bin/launchctl");
         command.args(["getenv", "DISPLAY"]);
-        let output = run_bounded_command(command).await?;
-        let display = std::str::from_utf8(output.as_slice())
-            .map_err(|error| X11ForwardingError::XauthFailed(error.to_string()))?
-            .trim();
-        if !display.is_empty() {
-            return Ok(display.to_string());
-        }
-        // Freshly installed XQuartz may start on :0 before launchd registers DISPLAY.
-        if timeout(
-            XQUARTZ_SOCKET_PROBE_TIMEOUT,
-            tokio::net::UnixStream::connect("/tmp/.X11-unix/X0"),
-        )
-        .await
-        .is_ok_and(|result| result.is_ok())
+        // launchctl may also exit nonzero for an unset variable.
+        if let Ok(output) = run_bounded_command(command).await
+            && let Ok(display) = std::str::from_utf8(&output)
+            && crate::macos_xquartz::configured_display(display.trim())
         {
+            return Ok(display.trim().to_owned());
+        }
+        // A manually started server may be listening before the first login
+        // that registers the XQuartz launch agent.
+        if crate::macos_xquartz::display_zero_active().await {
             return Ok(":0".to_string());
         }
     }
@@ -343,28 +314,22 @@ async fn run_bounded_command(mut command: Command) -> X11Result<Zeroizing<Vec<u8
     let stderr = child.stderr.take().ok_or_else(|| {
         X11ForwardingError::XauthFailed("xauth stderr was not captured".to_string())
     })?;
-    let stdout_task = tokio::spawn(read_bounded_output(stdout));
-    let stderr_task = tokio::spawn(read_bounded_output(stderr));
-    let status = match timeout(XAUTH_COMMAND_TIMEOUT, child.wait()).await {
-        Ok(Ok(status)) => status,
-        Ok(Err(error)) => {
-            stdout_task.abort();
-            stderr_task.abort();
-            return Err(X11ForwardingError::XauthFailed(error.to_string()));
-        }
-        Err(_) => {
-            // The child is kill-on-drop; abort its bounded pipe readers as one task group.
-            stdout_task.abort();
-            stderr_task.abort();
-            return Err(X11ForwardingError::XauthTimedOut);
-        }
-    };
-    let output = stdout_task
-        .await
-        .map_err(|error| X11ForwardingError::XauthFailed(error.to_string()))??;
-    let _error_output = stderr_task
-        .await
-        .map_err(|error| X11ForwardingError::XauthFailed(error.to_string()))??;
+    // Own both pipe reads in this future so cancellation, including an outer
+    // preparation deadline, drops the readers and kills the child together.
+    let (status, output, _stderr) = timeout(XAUTH_COMMAND_TIMEOUT, async {
+        tokio::try_join!(
+            async {
+                child
+                    .wait()
+                    .await
+                    .map_err(|error| X11ForwardingError::XauthFailed(error.to_string()))
+            },
+            read_bounded_output(stdout),
+            read_bounded_output(stderr),
+        )
+    })
+    .await
+    .map_err(|_| X11ForwardingError::XauthTimedOut)??;
     if !status.success() {
         // Treat command output as sensitive because xauth may include authority records.
         return Err(X11ForwardingError::XauthFailed(format!(
@@ -447,22 +412,22 @@ mod tests {
 
     #[test]
     fn macos_xquartz_retry_predicate_excludes_invalid_display_and_missing_server() {
-        assert!(should_retry_after_macos_xquartz_launch(
+        assert!(recoverable_xquartz_error(
             &X11ForwardingError::MissingDisplay
         ));
-        assert!(should_retry_after_macos_xquartz_launch(
+        assert!(recoverable_xquartz_error(
             &X11ForwardingError::MissingAuthEntry
         ));
-        assert!(should_retry_after_macos_xquartz_launch(
+        assert!(recoverable_xquartz_error(
             &X11ForwardingError::XauthTimedOut
         ));
-        assert!(!should_retry_after_macos_xquartz_launch(
+        assert!(!recoverable_xquartz_error(
             &X11ForwardingError::InvalidDisplay("invalid".into())
         ));
-        assert!(!should_retry_after_macos_xquartz_launch(
+        assert!(!recoverable_xquartz_error(
             &X11ForwardingError::LocalServerNotInstalled
         ));
-        assert!(!should_retry_after_macos_xquartz_launch(
+        assert!(!recoverable_xquartz_error(
             &X11ForwardingError::XauthUnavailable("missing".into())
         ));
     }

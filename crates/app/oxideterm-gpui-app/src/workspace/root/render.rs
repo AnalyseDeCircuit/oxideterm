@@ -656,6 +656,16 @@ impl WorkspaceApp {
                 cx.stop_propagation();
                 return;
             }
+            if let Some(menu) = &mut this.rails.toolbar_menu {
+                if let Some(choice) = menu.key(&event.keystroke.key) {
+                    use oxideterm_gpui_shell::{ShellHost, ShellRequest};
+                    this.request(ShellRequest::ToolbarChoice(choice), window, cx);
+                }
+                window.prevent_default();
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
             if this.chrome_menu.is_some() {
                 match event.keystroke.key.as_str() {
                     "escape" => {
@@ -1520,6 +1530,9 @@ impl WorkspaceApp {
             .when_some(self.render_context_tools_menu(window, cx), |root, menu| {
                 root.child(menu)
             })
+            .when_some(self.rails.toolbar_menu.as_ref().map(|menu| {
+                menu.render(&self.settings_store.settings().sidebar_ui, &self.tokens, &self.i18n, window, cx)
+            }), |root, menu| root.child(menu))
             .at(DesktopPortal::ConnectionForm as u16)
             .child(self.connections.form_body())
             .when_some(

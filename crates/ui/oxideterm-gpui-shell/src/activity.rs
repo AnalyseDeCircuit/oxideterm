@@ -32,11 +32,18 @@ pub fn primary(
         .flex()
         .flex_col()
         .items_center();
+    let mut rendered = false;
+    let mut divided = false;
     for (index, (section, icon)) in SidebarSection::PRIMARY_ITEMS.into_iter().enumerate() {
-        if index == 3 && separate_tools {
+        let Some(item) = render(section, icon) else {
+            continue;
+        };
+        if index >= 3 && separate_tools && !divided && rendered {
             primary_items = primary_items.child(separator(tokens, divider));
         }
-        primary_items = primary_items.children(render(section, icon));
+        rendered = true;
+        divided |= index >= 3;
+        primary_items = primary_items.child(item);
     }
     primary_items
 }
