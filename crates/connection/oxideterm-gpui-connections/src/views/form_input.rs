@@ -114,6 +114,7 @@ fn is_mono_connection_field(field: crate::form_state::NewConnectionField) -> boo
             | Field::StandaloneSftpSecondaryUpstreamProxyPort
             | Field::StandaloneSftpSecondaryUpstreamProxyNoProxy
             | Field::StandaloneSftpSecondaryUpstreamProxyUsername
+            | Field::SshTerm
             | Field::PostConnectCommand
             | Field::DefaultProjectDirectory
             | Field::PreConnectCommand

@@ -256,6 +256,11 @@ impl std::fmt::Debug for EtConnectionOptions {
 impl EtConnectionOptions {
     pub fn into_verified_terminal(self, ssh: SshConfig) -> VerifiedEtTerminal {
         let mut bootstrap = oxideterm_et::EtBootstrapConfig::new("pending", ssh);
+        if let Some(term) =
+            oxideterm_connections::normalize_terminal_type(self.terminal.term_type.as_deref())
+        {
+            bootstrap.term = term;
+        }
         bootstrap.et_port = self.et_port;
         bootstrap.et_host_override = self.et_host_override;
         bootstrap.server_executable = self.server_executable;

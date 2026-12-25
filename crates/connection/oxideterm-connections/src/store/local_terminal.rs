@@ -20,6 +20,8 @@ impl ConnectionStore {
             .local_terminal_profiles
             .iter()
             .find(|p| p.id == id);
+        let mut terminal = request.terminal;
+        terminal.normalize();
         let profile = LocalTerminalProfile {
             id: id.clone(),
             name,
@@ -30,6 +32,7 @@ impl ConnectionStore {
             shell_id: normalize_optional_text(request.shell_id),
             cwd: normalize_optional_text(request.cwd),
             pre_connect_command: normalize_optional_text(request.pre_connect_command),
+            terminal,
             created_at: existing.map_or(now, |p| p.created_at),
             updated_at: now,
             last_used_at: existing.and_then(|p| p.last_used_at),

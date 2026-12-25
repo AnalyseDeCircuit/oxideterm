@@ -807,12 +807,17 @@ impl SshConnectionHandle {
             .map_err(|error| SshTransportError::Channel(error.to_string()))
     }
     fn sampling_transport(&self) -> Result<Arc<PooledSshConnection>, SshTransportError> {
-        if !self.allows_additional_channels() || self.requires_dedicated_consumers() {
+        if !self.remote_env_detection_enabled()
+            || !self.allows_additional_channels()
+            || self.requires_dedicated_consumers()
+        {
             return Err(SshTransportError::CommandChannelUnavailable);
         }
-        self.physical::<PooledSshConnection>().ok_or_else(|| {
-            SshTransportError::ConnectionFailed("no active SSH connection is available".into())
-        })
+        self.physical::<PooledSshConnection>()
+            .filter(|p| !p.target.is_closed())
+            .ok_or_else(|| {
+                SshTransportError::ConnectionFailed("no active SSH connection is available".into())
+            })
     }
 
     async fn open_command_shell(
@@ -875,27 +880,20 @@ impl SshConnectionHandle {
         })
         .await
         .unwrap_or(Err(SshTransportError::Timeout));
-        // Even without login actions a gateway may be redrawing a menu.
         let initialized = async {
             started?;
             self.run_shell_login(guard.get_mut(), Some(probe)).await?;
-            if let Some(token) = frame {
-                self.verify_stream(guard.get_mut(), token, with_pty, probe)
-                    .await?;
-            } else {
-                let marker = format!("__OXIDE_PROBE_{}__", uuid::Uuid::new_v4().simple());
-                let command = if with_pty
-                    && !init_command.is_empty()
-                    && !init_command.starts_with("set PROMPT=")
-                {
-                    format!("stty -echo -icanon 2>/dev/null; printf '\\n%s\\n' '{marker}'\r")
-                } else {
-                    format!("echo {marker}{}", if with_pty { '\r' } else { '\n' })
-                };
-                self.confirm_login_shell(guard.get_mut(), &command, &marker, Some(probe))
-                    .await
-                    .map_err(SshTransportError::ShellReadiness)?;
-            }
+            self.verify_ready(
+                guard.get_mut(),
+                readiness::Startup::Shell {
+                    init_command,
+                    frame,
+                },
+                with_pty,
+                probe,
+            )
+            .await
+            .map_err(SshTransportError::ShellReadiness)?;
             if !init_command.is_empty() {
                 let input = shell_input(init_command, with_pty);
                 tokio::time::timeout(timeout, guard.get_mut().data(input.as_bytes()))
@@ -926,12 +924,7 @@ impl SshConnectionHandle {
         pty: bool,
         probe: &mut ProbeCapture,
     ) -> Result<(), SshTransportError> {
-        let marker = format!("\x1e{token}:CHANNEL_READY\x1f");
-        let command = format!(
-            "printf '\\036%s:CHANNEL_READY\\037\\n' '{token}'{}",
-            if pty { "\r" } else { "\n" }
-        );
-        self.confirm_login_channel(channel, &command, &marker, probe)
+        self.verify_ready(channel, readiness::Startup::Stream(token), pty, probe)
             .await
             .map_err(SshTransportError::ShellReadiness)
     }

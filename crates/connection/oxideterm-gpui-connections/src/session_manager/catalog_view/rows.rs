@@ -1260,8 +1260,22 @@ impl CatalogView {
                 .map(|item| {
                     let context_target = item.row_action_target();
                     let drop_group = item.group().map(ToOwned::to_owned);
+                    let drop_target = item.selection_target();
                     let theme = self.tokens.ui;
-                    let radius = self.tokens.radii.sm;
+                    let visible_siblings = if item.discovery_source().is_none() {
+                        items
+                            .iter()
+                            .filter(|candidate| {
+                                candidate.discovery_source().is_none()
+                                    && candidate.group() == item.group()
+                            })
+                            .filter_map(|candidate| {
+                                candidate.selection_target().map(|target| target.order_key())
+                            })
+                            .collect::<Vec<_>>()
+                    } else {
+                        Vec::new()
+                    };
                     let row = self
                         .render_session_manager_display_item_row(
                             item,
@@ -1271,30 +1285,76 @@ impl CatalogView {
                             sidebar,
                             cx,
                         )
-                        .when(item.discovery_source().is_none(), |row| {
-                            row.drag_over::<SessionManagerDrag>(move |row, _drag, _window, _cx| {
-                                // Every visible child row participates in its nearest folder's drop area.
-                                let row = if sidebar {
-                                    row.rounded(px(radius))
-                                } else {
-                                    row
-                                };
-                                row.border_1()
-                                    .border_color(rgb(theme.accent))
-                                    .bg(rgba((theme.accent << 8) | MANAGER_DRAG_GROUP_BG_ALPHA))
-                            })
-                            .can_drop(|drag, _window, _cx| drag.is::<SessionManagerDrag>())
-                            .on_drop(cx.listener(
-                                move |this, drag: &SessionManagerDrag, _window, cx| {
-                                    this.move_dragged_sessions_to_group(
-                                        &drag.targets,
-                                        drop_group.as_deref(),
-                                        cx,
-                                    );
-                                    cx.stop_propagation();
-                                },
-                            ))
-                        })
+                        .when_some(
+                            (item.discovery_source().is_none())
+                                .then_some(drop_target)
+                                .flatten(),
+                            |row, target| {
+                                let indicator_target = CatalogDropTarget::Item(target.clone());
+                                let current_placement =
+                                    self.current_drop_placement(&indicator_target);
+                                let move_target = indicator_target.clone();
+                                let over_target = target.clone();
+                                let can_drop_target = target.clone();
+                                let drop_indicator_target = indicator_target;
+                                row.on_drag_move::<SessionManagerDrag>(cx.listener(
+                                    move |this,
+                                          event: &gpui::DragMoveEvent<SessionManagerDrag>,
+                                          _window,
+                                          cx| {
+                                        if event.bounds.contains(&event.event.position) {
+                                            let placement =
+                                                if event.event.position.y < event.bounds.center().y
+                                                {
+                                                    SessionManagerDropPlacement::Before
+                                                } else {
+                                                    SessionManagerDropPlacement::After
+                                                };
+                                            this.set_drop_indicator(
+                                                Some((move_target.clone(), placement)),
+                                                cx,
+                                            );
+                                        }
+                                    },
+                                ))
+                                .drag_over::<SessionManagerDrag>(
+                                    move |row, drag, _window, _cx| {
+                                        if drag.targets.contains(&over_target) {
+                                            return row;
+                                        }
+                                        match current_placement
+                                            .unwrap_or(SessionManagerDropPlacement::After)
+                                        {
+                                            SessionManagerDropPlacement::Before => {
+                                                row.border_t_2().border_color(rgb(theme.accent))
+                                            }
+                                            SessionManagerDropPlacement::After => {
+                                                row.border_b_2().border_color(rgb(theme.accent))
+                                            }
+                                        }
+                                    },
+                                )
+                                .can_drop(move |drag, _window, _cx| {
+                                    drag.downcast_ref::<SessionManagerDrag>()
+                                        .is_some_and(|d| !d.targets.contains(&can_drop_target))
+                                })
+                                .on_drop(cx.listener(
+                                    move |this, drag: &SessionManagerDrag, _window, cx| {
+                                        let placement =
+                                            this.take_drop_placement(&drop_indicator_target, cx);
+                                        this.reorder_dragged_sessions(
+                                            &drag.targets,
+                                            target.clone(),
+                                            drop_group.clone(),
+                                            placement,
+                                            visible_siblings.clone(),
+                                            cx,
+                                        );
+                                        cx.stop_propagation();
+                                    },
+                                ))
+                            },
+                        )
                         .on_mouse_down(
                             MouseButton::Right,
                             cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
@@ -1490,7 +1550,7 @@ impl CatalogView {
         has_background: bool,
         sidebar: bool,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> gpui::Stateful<Div> {
         let theme = self.tokens.ui;
         let group_name = group.rsplit('/').next().unwrap_or(group).to_string();
         let group_id = group.to_string();
@@ -1539,6 +1599,28 @@ impl CatalogView {
                 None
             }
         };
+        let group_parent = group.rsplit_once('/').map(|(parent, _)| parent.to_string());
+        let search_active = self.session_manager.read(cx).search_active();
+        let group_drag = (!search_active).then(|| SessionManagerGroupDrag {
+            path: group.to_string(),
+            parent: group_parent.clone(),
+            label: group_name.clone(),
+            position: Point::default(),
+            background: rgb(theme.bg_panel),
+            border: rgb(theme.accent),
+            text: rgb(theme.text),
+        });
+        let group_indicator_target = CatalogDropTarget::Group(group.to_string());
+        let current_group_placement = self.current_drop_placement(&group_indicator_target);
+        let group_move_target = group_indicator_target.clone();
+        let group_over_parent = group_parent.clone();
+        let group_over_path = group.to_string();
+        let group_can_drop_parent = group_parent.clone();
+        let group_can_drop_path = group.to_string();
+        let group_drop_parent = group_parent;
+        let group_drop_path = group.to_string();
+        let group_drop_indicator_target = group_indicator_target;
+
         self.tree_folder_row(
             format!("session-group-chevron-{group}"),
             group_name,
@@ -1551,6 +1633,24 @@ impl CatalogView {
             group_checkbox,
             cx,
         )
+        .id(SharedString::from(format!("session-group-row-{group}")))
+        .when_some(group_drag, |row, drag| {
+            row.on_drag(drag, |drag, position, _window, cx| {
+                cx.new(|_| drag.with_position(position))
+            })
+        })
+        .on_drag_move::<SessionManagerGroupDrag>(cx.listener(
+            move |this, event: &gpui::DragMoveEvent<SessionManagerGroupDrag>, _window, cx| {
+                if event.bounds.contains(&event.event.position) {
+                    let placement = if event.event.position.y < event.bounds.center().y {
+                        SessionManagerDropPlacement::Before
+                    } else {
+                        SessionManagerDropPlacement::After
+                    };
+                    this.set_drop_indicator(Some((group_move_target.clone(), placement)), cx);
+                }
+            },
+        ))
         .drag_over::<SessionManagerDrag>(move |row, _drag, _window, _cx| {
             let row = if sidebar {
                 row.rounded(px(radius))
@@ -1561,10 +1661,49 @@ impl CatalogView {
                 .border_color(rgb(theme.accent))
                 .bg(rgba((theme.accent << 8) | MANAGER_DRAG_GROUP_BG_ALPHA))
         })
-        .can_drop(|drag, _window, _cx| drag.is::<SessionManagerDrag>())
+        .drag_over::<SessionManagerGroupDrag>(move |row, drag, _window, _cx| {
+            if drag.parent != group_over_parent || drag.path == group_over_path {
+                return row;
+            }
+            match current_group_placement.unwrap_or(SessionManagerDropPlacement::After) {
+                SessionManagerDropPlacement::Before => {
+                    row.border_t_2().border_color(rgb(theme.accent))
+                }
+                SessionManagerDropPlacement::After => {
+                    row.border_b_2().border_color(rgb(theme.accent))
+                }
+            }
+        })
+        .can_drop(move |drag, _window, _cx| {
+            drag.is::<SessionManagerDrag>()
+                || drag.downcast_ref::<SessionManagerGroupDrag>().is_some_and(|g| {
+                    g.parent == group_can_drop_parent && g.path != group_can_drop_path
+                })
+        })
         .on_drop(
             cx.listener(move |this, drag: &SessionManagerDrag, _window, cx| {
                 this.move_dragged_sessions_to_group(&drag.targets, Some(&drop_group), cx);
+                cx.stop_propagation();
+            }),
+        )
+        .on_drop(
+            cx.listener(move |this, drag: &SessionManagerGroupDrag, _window, cx| {
+                if drag.parent != group_drop_parent || drag.path == group_drop_path {
+                    return;
+                }
+                let placement = this.take_drop_placement(&group_drop_indicator_target, cx);
+                let (roots, children) = this.session_group_tree();
+                let visible_siblings = match group_drop_parent.as_deref() {
+                    Some(parent) => children.get(parent).cloned().unwrap_or_default(),
+                    None => roots,
+                };
+                this.reorder_dragged_group(
+                    drag.path.clone(),
+                    group_drop_path.clone(),
+                    placement,
+                    visible_siblings,
+                    cx,
+                );
                 cx.stop_propagation();
             }),
         )
@@ -1678,9 +1817,22 @@ impl CatalogView {
         let drag_payload =
             if allow_drag && self.session_manager.read(cx).search_query.trim().is_empty() {
                 selection_target.clone().map(|target| {
-                    let selected_targets = &self.session_manager.read(cx).selected_items;
+                    let manager = self.session_manager.read(cx);
                     let targets = if is_selected {
-                        selected_targets.iter().cloned().collect::<Vec<_>>()
+                        // Preserve visible order so multi-select drag reorder
+                        // keeps relative item order deterministic.
+                        let mut ordered = manager
+                            .visible_selection_targets
+                            .iter()
+                            .filter(|candidate| manager.selected_items.contains(*candidate))
+                            .cloned()
+                            .collect::<Vec<_>>();
+                        for selected in &manager.selected_items {
+                            if !ordered.contains(selected) {
+                                ordered.push(selected.clone());
+                            }
+                        }
+                        ordered
                     } else {
                         vec![target]
                     };

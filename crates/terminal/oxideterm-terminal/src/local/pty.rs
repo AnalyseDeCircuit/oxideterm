@@ -3,7 +3,7 @@ pub struct LocalPtySession {
     pub(crate) audit: Option<oxideterm_audit::AuditContext>,
     term: Arc<FairMutex<Term<LocalEventListener>>>,
     notifier: LocalGraphicsNotifier,
-    published_mode: Arc<std::sync::atomic::AtomicU32>,
+    published_mode: Arc<std::sync::atomic::AtomicU64>,
     prompt_changes: Arc<std::sync::atomic::AtomicU64>,
     shell_release: Option<tokio::sync::watch::Receiver<bool>>,
     event_rx: LocalEventReceiver,
@@ -224,6 +224,7 @@ impl LocalPtySession {
             &size,
             listener.clone(),
         )));
+        term.lock().set_terminal_name(launch.env.get("TERM").map(String::as_str));
         let cwd = local_config
             .cwd
             .filter(|path| !path.as_os_str().is_empty())
@@ -621,6 +622,15 @@ impl LocalPtySession {
         }
     }
 
+    pub(crate) fn apply_legacy_keys(&mut self,keys:oxideterm_terminal_engine::attributes::LegacyKeys){
+        self.term.lock().set_legacy_keys(keys);
+        self.tmux_display.set_legacy_keys(keys);
+    }
+
+    pub fn set_emulation_mode(&mut self, mode: crate::TerminalEmulationMode) {
+        self.term.lock().set_emulation_mode(mode);
+    }
+
     pub fn set_unicode_width_policy(&mut self, policy: crate::UnicodeWidthPolicy) {
         self.term.lock().set_unicode_width_policy(policy);
         self.tmux_display.set_unicode_width_policy(policy);
@@ -799,7 +809,7 @@ impl LocalPtySession {
         Ok(true)
     }
 
-    fn display_term(&self) -> Arc<FairMutex<Term<LocalEventListener>>> {
+    pub(crate) fn display_term(&self) -> Arc<FairMutex<Term<LocalEventListener>>> {
         self.tmux_display
             .term()
             .unwrap_or_else(|| self.term.clone())
@@ -873,6 +883,10 @@ impl LocalPtySession {
                     .push(TerminalEvent::BlinkChanged(blinking));
                 true
             }
+            AlacEvent::PtyWriteC1(bytes) => {
+                let _ = self.write_protocol_bytes(&bytes);
+                false
+            }
             AlacEvent::PtyWrite(text) => {
                 let _ = self.write_protocol_bytes(text.as_bytes());
                 false
@@ -928,6 +942,10 @@ impl LocalPtySession {
             }
             AlacEvent::Exit => false,
         }
+    }
+
+    pub(crate) fn forget_resume(&mut self)->Option<crate::resume::Update>{
+        self.resume.take()?.retire(true)
     }
 
     pub fn shutdown(&mut self) {
@@ -1059,6 +1077,7 @@ impl LocalPtySession {
             .0
             .send(crate::local_graphics_event_loop::LocalGraphicsMsg::Resize(
                 window_size(next),
+                Some(resize),
                 Some((sequence, self.resize_completed.clone())),
             ))?;
         self.resize_requested = sequence;

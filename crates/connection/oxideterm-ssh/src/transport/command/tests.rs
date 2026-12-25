@@ -8,6 +8,7 @@ use std::sync::atomic::AtomicUsize;
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
     Exec,
+    DetectionDisabled,
     Shell,
     LoginShell,
     LoginPty,
@@ -26,6 +27,8 @@ enum Mode {
     StdinExec,
 }
 
+type HeldReply = (server::Handle, ChannelId, Vec<u8>);
+
 #[derive(Default)]
 struct Counts {
     shells: AtomicUsize,
@@ -40,6 +43,7 @@ struct Counts {
     echo_challenge: AtomicBool,
     input_frames: std::sync::Mutex<Vec<Vec<u8>>>,
     progress: std::sync::Mutex<Option<(server::Handle, ChannelId)>>,
+    hold_reply: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<HeldReply>>>,
     selected: tokio::sync::Notify,
     payload_channels: std::sync::Mutex<Vec<ChannelId>>,
     closed: std::sync::Mutex<HashSet<ChannelId>>,
@@ -47,6 +51,12 @@ struct Counts {
 }
 
 impl Counts {
+    fn hold_next_marker(&self) -> tokio::sync::oneshot::Receiver<HeldReply> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        *self.hold_reply.lock().unwrap() = Some(tx);
+        rx
+    }
+
     async fn wait_for_close(&self, channel: ChannelId) {
         tokio::time::timeout(Duration::from_secs(2), async {
             while !self.closed.lock().unwrap().contains(&channel) {
@@ -138,7 +148,6 @@ impl server::Handler for Peer {
         }
         if matches!(self.mode, Mode::Exec | Mode::Shell) {
             *self.counts.progress.lock().unwrap() = Some((session.handle(), channel));
-            self.counts.selected.notify_one();
         }
         session.channel_success(channel)?;
         if (self.mode == Mode::LoginPty || self.counts.refuse_shell.load(Ordering::SeqCst))
@@ -168,6 +177,9 @@ impl server::Handler for Peer {
     ) -> Result<(), Self::Error> {
         let command = std::str::from_utf8(data).unwrap();
         if command == "/bin/sh" {
+            if self.mode == Mode::Exec && !self.counts.refuse_all_shells.load(Ordering::SeqCst) {
+                return session.channel_success(channel);
+            }
             session.channel_failure(channel)?;
             return session.close(channel);
         }
@@ -196,7 +208,10 @@ impl server::Handler for Peer {
             }
             return Ok(());
         }
-        if !matches!(self.mode, Mode::Exec | Mode::FishExec | Mode::DetectExec) {
+        if !matches!(
+            self.mode,
+            Mode::Exec | Mode::FishExec | Mode::DetectExec | Mode::DetectionDisabled
+        ) {
             session.channel_failure(channel)?;
             return session.close(channel);
         }
@@ -350,7 +365,12 @@ impl server::Handler for Peer {
         }
         if command.contains("__OXIDE_PROBE_") {
             let marker = quoted_marker(command, "__OXIDE_PROBE_");
-            session.data(channel, format!("\r\n{marker}\r\n").into_bytes())?;
+            let reply = format!("\r\n{marker}\r\n").into_bytes();
+            if let Some(sender) = self.counts.hold_reply.lock().unwrap().take() {
+                let _ = sender.send((session.handle(), channel, reply));
+                return Ok(());
+            }
+            session.data(channel, reply)?;
         } else if command.contains("__OXIDE_BEGIN_") {
             self.counts.payloads.fetch_add(1, Ordering::SeqCst);
             self.counts.payload_channels.lock().unwrap().push(channel);
@@ -477,6 +497,7 @@ async fn fixture_in(
             ),
         )));
     }
+    config.disable_remote_env_detection = mode == Mode::DetectionDisabled;
     config.expected_host_key_fingerprint = Some(fingerprint);
     config.trust_host_key = Some(false);
     let handle = if let Some(consumer) = dedicated {
@@ -491,7 +512,8 @@ async fn fixture_in(
             .await
     }
     .unwrap();
-    if handle.requires_dedicated_consumers()
+    if !handle.remote_env_detection_enabled()
+        || handle.requires_dedicated_consumers()
         || matches!(
             mode,
             Mode::Credential
@@ -529,6 +551,7 @@ async fn concurrent_commands_share_exec_discovery_without_waiting_for_sampler_se
     let (handle, counts, server) = fixture(Mode::Exec).await;
     let budget = Duration::from_secs(2);
     let (probe, command) = tokio::join!(
+        biased;
         handle.ensure_command_channel(),
         handle.execute_command("log", budget, 8192)
     );
@@ -536,17 +559,29 @@ async fn concurrent_commands_share_exec_discovery_without_waiting_for_sampler_se
     assert_eq!(command.unwrap().output.stdout, "answer\n");
     assert_eq!(counts.shells.load(Ordering::SeqCst), 0);
 
+    let pending = counts.hold_next_marker();
     let mut opening = handle.open_shell("", budget);
-    tokio::select! {
-        _ = counts.selected.notified() => {}
-        _ = &mut opening => panic!("a silent shell needs a quiet window before verification"),
-    }
+    let (peer, channel, reply) = tokio::select! {
+        held = pending => held.unwrap(),
+        _ = &mut opening => panic!("the server has not confirmed the sampler shell"),
+    };
     // Leave the supplemental probe suspended while an independent reader executes.
     let result = tokio::time::timeout(budget, handle.execute_command("log", budget, 8192))
         .await
         .unwrap()
         .unwrap();
     assert_eq!(result.channel, SshCommandChannel::Exec);
+    // A verified Exec stream should not have to wait through a login quiet window.
+    let (kind, stream, _) = tokio::time::timeout(
+        Duration::from_millis(900),
+        handle.open_command_stream(&mut Vec::new()),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(kind, SshCommandChannel::Exec);
+    stream.close().await.unwrap();
+    peer.data(channel, reply).await.unwrap();
     let mut sampler = opening.await.unwrap();
     for _ in 0..2 {
         assert_eq!(
@@ -583,16 +618,17 @@ async fn concurrent_commands_share_exec_discovery_without_waiting_for_sampler_se
 #[tokio::test]
 async fn cancelling_first_reader_keeps_one_discovery_for_the_waiter() {
     let (handle, counts, server) = fixture(Mode::Shell).await;
-    let mut reader = Box::pin(handle.execute_command("cancelled", Duration::from_secs(2), 8192));
-    tokio::select! {
-        _ = counts.selected.notified() => {}
-        _ = &mut reader => panic!("the new shell should still be settling"),
-    }
+    let pending = counts.hold_next_marker();
+    let mut reader = Box::pin(handle.ensure_command_channel());
+    let (peer, id, reply) = tokio::select! {
+        held = pending => held.unwrap(),
+        _ = &mut reader => panic!("the server has not confirmed the discovery shell"),
+    };
     let mut waiter = Box::pin(handle.ensure_command_channel());
     assert!(futures_util::poll!(&mut waiter).is_pending());
     drop(reader);
+    peer.data(id, reply).await.unwrap();
     assert_eq!(waiter.await.unwrap(), SshCommandChannel::Shell);
-    let id = counts.progress.lock().unwrap().as_ref().unwrap().1;
     counts.wait_for_close(id).await;
     assert_eq!(counts.shells.load(Ordering::SeqCst), 1);
     assert_eq!(counts.probes.load(Ordering::SeqCst), 1);
@@ -647,10 +683,15 @@ async fn ide_stream_failure_is_cached_without_invalidating_exec() {
 #[tokio::test]
 async fn silent_snapshot_shell_reuses_frames_and_reopens_after_remote_eof() {
     let (handle, counts, server) = fixture(Mode::Shell).await;
+    handle.ensure_command_channel().await.unwrap();
     let owner = SshSnapshotShell::new(Duration::from_secs(30));
-    // The one-second quiet window must not consume the operation's shorter deadline.
     let read = || owner.capture(&handle, "snapshot", Duration::from_millis(500), 8192);
-    let (first, second) = tokio::join!(read(), read());
+    // Both local requests must finish before a full login quiet window could elapse.
+    let (first, second) = tokio::time::timeout(Duration::from_millis(900), async {
+        tokio::join!(read(), read())
+    })
+    .await
+    .unwrap();
     assert_eq!(first.unwrap().stdout, "answer\n");
     assert_eq!(second.unwrap().stderr, "warning\n");
     let (peer, channel) = counts.progress.lock().unwrap().clone().unwrap();
@@ -661,7 +702,45 @@ async fn silent_snapshot_shell_reuses_frames_and_reopens_after_remote_eof() {
     assert_eq!(read().await.unwrap().stdout, "answer\n");
     assert_ne!(counts.payload_channels.lock().unwrap()[2], channel);
     assert_eq!(counts.probes.load(Ordering::SeqCst), 1);
-    assert_eq!(counts.shells.load(Ordering::SeqCst), 2);
+    assert_eq!(counts.shells.load(Ordering::SeqCst), 3);
+    handle.clear_physical().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn disabled_remote_env_detection_skips_registry_and_lazy_probes() {
+    let registry = SshConnectionRegistry::default();
+    let (handle, counts, server) =
+        fixture_in(Mode::DetectionDisabled, registry.clone(), None).await;
+    let id = handle.connection_id();
+    registry.mark_visible_terminal_ready(id);
+    registry.ensure_remote_env_detection(id);
+    registry.retry_remote_env_detection(id);
+    assert!(!handle.remote_env_detection_running());
+    assert_eq!(handle.ensure_remote_env().await, None);
+    assert!(handle.ensure_command_channel().await.is_err());
+    assert!(handle.open_command_stream(&mut Vec::new()).await.is_err());
+    assert!(
+        handle
+            .execute_command("snapshot", Duration::from_secs(2), 8192)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        handle.command_channel_state(),
+        CommandChannelState::Disabled
+    );
+    assert!(handle.remote_env_diagnostics().is_none());
+    assert_eq!(counts.payloads.load(Ordering::SeqCst), 0);
+    // An explicitly requested exec never negotiates a fallback or probes the host.
+    let direct = handle
+        .run_secret_command_capture("log", Duration::from_secs(2), 8192)
+        .await
+        .unwrap();
+    assert_eq!(direct.stdout.as_slice(), b"answer\n");
+    assert_eq!(counts.payloads.load(Ordering::SeqCst), 1);
+    assert_eq!(counts.probes.load(Ordering::SeqCst), 0);
+    assert_eq!(counts.shells.load(Ordering::SeqCst), 0);
     handle.clear_physical().await;
     server.abort();
 }
@@ -699,6 +778,7 @@ async fn single_channel_connections_never_start_background_commands() {
 #[tokio::test]
 async fn sampler_reports_the_exec_exit_after_both_shell_reads_close() {
     let (handle, counts, server) = fixture(Mode::Exec).await;
+    handle.ensure_command_channel().await.unwrap();
     let diagnostics = crate::SshSamplerDiagnostics::default();
     let sampler = diagnostics.sampler(handle.clone());
     let timeout = Duration::from_secs(2);
@@ -758,6 +838,7 @@ async fn sampler_does_not_reopen_spent_shells_after_exec_open_rejection() {
 #[tokio::test]
 async fn fish_sampling_stops_when_the_exec_session_is_refused() {
     let (handle, counts, server) = fixture(Mode::FishExec).await;
+    handle.ensure_command_channel().await.unwrap();
     let diagnostics = crate::SshSamplerDiagnostics::default();
     let sampler = diagnostics.sampler(handle.clone());
     let timeout = Duration::from_secs(5);
@@ -787,6 +868,7 @@ async fn closed_overflow_during_detection_stops_before_the_business_command() {
         (Mode::OverflowEnvironment, ReadEnvironment),
     ] {
         let (handle, counts, server) = fixture(mode).await;
+        assert_eq!(handle.ensure_remote_env().await, None);
         assert!(matches!(
             handle
                 .execute_command("action", Duration::from_secs(2), 8192)
@@ -812,6 +894,15 @@ async fn closed_overflow_during_detection_stops_before_the_business_command() {
 async fn exec_detection_keeps_its_stage_and_only_retries_environment_on_request() {
     let registry = SshConnectionRegistry::default();
     let (handle, counts, server) = fixture_in(Mode::DetectExec, registry.clone(), None).await;
+    assert!(
+        handle
+            .execute_command("snapshot", Duration::from_secs(2), 8192)
+            .await
+            .is_err()
+    );
+    assert!(handle.open_command_stream(&mut Vec::new()).await.is_err());
+    assert_eq!(counts.probes.load(Ordering::SeqCst), 0);
+    assert_eq!(counts.payloads.load(Ordering::SeqCst), 0);
     assert_eq!(handle.ensure_remote_env().await, None);
     let diagnostics = handle.remote_env_diagnostics().unwrap();
     let [(SshCommandChannel::Exec, probe)] = diagnostics.attempts.as_slice() else {
@@ -837,6 +928,7 @@ async fn exec_detection_keeps_its_stage_and_only_retries_environment_on_request(
 #[tokio::test]
 async fn shell_sampling_drains_overflow_before_the_next_sample() {
     let (handle, counts, server) = fixture(Mode::Shell).await;
+    handle.ensure_command_channel().await.unwrap();
     let mut shell = handle
         .prepare_sampler("", Duration::from_secs(1), false, &[], &mut Vec::new())
         .await
@@ -934,6 +1026,7 @@ async fn stdin_capture_sends_the_payload_without_putting_it_on_the_command_line(
     );
     counts.stdin.lock().unwrap().clear();
     let mut report = SshSnapshotDiagnostics::default();
+    handle.ensure_command_channel().await.unwrap();
     let captured = handle
         .capture_host_input(
             "direct-input",
@@ -975,6 +1068,7 @@ async fn stdin_capture_sends_the_payload_without_putting_it_on_the_command_line(
 async fn controlled_input_requires_a_clean_challenge_before_submitting_the_request() {
     for echo in [true, false] {
         let (handle, counts, server) = fixture(Mode::LoginPty).await;
+        handle.ensure_command_channel().await.unwrap();
         counts.echo_challenge.store(echo, Ordering::SeqCst);
         let mut report = SshSnapshotDiagnostics::default();
         let payload = b"synthetic-input\nmulti\nline\0";
@@ -990,7 +1084,7 @@ async fn controlled_input_requires_a_clean_challenge_before_submitting_the_reque
         let channel = counts.payload_channels.lock().unwrap()[0];
         counts.wait_for_close(channel).await;
         assert_eq!(report.channel, Some(SshCommandChannel::PtyShell));
-        assert_eq!(&*counts.stdin.lock().unwrap(), b"2\ryes\r");
+        assert_eq!(&*counts.stdin.lock().unwrap(), b"2\ryes\r2\ryes\r");
         assert!(!counts.exec_command.lock().unwrap().contains("synthetic-"));
         {
             let frames = counts.input_frames.lock().unwrap();
@@ -1072,6 +1166,7 @@ async fn command_selection_preserves_results_and_caches_per_connection() {
         (Mode::Pty, SshCommandChannel::PtyShell),
     ] {
         let (handle, counts, server) = fixture(mode).await;
+        assert_eq!(handle.ensure_command_channel().await.unwrap(), expected);
         for _ in 0..2 {
             let result = handle
                 .execute_command("business-command", Duration::from_secs(2), 8192)
@@ -1109,6 +1204,7 @@ async fn command_selection_preserves_results_and_caches_per_connection() {
 #[tokio::test]
 async fn snapshot_reuses_only_its_own_login_shell_and_restarts_the_idle_deadline() {
     let (handle, counts, server) = fixture(Mode::LoginShell).await;
+    handle.ensure_command_channel().await.unwrap();
     let ports = SshSnapshotShell::new(Duration::from_secs(30));
     let logs = SshSnapshotShell::new(Duration::from_secs(30));
     let read = async |owner: &SshSnapshotShell| {
@@ -1136,7 +1232,7 @@ async fn snapshot_reuses_only_its_own_login_shell_and_restarts_the_idle_deadline
         channels,
         [channels[0], channels[1], channels[0], channels[0]]
     );
-    assert_eq!(&*counts.stdin.lock().unwrap(), b"2\ryes\r2\ryes\r");
+    assert_eq!(*counts.stdin.lock().unwrap(), b"2\ryes\r".repeat(3));
     drop(logs);
     counts.wait_for_close(channels[1]).await;
     ports.set_idle_timeout(Duration::from_secs(15));
@@ -1146,7 +1242,7 @@ async fn snapshot_reuses_only_its_own_login_shell_and_restarts_the_idle_deadline
     counts.wait_for_close(channels[0]).await;
     read(&ports).await;
     assert_ne!(counts.payload_channels.lock().unwrap()[4], channels[0]);
-    assert_eq!(&*counts.stdin.lock().unwrap(), b"2\ryes\r2\ryes\r2\ryes\r");
+    assert_eq!(*counts.stdin.lock().unwrap(), b"2\ryes\r".repeat(4));
     let previous = counts.payload_channels.lock().unwrap()[4];
     let (replacement, other, other_server) = fixture(Mode::LoginShell).await;
     // Keep the old transport live so disconnection cannot masquerade as channel cleanup.
@@ -1154,12 +1250,13 @@ async fn snapshot_reuses_only_its_own_login_shell_and_restarts_the_idle_deadline
     handle.set_physical(replacement.physical::<PooledSshConnection>().unwrap());
     assert_eq!(handle.remote_env(), None);
     handle.set_remote_env(replacement.remote_env().unwrap());
+    handle.ensure_command_channel().await.unwrap();
     read(&ports).await;
     counts.wait_for_close(previous).await;
     drop(old_transport);
     assert_eq!(counts.payloads.load(Ordering::SeqCst), 5);
     assert_eq!(other.payloads.load(Ordering::SeqCst), 1);
-    assert_eq!(&*other.stdin.lock().unwrap(), b"2\ryes\r");
+    assert_eq!(&*other.stdin.lock().unwrap(), b"2\ryes\r2\ryes\r");
     drop(ports);
     handle.clear_physical().await;
     replacement.clear_physical().await;
@@ -1170,6 +1267,7 @@ async fn snapshot_reuses_only_its_own_login_shell_and_restarts_the_idle_deadline
 #[tokio::test]
 async fn snapshot_cancel_and_timeout_close_the_pty_without_replaying_the_command() {
     let (handle, counts, server) = fixture(Mode::LoginPty).await;
+    handle.ensure_command_channel().await.unwrap();
     let shell = SshSnapshotShell::new(Duration::from_secs(30));
     let timeout = Duration::from_secs(1);
     let mut report = SshSnapshotDiagnostics::default();
@@ -1217,7 +1315,7 @@ async fn snapshot_cancel_and_timeout_close_the_pty_without_replaying_the_command
         SshCommandChannel::PtyShell
     );
     assert_eq!(counts.probes.load(Ordering::SeqCst), 0);
-    assert_eq!(counts.shells.load(Ordering::SeqCst), 3);
+    assert_eq!(counts.shells.load(Ordering::SeqCst), 4);
     handle.clear_physical().await;
     server.abort();
 }
@@ -1267,9 +1365,14 @@ async fn shell_login_waits_for_progress_and_only_retries_the_marker() {
             .unwrap()
             .strip_prefix("2\ryes\r")
             .unwrap();
-        let marker = commands.lines().next().unwrap();
-        assert!(marker.starts_with("echo __OXIDE_PROBE_"));
-        assert_eq!(commands, format!("{marker}\n").repeat(3));
+        let markers: Vec<_> = commands.lines().collect();
+        assert_eq!(markers.len(), 3);
+        assert!(
+            markers
+                .iter()
+                .all(|line| line.starts_with("echo __OXIDE_PROBE_"))
+        );
+        assert_eq!(markers.into_iter().collect::<HashSet<_>>().len(), 3);
     }
     handle.clear_physical().await;
     server.abort();
@@ -1292,7 +1395,8 @@ async fn shell_login_continuous_output_times_out_without_sending_commands() {
                 let mut ticks = 0;
                 loop {
                     ticks += 1;
-                    peer.extended_data(id, 1, format!("\rConnecting {ticks} token=private-example").into_bytes()).await.unwrap();
+                    let progress = format!("\rConnecting {} token=private-example", ".".repeat(ticks));
+                    peer.extended_data(id, 1, progress.into_bytes()).await.unwrap();
                     tokio::time::sleep(Duration::from_millis(400)).await;
                 }
             } => unreachable!()
@@ -1318,7 +1422,7 @@ async fn shell_login_continuous_output_times_out_without_sending_commands() {
         .strip_suffix(" token=[REDACTED]")
         .unwrap();
     assert!(
-        progress.parse::<usize>().unwrap() > 1,
+        progress.len() > 1 && progress.bytes().all(|b| b == b'.'),
         "show the updated progress, not the first line"
     );
     assert_eq!(&*counts.stdin.lock().unwrap(), b"2\ryes\r");
@@ -1447,13 +1551,11 @@ async fn shell_login_requires_fresh_prompts_and_reports_each_timeout() {
         ))
     );
     assert_eq!(&*counts.stdin.lock().unwrap(), b"2\r2\r");
-    let mut echo = ProbeCapture::default();
+    let mut echo = ProbeCapture::for_connection(&handle);
     echo.observe(&ChannelMsg::Data {
         data: b"2Next prompt> ".to_vec().into(),
     });
-    let mut echo = echo.finish();
-    echo.redact_login_echo(handle.config().shell_login.as_ref().unwrap());
-    assert_eq!(echo.last_line(), Some("•Next prompt>"));
+    assert_eq!(echo.finish().last_line(), Some("•Next prompt>"));
     handle.clear_physical().await;
     server.abort();
 }
@@ -1473,6 +1575,23 @@ async fn channel_selection_requires_real_probe_output_and_reuses_physical_cache(
         assert_eq!(counts.probes.load(Ordering::SeqCst), 1);
         assert_eq!(counts.payloads.load(Ordering::SeqCst), 0);
         assert_eq!(counts.authentications.load(Ordering::SeqCst), 1);
+        if mode == Mode::Exec {
+            let pooled = handle.physical::<PooledSshConnection>().unwrap();
+            pooled
+                .target
+                .disconnect(russh::Disconnect::ByApplication, "done", "en")
+                .await
+                .unwrap();
+            timeout(Duration::from_secs(2), async {
+                while !pooled.target.is_closed() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(handle.command_channel_state(), CommandChannelState::Unknown);
+            assert!(handle.ensure_command_channel().await.is_err());
+        }
         handle.clear_physical().await;
         assert!(matches!(
             handle.ensure_command_channel().await,
@@ -1488,6 +1607,7 @@ async fn command_read_failure_never_replays_payload() {
     for mode in [Mode::Exec, Mode::Shell, Mode::Pty] {
         for payload in ["drop-response", "withhold-response"] {
             let (handle, counts, server) = fixture(mode).await;
+            handle.ensure_command_channel().await.unwrap();
             let result = handle
                 .execute_command(payload, Duration::from_secs(1), 8192)
                 .await;
@@ -1548,6 +1668,7 @@ fn unix_frame_executes_quoted_payload_once_and_preserves_exit() {
 #[tokio::test]
 async fn command_cache_is_discarded_when_physical_transport_is_replaced() {
     let (handle, first_counts, first_server) = fixture(Mode::Exec).await;
+    handle.ensure_command_channel().await.unwrap();
     assert_eq!(
         handle
             .execute_command("business-command", Duration::from_secs(2), 8192)
@@ -1560,6 +1681,7 @@ async fn command_cache_is_discarded_when_physical_transport_is_replaced() {
     handle.set_physical(replacement.physical::<PooledSshConnection>().unwrap());
     assert_eq!(handle.command_channel_state(), CommandChannelState::Unknown);
     handle.set_remote_env(replacement.remote_env().unwrap());
+    handle.ensure_command_channel().await.unwrap();
     assert_eq!(
         handle
             .execute_command("business-command", Duration::from_secs(2), 8192)

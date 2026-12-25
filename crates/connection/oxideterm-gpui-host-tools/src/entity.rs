@@ -1608,8 +1608,6 @@ impl HostToolsEntity {
         retry_stopped: bool,
         cx: &mut Context<Self>,
     ) {
-        #[cfg(not(target_family = "wasm"))]
-        self.prepare_tool_environment();
         if self.commands_paused() || !self.snapshot_allowed(retry_stopped) {
             return;
         }

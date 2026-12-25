@@ -2418,6 +2418,59 @@ fn disabling_containers_retires_a_running_text_capture_dialog(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn paused_container_snapshot_keeps_diagnostics_until_cancelled(cx: &mut TestAppContext) {
+    use crate::delivery::HostToolsReliableDelivery;
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    let entity = cx.new(|cx| HostToolsEntity::new(tx, rx, SshConnectionRegistry::default(), cx));
+    entity.update(cx, |host, cx| {
+        host.select_tool(ContextSidebarTool::Container, cx);
+        host.select_connection("alpha".into(), None, cx);
+        let discovery = oxideterm_connection_monitor::container::parse_discovery(
+            "===CONTAINER_DISCOVER===\nINST\tDOCKER\tCLI\t\t28.0.1\t0\n===CONTAINER_DISCOVER_END===",
+        );
+        let instance = discovery.instances[0].clone();
+        host.host_container.discovery_connection_id = Some("alpha".into());
+        host.host_container.discovery = Some(discovery);
+        host.host_container.selected_instance_id = Some(instance.id());
+        let mut details = SnapshotDetails::default();
+        details.ssh.channel = Some(oxideterm_ssh::SshCommandChannel::PtyShell);
+        host.reliable_delivery_tx
+            .send_observed(
+                details,
+                HostToolsReliableDelivery::ContainerCapture(HostContainerCaptureDelivery {
+                    request: HostContainerCaptureRequest {
+                        connection_id: "alpha".into(),
+                        instance_id: Some(instance.id()),
+                        kind: HostContainerCaptureKind::Snapshot(instance),
+                        feedback: HostSnapshotFeedback::Silent,
+                        capture_epoch: host.host_container.capture_epoch,
+                        discovery_generation: host.host_container.discovery_generation,
+                        failure_fallback: "failed".into(),
+                    },
+                    result: Ok(SshCommandOutput {
+                        stdout: "incomplete inventory".into(),
+                        stderr: String::new(),
+                        exit_code: Some(0),
+                        truncated: false,
+                    }),
+                }),
+            )
+            .unwrap();
+    });
+    cx.run_until_parked();
+    entity.update(cx, |host, cx| {
+        host.pause_page_reads(cx);
+        let i18n = I18n::new(oxideterm_i18n::Locale::En);
+        assert_eq!(
+            host.page_failure.as_ref().unwrap().1.description(&i18n),
+            "Shell with PTY · Parsing the result · Unrecognized output"
+        );
+        host.cancel_page_reads(cx);
+        assert!(host.page_failure.is_none());
+    });
+}
+
+#[gpui::test]
 fn failed_container_discovery_is_silent_and_one_shot_until_refreshed(cx: &mut TestAppContext) {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -2946,9 +2999,8 @@ fn connection_selector_stays_in_the_title_bar_and_overlays_the_page(cx: &mut Tes
             oxideterm_ssh::ConnectionState::Active,
         )
         .unwrap();
-    runtime.block_on(handle.ensure_remote_env());
     let (tx, rx) = tokio::sync::mpsc::channel(1);
-    let host = cx.new(|cx| HostToolsEntity::new(tx, rx, registry, cx));
+    let host = cx.new(|cx| HostToolsEntity::new(tx, rx, registry.clone(), cx));
     host.update(cx, |host, cx| {
         let mut local = HostToolOverrides::default();
         local
@@ -2959,7 +3011,11 @@ fn connection_selector_stays_in_the_title_bar_and_overlays_the_page(cx: &mut Tes
         host.set_messages(HostToolsMessages::from_i18n(&I18n::default()));
         host.visibility = HostToolsVisibility::VisibleSidebar;
         host.select_connection(handle.connection_id().to_owned(), None, cx);
+        host.sync_selected_sampling(cx);
+        host.request_active_tool_snapshot(HostSnapshotFeedback::Silent, cx);
     });
+    assert!(!handle.remote_env_detection_running());
+    runtime.block_on(handle.ensure_remote_env());
     let (sidebar, window) = cx.add_window_view(|_, cx| Sidebar {
         panel: cx
             .new(|cx| HostToolsContextPanelView::new(host.clone(), Box::new(MonitorWindow), cx)),
@@ -2992,7 +3048,7 @@ fn connection_selector_stays_in_the_title_bar_and_overlays_the_page(cx: &mut Tes
     assert!(content.top() > body.top() && content.bottom() < body.bottom());
     assert!((content.center().y - body.center().y).abs() <= px(1.));
     assert!((toggle.center().x - body.center().x).abs() <= px(1.));
-    let login_hint = "若登录后还需选择账号或主机，可在「编辑连接」→「终端行为」中添加「登录动作」，然后重新连接。";
+    let login_hint = "若登录后还需选择账号或主机，可在「编辑连接」中添加「登录动作 (Expect / Send)」，然后重新连接。";
     assert!(window.debug_bounds("host-monitor-probe-details").is_none());
     assert!(window.debug_bounds(login_hint).is_none());
     window.simulate_click(toggle.center(), gpui::Modifiers::default());
@@ -3159,6 +3215,37 @@ fn connection_selector_stays_in_the_title_bar_and_overlays_the_page(cx: &mut Tes
     sidebar.read_with(window, |sidebar, _| {
         assert!(sidebar.changes[4..].is_empty())
     });
+
+    let disabled = registry.acquire(
+        SshConfig {
+            host: "disabled.example".into(),
+            disable_remote_env_detection: true,
+            ..SshConfig::default()
+        },
+        ConnectionConsumer::NodeRouter("disabled".into()),
+    );
+    disabled.set_physical(Arc::new("unverified transport"));
+    registry
+        .mark_state(
+            disabled.connection_id(),
+            oxideterm_ssh::ConnectionState::Active,
+        )
+        .unwrap();
+    host.update(window, |host, cx| {
+        host.select_connection(disabled.connection_id().into(), None, cx);
+        assert!(!host.channel_ready(disabled.connection_id()));
+        assert!(host.host_command_target(disabled.connection_id()).is_none());
+    });
+    window.update(|w, app| w.draw(app).clear(app));
+    assert!(
+        window
+            .debug_bounds("已关闭自动探测远端环境，请在连接设置中开启后重新连接。")
+            .is_some()
+    );
+    assert!(window.debug_bounds("host-monitor-probe-toggle").is_none());
+    assert!(window.debug_bounds("host-monitor-system-retry").is_none());
+    assert!(window.debug_bounds("host-tool-disabled").is_none());
+    assert!(!disabled.remote_env_detection_running());
 }
 
 fn redis_endpoint(target: &str) -> oxideterm_connection_monitor::ResourceRedisEndpoint {

@@ -1092,6 +1092,8 @@ impl Drop for SshPtyHandle {
 
 #[derive(Clone)]
 pub struct SshTransportClient {
+    // Channel metadata never participates in pooled transport identity.
+    term_type: Option<String>,
     audit: Option<oxideterm_audit::AuditContext>,
     config: SshConfig,
     prompt_handler: Option<Arc<dyn SshPromptHandler>>,

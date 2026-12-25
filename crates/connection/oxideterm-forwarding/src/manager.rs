@@ -729,8 +729,7 @@ impl ForwardingManager {
     pub async fn scan_remote_ports(&self) -> Result<PortDetectionSnapshot, ForwardingError> {
         let ssh_connection = self.current_ssh_connection();
         let env = ssh_connection
-            .ensure_remote_env()
-            .await
+            .remote_env()
             .ok_or(oxideterm_ssh::SshTransportError::CommandChannelUnavailable)?;
         let platform = crate::detection::classify_unix_platform(&env.os_type);
         let output = ssh_connection

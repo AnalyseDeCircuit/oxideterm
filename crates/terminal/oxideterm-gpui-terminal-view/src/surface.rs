@@ -17,7 +17,12 @@ pub trait TerminalSurfaceHost: TerminalCanvasHost + Focusable {
         window: &mut Window,
         cx: &mut Context<Self>,
     );
-    fn terminal_key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool;
+    fn terminal_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool;
     fn terminal_key_up(&mut self, event: &KeyUpEvent, window: &mut Window, cx: &mut Context<Self>);
 }
 
@@ -123,7 +128,7 @@ impl TerminalSurface<'_> {
         }
         pane.on_key_down(cx.listener(|host, event, window, cx| {
             // Printable text and browser paste must reach the platform input handler.
-            if host.terminal_key_down(event, cx) {
+            if host.terminal_key_down(event, window, cx) {
                 window.prevent_default();
                 cx.stop_propagation();
             }

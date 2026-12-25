@@ -46,6 +46,7 @@ use catalog::{
 pub use catalog::{
     CatalogRow, DiscoveryCatalogGroup, SessionManagerGridRow, SessionManagerItemPointerAction,
     SessionManagerTreeRow, TunnelDisplayStatus, collect_session_group_paths, group_display_name,
+    remove_group_from_manual_order, rename_group_in_manual_order, reorder_manual_keys,
     session_manager_item_pointer_action, session_manager_tree_row_rails,
 };
 #[cfg(not(target_family = "wasm"))]

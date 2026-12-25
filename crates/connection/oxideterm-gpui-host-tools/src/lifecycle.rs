@@ -434,8 +434,6 @@ impl HostToolsEntity {
 
     pub(crate) fn sync_selected_sampling(&mut self, cx: &mut Context<Self>) {
         self.sync_page_transport(cx);
-        #[cfg(not(target_family = "wasm"))]
-        self.prepare_tool_environment();
         if self.waiting_for_transport() || self.commands_paused() {
             self.stop_page_sampling();
             return;

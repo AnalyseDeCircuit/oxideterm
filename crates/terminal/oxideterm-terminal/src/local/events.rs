@@ -23,6 +23,7 @@ impl LocalProtocolReplies {
             .try_iter()
             .filter_map(|event| {
                 let text = match event {
+                    AlacEvent::PtyWriteC1(bytes)=>return Some(Cow::Owned(bytes)),
                     AlacEvent::PtyWrite(text) => text,
                     AlacEvent::ColorRequest(index, formatter) => formatter(
                         color_for_alacritty_request(index, &self.palette, term.colors()),
@@ -87,6 +88,7 @@ impl EventListener for LocalEventListener {
         if matches!(
             &event,
             AlacEvent::PtyWrite(_)
+                | AlacEvent::PtyWriteC1(_)
                 | AlacEvent::ColorRequest(..)
                 | AlacEvent::TextAreaSizeRequest(_)
                 | AlacEvent::ColorSchemeRequest

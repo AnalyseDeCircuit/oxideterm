@@ -233,7 +233,7 @@ impl ConnectionFlowEntity {
                                             preflight_attempt_id: None,
                                             ssh_tools: connection.options.ssh_tools,
                                             origin,
-                                            terminal: connection.options.terminal.clone(),
+                                            terminal: connection.options.ssh_terminal(),
                                             dedicated_new_terminal_connection: connection
                                                 .options
                                                 .dedicated_new_terminal_connection,

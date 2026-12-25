@@ -265,6 +265,9 @@ pub fn next_connection_field(
         fields.retain(|field| *field != NewConnectionField::PostConnectCommand);
         fields.push(NewConnectionField::InitialRemotePath);
     }
+    if transport == NewConnectionTransport::Ssh {
+        fields.push(NewConnectionField::SshTerm);
+    }
     fields.push(NewConnectionField::ConnectTimeoutSeconds);
     if transport == NewConnectionTransport::Ssh {
         fields.push(NewConnectionField::KeepAliveIntervalSeconds);

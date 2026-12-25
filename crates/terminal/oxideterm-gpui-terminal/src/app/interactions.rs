@@ -89,6 +89,15 @@ impl TerminalPane {
     }
 
     pub(crate) fn handle_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        self.handle_surface_key(event, None, cx)
+    }
+
+    pub(super) fn handle_surface_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: Option<&mut gpui::Window>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.clear_terminal_hover(cx);
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
@@ -419,6 +428,71 @@ impl TerminalPane {
             }
         }
 
+        // Only a focused surface can request consent. Unfocused forwarding,
+        // synthetic input and negotiated keyboard protocols retain their own semantics.
+        if !modifiers.control
+            && !modifiers.platform
+            && !mode.intersects(
+                TermMode::KITTY_KEYBOARD_PROTOCOL | TermMode::WIN32_INPUT | TermMode::VT52,
+            )
+            && let Some(number) = key.strip_prefix('f').and_then(|n| n.parse::<u8>().ok())
+            && let Some(window) = window
+            && self.terminal_accepts_input()
+        {
+            let (shift, alt) = (modifiers.shift, modifiers.alt);
+            let definition = self.terminal.lock().function_key(number, shift, alt);
+            if let Some(data) = definition {
+                let [message, cancel, send] = &self.preferences.function_key_prompt;
+                if event.is_held || message.is_empty() {
+                    return true;
+                }
+                // No terminal-supplied control characters may reach the prompt.
+                let detail = zeroize::Zeroizing::new(
+                    data.iter()
+                        .flat_map(|b| std::ascii::escape_default(*b))
+                        .map(char::from)
+                        .collect::<String>(),
+                );
+                let response = window.prompt(
+                    gpui::PromptLevel::Warning,
+                    message,
+                    Some(detail.as_str()),
+                    &[
+                        gpui::PromptButton::cancel(cancel.clone()),
+                        gpui::PromptButton::new(send.clone()),
+                    ],
+                    cx,
+                );
+                let approved = Arc::downgrade(&data);
+                cx.spawn(async move |pane, cx| {
+                    if response.await.ok() != Some(1) {
+                        return;
+                    }
+                    let _ = pane.update(cx, |pane, cx| {
+                        if !pane.terminal_accepts_input() || pane.modem_transfer_active() {
+                            return;
+                        }
+                        let Some(data) = approved.upgrade() else {
+                            return;
+                        };
+                        let len = data.len();
+                        let sent = pane
+                            .terminal
+                            .lock()
+                            .write_function_key(number, shift, alt, data)
+                            .is_ok();
+                        pane.audit_terminal_data_send("decudk", len, sent);
+                        if sent {
+                            pane.last_terminal_input = Instant::now();
+                            pane.reset_cursor_blink(cx);
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+                return true;
+            }
+        }
         let key_event_type = if event.is_held {
             KittyKeyEventType::Repeat
         } else {
@@ -1484,6 +1558,12 @@ impl TerminalPane {
             / self.metrics.cell_width_f32())
         .floor()
         .max(0.0) as usize;
+        let col = col
+            / self
+                .displayed_snapshot()
+                .lines
+                .get(row)
+                .map_or(1, |r| r.hints.column_scale());
         let logical_col = self
             .displayed_snapshot()
             .lines

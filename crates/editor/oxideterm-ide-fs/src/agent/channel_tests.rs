@@ -28,7 +28,8 @@ enum Prompt {
     Blocked(&'static str),
     Menu {
         pending: std::collections::HashSet<ChannelId>,
-        retry: Option<Arc<AtomicUsize>>,
+        retry: Option<(Arc<AtomicUsize>, bool)>,
+        delayed: Vec<u8>,
     },
 }
 
@@ -322,7 +323,12 @@ impl server::Handler for Peer {
         data: &[u8],
         session: &mut server::Session,
     ) -> Result<(), Self::Error> {
-        if let Some(Prompt::Menu { pending, retry }) = &mut self.prompt {
+        if let Some(Prompt::Menu {
+            pending,
+            retry,
+            delayed,
+        }) = &mut self.prompt
+        {
             if pending.remove(&channel) {
                 return if data == b"dev\r" {
                     Ok(())
@@ -334,16 +340,21 @@ impl server::Handler for Peer {
                 return session.data(channel, [b"__OXIDE_PROBE_", marker].concat());
             }
             if memchr::memmem::find(data, b":CHANNEL_READY").is_some() {
-                if let Some(attempts) = retry {
-                    if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
-                        // A terminal echo is not the framed response from printf.
-                        return session.data(channel, data.to_vec());
-                    }
+                if let Some((attempts, send_latest)) = retry {
                     let token = std::str::from_utf8(data)
                         .unwrap()
                         .split('\'')
                         .nth(3)
                         .unwrap();
+                    if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+                        // Delay the real response until after a retry, returning only the echo.
+                        *delayed = format!("\x1e{token}:CHANNEL_READY\x1f\n").into_bytes();
+                        return session.data(channel, data.to_vec());
+                    }
+                    session.data(channel, std::mem::take(delayed))?;
+                    if !*send_latest {
+                        return session.close(channel);
+                    }
                     session.data(channel, format!("\x1e{token}:CHANNEL_").into_bytes())?;
                     return session.data(channel, b"READY\x1f\n".to_vec());
                 }
@@ -638,6 +649,12 @@ async fn ide_ssh_failure_reports_only_attempted_channels_and_redacted_prompts() 
             sftp: Arc::new(AtomicUsize::new(0)),
         };
         let (base, node, handle, server) = peer.connect().await;
+        let initial = handle.ensure_command_channel().await;
+        if exec {
+            assert_eq!(initial.unwrap(), Exec);
+        } else {
+            assert!(initial.is_err());
+        }
         let Err(failure) = base.bind_node(&node.0, access, None).await else {
             panic!("an interactive prompt is not a ready file service");
         };
@@ -682,12 +699,13 @@ async fn ide_ssh_failure_reports_only_attempted_channels_and_redacted_prompts() 
     }
 }
 
-fn menu_peer(retry: Option<Arc<AtomicUsize>>) -> Peer {
+fn menu_peer(retry: Option<(Arc<AtomicUsize>, bool)>) -> Peer {
     Peer {
         home: PathBuf::new(),
         prompt: Some(Prompt::Menu {
             pending: Default::default(),
             retry,
+            delayed: Vec::new(),
         }),
         sftp_program: None,
         upload_gate: None,
@@ -701,7 +719,8 @@ fn menu_peer(retry: Option<Arc<AtomicUsize>>) -> Peer {
 
 #[tokio::test]
 async fn ide_ssh_failure_after_menu_login_reports_only_the_attempted_shells() {
-    let (base, node, _handle, server) = menu_peer(None).connect().await;
+    let (base, node, handle, server) = menu_peer(None).connect().await;
+    handle.ensure_command_channel().await.unwrap();
     let Err(failure) = base.bind_node(&node.0, RemoteAccess::Commands, None).await else {
         panic!("the selected workspace is unavailable");
     };
@@ -732,18 +751,32 @@ async fn ide_ssh_failure_after_menu_login_reports_only_the_attempted_shells() {
 }
 
 #[tokio::test]
-async fn ide_ssh_file_channel_retries_after_echo_and_accepts_split_ready_frame() {
-    let attempts = Arc::new(AtomicUsize::new(0));
-    let (base, node, _handle, server) = menu_peer(Some(attempts.clone())).connect().await;
-    let Err(failure) = base.bind_node(&node.0, RemoteAccess::Commands, None).await else {
-        panic!("the fixture closes the channel at the service bootstrap");
-    };
-    assert_eq!(attempts.load(Ordering::SeqCst), 2);
-    assert!(matches!(
-        failure.stage,
-        IdeBindStage::StartService(SshCommandChannel::Shell)
-    ));
-    server.abort();
+async fn ide_ssh_file_channel_retries_after_echo_and_requires_the_latest_split_ready_frame() {
+    for send_latest in [false, true] {
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let (base, node, handle, server) = menu_peer(Some((attempts.clone(), send_latest)))
+            .connect()
+            .await;
+        handle.ensure_command_channel().await.unwrap();
+        let Err(failure) = base.bind_node(&node.0, RemoteAccess::Commands, None).await else {
+            panic!("the fixture closes at or before the service bootstrap");
+        };
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        if send_latest {
+            assert!(matches!(
+                failure.stage,
+                IdeBindStage::StartService(SshCommandChannel::Shell)
+            ));
+        } else {
+            let IdeBindStage::ProbeChannels(probes) = failure.stage else {
+                panic!("the previous reply must not start the file service");
+            };
+            assert_eq!(probes[0].0, SshCommandChannel::Shell);
+            assert_eq!(probes[0].1.stage, RemoteEnvStage::WaitForChannel);
+            assert_eq!(probes[0].1.failure, RemoteEnvFailure::Channel);
+        }
+        server.abort();
+    }
 }
 
 #[tokio::test]
@@ -813,6 +846,7 @@ async fn ssh_file_backends_work_without_sftp_through_exec_and_shell() {
                 processes: HashMap::new(),
             };
             let (base, node, handle, server) = peer.connect().await;
+            handle.ensure_command_channel().await.unwrap();
             let (progress_tx, progress_rx) = watch::channel(AgentInstallProgress::Checking);
             let startup_fs = base.clone();
             let startup_node = node.0.clone();

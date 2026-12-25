@@ -363,6 +363,7 @@ impl LaunchSnapshot {
                                 ),
                             host: profile.host.clone(),
                             port: profile.port,
+                            term_type: profile.terminal.term_type.clone(),
                         },
                         terminal_options: profile.terminal.clone(),
                     }

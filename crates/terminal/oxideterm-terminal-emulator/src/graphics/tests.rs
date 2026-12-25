@@ -318,6 +318,23 @@ fn sized_text_survives_split_input_and_reserves_lower_rows_without_duplicate_sea
         );
     }
     assert_eq!(cleared.lines[0].cells[4].ch, 'Z');
+    for edit in [
+        b"\x1b[1;5H\x1b[J".as_slice(),
+        b"\x1b[2;1H\x1b[1J",
+        b"\x1b[1;1H\x1b[4hX",
+    ] {
+        let _ = term.feed_bytes(b"\x1bc\x1b[1;3H\x1b]66;s=2:w=1;A\x07");
+        let _ = term.feed_bytes(edit);
+        let view = term.snapshot();
+        for row in &view.lines[..2] {
+            assert!(
+                row.cells
+                    .iter()
+                    .all(|cell| cell.extra().is_none_or(|e| e.sized.is_none()))
+            );
+        }
+        assert!(term.search_matches("A").is_empty());
+    }
 }
 
 #[test]

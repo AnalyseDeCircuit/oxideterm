@@ -240,6 +240,7 @@ pub enum NewConnectionField {
     StandaloneSftpSecondaryUpstreamProxyNoProxy,
     StandaloneSftpSecondaryUpstreamProxyUsername,
     StandaloneSftpSecondaryUpstreamProxyPassword,
+    SshTerm,
     PostConnectCommand,
     #[cfg(not(target_family = "wasm"))]
     LoginExpect,
@@ -913,6 +914,7 @@ pub enum ConnectionFormDrawer {
     SshSecurity,
     SshAlgorithms,
     Terminal,
+    LoginActions,
     Notes,
     MoshOptions,
     EtOptions,
@@ -986,6 +988,8 @@ pub struct NewConnectionForm {
     pub telnet_profile_id: Option<String>,
     pub telnet_input_line_ending: form_model::SerialLineEnding,
     pub telnet_output_line_ending: form_model::SerialLineEnding,
+    /// Keeps the custom TERM text field open when the user chooses "Custom..." or edits a non-preset value.
+    pub terminal_term_custom: bool,
     pub ftp_profile_id: Option<String>,
     pub ftp_tls: bool,
     pub ftp_passive_mode: form_model::FtpPassiveMode,
@@ -1085,6 +1089,7 @@ pub struct NewConnectionForm {
     pub keep_alive_count_max: u32,
     pub keep_alive_count_max_text: String,
     pub dedicated_new_terminal_connection: bool,
+    pub remote_env_detection: bool,
     pub sftp_on_connect_policy: form_model::ConnectionSftpOnConnectPolicy,
     pub ssh_tools: form_model::ConnectionSshTools,
     pub ssh_channel_strategy: SshChannelStrategy,
@@ -1649,6 +1654,7 @@ impl fmt::Debug for NewConnectionForm {
                 "dedicated_new_terminal_connection",
                 &self.dedicated_new_terminal_connection,
             )
+            .field("remote_env_detection", &self.remote_env_detection)
             .field("ssh_channel_strategy", &self.ssh_channel_strategy)
             .field("x11_forwarding", &self.x11_forwarding)
             .field("macos_xquartz_status", &self.macos_xquartz_status)
@@ -1723,6 +1729,7 @@ impl Default for NewConnectionForm {
             telnet_profile_id: None,
             telnet_input_line_ending: Default::default(),
             telnet_output_line_ending: Default::default(),
+            terminal_term_custom: false,
             ftp_profile_id: None,
             ftp_tls: true,
             ftp_passive_mode: Default::default(),
@@ -1809,6 +1816,7 @@ impl Default for NewConnectionForm {
             keep_alive_count_max: DEFAULT_SSH_KEEP_ALIVE_COUNT_MAX,
             keep_alive_count_max_text: DEFAULT_SSH_KEEP_ALIVE_COUNT_MAX.to_string(),
             dedicated_new_terminal_connection: false,
+            remote_env_detection: true,
             sftp_on_connect_policy: Default::default(),
             ssh_tools: Default::default(),
             ssh_channel_strategy: SshChannelStrategy::default(),

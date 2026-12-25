@@ -317,6 +317,7 @@ pub fn build_ssh_config(
         default_project_directory: form.normalized_project_directory(),
         pre_connect_command: (!form.pre_connect_command.trim().is_empty())
             .then(|| form.pre_connect_command.trim().to_string()),
+        disable_remote_env_detection: !form.remote_env_detection,
         ..SshConfig::default()
     };
     if !config.discovery_login_matches_source() {
@@ -579,6 +580,7 @@ pub fn form_from_runtime_config(
     form.identity_agent = config.identity_agent.clone().unwrap_or_default();
     form.agent_forwarding_socket = config.agent_forwarding_socket.clone();
     form.legacy_ssh_compatibility = config.legacy_ssh_compatibility;
+    form.remote_env_detection = !config.disable_remote_env_detection;
     form.ssh_channel_strategy = config.ssh_channel_strategy;
     form.ssh_tools = config.ssh_tools;
     form.connect_timeout_seconds = config.timeout_secs;

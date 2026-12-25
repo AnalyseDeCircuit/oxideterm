@@ -20,6 +20,7 @@ pub(super) struct OscCapture {
     raw: Zeroizing<Vec<u8>>,
     pending_escape: bool,
     private: bool,
+    oversized: bool,
 }
 
 impl OscCapture {
@@ -37,7 +38,11 @@ impl OscCapture {
             bytes = &bytes[n..];
         }
         if self.private {
-            let remaining = (2 + EDITOR_PROTOCOL_PAYLOAD_LIMIT).saturating_sub(self.raw.len());
+            let limit = if self.raw.starts_with(b"\x1b]52;") {
+                super::backend::CLIPBOARD_LIMIT
+            } else { EDITOR_PROTOCOL_PAYLOAD_LIMIT };
+            let remaining = (2 + limit).saturating_sub(self.raw.len());
+            self.oversized |= bytes.len() > remaining;
             bytes = &bytes[..bytes.len().min(remaining)];
         }
         self.raw.extend_from_slice(bytes);
@@ -95,6 +100,7 @@ impl OscCapture {
     }
 
     fn finish(&mut self, terminator: &[u8]) -> CapturedOsc {
+        if self.oversized {return CapturedOsc::Discard;}
         let payload_end = self.raw.len();
         self.raw.extend_from_slice(terminator);
         CapturedOsc::Complete { raw: std::mem::take(&mut self.raw), payload_end }
@@ -102,15 +108,78 @@ impl OscCapture {
 }
 
 pub(super) enum CapturedOsc {
+    Discard,
     Complete { raw: Zeroizing<Vec<u8>>, payload_end: usize },
     Replay(Zeroizing<Vec<u8>>),
 }
 
+/// Keep downloaded function keys out of recordings, even across packet boundaries.
+/// Only DCS headers need buffering; the payload never enters this scratch space.
+#[derive(Default)]
+pub(super) struct Recording {
+    esc: bool,
+    header: Vec<u8>,
+    private: bool,
+    pending: u8,
+}
+
+impl Recording {
+    pub(super) fn append(&mut self, bytes: &[u8], out: &mut Vec<u8>) {
+        use crate::stream::utf8_tail_pending;
+        let pending = self.pending;
+        self.pending = utf8_tail_pending(bytes, pending);
+        let mut i = 0;
+        while i < bytes.len() {
+            if !self.private && !self.esc && self.header.is_empty() {
+                let n = memchr::memchr2(27, 0x90, &bytes[i..]).unwrap_or(bytes.len() - i);
+                out.extend_from_slice(&bytes[i..i + n]);
+                i += n;
+                if i == bytes.len() {
+                    break;
+                }
+            }
+            let b = bytes[i];
+            i += 1;
+            if self.private {
+                self.private = !matches!(b, 0x18 | 0x1a | 0x9c) && !(self.esc && b == b'\\');
+                self.esc = b == 27;
+            } else if !self.header.is_empty() {
+                if b == b'|' || self.header.len() == 128 {
+                    self.header.clear();
+                    self.private = true;
+                } else if b == 27 {
+                    self.header.clear();
+                    self.esc = true;
+                } else {
+                    self.header.push(b);
+                    if (0x40..=0x7e).contains(&b) || matches!(b, 0x18 | 0x1a | 0x9c) {
+                        out.append(&mut self.header);
+                    }
+                }
+            } else if self.esc && b == b'P' {
+                self.header.extend_from_slice(b"\x1bP");
+                self.esc = false;
+            } else {
+                if self.esc {
+                    out.push(27);
+                }
+                self.esc = b == 27;
+                if b == 0x90 && utf8_tail_pending(&bytes[..i - 1], pending) == 0 {
+                    self.header.push(b);
+                } else if !self.esc {
+                    out.push(b);
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn sensitive_osc(payload: &[u8]) -> bool {
-    matches!(
-        payload.get(..5),
-        Some(b"7501;" | b"3008;" | b"5522;" | b"7577;")
-    )
+    payload.starts_with(b"52;")
+        || matches!(
+            payload.get(..5),
+            Some(b"7501;" | b"3008;" | b"5522;" | b"7577;")
+        )
 }
 
 pub(super) fn is_private_oxideterm_osc(payload: &[u8]) -> bool {

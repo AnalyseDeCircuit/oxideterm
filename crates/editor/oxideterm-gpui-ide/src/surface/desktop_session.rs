@@ -30,7 +30,6 @@ impl IdeSurface {
             return;
         }
         let handle = self.access_connection();
-        Self::ensure_ssh_access(handle.as_ref(), &self.backend_runtime);
         let issue = handle.as_ref().and_then(SshStartupFailure::from_channel);
         if let Some(mut issue) = issue {
             if let Some(previous) = &self.desktop.ssh_failure {

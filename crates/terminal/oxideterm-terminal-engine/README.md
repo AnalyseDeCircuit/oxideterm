@@ -93,7 +93,7 @@ xterm `modifyOtherKeys` 支持设置（`CSI > 4 ; Ps m`，级别 0、1、2）、
 
 - 原点模式下，绝对定位和光标报告都相对滚动区域，水平移动不改变行号。LNM 控制 LF、VT、FF 是否同时回车；IND 保持原列。SUB 显示替换字符，`CSI ? 5 W` 恢复每八列一个制表位。
 - `?47` 保留两屏内容，`?1047` 在退出时清空副屏，`?1048` 仅保存或恢复光标，`?1049` 在进入时清空副屏并在返回时恢复主屏光标。Kitty 和 Sixel 图像遵循对应屏幕的清理时机。
-- [设备报告](core/src/screen/reports.rs)支持 DA1–3、CPR/DECXCPR、模式查询和 XTVERSION。交互会话使用宿主版本号；独立引擎没有宿主版本时，明确报告引擎名称及其版本。DECMSR 和 DECCKSR 仅报告空宏存储，不读取屏幕或主机内存。
+- [设备报告](core/src/screen/reports.rs)支持 DA1–3、CPR/DECXCPR、模式查询和 XTVERSION。交互会话使用宿主版本号；宿主未提供有效版本号时，仅报告引擎名称。DECMSR 和 DECCKSR 仅报告空宏存储，不读取屏幕或主机内存。
 - DCS 查询只在 ST 后回应。DECRQSS 可读取 SGR、滚动区域、光标样式和 modifyOtherKeys。XTGETTCAP 仅查询内置的颜色、名称、样式和按键能力，不访问宿主 terminfo；一条请求最多处理 64 个名称，遇未知名称即停止。查询载荷上限为 1024 字节，取消或超限时丢弃。
 
 详见[终端控制序列支持表](CONTROL_SEQUENCES.md)，包括左右边距、软复位、鼠标指针、应用数字键盘、文字装饰和桌面提醒的宿主限制。`CSI Ps ; Ps SP k`（字符显示方向）仍只识别，不改变排版方向。

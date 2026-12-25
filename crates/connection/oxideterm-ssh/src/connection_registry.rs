@@ -548,14 +548,10 @@ impl ConnectionEntry {
     }
 
     fn mark_first_visible_terminal_started(&self) -> bool {
-        let first = !std::mem::replace(
+        !std::mem::replace(
             &mut self.physical.write().first_visible_terminal_started,
             true,
-        );
-        if first {
-            self.terminal_ready.notify_waiters();
-        }
-        first
+        )
     }
 
     fn first_visible_terminal_started(&self) -> bool {
@@ -775,6 +771,10 @@ impl SshConnectionHandle {
         self.entry.remote_env()
     }
 
+    pub fn remote_env_detection_enabled(&self) -> bool {
+        !self.entry.config.disable_remote_env_detection
+    }
+
     pub fn remote_env_diagnostics(&self) -> Option<Arc<RemoteEnvDiagnostics>> {
         let physical = self.entry.physical.read();
         if physical.remote_env.is_some() || physical.detection_started {
@@ -811,8 +811,21 @@ impl SshConnectionHandle {
     }
 
     pub async fn ensure_remote_env(&self) -> Option<RemoteEnvInfo> {
-        let env = identify_environment(self, None).await;
+        let env = identify_environment(self).await;
         (!env.os_type.eq_ignore_ascii_case("unknown")).then_some(env)
+    }
+
+    /// A shell command needs the platform dialect. Only the connection may initiate detection.
+    pub(crate) async fn identified_environment(&self) -> Option<RemoteEnvInfo> {
+        let gate = {
+            let physical = self.entry.physical.read();
+            if physical.remote_env.is_some() {
+                return physical.remote_env.clone();
+            }
+            physical.identification.clone()
+        };
+        let _guard = gate.lock().await;
+        self.remote_env()
     }
 
     pub fn set_remote_env(&self, env: RemoteEnvInfo) -> bool {
@@ -1315,6 +1328,13 @@ impl SshConnectionRegistry {
             entry.ref_count.fetch_sub(1, Ordering::SeqCst);
         }
         if matches!(consumer, ConnectionConsumer::Terminal(_)) {
+            // A cancelled first terminal may leave a connected node with other owners.
+            if !entry.first_visible_terminal_started()
+                && entry.ref_count.load(Ordering::SeqCst) > 0
+                && matches!(*entry.state.read(), ConnectionState::Active)
+            {
+                self.maybe_spawn_remote_env_detection(entry.clone(), false);
+            }
             entry.terminal_ready.notify_waiters();
         }
         entry.audit_consumer("ssh_consumer_detached", consumer);
@@ -1468,7 +1488,8 @@ impl SshConnectionRegistry {
         let entry = self.inner.by_id.get(connection_id)?.clone();
         let first = entry.mark_first_visible_terminal_started();
         if first {
-            self.maybe_spawn_remote_env_detection(entry, false);
+            self.maybe_spawn_remote_env_detection(entry.clone(), false);
+            entry.terminal_ready.notify_waiters();
         }
         Some(first)
     }
@@ -1490,10 +1511,11 @@ impl SshConnectionRegistry {
 
     fn maybe_spawn_remote_env_detection(&self, entry: Arc<ConnectionEntry>, retry: bool) {
         let handle = SshConnectionHandle { entry };
-        if handle.entry.retire_when_unused
+        if !handle.remote_env_detection_enabled()
+            || handle.entry.retire_when_unused
             || handle.requires_dedicated_consumers()
             || !handle.allows_additional_channels()
-            || !handle.has_physical()
+            || !handle.has_open_transport()
             || (handle.has_terminal_consumer() && !handle.entry.first_visible_terminal_started())
         {
             return;
@@ -2446,12 +2468,11 @@ pub(crate) fn is_fish_login_shell(shell: &str) -> bool {
     binary.eq_ignore_ascii_case("fish") || binary.eq_ignore_ascii_case("fish.exe")
 }
 
-// Both the registry and the first command may need platform information. Never hold
-// the capability discovery lock while identifying the platform.
-pub(crate) async fn identify_environment(
-    handle: &SshConnectionHandle,
-    prepared: Option<(crate::SshCommandChannel, &mut crate::SshShellChannel)>,
-) -> RemoteEnvInfo {
+// Explicit retries reuse the selected channel type and only repeat identification.
+async fn identify_environment(handle: &SshConnectionHandle) -> RemoteEnvInfo {
+    if !handle.remote_env_detection_enabled() {
+        return RemoteEnvInfo::unknown();
+    }
     let (gate, lifetime) = {
         let physical = handle.entry.physical.read();
         (physical.identification.clone(), physical.lifetime.clone())
@@ -2472,22 +2493,13 @@ pub(crate) async fn identify_environment(
     let timeouts = remote_env_timeouts_for_rtt(handle.recent_rtt(REMOTE_ENV_RTT_MAX_AGE));
     let mut attempts = Vec::new();
     let mut opened = None;
-    let selected = match prepared {
-        Some((kind, shell)) => Some((kind, Some(shell))),
-        None => match handle.prepare_command(&mut attempts).await {
-            Ok((kind, shell)) => {
-                opened = shell;
-                Some((kind, opened.as_mut()))
-            }
-            Err(_) => None,
-        },
-    };
-    let env = if let Some((kind, shell)) = selected {
+    let env = if let Ok((kind, shell)) = handle.prepare_command(&mut attempts).await {
+        opened = shell;
         let mut probe = ProbeCapture::for_connection(handle);
         let result = tokio::select! {
             biased;
             _ = lifetime.cancelled() => return RemoteEnvInfo::unknown(),
-            env = detect_remote_env_attempt(handle, shell, timeouts, &mut probe) => env,
+            env = detect_remote_env_attempt(handle, opened.as_mut(), timeouts, &mut probe) => env,
         };
         if result.os_type.eq_ignore_ascii_case("unknown") {
             attempts.clear();
@@ -3161,7 +3173,23 @@ mod tests {
             let _ = server.await;
             return;
         }
+        let emitter = crate::NodeEventEmitter::new();
+        let (_subscription, events) = emitter.subscribe_bounded(2);
+        registry.set_node_event_emitter(emitter);
+        registry.ensure_remote_env_detection(handle.connection_id());
         let (first, second) = tokio::join!(handle.ensure_remote_env(), handle.ensure_remote_env());
+        assert_eq!(
+            events.try_recv().unwrap(),
+            crate::NodeStateEvent::CommandChannelChanged {
+                connection_id: handle.connection_id().into()
+            }
+        );
+        assert_eq!(
+            events.try_recv().unwrap(),
+            crate::NodeStateEvent::RemoteEnvironmentReady {
+                connection_id: handle.connection_id().into()
+            }
+        );
         let env = first.unwrap();
         assert_eq!(second.as_ref(), Some(&env));
         assert_eq!(env.os_type, "Linux");

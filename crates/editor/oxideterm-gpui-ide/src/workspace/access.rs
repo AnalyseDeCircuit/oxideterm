@@ -18,29 +18,9 @@ enum AccessEvent {
 impl EventEmitter<AccessEvent> for IdeWorkspaceEntity {}
 
 impl IdeSurface {
-    pub(crate) fn ensure_ssh_access(
-        handle: Option<&SshConnectionHandle>,
-        runtime: &tokio::runtime::Runtime,
-    ) {
-        if let Some(handle) = handle
-            && handle.command_channel_state() == CommandChannelState::Unknown
-            && !handle.remote_env_detection_running()
-        {
-            // The physical connection owns the single shared check, even if the picker closes.
-            let handle = handle.clone();
-            runtime.spawn(async move {
-                let _ = handle.ensure_command_channel().await;
-            });
-        }
-    }
-
     pub(crate) fn pending_ssh_access(handle: Option<&SshConnectionHandle>) -> Option<&'static str> {
         match handle.map(|h| h.command_channel_state()) {
-            Some(CommandChannelState::Unknown)
-                if handle.is_some_and(|h| h.remote_env_detection_running()) =>
-            {
-                Some("profiler.probe.probing")
-            }
+            Some(CommandChannelState::Disabled) => Some("profiler.probe.disabled"),
             None | Some(CommandChannelState::Unknown) => Some("profiler.probe.channel_pending"),
             Some(CommandChannelState::Probing) => Some("profiler.probe.probing"),
             _ => None,
@@ -119,10 +99,8 @@ impl IdeWorkspaceEntity {
             }
         });
         let fs = self.fs.clone();
-        let runtime = self.backend_runtime.clone();
         let issue = move |labels: &IdeLabels| {
             let handle = fs.ide_connection(&node.0);
-            IdeSurface::ensure_ssh_access(handle.as_ref(), &runtime);
             labels.ssh_access_issue(handle.as_ref())
         };
         let show = move |labels: &IdeLabels,

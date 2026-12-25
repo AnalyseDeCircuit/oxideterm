@@ -26,14 +26,30 @@ fn link_styling_respects_explicit_links_application_colors_and_hover() {
         .into_iter()
         .next()
         .expect("path link");
+    assert_eq!(
+        (path_hover.row, path_hover.start_col, path_hover.end_col),
+        (0, 5, 44)
+    );
 
-    for (case, snapshot, hover, paths_enabled, text, color, underline) in [
-        ("OSC8 on color", explicit, false, false, "click", None, true),
+    // Unstyled ASCII words share a run across the space. A real link
+    // decoration must start at column 5, leaving "open" undecorated.
+    for (case, snapshot, hover, paths_enabled, col, text, color, underline) in [
+        (
+            "OSC8 on color",
+            explicit,
+            false,
+            false,
+            0,
+            "click",
+            None,
+            true,
+        ),
         (
             "detected URL",
             selection_snapshot("open https://example.com"),
             false,
             false,
+            5,
             "https://example.com",
             None,
             true,
@@ -43,6 +59,7 @@ fn link_styling_respects_explicit_links_application_colors_and_hover() {
             suggestion,
             false,
             true,
+            0,
             "https://example.com",
             Some(0x687078),
             false,
@@ -52,7 +69,8 @@ fn link_styling_respects_explicit_links_application_colors_and_hover() {
             path.clone(),
             false,
             true,
-            "./crates/oxideterm-gpui-app/src/main.rs",
+            0,
+            "open ./crates/oxideterm-gpui-app/src/main.rs",
             None,
             false,
         ),
@@ -61,6 +79,7 @@ fn link_styling_respects_explicit_links_application_colors_and_hover() {
             path.clone(),
             true,
             true,
+            5,
             "./crates/oxideterm-gpui-app/src/main.rs",
             None,
             true,
@@ -70,7 +89,8 @@ fn link_styling_respects_explicit_links_application_colors_and_hover() {
             path,
             true,
             false,
-            "./crates/oxideterm-gpui-app/src/main.rs",
+            0,
+            "open ./crates/oxideterm-gpui-app/src/main.rs",
             None,
             false,
         ),
@@ -79,7 +99,8 @@ fn link_styling_respects_explicit_links_application_colors_and_hover() {
             selection_snapshot("open ./crates/oxideterm-gpui-app/src/test.rs"),
             true,
             true,
-            "./crates/oxideterm-gpui-app/src/test.rs",
+            0,
+            "open ./crates/oxideterm-gpui-app/src/test.rs",
             None,
             false,
         ),
@@ -88,6 +109,7 @@ fn link_styling_respects_explicit_links_application_colors_and_hover() {
             prompt,
             false,
             true,
+            0,
             "~/Documents/OxideTerm",
             Some(0xffffff),
             false,
@@ -108,11 +130,22 @@ fn link_styling_respects_explicit_links_application_colors_and_hover() {
         )
         .detect_file_paths_as_links(paths_enabled)
         .layout();
-        let run = layout
-            .text_runs
-            .iter()
-            .find(|run| run.text == text)
-            .unwrap_or_else(|| panic!("{case}: missing {text}"));
+        let run = match layout.text_runs.as_slice() {
+            [run] if col == 0 => run,
+            [prefix, run] if col == 5 => {
+                assert_eq!(prefix.text, "open", "{case}");
+                assert_eq!((prefix.row, prefix.col, prefix.cells), (0, 0, 4), "{case}");
+                assert!(prefix.style.underline.is_none(), "{case}");
+                run
+            }
+            runs => panic!("{case}: unexpected layout with {} runs", runs.len()),
+        };
+        assert_eq!(run.text, text, "{case}");
+        assert_eq!(
+            (run.row, run.col, run.cells),
+            (0, col, text.len()),
+            "{case}"
+        );
         assert_eq!(run.style.underline.is_some(), underline, "{case}");
         if let Some(color) = color {
             assert_eq!(run.style.color, rgb(color).into(), "{case}");

@@ -1868,7 +1868,8 @@ impl Workspace {
                         oxideterm_gpui_shell::chrome::tab_icon(&tab.kind)
                     };
                     TabVisual {
-                        progress: program(tab).and_then(|a| a.primary()?.progress),
+                        progress: program(tab)
+                            .and_then(|a| oxideterm_gpui_terminal_view::activity::progress(a, &t)),
                         title: label(tab),
                         tooltip: program(tab)
                             .map(|a| {

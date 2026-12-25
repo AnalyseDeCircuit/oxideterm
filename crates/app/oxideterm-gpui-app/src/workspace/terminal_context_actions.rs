@@ -106,6 +106,32 @@ impl WorkspaceApp {
         initial_discovery_channel: bool,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.reconnect_ssh_terminal_session_inner(
+            session_id,
+            node_id,
+            initial_discovery_channel,
+            false,
+            cx,
+        )
+    }
+
+    pub(in crate::workspace) fn reconnect_ssh_terminal_session_for_term_override(
+        &mut self,
+        session_id: TerminalSessionId,
+        node_id: &NodeId,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.reconnect_ssh_terminal_session_inner(session_id, node_id, false, true, cx)
+    }
+
+    fn reconnect_ssh_terminal_session_inner(
+        &mut self,
+        session_id: TerminalSessionId,
+        node_id: &NodeId,
+        initial_discovery_channel: bool,
+        force_reopen: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if !self
             .workspace_runtime
             .read(cx)
@@ -140,9 +166,14 @@ impl WorkspaceApp {
                         || active_node_connection_id.as_deref() == Some(connection.connection_id()))
             })
             .map(|connection| connection.connection_id().to_string());
-        if reuse_connection_id.is_some() && pane.read(cx).lifecycle().is_running() {
+        if !force_reopen && reuse_connection_id.is_some() && pane.read(cx).lifecycle().is_running()
+        {
             return false;
         }
+        let term_type_override = pane
+            .read(cx)
+            .session_term_type_override()
+            .map(|opt| opt.map(str::to_owned));
         let post_connect_command = self.ssh_node_post_connect_command(node_id);
         let result = self
             .ssh_terminal_session_config(
@@ -153,6 +184,13 @@ impl WorkspaceApp {
                 !initial_discovery_channel,
                 cx,
             )
+            .map(|config| {
+                if let Some(override_term) = term_type_override {
+                    config.with_terminal_type(override_term)
+                } else {
+                    config
+                }
+            })
             .and_then(|config| pane.update(cx, |pane, cx| pane.reconnect_ssh(config, cx)));
         if let Err(error) = result {
             pane.update(cx, |pane, cx| pane.set_ssh_reconnect_pending(false, cx));

@@ -715,6 +715,18 @@ impl TerminalSessionBackend for EtTerminalSession {
         self.parser_state.set_palette(palette)
     }
 
+    fn function_key(&self,n:u8,shift:bool,alt:bool)->Option<std::sync::Arc<zeroize::Zeroizing<Vec<u8>>>> {
+        self.parser_state.display_term().lock().function_key(n,shift,alt)
+    }
+
+    fn set_legacy_keys(&mut self,keys:oxideterm_terminal_engine::attributes::LegacyKeys) {
+        self.parser_state.set_legacy_keys(keys);
+    }
+
+    fn set_emulation_mode(&mut self, mode: crate::TerminalEmulationMode) {
+        self.parser_state.set_emulation_mode(mode);
+    }
+
     fn set_unicode_width_policy(&mut self, policy: crate::UnicodeWidthPolicy) {
         self.parser_state.set_unicode_width_policy(policy)
     }

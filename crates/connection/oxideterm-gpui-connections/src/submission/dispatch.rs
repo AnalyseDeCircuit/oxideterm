@@ -93,6 +93,10 @@ impl LocalFormSubmission {
         self.request.pre_connect_command.as_deref()
     }
 
+    pub fn terminal(&self) -> &oxideterm_connections::ConnectionTerminalOptions {
+        &self.request.terminal
+    }
+
     pub fn title(
         &self,
         shell_label: Option<&str>,
@@ -132,6 +136,7 @@ impl ConnectionFlowEntity {
                 cwd: (!form.local_cwd.trim().is_empty()).then(|| form.local_cwd.trim().to_owned()),
                 pre_connect_command: (!form.pre_connect_command.trim().is_empty())
                     .then(|| form.pre_connect_command.trim().to_string()),
+                terminal: form.terminal.clone(),
                 group: (!connection_group_is_ungrouped(&form.group, i18n))
                     .then(|| form.group.trim().to_owned()),
             },

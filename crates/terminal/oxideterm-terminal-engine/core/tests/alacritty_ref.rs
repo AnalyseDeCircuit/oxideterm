@@ -105,7 +105,24 @@ fn ref_test(dir: &Path) {
     let serialized_cfg = fs::read_to_string(dir.join("config.json")).unwrap();
 
     let size: TermSize = json::from_str(&serialized_size).unwrap();
-    let grid: Grid<Cell> = json::from_str(&serialized_grid).unwrap();
+    let mut grid: Grid<Cell> = json::from_str(&serialized_grid).unwrap();
+    if dir.ends_with("selective_erasure") {
+        // The upstream fixture predates DECSCA. Both DECSED and DECSEL erase
+        // A and C but must leave B protected. Keep every other cell verbatim.
+        for line in [Line(0), Line(1)] {
+            for (col, ch) in ['A', 'B', 'C'].into_iter().enumerate() {
+                let cell = grid[line].cell_mut(Column(col));
+                assert_eq!(*cell, Cell { c: ch, ..Cell::default() });
+                if ch == 'B' {
+                    cell.extra = Some(std::sync::Arc::new(json::from_value(json::json!({
+                        "effects": 16, "zerowidth": [], "underline_color": null, "hyperlink": null
+                    })).unwrap()));
+                } else {
+                    cell.c = ' ';
+                }
+            }
+        }
+    }
     let ref_config: RefConfig = json::from_str(&serialized_cfg).unwrap();
 
     let options =

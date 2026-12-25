@@ -2,12 +2,42 @@
 
 按程序能观察到的行为列出。**支持**表示执行所列操作，**受限**表示仅实现列出的子集或依赖宿主授权，**不执行**表示不会发生对应操作。下表中 CSI、OSC、DCS、APC 分别以 ESC 加 `[`、`]`、`P`、`_` 开始；ST 为 ESC 加反斜杠。OSC 也接受 BEL 结束。
 
+## SSH 终端类型与本地模拟
+
+在「编辑连接 → 终端行为 → 终端类型 (TERM)」选择预设或输入自定义名称。留空时 SSH 交互通道仍请求 `xterm-256color`。新建、复用、重连和 X11 回退按本次 PTY 请求传值，不修改共享 SSH 连接，也不改变采样和文件传输通道。TERM 告诉远端如何选择 terminfo；改变本地解释模式需要发送相应控制序列。
+
+可选的 [oxideterm.terminfo](terminfo/oxideterm.terminfo) 不继承其他终端条目。把文件复制到**运行命令的主机**，在该主机上执行以下命令，确认条目可读后再选 `oxideterm` 并新开终端：
+
+```sh
+tic -x -o "$HOME/.terminfo" oxideterm.terminfo
+infocmp -x oxideterm
+```
+
+## VT52 至 VT420 与 xterm 扩展
+
+| 指令 | 状态 | 行为 |
+| --- | --- | --- |
+| CSI ?2 l、ESC < | 支持 | 进入 VT52、返回 ANSI。VT52 的 ESC A/B/C/D、H、I、J/K、Y、Z、F/G、=、> 分别处理移动、归位、反向换行、擦除、直接寻址、识别、绘图字符集和键盘。Y 的行列跨包保留，越界轴不改变。方向键、PF1–4 和应用数字键盘使用 VT52 序列 |
+| CSI 0/1 x、?5 h/l | 支持 | DECREQTPARM 返回模拟串口参数；DECSCNM 反转屏幕前背景 |
+| ESC ( ) * +、ESC - . /、SI/SO、ESC n/o、N/O | 受限 | 指定 G0–G3，调用左侧字符集，单次调用 G2/G3。支持 ASCII、DEC 绘图、DEC 补充、Latin-1 和 VT220 国家置换字符集，另含葡萄牙语等扩展 |
+| ESC % @、ESC % G/8、ESC ~ / } / 竖线、CSI ?42 h/l | 受限 | 在引擎的单字节和 UTF-8 解码间切换。单字节模式下可把 G1/G2/G3 调用到 GR，DECNRCM 选择七位图形字符。不改连接的传输编码或系统语言 |
+| CSI 61–65 ; Pc " p、ESC SP F/G | 受限 | DECSCL 选择级别。VT200 以上接收独立 C1 字节，包括 CSI、DCS、OSC、APC、ST；UTF-8 续字节不作为控制。S7C1T/S8C1T 只切换设备应答的发送形式，含 CSI 14/16/18 t |
+| CSI Ps " q、CSI ? J/K、ESC V/W | 支持 | DECSCA 设置保护；DECSED、DECSEL 跳过受保护字符，普通 ED/EL 仍擦除。SGR 0 不解除保护 |
+| CSI … $ v/z/x/{/r/t、CSI Ps * x | 受限 | DECCRA 支持重叠和跨页复制，源页、目标页默认均为 1；不复制 OSC 66 多行块。DECERA、DECFRA、DECSERA 处理宽字符与保护；DECSACE 指定流式或矩形范围，DECCARA、DECRARA 按参数顺序处理粗体、下划线、闪烁和反显 |
+| ESC # 3/4/5/6 | 支持 | 双高上半、下半、普通和双宽。行属性随滚动进入历史。双宽行横向拉伸；启用左右边距时恢复单宽 |
+| DCS … { | 受限 | [DECDLD](https://vt100.net/docs/vt510-rm/DECDLD.html) 下载软字符。两个会话内字形槽，支持 94/96 字符集、分带位图和局部替换。位图最大 16×16，不修改系统字体 |
+| DCS … 竖线、CSI ?25 n | 受限 | [DECUDK](https://vt100.net/docs/vt510-rm/DECUDK.html) 定义 F1–F20 及 Shift、Alt 组合，解码后合计最多 804 字节。锁定后拒绝重新定义。桌面前台按键逐次确认，只发给原会话；定义不写入录制，不广播。Kitty 和 Win32 输入模式优先 |
+| CSI Ps $ ~、CSI Ps $ } | 受限 | [DECSSDT](https://vt100.net/docs/vt510-rm/DECSSDT.html) 选择隐藏、页码及光标指示或主机可写状态行，使用最后一行。DECSASD 在主区和状态行之间切换；两区分别保存光标 |
+| CSI Pn SP P/Q/R、CSI Pn U/V、CSI ?64 h/l | 受限 | PPA/PPR/PPB 切换页并保留光标位置，NP/PP 切页后归位。DECPCCM 控制显示是否跟随编辑页。主副屏独立，按需分配，每屏最多 6 页，辅助页合计上限 262144 格，只有主屏第一页保留滚回历史 |
+| ESC 6/9、CSI Ps SP @/A、CSI Ps ' }/~ | 支持 | 后退/前进索引、区域左右滚动、插列/删列 |
+| CSI ?9、?45、?67 h/l；CSI ? Pm s/r | 受限 | X10 按下事件、反向折返退格、退格键发送 BS、保存与恢复常用显示和输入模式；不保存权限或剪贴板状态 |
+
 ## 文本、光标和滚动
 
 | 指令 | 状态 | 行为 |
 | --- | --- | --- |
 | BEL、BS、HT、CR | 支持 | 响铃遵循通知偏好；退格、制表、回车遵循光标位置和边距 |
-| LF、VT、FF；CSI 20 h/l | 支持 | LNM 开启时换行并回车，关闭时保留列 |
+| LF、VT、FF；CSI 20 h/l | 支持 | LNM 开启时换行并回车，普通 Enter 发送 CR LF；关闭时保留列，Enter 发送 CR。应用数字键盘、协商键盘协议和连接明确指定的换行策略各自生效 |
 | ESC D/E/M | 支持 | IND 保持列，NEL 换行回车，RI 在上边距反向滚动 |
 | SI/SO、ESC ( / ) / * / + 后接 B 或 0 | 受限 | 指定 ASCII 或 DEC 绘图字符集，SI/SO 切换 G0/G1 |
 | CAN、SUB | 支持 | 取消未完成序列；SUB 产生替换字符 |
@@ -48,7 +78,7 @@
 | CSI ?u、=u、>u、<u；?9001 h/l | 受限 | Kitty 键盘协商、模式栈及 Win32 输入按宿主提供的键盘信息编码，优先于传统编码 |
 | CSI ?1000/1002/1003/1005/1006/1007 h/l | 支持 | 鼠标点击、拖拽、移动、UTF-8/SGR 坐标、备用屏幕滚轮 |
 | CSI ?1016 h/l | 支持 | SGR 像素坐标，起点为文本区左上角，首像素为 (1, 1)。需另行开启鼠标跟踪 |
-| CSI ?2048 h/l | 支持 | 启用和重复启用时立即报告。行、列或单元格像素尺寸改变后，发送 CSI 48;行;列;高;宽 t，不替代 PTY 和 SSH 的窗口调整 |
+| CSI ?2048 h/l | 支持 | 启用和重复启用时立即报告。行列、字符格或文本区像素尺寸改变后，发送 CSI 48;行;列;高;宽 t。按分数格宽乘列数后取整，与像素鼠标使用相同的文本区；不替代 PTY 和 SSH 的窗口调整 |
 | CSI ?1004、?2004 h/l | 支持 | 焦点报告、括号粘贴 |
 | OSC 22 | 受限 | 设置、压栈、弹栈、查询；主副屏各 16 层，RIS 清空。仅报告可映射的形状；链接悬停优先 |
 | CSI ?2026、?2027、?2031 h/l | 支持 | 同步刷新、字素簇和配色变化报告；同步沿用 150 ms 和 2 MiB 上限 |
@@ -57,10 +87,11 @@
 | CSI ?15/25/26/53/55/56/62/63/75/85 n | 受限 | 返回模拟设备状态；宏空间与校验只报告空宏存储 |
 | CSI Ps $ p、CSI ? Ps $ p | 支持 | DECRQM 查询；未知模式不报告为已启用 |
 | CSI 14/16/18/22/23 t | 受限 | 文本区像素、单元格像素、行列尺寸和标题栈；不允许远端任意移动窗口 |
-| DCS $ q | 受限 | DECRQSS：m、r、s、SP q、>4m；未知选择器返回失败 |
+| DCS $ q | 受限 | DECRQSS：m、r、s、SP q、>4m、"q、"p、*x、$~、$}；未知选择器返回失败 |
 | DCS + q | 受限 | XTGETTCAP 仅内置白名单：名称、颜色、光标、下划线、导航、编辑和 F1–F20。最多 64 个名称，遇未知项停止 |
 
 DCS 查询只在收到 ST 后应答，超过 1024 字节或被取消的请求丢弃。能力查询不读取宿主的环境变量、屏幕或 terminfo。
+XTGETTCAP 的 TN 使用当前 PTY 声明的终端名称；kbs、kdch1、kent 反映传统按键设置、DECBKM、应用数字键盘和换行模式。
 
 ## 宿主集成
 
@@ -73,7 +104,7 @@ DCS 查询只在收到 ST 后应答，超过 1024 字节或被取消的请求丢
 | OSC 9;4 | 支持 | 隐藏、进度、错误、不确定进度、警告。收到有效 7501 后，直到 RIS 才重新接受旧进度 |
 | OSC 3008 | 受限 | 维护最多 32 层上下文，重复 start 更新并返回已有层。只用于显示，不决定身份、凭据或连接路由 |
 | OSC 66 | 受限 | 指定列宽、整数与分数缩放、水平和垂直对齐。只在扩展单元格保存块信息；每帧最多 4096 字节文本 |
-| OSC 5522、CSI ?5522 h/l | 受限 | 桌面前台终端支持文本和 PNG、MIME 查询及主动粘贴。文本沿用 OSC 52 授权，PNG 读写单独开启。单次写入最多 64 MiB。不支持主选区、任意格式、tmux 控制模式下的跨窗格传输 |
+| OSC 5522、CSI ?5522 h/l | 受限 | 桌面前台终端支持文本、MIME 查询及主动粘贴。文本沿用 OSC 52 授权，PNG 读写单独开启。Linux 拒绝写入 PNG，macOS 仅支持单独写入 PNG，Windows 可同时写入文本与 PNG。写入最多 64 MiB，连续 60 秒未接收数据即终止。不支持主选区、任意格式或 tmux 控制模式下跨窗格传输 |
 | OSC 7577 | 受限 | 手动新建的本地终端可选开启；只保留最近一次验证过的请求。重启后首次新建本地终端时确认，直接启动程序，不拼接 Shell 脚本 |
 | OSC 9、777;notify、99 | 受限 | 桌面提醒默认关闭，设置中搜索“桌面提醒”。只显示本地固定提示；不显示远端内容，不执行按钮、链接、回执或图标请求 |
 | DCS q、CSI ?S、?80/1070/8452 h/l | 受限 | Sixel 图像、图形属性、滚动、调色板和光标位置，受图像资源上限约束 |
@@ -81,10 +112,16 @@ DCS 查询只在收到 ST 后应答，超过 1024 字节或被取消的请求丢
 
 OSC 99 只处理标题、正文和完成标志，最多暂存 16 个分片标识，不保存正文。按请求检查焦点和可见性；OSC 9;4 只更新进度，不触发提醒。每个终端五秒内最多转交一次提醒请求。锁定、隐私模式、勿扰、插件发现终端、录制回放和浏览器宿主不发系统通知。
 
-程序状态与上下文由远端自行报告。提示“等待授权”不代表宿主收到授权请求，也不能批准操作。OSC 7577 在本地 PTY 创建时分配独立令牌，验证签名、时间和参数后使用系统钥匙串；远程终端和录制回放不得登记恢复请求。
+程序状态与上下文由远端自行报告。提示“等待授权”不代表宿主收到授权请求，也不能批准操作。OSC 7577 在本地 PTY 创建时分配独立令牌，验证签名、时间和参数后使用系统钥匙串；远程终端和录制回放不得登记恢复请求。主动关闭窗格会撤销对应记录，退出应用时保留。恢复时按本地终端启动环境的 PATH 解析命令名，确认后使用绝对路径和原始参数启动。
 
 协议参考：[程序状态](https://www.superlogical.com/rex/docs/build/program-status) · [进度条](https://learn.microsoft.com/en-us/windows/terminal/tutorials/progress-bar-sequences) · [上下文](https://uapi-group.org/specifications/specs/osc_context/) · [尺寸通知](https://gist.github.com/rockorager/e695fb2924d36b2bcf1fff4a3704bd83) · [文字尺寸](https://sw.kovidgoyal.net/kitty/text-sizing-protocol/) · [剪贴板](https://sw.kovidgoyal.net/kitty/clipboard/) · [程序恢复](https://www.superlogical.com/rex/docs/build/program-resume)。
 
-实现入口：[解释器](core/src/ansi/) · [屏幕处理](core/src/screen/handler.rs) · [设备报告](core/src/screen/reports.rs) · [按键编码](../oxideterm-gpui-terminal-view/src/input.rs) · [图形处理](../oxideterm-terminal-graphics/src/graphics/)。
+实现入口：[解释器](core/src/ansi/) · [屏幕处理](core/src/screen/handler.rs) · [DEC 控制](core/src/screen/dec.rs) · [矩形操作](core/src/screen/dec/area.rs) · [设备报告](core/src/screen/reports.rs) · [按键编码](../oxideterm-gpui-terminal-view/src/input.rs) · [图形处理](../oxideterm-terminal-graphics/src/graphics/)。
 
-语义参考：[xterm 控制序列](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html)、[Kitty 指针形状](https://sw.kovidgoyal.net/kitty/pointer-shapes/)、[Kitty 桌面通知](https://sw.kovidgoyal.net/kitty/desktop-notifications/)。
+### 实测范围
+
+[vttest](https://invisible-island.net/vttest/) 2.7 (20251205)，80×24 本地 PTY，输出送入生产 TerminalParser，设备应答写回 PTY。菜单 6 的设备状态、光标位置、设备属性与终端参数，菜单 7 的 VT52 方框和识别，11 → 1 的 7/8 位切换和保护区，以及 11 → 3 → 6 的矩形填充、重叠复制和边框选择擦除，均对照了应答或网格。菜单 4 和 8 抽查双宽/双高行布局和插入模式。这里验证的是字节、网格与应答，不含字体像素、物理键盘或全部菜单。
+
+补测 11 → 2 → 6 → 2 的三个状态行用例：第 24 行显示主机文字、带 SGR 的样本文字，反向写入后按列读出 `First Second Third Fourth Last word`。11 → 1 → 1 → 1 → 4 收到 `CSI ?20n`，vttest 识别为 UDK 未锁定。该结果仅表示允许定义按键，发送仍需本地确认。11 → 3 → 6 中的 DECCARA、DECRARA 已回放；属性值由网格断言检查。此版 vttest 的页移动菜单尚未实现，跨页复制、显示解耦、缩放及切页归位用原始序列回归测试覆盖。
+
+语义参考：[DEC VT510 编程手册](https://vt100.net/docs/vt510-rm/chapter4.html)、[xterm 控制序列](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html)、[Kitty 键盘协议](https://sw.kovidgoyal.net/kitty/keyboard-protocol/)、[Kitty 指针形状](https://sw.kovidgoyal.net/kitty/pointer-shapes/)、[Kitty 桌面通知](https://sw.kovidgoyal.net/kitty/desktop-notifications/)。

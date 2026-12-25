@@ -405,6 +405,7 @@ impl MoshTerminalSession {
             self.advance_display(Input::Flush);
         }
         self.engine.end_stream();
+        self.term.lock().finish_peer();
     }
 
     fn advance_display(&mut self, input: Input<'_>) {
@@ -547,6 +548,10 @@ impl MoshTerminalSession {
                     .push(TerminalEvent::BlinkChanged(blinking));
                 true
             }
+            AlacEvent::PtyWriteC1(bytes) => {
+                let _ = self.write_protocol_bytes(&bytes);
+                false
+            }
             AlacEvent::PtyWrite(text) => {
                 let _ = self.write_protocol_bytes(text.as_bytes());
                 false
@@ -681,6 +686,14 @@ impl TerminalSessionBackend for MoshTerminalSession {
         self.term.lock().notify_palette_changed();
     }
 
+    fn function_key(&self,n:u8,shift:bool,alt:bool)->Option<std::sync::Arc<zeroize::Zeroizing<Vec<u8>>>> {
+        self.term.lock().function_key(n,shift,alt)
+    }
+
+    fn set_legacy_keys(&mut self,keys:oxideterm_terminal_engine::attributes::LegacyKeys) {
+        self.term.lock().set_legacy_keys(keys);
+    }
+
     fn set_unicode_width_policy(&mut self, policy: crate::UnicodeWidthPolicy) {
         self.term.lock().set_unicode_width_policy(policy);
     }
@@ -730,12 +743,12 @@ impl TerminalSessionBackend for MoshTerminalSession {
         self.resize = resize;
         let replies = {
             let mut term = self.term.lock();
-            term.resize(TerminalSize {
+            term.resize_with_area(TerminalSize {
                 cols: resize.cols,
                 rows: resize.rows,
                 cell_width: resize.cell_width,
                 cell_height: resize.cell_height,
-            });
+            },resize.area());
             self.shell_integration
                 .reflow_command_marks(&term, |event| self.pending_events.push(event));
             self.engine.sync_graphics(&mut self.graphics)

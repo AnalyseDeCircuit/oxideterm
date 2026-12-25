@@ -455,6 +455,39 @@ impl ForwardsPageState {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum PortScanBlock {
+    Unavailable(&'static str),
+    SystemDetectionFailed,
+}
+
+impl PortScanBlock {
+    #[cfg(not(target_family = "wasm"))]
+    pub fn for_connection(handle: &oxideterm_ssh::SshConnectionHandle) -> Option<Self> {
+        use oxideterm_ssh::CommandChannelState::*;
+        let message = match handle.command_channel_state() {
+            Disabled => "profiler.probe.disabled",
+            Unknown if !handle.remote_env_detection_running() => "profiler.probe.channel_pending",
+            Unknown | Probing => "profiler.probe.probing",
+            NeedsConfirmation => "profiler.probe.credential_required",
+            Unavailable => "terminal.shell_ide.ssh_probe_failed",
+            Available if handle.remote_env().is_some() => return None,
+            Available if handle.remote_env_diagnostics().is_some() => {
+                return Some(Self::SystemDetectionFailed);
+            }
+            Available => "profiler.panel.detecting_system",
+        };
+        Some(Self::Unavailable(message))
+    }
+
+    pub(crate) fn message(self) -> &'static str {
+        match self {
+            Self::Unavailable(key) => key,
+            Self::SystemDetectionFailed => "profiler.panel.system_unavailable",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct PortDetectionViewState {
     pub connection_id: Option<String>,
@@ -462,7 +495,7 @@ pub struct PortDetectionViewState {
     pub new_ports: Vec<DetectedPort>,
     pub has_scanned_ports: bool,
     // Supplied by the host for the current frame, independently of tunnel readiness.
-    pub scan_unavailable: Option<&'static str>,
+    pub scan_unavailable: Option<PortScanBlock>,
     pub port_scan_pending: bool,
     pub port_scan_failed: bool,
     pub last_port_scan_started: Option<Instant>,

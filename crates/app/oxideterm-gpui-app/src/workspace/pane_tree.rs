@@ -871,6 +871,15 @@ impl WorkspaceApp {
                 // Unmounted panes leave tab_host.panes before sync_terminal_render_caches
                 // runs, so suspend their GPU atlas images explicitly on close.
                 pane.set_render_cache_visible(false, cx);
+                if let Some(clear) = pane.shared_session().lock().forget_resume() {
+                    cx.background_executor()
+                        .spawn(async move {
+                            if clear.save().is_err() {
+                                tracing::warn!("Could not remove protected program resume data");
+                            }
+                        })
+                        .detach();
+                }
                 pane.shutdown();
             });
         }

@@ -1561,7 +1561,7 @@ impl WorkspaceApp {
             return TerminalUiPreferenceOverrides::default();
         };
         let mut overrides = terminal_preference_overrides(
-            connection.options.terminal.clone(),
+            connection.options.ssh_terminal(),
             &self.settings_store.settings().terminal,
         );
         overrides.session_log_context = Some(TerminalSessionLogContext {

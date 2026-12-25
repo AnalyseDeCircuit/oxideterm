@@ -1,5 +1,7 @@
 {
   "terminal": {
+    "function_key_confirm": "发送程序为此功能键定义的内容？其中可能包含会立即执行的命令。",
+    "function_key_send": "仅发送一次",
     "demo_shell_welcome": "浏览器模拟终端。输入 help 查看可用命令。",
     "ssh_latency": {
       "measured": "SSH 往返延迟：{{millis}} ms，包含网络和服务器响应时间。{{seconds}} 秒前更新。",
@@ -751,7 +753,11 @@
       "section_rules": "规则",
       "timestamps": "行级时间戳",
       "long_line": "长行查看",
-      "back": "返回"
+      "back": "返回",
+      "emulation_submenu": "终端模式",
+      "emulation_live_section": "本地仿真模式（立即生效）",
+      "term_reconnect_section": "TERM（重连后生效）",
+      "term_reconnect_apply": "重连以应用 TERM"
     },
     "encoding_hint": {
       "detected": "检测到非 UTF-8 输出"

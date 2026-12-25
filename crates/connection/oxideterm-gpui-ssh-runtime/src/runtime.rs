@@ -283,6 +283,7 @@ struct NodeTransportAttempt {
     progress: Option<tokio::sync::watch::Sender<oxideterm_ssh::ConnectionChainProgress>>,
     observer_cleanup: Option<Task<()>>,
     discovery_restore: Option<ReconnectSnapshot>,
+    interactive_proxy_step: bool,
     id: NodeTransportAttemptId,
     connection_id: String,
     abort_handle: tokio::task::AbortHandle,

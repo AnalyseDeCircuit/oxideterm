@@ -38,6 +38,19 @@ impl<H: Handler, T: Timeout, O: crate::stream::TextObserver> Performer<'_, H, T,
         let count = value.max(1) as usize;
         let handler = &mut self.handler;
         match (action, intermediates) {
+            ('J' | 'K' | 's' | 'r', [b'?'])
+            | ('p' | 'q', [b'"'])
+            | ('v' | 'z' | 'x' | '{' | 'r' | 't' | '}' | '~', [b'$'])
+            | ('P' | 'Q' | 'R', [b' '])
+            | ('U' | 'V', [])
+            | ('x', [b'*'])
+            | ('@' | 'A', [b' '])
+            | ('}' | '~', [b'\''])
+            | ('x', []) => {
+                if let Some(values) = params.plain() {
+                    handler.dec_control(values, intermediates, action);
+                }
+            }
             ('@', []) => handler.insert_blank(count),
             ('A', []) => handler.move_up(count),
             ('B', []) | ('e', []) => handler.move_down(count),

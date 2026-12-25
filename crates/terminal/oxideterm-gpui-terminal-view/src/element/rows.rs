@@ -42,14 +42,21 @@ impl<H: 'static> TerminalElement<H> {
         let visual_line = visual_line_for_row_with_bidi(row, self.bidi_enabled);
         let transition_colors = self.transition_colors.as_ref();
 
-        for (col_index, cell) in row.cells.iter().enumerate() {
+        let factor = row.hints.column_scale();
+        for (col_index, cell) in row
+            .cells
+            .iter()
+            .take((row.cells.len() / factor).max(1))
+            .enumerate()
+        {
             let paint_col = visual_line
                 .as_ref()
                 .map(|line| line.visual_col_for_logical_col(col_index))
-                .unwrap_or(col_index);
+                .unwrap_or(col_index)
+                * factor;
             let (bg, bg_key) =
                 resolve_cell_background(cell, &self.theme, terminal_background, transition_colors);
-            let cell_width = if cell.wide { 2 } else { 1 };
+            let cell_width = if cell.wide { 2 } else { 1 } * factor;
 
             let foreground = highlight_layout.foreground_for_cell(row_index, col_index);
             let cutout = powerline_background_cutout(
@@ -90,6 +97,50 @@ impl<H: 'static> TerminalElement<H> {
                 backgrounds.push(rect);
             }
 
+            // DEC halves occupy separate grid rows; only OSC 66 owns cells below its anchor.
+            if factor == 2 {
+                if cell.ch != ' ' && cell.ch != '\0' {
+                    let (fg, fg_key) = resolve_cell_foreground(cell, foreground, transition_colors);
+                    let style = CellTextRunStyleKey::for_cell(cell, fg, false, &self.metrics.font);
+                    let text = cell_text(cell, &mut spare);
+                    let half = row.hints.rendition() > 1;
+                    let block = oxideterm_terminal_emulator::SizedCell {
+                        raster: cell
+                            .extra()
+                            .and_then(|e| e.sized.as_ref())
+                            .and_then(|s| s.raster.clone()),
+                        stretch: !half,
+                        text: std::sync::Arc::from(text.as_str()),
+                        x: 0,
+                        y: u8::from(row.hints.rendition() == 3),
+                        cols: cell_width as u8,
+                        scale: if half { 2 } else { 1 },
+                        numerator: 0,
+                        denominator: 0,
+                        horizontal: 2,
+                        vertical: 0,
+                    };
+                    emit_run(
+                        PendingTerminalRowTextRun {
+                            sized: Some(Box::new(block)),
+                            effects: cell.style_origin.effects(),
+                            simple_han: false,
+                            col: paint_col,
+                            cells: cell_width,
+                            style: style.into_text_run(
+                                text.len(),
+                                &self.metrics.font,
+                                self.metrics.letter_spacing,
+                            ),
+                            text,
+                            custom_underline: None,
+                            transition_key: fg_key,
+                        },
+                        &mut spare,
+                    );
+                }
+                continue;
+            }
             if let Some(block) = cell.extra().and_then(|extra| extra.sized.as_ref()) {
                 if let Some(run) = current_run.take() {
                     emit_run(run, &mut spare);
@@ -256,7 +307,9 @@ impl<H: 'static> TerminalElement<H> {
             }
         }
 
-        if let Some(visual_line) = visual_line {
+        if factor == 1
+            && let Some(visual_line) = visual_line
+        {
             push_visual_text_runs(
                 row_index,
                 row,
@@ -768,7 +821,15 @@ pub(super) fn visit_visual_rects<K: Copy>(
             mapped_row = Some(rect.row);
         }
         let Some(visual_line) = &visual_line else {
-            push(key, rect);
+            let s = row.hints.column_scale();
+            push(
+                key,
+                TerminalRect {
+                    col: rect.col * s,
+                    cells: rect.cells * s,
+                    ..rect
+                },
+            );
             continue;
         };
 
@@ -777,8 +838,8 @@ pub(super) fn visit_visual_rects<K: Copy>(
                 key,
                 TerminalRect {
                     row: rect.row,
-                    col: range.start,
-                    cells: range.end.saturating_sub(range.start),
+                    col: range.start * row.hints.column_scale(),
+                    cells: range.end.saturating_sub(range.start) * row.hints.column_scale(),
                     color: rect.color,
                     powerline_cutout: rect.powerline_cutout,
                 },

@@ -12,6 +12,15 @@ pub enum Apc<'a> {
 /// Events borrow this call's input or parser scratch space. Default observers
 /// discard controls and opaque payloads rather than rendering them as text.
 pub trait EventSink {
+    fn vt52(&self) -> bool {
+        false
+    }
+    fn legacy_encoding(&self) -> bool { false }
+    fn national_encoding(&self) -> bool { false }
+    fn c1_controls(&self) -> bool {
+        false
+    }
+    fn vt52_address(&mut self, _row: u8, _col: u8) {}
     /// Stream observers can track boundaries without buffering titles or clipboard data.
     const CAPTURE_OSC: bool = true;
 

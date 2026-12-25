@@ -77,7 +77,14 @@ impl HostToolsEntity {
         use ContextSidebarTool::*;
         if tool.is_none_or(|t| t == self.active_tool()) {
             self.reliable_delivery_tx.invalidate_reads();
-            if tool.is_some() || !self.snapshot_exists() {
+            // Container inventory has its own sampler, separate from snapshot polling.
+            let keep_failure = match &self.page_failure {
+                Some((crate::delivery::FailureSource::Container(kind), _)) => {
+                    self.visible_container_failure().as_ref() == Some(kind)
+                }
+                _ => self.snapshot_exists(),
+            };
+            if tool.is_some() || !keep_failure {
                 self.page_failure = None;
             }
             self.dialog_failure = None;

@@ -354,6 +354,44 @@ mod tests {
             });
         });
     }
+
+    #[gpui::test]
+    fn contains_focus_includes_sibling_find_and_replace_inputs(cx: &mut TestAppContext) {
+        let (editor, cx) = cx.add_window_view(|_, cx| {
+            let mut view = TextEditorView::new("alpha\nbeta", &oxideterm_theme::default_tokens(), cx);
+            view.set_search_labels(labels());
+            view
+        });
+        cx.update(|window, cx| {
+            let open = editor.update(cx, |editor, cx| editor.open_search(cx));
+            assert!(open);
+            window.draw(cx).clear(cx);
+            let query_focus = editor
+                .read(cx)
+                .search_bar
+                .as_ref()
+                .unwrap()
+                .query
+                .focus_handle(cx);
+            let replace_focus = editor
+                .read(cx)
+                .search_bar
+                .as_ref()
+                .unwrap()
+                .replacement
+                .focus_handle(cx);
+            window.focus(&query_focus, cx);
+            assert!(
+                !editor.focus_handle(cx).contains_focused(window, cx),
+                "sibling search input must remain outside the document focus subtree"
+            );
+            assert!(editor.read(cx).contains_focus(window, cx));
+            window.focus(&replace_focus, cx);
+            assert!(editor.read(cx).contains_focus(window, cx));
+            window.blur(cx);
+            assert!(!editor.read(cx).contains_focus(window, cx));
+        });
+    }
 }
 
 pub(super) struct EditorSearchBar {
@@ -373,6 +411,16 @@ impl TextEditorView {
 
     pub fn search_is_open(&self) -> bool {
         self.search_bar.is_some()
+    }
+
+    /// Returns true when the document buffer or its sibling find/replace input
+    /// holds window focus, allowing modal key routing to yield document keys.
+    pub fn contains_focus(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.focus_handle.contains_focused(window, cx)
+            || self.search_bar.as_ref().is_some_and(|bar| {
+                bar.query.focus_handle(cx).contains_focused(window, cx)
+                    || bar.replacement.focus_handle(cx).contains_focused(window, cx)
+            })
     }
 
     pub(super) fn sync_search_input(&mut self, cx: &mut Context<Self>) {

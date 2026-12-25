@@ -345,6 +345,8 @@ pub(super) fn connection_request_from_spec(
         default_project_directory: spec.default_project_directory.unwrap_or_else(|| {
             existing.and_then(|connection| connection.options.default_project_directory.clone())
         }),
+        disable_remote_env_detection: existing
+            .is_some_and(|connection| connection.options.disable_remote_env_detection),
         pre_connect_command: spec.pre_connect_command.unwrap_or_else(|| {
             existing.and_then(|connection| connection.options.pre_connect_command.clone())
         }),

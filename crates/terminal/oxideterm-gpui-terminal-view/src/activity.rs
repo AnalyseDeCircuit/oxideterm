@@ -1,6 +1,21 @@
 //! Untrusted labels belong to view-only details, never tab identities or connection routing.
 use oxideterm_terminal_emulator::signals::{Activity, Need, State};
 
+pub fn progress(
+    activity: &Activity,
+    tokens: &oxideterm_theme::ThemeTokens,
+) -> Option<(Option<u8>, u32)> {
+    let task = activity.primary()?;
+    let color = match task.state {
+        State::Warning => tokens.ui.warning,
+        State::Error => tokens.ui.error,
+        State::Working => tokens.ui.accent,
+        State::Blocked if task.progress.is_some() => tokens.ui.warning,
+        _ => return None,
+    };
+    Some((task.progress, color))
+}
+
 pub fn badge(activity: &Activity) -> String {
     let Some(r) = activity.primary() else {
         return String::new();

@@ -85,6 +85,7 @@ pub fn prepare_saved_console_launch(
                     line_endings: terminal_telnet_line_endings_from_profile(profile),
                     host: profile.host.clone(),
                     port: profile.port,
+                    term_type: profile.terminal.term_type.clone(),
                 },
                 proxy: profile.upstream_proxy.clone(),
                 terminal: profile.terminal.clone(),
@@ -293,7 +294,14 @@ impl super::SessionManagerState {
             }
         }
         *previous = current;
-        sort_session_manager_items(&mut visible, self.sort_field, self.sort_direction);
+        super::catalog::sort_session_manager_items_with_order(
+            &mut visible,
+            self.sort_field,
+            self.sort_direction,
+            self.fallback_sort_field,
+            self.fallback_sort_direction,
+            &self.manual_order,
+        );
         visible
     }
 }

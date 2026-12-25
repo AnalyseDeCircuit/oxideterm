@@ -80,6 +80,7 @@ fn command_error(status: i32) -> AgentError {
         44 => (-32001, "File not found"),
         45 => (-4, "CONFLICT: File changed or already exists"),
         46 => (-32602, "Expected a regular file"),
+        47 => (-3, "Could not preserve file permissions"),
         69 => (-32601, "Linux GNU file utilities are required"),
         _ => (-32000, "File command failed"),
     };
@@ -441,15 +442,26 @@ fn write_script(method: &str, params: &serde_json::Value) -> Result<String, Agen
     let install = if create {
         "ln -- \"$stage\" \"$p\" || exit 45; rm -- \"$stage\"".to_owned()
     } else {
-        // GNU cp 8.4 lacks --attributes-only. Keep ACL copying where supported,
-        // and never treat an error copying real metadata as an unsupported option.
+        // GNU cp 8.4 lacks --attributes-only. chmod alone can drop named ACLs
+        // or expose entries inherited from the directory by the staging file.
+        // Only inspect the GNU long-mode field, never parse the filename.
         format!(
             r#"if [ -e "$p" ]; then
     {PRESERVE_STAGE_OWNER}
     if cp --attributes-only --help >/dev/null 2>&1; then
-        cp --attributes-only --preserve=mode -- "$p" "$stage"
+        cp --attributes-only --preserve=mode -- "$p" "$stage" || exit 47
     else
-        chmod --reference="$p" -- "$stage"
+        for file in "$p" "$stage"; do
+            attrs=$(LC_ALL=C ls -ldn -- "$file") || exit 47
+            case "$attrs" in
+                ??????????' '*|??????????.*) continue ;;
+                ??????????+*) acl=$(getfacl -cpn -- "$p") || exit 47
+                              printf '%s\n' "$acl" | setfacl -n --set-file=- -- "$stage" || exit 47
+                              break ;;
+                *) exit 47 ;;
+            esac
+        done
+        chmod --reference="$p" -- "$stage" || exit 47
     fi
 fi
 mv -T -- "$stage" "$p""#
@@ -957,11 +969,33 @@ cp() {{
     for arg do [ "$arg" != --attributes-only ] || return 1; done
     command cp "$@"
 }}
-(
+save() (
 {}
-) >/dev/null
+)
+save >/dev/null
 test "$(stat -c '%u:%g:%a' file)" = "$owner:664"
 cat file
+printf 'original\n' > file
+before=$(stat -c %i file)
+getfacl() {{ return 1; }}
+for location in file directory; do
+    python3 - "$location" <<'PY'
+import os, struct, sys
+# Linux POSIX ACL with a named reader. The test image has no ACL command-line tools.
+entries = [(1, 6, -1), (2, 4, 5678), (4, 6, -1), (16, 6, -1), (32, 4, -1)]
+acl = struct.pack('<I', 2) + b''.join(struct.pack('<HHi', *e) for e in entries)
+if sys.argv[1] == 'file':
+    os.setxattr('file', 'system.posix_acl_access', acl)
+else:
+    os.removexattr('file', 'system.posix_acl_access')
+    os.setxattr('.', 'system.posix_acl_default', acl)
+PY
+    status=0
+    save >/dev/null || status=$?
+    test "$status" = 47
+    test "$(stat -c %i file)" = "$before"
+    test "$(cat file)" = original
+done
 "#,
             &*operation.script
         );

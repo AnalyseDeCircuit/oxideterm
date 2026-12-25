@@ -19,20 +19,22 @@
 
 ## Channel selection and readiness
 
-On a shared connection the [registry](../../crates/connection/oxideterm-ssh/src/connection_registry.rs) starts asynchronous environment detection after the first visible terminal starts, preserving the first login for the user. With no pending terminal, the first command request can start the same discovery.
+On a shared connection the [registry](../../crates/connection/oxideterm-ssh/src/connection_registry.rs) starts asynchronous environment detection after the first visible terminal starts, preserving the first login for the user. If no terminal is queued or being restored, the connection runtime starts discovery when the target node is ready. Disabling automatic environment detection disables channel discovery, OS identification and automatic shell integration. IDE pickers, host tools, port scans and commands only consume the connection’s results.
 
 [`initial_channel`](../../crates/connection/oxideterm-ssh/src/transport/command/selection.rs) coalesces concurrent requests into one discovery per physical connection. It tries Exec, a shell without a PTY, then a shell with a PTY, stopping at the first success. Enabling login actions excludes Exec.
 
 - The Exec probe requires exit code 0 and untruncated output containing a random marker on its own line.
 - Each [new shell](../../crates/connection/oxideterm-ssh/src/transport/connection.rs) runs its own [login actions](../../crates/connection/oxideterm-ssh/src/login.rs). Background sessions can send text and Enter. A credential prompt requiring confirmation or invalid configuration stops fallback.
-- Both shell modes [wait for the last line to settle](../../crates/connection/oxideterm-ssh/src/transport/readiness.rs), even without login actions. Each new shell verifies readiness with a unique result line or protocol frame while retaining the selected method.
+- Each new shell [waits for the last line to settle](../../crates/connection/oxideterm-ssh/src/transport/readiness.rs) after login actions. Without actions, it checks queued output and verifies a silent shell immediately. Each retry uses a fresh marker. Only the latest reply can release the channel to the caller.
 
 ## Lifetime and feature availability
 
-`PooledSshConnection.commands` stores the discovery result, including failures and timeouts. Nodes sharing a physical connection share that result. Refreshing a page, switching tools, expiring idle shells and command failures leave it intact. Only a new physical connection starts fresh discovery. If OS detection fails on an available channel, Host Tools can call `retry_remote_env_detection()` to retry OS detection with the selected method.
+`PooledSshConnection.commands` stores the discovery result, including failures and timeouts. Nodes sharing a physical connection share that result. Refreshing a page, switching tools, expiring idle shells and command failures leave it intact. Only a new physical connection starts fresh discovery. If OS detection fails on an available channel, Host Tools and the forwarding page can explicitly call `retry_remote_env_detection()` to retry OS detection with the selected method.
 
 - On **shared connections**, enable authorized Host Tools power controls and the [IDE's SSH option](../../crates/editor/oxideterm-gpui-ide/src/workspace/access.rs) only when `command_channel_state()` is `Available`. The IDE also checks `command_stream_failures()`. Terminal access, SFTP and manual forwarding remain independent of command channel availability.
 - Under the **single-channel policy**, [`for_channel_strategy`](../../crates/connection/oxideterm-connections/src/store/types.rs) disables standalone IDE access, Host Tools and port forwarding while preserving user preferences. Terminals and SFTP use separate connections without background command discovery.
+
+Channel discovery notifies the IDE immediately. Host tools and port scans wait for successful OS identification before sampling.
 
 ## Execution failures and diagnostics
 

@@ -51,6 +51,12 @@ through the production ANSI processor and screen. Each case keeps the original
 expected grids from the implementation being checked. The integration test
 requires the default `serde` feature.
 
+The upstream `selective_erasure` grid preserves ABC because the original
+emulator ignored DECSED/DECSEL. The test first checks the original A/B/C
+cells in both rows, then expects blanks on either side of a protected B.
+The recordings and reference grids remain unchanged; the full-grid
+comparison still covers every other cell.
+
 [history](core/benches/history.rs) is OxideTerm's benchmark driver. Its inputs,
 sample loops, allocation counters and output are unchanged. In the workspace
 bench profile, moving the **driver** from the old package to Engine Core
@@ -211,6 +217,24 @@ Paths below are relative to [Engine Core](core/).
   New sensitive OSC frames bypass recording; the text-size payload remains
   display content. The byte parser waits for a complete terminator before
   applying these controls.
+- OSC 66 reports only committed text to observers and REP. Partial edits repair
+  multiline spans across the erase boundary. Clipboard uploads decode complete
+  Base64 quartets incrementally and share the engine's deadline scheduling, not
+  its synchronized frame buffer. SSH replies use ordered write receipts and
+  the originating session lifetime, without becoming user input.
+- VT52 addressing, DEC protection, row geometry, rectangular editing and
+  selected xterm private modes are implemented in OxideTerm. The optional
+  [terminfo entry](terminfo/oxideterm.terminfo) is independently authored.
+  [vttest](https://invisible-island.net/vttest/) was used as an external
+  interoperability probe; its source and binary are not redistributed.
+- The byte parser distinguishes standalone C1 controls from UTF-8 continuations.
+  The screen owns volatile [soft glyphs](https://vt100.net/docs/vt510-rm/DECDLD.html),
+  [function keys](https://vt100.net/docs/vt510-rm/DECUDK.html), [status display](https://vt100.net/docs/vt510-rm/DECSSDT.html)
+  and [page addressing](https://vt100.net/docs/vt510-rm/PPA.html). The desktop
+  host alone can authorize a key definition for one input. The renderer
+  uses the existing text and clipping APIs, with no system font installation.
+  National sets and locking shifts follow the [xterm control sequence reference](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html).
+  See [the support matrix](CONTROL_SEQUENCES.md) for limits and observed behavior.
 - Damage reset establishes the cursor baseline even after a full capture
   without a preceding damage query, so the next edit includes its first cell.
 - Kitty keyboard mode pushes evict the oldest keyboard mode at the depth limit,

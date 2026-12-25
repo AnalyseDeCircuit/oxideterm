@@ -36,9 +36,12 @@ impl WorkspaceApp {
         } else {
             Vec::new()
         };
-        let composing = self
-            .marked_text_for_target(WorkspaceImeTarget::AiChatInput, cx)
-            .is_some();
+        let target = if self.ai.state.read(cx).chat_ui().editing_message_focused {
+            WorkspaceImeTarget::AiMessageEdit
+        } else {
+            WorkspaceImeTarget::AiChatInput
+        };
+        let composing = self.marked_text_for_target(target, cx).is_some();
         let submit = crate::keybindings::keystroke_matches_action(
             key,
             "terminal.aiSubmit",

@@ -6,6 +6,7 @@
 
 use super::{ProbeCapture, ShellSampleCapture, SshConnectionHandle};
 use crate::{RemoteEnvFailure as Failure, RemoteEnvStage as Stage};
+use futures_util::FutureExt;
 use oxideterm_terminal_encoding::{TerminalEncoding, TerminalOutputDecoder};
 use oxideterm_terminal_engine_core::parser::{ByteParser, EventSink, Params};
 use russh::{Channel, ChannelMsg, client};
@@ -26,6 +27,7 @@ struct Row {
     cells: Zeroizing<Vec<char>>,
     cursor: usize,
     advanced: bool,
+    redrawing: bool,
 }
 
 const MAX_COLUMNS: usize = 2048;
@@ -93,6 +95,7 @@ impl EventSink for Row {
                     2 => 0..len,
                     _ => return,
                 };
+                self.redrawing |= range.start == 0 && range.end == len;
                 self.cells[range].fill(' ');
             }
             _ => {}
@@ -105,6 +108,7 @@ struct Output {
     parser: ByteParser,
     row: Row,
     displayed: Zeroizing<Vec<char>>,
+    redraw_until: Option<Instant>,
 }
 
 impl Output {
@@ -116,6 +120,7 @@ impl Output {
             parser: ByteParser::default(),
             row,
             displayed: Zeroizing::new(Vec::with_capacity(MAX_COLUMNS)),
+            redraw_until: None,
         }
     }
 
@@ -125,9 +130,20 @@ impl Output {
             Cow::Borrowed(bytes) => self.parser.advance(&mut self.row, bytes),
             Cow::Owned(bytes) => self.parser.advance(&mut self.row, &Zeroizing::new(bytes)),
         }
-        // Compare the completed redraw, not a transient erase before repainting.
         let cells = &self.row.cells;
         let end = cells.iter().rposition(|&c| c != ' ').map_or(0, |i| i + 1);
+        // A clear and repaint may span several packets. Keep the previous quiet
+        // deadline if the prompt is restored, but wait out a genuine clear.
+        if self.row.redrawing
+            && !self.row.advanced
+            && end < self.displayed.len()
+            && self.displayed.starts_with(&cells[..end])
+        {
+            self.redraw_until = Some(Instant::now() + QUIET);
+            return false;
+        }
+        self.row.redrawing = false;
+        self.redraw_until = None;
         if self.displayed.as_slice() == &cells[..end] {
             return self.row.advanced;
         }
@@ -137,21 +153,52 @@ impl Output {
     }
 }
 
+pub(super) enum Startup<'a> {
+    Shell {
+        init_command: &'a str,
+        frame: Option<&'a str>,
+    },
+    // An exec stream or a shell that has already passed its line check.
+    Stream(&'a str),
+}
+
+impl Startup<'_> {
+    fn frame(&self) -> Option<&str> {
+        match self {
+            Self::Stream(token) => Some(token),
+            Self::Shell { frame, .. } => *frame,
+        }
+    }
+
+    fn request(&self, pty: bool, attempt: usize) -> (String, String) {
+        let enter = if pty { '\r' } else { '\n' };
+        if let Some(token) = self.frame() {
+            // A delayed response must never hand the next attempt's frame to the IDE.
+            return (
+                format!("printf '\\036%s:CHANNEL_READY\\037\\n' '{token}-{attempt}'{enter}"),
+                format!("\x1e{token}-{attempt}:CHANNEL_READY\x1f"),
+            );
+        }
+        let marker = format!("__OXIDE_PROBE_{}__", uuid::Uuid::new_v4().simple());
+        let command = if pty
+            && let Self::Shell { init_command, .. } = self
+            && !init_command.is_empty()
+            && !init_command.starts_with("set PROMPT=")
+        {
+            format!("stty -echo -icanon 2>/dev/null; printf '\\n%s\\n' '{marker}'\r")
+        } else {
+            format!("echo {marker}{enter}")
+        };
+        (command, marker)
+    }
+}
+
 enum Response<'a> {
     Line(ShellSampleCapture<'a>),
     Frame { marker: &'a [u8], matched: usize },
 }
 
 impl Response<'_> {
-    fn start_attempt(&mut self) {
-        // A gateway prompt from the preceding timeout can be unterminated.
-        // Do not join it to the new command's first line.
-        if let Self::Line(capture) = self {
-            capture.line_matches = true;
-            capture.marker_position = 0;
-        }
-    }
-
     fn feed(&mut self, data: &[u8]) -> bool {
         match self {
             Self::Line(capture) => capture.feed(data),
@@ -174,54 +221,13 @@ impl Response<'_> {
 }
 
 impl SshConnectionHandle {
-    /// Only an idempotent startup probe may be retried. Never pass a file operation.
-    pub async fn confirm_login_channel(
+    /// Only the idempotent readiness marker is retried. The caller owns the payload.
+    pub(super) async fn verify_ready(
         &self,
         channel: &mut Channel<client::Msg>,
-        command: &str,
-        marker: &str,
+        startup: Startup<'_>,
+        pty: bool,
         probe: &mut ProbeCapture,
-    ) -> Result<(), Failure> {
-        if !marker.starts_with('\x1e') || !marker.ends_with('\x1f') {
-            return Err(Failure::InvalidLogin);
-        }
-        self.verify_ready(
-            channel,
-            command,
-            Response::Frame {
-                marker: marker.as_bytes(),
-                matched: 0,
-            },
-            Stage::WaitForChannel,
-            Some(probe),
-        )
-        .await
-    }
-
-    pub(super) async fn confirm_login_shell(
-        &self,
-        channel: &mut Channel<client::Msg>,
-        command: &str,
-        marker: &str,
-        probe: Option<&mut ProbeCapture>,
-    ) -> Result<(), Failure> {
-        self.verify_ready(
-            channel,
-            command,
-            Response::Line(ShellSampleCapture::new(marker, MAX_RESPONSE)),
-            Stage::WaitForShell,
-            probe,
-        )
-        .await
-    }
-
-    async fn verify_ready(
-        &self,
-        channel: &mut Channel<client::Msg>,
-        command: &str,
-        mut response: Response<'_>,
-        stage: Stage,
-        mut probe: Option<&mut ProbeCapture>,
     ) -> Result<(), Failure> {
         let encoding = self
             .config()
@@ -234,8 +240,16 @@ impl SshConnectionHandle {
         let mut attempts = 0;
         let start = Instant::now();
         let mut settle_until = start + SETTLE_BUDGET;
-        let mut quiet_until = start + QUIET;
+        let fresh_shell = matches!(startup, Startup::Shell { .. });
+        let mut check_queued = fresh_shell && !self.has_shell_login();
+        let mut quiet_until = if fresh_shell && !check_queued {
+            start + QUIET
+        } else {
+            start
+        };
         let mut reply_until = None;
+        let mut marker;
+        let mut response = None;
         loop {
             let now = Instant::now();
             let deadline = if let Some(until) = reply_until {
@@ -249,19 +263,29 @@ impl SshConnectionHandle {
                 }
                 until
             } else {
-                if let Some(report) = probe.as_deref_mut() {
-                    report.stage = Stage::WaitForStableOutput;
-                }
+                probe.stage = Stage::WaitForStableOutput;
                 if now >= settle_until {
                     return Err(Failure::Timeout);
                 }
-                if now >= quiet_until {
-                    if let Some(report) = probe.as_deref_mut() {
-                        report.finish_prompt();
-                        report.stage = stage;
-                    }
+                let ready_at = [stdout.redraw_until, stderr.redraw_until]
+                    .into_iter()
+                    .flatten()
+                    .fold(quiet_until, Instant::max);
+                if !check_queued && now >= ready_at {
+                    probe.finish_prompt();
                     let until = now + RESPONSE_TIMEOUT;
-                    response.start_attempt();
+                    let command;
+                    (command, marker) = startup.request(pty, attempts);
+                    response = Some(if startup.frame().is_some() {
+                        probe.stage = Stage::WaitForChannel;
+                        Response::Frame {
+                            marker: marker.as_bytes(),
+                            matched: 0,
+                        }
+                    } else {
+                        probe.stage = Stage::WaitForShell;
+                        Response::Line(ShellSampleCapture::new(&marker, MAX_RESPONSE))
+                    });
                     // An interrupted write has unknown completion. Retry only a missing reply.
                     timeout_at(until, channel.data(command.as_bytes()))
                         .await
@@ -272,20 +296,28 @@ impl SshConnectionHandle {
                     settle_until += RESPONSE_TIMEOUT;
                     continue;
                 }
-                quiet_until.min(settle_until)
+                ready_at.min(settle_until)
             };
 
-            let Ok(message) = timeout_at(deadline, channel.wait()).await else {
-                continue;
+            let message = if check_queued {
+                // Inspect the output already available without delaying a silent shell.
+                let Some(message) = channel.wait().now_or_never() else {
+                    check_queued = false;
+                    continue;
+                };
+                message
+            } else {
+                let Ok(message) = timeout_at(deadline, channel.wait()).await else {
+                    continue;
+                };
+                message
             };
             let message = message.ok_or(Failure::Channel)?;
-            if let Some(report) = probe.as_deref_mut() {
-                report.observe(&message);
-            }
+            probe.observe(&message);
             let changed = match message {
                 ChannelMsg::Data { data } => {
                     // A late or fragmented reply can still complete during the next quiet period.
-                    if attempts > 0 {
+                    if let Some(response) = response.as_mut() {
                         remaining = remaining
                             .checked_sub(data.len())
                             .ok_or(Failure::OutputLimit)?;
@@ -318,6 +350,12 @@ mod tests {
         assert!(output.changed(b"Connecting 1"));
         assert!(output.changed(b"\rConnecting 2"));
         assert!(!output.changed(b"\r\x1b[2K\x1b[32mConnecting 2\x1b[0m"));
+        assert!(!output.changed(b"\r\x1b[2K"));
+        assert!(!output.changed(b"Connect"));
+        assert!(!output.changed(b"ing 2"));
+        assert_eq!(output.redraw_until, None);
+        assert!(!output.changed(b"\r\x1b[2K"));
+        assert!(output.changed(b"Connecting 4"));
         assert!(output.changed(b"\x083"));
         assert!(!output.changed(b"\x1b[D3"));
         assert!(output.changed(b"\x1b[D\x1b[K"));

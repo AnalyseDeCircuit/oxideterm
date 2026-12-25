@@ -532,6 +532,12 @@ pub struct TerminalPane {
     // Temporary per-pane encoding override. Survives global preference pushes
     // without mutating application defaults or saved connection profiles.
     session_encoding_override: Option<oxideterm_terminal::TerminalEncoding>,
+    // Temporary per-pane local emulation override. Applies immediately without
+    // clearing screen contents or mutating saved connection profiles.
+    session_emulation_override: Option<oxideterm_terminal::TerminalEmulationMode>,
+    // Temporary per-pane TERM override applied when the session reconnects or reopens.
+    session_term_type_override: Option<Option<String>>,
+    term_type_override_pending_reconnect: bool,
     encoding_hint: Option<oxideterm_terminal::EncodingHint>,
     encoding_hint_dismissed: bool,
     // Command-derived query highlighting is session-only and never becomes a
@@ -631,6 +637,7 @@ pub struct TerminalPane {
     title: SharedString,
     pub program_activity: oxideterm_terminal::signals::Activity,
     mime_grant: Option<mime::Grant>,
+    mime_sender: Option<mime::Sender>,
     cwd: Option<String>,
     cwd_source: Option<TerminalWorkingDirectorySource>,
     pending_cwd: Option<PendingTerminalCwd>,
@@ -732,6 +739,7 @@ pub struct TerminalPane {
     bounds: Option<Bounds<Pixels>>,
     viewport_scale_factor_bits: Option<u32>,
     last_pty_resize: Option<(usize, usize, u16, u16)>,
+    last_pixel_area: Option<(u32, u32)>,
     pending_pty_resize: Option<(usize, usize, u16, u16)>,
     pty_resize_generation: u64,
     pty_resize_task: Option<gpui::Task<()>>,
@@ -1382,6 +1390,13 @@ impl TerminalPane {
             // The pane owns the visible theme; apply it before the first snapshot is taken.
             terminal.set_palette(preferences.theme.palette());
             terminal.set_unicode_width_policy(preferences.unicode_width_policy);
+            terminal.set_legacy_keys(oxideterm_gpui_terminal_view::input::legacy_keys(
+                preferences.backspace_sequence,
+                preferences.delete_sequence,
+            ));
+            if preferences.emulation_mode != oxideterm_terminal::TerminalEmulationMode::Auto {
+                terminal.set_emulation_mode(preferences.emulation_mode);
+            }
             (
                 terminal.snapshot().with_generation(1),
                 terminal.kind(),
@@ -1575,6 +1590,9 @@ impl TerminalPane {
             session_highlight_override: None,
             session_semantic_coloring_override: None,
             session_encoding_override: None,
+            session_emulation_override: None,
+            session_term_type_override: None,
+            term_type_override_pending_reconnect: false,
             encoding_hint: None,
             encoding_hint_dismissed: false,
             command_context_highlighting_enabled: true,
@@ -1661,6 +1679,7 @@ impl TerminalPane {
             title: SharedString::from("OxideTerm"),
             program_activity: Default::default(),
             mime_grant: None,
+            mime_sender: None,
             cwd: None,
             cwd_source: None,
             pending_cwd: None,
@@ -1771,6 +1790,7 @@ impl TerminalPane {
             bounds: None,
             viewport_scale_factor_bits: None,
             last_pty_resize: None,
+            last_pixel_area: None,
             pending_pty_resize: None,
             pty_resize_generation: 0,
             pty_resize_task: None,
@@ -1917,6 +1937,10 @@ impl TerminalPane {
 
     fn presentation_changed(&mut self, cx: &mut Context<Self>) {
         let presented = self.is_presented();
+        if !presented {
+            self.mime_sender = None;
+            self.mime_grant = None;
+        }
         self.terminal.lock().set_background_output(!presented);
         self.wake_terminal_scheduler();
         if presented {
@@ -2665,8 +2689,31 @@ impl TerminalPane {
                 .lock()
                 .set_encoding(preferences.terminal_encoding);
         }
+        if !self.supports_emulation_switch() {
+            preferences.emulation_mode = oxideterm_terminal::TerminalEmulationMode::Auto;
+        } else if let Some(emulation_override) = self.session_emulation_override {
+            preferences.emulation_mode = emulation_override;
+        }
+        if self.preferences.emulation_mode != preferences.emulation_mode {
+            self.terminal
+                .lock()
+                .set_emulation_mode(preferences.emulation_mode);
+        }
+        if let Some(term_override) = &self.session_term_type_override {
+            preferences.term_type = term_override.clone();
+        }
         if !preferences.terminal_encoding.is_utf8() {
             self.encoding_hint = None;
+        }
+        if self.preferences.backspace_sequence != preferences.backspace_sequence
+            || self.preferences.delete_sequence != preferences.delete_sequence
+        {
+            self.terminal
+                .lock()
+                .set_legacy_keys(oxideterm_gpui_terminal_view::input::legacy_keys(
+                    preferences.backspace_sequence,
+                    preferences.delete_sequence,
+                ));
         }
         if self.preferences.unicode_width_policy != preferences.unicode_width_policy {
             self.terminal
@@ -3041,6 +3088,13 @@ impl TerminalPane {
             let mut terminal = next.lock();
             terminal.set_palette(self.preferences.theme.palette());
             terminal.set_unicode_width_policy(self.preferences.unicode_width_policy);
+            terminal.set_legacy_keys(oxideterm_gpui_terminal_view::input::legacy_keys(
+                self.preferences.backspace_sequence,
+                self.preferences.delete_sequence,
+            ));
+            if self.preferences.emulation_mode != oxideterm_terminal::TerminalEmulationMode::Auto {
+                terminal.set_emulation_mode(self.preferences.emulation_mode);
+            }
             terminal.set_focused(self.focused)?;
             self.kitty_file_transmission = terminal.kitty_file_transmission_control();
         }
@@ -3072,6 +3126,12 @@ impl TerminalPane {
         }
         self.ssh_reconnect_generation = self.ssh_reconnect_generation.wrapping_add(1);
         self.ssh_reconnect_state = SshReconnectState::StartingShell;
+        self.term_type_override_pending_reconnect = false;
+        if self.preferences.emulation_mode != oxideterm_terminal::TerminalEmulationMode::Auto {
+            self.terminal
+                .lock()
+                .set_emulation_mode(self.preferences.emulation_mode);
+        }
         tracing::info!(
             session_kind = ?self.session_kind,
             reconnect_generation = self.ssh_reconnect_generation,
@@ -3462,6 +3522,89 @@ impl TerminalPane {
 
     pub fn terminal_encoding(&self) -> oxideterm_terminal::TerminalEncoding {
         self.preferences.terminal_encoding
+    }
+
+    pub fn supports_emulation_switch(&self) -> bool {
+        !self.recording_playback && !matches!(self.session_kind, TerminalSessionKind::Mosh)
+    }
+
+    pub fn emulation_mode(&self) -> oxideterm_terminal::TerminalEmulationMode {
+        self.preferences.emulation_mode
+    }
+
+    pub fn set_session_emulation_mode(
+        &mut self,
+        mode: oxideterm_terminal::TerminalEmulationMode,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.supports_emulation_switch() {
+            return;
+        }
+        self.session_emulation_override = Some(mode);
+        if self.preferences.emulation_mode != mode {
+            self.preferences.emulation_mode = mode;
+            self.terminal.lock().set_emulation_mode(mode);
+        }
+        cx.notify();
+    }
+
+    pub fn supports_term_type_override(&self) -> bool {
+        !self.recording_playback
+            && matches!(
+                self.session_kind,
+                TerminalSessionKind::SshPty
+                    | TerminalSessionKind::LocalPty
+                    | TerminalSessionKind::Telnet
+                    | TerminalSessionKind::ContainerExec
+                    | TerminalSessionKind::Et
+            )
+    }
+
+    pub fn effective_term_type(&self) -> &str {
+        self.session_term_type_override
+            .as_ref()
+            .and_then(|override_val| override_val.as_deref())
+            .or(self.preferences.term_type.as_deref())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("xterm-256color")
+    }
+
+    pub fn session_term_type_override(&self) -> Option<Option<&str>> {
+        self.session_term_type_override
+            .as_ref()
+            .map(|value| value.as_deref())
+    }
+
+    pub fn term_type_override_pending_reconnect(&self) -> bool {
+        self.term_type_override_pending_reconnect
+    }
+
+    pub fn set_session_term_type_override(
+        &mut self,
+        term_type: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.supports_term_type_override() {
+            return;
+        }
+        let normalized = term_type
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        let previous = self.effective_term_type().to_owned();
+        self.session_term_type_override = Some(normalized.clone());
+        self.preferences.term_type = normalized;
+        let next = self.effective_term_type();
+        if next != previous {
+            self.term_type_override_pending_reconnect = true;
+        }
+        cx.notify();
+    }
+
+    pub fn clear_term_type_override_pending_reconnect(&mut self, cx: &mut Context<Self>) {
+        if self.term_type_override_pending_reconnect {
+            self.term_type_override_pending_reconnect = false;
+            cx.notify();
+        }
     }
 
     pub fn buffer_text(&self) -> Zeroizing<String> {
@@ -5056,6 +5199,7 @@ impl TerminalPane {
             }
             TerminalEvent::SessionRestarted => {
                 self.mime_grant = None;
+                self.mime_sender = None;
                 self.program_activity = Default::default();
                 self.login_notice = None;
                 self.cancel_search_refresh();
@@ -5143,6 +5287,7 @@ impl TerminalPane {
             }
             TerminalEvent::ChildExited(code) => {
                 self.mime_grant = None;
+                self.mime_sender = None;
                 self.program_activity.disconnect();
                 self.login_notice = None;
                 tracing::info!(
@@ -5448,7 +5593,7 @@ impl TerminalPane {
                 TerminalEventEffect::default()
             }
             TerminalEvent::MimeClipboard(request) => {
-                self.handle_mime(&request, cx);
+                self.handle_mime(request, cx);
                 TerminalEventEffect::default()
             }
             TerminalEvent::ClipboardStore(text) => {
@@ -5473,6 +5618,7 @@ impl TerminalPane {
     fn handle_focus_change(&mut self, focused: bool, cx: &mut Context<Self>) {
         if !focused {
             self.mime_grant = None;
+            self.mime_sender = None;
         }
         self.focused = focused;
         if !focused {
@@ -5515,8 +5661,15 @@ impl TerminalPane {
 
         let result = {
             let mut terminal = self.terminal.lock();
-            // Telnet's user newline policy must not rewrite mouse reports or protocol replies.
-            if user_input && terminal.kind() == TerminalSessionKind::Telnet {
+            // Apply an explicit transport newline policy once, never to mouse
+            // reports, negotiated key envelopes, or binary serial input.
+            if user_input
+                && (terminal.kind() == TerminalSessionKind::Telnet
+                    || (matches!(bytes, b"\r" | b"\r\n")
+                        && terminal
+                            .serial_runtime_options()
+                            .is_some_and(|opts| opts.send_mode == SerialSendMode::Text)))
+            {
                 terminal.write_input(bytes)
             } else {
                 terminal.write_protocol_bytes(bytes)
@@ -5952,6 +6105,10 @@ impl TerminalPane {
     }
 
     fn sync_window_state(&mut self, active: bool, visible: bool, cx: &mut Context<Self>) {
+        if !active || !visible {
+            self.mime_grant = None;
+            self.mime_sender = None;
+        }
         let mut changed = false;
         if !active && self.selecting {
             self.selecting = false;
@@ -6038,6 +6195,7 @@ impl TerminalPane {
         let resize = self.grid_size_for_viewport(bounds, scale_factor);
 
         if self.last_pty_resize == Some(resize)
+            && self.last_pixel_area == self.measured_resize(resize).area()
             && (self.snapshot.cols, self.snapshot.rows) == (resize.0, resize.1)
         {
             // Returning to the settled viewport must discard any intermediate animation size.
@@ -6052,6 +6210,21 @@ impl TerminalPane {
         self.pending_pty_resize = Some(resize);
         self.pty_resize_generation = self.pty_resize_generation.wrapping_add(1);
         self.schedule_pty_resize(cx);
+    }
+
+    fn measured_resize(
+        &self,
+        (cols, rows, w, h): (usize, usize, u16, u16),
+    ) -> oxideterm_terminal::TerminalResize {
+        match self.viewport_scale_factor_bits.map(f32::from_bits) {
+            Some(scale) => oxideterm_terminal::TerminalResize::measured(
+                cols,
+                rows,
+                self.metrics.cell_width_f32() * scale,
+                self.metrics.line_height_f32() * scale,
+            ),
+            None => oxideterm_terminal::TerminalResize::new(cols, rows, w, h),
+        }
     }
 
     fn grid_size_for_viewport(
@@ -6149,7 +6322,9 @@ impl TerminalPane {
             return;
         };
         let resize = (cols, rows, cell_width_px, cell_height_px);
-        let submitted = self.last_pty_resize == Some(resize);
+        let measured = self.measured_resize(resize);
+        let submitted =
+            self.last_pty_resize == Some(resize) && self.last_pixel_area == measured.area();
         // The displayed snapshot can lag an accepted resize. A cell-metric-only
         // update must not wait for a second reflow event that the backend won't emit.
         let grid_changed = self.last_pty_resize.map_or(
@@ -6159,11 +6334,7 @@ impl TerminalPane {
 
         let next = {
             let mut terminal = self.terminal.lock();
-            if !submitted
-                && terminal
-                    .request_resize(cols, rows, cell_width_px, cell_height_px)
-                    .is_err()
-            {
+            if !submitted && terminal.request_measured_resize(measured).is_err() {
                 // Backpressure must not discard the latest measured geometry.
                 return;
             }
@@ -6175,6 +6346,7 @@ impl TerminalPane {
             // Remember acceptance even if the parser is busy, so retries only
             // observe the grid instead of enqueueing the same resize again.
             self.last_pty_resize = Some(resize);
+            self.last_pixel_area = measured.area();
             if let Some(recorder) = self.recorder.as_mut() {
                 recorder.record_resize(cols, rows);
             }

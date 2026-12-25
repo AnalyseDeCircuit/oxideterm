@@ -673,7 +673,7 @@ mod lifecycle_tests {
                 assert!(failure.hint(&surface.labels).unwrap().contains(hint));
                 let details = failure.description(&surface.labels);
                 if title.starts_with("SSH 命令通道") {
-                    assert!(details.contains("「编辑连接」→「终端行为」中添加「登录动作」"));
+                    assert!(details.contains("「编辑连接」中添加「登录动作 (Expect / Send)」"));
                     assert!(details.contains("SSH Exec · 打开通道 · 未收到输出"));
                 } else {
                     assert!(!details.contains("登录动作"));
@@ -696,7 +696,7 @@ mod lifecycle_tests {
                 )
             };
             let (_, details) = picker(ProbeCapture::default().finish());
-            assert!(details.contains("检查「登录动作」的等待提示和发送内容"));
+            assert!(details.contains("检查「登录动作 (Expect / Send)」的等待提示和发送内容"));
             for mode in &surface.labels.agent_choices {
                 assert!(!details.contains(mode));
             }
@@ -733,6 +733,40 @@ mod lifecycle_tests {
         cx.simulate_click(ssh.center(), gpui::Modifiers::default());
         cx.update(|window, _| assert!(!window.has_pending_prompt()));
         assert_eq!(ide_consumer_count(&handle, &node.0), 0);
+        let mut config = SshConfig::password("disabled.test", 22, "ide-user", "");
+        config.disable_remote_env_detection = true;
+        let disabled_router = NodeRouter::new(registry.clone());
+        let disabled_node = NodeId::new("disabled");
+        disabled_router.upsert_node(disabled_node.clone(), config.clone());
+        let disabled = registry.acquire(
+            config,
+            ConnectionConsumer::NodeRouter(disabled_node.0.clone()),
+        );
+        disabled.set_physical(Arc::new(()));
+        registry.mark_state(disabled.connection_id(), ConnectionState::Active);
+        disabled_router
+            .bind_connection(&disabled_node, disabled.connection_id().to_string())
+            .unwrap();
+        surface.update(cx, |surface, cx| {
+            surface.fs = NodeAgentIdeFileSystem::new(disabled_router, NodeAgentMode::Ask);
+            surface.set_labels(
+                IdeLabels::localized(&oxideterm_i18n::I18n::new(oxideterm_i18n::Locale::ZhCn)),
+                cx,
+            );
+            surface.request_backend_selection(disabled_node.0.clone(), "/project".into(), cx);
+            assert!(surface.ssh_access_blocked());
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            cx.debug_bounds("已关闭自动探测远端环境，请在连接设置中开启后重新连接。")
+                .is_some()
+        );
+        assert!(cx.debug_bounds("ide-ssh-details-toggle").is_none());
+        let ssh = cx.debug_bounds("ide-access-1").unwrap();
+        cx.simulate_click(ssh.center(), gpui::Modifiers::default());
+        cx.update(|window, _| assert!(!window.has_pending_prompt()));
+        assert_eq!(ide_consumer_count(&disabled, &disabled_node.0), 0);
+        assert!(!disabled.remote_env_detection_running());
     }
 
     #[gpui::test]
@@ -1577,14 +1611,20 @@ impl IdeSurface {
         if access == oxideterm_ide_fs::RemoteAccess::Sftp {
             return self.labels.sftp_unavailable.clone();
         }
+        let handle = self
+            .node_id
+            .as_deref()
+            .and_then(|node| self.fs.ide_connection(node));
+        if handle
+            .as_ref()
+            .is_some_and(|h| !h.remote_env_detection_enabled())
+        {
+            return self.labels.i18n.t("profiler.probe.disabled");
+        }
         let login_configured = matches!(
             failure.stage,
             oxideterm_ide_fs::IdeBindStage::ProbeChannels(_)
-        ) && self
-            .node_id
-            .as_deref()
-            .and_then(|node| self.fs.ide_connection(node))
-            .is_some_and(|h| h.has_shell_login());
+        ) && handle.is_some_and(|h| h.has_shell_login());
         let failure = SshStartupFailure {
             access: Some(access),
             stage: failure.stage,

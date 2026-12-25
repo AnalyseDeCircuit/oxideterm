@@ -23,9 +23,45 @@ impl WorkspaceApp {
         }
     }
 
+    pub(in crate::workspace) fn standalone_connection_id_for_terminal_session(
+        &self,
+        session_id: TerminalSessionId,
+    ) -> Option<String> {
+        self.standalone_connections
+            .records()
+            .iter()
+            .find(|record| {
+                matches!(
+                    record.surface,
+                    Some(StandaloneConnectionSurface::Terminal(id)) if id == session_id
+                )
+            })
+            .map(|record| record.id.clone())
+    }
+
+    pub(in crate::workspace) fn reconnect_standalone_connection_with_term_override(
+        &mut self,
+        connection_id: &str,
+        term_override: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.reconnect_standalone_connection_inner(connection_id, Some(term_override), window, cx);
+    }
+
     pub(in crate::workspace) fn reconnect_standalone_connection(
         &mut self,
         connection_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.reconnect_standalone_connection_inner(connection_id, None, window, cx);
+    }
+
+    fn reconnect_standalone_connection_inner(
+        &mut self,
+        connection_id: &str,
+        term_override: Option<Option<String>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -76,12 +112,16 @@ impl WorkspaceApp {
                     }
                 }),
             StandaloneReconnectPlan::Telnet {
-                config,
+                mut config,
                 upstream_proxy,
-                terminal_options,
+                mut terminal_options,
                 saved_profile_id,
-            } => self
-                .create_telnet_terminal_tab_for_connection(
+            } => {
+                if let Some(override_term) = term_override {
+                    config.term_type = override_term.clone();
+                    terminal_options.term_type = override_term;
+                }
+                self.create_telnet_terminal_tab_for_connection(
                     config,
                     upstream_proxy,
                     None,
@@ -103,48 +143,56 @@ impl WorkspaceApp {
                         );
                     }
                     self.mark_manual_terminal_created(session_id, cx);
-                }),
+                })
+            }
             StandaloneReconnectPlan::Container {
-                config,
-                terminal_options,
+                mut config,
+                mut terminal_options,
                 saved_profile_id,
-            } => match saved_profile_id {
-                None => self
-                    .create_container_terminal_tab_for_connection(
-                        config,
-                        terminal_options,
-                        title,
-                        Some(connection_attempt_id.clone()),
-                        window,
-                        cx,
-                    )
-                    .map(|_| ()),
-                Some(profile_id) => {
-                    let profile = self
-                        .connection_store
-                        .get_container_profile(&profile_id)
-                        .cloned();
-                    match profile {
-                        // Profile deleted meanwhile: the cached config holds
-                        // the last resolved identity and still reconnects.
-                        None => self
-                            .create_container_terminal_tab_for_connection(
-                                config,
-                                terminal_options,
-                                title,
-                                Some(connection_attempt_id.clone()),
-                                window,
-                                cx,
-                            )
-                            .map(|_| ()),
-                        Some(profile) => {
-                            let attempt_id = connection_attempt_id.clone();
-                            // bollard requires a Tokio context; the engine
-                            // listing must run on the workspace task runtime.
-                            let task_runtime = self.workspace_runtime.read(cx).task_runtime();
-                            cx.spawn_in(window, async move |workspace, cx| {
-                                let resolved =
-                                    task_runtime
+            } => {
+                if let Some(override_term) = term_override.clone() {
+                    config.term_type = override_term.clone();
+                    terminal_options.term_type = override_term;
+                }
+                match saved_profile_id {
+                    None => self
+                        .create_container_terminal_tab_for_connection(
+                            config,
+                            terminal_options,
+                            title,
+                            Some(connection_attempt_id.clone()),
+                            window,
+                            cx,
+                        )
+                        .map(|_| ()),
+                    Some(profile_id) => {
+                        let profile = self
+                            .connection_store
+                            .get_container_profile(&profile_id)
+                            .cloned();
+                        match profile {
+                            // Profile deleted meanwhile: the cached config holds
+                            // the last resolved identity and still reconnects.
+                            None => self
+                                .create_container_terminal_tab_for_connection(
+                                    config,
+                                    terminal_options,
+                                    title,
+                                    Some(connection_attempt_id.clone()),
+                                    window,
+                                    cx,
+                                )
+                                .map(|_| ()),
+                            Some(mut profile) => {
+                                if let Some(override_term) = term_override {
+                                    profile.terminal.term_type = override_term;
+                                }
+                                let attempt_id = connection_attempt_id.clone();
+                                // bollard requires a Tokio context; the engine
+                                // listing must run on the workspace task runtime.
+                                let task_runtime = self.workspace_runtime.read(cx).task_runtime();
+                                cx.spawn_in(window, async move |workspace, cx| {
+                                    let resolved = task_runtime
                                         .spawn(async move {
                                             resolve_saved_container_launch(profile).await
                                         })
@@ -156,42 +204,46 @@ impl WorkspaceApp {
                                                 ),
                                             ))
                                         });
-                                let _ =
-                                    workspace.update_in(cx, |this, window, cx| match resolved {
-                                        Ok(config) => {
-                                            let _ = this
-                                                .create_container_terminal_tab_for_connection(
-                                                    config,
-                                                    terminal_options,
-                                                    title,
-                                                    Some(attempt_id.clone()),
-                                                    window,
-                                                    cx,
-                                                );
-                                        }
-                                        Err(error) => {
-                                            this.standalone_connections
-                                                .mark_attempt_error(&attempt_id);
-                                            this.connections.session_manager.update(
-                                                cx,
-                                                |state, cx| {
-                                                    state.set_status(
-                                                        Some(saved_container_error_label(
-                                                            error, &this.i18n,
-                                                        )),
+                                    let _ =
+                                        workspace.update_in(
+                                            cx,
+                                            |this, window, cx| match resolved {
+                                                Ok(config) => {
+                                                    let _ = this
+                                                    .create_container_terminal_tab_for_connection(
+                                                        config,
+                                                        terminal_options,
+                                                        title,
+                                                        Some(attempt_id.clone()),
+                                                        window,
                                                         cx,
                                                     );
-                                                },
-                                            );
-                                        }
-                                    });
-                            })
-                            .detach();
-                            Ok(())
+                                                }
+                                                Err(error) => {
+                                                    this.standalone_connections
+                                                        .mark_attempt_error(&attempt_id);
+                                                    this.connections.session_manager.update(
+                                                        cx,
+                                                        |state, cx| {
+                                                            state.set_status(
+                                                                Some(saved_container_error_label(
+                                                                    error, &this.i18n,
+                                                                )),
+                                                                cx,
+                                                            );
+                                                        },
+                                                    );
+                                                }
+                                            },
+                                        );
+                                })
+                                .detach();
+                                Ok(())
+                            }
                         }
                     }
                 }
-            },
+            }
             StandaloneReconnectPlan::Ble {
                 clues,
                 terminal_options,
@@ -272,14 +324,18 @@ impl WorkspaceApp {
                 config,
                 mut options,
             } => {
+                if let Some(override_term) = term_override {
+                    options.terminal.term_type = override_term;
+                }
                 options.runtime_connection_attempt_id = Some(connection_attempt_id.clone());
                 self.start_ssh_preflight(config, title, SshConnectionIntent::Et(options), cx);
                 Ok(())
             }
             StandaloneReconnectPlan::SavedEt { profile_id } => {
-                self.open_saved_et_profile_for_connection(
+                self.open_saved_et_profile_for_connection_with_term(
                     &profile_id,
                     Some(connection_attempt_id.clone()),
+                    term_override,
                     window,
                     cx,
                 );

@@ -1,5 +1,7 @@
 {
   "terminal": {
+    "function_key_confirm": "傳送程式為此功能鍵定義的內容？其中可能包含會立即執行的命令。",
+    "function_key_send": "僅傳送一次",
     "demo_shell_welcome": "瀏覽器模擬終端機。輸入 help 查看可用指令。",
     "ssh_latency": {
       "measured": "SSH 往返延遲：{{millis}} ms，包含網路和伺服器回應時間。{{seconds}} 秒前更新。",
@@ -751,7 +753,11 @@
       "section_rules": "規則",
       "timestamps": "行級時間戳記",
       "long_line": "長行檢視",
-      "back": "返回"
+      "back": "返回",
+      "emulation_submenu": "終端模式",
+      "emulation_live_section": "本機模擬模式（立即生效）",
+      "term_reconnect_section": "TERM（重新連線後生效）",
+      "term_reconnect_apply": "重新連線以套用 TERM"
     },
     "encoding_hint": {
       "detected": "偵測到非 UTF-8 輸出"

@@ -23,18 +23,6 @@ impl RemoteEnvProbe {
     pub fn last_line(&self) -> Option<&str> {
         self.last_line.as_ref().map(|line| line.as_str())
     }
-
-    pub(crate) fn redact_login_echo(&mut self, plan: &crate::login::ShellLogin) {
-        let Some(line) = &mut self.last_line else {
-            return;
-        };
-        // A gateway can echo a reply without a password label or a line break.
-        for reply in plan.text_replies() {
-            if line.contains(reply) {
-                *line = Zeroizing::new(line.replace(reply, "•"));
-            }
-        }
-    }
 }
 
 // Even sanitized remote text belongs only in the local, expanded view.
@@ -240,16 +228,12 @@ impl ProbeCapture {
                 stream.lines.last
             })
             .max_by_key(|(sequence, _)| *sequence)
-            .map(|(_, line)| redact_line(&line));
-        let mut probe = RemoteEnvProbe {
+            .map(|(_, line)| redact_line(&line, self.login.as_deref()));
+        RemoteEnvProbe {
             stage: self.stage,
             failure,
             last_line,
-        };
-        if let Some(plan) = self.login {
-            probe.redact_login_echo(&plan);
         }
-        probe
     }
 }
 
@@ -343,7 +327,7 @@ fn useful_line(text: &str) -> Option<&str> {
     Some(line)
 }
 
-fn redact_line(line: &str) -> Zeroizing<String> {
+fn redact_line(line: &str, login: Option<&crate::login::ShellLogin>) -> Zeroizing<String> {
     static EXTRA_SECRETS: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?ix)
             ((?:\b(?:bearer|passcode|otp|pin|password|passwd|passphrase|token|secret|verification\s+code)\b
@@ -363,12 +347,73 @@ fn redact_line(line: &str) -> Zeroizing<String> {
                 .into_owned(),
         );
     }
-    safe
+    let Some(plan) = login.filter(|plan| plan.text_replies().any(|reply| line.contains(reply)))
+    else {
+        return safe;
+    };
+    // Both checks need the original bytes. A short reply can split an OTP,
+    // and generic scrubbing can leave a recognizable prefix of a longer reply.
+    if safe.as_str() != line {
+        return Zeroizing::new("[REDACTED]".into());
+    }
+    // Match even inside a previous reply so overlapping answers hide their entire span.
+    let mut masked = Zeroizing::new(String::with_capacity(line.len() * '•'.len_utf8()));
+    let mut end = 0;
+    for (start, c) in line.char_indices() {
+        let covered = start < end;
+        for reply in plan.text_replies() {
+            if line[start..].starts_with(reply) {
+                end = end.max(start + reply.len());
+            }
+        }
+        if start >= end {
+            masked.push(c);
+        } else if !covered {
+            masked.push('•');
+        }
+    }
+    masked
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_env_login_replies_do_not_break_secret_or_overlapping_matches() {
+        use crate::login::{Reply, ShellLogin, Step};
+        let steps = ["1", "abc", "cde", "demotoken=sample"].map(|text| {
+            Step::new(
+                "Choose>",
+                false,
+                Reply::Text(Zeroizing::new(text.into())),
+                true,
+            )
+            .unwrap()
+        });
+        let login = std::sync::Arc::new(ShellLogin::new(
+            "profile",
+            ("host", 22, "fixture"),
+            Default::default(),
+            std::time::Duration::from_secs(1),
+            Some(steps.into()),
+        ));
+        for (input, expected) in [
+            ("demotoken=sample", "[REDACTED]"),
+            ("Confirm 123456", "[REDACTED]"),
+            ("abcde选择> 1", "•选择> •"),
+            ("Choose host>", "Choose host>"),
+        ] {
+            let mut probe = ProbeCapture {
+                login: Some(login.clone()),
+                ..Default::default()
+            };
+            probe.observe(&ChannelMsg::Data {
+                data: input.as_bytes().to_vec().into(),
+            });
+            assert_eq!(probe.finish().last_line(), Some(expected));
+        }
+    }
 
     #[test]
     fn remote_env_last_line_preserves_prompts_and_redacts_answers_before_display() {

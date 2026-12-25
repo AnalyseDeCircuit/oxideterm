@@ -225,7 +225,6 @@ impl I18n {
             "profiler.probe.add_login_actions"
         })
         .replace("{{edit}}", &self.t("sessionManager.edit_properties.title"))
-        .replace("{{section}}", &self.t("ssh.form.terminal_options"))
         .replace("{{actions}}", &self.t("ssh.login_actions.title"))
     }
 }

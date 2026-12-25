@@ -1,5 +1,7 @@
 {
   "terminal": {
+    "function_key_confirm": "Enviar a sequência definida pelo programa para esta tecla de função? Ela pode executar comandos imediatamente.",
+    "function_key_send": "Enviar uma vez",
     "demo_shell_welcome": "Terminal de demonstração no navegador. Digite help para listar os comandos.",
     "ssh_latency": {
       "measured": "Tempo de ida e volta SSH: {{millis}} ms, incluindo rede e resposta do servidor. Atualizado há {{seconds}} s.",
@@ -751,7 +753,11 @@
       "section_rules": "Regras",
       "timestamps": "Carimbo de hora por linha",
       "long_line": "Modo linha longa",
-      "back": "Voltar"
+      "back": "Voltar",
+      "emulation_submenu": "Modo do terminal",
+      "emulation_live_section": "Emulação local (imediata)",
+      "term_reconnect_section": "TERM (na próxima reconexão)",
+      "term_reconnect_apply": "Reconectar para aplicar TERM"
     },
     "encoding_hint": {
       "detected": "Saída não UTF-8 detectada"

@@ -32,6 +32,9 @@
       "connect_group": "Connect Group",
       "confirm_delete_group": "Delete group \"{{name}}\"? Saved connections in this group and its nested groups will be moved to Ungrouped."
     },
+    "sort": {
+      "custom": "Custom Order"
+    },
     "table": {
       "name": "Name",
       "host": "Host",

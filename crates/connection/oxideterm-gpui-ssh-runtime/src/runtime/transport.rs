@@ -245,12 +245,20 @@ impl WorkspaceRuntimeEntity {
                 progress: None,
                 observer_cleanup: None,
                 discovery_restore,
+                interactive_proxy_step: false,
                 id: attempt_id,
                 connection_id,
                 abort_handle: task.abort_handle(),
             },
         );
         Ok(())
+    }
+
+    /// The interactive chain queues its terminal only after the final hop is bound.
+    pub fn mark_interactive_proxy_step(&mut self, node_id: &NodeId) {
+        if let Some(attempt) = self.node_transport_attempts.get_mut(node_id) {
+            attempt.interactive_proxy_step = true;
+        }
     }
 
     /// Once a workspace action joins a pending MCP login, the runtime owns it

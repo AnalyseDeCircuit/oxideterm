@@ -2,7 +2,9 @@ use super::*;
 use crate::workspace::{
     ime::WorkspaceImeTarget, settings_mono_font_family, settings_ui_font_family,
 };
-use oxideterm_gpui_forwards::{ForwardsFrame, ForwardsRequest};
+use oxideterm_gpui_forwards::{
+    ForwardsFrame, ForwardsRequest, PortDetectionViewState, PortScanBlock,
+};
 use oxideterm_gpui_ui::typography::tauri_cjk_ui_font_family;
 use std::rc::Rc;
 
@@ -141,10 +143,15 @@ impl WorkspaceApp {
         let node_id = forwarding.node_for_tab(tab)?;
         let node = self.ssh_nodes.get(&node_id);
         let settings = self.settings_store.settings();
-        let mut ports = forwarding
-            .port_detection_state(&node_id)
-            .unwrap_or_default();
-        ports.scan_unavailable = self.port_scan_unavailable(&node_id);
+        let ports = match self.port_scan_unavailable(&node_id) {
+            Some(reason) => PortDetectionViewState {
+                scan_unavailable: Some(reason),
+                ..Default::default()
+            },
+            None => forwarding
+                .port_detection_state(&node_id)
+                .unwrap_or_default(),
+        };
         Some(ForwardsFrame {
             tab_id: tab,
             node_ready: node.is_some_and(|node| node.readiness == NodeReadiness::Ready),
@@ -207,7 +214,18 @@ impl WorkspaceApp {
                     forwarding.refresh_runtime_snapshot(&node, cx)
                 });
             }
-            ForwardsRequest::ScanPorts => self.start_port_scan(node, true, cx),
+            ForwardsRequest::ScanPorts => {
+                // Only the retry button may restart system identification on an available channel.
+                if self.port_scan_unavailable(&node) == Some(PortScanBlock::SystemDetectionFailed)
+                    && let Some(id) = self.node_router.connection_id_for_node(&node)
+                {
+                    self.ssh_registry.retry_remote_env_detection(&id);
+                    self.forwarding
+                        .update(cx, |view, cx| view.notify_node(&node, cx));
+                } else {
+                    self.start_port_scan(node, true, cx);
+                }
+            }
             ForwardsRequest::DismissPort(port) => self.forwarding.update(cx, |forwarding, cx| {
                 forwarding.dismiss_detected_port(&node, port, cx)
             }),

@@ -264,10 +264,12 @@ impl IdeSurface {
                     )
                     .children(self.render_ssh_startup_details(_cx));
             } else if let Some(key) = Self::pending_ssh_access(self.access_connection().as_ref()) {
+                let message = self.labels.i18n.t(key);
                 choices = choices.child(
                     div()
+                        .debug_selector(|| message.clone())
                         .text_color(rgb(self.tokens.ui.text_muted))
-                        .child(self.labels.i18n.t(key)),
+                        .child(message),
                 );
             }
             if let Some(error) = &self.last_error

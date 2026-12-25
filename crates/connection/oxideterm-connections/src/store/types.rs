@@ -262,9 +262,43 @@ impl ConnectionTerminalBellPolicy {
     }
 }
 
+pub const DEFAULT_TERMINAL_TYPE: &str = "xterm-256color";
+
+/// Validates an out-of-band TERM name sent during SSH, Telnet, Local, Container, or ET setup.
+pub fn is_valid_terminal_type(term: &str) -> bool {
+    !term.is_empty()
+        && term.len() <= 128
+        && term
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"+._-".contains(&b))
+}
+
+/// Trims and validates a TERM name, returning None for empty or invalid values.
+pub fn normalize_terminal_type(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    is_valid_terminal_type(trimmed).then(|| trimmed.to_owned())
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ConnectionTerminalEmulationMode {
+    Xterm,
+    Vt320,
+    Vt220,
+    Vt100,
+    Vt52,
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionTerminalOptions {
+    /// Out-of-band TERM name requested when starting SSH, Local, Telnet, Container, or ET sessions.
+    /// For SSH profiles, the canonical serialized field remains `ConnectionOptions::term_type`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub term_type: Option<String>,
+    /// Local DEC/xterm emulation profile applied to the terminal state machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emulation_mode: Option<ConnectionTerminalEmulationMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encoding: Option<ConnectionTerminalEncoding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -287,15 +321,33 @@ pub struct ConnectionTerminalOptions {
     pub bell_policy: ConnectionTerminalBellPolicy,
 }
 
+impl ConnectionOptions {
+    pub fn ssh_terminal(&self) -> ConnectionTerminalOptions {
+        let mut terminal = self.terminal.clone();
+        if terminal.term_type.is_none() {
+            terminal.term_type.clone_from(&self.term_type);
+        }
+        terminal
+    }
+}
+
 impl ConnectionTerminalOptions {
     pub fn inherits_application_defaults(&self) -> bool {
-        self.encoding.is_none()
+        self.term_type
+            .as_deref()
+            .is_none_or(|value| value.trim().is_empty())
+            && self.emulation_mode.is_none()
+            && self.encoding.is_none()
             && self.backspace_sequence.is_none()
             && self.delete_sequence.is_none()
             && self.semantic_scheme.is_none()
             && self.highlight_rule_set.is_none()
             && self.session_log_policy == ConnectionTerminalSessionLogPolicy::Inherit
             && self.bell_policy == ConnectionTerminalBellPolicy::Inherit
+    }
+
+    pub fn normalize(&mut self) {
+        self.term_type = normalize_terminal_type(self.term_type.as_deref());
     }
 }
 
@@ -544,6 +596,9 @@ pub struct ConnectionOptions {
     /// Local command that must succeed before this profile opens a transport.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pre_connect_command: Option<String>,
+    /// Suppresses the hidden post-connect OS, shell, and home environment probe.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub disable_remote_env_detection: bool,
     /// Terminal protocol behavior is host-specific; absent values inherit the
     /// application defaults so existing saved connections remain compatible.
     #[serde(
@@ -1090,6 +1145,10 @@ fn is_default_ssh_connect_timeout_seconds(value: &u64) -> bool {
 }
 
 impl SavedConnection {
+    pub fn profile_revision(&self) -> DateTime<Utc> {
+        self.updated_at.unwrap_or(self.created_at)
+    }
+
     pub fn touch(&mut self) {
         let now = Utc::now();
         self.last_used_at = Some(now);
@@ -1353,6 +1412,11 @@ pub struct LocalTerminalProfile {
     /// Local command that must succeed before the PTY starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pre_connect_command: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "ConnectionTerminalOptions::inherits_application_defaults"
+    )]
+    pub terminal: ConnectionTerminalOptions,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1370,6 +1434,7 @@ pub struct SaveLocalTerminalProfileRequest {
     pub shell_id: Option<String>,
     pub cwd: Option<String>,
     pub pre_connect_command: Option<String>,
+    pub terminal: ConnectionTerminalOptions,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -3000,6 +3065,7 @@ pub struct SaveConnectionRequest<Sftp = bool> {
     pub post_connect_command: Option<String>,
     pub default_project_directory: Option<String>,
     pub pre_connect_command: Option<String>,
+    pub disable_remote_env_detection: bool,
     pub terminal: ConnectionTerminalOptions,
 }
 

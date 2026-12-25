@@ -32,6 +32,9 @@
       "connect_group": "连接分组",
       "confirm_delete_group": "删除分组 \"{{name}}\"？此分组及其嵌套分组中的已保存连接将移至未分组。"
     },
+    "sort": {
+      "custom": "自定义顺序"
+    },
     "table": {
       "name": "名称",
       "host": "主机",

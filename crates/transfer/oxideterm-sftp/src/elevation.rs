@@ -4,6 +4,7 @@
 use zeroize::Zeroizing;
 
 pub const DEFAULT_SUDO_USER: &str = "root";
+const MAX_SERVER_PATH_BYTES: usize = 256;
 pub const STANDARD_SFTP_SERVER_PATHS: &[&str] = &[
     "/usr/lib/openssh/sftp-server",
     "/usr/libexec/openssh/sftp-server",
@@ -74,7 +75,7 @@ pub fn validate_sudo_user(user: &str) -> Result<String, SftpElevationError> {
 
 pub fn validate_sftp_server_path(path: &str) -> Result<String, SftpElevationError> {
     let path = path.trim();
-    if !(2..=256).contains(&path.len())
+    if !(2..=MAX_SERVER_PATH_BYTES).contains(&path.len())
         || !path.starts_with('/')
         || path.split('/').any(|part| part == "..")
         || !path
@@ -192,9 +193,97 @@ mod native {
         pub info: SftpElevationInfo,
     }
 
+    // The automatic probe emits one newline-terminated path. A subsystem
+    // may name a wrapper or interpreter; only accept those by explicit choice.
+    pub(super) fn parse_server_probe(stdout: &[u8]) -> Result<String, Failure> {
+        let invalid = || Failure::InvalidServerPath("unexpected SFTP server probe result".into());
+        let output = std::str::from_utf8(stdout).map_err(|_| invalid())?;
+        if output.trim().is_empty() {
+            return Err(Failure::InternalSftpOnly);
+        }
+        let line = output.strip_suffix('\n').ok_or_else(invalid)?;
+        let path = line.strip_suffix('\r').unwrap_or(line);
+        if path == "internal-sftp" {
+            return Err(Failure::InternalSftpOnly);
+        }
+        if path != path.trim() || !path.ends_with("/sftp-server") {
+            return Err(invalid());
+        }
+        validate_sftp_server_path(path)
+    }
+
     // Never propagate remote text or the exec request into diagnostics.
     fn transport(operation: &str) -> Failure {
         Failure::Transport(operation.into())
+    }
+
+    fn quote_script(script: &str) -> String {
+        let mut result = String::from("'");
+        for ch in script.chars() {
+            match ch {
+                '\'' => result.push_str(r"'\''"),
+                '\\' => result.push_str(r"'\\'"),
+                _ => result.push(ch),
+            }
+        }
+        result.push('\'');
+        result
+    }
+
+    fn build_probe_sftp_server_path_command() -> String {
+        let mut command = String::new();
+        for path in STANDARD_SFTP_SERVER_PATHS {
+            command.push_str(&format!(
+                "[ -x {path} ] && printf '%s\\n' {path} && exit 0; "
+            ));
+        }
+        command.push_str("command -v sftp-server 2>/dev/null && exit 0;");
+
+        let sh_script = r#"
+        extract_path() {
+            awk 'tolower($1) == "subsystem" && $2 == "sftp" {
+                p = $3
+                if (p ~ /^"[^"]+"$/)
+                    p = substr(p, 2, length(p) - 2)
+                if (p ~ /^\/[^"[:space:]]+$/) {
+                    print p
+                    exit
+                }
+            }'
+        }
+
+        check_path() {
+            [ -f "$1" ] && [ -x "$1" ] || return 1
+            printf '%s\n' "$1"
+        }
+
+        for daemon in "$(command -v sshd 2>/dev/null)" \
+            /usr/sbin/sshd \
+            /usr/local/sbin/sshd \
+            /run/current-system/sw/bin/sshd \
+            /run/current-system/sw/sbin/sshd
+        do
+            [ -x "$daemon" ] || continue
+
+            if conf=$("$daemon" -G -f /etc/ssh/sshd_config 2>/dev/null) ||
+               conf=$("$daemon" -T -f /etc/ssh/sshd_config 2>/dev/null)
+            then
+                path=$(printf '%s\n' "$conf" | extract_path)
+                check_path "$path" && exit 0
+                exit 1
+            fi
+        done
+
+        path=$(extract_path 2>/dev/null < /etc/ssh/sshd_config)
+        check_path "$path" && exit 0
+
+        exit 1
+        "#
+        .trim();
+
+        command.push_str(sh_script);
+
+        format!("/bin/sh -c {}", quote_script(&command))
     }
 
     pub async fn probe_sftp_server_path<O: SftpExecChannelOpener>(
@@ -202,13 +291,8 @@ mod native {
         timeout: Duration,
     ) -> Result<String, Failure> {
         tokio::time::timeout(timeout, async {
-            let mut command = String::new();
-            for path in STANDARD_SFTP_SERVER_PATHS {
-                command.push_str(&format!(
-                    "[ -x {path} ] && printf '%s\\n' {path} && exit 0; "
-                ));
-            }
-            command.push_str("command -v sftp-server 2>/dev/null");
+            let command = build_probe_sftp_server_path_command();
+
             let mut channel = opener
                 .open_exec_channel()
                 .await
@@ -218,30 +302,35 @@ mod native {
                 .await
                 .map_err(|_| transport("execute server probe"))?;
             let mut stdout = Vec::new();
-            const LIMIT: usize = 4096;
+            const LIMIT: usize = MAX_SERVER_PATH_BYTES + 2; // Optional CR and final LF.
+            let mut failed = false;
             while let Some(msg) = channel.wait().await {
                 match msg {
                     ChannelMsg::Data { data } => {
-                        stdout.extend_from_slice(&data[..data.len().min(LIMIT - stdout.len())]);
-                        if stdout.len() == LIMIT {
-                            // Never execute a path truncated at the capture limit.
-                            stdout.truncate(stdout.iter().rposition(|&b| b == b'\n').unwrap_or(0));
+                        if data.len() > LIMIT - stdout.len() {
+                            failed = true;
                             break;
                         }
+                        stdout.extend_from_slice(&data);
                     }
-                    ChannelMsg::Eof
-                    | ChannelMsg::Close
-                    | ChannelMsg::ExitStatus { .. }
-                    | ChannelMsg::Failure => break,
+                    ChannelMsg::ExitStatus { exit_status } => {
+                        failed = exit_status != 0;
+                        break;
+                    }
+                    ChannelMsg::Failure | ChannelMsg::ExitSignal { .. } => {
+                        failed = true;
+                        break;
+                    }
+                    // SSH may deliver the command status after the stdout EOF.
+                    ChannelMsg::Close => break,
                     _ => {}
                 }
             }
             let _ = channel.close().await;
-            String::from_utf8_lossy(&stdout)
-                .lines()
-                .find(|line| !line.trim().is_empty())
-                .and_then(|line| validate_sftp_server_path(line).ok())
-                .ok_or(Failure::InternalSftpOnly)
+            if failed {
+                return Err(Failure::InternalSftpOnly);
+            }
+            parse_server_probe(&stdout)
         })
         .await
         .map_err(|_| Failure::Timeout)?
@@ -556,6 +645,43 @@ mod tests {
             assert!(
                 matches!(validate_sftp_server_path(path), Err(InvalidServerPath(_))),
                 "{path:?}"
+            );
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn automatic_elevation_accepts_only_one_complete_sftp_server_path() {
+        use native::parse_server_probe;
+
+        let nix = "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-openssh-10.6p1/libexec/sftp-server";
+        for (wire, expected) in [
+            (format!("{nix}\n"), nix),
+            (
+                "/usr/lib/openssh/sftp-server\r\n".into(),
+                "/usr/lib/openssh/sftp-server",
+            ),
+        ] {
+            assert_eq!(parse_server_probe(wire.as_bytes()).unwrap(), expected);
+        }
+        for missing in [b"".as_slice(), b"internal-sftp\n"] {
+            assert!(matches!(parse_server_probe(missing), Err(InternalSftpOnly)));
+        }
+        for wire in [
+            "/usr/bin/env\n",
+            "/opt/bin/custom-sftp-server\n",
+            "/usr/lib/sftp-server -l INFO\n",
+            "/opt/../bin/sftp-server\n",
+            "/opt/bin/sftp-server\n/usr/lib/sftp-server\n",
+            "/opt/bin/sftp-server",
+            "relative/sftp-server\n",
+        ] {
+            assert!(
+                matches!(
+                    parse_server_probe(wire.as_bytes()),
+                    Err(InvalidServerPath(_))
+                ),
+                "{wire:?}"
             );
         }
     }

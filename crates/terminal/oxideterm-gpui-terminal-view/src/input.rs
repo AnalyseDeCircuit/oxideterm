@@ -242,6 +242,19 @@ pub fn mouse_button_report(
     if let Some(button) = TerminalMouseButtonCode::from_button(button)
         && mode.intersects(TermMode::MOUSE_MODE)
     {
+        if mode.contains(TermMode::X10_MOUSE) {
+            return pressed
+                .then(|| {
+                    mouse_report(
+                        point,
+                        button,
+                        true,
+                        Default::default(),
+                        MouseFormat::from_mode(mode),
+                    )
+                })
+                .flatten();
+        }
         return mouse_report(
             point,
             button,
@@ -277,6 +290,9 @@ pub fn mouse_scroll_report(
     event: &ScrollEvent,
     mode: TermMode,
 ) -> Option<Vec<u8>> {
+    if mode.contains(TermMode::X10_MOUSE) {
+        return None;
+    }
     if mode.intersects(TermMode::MOUSE_MODE) {
         mouse_report(
             point,
@@ -475,6 +491,29 @@ pub fn application_keypad(key: &gpui::Keystroke, mode: TermMode) -> Option<&'sta
         #[cfg(not(target_os = "macos"))]
         None => return None,
     };
+    if mode.contains(TermMode::VT52) {
+        return Some(match pad {
+            "0" => "\x1b?p",
+            "1" => "\x1b?q",
+            "2" => "\x1b?r",
+            "3" => "\x1b?s",
+            "4" => "\x1b?t",
+            "5" => "\x1b?u",
+            "6" => "\x1b?v",
+            "7" => "\x1b?w",
+            "8" => "\x1b?x",
+            "9" => "\x1b?y",
+            "enter" => "\x1b?M",
+            "equal" => "\x1b?X",
+            "multiply" => "\x1b?j",
+            "add" => "\x1b?k",
+            "separator" => "\x1b?l",
+            "subtract" => "\x1b?m",
+            "decimal" => "\x1b?n",
+            "divide" => "\x1b?o",
+            _ => return None,
+        });
+    }
     Some(match pad {
         "0" => "\x1bOp",
         "1" => "\x1bOq",
@@ -533,6 +572,39 @@ pub(crate) fn key_escape_sequence(
         return None;
     }
 
+    if modifiers.is_none() {
+        if mode.contains(TermMode::LINE_FEED_NEW_LINE)
+            && (keystroke.key == "enter"
+                || (!mode.contains(TermMode::APP_KEYPAD)
+                    && matches!(
+                        keystroke.key.as_str(),
+                        "kp_enter" | "numpadenter" | "kpenter"
+                    )))
+        {
+            return Some(Cow::Borrowed("\r\n"));
+        }
+        if mode.contains(TermMode::BACKARROW)
+            && matches!(keystroke.key.as_str(), "backspace" | "back")
+        {
+            return Some(Cow::Borrowed("\x08"));
+        }
+        if mode.contains(TermMode::VT52) {
+            let code = match keystroke.key.as_str() {
+                "up" => Some("\x1bA"),
+                "down" => Some("\x1bB"),
+                "right" => Some("\x1bC"),
+                "left" => Some("\x1bD"),
+                "f1" => Some("\x1bP"),
+                "f2" => Some("\x1bQ"),
+                "f3" => Some("\x1bR"),
+                "f4" => Some("\x1bS"),
+                _ => application_keypad(keystroke, *mode),
+            };
+            if let Some(code) = code {
+                return Some(Cow::Borrowed(code));
+            }
+        }
+    }
     if let Some(sequence) = application_keypad(keystroke, *mode) {
         return Some(Cow::Borrowed(sequence));
     }
@@ -715,15 +787,37 @@ fn modify_other_keys_sequence(
     Some(Cow::Owned(format!("\x1b[27;{modifier};{code}~")))
 }
 
+pub fn legacy_keys(
+    backspace: TerminalBackspaceSequence,
+    delete: TerminalDeleteSequence,
+) -> oxideterm_terminal_emulator::LegacyKeys {
+    oxideterm_terminal_emulator::LegacyKeys {
+        backspace: backspace_code(backspace),
+        delete: delete_code(delete),
+    }
+}
+
+fn backspace_code(key: TerminalBackspaceSequence) -> &'static str {
+    match key {
+        TerminalBackspaceSequence::Delete => "\x7f",
+        TerminalBackspaceSequence::ControlH => "\x08",
+    }
+}
+
+fn delete_code(key: TerminalDeleteSequence) -> &'static str {
+    match key {
+        TerminalDeleteSequence::Csi3Tilde => "\x1b[3~",
+        TerminalDeleteSequence::Delete => "\x7f",
+        TerminalDeleteSequence::ControlH => "\x08",
+    }
+}
+
 fn basic_key_sequence(
     key: &str,
     modifiers: TerminalKeyModifiers,
     backspace_sequence: TerminalBackspaceSequence,
 ) -> Option<Cow<'static, str>> {
-    let configured_backspace = match backspace_sequence {
-        TerminalBackspaceSequence::Delete => "\x7f",
-        TerminalBackspaceSequence::ControlH => "\x08",
-    };
+    let configured_backspace = backspace_code(backspace_sequence);
     match key {
         "tab" if modifiers.is_none() => Some(Cow::Borrowed("\x09")),
         "tab" if modifiers.is_shift_only() => Some(Cow::Borrowed("\x1b[Z")),
@@ -779,11 +873,7 @@ fn editing_key_sequence(
     }
 
     if key == "delete" {
-        return Some(Cow::Borrowed(match delete_sequence {
-            TerminalDeleteSequence::Csi3Tilde => "\x1b[3~",
-            TerminalDeleteSequence::Delete => "\x7f",
-            TerminalDeleteSequence::ControlH => "\x08",
-        }));
+        return Some(Cow::Borrowed(delete_code(delete_sequence)));
     }
 
     csi_tilde_number(key).map(|number| Cow::Owned(format!("\x1b[{}~", number)))

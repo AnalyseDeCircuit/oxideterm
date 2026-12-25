@@ -169,18 +169,6 @@ impl DesktopHost {
 }
 
 impl HostToolsEntity {
-    pub(crate) fn prepare_tool_environment(&self) {
-        if self.visibility.sidebar_is_visible()
-            && !self.waiting_for_transport()
-            && let HostBackend::Desktop(host) = &self.backend
-            && let Some(id) = self.selected_connection_id()
-            && id != LOCAL_HOST_CONNECTION_ID
-            && host.connection_allows_host_tools(id)
-        {
-            host.registry.ensure_remote_env_detection(id);
-        }
-    }
-
     pub(super) fn update_snapshot_timeouts(&self) {
         if let HostBackend::Desktop(host) = &self.backend {
             for (&tool, shell) in host.snapshot_shells.borrow().iter() {

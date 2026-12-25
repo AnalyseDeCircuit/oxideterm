@@ -66,6 +66,8 @@ pub struct TerminalParser {
     ansi: Processor,
     visibility: crate::stream::Visibility,
     shell: ShellState,
+    shell_utf8: u8,
+    recording: state::Recording,
 }
 
 impl TerminalParser {
@@ -92,6 +94,7 @@ impl TerminalParser {
     #[inline]
     pub fn advance<T: EventListener>(&mut self, term: &mut Term<T>, bytes: &[u8]) {
         self.ansi.advance(term, bytes);
+        term.update_indicator();
     }
 
     /// Display-only hosts consume the same frame boundaries without running
@@ -104,6 +107,7 @@ impl TerminalParser {
         } else {
             self.ansi.advance_inner(term, input.bytes, input.valid, &mut ());
         }
+        term.update_indicator();
     }
 
     fn advance_observed<T: EventListener>(
@@ -117,6 +121,7 @@ impl TerminalParser {
         } else {
             self.ansi.advance_inner(term, input.bytes, input.valid, observer);
         }
+        term.update_indicator();
     }
 
     /// Only plain, committed records can bypass the prompt observer. The
@@ -152,6 +157,63 @@ impl TerminalParser {
         mut recordable: Option<&mut Vec<u8>>,
         observer: &mut dyn TextObserver,
         emit: &mut impl FnMut(&Term<T>, ShellEvent<'_>),
+    ) -> bool {
+        // Normalize bare OSC/ST before shell routing, not after recording.
+        // A validated UTF-8 chunk cannot contain an unpaired continuation.
+        let bytes = input.bytes;
+        if !input.flush && !bytes.is_empty() && input.valid.is_none() {
+            use crate::stream::utf8_tail_pending;
+            let pending = self.shell_utf8;
+            self.shell_utf8 = utf8_tail_pending(bytes, pending);
+            let mut start = 0;
+            let mut changed = false;
+            for i in memchr::memchr2_iter(0x9d, 0x9c, bytes) {
+                if utf8_tail_pending(&bytes[..i], pending) != 0 {
+                    continue;
+                }
+                if start < i {
+                    changed |= self.shell_chunk(
+                        term,
+                        ShellInput::new(&bytes[start..i], None, None),
+                        recordable.as_deref_mut(),
+                        observer,
+                        emit,
+                    );
+                }
+                let esc = [27, bytes[i] - 64];
+                let wire = if crate::ansi::Handler::c1_controls(term) {
+                    &esc[..]
+                } else {
+                    &bytes[i..=i]
+                };
+                changed |= self.shell_chunk(
+                    term,
+                    ShellInput::new(wire, None, None),
+                    recordable.as_deref_mut(),
+                    observer,
+                    emit,
+                );
+                start = i + 1;
+            }
+            if start != 0 {
+                return changed
+                    | self.shell_chunk(
+                        term,
+                        ShellInput::new(&bytes[start..], None, None),
+                        recordable,
+                        observer,
+                        emit,
+                    );
+            }
+        } else if !bytes.is_empty() {
+            self.shell_utf8 = 0;
+        }
+        self.shell_chunk(term, input, recordable, observer, emit)
+    }
+
+    fn shell_chunk<T: EventListener>(
+        &mut self, term: &mut Term<T>, input: ShellInput<'_>, mut recordable: Option<&mut Vec<u8>>,
+        observer: &mut dyn TextObserver, emit: &mut impl FnMut(&Term<T>, ShellEvent<'_>),
     ) -> bool {
         if input.flush {
             self.advance_terminal_bytes(term, input, None, observer, emit);
@@ -201,6 +263,7 @@ impl TerminalParser {
                 if let Some(frame) = frame {
                     self.shell = ShellState::Idle;
                     match frame {
+                        CapturedOsc::Discard => (),
                         CapturedOsc::Complete { raw, payload_end } => {
                             self.dispatch_osc(term, &raw, &raw[2..payload_end], recordable.as_deref_mut(), observer, emit);
                         },
@@ -284,7 +347,7 @@ impl TerminalParser {
         emit: &mut impl FnMut(&Term<T>, ShellEvent<'_>),
     ) {
         if let Some(recordable) = recordable {
-            recordable.extend_from_slice(input.bytes);
+            self.recording.append(input.bytes, recordable);
         }
         let scrolled_out_before = term.primary_scrolled_out_lines();
         self.advance_observed(term, input, observer);
@@ -317,7 +380,7 @@ impl TerminalParser {
             recordable.extend_from_slice(raw);
         }
         let mut handled = false;
-        if !sensitive {
+        if !sensitive && !crate::ansi::Handler::vt52(term) {
             emit(
                 term,
                 ShellEvent::Osc {

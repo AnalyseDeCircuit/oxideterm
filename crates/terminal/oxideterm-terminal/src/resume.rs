@@ -9,7 +9,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{
-        LazyLock,
+        Arc, LazyLock,
         atomic::{AtomicU64, Ordering},
     },
     time::{SystemTime, UNIX_EPOCH},
@@ -39,7 +39,7 @@ pub(crate) struct Verifier {
     secret: Zeroizing<String>,
     owner: String,
     pub(crate) shell_pid: Option<u32>,
-    times: HashMap<u32, u64>,
+    times: HashMap<u32, (u64, Arc<AtomicU64>)>,
     current: Option<u32>,
 }
 
@@ -165,7 +165,7 @@ impl Verifier {
         if pid == 0
             || pid > i32::MAX as u32
             || now.abs_diff(time) > 60
-            || self.times.get(&pid).is_some_and(|last| *last > time)
+            || self.times.get(&pid).is_some_and(|(last, _)| *last > time)
             || (self.times.len() >= 128 && !self.times.contains_key(&pid))
         {
             return None;
@@ -180,16 +180,24 @@ impl Verifier {
                 return None;
             }
         }
-        self.times.insert(pid, time);
+        self.times.entry(pid).or_default().0 = time;
         if !clear {
             self.current = Some(pid);
         } else if self.current == Some(pid) {
             self.current = None;
         }
+        self.update(pid, (!clear).then(|| Zeroizing::new(body.to_owned())))
+    }
+
+    fn update(&self, pid: u32, body: Option<Zeroizing<String>>) -> Option<Update> {
+        let latest = self.times.get(&pid)?.1.clone();
+        let order = ORDER.fetch_add(1, Ordering::Relaxed);
+        latest.store(order, Ordering::Release);
         Some(Update {
-            order: ORDER.fetch_add(1, Ordering::Relaxed),
+            order,
+            latest,
             key: format!("{}:{}:{}", *SESSION, self.owner, pid),
-            body: (!clear).then(|| Zeroizing::new(body.to_owned())),
+            body,
         })
     }
 
@@ -211,15 +219,12 @@ impl Verifier {
             return None;
         }
         self.current = None;
-        Some(Update {
-            order: ORDER.fetch_add(1, Ordering::Relaxed),
-            key: format!("{}:{}:{}", *SESSION, self.owner, pid),
-            body: None,
-        })
+        self.update(pid, None)
     }
 }
 
 pub struct Update {
+    latest: Arc<AtomicU64>,
     order: u64,
     key: String,
     body: Option<Zeroizing<String>>,
@@ -229,20 +234,21 @@ impl Update {
     pub fn save(&self) -> anyhow::Result<()> {
         // Background writes may arrive out of order. A clear cannot delete another PTY's record.
         let mut last = WRITER.lock();
-        if self.order <= *last {
+        if self.order != self.latest.load(Ordering::Acquire) || self.order <= *last {
             return Ok(());
         }
         let store = store();
         if let Some(body) = &self.body {
             let bytes = Zeroizing::new(format!("{}\n{}", self.key, body.as_str()));
             store.store(SLOT, &bytes)?;
+            // Only a committed save supersedes saves from other owners.
+            *last = self.order;
         } else if store
             .get_preserving_multiline(SLOT)?
             .is_some_and(|s| s.lines().next() == Some(self.key.as_str()))
         {
             store.delete(SLOT)?;
         }
-        *last = self.order;
         Ok(())
     }
 }
@@ -266,7 +272,7 @@ impl Candidate {
     }
 }
 
-pub fn take_previous() -> anyhow::Result<Option<Candidate>> {
+pub fn take_previous(config: &crate::LocalPtyConfig) -> anyhow::Result<Option<Candidate>> {
     if !allowed() {
         return Ok(None);
     }
@@ -283,7 +289,20 @@ pub fn take_previous() -> anyhow::Result<Option<Candidate>> {
     }
     // Consume once, including on cancellation. Never retry a failed launch at startup.
     store.delete(SLOT)?;
-    Ok(candidate(body))
+    let shell = config.shell.clone().unwrap_or_else(crate::default_shell);
+    let env = crate::oxideterm_terminal_env(config, &shell);
+    let path = env.get("PATH").map(std::ffi::OsString::from).or_else(|| {
+        if config
+            .remove_env
+            .iter()
+            .any(|key| key.eq_ignore_ascii_case("PATH"))
+        {
+            None
+        } else {
+            std::env::var_os("PATH")
+        }
+    });
+    Ok(candidate(body, path.as_deref()))
 }
 
 #[cfg(test)]
@@ -305,14 +324,18 @@ mod tests {
         assert!(!valid("pid=1:time=2:argv=YQ==:need=future"));
         #[cfg(unix)]
         {
-            let plan = candidate("pid=1:time=2:argv=L2Jpbi9zaA==,YSBi,,JHg=").unwrap();
+            let plan = candidate("pid=1:time=2:argv=L2Jpbi9zaA==,YSBi,,JHg=", None).unwrap();
             assert_eq!(plan.command.program, Path::new("/bin/sh"));
             assert_eq!(plan.command.args.as_slice(), ["a b", "", "$x"]);
+            assert!(candidate("pid=1:time=2:argv=c2g=", None).is_none());
+            let plan =
+                candidate("pid=1:time=2:argv=c2g=", Some(std::ffi::OsStr::new("/bin"))).unwrap();
+            assert_eq!(plan.command.program, Path::new("/bin/sh"));
         }
     }
 }
 
-fn candidate(body: &str) -> Option<Candidate> {
+fn candidate(body: &str, path: Option<&std::ffi::OsStr>) -> Option<Candidate> {
     if !valid(body) {
         return None;
     }
@@ -323,7 +346,7 @@ fn candidate(body: &str) -> Option<Candidate> {
     let name = Zeroizing::new(args.remove(0));
     let mut program = PathBuf::from(name.as_str());
     if !program.is_absolute() {
-        program = std::env::split_paths(&std::env::var_os("PATH")?)
+        program = std::env::split_paths(path?)
             .filter(|dir| dir.is_absolute())
             .find_map(|dir| {
                 let p = dir.join(name.as_str());

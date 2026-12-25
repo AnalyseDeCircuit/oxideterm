@@ -69,7 +69,7 @@ impl WorkspaceSshNode {
             .map(|saved| {
                 let options = &saved.options;
                 (
-                    options.terminal.clone(),
+                    options.ssh_terminal(),
                     options.dedicated_new_terminal_connection,
                     options.ssh_channel_strategy,
                 )
@@ -192,7 +192,7 @@ pub fn prepare_saved_proxy_reuse(
             saved_tree_node_title(store, &metadata.origin, &metadata.username, &metadata.host)
         };
         if let Some(profile) = saved_tree_node_profile(store, &metadata.origin) {
-            node.terminal_options = profile.options.terminal.clone();
+            node.terminal_options = profile.options.ssh_terminal();
             node.dedicated_new_terminal_connection =
                 profile.options.dedicated_new_terminal_connection;
             node.ssh_channel_strategy = profile.options.ssh_channel_strategy;

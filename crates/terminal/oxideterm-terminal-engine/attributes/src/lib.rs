@@ -10,11 +10,39 @@ use core::str::FromStr;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
+/// Configurable legacy keys. Escape encodings negotiated with the application take precedence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LegacyKeys {
+    pub backspace: &'static str,
+    pub delete: &'static str,
+}
+impl Default for LegacyKeys {
+    fn default() -> Self {
+        Self {
+            backspace: "\x7f",
+            delete: "\x1b[3~",
+        }
+    }
+}
+
+/// A DEC soft glyph is local to a terminal, never installed in the host font system.
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct SoftGlyph {
+    pub width: u8,
+    pub height: u8,
+    pub rows: [u16; 16],
+}
+
 /// Coordinates of one cell inside an OSC 66 block. Text is shared across its rows.
 #[cfg(feature = "std")]
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct SizedCell {
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub raster: Option<std::sync::Arc<SoftGlyph>>,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub stretch: bool,
     pub text: std::sync::Arc<str>,
     pub x: u8,
     pub y: u8,
@@ -312,9 +340,16 @@ pub enum CharsetIndex {
     G3,
 }
 
+mod national;
+
 /// Standard or common character sets which can be designated as G0-G3.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum StandardCharset {
+    National(u8),
+    Latin1,
+    Supplemental,
+    Soft(u8),
+    British,
     #[default]
     Ascii,
     SpecialCharacterAndLineDrawing,
@@ -326,7 +361,36 @@ impl StandardCharset {
     #[inline]
     pub fn map(self, c: char) -> char {
         match self {
+            StandardCharset::National(code) => national::map(code, c),
+            StandardCharset::Soft(_) => c,
+            StandardCharset::Latin1 | StandardCharset::Supplemental
+                if (' '..='\u{7f}').contains(&c) =>
+            {
+                if self == StandardCharset::Supplemental {
+                    match c {
+                        'W' => return 'Œ',
+                        'w' => return 'œ',
+                        ']' => return 'Ÿ',
+                        '}' => return 'ÿ',
+                        '(' => return '¤',
+                        '$' | '&' | ','..='/' | '4' | '8' | '>' | 'P' | '^' | 'p' | '~' => {
+                            return '�';
+                        }
+                        ' ' | '\u{7f}' => return c,
+                        _ => (),
+                    }
+                }
+                char::from(c as u8 + 128)
+            }
+            StandardCharset::Latin1 | StandardCharset::Supplemental => c,
             StandardCharset::Ascii => c,
+            StandardCharset::British => {
+                if c == '#' {
+                    '£'
+                } else {
+                    c
+                }
+            }
             StandardCharset::SpecialCharacterAndLineDrawing => match c {
                 '_' => ' ',
                 '`' => '◆',

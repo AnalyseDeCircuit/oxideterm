@@ -152,6 +152,7 @@ pub(crate) struct TmuxDisplay {
     // Pane emulators resolve colors from the owning session's palette for rendering and replies.
     palette: RwLock<TerminalPalette>,
     unicode_width_policy: RwLock<oxideterm_terminal_engine::screen::UnicodeWidthPolicy>,
+    legacy_keys: RwLock<oxideterm_terminal_engine::attributes::LegacyKeys>,
     snapshot_cache: Mutex<HashMap<PaneId, TerminalSnapshot>>,
     external_replies: Mutex<VecDeque<ExternalReply>>,
     written_replies: Mutex<VecDeque<ReplyTag>>,
@@ -164,6 +165,16 @@ pub(crate) enum ReplyTag {
 }
 
 impl TmuxDisplay {
+    pub(crate) fn set_legacy_keys(&self, keys: oxideterm_terminal_engine::attributes::LegacyKeys) {
+        *self.legacy_keys.write().unwrap_or_else(|p| p.into_inner()) = keys;
+        let state = self.state.read().unwrap_or_else(|p| p.into_inner());
+        for pane in state.panes.values() {
+            pane.term.lock().set_legacy_keys(keys);
+        }
+        if let Some(term) = &state.term {
+            term.lock().set_legacy_keys(keys);
+        }
+    }
     pub(crate) fn palette(&self) -> TerminalPalette {
         *self
             .palette
@@ -967,6 +978,7 @@ pub(crate) struct TmuxController {
     pending_queries: VecDeque<BootstrapQuery>,
     active_reply: Option<BootstrapReply>,
     size: TerminalSize,
+    measured: Option<crate::TerminalResize>,
     encoding: TerminalEncoding,
     scrollback_lines: usize,
     graphics_options: GraphicsOptions,
@@ -1023,6 +1035,7 @@ impl TmuxController {
             pending_queries: VecDeque::new(),
             active_reply: None,
             size,
+            measured: None,
             encoding,
             scrollback_lines,
             graphics_options,
@@ -1106,8 +1119,29 @@ impl TmuxController {
         }
     }
 
-    pub(crate) fn resize(&mut self, size: TerminalSize) {
+    pub(crate) fn resize(
+        &mut self,
+        size: TerminalSize,
+        measured: Option<crate::TerminalResize>,
+    ) -> TmuxAdvance {
         self.size = size;
+        self.measured = measured;
+        let mut outcome = TmuxAdvance::new();
+        // A DPI change need not produce a tmux layout notification. Reply to
+        // each pane's own PTY, never through the currently focused pane.
+        let panes: Vec<_> = self.panes.keys().copied().collect();
+        for id in panes {
+            if let Some(pane) = self.panes.get(&id) {
+                let mut term = pane.term.lock();
+                let (cols, rows) = (term.columns(), term.screen_lines());
+                term.resize_with_area(
+                    TerminalSize { cols, rows, ..size },
+                    measured.and_then(|r| r.area_for(cols, rows)),
+                );
+            }
+            self.drain_pane_events(id, self.active_pane == Some(id), &mut outcome);
+        }
+        self.with_replies(outcome)
     }
 
     fn enter(&mut self, outcome: &mut TmuxAdvance) {
@@ -1625,6 +1659,9 @@ impl TmuxController {
         let mut pane_inputs = Vec::new();
         while let Ok(event) = pane_state.events.try_recv() {
             match event {
+                AlacEvent::PtyWriteC1(bytes) => {
+                    pane_inputs.extend(pane_reply_commands(pane, &bytes))
+                }
                 AlacEvent::PtyWrite(text) => {
                     pane_inputs.extend(pane_reply_commands(pane, text.as_bytes()));
                 }
@@ -1741,12 +1778,16 @@ impl TmuxController {
             };
             let mut config = interactive_terminal_config(scrollback_lines);
             config.unicode_width_policy = unicode_width_policy;
+            let mut term = Term::new(config, &size, pane_listener.clone());
+            term.set_legacy_keys(
+                *self
+                    .display
+                    .legacy_keys
+                    .read()
+                    .unwrap_or_else(|p| p.into_inner()),
+            );
             TmuxPane {
-                term: Arc::new(FairMutex::new(Term::new(
-                    config,
-                    &size,
-                    pane_listener.clone(),
-                ))),
+                term: Arc::new(FairMutex::new(term)),
                 listener: pane_listener,
                 events: pane_events,
                 decoder: TerminalOutputDecoder::new(encoding),
@@ -1764,9 +1805,10 @@ impl TmuxController {
             cell_height,
         };
         let mut term = pane_state.term.lock();
-        if term.columns() != size.cols || term.screen_lines() != size.rows {
-            term.resize(size);
-        }
+        term.resize_with_area(
+            size,
+            self.measured.and_then(|r| r.area_for(size.cols, size.rows)),
+        );
         // Layout-only changes never initiate a wire request. Apply all changes
         // under one placement lock so the snapshot sees a single pane update.
         if let Some(changes) = pane_state.engine.grid_changes() {

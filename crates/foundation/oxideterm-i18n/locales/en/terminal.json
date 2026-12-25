@@ -1,5 +1,7 @@
 {
   "terminal": {
+    "function_key_confirm": "Send the program’s definition for this function key? It may run commands immediately.",
+    "function_key_send": "Send once",
     "demo_shell_welcome": "Browser demo shell. Type help to list commands.",
     "ssh_latency": {
       "measured": "SSH round-trip time: {{millis}} ms, including network and server response. Updated {{seconds}} s ago.",
@@ -751,7 +753,11 @@
       "section_rules": "Rules",
       "timestamps": "Line timestamps",
       "long_line": "Long-line view",
-      "back": "Back"
+      "back": "Back",
+      "emulation_submenu": "Terminal mode",
+      "emulation_live_section": "Local emulation (live)",
+      "term_reconnect_section": "TERM (next reconnect)",
+      "term_reconnect_apply": "Reconnect to apply TERM"
     },
     "encoding_hint": {
       "detected": "Non-UTF-8 output detected"

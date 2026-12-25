@@ -758,10 +758,6 @@ impl AiWorkspaceEntity {
         self.chat_ui.editing_message_draft.pop().is_some()
     }
 
-    pub fn push_message_edit_newline(&mut self) {
-        self.chat_ui.editing_message_draft.push('\n');
-    }
-
     pub fn blur_message_edit(&mut self) {
         self.chat_ui.editing_message_focused = false;
     }

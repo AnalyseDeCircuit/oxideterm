@@ -32,6 +32,9 @@
       "connect_group": "連線分組",
       "confirm_delete_group": "刪除群組 \"{{name}}\"？此群組及其巢狀群組中的已儲存連線將移至未分組。"
     },
+    "sort": {
+      "custom": "自訂順序"
+    },
     "table": {
       "name": "名稱",
       "host": "主機",

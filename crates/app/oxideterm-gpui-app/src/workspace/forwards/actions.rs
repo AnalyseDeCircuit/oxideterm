@@ -1,6 +1,6 @@
 use super::*;
 use crate::workspace::ConfirmKeyboardAction;
-use oxideterm_gpui_forwards::ForwardsInputKey;
+use oxideterm_gpui_forwards::{ForwardsInputKey, PortScanBlock};
 use oxideterm_gpui_ui::motion::{self, MotionDuration};
 
 impl WorkspaceApp {
@@ -342,19 +342,13 @@ impl WorkspaceApp {
         }
     }
 
-    pub(super) fn port_scan_unavailable(&self, node_id: &NodeId) -> Option<&'static str> {
+    pub(super) fn port_scan_unavailable(&self, node_id: &NodeId) -> Option<PortScanBlock> {
         let handle = self
             .node_router
             .resolve_connection_now(node_id)
             .ok()?
             .handle;
-        if handle.command_channel_state().blocked() {
-            Some("terminal.shell_ide.ssh_probe_failed")
-        } else if handle.remote_env_diagnostics().is_some() {
-            Some("profiler.panel.system_unavailable")
-        } else {
-            None
-        }
+        PortScanBlock::for_connection(&handle)
     }
 
     pub(in crate::workspace) fn refresh_port_scan_availability(
@@ -368,6 +362,14 @@ impl WorkspaceApp {
             }
             if self.port_scan_unavailable(&node).is_some() {
                 self.forwarding_service.registry().stop_port_profiler(id);
+            } else if self.forwards_node_has_visible_tab(&node, cx)
+                && self
+                    .forwarding
+                    .read(cx)
+                    .port_scan_due(&node, FORWARDS_PORT_SCAN_INTERVAL)
+            {
+                self.start_port_scan(node, false, cx);
+                continue;
             }
             self.forwarding
                 .update(cx, |view, cx| view.notify_node(&node, cx));

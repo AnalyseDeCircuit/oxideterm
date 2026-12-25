@@ -600,6 +600,11 @@ impl NodeRuntimeStore {
         self.node_ref(node_id)?.config.discovery_origin.clone()
     }
 
+    pub fn remote_env_detection_enabled(&self, node_id: &NodeId) -> bool {
+        self.node_ref(node_id)
+            .is_some_and(|node| !node.config.disable_remote_env_detection)
+    }
+
     pub fn ssh_tools(&self, node_id: &NodeId) -> Option<oxideterm_connections::ConnectionSshTools> {
         Some(self.node_ref(node_id)?.config.ssh_tools)
     }

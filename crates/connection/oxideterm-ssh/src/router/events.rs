@@ -378,10 +378,10 @@ fn node_event_requires_reliable_delivery(event: &NodeStateEvent) -> bool {
         // Shared SFTP changes grant or revoke capability authority, so they
         // must not be coalesced away while the UI event consumer is suspended.
         NodeStateEvent::SharedSftpSessionChanged { .. } => true,
+        // An open picker waits for the final verdict; no periodic update will replace it.
         NodeStateEvent::CommandChannelChanged { .. }
-        | NodeStateEvent::RemoteEnvironmentReady { .. }
-        | NodeStateEvent::SftpReady { .. }
-        | NodeStateEvent::TerminalEndpointChanged { .. } => false,
+        | NodeStateEvent::RemoteEnvironmentReady { .. } => true,
+        NodeStateEvent::SftpReady { .. } | NodeStateEvent::TerminalEndpointChanged { .. } => false,
     }
 }
 
@@ -431,6 +431,23 @@ mod mailbox_tests {
         drop(subscription);
         emitter.emit_connection_state_changed_for_test("node-a", NodeReadiness::Error);
         assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn probe_notifications_survive_an_unrelated_update_in_a_full_mailbox() {
+        let emitter = NodeEventEmitter::new();
+        let (_subscription, receiver) = emitter.subscribe_bounded(1);
+        let channel = NodeStateEvent::CommandChannelChanged {
+            connection_id: "first".into(),
+        };
+        let environment = NodeStateEvent::RemoteEnvironmentReady {
+            connection_id: "first".into(),
+        };
+        emitter.emit(channel.clone());
+        emitter.emit(environment.clone());
+        emitter.emit_connection_state_changed_for_test("other", NodeReadiness::Ready);
+        assert_eq!(receiver.try_recv().unwrap(), channel);
+        assert_eq!(receiver.try_recv().unwrap(), environment);
     }
 
     #[test]

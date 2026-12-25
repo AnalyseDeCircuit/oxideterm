@@ -1,5 +1,7 @@
 {
   "terminal": {
+    "function_key_confirm": "Die vom Programm für diese Funktionstaste festgelegte Eingabe senden? Befehle können sofort ausgeführt werden.",
+    "function_key_send": "Einmal senden",
     "demo_shell_welcome": "Demo-Shell im Browser. Mit help werden die Befehle angezeigt.",
     "ssh_latency": {
       "measured": "SSH-Rundlaufzeit: {{millis}} ms, einschließlich Netzwerk und Serverantwort. Vor {{seconds}} s aktualisiert.",
@@ -751,7 +753,11 @@
       "section_rules": "Regeln",
       "timestamps": "Zeilenzeitstempel",
       "long_line": "Langzeilenansicht",
-      "back": "Zurück"
+      "back": "Zurück",
+      "emulation_submenu": "Terminalmodus",
+      "emulation_live_section": "Lokale Emulation (sofort)",
+      "term_reconnect_section": "TERM (beim nächsten Verbinden)",
+      "term_reconnect_apply": "Neu verbinden, um TERM anzuwenden"
     },
     "encoding_hint": {
       "detected": "Nicht-UTF-8-Ausgabe erkannt"

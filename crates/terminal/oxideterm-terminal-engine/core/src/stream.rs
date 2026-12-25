@@ -2,6 +2,26 @@
 
 use crate::parser::{ByteParser, EventSink};
 
+/// Distinguish a C1 introducer or ST from the continuation of a split scalar.
+pub fn utf8_tail_pending(bytes: &[u8], pending: u8) -> u8 {
+    let start = bytes.len().saturating_sub(4);
+    let mut left = if start == 0 { pending } else { 0 };
+    for byte in &bytes[start..] {
+        left = match *byte {
+            0x80..=0xbf => left.saturating_sub(1),
+            0xc2..=0xdf => 1,
+            0xe0..=0xef => 2,
+            0xf0..=0xf4 => 3,
+            _ => 0,
+        };
+    }
+    left
+}
+
+pub fn raw_st(bytes: &[u8], pending: u8) -> Option<usize> {
+    memchr::memchr_iter(0x9c, bytes).find(|&i| utf8_tail_pending(&bytes[..i], pending) == 0)
+}
+
 /// Only committed display input reaches this sink. Borrowed spans never
 /// include OSC, APC, DCS, escape parameters or screen-generated replies.
 pub trait TextObserver {
@@ -74,7 +94,7 @@ impl<'a> Verbatim<'a> {
     /// graphics and synchronization introducers, including raw C1 DCS.
     pub fn scan(bytes: &'a [u8], mut reserved: impl FnMut(usize) -> bool) -> Option<Self> {
         let mut escape = false;
-        for i in memchr::memchr2_iter(0x1b, 0x90, bytes) {
+        for i in memchr::memchr3_iter(0x1b, 0x90, 0x9f, bytes) {
             escape |= bytes[i] == 0x1b;
             if bytes[i] == 0x1b && matches!(bytes.get(i + 1), None | Some(b']')) {
                 return None;
@@ -91,6 +111,8 @@ impl<'a> Verbatim<'a> {
     pub fn scan_osc(bytes: &'a [u8]) -> Option<Self> {
         let body = bytes.strip_prefix(b"\x1b]")?;
         let end = memchr::memchr2(7, 0x1b, body)?;
+        if let Some(i) = raw_st(&body[..end], 0)
+            && std::str::from_utf8(&body[..i]).is_ok() { return None; }
         let len = match body[end] {
             7 => end + 3,
             _ if body.get(end + 1) == Some(&b'\\') => end + 4,

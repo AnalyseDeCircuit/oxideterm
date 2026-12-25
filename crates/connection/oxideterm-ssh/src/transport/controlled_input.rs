@@ -40,7 +40,7 @@ impl ControlledInput {
     ) -> Result<Self, SshTransportError> {
         let pooled = owner.sampling_transport()?;
         let (kind, channel) = owner
-            .open_execution(&pooled, "", &mut report.attempts)
+            .open_execution(&pooled, Some(""), &mut report.attempts)
             .await?;
         report.attempts.clear();
         report.channel = Some(kind);

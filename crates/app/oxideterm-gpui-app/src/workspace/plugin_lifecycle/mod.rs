@@ -243,6 +243,7 @@ impl WorkspaceApp {
             line_endings: Default::default(),
             host: host.clone(),
             port,
+            term_type: None,
         };
         let title = format!("Telnet {}", config.endpoint_label());
         match self.create_telnet_terminal_tab_with_title(

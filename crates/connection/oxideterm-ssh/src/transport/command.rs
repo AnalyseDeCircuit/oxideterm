@@ -34,7 +34,7 @@ impl std::fmt::Debug for SshCommandExecution {
 }
 
 impl SshConnectionHandle {
-    /// Selects a verified channel before submitting the command. Never replays it.
+    /// Uses the connection’s verified channel and never replays a submitted command.
     pub async fn execute_command(
         &self,
         command: &str,
@@ -63,8 +63,6 @@ impl SshConnectionHandle {
             .as_mut()
             .and_then(|slot| slot.take())
             .filter(|idle| idle.belongs_to(&pooled));
-        let known = self.remote_env();
-        let init = known.as_ref().and_then(|env| shell_init(&env.os_type));
         let mut local = Vec::new();
         let failures = report
             .as_deref_mut()
@@ -79,10 +77,7 @@ impl SshConnectionHandle {
         };
         let (channel, session) = match resumed {
             Some(session) => session,
-            None => {
-                self.open_execution(&pooled, init.unwrap_or_default(), failures)
-                    .await?
-            }
+            None => self.open_execution(&pooled, None, failures).await?,
         };
         if !self
             .physical::<PooledSshConnection>()
@@ -131,41 +126,10 @@ impl SshConnectionHandle {
             });
         }
         let with_pty = channel == SshCommandChannel::PtyShell;
-        let mut opened = SshShellChannel {
-            channel: session,
-            with_pty,
-        };
-        let environment = match known {
-            Some(env) => env,
-            None => {
-                crate::connection_registry::identify_environment(self, Some((channel, &mut opened)))
-                    .await
-            }
-        };
-        let Some(initialization) = shell_init(&environment.os_type) else {
-            if let Some(report) = report.as_deref_mut()
-                && let Some(failure) = self.remote_env_diagnostics()
-            {
-                report.attempts.clone_from(&failure.attempts);
-            }
-            return Err(SshTransportError::CommandChannelUnavailable);
-        };
-        let windows = environment.os_type == "Windows";
-        let mut shell = opened.channel;
-        if init.is_none() {
-            // Platform detection used the same channel before its dialect was known.
-            let input = shell_input(initialization, with_pty);
-            tokio::time::timeout(SHELL_OPEN_TIMEOUT, shell.get_mut().data(input.as_bytes()))
-                .await
-                .map_err(|_| SshTransportError::Timeout)?
-                .map_err(|error| SshTransportError::Channel(error.to_string()))?;
-        }
-        if !self
-            .physical::<PooledSshConnection>()
-            .is_some_and(|current| Arc::ptr_eq(&current, &pooled))
-        {
-            return Err(SshTransportError::CommandChannelUnavailable);
-        }
+        let windows = self
+            .remote_env()
+            .is_some_and(|env| env.os_type == "Windows");
+        let mut shell = session;
         let nonce = uuid::Uuid::new_v4().simple().to_string();
         let begin = format!("__OXIDE_BEGIN_{nonce}__");
         let end = format!("__OXIDE_DONE_{nonce}__");

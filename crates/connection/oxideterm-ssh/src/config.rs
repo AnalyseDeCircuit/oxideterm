@@ -194,6 +194,9 @@ pub struct SshConfig {
     /// Local command that must succeed before this attempt opens a transport.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pre_connect_command: Option<String>,
+    /// Suppresses the hidden post-connect remote environment probe.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub disable_remote_env_detection: bool,
     /// True only while a caller already ran that command for this attempt.
     #[serde(skip)]
     pub pre_connect_completed: bool,
@@ -254,6 +257,10 @@ impl fmt::Debug for SshConfig {
             .field(
                 "pre_connect_command_configured",
                 &self.pre_connect_command.is_some(),
+            )
+            .field(
+                "remote_env_detection_disabled",
+                &self.disable_remote_env_detection,
             )
             .finish()
     }
@@ -451,6 +458,11 @@ impl SshConfig {
         } else {
             String::new()
         };
+        let remote_env_detection_key = if self.disable_remote_env_detection {
+            "|remote_env_detection=disabled"
+        } else {
+            ""
+        };
         let instance = self
             .discovery_origin
             .as_ref()
@@ -468,7 +480,7 @@ impl SshConfig {
             String::new()
         };
         format!(
-            "{}@{}:{}|{}{}{}{}{}{}{}{}{}{}{keep_alive_key}{host_key_suffix}{instance}{login}{encoding}",
+            "{}@{}:{}|{}{}{}{}{}{}{}{}{}{}{keep_alive_key}{host_key_suffix}{remote_env_detection_key}{instance}{login}{encoding}",
             self.username,
             self.host,
             self.port,
@@ -752,9 +764,14 @@ impl Default for SshConfig {
             post_connect_command: None,
             default_project_directory: None,
             pre_connect_command: None,
+            disable_remote_env_detection: false,
             pre_connect_completed: false,
         }
     }
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 const fn default_port() -> u16 {
@@ -799,6 +816,27 @@ mod tests {
         assert_ne!(algorithms.connection_key(), baseline);
         assert_ne!(dedicated.connection_key(), baseline);
         assert_ne!(algorithms.connection_key(), dedicated.connection_key());
+    }
+
+    #[test]
+    fn remote_env_detection_defaults_enabled_and_separates_pool_identity() {
+        let default = SshConfig::password("host", 22, "operator", "pw");
+        assert!(!default.disable_remote_env_detection);
+        let serialized = serde_json::to_value(&default).unwrap();
+        assert!(serialized.get("disable_remote_env_detection").is_none());
+
+        let legacy: SshConfig = serde_json::from_str(
+            r#"{"host":"host","port":22,"username":"operator","auth":{"type":"agent"}}"#,
+        )
+        .unwrap();
+        assert!(!legacy.disable_remote_env_detection);
+
+        let mut disabled = default.clone();
+        disabled.disable_remote_env_detection = true;
+        assert_ne!(default.connection_key(), disabled.connection_key());
+        let decoded: SshConfig =
+            serde_json::from_value(serde_json::to_value(&disabled).unwrap()).unwrap();
+        assert!(decoded.disable_remote_env_detection);
     }
 
     #[test]

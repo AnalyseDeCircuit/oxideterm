@@ -176,6 +176,7 @@ impl HostToolsEntity {
             .as_ref()
             .is_some_and(|h| h.remote_env_diagnostics().is_some());
         let (reason, failed) = match state {
+            Disabled => ("profiler.probe.disabled", false),
             Probing => ("profiler.probe.probing", false),
             Unknown if !diagnostics => ("profiler.probe.channel_pending", false),
             Available if !diagnostics => ("profiler.panel.detecting_system", false),

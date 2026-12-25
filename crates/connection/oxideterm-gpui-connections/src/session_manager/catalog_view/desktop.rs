@@ -21,7 +21,7 @@ impl CatalogEnvironment {
         } else {
             HashMap::new()
         };
-        let groups = session_group_tree(store, &tunnels);
+        let groups = session_group_tree_with_order(store, &tunnels, &manager.group_manual_order);
         // The group-manager dialog mount runs with include_items=false, and
         // menus draw after the content render takes the item list, so Connect
         // Group enablement must be carried independently of items.

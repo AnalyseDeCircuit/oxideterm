@@ -120,6 +120,8 @@ pub struct TelnetLineEndings {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TerminalResize {
+    // Preserve fractional device-pixel pitch until the entire pane has been measured.
+    pitch: Option<[u32;2]>,
     pub cols: usize,
     pub rows: usize,
     pub cell_width: u16,
@@ -127,8 +129,22 @@ pub struct TerminalResize {
 }
 
 impl TerminalResize {
+    pub fn measured(cols:usize,rows:usize,width:f32,height:f32)->Self{
+        let mut resize=Self::new(cols,rows,width.ceil().max(1.) as u16,height.ceil().max(1.) as u16);
+        resize.pitch=Some([width.to_bits(),height.to_bits()]);
+        resize
+    }
+
+    pub fn area(&self)->Option<(u32,u32)>{self.area_for(self.cols,self.rows)}
+
+    pub(crate) fn area_for(&self,cols:usize,rows:usize)->Option<(u32,u32)>{
+        let [width,height]=self.pitch?;
+        Some(((f32::from_bits(width)*cols as f32).ceil() as u32,(f32::from_bits(height)*rows as f32).ceil() as u32))
+    }
+
     pub fn new(cols: usize, rows: usize, cell_width: u16, cell_height: u16) -> Self {
         Self {
+            pitch:None,
             cols: cols.max(2),
             rows: rows.max(2),
             cell_width,
@@ -212,6 +228,32 @@ pub trait TerminalSessionBackend: Send {
         bail!("Only SSH terminals support this reconnect operation")
     }
     fn write_protocol_bytes(&mut self, bytes: &[u8]) -> Result<()>;
+    fn write_function_key(
+        &mut self,
+        number: u8,
+        shift: bool,
+        alt: bool,
+        approved: std::sync::Arc<zeroize::Zeroizing<Vec<u8>>>,
+    ) -> Result<()> {
+        anyhow::ensure!(
+            !self.mode().intersects(
+                TermMode::KITTY_KEYBOARD_PROTOCOL | TermMode::WIN32_INPUT | TermMode::VT52
+            ) && self
+                .function_key(number, shift, alt)
+                .is_some_and(|current| std::sync::Arc::ptr_eq(&approved, &current)),
+            "Terminal key definition expired"
+        );
+        self.write_protocol_bytes(&approved)
+    }
+    /// Automatic replies are not keyboard input and must not take over a login dialogue.
+    fn queue_device_reply(&mut self, bytes:&[u8], cancel:tokio_util::sync::CancellationToken)
+        -> Result<tokio::sync::oneshot::Receiver<bool>> {
+        anyhow::ensure!(!cancel.is_cancelled(), "Terminal reply cancelled");
+        let (done,rx)=tokio::sync::oneshot::channel();
+        self.write_protocol_bytes(bytes)?;
+        let _=done.send(true);
+        Ok(rx)
+    }
     fn write_observed_input(
         &mut self,
         _input: &[u8],
@@ -247,6 +289,17 @@ pub trait TerminalSessionBackend: Send {
     /// Replaces the colors used for ANSI/default cells and color-query replies.
     fn set_palette(&mut self, palette: TerminalPalette);
     /// Updates how Unicode grapheme clustering interacts with DEC Mode 2027.
+    fn function_key(
+        &self,
+        _n: u8,
+        _shift: bool,
+        _alt: bool,
+    ) -> Option<std::sync::Arc<zeroize::Zeroizing<Vec<u8>>>> {
+        None
+    }
+
+    fn set_legacy_keys(&mut self, _keys: oxideterm_terminal_engine::attributes::LegacyKeys) {}
+    fn set_emulation_mode(&mut self, _mode: crate::TerminalEmulationMode) {}
     fn set_unicode_width_policy(&mut self, policy: crate::UnicodeWidthPolicy);
     fn set_output_processor(&mut self, _processor: Option<TerminalOutputProcessor>) {}
     fn set_output_events_enabled(&mut self, enabled: bool) {
@@ -480,6 +533,7 @@ pub trait TerminalSessionBackend: Send {
     }
     fn terminate_active_task(&mut self) -> Result<()>;
     fn kill_active_task(&mut self) -> Result<()>;
+    fn forget_resume(&mut self)->Option<crate::resume::Update>{None}
     fn shutdown(&mut self);
     fn audit_context(&self) -> Option<oxideterm_audit::AuditContext> {
         None

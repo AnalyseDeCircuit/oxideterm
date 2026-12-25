@@ -19,6 +19,8 @@ enum Order {
     Output,
     // Paste and protocol encoding can depend on modes set by preceding bytes.
     ModeDependent,
+    // Keep wire order and backpressure without treating a reply as manual input.
+    DeviceReply,
     // Direct keystrokes act on the displayed screen, without draining the backlog.
     Key,
 }
@@ -453,7 +455,7 @@ fn run_worker(shared: &Shared, state: WorkerState) -> Option<Park> {
                 if let Some(next) = next {
                     // A paste can be ordered behind unread output. Disarm the
                     // login sequence before that output can satisfy a step.
-                    if next.order != Order::Output {
+                    if matches!(next.order, Order::ModeDependent | Order::Key) {
                         core.cancel_login();
                     }
                     let boundary = next.boundary;
@@ -1032,6 +1034,33 @@ impl TerminalSessionBackend for SshPtySession {
         self.enqueue_input(cost, Order::Key, move |core| core.write_input(&bytes))
     }
 
+    fn queue_device_reply(
+        &mut self,
+        bytes: &[u8],
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> Result<tokio::sync::oneshot::Receiver<bool>> {
+        let bytes = Zeroizing::new(bytes.to_vec());
+        let (done, rx) = tokio::sync::oneshot::channel();
+        self.enqueue_input(bytes.len(), Order::DeviceReply, move |core| {
+            core.device_reply(bytes, cancel, done);
+            Ok(())
+        })?;
+        Ok(rx)
+    }
+
+    fn write_function_key(
+        &mut self,
+        number: u8,
+        shift: bool,
+        alt: bool,
+        approved: Arc<Zeroizing<Vec<u8>>>,
+    ) -> Result<()> {
+        // A reconnect or a mode change can be ahead of this key in the queue.
+        self.enqueue_input(approved.len(), Order::ModeDependent, move |core| {
+            core.write_function_key(number, shift, alt, approved)
+        })
+    }
+
     fn write_protocol_bytes(&mut self, bytes: &[u8]) -> Result<()> {
         let bytes = Zeroizing::new(bytes.to_vec());
         let cost = bytes.len();
@@ -1144,6 +1173,29 @@ impl TerminalSessionBackend for SshPtySession {
         // the UI must remain free to draw its previous snapshot while parsing is busy.
         self.enqueue_control(0, move |core| {
             core.set_palette(palette);
+            Ok(())
+        });
+    }
+
+    fn function_key(
+        &self,
+        n: u8,
+        shift: bool,
+        alt: bool,
+    ) -> Option<std::sync::Arc<zeroize::Zeroizing<Vec<u8>>>> {
+        self.shared.core.lock().function_key(n, shift, alt)
+    }
+
+    fn set_legacy_keys(&mut self, keys: oxideterm_terminal_engine::attributes::LegacyKeys) {
+        self.enqueue_control(0, move |core| {
+            core.set_legacy_keys(keys);
+            Ok(())
+        });
+    }
+
+    fn set_emulation_mode(&mut self, mode: crate::TerminalEmulationMode) {
+        self.enqueue_control(0, move |core| {
+            core.set_emulation_mode(mode);
             Ok(())
         });
     }

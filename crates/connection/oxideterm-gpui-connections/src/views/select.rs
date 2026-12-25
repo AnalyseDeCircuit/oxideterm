@@ -37,7 +37,9 @@ pub enum NewConnectionSelect {
     SerialStopBits,
     SerialParity,
     SerialFlowControl,
+    SshTerm,
     TerminalEncoding,
+    TerminalEmulationMode,
     TerminalBackspaceSequence,
     TerminalDeleteSequence,
     TelnetInputLineEnding,
@@ -136,7 +138,11 @@ pub fn select_anchor_id(select_id: NewConnectionSelect) -> SelectAnchorId {
         NewConnectionSelect::SerialStopBits => SelectAnchorId::NewConnectionSerialStopBits,
         NewConnectionSelect::SerialParity => SelectAnchorId::NewConnectionSerialParity,
         NewConnectionSelect::SerialFlowControl => SelectAnchorId::NewConnectionSerialFlowControl,
+        NewConnectionSelect::SshTerm => SelectAnchorId::NewConnectionSshTerm,
         NewConnectionSelect::TerminalEncoding => SelectAnchorId::NewConnectionTerminalEncoding,
+        NewConnectionSelect::TerminalEmulationMode => {
+            SelectAnchorId::NewConnectionTerminalEmulationMode
+        }
         NewConnectionSelect::TerminalBackspaceSequence => {
             SelectAnchorId::NewConnectionTerminalBackspaceSequence
         }

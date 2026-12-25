@@ -333,7 +333,10 @@ pub fn terminal_visual_cursor_cell(
         .get(logical_col)
         .filter(|cell| cell.wide)
         .map_or(1, |_| 2);
-    (visual_col, cell_span)
+    (
+        visual_col * row.hints.column_scale(),
+        cell_span * row.hints.column_scale(),
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -670,8 +673,8 @@ impl TerminalLayoutCache {
         logical: usize,
         bidi: bool,
     ) -> (usize, usize) {
-        if !bidi {
-            return terminal_visual_cursor_cell(row, logical, false);
+        if !bidi || row.hints.rendition() != 0 {
+            return terminal_visual_cursor_cell(row, logical, bidi);
         }
         if self.cursor_row.as_ptr() != Arc::as_ptr(&row.cells) {
             self.cursor_row = Arc::downgrade(&row.cells);
@@ -1421,7 +1424,11 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
             terminal_timestamp_gutter_width(&self.metrics, self.row_timestamps.is_some());
         let viewport_timestamp_origin =
             bounds.origin + point(px(TERMINAL_CONTENT_PADDING), px(TERMINAL_CONTENT_PADDING));
-        let timestamp_origin = viewport_timestamp_origin + point(px(0.0), self.scroll_y_offset);
+        // Snap sub-pixel animation offsets to integer device pixels so text
+        // baselines and row fills stay crisp at fractional DPI scaling.
+        let scroll_y_offset =
+            snap_pixels_to_device(self.scroll_y_offset, window.scale_factor());
+        let timestamp_origin = viewport_timestamp_origin + point(px(0.0), scroll_y_offset);
         // The timestamp gutter and the terminal grid use separate origins so
         // timestamps remain a paint-only overlay and never affect text runs.
         let grid_gutter_width = timestamp_gutter_width + self.command_mark_gutter_width;
@@ -1697,7 +1704,7 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                 for overlay in &layout.command_mark_overlays {
                     paint_command_mark_overlay(
                         overlay,
-                        viewport_origin + point(px(0.0), self.scroll_y_offset),
+                        viewport_origin + point(px(0.0), scroll_y_offset),
                         grid_viewport_width,
                         &self.metrics,
                         self.command_mark_decorations,
@@ -1931,6 +1938,13 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
             }
         }
     }
+}
+
+fn snap_pixels_to_device(value: Pixels, scale_factor: f32) -> Pixels {
+    if !scale_factor.is_finite() || scale_factor <= 0.0 {
+        return value;
+    }
+    px((f32::from(value) * scale_factor).round() / scale_factor)
 }
 
 #[cfg(test)]

@@ -193,6 +193,7 @@ fn edit_connection(args: ConnectionEditArgs) -> CliResult<i32> {
         )
     })?;
     let request = connection_request_from_spec(spec, Some(existing), &store, args.write.json)?;
+    let revision = existing.profile_revision();
     let mut changes = Vec::new();
     for (action, before, after) in [
         (
@@ -297,7 +298,7 @@ fn edit_connection(args: ConnectionEditArgs) -> CliResult<i32> {
         }
     }
     finish_connections_write(args.write, changes, |store| {
-        store.upsert(request).map(|_| ())
+        store.update_ssh_at_revision(request, revision).map(|_| ())
     })
 }
 

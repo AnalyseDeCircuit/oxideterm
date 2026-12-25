@@ -140,20 +140,30 @@ impl AiWorkspaceEntity {
             };
         }
 
+        if composing
+            && submit_binding
+            && (self.chat_ui().editing_message_focused || self.chat_ui().input_focused)
+        {
+            return Handled;
+        }
         if self.chat_ui().editing_message_id.is_some() && self.chat_ui().editing_message_focused {
+            if key == "escape" && !m.platform {
+                return CancelEdit;
+            }
+            // History edits use the same send binding, but never accept
+            // completions from the separate composer draft.
+            match ai_chat_prompt_key_action(keystroke, submit_binding, composing, false) {
+                Some(AiChatPromptKeyAction::Submit) => return SaveEdit,
+                Some(AiChatPromptKeyAction::Newline) => return Newline,
+                _ => {}
+            }
             if m.platform {
                 return Pass;
             }
             return match key {
-                "escape" => CancelEdit,
                 "backspace" => key_backspace(self.pop_message_edit(), MessageEdit, cx),
-                "enter" if !m.shift => SaveEdit,
-                "enter" | "tab" => {
-                    if key == "enter" {
-                        self.push_message_edit_newline();
-                    } else {
-                        self.blur_message_edit();
-                    }
+                "tab" => {
+                    self.blur_message_edit();
                     cx.notify();
                     ClearComposition
                 }
@@ -297,17 +307,83 @@ mod tests {
     use gpui::AppContext as _;
     use oxideterm_ai::AiAutocompleteKind;
 
-    #[gpui::test]
-    fn accepting_autocomplete_signals_caret_advancement_separately_from_escape(
-        cx: &mut gpui::TestAppContext,
-    ) {
+    fn test_ai(cx: &mut gpui::TestAppContext) -> gpui::Entity<AiWorkspaceEntity> {
         let runtime = std::sync::Arc::new(
             tokio::runtime::Builder::new_current_thread()
                 .build()
                 .expect("test runtime"),
         );
-        let entity = cx
-            .new(|cx| AiWorkspaceEntity::new(runtime, oxideterm_ai::AiProviderKeyStore::new(), cx));
+        cx.new(|cx| AiWorkspaceEntity::new(runtime, oxideterm_ai::AiProviderKeyStore::new(), cx))
+    }
+
+    #[gpui::test]
+    fn history_edits_follow_the_submit_binding_and_preserve_the_draft(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use AiSidebarKey::*;
+        test_ai(cx).update(cx, |ai, cx| {
+            ai.begin_message_edit("previous".into(), "hello".into());
+            for (key, bound, composing, expected) in [
+                ("enter", false, false, Newline),
+                ("shift-enter", false, false, Newline),
+                ("ctrl-enter", true, false, SaveEdit),
+                ("cmd-enter", true, false, SaveEdit),
+                ("shift-enter", true, false, SaveEdit),
+                ("enter", true, false, SaveEdit),
+                ("ctrl-enter", false, false, Handled),
+                ("ctrl-enter", true, true, Handled),
+                ("escape", false, false, CancelEdit),
+            ] {
+                assert_eq!(
+                    ai.handle_sidebar_key(
+                        &Keystroke::parse(key).unwrap(),
+                        bound,
+                        composing,
+                        &[],
+                        cx
+                    ),
+                    expected,
+                    "{key} bound={bound} composing={composing}"
+                );
+            }
+            // Only the editor can replace the selection with a newline.
+            assert_eq!(ai.chat_ui().editing_message_draft, "hello");
+        });
+    }
+
+    #[gpui::test]
+    fn inline_custom_keys_do_not_execute_or_insert_during_composition(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::inline::AiInlineKey::*;
+        test_ai(cx).update(cx, |ai, _| {
+            ai.open_terminal_inline_panel(String::new());
+            ai.terminal_inline_panel.response = "echo ok".into();
+            let key = Keystroke::parse("ctrl-j").unwrap();
+            assert!(matches!(
+                ai.inline_panel_key(&key, true, false, true),
+                Handled
+            ));
+            assert!(matches!(
+                ai.inline_panel_key(&key, false, true, true),
+                Handled
+            ));
+            assert!(matches!(
+                ai.inline_panel_key(&key, true, false, false),
+                Execute
+            ));
+            assert!(matches!(
+                ai.inline_panel_key(&key, false, true, false),
+                Insert
+            ));
+        });
+    }
+
+    #[gpui::test]
+    fn accepting_autocomplete_signals_caret_advancement_separately_from_escape(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let entity = test_ai(cx);
         let candidates = [
             AiAutocompleteCandidate {
                 kind: AiAutocompleteKind::Participant,

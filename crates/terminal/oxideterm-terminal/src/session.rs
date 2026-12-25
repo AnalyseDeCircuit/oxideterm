@@ -182,6 +182,7 @@ mod tests {
                 port: listener.local_addr().unwrap().port(),
                 pre_connect_command: None,
                 line_endings: Default::default(),
+                term_type: None,
             },
             80,
             24,
@@ -255,6 +256,7 @@ mod tests {
             TelnetSessionConfig {
                 pre_connect_command: None,
                 line_endings: Default::default(),
+                term_type: None,
                 host: "telnet.invalid".into(),
                 port: 2323,
             },

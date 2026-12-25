@@ -7,6 +7,7 @@ use SshCommandChannel::{Exec, PtyShell, Shell};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CommandChannelState {
+    Disabled,
     Unknown,
     Probing,
     Available,
@@ -16,18 +17,22 @@ pub enum CommandChannelState {
 
 impl CommandChannelState {
     pub fn blocked(self) -> bool {
-        matches!(self, Self::Unavailable | Self::NeedsConfirmation)
+        matches!(
+            self,
+            Self::Disabled | Self::Unavailable | Self::NeedsConfirmation
+        )
     }
 }
 
 type Attempts = Vec<(SshCommandChannel, RemoteEnvProbe)>;
 
 // Only the first discovery can publish a verdict. Actual sessions belong to
-// their callers, including the shell handed to the first waiting caller.
+// their callers. Only environment identification can inherit the initial shell.
 #[derive(Default)]
 pub(in crate::transport) struct CommandCapabilities {
     initial: std::sync::OnceLock<Discovery>,
-    discovery: Arc<tokio::sync::Mutex<()>>,
+    started: AtomicBool,
+    ready: tokio::sync::Notify,
     // The file protocol can be unavailable even when one-shot commands work.
     stream: std::sync::OnceLock<Result<SshCommandChannel, Attempts>>,
 }
@@ -55,16 +60,26 @@ impl Discovery {
 impl SshConnectionHandle {
     pub fn command_channel_state(&self) -> CommandChannelState {
         use CommandChannelState::*;
+        if !self.remote_env_detection_enabled() {
+            return Disabled;
+        }
         let Some(pooled) = self.physical::<PooledSshConnection>() else {
             return Unknown;
         };
+        if pooled.target.is_closed() {
+            return Unknown;
+        }
         match pooled.commands.initial.get() {
             Some(result) if result.kind.is_some() => Available,
             Some(result) if result.blocked() == Some(RemoteEnvFailure::CredentialRequired) => {
                 NeedsConfirmation
             }
             Some(_) => Unavailable,
-            None if pooled.commands.discovery.try_lock().is_err() => Probing,
+            None if pooled.commands.started.load(Ordering::Acquire)
+                || self.remote_env_detection_running() =>
+            {
+                Probing
+            }
             None => Unknown,
         }
     }
@@ -97,11 +112,7 @@ impl SshConnectionHandle {
         }
     }
 
-    async fn discover(
-        &self,
-        pooled: &PooledSshConnection,
-        init: &str,
-    ) -> (Discovery, Option<SshShellChannel>) {
+    async fn discover(&self, pooled: &PooledSshConnection) -> (Discovery, Option<SshShellChannel>) {
         let mut failures = Vec::new();
         for &kind in self.channel_order() {
             let mut probe = ProbeCapture::for_connection(self);
@@ -110,7 +121,7 @@ impl SshConnectionHandle {
             } else {
                 self.open_command_shell(
                     pooled,
-                    init,
+                    "",
                     kind == PtyShell,
                     SHELL_OPEN_TIMEOUT,
                     None,
@@ -149,50 +160,37 @@ impl SshConnectionHandle {
         )
     }
 
-    async fn initial_channel(
+    // Connection setup owns discovery. Consumers may join a pending verdict but cannot
+    // start a probe by opening a dialog, resuming a sampler or restoring an IDE.
+    async fn selected_channel<'a>(
         &self,
-        pooled: &Arc<PooledSshConnection>,
-        init: &str,
+        pooled: &'a Arc<PooledSshConnection>,
         failures: &mut Attempts,
-    ) -> Result<(SshCommandChannel, Option<SshShellChannel>), SshTransportError> {
+    ) -> Result<(SshCommandChannel, &'a Discovery), SshTransportError> {
         let capabilities = &pooled.commands;
-        let mut opened = None;
         if capabilities.initial.get().is_none() {
             let lifetime = self.transport_lifetime();
-            let permit = tokio::select! {
+            // A restored workspace can request the stream while its terminal is opening.
+            tokio::select! {
                 biased;
                 _ = lifetime.cancelled() => return Err(SshTransportError::CommandChannelUnavailable),
-                permit = async {
-                    self.wait_for_first_terminal().await;
-                    capabilities.discovery.clone().lock_owned().await
-                } => permit,
-            };
-            if capabilities.initial.get().is_none() {
-                let owner = self.clone();
-                let transport = pooled.clone();
-                let init = init.to_owned();
-                // A cancelled reader may drop its shell but cannot cancel discovery
-                // for other consumers of this same physical connection.
-                opened = tokio::spawn(async move {
-                    let _permit = permit;
-                    let (result, shell) = tokio::select! {
-                        biased;
-                        _ = lifetime.cancelled() => return None,
-                        result = owner.discover(&transport, &init) => result,
-                    };
-                    let _ = transport.commands.initial.set(result);
-                    if !lifetime.is_cancelled() && !owner.remote_env_detection_running() {
-                        owner.notify_command_change();
-                    }
-                    shell
-                })
-                .await
-                .map_err(|_| SshTransportError::CommandChannelUnavailable)?;
+                _ = self.wait_for_first_terminal() => {}
+            }
+            let ready = capabilities.ready.notified();
+            if capabilities.initial.get().is_none()
+                && (capabilities.started.load(Ordering::Acquire)
+                    || self.remote_env_detection_running())
+            {
+                tokio::select! {
+                    _ = lifetime.cancelled() => return Err(SshTransportError::CommandChannelUnavailable),
+                    _ = ready => {}
+                }
             }
         }
-        if !self
-            .physical::<PooledSshConnection>()
-            .is_some_and(|p| Arc::ptr_eq(&p, pooled))
+        if pooled.target.is_closed()
+            || !self
+                .physical::<PooledSshConnection>()
+                .is_some_and(|p| Arc::ptr_eq(&p, pooled))
         {
             return Err(SshTransportError::CommandChannelUnavailable);
         }
@@ -201,7 +199,7 @@ impl SshConnectionHandle {
             .get()
             .ok_or(SshTransportError::CommandChannelUnavailable)?;
         if let Some(kind) = result.kind {
-            return Ok((kind, opened));
+            return Ok((kind, result));
         }
         failures.clone_from(&result.failures);
         Err(result.blocked().map_or(
@@ -210,25 +208,60 @@ impl SshConnectionHandle {
         ))
     }
 
+    async fn initial_channel(
+        &self,
+        pooled: &Arc<PooledSshConnection>,
+        failures: &mut Attempts,
+    ) -> Result<(SshCommandChannel, Option<SshShellChannel>), SshTransportError> {
+        let mut opened = None;
+        if !pooled.commands.started.load(Ordering::Acquire) {
+            let lifetime = self.transport_lifetime();
+            tokio::select! {
+                biased;
+                _ = lifetime.cancelled() => return Err(SshTransportError::CommandChannelUnavailable),
+                _ = self.wait_for_first_terminal() => {}
+            }
+            if !pooled.commands.started.swap(true, Ordering::AcqRel) {
+                let owner = self.clone();
+                let transport = pooled.clone();
+                // Cancelling the first reader must not cancel other consumers' discovery.
+                opened = tokio::spawn(async move {
+                    let (result, shell) = tokio::select! {
+                        biased;
+                        _ = lifetime.cancelled() => return None,
+                        result = owner.discover(&transport) => result,
+                    };
+                    let _ = transport.commands.initial.set(result);
+                    transport.commands.ready.notify_waiters();
+                    if !lifetime.is_cancelled() {
+                        owner.notify_command_change();
+                    }
+                    shell
+                })
+                .await
+                .map_err(|_| SshTransportError::CommandChannelUnavailable)?;
+            }
+        }
+        let (kind, _) = self.selected_channel(pooled, failures).await?;
+        Ok((kind, opened))
+    }
+
     pub async fn ensure_command_channel(&self) -> Result<SshCommandChannel, SshTransportError> {
         let pooled = self.sampling_transport()?;
-        let (kind, shell) = self.initial_channel(&pooled, "", &mut Vec::new()).await?;
+        let (kind, shell) = self.initial_channel(&pooled, &mut Vec::new()).await?;
         if let Some(mut shell) = shell {
             let _ = timeout(SHELL_CLOSE_TIMEOUT, shell.close()).await;
         }
         Ok(kind)
     }
 
-    async fn command_session(
+    async fn open_selected_shell(
         &self,
-        pooled: &Arc<PooledSshConnection>,
+        pooled: &PooledSshConnection,
+        kind: SshCommandChannel,
         init: &str,
         failures: &mut Attempts,
-    ) -> Result<(SshCommandChannel, Option<SshShellChannel>), SshTransportError> {
-        let (kind, shell) = self.initial_channel(pooled, init, failures).await?;
-        if kind == Exec || shell.is_some() {
-            return Ok((kind, shell));
-        }
+    ) -> Result<SshShellChannel, SshTransportError> {
         let mut probe = ProbeCapture::for_connection(self);
         self.open_command_shell(
             pooled,
@@ -239,7 +272,6 @@ impl SshConnectionHandle {
             &mut probe,
         )
         .await
-        .map(|s| (kind, Some(s)))
         .inspect_err(|error| {
             probe.record_error(error);
             failures.push((kind, probe.finish()));
@@ -251,17 +283,42 @@ impl SshConnectionHandle {
         failures: &mut Attempts,
     ) -> Result<(SshCommandChannel, Option<SshShellChannel>), SshTransportError> {
         let pooled = self.sampling_transport()?;
-        self.command_session(&pooled, "", failures).await
+        let (kind, shell) = self.initial_channel(&pooled, failures).await?;
+        if kind == Exec || shell.is_some() {
+            return Ok((kind, shell));
+        }
+        let opened = self
+            .open_selected_shell(&pooled, kind, "", failures)
+            .await?;
+        Ok((kind, Some(opened)))
     }
 
     pub(in crate::transport) async fn open_execution(
         &self,
         pooled: &Arc<PooledSshConnection>,
-        init: &str,
+        init: Option<&str>,
         failures: &mut Attempts,
     ) -> Result<(SshCommandChannel, ChannelCloseGuard), SshTransportError> {
-        let (kind, shell) = self.command_session(pooled, init, failures).await?;
-        if let Some(shell) = shell {
+        let (kind, _) = self.selected_channel(pooled, failures).await?;
+        if kind != Exec {
+            // Controlled input supplies its own bootstrap. Ordinary shell commands
+            // join the registry's identification before selecting a command dialect.
+            let init = match init {
+                Some(script) => Some(script),
+                None => self
+                    .identified_environment()
+                    .await
+                    .and_then(|env| shell_init(&env.os_type)),
+            };
+            let Some(init) = init else {
+                if let Some(report) = self.remote_env_diagnostics() {
+                    failures.clone_from(&report.attempts);
+                }
+                return Err(SshTransportError::CommandChannelUnavailable);
+            };
+            let shell = self
+                .open_selected_shell(pooled, kind, init, failures)
+                .await?;
             return Ok((kind, shell.channel));
         }
         let channel = timeout(SHELL_OPEN_TIMEOUT, pooled.target.channel_open_session())
@@ -289,29 +346,19 @@ impl SshConnectionHandle {
         failures: &mut Attempts,
     ) -> Result<Option<SshShellChannel>, SshTransportError> {
         let pooled = self.sampling_transport()?;
-        let (primary, mut first) = self
-            .initial_channel(&pooled, if fish { "" } else { init }, failures)
-            .await?;
+        let (_, result) = self.selected_channel(&pooled, failures).await?;
         let order: &[SshCommandChannel] = match (fish, self.has_shell_login()) {
             (true, true) => &[PtyShell],
             (true, false) => &[Exec],
             (false, true) => &[Shell, PtyShell],
             (false, false) => &[Shell, PtyShell, Exec],
         };
-        let result = pooled
-            .commands
-            .initial
-            .get()
-            .ok_or(SshTransportError::CommandChannelUnavailable)?;
         for &kind in order {
             if tried.contains(&kind) || result.failed(kind) {
                 continue;
             }
             if kind == Exec {
                 return Ok(None);
-            }
-            if kind == primary && !fish && first.is_some() {
-                return Ok(first.take());
             }
             let mut probe = ProbeCapture::for_connection(self);
             match self
@@ -350,12 +397,7 @@ impl SshConnectionHandle {
         failures: &mut Attempts,
     ) -> Result<(SshCommandChannel, Channel<client::Msg>, String), SshTransportError> {
         let pooled = self.sampling_transport()?;
-        let (primary, mut first) = self.initial_channel(&pooled, "", failures).await?;
-        let result = pooled
-            .commands
-            .initial
-            .get()
-            .ok_or(SshTransportError::CommandChannelUnavailable)?;
+        let (_, result) = self.selected_channel(&pooled, failures).await?;
         let stream = &pooled.commands.stream;
         let order = match stream.get() {
             Some(Err(previous)) => {
@@ -373,17 +415,6 @@ impl SshConnectionHandle {
             let mut probe = ProbeCapture::for_connection(self);
             let opened = if kind == Exec {
                 self.open_exec_stream(&pooled, &token, &mut probe).await
-            } else if kind == primary
-                && let Some(mut shell) = first.take()
-            {
-                self.verify_stream(
-                    shell.channel.get_mut(),
-                    &token,
-                    kind == PtyShell,
-                    &mut probe,
-                )
-                .await
-                .map(|_| shell)
             } else {
                 self.open_command_shell(
                     &pooled,

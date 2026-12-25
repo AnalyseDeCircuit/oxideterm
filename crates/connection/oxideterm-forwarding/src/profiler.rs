@@ -190,7 +190,7 @@ async fn profiler_loop(
     lifecycle: Arc<AtomicU8>,
     mut stop_rx: oneshot::Receiver<()>,
 ) {
-    let Some(env) = ssh_connection.ensure_remote_env().await else {
+    let Some(env) = ssh_connection.remote_env() else {
         lifecycle.store(ProfilerLifecycle::Degraded.as_u8(), Ordering::Release);
         return;
     };
@@ -286,4 +286,29 @@ async fn connection_is_profileable(ssh_connection: &SshConnectionHandle) -> bool
         ssh_connection.transport_status().await,
         ConnectionTransportStatus::Open
     )
+}
+
+#[tokio::test]
+async fn port_scans_do_not_start_environment_detection() {
+    use oxideterm_ssh::{ConnectionConsumer, SshConfig, SshConnectionRegistry};
+
+    let registry = SshConnectionRegistry::default();
+    let handle = registry.acquire(
+        SshConfig::default(),
+        ConnectionConsumer::NodeRouter("ports".into()),
+    );
+    // A probe on this transport would cache a failure before the registry can identify it.
+    handle.set_physical(Arc::new(()));
+    let manager = crate::ForwardingManager::new("ports", handle.clone());
+    assert!(matches!(
+        manager.scan_remote_ports().await,
+        Err(crate::ForwardingError::Ssh(_))
+    ));
+    let (sender, _receiver) = std::sync::mpsc::channel();
+    let profiler =
+        PortDetectionProfiler::spawn(handle.connection_id().into(), handle.clone(), sender);
+    let task = profiler.task.lock().unwrap().take().unwrap();
+    task.await.unwrap();
+    assert!(profiler.is_degraded());
+    assert!(handle.remote_env_diagnostics().is_none());
 }

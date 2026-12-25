@@ -19,19 +19,19 @@
 
 ## 通道选择与验证
 
-[连接注册表](../../../crates/connection/oxideterm-ssh/src/connection_registry.rs)在共享连接的首个可见终端启动后异步识别环境，避免后台 Shell 抢先登录。没有待启动的终端时，首次命令请求也可启动同一轮探测。
+[连接注册表](../../../crates/connection/oxideterm-ssh/src/connection_registry.rs)在共享连接的首个可见终端启动后异步识别环境，避免后台 Shell 抢先登录。没有待启动或恢复的终端时，由连接运行时在目标节点就绪后启动探测。关闭「自动探测远端环境」会同时停用通道探测、系统识别与自动 Shell 集成。IDE 弹窗、主机工具、端口扫描和业务命令只消费连接层的结果。
 
 [`initial_channel`](../../../crates/connection/oxideterm-ssh/src/transport/command/selection.rs) 合并并发请求，每条物理连接只探测一次。按 Exec、无 PTY Shell、带 PTY Shell 的顺序尝试，成功即停止。启用登录动作后跳过 Exec。
 
 - Exec 探测要求退出码为 0、输出未截断且包含独占一行的随机标记。
 - 每条[新 Shell](../../../crates/connection/oxideterm-ssh/src/transport/connection.rs)独立执行已配置的[登录动作](../../../crates/connection/oxideterm-ssh/src/login.rs)。后台仅发送文本和回车，遇到凭据确认或无效配置立即停止，禁止换通道绕过。
-- 两种 Shell 无论有无登录动作，都先[等待末行稳定](../../../crates/connection/oxideterm-ssh/src/transport/readiness.rs)，再验证唯一结果行或协议帧。每次新开 Shell 都要验证就绪，但无需重新选择通道。
+- 新 Shell 在登录动作结束后[等待末行稳定](../../../crates/connection/oxideterm-ssh/src/transport/readiness.rs)。未配置动作时先检查已有输出，静默时立即验证。每次重发验证会使用新标记，仅最新一次响应可以交接通道。
 
 ## 生命周期与功能可用性
 
-`PooledSshConnection.commands` 保存本次连接的探测结果，包含失败和超时。同一物理连接上的节点共享结果。刷新、切换工具、回收空闲 Shell 和业务命令失败都保留结果。只有重建物理连接才会重新探测通道。若通道可用但系统识别失败，主机工具可通过 `retry_remote_env_detection()` 在已选通道上重试系统识别。
+`PooledSshConnection.commands` 保存本次连接的探测结果，包含失败和超时。同一物理连接上的节点共享结果。刷新、切换工具、回收空闲 Shell 和业务命令失败都保留结果。只有重建物理连接才会重新探测通道。若通道可用但系统识别失败，主机工具和转发页可在用户主动请求时通过 `retry_remote_env_detection()` 在已选通道上重试系统识别。
 
-- 在**共享连接**上，主机工具电源和 [IDE 的 SSH 选项](../../../crates/editor/oxideterm-gpui-ide/src/workspace/access.rs)仅在已授权且 `command_channel_state()` 为 `Available` 时允许启用。IDE 还需检查 `command_stream_failures()`。命令通道不可用时，终端、SFTP 和手动转发仍可独立使用。
+- 在**共享连接**上，主机工具电源和 [IDE 的 SSH 选项](../../../crates/editor/oxideterm-gpui-ide/src/workspace/access.rs)仅在已授权且 `command_channel_state()` 为 `Available` 时允许启用。通道结果立即通知 IDE，系统识别成功后才能启动主机工具采集和端口扫描。IDE 还需检查 `command_stream_failures()`。命令通道不可用时，终端、SFTP 和手动转发仍可独立使用。
 - 启用**单通道策略**时，通过 [`for_channel_strategy`](../../../crates/connection/oxideterm-connections/src/store/types.rs) 禁用独立 IDE、主机工具和端口转发，保留原有偏好。终端和 SFTP 使用独立连接，不在这些连接上启动后台命令探测。
 
 ## 执行失败与诊断

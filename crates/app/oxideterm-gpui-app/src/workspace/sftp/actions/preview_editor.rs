@@ -8,7 +8,12 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(editor) = self.sftp_view().read(cx).preview_editor.clone() else {
+        let Some(editor) = self
+            .embedded_sftp_sidebar_dialog_view(cx)
+            .unwrap_or_else(|| self.sftp_view().read(cx))
+            .preview_editor
+            .clone()
+        else {
             return false;
         };
         if event.keystroke.key == "escape" && editor.read(cx).search_is_open() {

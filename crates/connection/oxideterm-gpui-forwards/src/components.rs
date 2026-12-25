@@ -533,11 +533,15 @@ impl ForwardsView {
                             .py_2()
                             .text_size(px(self.tokens.metrics.ui_text_xs))
                             .text_color(rgb(theme.text_muted))
-                            .child(self.i18n.t(reason)),
+                            .child(self.i18n.t(reason.message())),
                     )
                 })
                 .when(
-                    forwarding_view.scan_unavailable.is_none() && forwarding_view.port_scan_failed,
+                    forwarding_view
+                        .scan_unavailable
+                        .map_or(forwarding_view.port_scan_failed, |reason| {
+                            reason == crate::PortScanBlock::SystemDetectionFailed
+                        }),
                     |table| {
                         table.child(div().flex().justify_center().py_2().child(
                             self.render_forward_button(

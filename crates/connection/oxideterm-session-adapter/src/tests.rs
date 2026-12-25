@@ -268,6 +268,7 @@ fn legacy_jump_host_becomes_runtime_proxy_chain() {
 
     let mut target = saved_connection(SavedAuth::Agent);
     target.options.jump_host = Some("jump-1".to_string());
+    target.options.disable_remote_env_detection = true;
     let config = ssh_config_from_saved_connection(&store, &PersistedSettings::default(), &target)
         .expect("legacy jump host should resolve");
 
@@ -281,9 +282,11 @@ fn legacy_jump_host_becomes_runtime_proxy_chain() {
         .expect("restore the referenced jump");
     assert_eq!(restored_jump.host, "jump.example.com");
     assert_eq!(restored_jump.port, 2200);
+    assert!(restored_jump.disable_remote_env_detection);
     let restored_target = ssh_config_for_saved_connection_hop(&store, &settings, &target, 1)
         .expect("restore the destination after the referenced jump");
     assert_eq!(restored_target.host, "target.example.com");
+    assert!(restored_target.disable_remote_env_detection);
     assert!(restored_target.proxy_chain.is_none());
     assert!(ssh_config_for_saved_connection_hop(&store, &settings, &target, 2).is_none());
     let _ = std::fs::remove_file(path);

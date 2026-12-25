@@ -304,11 +304,41 @@ impl ConnectionStore {
             .map(|(connection, _secrets)| connection)
     }
 
+    /// CLI and MCP edits copy options from a previously read profile. Keep
+    /// revision validation and the write under the same reentrant writer gate.
+    pub fn update_ssh_at_revision(
+        &mut self,
+        request: SaveConnectionRequest<impl SftpOnConnectUpdate>,
+        expected: DateTime<Utc>,
+    ) -> Result<ConnectionInfo> {
+        let gate = self.revision.gate.clone();
+        let generation = gate.lock();
+        self.refresh_for_write(generation.get())?;
+        let current = request.id.as_deref().and_then(|id| self.get(id));
+        anyhow::ensure!(
+            current.is_some_and(|profile| {
+                profile.profile_revision() == expected
+                    && profile.options.disable_remote_env_detection
+                        == request.disable_remote_env_detection
+            }),
+            "The saved connection changed after the supplied revision"
+        );
+        self.upsert(request)
+    }
+
     pub fn upsert_with_runtime_secrets(
         &mut self,
         request: SaveConnectionRequest<impl SftpOnConnectUpdate>,
     ) -> Result<(ConnectionInfo, SavedConnectionRuntimeSecrets)> {
-        self.upsert_ssh(request, Default::default(), None)
+        self.upsert_with_runtime_secrets_and_login_actions(request, None)
+    }
+
+    pub fn upsert_with_runtime_secrets_and_login_actions(
+        &mut self,
+        request: SaveConnectionRequest<impl SftpOnConnectUpdate>,
+        login_edit: Option<LoginActions>,
+    ) -> Result<(ConnectionInfo, SavedConnectionRuntimeSecrets)> {
+        self.upsert_ssh(request, Default::default(), login_edit)
     }
 
     /// A live temporary node changes owners only after its entire profile is durable.
@@ -317,9 +347,18 @@ impl ConnectionStore {
         request: SaveConnectionRequest<impl SftpOnConnectUpdate>,
         overrides: oxideterm_settings::HostToolOverrides,
     ) -> Result<(ConnectionInfo, SavedConnectionRuntimeSecrets)> {
+        self.save_temporary_ssh_profile_with_login_actions(request, overrides, None)
+    }
+
+    pub fn save_temporary_ssh_profile_with_login_actions(
+        &mut self,
+        request: SaveConnectionRequest<impl SftpOnConnectUpdate>,
+        overrides: oxideterm_settings::HostToolOverrides,
+        login_edit: Option<LoginActions>,
+    ) -> Result<(ConnectionInfo, SavedConnectionRuntimeSecrets)> {
         anyhow::ensure!(request.id.is_none(), "Expected a new SSH profile");
         let mut candidate = self.clone();
-        let saved = candidate.upsert_ssh(request, overrides, None)?;
+        let saved = candidate.upsert_ssh(request, overrides, login_edit)?;
         *self = candidate;
         Ok(saved)
     }
@@ -422,6 +461,9 @@ impl ConnectionStore {
                 options.login_actions = None;
             }
             options.terminal = request.terminal;
+            if let Some(term) = options.terminal.term_type.take() {
+                options.term_type = normalize_terminal_type(Some(&term));
+            }
             let (auth, auth_secret) =
                 self.materialize_auth_with_runtime_secret(request.auth, existing_auth.as_ref())?;
             let (proxy_chain, proxy_chain_secrets) =
@@ -462,6 +504,7 @@ impl ConnectionStore {
             options.pre_connect_command = normalize_optional_text(request.pre_connect_command);
             options.default_project_directory =
                 normalize_optional_text(request.default_project_directory);
+            options.disable_remote_env_detection = request.disable_remote_env_detection;
             let connection = SavedConnection {
                 id: id.clone(),
                 version: existing
@@ -1595,6 +1638,7 @@ impl ConnectionStore {
                 profile.output_line_ending = line_ending;
             }
             profile.terminal = request.terminal;
+            profile.terminal.normalize();
             profile.pre_connect_command = normalize_optional_text(request.pre_connect_command);
             profile.connect_on_open = request.connect_on_open.unwrap_or(false);
             if !self
@@ -1760,6 +1804,7 @@ impl ConnectionStore {
             profile.working_dir = normalize_optional_text(request.working_dir);
             profile.launch = request.launch;
             profile.terminal = request.terminal;
+            profile.terminal.normalize();
             if !self
                 .data
                 .container_profiles
@@ -2022,6 +2067,7 @@ impl ConnectionStore {
             )?;
             let next_proxy_ids = collect_keychain_ids_for_upstream_proxy(&profile.upstream_proxy);
             profile.terminal = request.terminal;
+            profile.terminal.normalize();
             profile.pre_connect_command = normalize_optional_text(request.pre_connect_command);
             profile.connect_on_open = request.connect_on_open.unwrap_or(false);
             if !self
@@ -2619,6 +2665,7 @@ impl ConnectionStore {
             profile.legacy_ssh_compatibility = request.legacy_ssh_compatibility;
             profile.ssh_algorithms = request.ssh_algorithms;
             profile.terminal = request.terminal;
+            profile.terminal.normalize();
             profile.pre_connect_command = normalize_optional_text(request.pre_connect_command);
             profile.post_connect_command = normalize_optional_text(request.post_connect_command);
             profile.default_project_directory =
