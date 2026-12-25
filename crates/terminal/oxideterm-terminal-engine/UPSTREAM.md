@@ -205,6 +205,12 @@ Paths below are relative to [Engine Core](core/).
   blink clocks, not the parser. OSC 9/99/777 requests carry no remote text
   to the desktop; permission is checked by the owning workspace.
   See [CONTROL_SEQUENCES.md](CONTROL_SEQUENCES.md) for the supported subsets.
+- OxideTerm owns the program/context state, in-band resize reports, pixel
+  mouse mode, sized text and MIME clipboard framing. Host permissions, local
+  resume verification, and native clipboard operations stay outside the grid.
+  New sensitive OSC frames bypass recording; the text-size payload remains
+  display content. The byte parser waits for a complete terminator before
+  applying these controls.
 - Damage reset establishes the cursor baseline even after a full capture
   without a preceding damage query, so the next edit includes its first cell.
 - Kitty keyboard mode pushes evict the oldest keyboard mode at the depth limit,
