@@ -1337,6 +1337,11 @@ impl AsyncIdeFileSystem for NodeAgentIdeFileSystem {
                 let bytes = crate::text::encode_chunks(text.chunks(), format)?;
                 match session.write_file_bytes(&path, &bytes, expect_hash).await {
                     Ok(result) => return Ok(version_from_agent_write(&result)),
+                    // A retry through SFTP or the overwrite dialog could destroy
+                    // the only remaining version. Surface the recovery path instead.
+                    Err(AgentError::Rpc { code: commands::SAVE_RECOVERY_REQUIRED, message }) => {
+                        return Err(IdeFileError::new(IdeFileErrorKind::Other, message));
+                    }
                     Err(AgentError::Rpc { code, message })
                         if is_agent_conflict_parts(code, &message) =>
                     {

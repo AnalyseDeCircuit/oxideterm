@@ -6,6 +6,7 @@ use zeroize::Zeroizing;
 
 const SEARCH_OUTPUT_LIMIT: usize = 1024 * 1024;
 const OUTPUT_LIMIT: usize = 150 * 1024 * 1024;
+pub(super) const SAVE_RECOVERY_REQUIRED: i32 = -32049;
 const TOOLS: &str = "[ \"$(uname -s)\" = Linux ] || exit 69; for t in sh base64 find stat sha256sum cut readlink mktemp cp mv ln rm rmdir mkdir grep cat head chmod dirname bash mkfifo; do command -v \"$t\" >/dev/null || exit 69; done; stat --version >/dev/null 2>&1 && find --version >/dev/null 2>&1 && cp --version >/dev/null 2>&1 && grep --version >/dev/null 2>&1 || exit 69";
 
 // Both execution contexts consume the same generated scripts and byte results.
@@ -41,7 +42,7 @@ impl CommandContext {
             .and_then(|v| v.parse::<i32>().ok())
             .ok_or(AgentError::ChannelClosed)?;
         let encoded = read_payload_line(channel, buffer).await?;
-        // A failed rollback leaves the target in conflict. Only display a
+        // A failed rollback or a renamed target needs recovery. Only display a
         // validated recovery filename, never arbitrary output from the peer.
         if status == 49
             && encoded.len() <= 96
@@ -52,8 +53,8 @@ impl CommandContext {
             && id.bytes().all(|b| b.is_ascii_alphanumeric())
         {
             return Err(AgentError::Rpc {
-                code: -4,
-                message: format!("Save and rollback failed. Original file preserved at {path}"),
+                code: SAVE_RECOVERY_REQUIRED,
+                message: format!("Save interrupted. Original file preserved at {path}"),
             });
         }
         if status != 0 {
@@ -95,11 +96,11 @@ fn command_error(status: i32) -> AgentError {
         44 => (-32001, "File not found"),
         45 => (-4, "CONFLICT: File changed or already exists"),
         46 => (-32602, "Expected a regular file"),
-        47 => (-3, "Could not preserve file permissions"),
-        48 => (-3, "Could not preserve file ownership"),
+        47 => (-3, "Permission denied: cannot preserve file permissions"),
+        48 => (-3, "Permission denied: cannot preserve file ownership"),
         49 => (
-            -4,
-            "Save and rollback failed. Check the remote recovery file in /tmp",
+            SAVE_RECOVERY_REQUIRED,
+            "Save interrupted. Check the remote recovery file in /tmp",
         ),
         69 => (-32601, "Linux GNU file utilities are required"),
         _ => (-32000, "File command failed"),
@@ -467,15 +468,16 @@ const WRITE_SHARED: &str = r#"(
     }
     [ ! -L "$p" ] && [ "$target" -ef "$p" ] || exit 45
     trap '' HUP INT TERM
+    keep_backup() {
+        trap - EXIT
+        printf '%s' "$backup"
+        exit 49
+    }
     if ! write_contents "$stage"; then
-        if ! write_contents "$backup"; then
-            trap - EXIT
-            printf '%s' "$backup"
-            exit 49
-        fi
+        write_contents "$backup" || keep_backup
         exit 1
     fi
-    [ "$target" -ef "$p" ] || exit 45
+    [ ! -L "$p" ] && [ "$target" -ef "$p" ] || keep_backup
 )"#;
 
 fn write_script(method: &str, params: &serde_json::Value) -> Result<String, AgentError> {
