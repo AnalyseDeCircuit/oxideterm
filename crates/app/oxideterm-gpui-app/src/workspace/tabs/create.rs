@@ -213,9 +213,10 @@ impl WorkspaceApp {
         {
             return;
         }
+        let launch_config = self.local_terminal_config();
         let load = cx
             .background_executor()
-            .spawn(async { oxideterm_terminal::resume::take_previous() });
+            .spawn(async move { oxideterm_terminal::resume::take_previous(&launch_config) });
         cx.spawn_in(window, async move |workspace, cx| {
             let candidate = match load.await {
                 Ok(Some(candidate)) => candidate,

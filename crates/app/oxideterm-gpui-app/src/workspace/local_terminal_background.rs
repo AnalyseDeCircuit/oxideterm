@@ -280,7 +280,18 @@ impl WorkspaceApp {
         if let Some(detached) = self.detached_local_terminals.remove(&session_id) {
             self.release_public_mcp_terminal_for_closed_session(session_id, cx);
             self.close_plugin_connection_terminal(&detached.session, cx);
-            detached.session.lock().shutdown();
+            let mut terminal = detached.session.lock();
+            if let Some(clear) = terminal.forget_resume() {
+                cx.background_executor()
+                    .spawn(async move {
+                        if clear.save().is_err() {
+                            tracing::warn!("Could not remove protected program resume data");
+                        }
+                    })
+                    .detach();
+            }
+            terminal.shutdown();
+            drop(terminal);
         }
         self.ai.authority.update(cx, |runtime, _cx| {
             runtime.revoke_terminal_session(session_id);

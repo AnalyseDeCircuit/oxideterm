@@ -480,6 +480,7 @@ pub trait TerminalSessionBackend: Send {
     }
     fn terminate_active_task(&mut self) -> Result<()>;
     fn kill_active_task(&mut self) -> Result<()>;
+    fn forget_resume(&mut self)->Option<crate::resume::Update>{None}
     fn shutdown(&mut self);
     fn audit_context(&self) -> Option<oxideterm_audit::AuditContext> {
         None

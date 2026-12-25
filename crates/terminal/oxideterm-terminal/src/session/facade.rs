@@ -1203,6 +1203,9 @@ impl TerminalSession {
             .snapshot_with_display_offset(display_offset, rows, previous)
     }
 
+    /// Explicit pane close only. Process-wide shutdown must retain the resume slot.
+    pub fn forget_resume(&mut self)->Option<crate::resume::Update>{self.backend.forget_resume()}
+
     pub fn shutdown(&mut self) {
         self.backend_lifetime.cancel();
         if let Some(control) = &self.kitty_file_transmission {

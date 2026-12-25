@@ -930,6 +930,10 @@ impl LocalPtySession {
         }
     }
 
+    pub(crate) fn forget_resume(&mut self)->Option<crate::resume::Update>{
+        self.resume.take()?.retire(true)
+    }
+
     pub fn shutdown(&mut self) {
         if matches!(self.lifecycle, TerminalLifecycle::Closed) {
             return;
