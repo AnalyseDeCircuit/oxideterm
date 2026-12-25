@@ -63,6 +63,7 @@ impl Listener {
                 Event::Title(text) => Output::Title(Zeroizing::new(text)),
                 Event::ResetTitle => Output::ResetTitle,
                 Event::Bell => Output::Bell,
+                Event::MimeClipboard(_) => continue,
                 Event::Activity(signals) => Output::Activity(signals),
                 Event::Notification(_) => continue,
                 Event::CursorBlinkingChange => Output::CursorBlinkingChange,

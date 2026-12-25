@@ -106,6 +106,7 @@ bitflags! {
         const LR_MARGIN              = 1 << 28;
         const PIXEL_MOUSE            = 1 << 29;
         const IN_BAND_RESIZE         = 1 << 30;
+        const MIME_PASTE            = 1 << 31;
         const MOUSE_MODE              = Self::MOUSE_REPORT_CLICK.bits() | Self::MOUSE_MOTION.bits() | Self::MOUSE_DRAG.bits();
         const KITTY_KEYBOARD_PROTOCOL = Self::DISAMBIGUATE_ESC_CODES.bits()
                                       | Self::REPORT_EVENT_TYPES.bits()
@@ -176,6 +177,7 @@ pub struct Term<T> {
     cell_pixels: (u16, u16),
     sized_bottom: [usize; 2],
     signals: Option<crate::signals::Signals>,
+    mime: Option<Box<crate::clipboard::Transfer>>,
     #[cfg(feature = "bench")]
     pub batch_stats: BatchStats,
 
@@ -476,6 +478,7 @@ impl<T> Term<T> {
             cell_pixels: dimensions.cell_pixels(),
             sized_bottom: [0; 2],
             signals: None,
+            mime: None,
             last_notification: None,
             pending_notifications: Vec::new(),
             event_proxy,
@@ -819,9 +822,10 @@ impl<T> Term<T> {
 
     /// Forget peer-owned capabilities before reusing a terminal for a different stream.
     pub fn finish_peer(&mut self) {
+        self.mime = None;
         self.signals = None;
         self.mode
-            .remove(TermMode::IN_BAND_RESIZE | TermMode::PIXEL_MOUSE);
+            .remove(TermMode::IN_BAND_RESIZE | TermMode::MIME_PASTE | TermMode::PIXEL_MOUSE);
     }
 
     pub fn resize_generation(&self) -> u64 {

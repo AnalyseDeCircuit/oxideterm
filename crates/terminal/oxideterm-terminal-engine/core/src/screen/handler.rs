@@ -1171,6 +1171,7 @@ impl<T: EventListener> Handler for Term<T> {
     #[inline]
     fn reset_state(&mut self) {
         self.sized_bottom = [0; 2];
+        self.mime = None;
         if let Some(signals) = &self.signals {
             signals.reset(&self.event_proxy, false);
         }
@@ -1242,6 +1243,14 @@ impl<T: EventListener> Handler for Term<T> {
         }
         self.last_notification = Some(web_time::Instant::now());
         self.event_proxy.send_event(Event::Notification(when));
+    }
+
+    fn mime_clipboard(&mut self, fields: &[&[u8]]) {
+        if self.config.osc52 == Osc52::CopyPaste {
+            self.mime
+                .get_or_insert_default()
+                .receive(fields, &self.event_proxy);
+        }
     }
 
     fn sized_text(&mut self, metadata: &[u8], text: &str) {
@@ -1366,6 +1375,11 @@ impl<T: EventListener> Handler for Term<T> {
             NamedPrivateMode::BracketedPaste => self.mode.insert(TermMode::BRACKETED_PASTE),
             NamedPrivateMode::ReportColorScheme => self.mode.insert(TermMode::REPORT_COLOR_SCHEME),
             NamedPrivateMode::Win32Input => self.mode.insert(TermMode::WIN32_INPUT),
+            NamedPrivateMode::MimePaste => {
+                if self.config.osc52 == Osc52::CopyPaste {
+                    self.mode.insert(TermMode::MIME_PASTE);
+                }
+            }
             NamedPrivateMode::InBandResize => {
                 self.mode.insert(TermMode::IN_BAND_RESIZE);
                 self.report_geometry();
@@ -1453,6 +1467,7 @@ impl<T: EventListener> Handler for Term<T> {
             NamedPrivateMode::BracketedPaste => self.mode.remove(TermMode::BRACKETED_PASTE),
             NamedPrivateMode::ReportColorScheme => self.mode.remove(TermMode::REPORT_COLOR_SCHEME),
             NamedPrivateMode::Win32Input => self.mode.remove(TermMode::WIN32_INPUT),
+            NamedPrivateMode::MimePaste => self.mode.remove(TermMode::MIME_PASTE),
             NamedPrivateMode::InBandResize => self.mode.remove(TermMode::IN_BAND_RESIZE),
             NamedPrivateMode::PixelMouse => self.mode.remove(TermMode::PIXEL_MOUSE),
             NamedPrivateMode::SgrMouse => self.mode.remove(TermMode::SGR_MOUSE),
@@ -1518,6 +1533,13 @@ impl<T: EventListener> Handler for Term<T> {
                 NamedPrivateMode::Utf8Mouse => self.mode.contains(TermMode::UTF8_MOUSE).into(),
                 NamedPrivateMode::SgrMouse => self.mode.contains(TermMode::SGR_MOUSE).into(),
                 NamedPrivateMode::PixelMouse => self.mode.contains(TermMode::PIXEL_MOUSE).into(),
+                NamedPrivateMode::MimePaste => {
+                    if self.config.osc52 == Osc52::CopyPaste {
+                        self.mode.contains(TermMode::MIME_PASTE).into()
+                    } else {
+                        ModeState::NotSupported
+                    }
+                }
                 NamedPrivateMode::InBandResize => {
                     self.mode.contains(TermMode::IN_BAND_RESIZE).into()
                 }

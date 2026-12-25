@@ -10,6 +10,7 @@ version = "0.1.0"
 bench = ["oxideterm-gpui-terminal-view/bench"]
 
 [dependencies]
+rand10.workspace = true
 oxideterm-environment.workspace = true
 uuid.workspace = true
 oxideterm-audit.workspace = true
@@ -51,7 +52,6 @@ zeroize.workspace = true
 
 [dev-dependencies]
 russh.workspace = true
-rand10.workspace = true
 tokio.workspace = true
 crossbeam-channel.workspace = true
 criterion = { version = "0.8.2", features = ["html_reports"] }

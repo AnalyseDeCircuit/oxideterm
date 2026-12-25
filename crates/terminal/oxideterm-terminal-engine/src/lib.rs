@@ -13,7 +13,7 @@ pub use oxideterm_terminal_engine_core::parser::{
     ShellEvent, ShellInput, TerminalParser,
 };
 pub use oxideterm_terminal_engine_core::{
-    attributes, clear_terminal_buffer, event, grid, history, index, screen, selection,
+    attributes, clear_terminal_buffer, clipboard, event, grid, history, index, screen, selection,
     signals, stream, sync, unicode,
 };
 pub use size::TerminalSize;

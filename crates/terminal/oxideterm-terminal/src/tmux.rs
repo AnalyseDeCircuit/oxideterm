@@ -1663,6 +1663,19 @@ impl TmuxController {
                         formatter(crate::window_size(size)).as_bytes(),
                     ));
                 }
+                AlacEvent::MimeClipboard(request) => {
+                    // A clipboard response must never follow focus into another pane.
+                    let kind =
+                        if matches!(&request.action, crate::mime_clipboard::Action::Read { .. }) {
+                            "read"
+                        } else {
+                            "write"
+                        };
+                    pane_inputs.extend(pane_reply_commands(
+                        pane,
+                        crate::mime_clipboard::packet(kind, &request.id, "EPERM").as_bytes(),
+                    ));
+                }
                 AlacEvent::ClipboardLoad(_, formatter) if !active => {
                     // Background panes must not read the user's clipboard.
                     pane_inputs.extend(pane_reply_commands(pane, formatter("").as_bytes()));

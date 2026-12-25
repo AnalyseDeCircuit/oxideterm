@@ -803,6 +803,38 @@ impl SettingsControls<'_> {
                         cx,
                     ));
                 }
+                if cfg!(target_family = "wasm") {
+                    rows.push(
+                        self.web_unavailable_terminal_row(
+                            "settings_view.terminal.osc_png_read",
+                            cx,
+                        ),
+                    );
+                } else {
+                    rows.push(self.bool_row(
+                        "settings_view.terminal.osc_png_read",
+                        "settings_view.terminal.osc_png_read_hint",
+                        settings.terminal.osc_png_read,
+                        set_osc_png_read,
+                        cx,
+                    ));
+                }
+                if cfg!(target_family = "wasm") {
+                    rows.push(
+                        self.web_unavailable_terminal_row(
+                            "settings_view.terminal.osc_png_write",
+                            cx,
+                        ),
+                    );
+                } else {
+                    rows.push(self.bool_row(
+                        "settings_view.terminal.osc_png_write",
+                        "settings_view.terminal.osc_png_write_hint",
+                        settings.terminal.osc_png_write,
+                        set_osc_png_write,
+                        cx,
+                    ));
+                }
                 if !cfg!(target_os = "macos") {
                     rows.push(self.bool_row(
                         "settings_view.terminal.smart_copy",

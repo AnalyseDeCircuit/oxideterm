@@ -699,6 +699,10 @@ pub struct TerminalSettings {
     pub osc52_clipboard_read: bool,
     #[serde(default)]
     pub osc_notifications: bool,
+    #[serde(default)]
+    pub osc_png_read: bool,
+    #[serde(default)]
+    pub osc_png_write: bool,
     pub copy_on_select: bool,
     pub middle_click_paste: bool,
     // Right-click paste stays opt-in because right click normally opens the
@@ -933,6 +937,8 @@ impl Default for TerminalSettings {
             osc52_clipboard: true,
             osc52_clipboard_read: false,
             osc_notifications: false,
+            osc_png_read: false,
+            osc_png_write: false,
             copy_on_select: false,
             middle_click_paste: false,
             right_click_paste: false,
@@ -1018,7 +1024,7 @@ mod tests {
 
     #[test]
     fn missing_terminal_fields_preserve_legacy_and_safe_defaults() {
-        let defaults: [(&str, bool, fn(&TerminalSettings) -> bool); 13] = [
+        let defaults: [(&str, bool, fn(&TerminalSettings) -> bool); 15] = [
             ("applicationMouseFirst", true, |settings| {
                 settings.application_mouse_first
             }),
@@ -1027,6 +1033,8 @@ mod tests {
                 settings.osc52_clipboard_read
             }),
             ("oscNotifications", false, |settings| settings.osc_notifications),
+            ("oscPngRead", false, |settings| settings.osc_png_read),
+            ("oscPngWrite", false, |settings| settings.osc_png_write),
             ("confirmBeforeClosingSsh", true, |settings| {
                 settings.confirm_before_closing_ssh
             }),

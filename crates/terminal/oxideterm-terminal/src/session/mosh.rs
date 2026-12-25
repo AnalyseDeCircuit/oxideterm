@@ -515,6 +515,10 @@ impl MoshTerminalSession {
                     .push(TerminalEvent::TitleChanged(self.title.clone()));
                 false
             }
+            AlacEvent::MimeClipboard(request) => {
+                self.pending_events.push(TerminalEvent::MimeClipboard(request));
+                false
+            }
             AlacEvent::Activity(signals) => {
                 self.pending_events.push(TerminalEvent::Activity(signals));
                 false

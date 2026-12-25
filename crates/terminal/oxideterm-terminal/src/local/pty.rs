@@ -800,6 +800,11 @@ impl LocalPtySession {
                 self.pending_events.push(TerminalEvent::TitleReset);
                 false
             }
+            AlacEvent::MimeClipboard(request) => {
+                self.pending_events
+                    .push(TerminalEvent::MimeClipboard(request));
+                false
+            }
             AlacEvent::Activity(signals) => {
                 self.pending_events.push(TerminalEvent::Activity(signals));
                 false

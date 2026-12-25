@@ -62,6 +62,7 @@ mod image_cache;
 mod ime;
 mod interactions;
 mod long_line_view;
+mod mime;
 mod paste;
 mod render;
 mod scrollbar;
@@ -629,6 +630,7 @@ pub struct TerminalPane {
     mouse_paste_button: Option<gpui::MouseButton>,
     title: SharedString,
     pub program_activity: oxideterm_terminal::signals::Activity,
+    mime_grant: Option<mime::Grant>,
     cwd: Option<String>,
     cwd_source: Option<TerminalWorkingDirectorySource>,
     pending_cwd: Option<PendingTerminalCwd>,
@@ -1658,6 +1660,7 @@ impl TerminalPane {
             mouse_paste_button: None,
             title: SharedString::from("OxideTerm"),
             program_activity: Default::default(),
+            mime_grant: None,
             cwd: None,
             cwd_source: None,
             pending_cwd: None,
@@ -4329,6 +4332,12 @@ impl TerminalPane {
         let Some(clipboard_item) = cx.read_from_clipboard() else {
             return;
         };
+        if prefix.is_empty() && self.focused && self.window_active && self.is_presented()
+            && !self.is_tmux_control_mode() && self.terminal.lock().mode().contains(TermMode::MIME_PASTE)
+            && !clipboard_item.entries().iter().any(|e| matches!(e,gpui::ClipboardEntry::String(s) if self.settings.paste_protection && paste_needs_confirmation(&s.text))) {
+            self.offer_paste(clipboard_item,cx);
+            return;
+        }
         if let Some(text) = clipboard_item.text() {
             if text.is_empty() {
                 return;
@@ -5046,6 +5055,7 @@ impl TerminalPane {
                 TerminalEventEffect::notify()
             }
             TerminalEvent::SessionRestarted => {
+                self.mime_grant = None;
                 self.program_activity = Default::default();
                 self.login_notice = None;
                 self.cancel_search_refresh();
@@ -5132,6 +5142,7 @@ impl TerminalPane {
                 TerminalEventEffect::notify()
             }
             TerminalEvent::ChildExited(code) => {
+                self.mime_grant = None;
                 self.program_activity.disconnect();
                 self.login_notice = None;
                 tracing::info!(
@@ -5422,6 +5433,10 @@ impl TerminalPane {
                 }
                 TerminalEventEffect::notify()
             }
+            TerminalEvent::MimeClipboard(request) => {
+                self.handle_mime(&request, cx);
+                TerminalEventEffect::default()
+            }
             TerminalEvent::ClipboardStore(text) => {
                 if self.settings.osc52_clipboard {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -5442,6 +5457,9 @@ impl TerminalPane {
     }
 
     fn handle_focus_change(&mut self, focused: bool, cx: &mut Context<Self>) {
+        if !focused {
+            self.mime_grant = None;
+        }
         self.focused = focused;
         if !focused {
             self.win32_pressed_keys.clear();

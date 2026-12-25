@@ -201,6 +201,65 @@ fn activity_packets_coalesce_without_losing_prompt_and_context_boundaries() {
 }
 
 #[test]
+fn clipboard_fragments_require_a_complete_transaction_and_never_enter_recording() {
+    #[derive(Default)]
+    struct Port(std::cell::RefCell<Vec<Event>>);
+    impl EventListener for Port {
+        fn send_event(&self, event: Event) {
+            self.0.borrow_mut().push(event);
+        }
+    }
+    let mut term = Term::new(
+        Config {
+            osc52: Osc52::CopyPaste,
+            ..Config::default()
+        },
+        &TermSize::new(40, 8),
+        Port::default(),
+    );
+    let mut parser = crate::TerminalParser::new();
+    let mut wire = Vec::new();
+    for part in b"A\x1b]5522;type=write:id=ab\x1b\\\x1b]5522;type=wdata:mime=dGV4dC9wbGFpbg==;SG\x07\x1b]5522;type=wdata:mime=dGV4dC9wbGFpbg==;k=\x07\x1b]5522;type=wdata\x1b\\\x1b]7577;invalid\x07B".chunks(3){
+        parser.advance_shell(&mut term,crate::parser::ShellInput::new(part,None,None),Some(&mut wire),&mut |_,_|{});
+    }
+    assert_eq!(wire, b"AB");
+    let events = term.event_proxy.0.borrow();
+    let [Event::MimeClipboard(request)] = events.as_slice() else {
+        panic!("incomplete clipboard transaction")
+    };
+    assert_eq!(request.id, ":id=ab");
+    let crate::clipboard::Action::Write(entries) = &request.action else {
+        panic!("not a write")
+    };
+    assert_eq!(entries[0].0, "text/plain");
+    assert_eq!(entries[0].1.as_slice(), b"Hi");
+    drop(events);
+    term.event_proxy.0.borrow_mut().clear();
+    parser.advance(&mut term,b"\x1b]5522;type=write\x07\x1b]5522;type=wdata:mime=dGV4dC9wbGFpbg==;!\x07\x1b]5522;type=wdata\x07");
+    assert!(
+        matches!(term.event_proxy.0.borrow().as_slice(),[Event::PtyWrite(reply)] if reply=="\x1b]5522;type=write:status=EINVAL\x1b\\")
+    );
+    for (name, expected) in [
+        ("", None),
+        (":name=UGFzdGUgZXZlbnQ=", Some(b"test".as_slice())),
+    ] {
+        term.event_proxy.0.borrow_mut().clear();
+        parser.advance(
+            &mut term,
+            format!("\x1b]5522;type=read:pw=dGVzdA=={name};Lg==\x07").as_bytes(),
+        );
+        let events = term.event_proxy.0.borrow();
+        let [Event::MimeClipboard(request)] = events.as_slice() else {
+            panic!("expected a clipboard request")
+        };
+        let crate::clipboard::Action::Read { password, .. } = &request.action else {
+            panic!("not a read")
+        };
+        assert_eq!(password.as_ref().map(|p| p.as_slice()), expected);
+    }
+}
+
+#[test]
 fn keyboard_input_modes_negotiate_report_and_reset() {
     let mut term = Term::new(Config::default(), &TermSize::new(80, 24), Replies(Default::default()));
     let mut parser = ansi::Processor::<ansi::StdSyncHandler>::new();

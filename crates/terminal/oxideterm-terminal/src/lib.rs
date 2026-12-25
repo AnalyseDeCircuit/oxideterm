@@ -97,6 +97,7 @@ pub use oxideterm_terminal_encoding::{
     EncodingHint, EncodingMismatchDetector, TERMINAL_ENCODINGS, TerminalEncoding,
     TerminalInputEncoder as RawTerminalInputEncoder, TerminalOutputDecoder,
 };
+pub use oxideterm_terminal_engine::clipboard as mime_clipboard;
 pub use oxideterm_terminal_engine::screen::{TermMode, UnicodeWidthPolicy};
 pub use oxideterm_terminal_engine::signals;
 pub use oxideterm_trzsz::{TrzszTransferDirection, TrzszTransferPolicy, TrzszTransferSelection};

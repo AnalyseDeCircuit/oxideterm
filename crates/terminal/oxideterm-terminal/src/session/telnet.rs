@@ -651,6 +651,10 @@ impl TelnetSession {
                     .push(TerminalEvent::TitleChanged(self.title_text()));
                 false
             }
+            AlacEvent::MimeClipboard(request) => {
+                self.pending_events.push(TerminalEvent::MimeClipboard(request));
+                false
+            }
             AlacEvent::Activity(signals) => {
                 self.pending_events.push(TerminalEvent::Activity(signals));
                 false
