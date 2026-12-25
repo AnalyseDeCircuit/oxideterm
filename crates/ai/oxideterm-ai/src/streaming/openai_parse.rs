@@ -10,8 +10,14 @@ use super::common::{ModelScope, ParsedStreamLine};
 
 #[cfg(test)]
 pub(crate) fn parse_openai_data_line(line: &str) -> ParsedStreamLine {
+    let Some(line) = line.strip_prefix("data: ") else {
+        return ParsedStreamLine {
+            events: Vec::new(),
+            saw_frame: false,
+        };
+    };
     let mut accumulator = OpenAiToolAccumulator::default();
-    parse_openai_data_line_with_accumulator(line, &mut accumulator, ModelScope::default())
+    parse_openai_data(line, &mut accumulator, ModelScope::default())
 }
 
 #[derive(Default)]
@@ -27,17 +33,11 @@ struct OpenAiToolCallChunk {
     arguments: String,
 }
 
-pub(super) fn parse_openai_data_line_with_accumulator(
-    line: &str,
+pub(super) fn parse_openai_data(
+    data: &str,
     accumulator: &mut OpenAiToolAccumulator,
     model: ModelScope<'_>,
 ) -> ParsedStreamLine {
-    let Some(data) = line.strip_prefix("data: ") else {
-        return ParsedStreamLine {
-            events: Vec::new(),
-            saw_frame: false,
-        };
-    };
     let data = data.trim();
     if data == "[DONE]" {
         return ParsedStreamLine {
@@ -122,19 +122,25 @@ fn collect_tool_call_delta(
             chunk.id = id.to_string();
         }
         if let Some(function) = call.get("function") {
-            let mut saw_argument_delta = false;
             if let Some(name) = function.get("name").and_then(Value::as_str) {
                 chunk.name.push_str(name);
             }
-            if let Some(arguments) = function.get("arguments").and_then(Value::as_str) {
-                chunk.arguments.push_str(arguments);
-                saw_argument_delta = !arguments.is_empty();
-            }
-            if saw_argument_delta {
+            if let Some(delta) = function
+                .get("arguments")
+                .and_then(Value::as_str)
+                .filter(|delta| !delta.is_empty())
+            {
+                let previous = chunk.arguments.len();
+                chunk.arguments.push_str(delta);
+                let Some(arguments) =
+                    super::common::tool_argument_preview(previous, &chunk.arguments)
+                else {
+                    continue;
+                };
                 events.push(AiStreamEvent::ToolCall {
                     id: chunk.id.clone(),
                     name: chunk.name.clone(),
-                    arguments: chunk.arguments.clone(),
+                    arguments,
                 });
             }
         }
@@ -319,8 +325,8 @@ mod tests {
     #[test]
     fn stream_parser_assembles_openai_tool_call_chunks() {
         let mut accumulator = OpenAiToolAccumulator::default();
-        let first = parse_openai_data_line_with_accumulator(
-            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"run_","arguments":"{\"command\""}}]},"finish_reason":null}]}"#,
+        let first = parse_openai_data(
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"run_","arguments":"{\"command\""}}]},"finish_reason":null}]}"#,
             &mut accumulator,
             ModelScope::default(),
         );
@@ -333,8 +339,8 @@ mod tests {
             }]
         );
 
-        let second = parse_openai_data_line_with_accumulator(
-            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"command","arguments":":\"pwd\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+        let second = parse_openai_data(
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"command","arguments":":\"pwd\"}"}}]},"finish_reason":"tool_calls"}]}"#,
             &mut accumulator,
             ModelScope::default(),
         );
@@ -352,6 +358,56 @@ mod tests {
                     arguments: "{\"command\":\"pwd\"}".to_string(),
                 }
             ]
+        );
+    }
+
+    #[test]
+    fn large_interleaved_tool_calls_bound_previews_without_truncating_execution() {
+        let mut accumulator = OpenAiToolAccumulator::default();
+        let mut previews = [0usize; 2];
+        let mut preview_bytes = [0usize; 2];
+        for n in 0..512 {
+            for (index, piece) in ["文件内容", "abcdefghij"].into_iter().enumerate() {
+                let delta = match n {
+                    0 => "{\"text\":\"",
+                    511 => "\"}",
+                    _ => piece,
+                };
+                let mut call = serde_json::json!({"index":index,"function":{"arguments":delta}});
+                if n == 0 {
+                    call["id"] = serde_json::json!(index.to_string());
+                    call["function"]["name"] = serde_json::json!("write_resource");
+                }
+                let mut events = Vec::new();
+                collect_tool_call_delta(
+                    &serde_json::json!({"tool_calls":[call]}),
+                    &mut accumulator,
+                    &mut events,
+                );
+                for event in events {
+                    let AiStreamEvent::ToolCall { id, arguments, .. } = event else {
+                        panic!("premature completion")
+                    };
+                    assert_eq!(id, index.to_string());
+                    assert!(arguments.len() <= 4096);
+                    previews[index] += 1;
+                    preview_bytes[index] += arguments.len();
+                }
+            }
+        }
+        assert!(previews.iter().all(|count| (1..=32).contains(count)));
+        assert!(preview_bytes.iter().all(|bytes| *bytes < 16384));
+        assert_eq!(
+            accumulator.complete(),
+            ["文件内容", "abcdefghij"]
+                .into_iter()
+                .enumerate()
+                .map(|(index, piece)| AiStreamEvent::ToolCallComplete {
+                    id: index.to_string(),
+                    name: "write_resource".into(),
+                    arguments: format!("{{\"text\":\"{}\"}}", piece.repeat(510)),
+                })
+                .collect::<Vec<_>>()
         );
     }
 

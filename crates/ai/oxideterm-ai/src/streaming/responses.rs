@@ -9,8 +9,8 @@ use super::{
 use crate::{AiChatMessage, AiChatStreamConfig, AiStreamEvent};
 
 pub(super) async fn stream_responses(
-    config: AiChatStreamConfig,
-    messages: Vec<AiChatMessage>,
+    config: &AiChatStreamConfig,
+    messages: &[AiChatMessage],
     events: tokio::sync::mpsc::UnboundedSender<AiStreamEvent>,
 ) -> Result<()> {
     let client = crate::provider_proxy::client(
@@ -21,7 +21,7 @@ pub(super) async fn stream_responses(
     .context("responses_network")?;
     // The serialized request is scoped to this cancellable future and cleared on drop.
     let body = bytes::Bytes::from_owner(zeroize::Zeroizing::new(serde_json::to_vec(
-        &responses_body(&config, &messages),
+        &responses_body(config, messages),
     )?));
     let urls = crate::providers::openai_compatible_candidates(&config.base_url, "/responses");
     let scope = config.response_state_key();
@@ -53,10 +53,10 @@ pub(super) async fn stream_responses(
             }
             bail!(
                 "{}",
-                responses_error::rejected_request(response, (&config).into()).await
+                responses_error::rejected_request(response, config.into()).await
             );
         }
-        let mut parser = ResponsesStream::new((&config).into());
+        let mut parser = ResponsesStream::new(config.into());
         if response
             .headers()
             .get(reqwest::header::CONTENT_TYPE)

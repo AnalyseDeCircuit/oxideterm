@@ -235,6 +235,16 @@ fn chat_batch_leaves_deliveries_after_the_host_boundary_unapplied(cx: &mut gpui:
             [
                 delivery(AiStreamEvent::Content("one".into())),
                 delivery(AiStreamEvent::Content(" two".into())),
+                delivery(AiStreamEvent::ToolCall {
+                    id: "approval".into(),
+                    name: "write_resource".into(),
+                    arguments: "{\"path\":\"first\"}".into(),
+                }),
+                delivery(AiStreamEvent::ToolCall {
+                    id: "approval".into(),
+                    name: "write_resource".into(),
+                    arguments: "{\"command\":\"unfinished-private-input".into(),
+                }),
                 AiStreamDelivery {
                     event: AiStreamDeliveryEvent::ToolApprovalRequested {
                         tool_call_id: "approval".into(),
@@ -262,6 +272,17 @@ fn chat_batch_leaves_deliveries_after_the_host_boundary_unapplied(cx: &mut gpui:
         assert_eq!(
             approval_rx.try_recv(),
             Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        );
+        let message = &ai
+            .conversation_state()
+            .active_conversation()
+            .unwrap()
+            .messages[0];
+        assert_eq!(message.tool_calls[0]["arguments"], "{}");
+        assert!(
+            !serde_json::to_string(message)
+                .unwrap()
+                .contains("unfinished-private-input")
         );
         assert!(ai.sidebar_attention());
         assert!(ai.resolve_tool_approval(generation, "approval", false));

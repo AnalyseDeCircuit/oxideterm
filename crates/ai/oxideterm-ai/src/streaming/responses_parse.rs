@@ -27,7 +27,7 @@ impl TextPart {
 #[derive(Default)]
 pub(crate) struct ResponsesStream<'a> {
     model: ModelScope<'a>,
-    items: BTreeMap<u64, Value>,
+    items: BTreeMap<u64, crate::AiToolCall>,
     text: BTreeMap<(u64, u64, TextPart), String>,
     finished: bool,
 }
@@ -77,21 +77,34 @@ impl<'a> ResponsesStream<'a> {
                 }
             }
             "response.output_item.added" => {
-                if value["item"]["type"] == "function_call" {
-                    self.items.insert(index, value["item"].clone());
-                }
-            }
-            "response.function_call_arguments.delta" => {
-                if let Some(item) = self.items.get_mut(&index) {
-                    let mut arguments = item["arguments"].as_str().unwrap_or_default().to_owned();
-                    arguments.push_str(value["delta"].as_str().unwrap_or_default());
-                    item["arguments"] = Value::String(arguments.clone());
+                let item = &value["item"];
+                if item["type"] == "function_call" {
+                    self.items.remove(&index);
                     if let (Some(id), Some(name)) =
                         (item["call_id"].as_str(), item["name"].as_str())
                     {
+                        self.items.insert(
+                            index,
+                            crate::AiToolCall {
+                                id: id.into(),
+                                name: name.into(),
+                                arguments: item["arguments"].as_str().unwrap_or_default().into(),
+                            },
+                        );
+                    }
+                }
+            }
+            "response.function_call_arguments.delta" => {
+                if let Some(call) = self.items.get_mut(&index) {
+                    let previous = call.arguments.len();
+                    call.arguments
+                        .push_str(value["delta"].as_str().unwrap_or_default());
+                    if let Some(arguments) =
+                        super::common::tool_argument_preview(previous, &call.arguments)
+                    {
                         events.push(AiStreamEvent::ToolCall {
-                            id: id.into(),
-                            name: name.into(),
+                            id: call.id.clone(),
+                            name: call.name.clone(),
                             arguments,
                         });
                     }

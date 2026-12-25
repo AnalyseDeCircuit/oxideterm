@@ -312,7 +312,16 @@ impl AiWorkspaceEntity {
                 name,
                 arguments,
             } => {
-                let persisted_arguments = sanitize_ai_tool_arguments_for_persistence(&arguments);
+                // An unfinished JSON string can hide the name of a sensitive field.
+                // Only store a structured, redacted preview, never the raw prefix.
+                let persisted_arguments = serde_json::from_str::<serde_json::Value>(&arguments)
+                    .ok()
+                    .filter(serde_json::Value::is_object)
+                    .map(|args| {
+                        oxideterm_ai::sanitize_tool_arguments_json_for_persistence(&args)
+                            .to_string()
+                    })
+                    .unwrap_or_else(|| "{}".into());
                 self.update_chat_message(conversation_id, message_id, |message| {
                     upsert_ai_tool_call(message, &id, &name, &persisted_arguments, "running");
                     upsert_ai_turn_tool_call(message, &id, &name, &persisted_arguments, "partial");

@@ -11,8 +11,8 @@ use super::CHAT_STREAM_TIMEOUT;
 use super::common::{ModelScope, ParsedStreamLine, StreamParseResult, stream_sse_response};
 
 pub(crate) async fn stream_anthropic_completion(
-    config: AiChatStreamConfig,
-    messages: Vec<AiChatMessage>,
+    config: &AiChatStreamConfig,
+    messages: &[AiChatMessage],
     events: tokio::sync::mpsc::UnboundedSender<AiStreamEvent>,
 ) -> Result<()> {
     let api_key = api_key_required_ref(
@@ -30,7 +30,7 @@ pub(crate) async fn stream_anthropic_completion(
     )
     .await
     .context("failed to acquire Anthropic chat client")?;
-    let body = anthropic_chat_body(&config, &messages);
+    let body = anthropic_chat_body(config, messages);
     let request = client
         .post(&url)
         .timeout(CHAT_STREAM_TIMEOUT)
@@ -46,12 +46,12 @@ pub(crate) async fn stream_anthropic_completion(
     if !response.status().is_success() {
         super::retry::check_transient_response(&response)?;
         return Err(anyhow!(
-            super::openai::rejected_request(response, &config).await
+            super::openai::rejected_request(response, config).await
         ));
     }
     let mut accumulator = AnthropicToolAccumulator::default();
-    let result = stream_sse_response(response, &events, |line| {
-        parse_anthropic_data_line_with_accumulator(line, &mut accumulator, (&config).into())
+    let result = stream_sse_response(response, &events, false, |data| {
+        parse_anthropic_data(data, &mut accumulator, config.into())
     })
     .await?;
     if !matches!(result, StreamParseResult::Done) {
@@ -395,8 +395,14 @@ fn anthropic_content_as_array(content: &Value) -> Vec<Value> {
 
 #[cfg(test)]
 pub(crate) fn parse_anthropic_data_line(line: &str) -> ParsedStreamLine {
+    let Some(line) = line.strip_prefix("data: ") else {
+        return ParsedStreamLine {
+            events: Vec::new(),
+            saw_frame: false,
+        };
+    };
     let mut accumulator = AnthropicToolAccumulator::default();
-    parse_anthropic_data_line_with_accumulator(line, &mut accumulator, ModelScope::default())
+    parse_anthropic_data(line, &mut accumulator, ModelScope::default())
 }
 
 #[derive(Default)]
@@ -411,17 +417,11 @@ struct AnthropicToolCallChunk {
     arguments: String,
 }
 
-fn parse_anthropic_data_line_with_accumulator(
-    line: &str,
+fn parse_anthropic_data(
+    data: &str,
     accumulator: &mut AnthropicToolAccumulator,
     model: ModelScope<'_>,
 ) -> ParsedStreamLine {
-    let Some(data) = line.strip_prefix("data: ") else {
-        return ParsedStreamLine {
-            events: Vec::new(),
-            saw_frame: false,
-        };
-    };
     let data = data.trim();
     if data.is_empty() {
         return ParsedStreamLine {
@@ -515,12 +515,17 @@ fn parse_anthropic_data_line_with_accumulator(
                             .filter(|partial| !partial.is_empty())
                             && let Some(active) = accumulator.active.as_mut()
                         {
+                            let previous = active.arguments.len();
                             active.arguments.push_str(partial);
-                            events.push(AiStreamEvent::ToolCall {
-                                id: active.id.clone(),
-                                name: active.name.clone(),
-                                arguments: active.arguments.clone(),
-                            });
+                            if let Some(arguments) =
+                                super::common::tool_argument_preview(previous, &active.arguments)
+                            {
+                                events.push(AiStreamEvent::ToolCall {
+                                    id: active.id.clone(),
+                                    name: active.name.clone(),
+                                    arguments,
+                                });
+                            }
                         }
                     }
                     _ => {}
@@ -724,14 +729,14 @@ mod tests {
     #[test]
     fn anthropic_stream_parser_assembles_tool_use_chunks() {
         let mut accumulator = AnthropicToolAccumulator::default();
-        let start = parse_anthropic_data_line_with_accumulator(
-            r#"data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"call-1","name":"get_state","input":{}}}"#,
+        let start = parse_anthropic_data(
+            r#"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"call-1","name":"get_state","input":{}}}"#,
             &mut accumulator,
             ModelScope::default(),
         );
         assert!(start.events.is_empty());
-        let delta = parse_anthropic_data_line_with_accumulator(
-            r#"data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"scope\":\"active\"}"}}"#,
+        let delta = parse_anthropic_data(
+            r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"scope\":\"active\"}"}}"#,
             &mut accumulator,
             ModelScope::default(),
         );
@@ -743,8 +748,8 @@ mod tests {
                 arguments: "{\"scope\":\"active\"}".to_string(),
             }]
         );
-        let stop = parse_anthropic_data_line_with_accumulator(
-            r#"data: {"type":"content_block_stop","index":1}"#,
+        let stop = parse_anthropic_data(
+            r#"{"type":"content_block_stop","index":1}"#,
             &mut accumulator,
             ModelScope::default(),
         );

@@ -120,6 +120,20 @@ impl AiChatDeliveryBatch {
                 // Dropping a stale request also drops its retained response channel.
                 continue;
             }
+            // Only consecutive previews are replaceable. Completion, approval,
+            // and other calls act as ordering barriers.
+            if let AiStreamDeliveryEvent::Stream(AiStreamEvent::ToolCall { id, name, .. }) =
+                &delivery.event
+                && let Some(next) = self.deliveries.front()
+                && next.generation == delivery.generation
+                && next.conversation_id == delivery.conversation_id
+                && next.assistant_id == delivery.assistant_id
+                && matches!(&next.event,
+                    AiStreamDeliveryEvent::Stream(AiStreamEvent::ToolCall { id: next_id, name: next_name, .. })
+                    if id == next_id && name == next_name)
+            {
+                continue;
+            }
             #[cfg(not(target_family = "wasm"))]
             let delivery = match super::native::route(delivery, &mut self.deliveries) {
                 super::native::NativeDelivery::Reduce(delivery) => delivery,

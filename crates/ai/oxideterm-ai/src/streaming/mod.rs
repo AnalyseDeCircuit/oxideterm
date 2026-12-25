@@ -75,7 +75,7 @@ pub async fn stream_chat_completion(
         tracing::debug!(message_count = messages.len(), "starting AI chat completion stream");
         for attempt in 0.. {
             let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
-            let mut request = Box::pin(stream_once(config.clone(), messages.clone(), sender));
+            let mut request = Box::pin(stream_once(&config, &messages, sender));
             let mut delivered_output = false;
             let result = loop {
                 tokio::select! {
@@ -147,31 +147,31 @@ pub async fn stream_chat_completion(
 }
 
 async fn stream_once(
-    config: AiChatStreamConfig,
-    messages: Vec<AiChatMessage>,
+    config: &AiChatStreamConfig,
+    messages: &[AiChatMessage],
     events: tokio::sync::mpsc::UnboundedSender<AiStreamEvent>,
 ) -> anyhow::Result<()> {
     crate::images::validate_image_request(messages.iter().flat_map(crate::message_images))?;
     let responses = config.api_protocol == crate::AiApiProtocol::Responses;
     if responses {
         if config.uses_responses() {
-            responses::stream_responses(config, messages, events.clone()).await
+            responses::stream_responses(config, messages, events).await
         } else {
             Err(anyhow::anyhow!("responses_endpoint"))
         }
     } else {
         match chat_stream_provider_family(&config.provider_type) {
             ChatStreamProviderFamily::Ollama => {
-                openai::stream_ollama_completion(config, messages, events.clone()).await
+                openai::stream_ollama_completion(config, messages, events).await
             }
             ChatStreamProviderFamily::Anthropic => {
-                anthropic::stream_anthropic_completion(config, messages, events.clone()).await
+                anthropic::stream_anthropic_completion(config, messages, events).await
             }
             ChatStreamProviderFamily::Gemini => {
-                gemini::stream_gemini_completion(config, messages, events.clone()).await
+                gemini::stream_gemini_completion(config, messages, events).await
             }
             ChatStreamProviderFamily::OpenAiCompatible => {
-                openai::stream_openai_completion(config, messages, events.clone()).await
+                openai::stream_openai_completion(config, messages, events).await
             }
         }
     }
