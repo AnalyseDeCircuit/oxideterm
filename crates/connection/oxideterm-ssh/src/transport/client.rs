@@ -234,6 +234,7 @@ async fn confirm_shell_channel_request(
 }
 
 async fn open_pty_channel(
+    term: &str,
     shutdown: &tokio_util::sync::CancellationToken,
     pooled: &Arc<PooledSshConnection>,
     cols: u32,
@@ -259,7 +260,7 @@ async fn open_pty_channel(
     };
     let requested = while_channel_open(
         shutdown,
-        channel.request_pty(true, "xterm-256color", cols, rows, 0, 0, pty_modes),
+        channel.request_pty(true, term, cols, rows, 0, 0, pty_modes),
     )
     .await;
     if let Err(error) = requested
@@ -276,6 +277,7 @@ async fn open_pty_channel(
 }
 
 async fn open_interactive_shell_channel(
+    term: &str,
     shutdown: &tokio_util::sync::CancellationToken,
     pooled: &Arc<PooledSshConnection>,
     cols: u32,
@@ -335,7 +337,7 @@ async fn open_interactive_shell_channel(
         },
         None => None,
     };
-    let mut channel = match open_pty_channel(shutdown, pooled, cols, rows, pty_modes, early).await {
+    let mut channel = match open_pty_channel(term, shutdown, pooled, cols, rows, pty_modes, early).await {
         Ok(channel) => channel,
         Err(error) => {
             if let Some(audit) = x11_audit.take() {
@@ -384,7 +386,8 @@ async fn open_interactive_shell_channel(
             tracing::warn!(reason = ?failure, "X11 forwarding is unavailable; continuing with a regular SSH shell");
             let _ = channel.close().await;
             zeroize::Zeroize::zeroize(&mut **early);
-            channel = open_pty_channel(shutdown, pooled, cols, rows, pty_modes, early).await?;
+            channel =
+                open_pty_channel(term, shutdown, pooled, cols, rows, pty_modes, early).await?;
         } else {
             x11_status = Some(X11ForwardingStatus::Accepted);
             if let Some(audit) = x11_audit.take() {
@@ -425,6 +428,7 @@ async fn open_interactive_shell_channel(
 }
 
 async fn open_plain_shell(
+    term: &str,
     shutdown: &tokio_util::sync::CancellationToken,
     pooled: &Arc<PooledSshConnection>,
     cols: u32,
@@ -444,6 +448,7 @@ async fn open_plain_shell(
 > {
     let mut early = Zeroizing::new(Vec::new());
     let (mut channel, x11_route_guard, x11_status) = open_interactive_shell_channel(
+        term,
         shutdown,
         pooled,
         cols,
@@ -614,11 +619,17 @@ impl SshTransportClient {
         });
         Self {
             audit,
+            term_type: None,
             config,
             prompt_handler: None,
             managed_key_resolver: None,
             connection_progress: None,
         }
+    }
+
+    pub fn with_terminal_type(mut self, term_type: Option<String>) -> Self {
+        self.term_type = term_type;
+        self
     }
 
     pub fn with_audit_context(mut self, audit: Option<oxideterm_audit::AuditContext>) -> Self {
@@ -765,6 +776,7 @@ impl SshTransportClient {
         };
 
         let result = Self::open_shell_from_pooled(
+            self.term_type,
             ShellRequestConfig::registry(connection.clone(), None),
             pooled,
             None,
@@ -815,6 +827,7 @@ impl SshTransportClient {
             ));
         };
 
+        let term_type = self.term_type.take();
         let connection = self
             .connect_child_node_via_parent_with_registry(
                 registry.clone(),
@@ -833,6 +846,7 @@ impl SshTransportClient {
         let mut release_guard =
             RegistryConsumerGuard::new(registry.clone(), connection_id.clone(), consumer);
         let result = Self::open_shell_from_pooled(
+            term_type,
             ShellRequestConfig::registry(connection.clone(), None),
             pooled,
             None,
@@ -927,6 +941,30 @@ impl SshTransportClient {
         x11_forwarding_override: Option<Option<X11ForwardPolicy>>,
         admission: crate::TerminalRouteAdmission,
     ) -> Result<SshPtyHandle, SshTransportError> {
+        Self::connect_terminal_channel(
+            registry,
+            connection_id,
+            consumer,
+            (cols, rows),
+            x11_forwarding_override,
+            Some(admission),
+            None,
+        )
+        .await
+    }
+
+    pub async fn connect_terminal_channel(
+        registry: SshConnectionRegistry,
+        connection_id: String,
+        consumer: ConnectionConsumer,
+        (cols, rows): (u32, u32),
+        x11_forwarding_override: Option<Option<X11ForwardPolicy>>,
+        admission: Option<crate::TerminalRouteAdmission>,
+        term_type: Option<String>,
+    ) -> Result<SshPtyHandle, SshTransportError> {
+        let admission = admission
+            .or_else(|| registry.admit_terminal(&connection_id))
+            .ok_or(SshTransportError::CommandChannelUnavailable)?;
         let connection = registry
             .attach_admitted_terminal(&connection_id, &consumer, &admission)
             .ok_or(SshTransportError::CommandChannelUnavailable)?;
@@ -951,6 +989,7 @@ impl SshTransportClient {
         // Existing terminals borrow only a new session channel. Authentication
         // remains owned by the node's physical connection.
         let result = Self::open_shell_from_pooled(
+            term_type,
             ShellRequestConfig::registry(connection.clone(), x11_forwarding_override),
             pooled,
             Some((cols, rows)),
@@ -1402,6 +1441,7 @@ impl SshTransportClient {
         }
         let pooled = self.connect_authenticated_connection(None).await?;
         Self::open_shell_from_pooled(
+            self.term_type,
             ShellRequestConfig::Owned(self.config),
             pooled,
             None,
@@ -2056,6 +2096,7 @@ impl SshTransportClient {
     }
 
     async fn open_shell_from_pooled(
+        term_type: Option<String>,
         request_config: ShellRequestConfig,
         pooled: Arc<PooledSshConnection>,
         dimensions: Option<(u32, u32)>,
@@ -2075,6 +2116,19 @@ impl SshTransportClient {
             shutdown: Some(Arc::new(ChannelShutdown(shutdown.clone()))),
         };
         let task_session_id = session_id.clone();
+        let term = term_type
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "xterm-256color".to_owned());
+        if term.len() > 128
+            || !term
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"+._-".contains(&b))
+        {
+            return Err(SshTransportError::ConnectionFailed(
+                "Invalid SSH TERM name".into(),
+            ));
+        }
         let x11_forwarding = request_config.x11_forwarding();
         let shell_config = request_config.config();
         let (cols, rows) = dimensions.unwrap_or((shell_config.cols, shell_config.rows));
@@ -2123,6 +2177,7 @@ impl SshTransportClient {
         } else {
             Some(
                 open_plain_shell(
+                    &term,
                     &shutdown,
                     &pooled,
                     initial_cols,
@@ -2207,6 +2262,7 @@ impl SshTransportClient {
                 let open_result = {
                     let shell_config = request_config.config();
                     open_plain_shell(
+                        &term,
                         &shutdown,
                         &pooled,
                         pty_cols,

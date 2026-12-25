@@ -201,6 +201,7 @@ impl SshPtyCore {
         let mut connect_task = None;
         let (connect_tx, connect_rx) = unbounded();
         if let Some(runtime_handle) = runtime_handle {
+            let term_type = config.term_type.clone();
             let connection = config.connection.take();
             let registry = config.registry.take();
             let admission = config.route_lease.take();
@@ -232,7 +233,7 @@ impl SshPtyCore {
                     Some(SshSessionConnection::New(mut ssh_config)) => {
                         ssh_config.cols = cols;
                         ssh_config.rows = rows;
-                        let mut client = SshTransportClient::new(ssh_config)
+                        let mut client = SshTransportClient::new(ssh_config).with_terminal_type(term_type)
                             .with_audit_context(connect_audit.clone());
                         if let Some(prompt_handler) = prompt_handler {
                             client = client.with_prompt_handler(prompt_handler);
@@ -252,19 +253,7 @@ impl SshPtyCore {
                         x11_forwarding_override,
                     }) => {
                         match (registry, consumer) {
-                            (Some(registry), Some(consumer)) => match admission {
-                                Some(admission) => SshTransportClient::connect_admitted_terminal(
-                                    registry, connection_id, consumer, cols, rows, x11_forwarding_override, admission
-                                ).await,
-                                None => match x11_forwarding_override {
-                                    Some(x11) => SshTransportClient::connect_shell_on_existing_connection_with_x11_forwarding(
-                                        registry, connection_id, consumer, cols, rows, x11
-                                    ).await,
-                                    None => SshTransportClient::connect_shell_on_existing_connection(
-                                        registry, connection_id, consumer, cols, rows
-                                    ).await,
-                                }
-                            },
+                            (Some(registry), Some(consumer)) => SshTransportClient::connect_terminal_channel(registry,connection_id,consumer,(cols,rows),x11_forwarding_override,admission,term_type).await,
                             _ => Err(oxideterm_ssh::SshTransportError::ConnectionFailed(
                                 "existing SSH terminal requires a connection registry".to_string(),
                             )),
@@ -276,7 +265,7 @@ impl SshPtyCore {
                     }) => {
                         config.cols = cols;
                         config.rows = rows;
-                        let mut client = SshTransportClient::new(config)
+                        let mut client = SshTransportClient::new(config).with_terminal_type(term_type)
                             .with_audit_context(connect_audit.clone());
                         if let Some(prompt_handler) = prompt_handler {
                             client = client.with_prompt_handler(prompt_handler);
