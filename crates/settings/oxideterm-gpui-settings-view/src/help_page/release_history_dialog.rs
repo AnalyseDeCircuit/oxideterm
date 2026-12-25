@@ -131,9 +131,6 @@ impl Render for ReleaseHistoryDialog {
                         .py(px(0.0))
                         .rounded(px(tokens.radii.sm))
                         .text_size(px(tokens.metrics.ui_text_xs))
-                        .when(!active, |tab| {
-                            tab.hover(|tab| tab.text_color(rgb(tokens.ui.text)))
-                        })
                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                             dispatch(ReleaseHistoryRequest::SwitchSource(source), cx);
                             cx.stop_propagation();

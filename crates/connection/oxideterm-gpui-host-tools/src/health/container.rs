@@ -973,11 +973,6 @@ impl HostToolsEntity {
                         .px(px(6.0))
                         .py_0()
                         .text_size(px(tokens.metrics.ui_text_2xs))
-                        .when(!active, |el| {
-                            el.hover(move |style| {
-                                style.bg(rgb(theme.bg_hover)).text_color(rgb(theme.text))
-                            })
-                        })
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |host_tools, _event, _window, cx| {
@@ -1065,7 +1060,6 @@ impl HostToolsEntity {
                 "sidebar.host_container.tabs.registries",
             ));
         }
-        let theme = tokens.ui;
         // Reuse the compact tabs rail used by sibling host-tools panels rather
         // than the card-bordered Fill segmented control, and trim horizontal
         // padding so up to six tabs share the sidebar width cleanly.
@@ -1085,11 +1079,6 @@ impl HostToolsEntity {
                     .px(px(4.0))
                     .py_0()
                     .text_size(px(tokens.metrics.ui_text_2xs))
-                    .when(!active, |el| {
-                        el.hover(move |style| {
-                            style.bg(rgb(theme.bg_hover)).text_color(rgb(theme.text))
-                        })
-                    })
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |host_tools, _event, _window, cx| {

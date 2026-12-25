@@ -1347,7 +1347,6 @@ impl OxideDialogs {
         label: String,
         selected: bool,
     ) -> gpui::Stateful<Div> {
-        let theme = self.tokens.ui;
         segmented_tab(&self.tokens, label, selected)
             .id(id)
             .flex_none()
@@ -1357,17 +1356,6 @@ impl OxideDialogs {
             .px(px(10.0))
             .rounded(px(self.tokens.radii.sm))
             .text_size(px(self.tokens.metrics.ui_text_xs))
-            .bg(if selected {
-                rgb(theme.bg_card)
-            } else {
-                rgba(0x00000000)
-            })
-            .when(selected, |el| {
-                el.border_1().border_color(rgba((theme.border << 8) | 0xc0))
-            })
-            .when(!selected, |el| {
-                el.hover(|el| el.text_color(rgb(theme.text)))
-            })
     }
 
     fn render_batch_add_duplicate_policy(
