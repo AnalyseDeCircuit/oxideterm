@@ -155,6 +155,8 @@
     },
     "searchQueryTooLong": "Suchanfrage zu lang",
     "split_editor": "Editor teilen",
-    "close_split": "Teilung schließen"
+    "close_split": "Teilung schließen",
+    "status_git_branch": "git: {{branch}}",
+    "status_unsaved_count": "{{count}} ungespeichert"
   }
 }

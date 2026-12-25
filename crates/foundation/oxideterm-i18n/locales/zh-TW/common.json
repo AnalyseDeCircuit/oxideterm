@@ -94,7 +94,16 @@
     "mermaid_unsupported": "不支援的 Mermaid 圖",
     "mermaid_expand": "放大",
     "mermaid_loading": "正在繪製圖表…",
-    "html_details": "詳細內容"
+    "html_details": "詳細內容",
+    "code_copy": "複製",
+    "code_copied": "已複製",
+    "callout": {
+      "note": "說明",
+      "tip": "提示",
+      "important": "重要",
+      "warning": "警告",
+      "caution": "注意"
+    }
   },
   "layout": {
     "empty": {
@@ -1654,7 +1663,9 @@
     "keys_mapping_remote_label": "遠端組合鍵",
     "keys_mapping_record_local": "錄製快捷鍵",
     "keys_mapping_duplicate_warning": "將覆蓋既有的相同本機快捷鍵對應。",
-    "keys_mapping_save": "新增"
+    "keys_mapping_save": "新增",
+    "spice_option_auto": "自動",
+    "spice_option_off": "關閉"
   },
   "portable_bootstrap": {
     "title": "可攜模式",

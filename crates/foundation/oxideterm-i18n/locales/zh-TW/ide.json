@@ -148,11 +148,15 @@
       "alreadyExists": "已存在",
       "fileAlreadyOpen": "檔案已開啟",
       "noSession": "沒有 SFTP 工作階段",
-      "unsavedChanges": "有未儲存的變更"    },
+      "unsavedChanges": "有未儲存的變更"
+    },
     "tree": {
-      "truncated": "還有 {{count}} 個項目未顯示"    },
+      "truncated": "還有 {{count}} 個項目未顯示"
+    },
     "searchQueryTooLong": "搜尋查詢過長",
     "split_editor": "分欄編輯器",
-    "close_split": "關閉分欄"
+    "close_split": "關閉分欄",
+    "status_git_branch": "git: {{branch}}",
+    "status_unsaved_count": "{{count}} 個未儲存"
   }
 }

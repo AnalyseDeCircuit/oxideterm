@@ -1,9 +1,11 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::sync::Arc;
+
 use gpui::{
-    AnimationExt, BoxShadow, CursorStyle, Div, ElementId, ParentElement, SharedString, Styled, div,
-    point, px, rgb, rgba,
+    AnimationExt, BoxShadow, CursorStyle, Div, ElementId, InteractiveElement, ParentElement,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, div, point, px, rgb, rgba,
 };
 use oxideterm_theme::ThemeTokens;
 
@@ -48,7 +50,7 @@ pub fn switch(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     checked: bool,
-) -> Div {
+) -> Stateful<Div> {
     switch_with(tokens, id, label, checked, SwitchOptions::default())
 }
 
@@ -58,10 +60,11 @@ pub fn switch_with(
     label: impl Into<SharedString>,
     checked: bool,
     options: SwitchOptions,
-) -> Div {
+) -> Stateful<Div> {
     let label = label.into();
     let theme = tokens.ui;
     let id = id.into();
+    let thumb_id = ElementId::NamedChild(Arc::new(id.clone()), "switch-thumb".into());
 
     let track_bg = if checked {
         rgba((theme.accent << 8) | 0xff)
@@ -102,7 +105,7 @@ pub fn switch_with(
                 },
             ])
             .with_spring(
-                id,
+                thumb_id,
                 spatial_spring(
                     tokens,
                     MotionDuration::Micro,
@@ -136,19 +139,26 @@ pub fn switch_with(
     }
 
     let mut root = div()
+        .id(id)
+        .role(gpui::Role::Switch)
+        .aria_toggled(if checked {
+            gpui::Toggled::True
+        } else {
+            gpui::Toggled::False
+        })
         .flex()
         .items_center()
         .gap(px(8.0))
         .opacity(if options.disabled { 0.5 } else { 1.0 })
         .cursor(if options.disabled {
-            CursorStyle::Arrow
+            CursorStyle::OperationNotAllowed
         } else {
             CursorStyle::PointingHand
         })
         .child(track);
 
     if !label.is_empty() {
-        root = root.child(
+        root = root.aria_label(label.clone()).child(
             div()
                 .text_size(px(tokens.metrics.ui_text_sm))
                 .text_color(rgb(theme.text))

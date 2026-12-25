@@ -1,4 +1,3 @@
-// Hallmark · pre-emit critique: P5 H4 E5 S5 R5 V4
 use gpui::{
     Bounds, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Path, PathBuilder,
     Pixels, Styled, canvas, div, point, prelude::*, px, relative, rgb, rgba,
@@ -23,7 +22,7 @@ pub fn ai_status_indicator(
         .rounded(px(tokens.radii.md))
         .px(px(tokens.spacing.one))
         .py(px(tokens.spacing.one / 2.0))
-        .text_size(px(AI_TEXT_10))
+        .text_size(px(ai_text_2xs(tokens)))
         .font_weight(FontWeight::MEDIUM)
         .text_color(if active {
             rgb(tokens.ui.text)
@@ -59,7 +58,7 @@ pub fn ai_safety_indicator(
         .rounded(px(tokens.radii.md))
         .px(px(tokens.spacing.one))
         .py(px(tokens.spacing.one / 2.0))
-        .text_size(px(AI_TEXT_10))
+        .text_size(px(ai_text_2xs(tokens)))
         .font_weight(FontWeight::MEDIUM)
         .text_color(if bypass {
             rgb(tokens.ui.warning)
@@ -134,7 +133,7 @@ pub fn ai_context_usage_indicator(
         )
         .child(
             div()
-                .text_size(px(AI_TEXT_10))
+                .text_size(px(ai_text_2xs(tokens)))
                 .font_weight(FontWeight::MEDIUM)
                 .opacity(if usage.danger || usage.warning {
                     0.9
@@ -233,7 +232,7 @@ pub fn ai_context_popover_header(
         .child(
             div()
                 .mb(px(tokens.spacing.one / 2.0))
-                .text_size(px(AI_TEXT_11))
+                .text_size(px(ai_text_2xs(tokens)))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(tokens.ui.text))
                 .child(title.into()),
@@ -246,13 +245,13 @@ pub fn ai_context_popover_header(
                 .justify_between()
                 .child(
                     div()
-                        .text_size(px(AI_TEXT_12))
+                        .text_size(px(ai_text_xs(tokens)))
                         .text_color(rgb(tokens.ui.text))
                         .child(value_label.into()),
                 )
                 .child(
                     div()
-                        .text_size(px(AI_TEXT_11))
+                        .text_size(px(ai_text_2xs(tokens)))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(tone_color(tokens, tone)))
                         .child(format!("{}%", usage.percentage.round() as i64)),
@@ -309,7 +308,7 @@ pub fn ai_model_selector_trigger(
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(AI_TEXT_10))
+                        .text_size(px(ai_text_2xs(tokens)))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(tokens.ui.text))
                         .child(provider_label.into()),
@@ -317,7 +316,7 @@ pub fn ai_model_selector_trigger(
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(AI_TEXT_9))
+                        .text_size(px(ai_text_2xs(tokens)))
                         .text_color(muted_text(tokens, AI_MUTED_TEXT_60_ALPHA))
                         .child(model_label.into()),
                 ),
@@ -381,14 +380,14 @@ pub fn ai_model_selector_row(
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(AI_TEXT_12))
+                        .text_size(px(ai_text_xs(tokens)))
                         .font_weight(FontWeight::MEDIUM)
                         .child(label.into()),
                 )
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(AI_TEXT_10))
+                        .text_size(px(ai_text_2xs(tokens)))
                         .text_color(muted_text(tokens, AI_MUTED_TEXT_60_ALPHA))
                         .child(detail.into()),
                 ),

@@ -107,6 +107,9 @@ pub struct MarkdownOptions {
     pub mermaid_expand_label: String,
     pub mermaid_loading_label: String,
     pub code_action_label: String,
+    pub code_copy_label: String,
+    pub code_copied_label: String,
+    pub callout_labels: [String; 5],
 }
 
 impl Default for MarkdownOptions {
@@ -166,6 +169,15 @@ impl MarkdownOptions {
             math_stroke_width: 1.5,
             mermaid_error_prefix: "Unsupported Mermaid diagram".to_string(),
             code_action_label: "RUN".into(),
+            code_copy_label: "COPY".into(),
+            code_copied_label: "COPIED".into(),
+            callout_labels: [
+                "NOTE".into(),
+                "TIP".into(),
+                "IMPORTANT".into(),
+                "WARNING".into(),
+                "CAUTION".into(),
+            ],
             mermaid_expand_label: "EXPAND".to_string(),
             mermaid_loading_label: "Rendering diagram…".to_string(),
         }

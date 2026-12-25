@@ -94,7 +94,16 @@
     "mermaid_unsupported": "サポートされていない Mermaid 図",
     "mermaid_expand": "拡大",
     "mermaid_loading": "図を描画中…",
-    "html_details": "詳細"
+    "html_details": "詳細",
+    "code_copy": "コピー",
+    "code_copied": "コピー済み",
+    "callout": {
+      "note": "注記",
+      "tip": "ヒント",
+      "important": "重要",
+      "warning": "警告",
+      "caution": "注意"
+    }
   },
   "layout": {
     "empty": {
@@ -1654,7 +1663,9 @@
     "keys_mapping_remote_label": "リモートキー組み合わせ",
     "keys_mapping_record_local": "ショートカットを記録",
     "keys_mapping_duplicate_warning": "同じローカルショートカットの既存マッピングを上書きします。",
-    "keys_mapping_save": "追加"
+    "keys_mapping_save": "追加",
+    "spice_option_auto": "自動",
+    "spice_option_off": "オフ"
   },
   "portable_bootstrap": {
     "title": "ポータブルモード",

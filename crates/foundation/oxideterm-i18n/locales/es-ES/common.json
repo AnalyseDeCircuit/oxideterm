@@ -94,7 +94,16 @@
     "mermaid_unsupported": "Diagrama Mermaid no compatible",
     "mermaid_expand": "Ampliar",
     "mermaid_loading": "Renderizando diagrama…",
-    "html_details": "Detalles"
+    "html_details": "Detalles",
+    "code_copy": "Copiar",
+    "code_copied": "Copiado",
+    "callout": {
+      "note": "Nota",
+      "tip": "Consejo",
+      "important": "Importante",
+      "warning": "Advertencia",
+      "caution": "Precaución"
+    }
   },
   "layout": {
     "empty": {
@@ -1654,7 +1663,9 @@
     "keys_mapping_remote_label": "Combinación remota",
     "keys_mapping_record_local": "Grabar atajo",
     "keys_mapping_duplicate_warning": "Reemplazará la asignación existente con el mismo atajo local.",
-    "keys_mapping_save": "Añadir"
+    "keys_mapping_save": "Añadir",
+    "spice_option_auto": "Automático",
+    "spice_option_off": "Desactivado"
   },
   "portable_bootstrap": {
     "title": "Modo portátil",

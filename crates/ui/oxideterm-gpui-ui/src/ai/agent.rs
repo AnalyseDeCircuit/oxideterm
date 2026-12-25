@@ -181,7 +181,7 @@ pub fn ai_agent_autonomy_option(
         .rounded(px(tokens.radii.md))
         .px(px(tokens.spacing.two + tokens.spacing.one / 2.0))
         .py(px(tokens.spacing.one))
-        .text_size(px(AI_TEXT_12))
+        .text_size(px(ai_text_xs(tokens)))
         .font_weight(FontWeight::MEDIUM)
         .text_color(if active {
             rgb(tokens.ui.text)
@@ -218,7 +218,7 @@ pub fn ai_agent_role_toggle(
         .flex()
         .items_center()
         .gap(px(tokens.spacing.one + tokens.spacing.one / 2.0))
-        .text_size(px(AI_TEXT_11))
+        .text_size(px(ai_text_2xs(tokens)))
         .text_color(rgb(tokens.ui.text_muted))
         .cursor_pointer()
         .hover(|style| style.text_color(rgb(tokens.ui.text)))
@@ -287,7 +287,7 @@ pub fn ai_agent_start_button(
         .bg(rgb(tokens.ui.accent))
         .px(px(tokens.spacing.three))
         .py(px(tokens.spacing.one + tokens.spacing.one / 2.0))
-        .text_size(px(AI_TEXT_12))
+        .text_size(px(ai_text_xs(tokens)))
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(tokens.ui.bg))
         .opacity(if disabled { 0.45 } else { 1.0 })
@@ -363,7 +363,7 @@ pub fn ai_agent_plan_step(
         .items_start()
         .gap(px(tokens.spacing.two))
         .py(px(tokens.spacing.one))
-        .text_size(px(AI_TEXT_12))
+        .text_size(px(ai_text_xs(tokens)))
         .text_color(if active {
             rgb(tokens.ui.text)
         } else {
@@ -424,7 +424,7 @@ pub fn ai_agent_metric_cell(
         .bg(rgb(tokens.ui.bg))
         .px(px(tokens.spacing.two + tokens.spacing.one / 2.0))
         .py(px(tokens.spacing.two))
-        .text_size(px(AI_TEXT_12))
+        .text_size(px(ai_text_xs(tokens)))
         .child(
             div()
                 .mb(px(tokens.spacing.one))
@@ -447,7 +447,7 @@ pub fn ai_agent_review_badge(
         .bg(tone_bg(tokens, tone, AI_CHIP_BG_ALPHA))
         .px(px(tokens.spacing.two))
         .py(px(tokens.spacing.one / 2.0))
-        .text_size(px(AI_TEXT_10))
+        .text_size(px(ai_text_2xs(tokens)))
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(tone_color(tokens, tone)))
         .child(label.into())
@@ -492,7 +492,7 @@ pub fn ai_agent_step_header(
         .child(icon)
         .child(
             div()
-                .text_size(px(AI_TEXT_12))
+                .text_size(px(ai_text_xs(tokens)))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(tokens.ui.text_muted))
                 .child(label.into()),
@@ -509,14 +509,14 @@ pub fn ai_agent_code_badge(tokens: &ThemeTokens, label: impl Into<String>) -> Di
         .bg(rgb(tokens.ui.bg_hover))
         .px(px(tokens.spacing.one + tokens.spacing.one / 2.0))
         .py(px(tokens.spacing.one / 2.0))
-        .text_size(px(AI_TEXT_12))
+        .text_size(px(ai_text_xs(tokens)))
         .text_color(rgb(tokens.ui.text_secondary))
         .child(label.into())
 }
 
 pub fn ai_agent_pre(tokens: &ThemeTokens, content: impl Into<String>, clamped: bool) -> Div {
     div()
-        .text_size(px(AI_TEXT_12))
+        .text_size(px(ai_text_xs(tokens)))
         .text_color(rgb(tokens.ui.text_muted))
         .whitespace_normal()
         .when(clamped, |pre| pre.max_h(px(80.0)).overflow_hidden())
@@ -585,7 +585,7 @@ pub fn ai_agent_approval_args(
         .rounded(px(tokens.radii.md))
         .bg(rgb(tokens.ui.bg))
         .p(px(tokens.spacing.one + tokens.spacing.one / 2.0))
-        .text_size(px(AI_TEXT_10))
+        .text_size(px(ai_text_2xs(tokens)))
         .text_color(rgb(tokens.ui.text_muted))
         .whitespace_normal()
         .child(content.into())
@@ -706,7 +706,7 @@ pub fn ai_agent_history_row(
         .bg(rgb(tokens.ui.bg_hover))
         .px(px(tokens.spacing.two + tokens.spacing.one / 2.0))
         .py(px(tokens.spacing.one + tokens.spacing.one / 2.0))
-        .text_size(px(AI_TEXT_12))
+        .text_size(px(ai_text_xs(tokens)))
         .text_color(rgb(tokens.ui.text_muted))
         .cursor_pointer()
         .hover(|style| style.bg(rgb(tokens.ui.bg_active)))
@@ -723,7 +723,7 @@ pub fn ai_agent_history_row(
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(AI_TEXT_10))
+                        .text_size(px(ai_text_2xs(tokens)))
                         .text_color(rgb(tokens.ui.text_muted))
                         .child(meta.into()),
                 ),
@@ -756,7 +756,7 @@ pub fn ai_agent_role_editor_card(tokens: &ThemeTokens) -> Div {
 pub fn ai_agent_form_label(tokens: &ThemeTokens, label: impl Into<String>) -> Div {
     div()
         .mb(px(tokens.spacing.one / 2.0))
-        .text_size(px(AI_TEXT_10))
+        .text_size(px(ai_text_2xs(tokens)))
         .text_color(rgb(tokens.ui.text_muted))
         .child(label.into())
 }
@@ -770,7 +770,7 @@ pub fn ai_agent_form_input(tokens: &ThemeTokens, input: impl IntoElement) -> Div
         .border_color(rgb(tokens.ui.border))
         .bg(rgb(tokens.ui.bg))
         .px(px(tokens.spacing.two))
-        .text_size(px(AI_TEXT_12))
+        .text_size(px(ai_text_xs(tokens)))
         .text_color(rgb(tokens.ui.text))
         .child(input)
 }
@@ -783,7 +783,7 @@ pub fn ai_agent_template_chip(tokens: &ThemeTokens, label: impl Into<String>) ->
         .bg(rgb(tokens.ui.bg))
         .px(px(tokens.spacing.one))
         .py(px(tokens.spacing.one / 2.0))
-        .text_size(px(AI_TEXT_9))
+        .text_size(px(ai_text_2xs(tokens)))
         .text_color(rgb(tokens.ui.text_muted))
         .cursor_pointer()
         .hover(|style| style.text_color(rgb(tokens.ui.accent)))

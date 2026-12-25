@@ -28,14 +28,21 @@ pub(super) const AI_TOOL_APPROVAL_HOVER_ALPHA: u32 = 0x4d; // Tauri hover:bg-gre
 pub(super) const AI_CONTEXT_BAR_BG_ALPHA: u32 = 0x33; // Tauri bg-theme-border/20.
 
 pub(super) const AI_INPUT_TEXT_SIZE: f32 = 13.0; // Tauri textarea text-[13px].
-pub(super) const AI_TEXT_12: f32 = 12.0;
-pub(super) const AI_TEXT_11: f32 = 11.0;
-pub(super) const AI_TEXT_10: f32 = 10.0;
-pub(super) const AI_TEXT_9: f32 = 9.0;
 pub(super) const AI_ICON_16: f32 = 16.0;
 pub(super) const AI_ICON_14: f32 = 14.0;
 pub(super) const AI_ICON_12: f32 = 12.0;
 pub(super) const AI_ICON_10: f32 = 10.0;
+
+/// Scales micro/caption text in AI surfaces with the user's UI font scale while
+/// keeping a legible `ui_text_2xs` floor (11px at default scale) instead of fixed 9-10px.
+pub(super) fn ai_text_2xs(tokens: &ThemeTokens) -> f32 {
+    tokens.metrics.ui_text_2xs
+}
+
+/// Scales compact UI text in AI surfaces with the user's UI font scale (`ui_text_xs`).
+pub(super) fn ai_text_xs(tokens: &ThemeTokens) -> f32 {
+    tokens.metrics.ui_text_xs
+}
 pub(super) const AI_SIDEBAR_HEADER_HEIGHT: f32 = 41.0; // Tauri px-3 py-2 header with text-sm.
 pub(super) const AI_CHAT_INPUT_MIN_HEIGHT: f32 = 36.0; // Tauri textarea min-h-[36px].
 pub(super) const AI_AUTOCOMPLETE_MAX_HEIGHT: f32 = 200.0; // Tauri max-h-[200px].

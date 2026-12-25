@@ -135,9 +135,25 @@ pub fn segmented_control(
             ))
             .shadow(theme_card_shadow(tokens)),
     };
-    let indicator = selection_indicator(tokens, id, indicator, previous_left, active_left, animate);
+    let indicator_id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "indicator".into());
+    let tablist_id = ElementId::NamedChild(std::sync::Arc::new(id), "tablist".into());
+    let indicator = selection_indicator(
+        tokens,
+        indicator_id,
+        indicator,
+        previous_left,
+        active_left,
+        animate,
+    );
 
-    let mut inner = div().relative().w_full().flex().flex_row().child(indicator);
+    let mut inner = div()
+        .id(tablist_id)
+        .role(gpui::Role::TabList)
+        .relative()
+        .w_full()
+        .flex()
+        .flex_row()
+        .child(indicator);
     for item in items {
         inner = inner.child(item);
     }

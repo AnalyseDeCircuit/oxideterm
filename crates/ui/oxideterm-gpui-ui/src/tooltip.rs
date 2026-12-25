@@ -51,14 +51,14 @@ pub fn tooltip_surface(
 ) -> Div {
     let label = label.into();
     crate::surface::material_surface(tokens, div(), crate::surface::MaterialRole::Popover)
-        .rounded(px(tokens.radii.xs))
+        .rounded(px(tokens.radii.sm))
         .border_1()
         .border_color(rgb(tokens.ui.border))
         .px(px(tokens.metrics.ui_tooltip_padding_x))
         .py(px(tokens.metrics.ui_tooltip_padding_y))
         .text_size(px(tokens.metrics.ui_text_xs))
         .text_color(rgb(tokens.ui.text))
-        .shadow_lg()
+        .shadow(crate::surface::theme_overlay_shadow(tokens))
         .child(
             div()
                 .flex()

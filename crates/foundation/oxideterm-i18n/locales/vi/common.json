@@ -94,7 +94,16 @@
     "mermaid_unsupported": "Sơ đồ Mermaid không được hỗ trợ",
     "mermaid_expand": "Phóng to",
     "mermaid_loading": "Đang kết xuất sơ đồ…",
-    "html_details": "Chi tiết"
+    "html_details": "Chi tiết",
+    "code_copy": "Sao chép",
+    "code_copied": "Đã sao chép",
+    "callout": {
+      "note": "Ghi chú",
+      "tip": "Mẹo",
+      "important": "Quan trọng",
+      "warning": "Cảnh báo",
+      "caution": "Thận trọng"
+    }
   },
   "layout": {
     "empty": {
@@ -1654,7 +1663,9 @@
     "keys_mapping_remote_label": "Tổ hợp phím từ xa",
     "keys_mapping_record_local": "Ghi phím tắt",
     "keys_mapping_duplicate_warning": "Sẽ thay thế ánh xạ hiện có dùng cùng phím tắt cục bộ.",
-    "keys_mapping_save": "Thêm"
+    "keys_mapping_save": "Thêm",
+    "spice_option_auto": "Tự động",
+    "spice_option_off": "Tắt"
   },
   "portable_bootstrap": {
     "title": "Chế độ portable",

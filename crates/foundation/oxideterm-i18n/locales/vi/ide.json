@@ -155,6 +155,8 @@
     },
     "searchQueryTooLong": "Truy vấn tìm kiếm quá dài",
     "split_editor": "Chia đôi trình soạn",
-    "close_split": "Đóng chia đôi"
+    "close_split": "Đóng chia đôi",
+    "status_git_branch": "git: {{branch}}",
+    "status_unsaved_count": "{{count}} chưa lưu"
   }
 }

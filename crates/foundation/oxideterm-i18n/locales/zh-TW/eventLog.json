@@ -18,7 +18,8 @@
     "severity": {
       "info": "資訊",
       "warn": "警告",
-      "error": "錯誤"
+      "error": "錯誤",
+      "critical": "嚴重"
     },
     "category": {
       "connection": "連線",
@@ -416,6 +417,21 @@
       "done": "已完成",
       "failed": "失敗",
       "cancelled": "已取消"
+    },
+    "filter_status": "依狀態篩選",
+    "mark_all_read": "全部標為已讀",
+    "notification_status": {
+      "unread": "未讀",
+      "read": "已讀"
+    },
+    "notification_scope": {
+      "global": "全域"
+    },
+    "notification_kind": {
+      "update": "更新",
+      "health": "健康狀態",
+      "plugin": "外掛",
+      "agent": "代理"
     }
   }
 }

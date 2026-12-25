@@ -1,11 +1,11 @@
 use gpui::{
-    AnyElement, Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Stateful, StatefulInteractiveElement, Styled, div, prelude::*, px, rgb, rgba,
+    AnyElement, Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, Styled,
+    div, prelude::*, px, rgb, rgba,
 };
 use oxideterm_theme::ThemeTokens;
 
 use super::tokens::{
-    AI_HOVER_BG_ALPHA, AI_MUTED_TEXT_70_ALPHA, AI_TEXT_9, AI_TEXT_10, AI_TEXT_12, AiTone, bg_alpha,
+    AI_HOVER_BG_ALPHA, AI_MUTED_TEXT_70_ALPHA, AiTone, ai_text_2xs, ai_text_xs, bg_alpha,
     muted_text, tone_color,
 };
 use crate::button::button_focus_visible;
@@ -60,7 +60,7 @@ pub fn ai_model_selector_no_provider_button(
         .rounded(px(tokens.radii.md))
         .px(px(tokens.spacing.one + tokens.spacing.one / 2.0))
         .py(px(tokens.spacing.one / 2.0))
-        .text_size(px(AI_TEXT_10))
+        .text_size(px(ai_text_2xs(tokens)))
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(tokens.ui.warning))
         .cursor_pointer()
@@ -90,7 +90,7 @@ pub fn ai_model_selector_trigger_compact(
         .rounded(px(tokens.radii.md))
         .px(px(tokens.spacing.one + tokens.spacing.one / 2.0))
         .py(px(tokens.spacing.one / 2.0))
-        .text_size(px(AI_TEXT_10))
+        .text_size(px(ai_text_2xs(tokens)))
         .font_weight(FontWeight::MEDIUM)
         .text_color(if open {
             rgb(tokens.ui.text)
@@ -188,20 +188,21 @@ pub fn ai_model_selector_search_bar(
         )
 }
 
-pub fn ai_model_selector_list(id: impl Into<ElementId>) -> Stateful<Div> {
+pub fn ai_model_selector_list(id: impl Into<ElementId>) -> crate::scroll::Scrollable<Div> {
+    use crate::scroll::ScrollableElement;
     div()
-        .id(id)
         .max_h(px(MODEL_SELECTOR_LIST_MAX_HEIGHT))
-        .overflow_y_scroll()
         .py(px(4.0))
-        .on_scroll(|_, _, cx| cx.stop_propagation())
+        .overflow_y_scrollbar()
+        .id(id)
+        .stop_scroll_propagation()
 }
 
 pub fn ai_model_selector_empty_search(tokens: &ThemeTokens, label: impl Into<String>) -> Div {
     div()
         .px(px(tokens.spacing.three))
         .py(px(tokens.spacing.three))
-        .text_size(px(AI_TEXT_10))
+        .text_size(px(ai_text_2xs(tokens)))
         .italic()
         .text_color(rgb(tokens.ui.text_muted))
         .child(label.into())
@@ -265,7 +266,7 @@ pub fn ai_model_selector_provider_header(
                     div()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(AI_TEXT_10))
+                        .text_size(px(ai_text_2xs(tokens)))
                         .font_weight(FontWeight::BOLD)
                         .text_color(if has_key {
                             rgb(tokens.ui.text_heading)
@@ -324,7 +325,7 @@ pub fn ai_model_selector_key_status(
         .flex()
         .items_center()
         .gap(px(tokens.spacing.one / 2.0))
-        .text_size(px(AI_TEXT_9))
+        .text_size(px(ai_text_2xs(tokens)))
         .text_color(rgb(if has_key {
             tokens.ui.success
         } else {
@@ -364,7 +365,7 @@ pub fn ai_model_selector_provider_message(
         .w_full()
         .px(px(tokens.spacing.three))
         .py(px(tokens.spacing.two))
-        .text_size(px(AI_TEXT_10))
+        .text_size(px(ai_text_2xs(tokens)))
         .italic()
         .text_color(text)
         .child(label.into());
@@ -393,7 +394,7 @@ pub fn ai_model_selector_model_row(
         .gap(px(tokens.spacing.two))
         .px(px(tokens.spacing.three))
         .py(px(tokens.spacing.one + tokens.spacing.one / 2.0))
-        .text_size(px(AI_TEXT_12))
+        .text_size(px(ai_text_xs(tokens)))
         .cursor_pointer()
         .text_color(if active {
             bg_alpha(
@@ -464,7 +465,7 @@ pub fn ai_model_selector_footer(
                 .gap(px(tokens.spacing.two))
                 .px(px(tokens.spacing.three))
                 .py(px(tokens.spacing.two))
-                .text_size(px(AI_TEXT_12))
+                .text_size(px(ai_text_xs(tokens)))
                 .text_color(rgb(tokens.ui.text_muted))
                 .cursor_pointer()
                 .hover(|style| {
@@ -489,7 +490,7 @@ fn ai_model_selector_active_model_chip(tokens: &ThemeTokens, label: impl Into<St
         ))
         .px(px(tokens.spacing.one + tokens.spacing.one / 2.0))
         .py(px(tokens.spacing.one / 2.0))
-        .text_size(px(AI_TEXT_9))
+        .text_size(px(ai_text_2xs(tokens)))
         .text_color(muted_text(tokens, MODEL_SELECTOR_ACTIVE_CHIP_TEXT_ALPHA))
         .child(label.into())
 }
@@ -509,7 +510,7 @@ fn ai_model_selector_status_label(
         .flex()
         .items_center()
         .gap(px(tokens.spacing.one / 2.0))
-        .text_size(px(AI_TEXT_9))
+        .text_size(px(ai_text_2xs(tokens)))
         .text_color(rgb(color))
         .when(dot, |status| {
             status.child(

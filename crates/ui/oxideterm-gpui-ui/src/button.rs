@@ -38,6 +38,7 @@ pub fn icon_button_with_tooltip(
 ) -> AnyElement {
     let actionable = !(options.disabled || options.loading);
     let tooltip_label = tooltip.clone();
+    let aria_label = tooltip.clone();
     let tooltip_tokens = *tokens;
 
     icon_button(
@@ -50,6 +51,8 @@ pub fn icon_button_with_tooltip(
         options,
     )
     .id((gpui::ElementId::from(element_id_prefix), tooltip))
+    .role(gpui::Role::Button)
+    .aria_label(aria_label)
     .tooltip(move |_window, cx| {
         crate::tooltip::tooltip_view(tooltip_tokens, tooltip_label.clone(), None, cx)
     })
@@ -981,11 +984,22 @@ fn button_base(tokens: &ThemeTokens, options: ButtonOptions, has_background: boo
         ButtonVariant::Ghost | ButtonVariant::Link => {
             (rgba(0x00000000), rgba(0x00000000), rgb(theme.text))
         }
-        ButtonVariant::Destructive => (
-            color_with_alpha(theme.error, BUTTON_DESTRUCTIVE_FILL_ALPHA),
-            rgba((theme.error << 8) | 0xcc),
-            rgb(0xffffff),
-        ),
+        ButtonVariant::Destructive => {
+            let r = ((theme.error >> 16) & 0xff) as f32 / 255.0;
+            let g = ((theme.error >> 8) & 0xff) as f32 / 255.0;
+            let b = (theme.error & 0xff) as f32 / 255.0;
+            let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            let fg = if luma >= 0.62 {
+                rgb(0x111111)
+            } else {
+                rgb(0xffffff)
+            };
+            (
+                color_with_alpha(theme.error, BUTTON_DESTRUCTIVE_FILL_ALPHA),
+                rgba((theme.error << 8) | 0xcc),
+                fg,
+            )
+        }
     };
     let font_size = if options.size == ButtonSize::Sm {
         metrics.ui_text_xs
@@ -1025,7 +1039,7 @@ fn button_radius_px(tokens: &ThemeTokens, radius: ButtonRadius) -> f32 {
     }
 }
 
-pub fn button_focus_visible(tokens: &ThemeTokens, button: Div, focused: bool) -> Div {
+pub fn button_focus_visible<E: Styled>(tokens: &ThemeTokens, button: E, focused: bool) -> E {
     if !focused {
         return button;
     }

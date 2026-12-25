@@ -18,7 +18,8 @@
     "severity": {
       "info": "Info",
       "warn": "Warnung",
-      "error": "Fehler"
+      "error": "Fehler",
+      "critical": "Kritisch"
     },
     "category": {
       "connection": "Verbindung",
@@ -416,6 +417,21 @@
       "done": "Abgeschlossen",
       "failed": "Fehlgeschlagen",
       "cancelled": "Abgebrochen"
+    },
+    "filter_status": "Nach Status filtern",
+    "mark_all_read": "Alle als gelesen markieren",
+    "notification_status": {
+      "unread": "Ungelesen",
+      "read": "Gelesen"
+    },
+    "notification_scope": {
+      "global": "Global"
+    },
+    "notification_kind": {
+      "update": "Aktualisierung",
+      "health": "Zustand",
+      "plugin": "Plugin",
+      "agent": "Agent"
     }
   }
 }

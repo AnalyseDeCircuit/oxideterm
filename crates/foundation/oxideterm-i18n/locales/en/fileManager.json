@@ -168,6 +168,8 @@
     "officeDownloadToView": "Please download {{filename}} to view",
     "officeLoadingDocument": "Loading document...",
     "officeFailedLoadDocument": "Failed to load document",
-    "officeUnsupportedType": "Unsupported Office document type"
+    "officeUnsupportedType": "Unsupported Office document type",
+    "videoInitializing": "Native video playback is initializing.",
+    "fontPreviewSample": "The quick brown fox jumps over the lazy dog. 0123456789"
   }
 }

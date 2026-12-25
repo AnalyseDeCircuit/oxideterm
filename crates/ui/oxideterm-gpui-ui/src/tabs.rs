@@ -1,4 +1,6 @@
-use gpui::{Div, ParentElement, Styled, div, px, rgb};
+use gpui::{
+    Div, InteractiveElement, ParentElement, Styled, div, prelude::FluentBuilder as _, px, rgb,
+};
 use oxideterm_theme::ThemeTokens;
 
 pub fn segmented_tabs(tokens: &ThemeTokens) -> Div {
@@ -24,6 +26,7 @@ pub fn segmented_tab(tokens: &ThemeTokens, label: String, selected: bool) -> Div
 
 pub fn tabs_trigger(tokens: &ThemeTokens, label: String, selected: bool) -> Div {
     let theme = tokens.ui;
+    let focus_ring = crate::button::tauri_focus_visible_ring(tokens);
     div()
         .flex_1()
         .flex()
@@ -46,6 +49,10 @@ pub fn tabs_trigger(tokens: &ThemeTokens, label: String, selected: bool) -> Div 
         } else {
             rgb(theme.text_muted)
         })
+        .when(!selected, |trigger| {
+            trigger.hover(move |style| style.text_color(rgb(theme.text)))
+        })
+        .focus_visible(move |style| style.shadow(focus_ring))
         .child(label)
 }
 

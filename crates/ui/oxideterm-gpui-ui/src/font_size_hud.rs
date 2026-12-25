@@ -17,13 +17,13 @@ pub fn font_size_hud(tokens: &ThemeTokens, size: f32) -> Div {
         .justify_center()
         .child(
             div()
-                .rounded(px(tokens.radii.xs))
+                .rounded(px(tokens.radii.sm))
                 .border_1()
                 .border_color(rgb(tokens.ui.border))
                 .bg(rgba((tokens.ui.bg_elevated << 8) | 0xe6))
                 .px(px(tokens.metrics.ui_font_hud_padding_x))
                 .py(px(tokens.metrics.ui_font_hud_padding_y))
-                .shadow_lg()
+                .shadow(crate::surface::theme_overlay_shadow(tokens))
                 .child(
                     div()
                         .flex()

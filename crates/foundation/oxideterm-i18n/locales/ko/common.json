@@ -94,7 +94,16 @@
     "mermaid_unsupported": "지원되지 않는 Mermaid 다이어그램",
     "mermaid_expand": "확대",
     "mermaid_loading": "다이어그램 렌더링 중…",
-    "html_details": "자세히"
+    "html_details": "자세히",
+    "code_copy": "복사",
+    "code_copied": "복사됨",
+    "callout": {
+      "note": "참고",
+      "tip": "팁",
+      "important": "중요",
+      "warning": "경고",
+      "caution": "주의"
+    }
   },
   "layout": {
     "empty": {
@@ -1654,7 +1663,9 @@
     "keys_mapping_remote_label": "원격 키 조합",
     "keys_mapping_record_local": "단축키 녹화",
     "keys_mapping_duplicate_warning": "같은 로컬 단축키의 기존 매핑을 덮어씁니다.",
-    "keys_mapping_save": "추가"
+    "keys_mapping_save": "추가",
+    "spice_option_auto": "자동",
+    "spice_option_off": "끄기"
   },
   "portable_bootstrap": {
     "title": "포터블 모드",

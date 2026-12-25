@@ -18,7 +18,8 @@
     "severity": {
       "info": "Info",
       "warn": "Warning",
-      "error": "Error"
+      "error": "Error",
+      "critical": "Critical"
     },
     "category": {
       "connection": "Connection",
@@ -416,6 +417,21 @@
       "done": "Completed",
       "failed": "Failed",
       "cancelled": "Cancelled"
+    },
+    "filter_status": "Filter by Status",
+    "mark_all_read": "Mark All Read",
+    "notification_status": {
+      "unread": "Unread",
+      "read": "Read"
+    },
+    "notification_scope": {
+      "global": "Global"
+    },
+    "notification_kind": {
+      "update": "Update",
+      "health": "Health",
+      "plugin": "Plugin",
+      "agent": "Agent"
     }
   }
 }

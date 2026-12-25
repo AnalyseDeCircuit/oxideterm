@@ -19,7 +19,7 @@ pub fn ai_tool_block(tokens: &ThemeTokens) -> Div {
 pub fn ai_tool_heading(tokens: &ThemeTokens, label: impl Into<String>) -> Div {
     div()
         .px(px(tokens.spacing.one / 2.0))
-        .text_size(px(AI_TEXT_10))
+        .text_size(px(ai_text_2xs(tokens)))
         .font_weight(FontWeight::MEDIUM)
         .text_color(muted_text(tokens, AI_MUTED_TEXT_40_ALPHA))
         .child(label.into())
@@ -40,7 +40,7 @@ pub fn ai_tool_condensed_toggle(
         .px(px(tokens.spacing.two))
         .py(px(tokens.spacing.one))
         .bg(bg_alpha(tokens, tokens.ui.bg_hover, 0x33))
-        .text_size(px(AI_TEXT_10))
+        .text_size(px(ai_text_2xs(tokens)))
         .text_color(muted_text(tokens, AI_MUTED_TEXT_40_ALPHA))
         .cursor_pointer()
         .hover(|style| {
@@ -98,7 +98,7 @@ pub fn ai_tool_item_header(
         .when(expanded, |header| {
             header.bg(bg_alpha(tokens, tokens.ui.bg_hover, AI_CHIP_BG_ALPHA))
         })
-        .text_size(px(AI_TEXT_12))
+        .text_size(px(ai_text_xs(tokens)))
         .cursor_pointer()
         .hover(|style| style.bg(bg_alpha(tokens, tokens.ui.bg_hover, AI_HOVER_BG_ALPHA)))
         .child(chevron_icon)
@@ -139,7 +139,7 @@ pub fn ai_tool_item_header(
                 header.child(
                     div()
                         .flex_none()
-                        .text_size(px(AI_TEXT_10))
+                        .text_size(px(ai_text_2xs(tokens)))
                         .text_color(rgb(tokens.ui.text_muted))
                         .child(duration),
                 )
@@ -154,7 +154,7 @@ pub fn ai_tool_badge(tokens: &ThemeTokens, tone: AiTone, label: impl Into<String
         .flex_none()
         .min_w_0()
         .max_w_full()
-        .text_size(px(AI_TEXT_10))
+        .text_size(px(ai_text_2xs(tokens)))
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(tone_color(tokens, tone)))
         .child(label.into())
@@ -195,7 +195,7 @@ pub fn ai_tool_approval_button(
         .py(px(tokens.spacing.one / 2.0))
         .bg(tone_bg(tokens, tone, AI_TOOL_APPROVAL_BG_ALPHA))
         .text_color(rgb(tone_color(tokens, tone)))
-        .text_size(px(AI_TEXT_10))
+        .text_size(px(ai_text_2xs(tokens)))
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .hover(|style| style.bg(tone_bg(tokens, tone, AI_TOOL_APPROVAL_HOVER_ALPHA)))
@@ -221,7 +221,7 @@ pub fn ai_tool_section_label(
 ) -> Div {
     div()
         .mb(px(tokens.spacing.one / 2.0))
-        .text_size(px(AI_TEXT_9))
+        .text_size(px(ai_text_2xs(tokens)))
         .font_weight(FontWeight::MEDIUM)
         .text_color(if let Some(tone) = tone {
             bg_alpha(tokens, tone_color(tokens, tone), 0xb3)
@@ -247,7 +247,7 @@ pub fn ai_tool_pre(
         .bg(bg_alpha(tokens, tokens.ui.bg, 0x80))
         .px(px(tokens.spacing.one + tokens.spacing.one / 2.0))
         .py(px(tokens.spacing.one))
-        .text_size(px(AI_TEXT_10))
+        .text_size(px(ai_text_2xs(tokens)))
         // Tauri maps tool argument/output <pre> blocks to var(--terminal-font-family).
         .font_family(mono_font_family)
         .text_color(muted_text(tokens, AI_MUTED_TEXT_60_ALPHA))

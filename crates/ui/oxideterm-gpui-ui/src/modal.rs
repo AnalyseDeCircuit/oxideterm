@@ -426,7 +426,7 @@ pub fn dialog_title(tokens: &ThemeTokens, title: String) -> Div {
     div()
         .text_size(px(tokens.metrics.ui_text_sm))
         .font_weight(gpui::FontWeight::SEMIBOLD)
-        .line_height(px(tokens.metrics.ui_text_sm))
+        .line_height(px((tokens.metrics.ui_text_sm * 1.35).round()))
         .text_color(rgb(tokens.ui.text_heading))
         .child(title)
 }

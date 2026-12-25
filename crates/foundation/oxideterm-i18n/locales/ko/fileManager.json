@@ -168,6 +168,8 @@
     "officeDownloadToView": "{{filename}}을(를) 다운로드하여 확인하세요",
     "officeLoadingDocument": "문서 로딩 중...",
     "officeFailedLoadDocument": "문서 로딩 실패",
-    "officeUnsupportedType": "지원되지 않는 Office 문서 유형"
+    "officeUnsupportedType": "지원되지 않는 Office 문서 유형",
+    "videoInitializing": "네이티브 동영상 재생을 초기화하는 중입니다.",
+    "fontPreviewSample": "다람쥐 헌 쳇바퀴에 타고파. 키스의 고유조건은 입술끼리 만나야 하고."
   }
 }

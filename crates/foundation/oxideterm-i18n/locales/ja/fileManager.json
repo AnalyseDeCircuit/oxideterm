@@ -127,7 +127,9 @@
     "quickLookHintNav": "←→ ナビゲート • i 情報 • スペースで閉じる",
     "created": "作成日時",
     "permissions": "権限",
-    "mimeType": "MIMEタイプ",    "type": "タイプ",    "symlink": "シンボリックリンク",
+    "mimeType": "MIMEタイプ",
+    "type": "タイプ",
+    "symlink": "シンボリックリンク",
     "previousFile": "前のファイル",
     "nextFile": "次のファイル",
     "toggleInfo": "情報パネル切替",
@@ -166,6 +168,8 @@
     "officeDownloadToView": "{{filename}} をダウンロードして表示してください",
     "officeLoadingDocument": "文書を読み込み中...",
     "officeFailedLoadDocument": "文書の読み込みに失敗しました",
-    "officeUnsupportedType": "サポートされていない Office 文書タイプ"
+    "officeUnsupportedType": "サポートされていない Office 文書タイプ",
+    "videoInitializing": "ネイティブ動画再生を初期化しています。",
+    "fontPreviewSample": "いろはにほへと ちりぬるを わかよたれそ つねならむ 0123456789"
   }
 }

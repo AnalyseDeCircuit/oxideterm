@@ -94,7 +94,16 @@
     "mermaid_unsupported": "Unsupported Mermaid diagram",
     "mermaid_expand": "Expand",
     "mermaid_loading": "Rendering diagram…",
-    "html_details": "Details"
+    "html_details": "Details",
+    "code_copy": "Copy",
+    "code_copied": "Copied",
+    "callout": {
+      "note": "Note",
+      "tip": "Tip",
+      "important": "Important",
+      "warning": "Warning",
+      "caution": "Caution"
+    }
   },
   "layout": {
     "empty": {
@@ -1654,7 +1663,9 @@
     "keys_mapping_remote_label": "Remote key combination",
     "keys_mapping_record_local": "Record Shortcut",
     "keys_mapping_duplicate_warning": "Replaces the existing mapping with the same local shortcut.",
-    "keys_mapping_save": "Add"
+    "keys_mapping_save": "Add",
+    "spice_option_auto": "Auto",
+    "spice_option_off": "Off"
   },
   "portable_bootstrap": {
     "title": "Portable Mode",

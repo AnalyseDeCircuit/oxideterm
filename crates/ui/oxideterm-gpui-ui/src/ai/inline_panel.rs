@@ -14,7 +14,6 @@ const AI_INLINE_COMMAND_MAX_HEIGHT: f32 = 120.0; // Tauri max-h-[120px].
 const AI_INLINE_CURSOR_WIDTH: f32 = 2.0; // Tauri streaming cursor w-[2px].
 const AI_INLINE_CURSOR_HEIGHT: f32 = 14.0; // Tauri streaming cursor h-[14px].
 const AI_INLINE_KBD_TEXT_SIZE: f32 = 9.0; // Tauri kbd text-[9px].
-const AI_INLINE_PRIMARY_TEXT: u32 = 0xffffff; // Tauri primary action text-white.
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AiInlineNoticeKind {
@@ -76,7 +75,7 @@ pub fn ai_inline_hint_group(tokens: &ThemeTokens) -> Div {
         .flex()
         .items_center()
         .gap(px(tokens.spacing.one + tokens.spacing.one / 2.0))
-        .text_size(px(AI_TEXT_10))
+        .text_size(px(ai_text_2xs(tokens)))
         .text_color(rgb(tokens.ui.text_muted))
 }
 
@@ -132,7 +131,7 @@ pub fn ai_inline_notice(
         .bg(tone_bg(tokens, tone, AI_CHIP_BG_ALPHA))
         .px(px(tokens.spacing.two))
         .py(px(tokens.spacing.one + tokens.spacing.one / 2.0))
-        .text_size(px(AI_TEXT_12))
+        .text_size(px(ai_text_xs(tokens)))
         .text_color(rgb(tone_color(tokens, tone)))
         .child(icon)
         .child(div().min_w_0().truncate().child(message.into()))
@@ -200,7 +199,7 @@ pub fn ai_inline_action_button(
         .rounded(px(tokens.radii.sm))
         .px(px(tokens.spacing.two))
         .py(px(tokens.spacing.one))
-        .text_size(px(AI_TEXT_11))
+        .text_size(px(ai_text_2xs(tokens)))
         .font_weight(FontWeight::MEDIUM)
         .bg(if primary {
             rgb(tokens.ui.accent)
@@ -208,7 +207,7 @@ pub fn ai_inline_action_button(
             gpui::rgba(0x00000000)
         })
         .text_color(if primary {
-            rgb(AI_INLINE_PRIMARY_TEXT)
+            rgb(tokens.ui.accent_text)
         } else {
             rgb(tokens.ui.text)
         })

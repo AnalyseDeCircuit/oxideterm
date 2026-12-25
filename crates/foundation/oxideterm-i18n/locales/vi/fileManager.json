@@ -168,6 +168,8 @@
     "officeDownloadToView": "Vui lòng tải {{filename}} xuống để xem",
     "officeLoadingDocument": "Đang tải tài liệu...",
     "officeFailedLoadDocument": "Tải tài liệu thất bại",
-    "officeUnsupportedType": "Loại tài liệu Office không được hỗ trợ"
+    "officeUnsupportedType": "Loại tài liệu Office không được hỗ trợ",
+    "videoInitializing": "Đang khởi tạo trình phát video gốc.",
+    "fontPreviewSample": "Tôi có thể ăn thủy tinh mà không hại gì. 0123456789"
   }
 }

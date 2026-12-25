@@ -168,6 +168,8 @@
     "officeDownloadToView": "请下载 {{filename}} 后查看",
     "officeLoadingDocument": "正在加载文档...",
     "officeFailedLoadDocument": "文档加载失败",
-    "officeUnsupportedType": "不支持的 Office 文档类型"
+    "officeUnsupportedType": "不支持的 Office 文档类型",
+    "videoInitializing": "正在初始化原生视频播放。",
+    "fontPreviewSample": "敏捷的棕色狐狸跳过了懒惰的狗。天地玄黄，宇宙洪荒。"
   }
 }

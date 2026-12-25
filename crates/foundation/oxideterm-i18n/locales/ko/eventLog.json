@@ -18,7 +18,8 @@
     "severity": {
       "info": "정보",
       "warn": "경고",
-      "error": "오류"
+      "error": "오류",
+      "critical": "치명적"
     },
     "category": {
       "connection": "연결",
@@ -416,6 +417,21 @@
       "done": "완료",
       "failed": "실패",
       "cancelled": "취소됨"
+    },
+    "filter_status": "상태별 필터",
+    "mark_all_read": "모두 읽음으로 표시",
+    "notification_status": {
+      "unread": "읽지 않음",
+      "read": "읽음"
+    },
+    "notification_scope": {
+      "global": "전역"
+    },
+    "notification_kind": {
+      "update": "업데이트",
+      "health": "상태",
+      "plugin": "플러그인",
+      "agent": "에이전트"
     }
   }
 }

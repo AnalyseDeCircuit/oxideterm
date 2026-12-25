@@ -542,6 +542,28 @@ pub fn theme_overlay_shadow(tokens: &ThemeTokens) -> Vec<BoxShadow> {
     )
 }
 
+/// Overlay shadow calibrated from a surface background RGB hex when full
+/// `ThemeTokens` are not held by a lightweight popup or drag preview.
+pub fn theme_overlay_shadow_for_color(color: u32) -> Vec<BoxShadow> {
+    let (near_alpha, far_alpha) = if color_luma(color) >= TAURI_CARD_LIGHT_LUMA_THRESHOLD {
+        (0x18, 0x10)
+    } else {
+        (0x52, 0x34)
+    };
+    shadows_with_alpha(near_alpha, far_alpha, 5.0, 18.0, 4.0)
+}
+
+/// Overlay shadow calibrated from an `Rgba` surface fill (e.g. drag previews).
+pub fn theme_overlay_shadow_for_rgba(color: Rgba) -> Vec<BoxShadow> {
+    let luma = color.r * 0.2126 + color.g * 0.7152 + color.b * 0.0722;
+    let (near_alpha, far_alpha) = if luma >= TAURI_CARD_LIGHT_LUMA_THRESHOLD {
+        (0x18, 0x10)
+    } else {
+        (0x52, 0x34)
+    };
+    shadows_with_alpha(near_alpha, far_alpha, 5.0, 18.0, 4.0)
+}
+
 pub fn theme_card_surface_shadow(surface: Div, tokens: &ThemeTokens) -> Div {
     surface.shadow(theme_card_shadow(tokens))
 }
@@ -609,13 +631,20 @@ fn theme_elevation_spec(tokens: &ThemeTokens) -> ThemeElevationSpec {
         (0x3d, 0x24)
     };
 
+    let (overlay_near, overlay_far) = if light {
+        // Keep floating shadows crisp and airy on light canvases instead of muddy dark halos.
+        (0x18, 0x10)
+    } else {
+        ((card_near + 0x14).min(0x66), (card_far + 0x10).min(0x40))
+    };
+
     ThemeElevationSpec {
         panel_border_alpha,
         card_border_alpha,
         card_near_shadow_alpha: card_near,
         card_far_shadow_alpha: card_far,
-        overlay_near_shadow_alpha: (card_near + 0x14).min(0x66),
-        overlay_far_shadow_alpha: (card_far + 0x10).min(0x40),
+        overlay_near_shadow_alpha: overlay_near,
+        overlay_far_shadow_alpha: overlay_far,
     }
 }
 

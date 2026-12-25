@@ -2,6 +2,7 @@
 
 pub const WORKSPACE_STATUS_BAR_HEIGHT: f32 = 32.0;
 
+pub mod a11y;
 pub mod action_row;
 pub mod ai;
 pub mod badge;
@@ -50,6 +51,9 @@ pub mod tree;
 pub mod typography;
 pub mod virtual_list;
 
+pub use a11y::{
+    clickable_button_a11y, menu_a11y, menu_item_a11y, slider_a11y, tab_a11y, text_input_a11y,
+};
 pub use action_row::{ActionSlotRowAlignment, ActionSlotRowOptions, action_slot_row};
 pub use badge::{
     IconBadgeMetrics, StatusPillColors, StatusPillOptions, StatusPillSize, StatusTone, icon_badge,

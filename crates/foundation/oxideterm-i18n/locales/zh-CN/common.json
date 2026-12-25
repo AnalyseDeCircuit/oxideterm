@@ -94,7 +94,16 @@
     "mermaid_unsupported": "不支持的 Mermaid 图",
     "mermaid_expand": "放大",
     "mermaid_loading": "正在渲染图表…",
-    "html_details": "详细内容"
+    "html_details": "详细内容",
+    "code_copy": "复制",
+    "code_copied": "已复制",
+    "callout": {
+      "note": "说明",
+      "tip": "提示",
+      "important": "重要",
+      "warning": "警告",
+      "caution": "注意"
+    }
   },
   "layout": {
     "empty": {
@@ -1654,7 +1663,9 @@
     "keys_mapping_remote_label": "远端组合键",
     "keys_mapping_record_local": "录制快捷键",
     "keys_mapping_duplicate_warning": "将覆盖已存在的相同本地快捷键映射。",
-    "keys_mapping_save": "添加"
+    "keys_mapping_save": "添加",
+    "spice_option_auto": "自动",
+    "spice_option_off": "关闭"
   },
   "portable_bootstrap": {
     "title": "便携模式",

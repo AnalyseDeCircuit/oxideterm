@@ -23,7 +23,7 @@ pub fn search_panel(tokens: &ThemeTokens) -> Div {
         .border_1()
         .border_color(rgba((tokens.ui.border << 8) | 0xcc))
         .bg(rgba((tokens.ui.bg_elevated << 8) | 0xf5))
-        .shadow_lg()
+        .shadow(crate::surface::theme_overlay_shadow(tokens))
         .occlude()
         .text_size(px(tokens.metrics.ui_text_sm))
         .text_color(rgb(tokens.ui.text))
@@ -64,6 +64,7 @@ pub fn search_mode_button(tokens: &ThemeTokens, text: &'static str, selected: bo
             } else {
                 rgba(0x00000000)
             }),
+            idle_opacity: if selected { 1.0 } else { 0.5 },
             ..IconButtonOptions::compact(24.0)
         },
     )

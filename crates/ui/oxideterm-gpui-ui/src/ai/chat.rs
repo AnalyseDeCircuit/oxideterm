@@ -128,7 +128,7 @@ pub fn ai_context_chip(
         .border_1()
         .border_color(border)
         .bg(bg)
-        .text_size(px(AI_TEXT_10))
+        .text_size(px(ai_text_2xs(tokens)))
         .font_weight(FontWeight::BOLD)
         .text_color(text)
         .child(icon)
@@ -221,7 +221,7 @@ pub fn ai_chat_input_status(tokens: &ThemeTokens, label: impl Into<String>, acti
         .min_w_0()
         .items_center()
         .gap(px(tokens.spacing.two))
-        .text_size(px(AI_TEXT_9))
+        .text_size(px(ai_text_2xs(tokens)))
         .font_weight(FontWeight::BOLD)
         .text_color(if active {
             rgb(tokens.ui.accent)
@@ -244,11 +244,15 @@ pub fn ai_send_button(
         .py(px(tokens.spacing.one / 2.0))
         .rounded(px(tokens.radii.md))
         .bg(rgb(tokens.ui.accent))
-        .text_color(rgb(tokens.ui.bg))
-        .text_size(px(AI_TEXT_10))
+        .text_color(rgb(tokens.ui.accent_text))
+        .text_size(px(ai_text_2xs(tokens)))
         .font_weight(FontWeight::BOLD)
-        .opacity(if disabled { 0.2 } else { 1.0 })
-        .cursor_pointer()
+        .opacity(if disabled { 0.35 } else { 1.0 })
+        .cursor(if disabled {
+            gpui::CursorStyle::OperationNotAllowed
+        } else {
+            gpui::CursorStyle::PointingHand
+        })
         .when(focus_visible, |button| {
             button.shadow(tauri_focus_visible_ring(tokens))
         })
@@ -270,7 +274,7 @@ pub fn ai_stop_button(
         .rounded(px(tokens.radii.md))
         .bg(tone_bg(tokens, AiTone::Red, AI_CHIP_BG_ALPHA))
         .text_color(rgb(tokens.ui.error))
-        .text_size(px(AI_TEXT_10))
+        .text_size(px(ai_text_2xs(tokens)))
         .font_weight(FontWeight::BOLD)
         .when(focus_visible, |button| {
             button.shadow(tauri_focus_visible_ring(tokens))
@@ -311,7 +315,7 @@ pub fn ai_autocomplete_item(
         .gap(px(tokens.spacing.two))
         .px(px(tokens.spacing.three))
         .py(px(tokens.spacing.one + tokens.spacing.one / 2.0))
-        .text_size(px(AI_TEXT_12))
+        .text_size(px(ai_text_xs(tokens)))
         .text_color(if active {
             rgb(tokens.ui.accent)
         } else {
@@ -333,7 +337,7 @@ pub fn ai_autocomplete_item(
             div()
                 .min_w_0()
                 .truncate()
-                .text_size(px(AI_TEXT_11))
+                .text_size(px(ai_text_2xs(tokens)))
                 .text_color(muted_text(tokens, AI_MUTED_TEXT_50_ALPHA))
                 .child(description.into()),
         )
@@ -359,7 +363,7 @@ pub fn ai_message_header_row(tokens: &ThemeTokens, role: AiMessageRole) -> Div {
 
 pub fn ai_message_author(tokens: &ThemeTokens, label: impl Into<String>) -> Div {
     div()
-        .text_size(px(AI_TEXT_11))
+        .text_size(px(ai_text_2xs(tokens)))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(muted_text(tokens, AI_MUTED_TEXT_50_ALPHA))
         .child(label.into())
@@ -368,7 +372,7 @@ pub fn ai_message_author(tokens: &ThemeTokens, label: impl Into<String>) -> Div 
 pub fn ai_message_time(tokens: &ThemeTokens, label: impl Into<String>, user: bool) -> Div {
     div()
         .flex_none()
-        .text_size(px(AI_TEXT_10))
+        .text_size(px(ai_text_2xs(tokens)))
         .text_color(muted_text(tokens, AI_MUTED_TEXT_25_ALPHA))
         .when(user, |time| time.mr_auto())
         .when(!user, |time| time.ml_auto())
@@ -383,7 +387,7 @@ pub fn ai_message_model_label(tokens: &ThemeTokens, label: impl Into<String>) ->
         .border_l_1()
         .border_color(bg_alpha(tokens, tokens.ui.border, AI_HEADER_BORDER_ALPHA))
         .pl(px(tokens.spacing.two))
-        .text_size(px(AI_TEXT_10))
+        .text_size(px(ai_text_2xs(tokens)))
         .font_weight(FontWeight::MEDIUM)
         .text_color(muted_text(tokens, 0.45))
         .child(label.into())
@@ -436,7 +440,7 @@ pub fn ai_message_action(
         .px(px(tokens.spacing.one + tokens.spacing.one / 2.0))
         .py(px(tokens.spacing.one / 2.0))
         .rounded(px(tokens.radii.md))
-        .text_size(px(AI_TEXT_11))
+        .text_size(px(ai_text_2xs(tokens)))
         .text_color(color)
         .cursor_pointer()
         .hover(|style| {
@@ -464,7 +468,7 @@ pub fn ai_suggestion_chip(
         .border_color(bg_alpha(tokens, tokens.ui.border, AI_HEADER_BORDER_ALPHA))
         .px(px(tokens.spacing.two))
         .py(px(tokens.spacing.one))
-        .text_size(px(AI_TEXT_11))
+        .text_size(px(ai_text_2xs(tokens)))
         .text_color(muted_text(tokens, AI_MUTED_TEXT_70_ALPHA))
         .cursor_pointer()
         .hover(|style| {
@@ -494,7 +498,7 @@ pub fn ai_thinking_compact(
         .rounded(px(tokens.radii.sm))
         .px(px(tokens.spacing.one))
         .py(px(tokens.spacing.one))
-        .text_size(px(AI_TEXT_11))
+        .text_size(px(ai_text_2xs(tokens)))
         .text_color(rgb(tokens.ui.text_muted))
         .cursor_pointer()
         .hover(|style| {
@@ -531,7 +535,7 @@ pub fn ai_thinking_header(
         .px(px(tokens.spacing.one))
         .py(px(tokens.spacing.one))
         .rounded(px(tokens.radii.sm))
-        .text_size(px(AI_TEXT_11))
+        .text_size(px(ai_text_2xs(tokens)))
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(tokens.ui.text_muted))
         .cursor_pointer()
@@ -547,7 +551,7 @@ pub fn ai_thinking_header(
             header.child(
                 div()
                     .ml_auto()
-                    .text_size(px(AI_TEXT_10))
+                    .text_size(px(ai_text_2xs(tokens)))
                     .text_color(bg_alpha(tokens, tokens.ui.accent, 0x99))
                     .child("..."),
             )
@@ -568,7 +572,7 @@ pub fn ai_thinking_content(
         .border_color(bg_alpha(tokens, tokens.ui.border, AI_HEADER_BORDER_ALPHA))
         .px(px(tokens.spacing.two))
         .py(px(tokens.spacing.one))
-        .text_size(px(AI_TEXT_12))
+        .text_size(px(ai_text_xs(tokens)))
         .line_height(px(20.0))
         .text_color(muted_text(tokens, AI_MUTED_TEXT_80_ALPHA))
         .whitespace_normal()
@@ -604,7 +608,7 @@ pub fn ai_warning_block(
                     div()
                         .min_w_0()
                         .flex_1()
-                        .text_size(px(AI_TEXT_12))
+                        .text_size(px(ai_text_xs(tokens)))
                         .line_height(px(20.0))
                         .child(message.into()),
                 ),
@@ -648,7 +652,7 @@ pub fn ai_guardrail_block(
                     div()
                         .min_w_0()
                         .flex_1()
-                        .text_size(px(AI_TEXT_12))
+                        .text_size(px(ai_text_xs(tokens)))
                         .line_height(px(20.0))
                         .text_color(muted_text(tokens, AI_MUTED_TEXT_85_ALPHA))
                         .child(message.into()),
@@ -674,7 +678,7 @@ pub fn ai_raw_block(
         .bg(bg_alpha(tokens, tokens.ui.bg, AI_PRE_BG_ALPHA))
         .px(px(tokens.spacing.two))
         .py(px(tokens.spacing.one + tokens.spacing.one / 2.0))
-        .text_size(px(AI_TEXT_10))
+        .text_size(px(ai_text_2xs(tokens)))
         .text_color(muted_text(tokens, 0.65))
         .whitespace_normal()
         .child(content.into())

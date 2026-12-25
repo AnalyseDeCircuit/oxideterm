@@ -1,4 +1,7 @@
-use gpui::{Div, ParentElement, Styled, div, px, relative, rgb, rgba};
+use gpui::{
+    CursorStyle, Div, ElementId, InteractiveElement, ParentElement, SharedString, Stateful, Styled,
+    div, px, relative, rgb, rgba,
+};
 use oxideterm_theme::ThemeTokens;
 
 #[derive(Clone, Copy, Debug)]
@@ -31,6 +34,7 @@ pub fn slider_pointer_percent(position: f32, width: f32, thumb_size: f32) -> f32
 pub fn slider(tokens: &ThemeTokens, view: SliderView) -> Div {
     let pct = view.percent();
     let thumb = tokens.metrics.ui_slider_thumb_size;
+    let focus_ring = crate::button::tauri_focus_visible_ring(tokens);
     div()
         .relative()
         .w_full()
@@ -38,7 +42,14 @@ pub fn slider(tokens: &ThemeTokens, view: SliderView) -> Div {
         .flex()
         .items_center()
         .px(px(thumb / 2.0))
+        .rounded_full()
+        .cursor(if view.disabled {
+            CursorStyle::OperationNotAllowed
+        } else {
+            CursorStyle::PointingHand
+        })
         .opacity(if view.disabled { 0.5 } else { 1.0 })
+        .focus_visible(move |style| style.shadow(focus_ring))
         .child(
             div()
                 .relative()
@@ -70,6 +81,17 @@ pub fn slider(tokens: &ThemeTokens, view: SliderView) -> Div {
                         .mt(px(-thumb / 2.0)),
                 )),
         )
+}
+
+/// Renders a stateful slider with `Role::Slider` and numeric accessibility metadata.
+pub fn slider_with_a11y(
+    tokens: &ThemeTokens,
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    view: SliderView,
+    step: f64,
+) -> Stateful<Div> {
+    crate::a11y::slider_a11y(slider(tokens, view).id(id), label, view, step)
 }
 
 #[cfg(test)]

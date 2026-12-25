@@ -94,7 +94,16 @@
     "mermaid_unsupported": "Nicht unterstütztes Mermaid-Diagramm",
     "mermaid_expand": "Vergrößern",
     "mermaid_loading": "Diagramm wird gerendert…",
-    "html_details": "Details"
+    "html_details": "Details",
+    "code_copy": "Kopieren",
+    "code_copied": "Kopiert",
+    "callout": {
+      "note": "Hinweis",
+      "tip": "Tipp",
+      "important": "Wichtig",
+      "warning": "Warnung",
+      "caution": "Vorsicht"
+    }
   },
   "layout": {
     "empty": {
@@ -1654,7 +1663,9 @@
     "keys_mapping_remote_label": "Entfernte Tastenkombination",
     "keys_mapping_record_local": "Kürzel aufzeichnen",
     "keys_mapping_duplicate_warning": "Ersetzt die bestehende Belegung für dasselbe lokale Kürzel.",
-    "keys_mapping_save": "Hinzufügen"
+    "keys_mapping_save": "Hinzufügen",
+    "spice_option_auto": "Automatisch",
+    "spice_option_off": "Aus"
   },
   "portable_bootstrap": {
     "title": "Portabler Modus",

@@ -1489,9 +1489,10 @@ fn render_code_block_header(
         .border_color(style::code_block_header_border_color(tokens))
         .bg(style::code_block_header_bg_color(tokens, opts))
         // GPUI does not always clip child backgrounds to the parent radius;
-        // Tauri relies on md-code-block overflow-hidden, so mirror that by
-        // rounding the painted header corners explicitly.
-        .rounded_t(px(tokens.radii.md))
+        // inset by border width so the header fill stays inside the 1px frame.
+        .rounded_t(px(oxideterm_gpui_ui::modal::rounded_shell_child_radius(
+            tokens.radii.md,
+        )))
         .child(
             div()
                 .text_size(style::code_label_font_size(opts))
@@ -1609,11 +1610,16 @@ impl RenderOnce for CodeCopyAction {
         let copied = state.read(cx).copied;
         let (icon, label, base_color, hover_color) = if copied {
             let success = style::hex_to_hsla(self.tokens.ui.success);
-            ("lucide/check.svg", "COPIED", success, success)
+            (
+                "lucide/check.svg",
+                self.opts.code_copied_label.clone(),
+                success,
+                success,
+            )
         } else {
             (
                 "lucide/copy.svg",
-                "COPY",
+                self.opts.code_copy_label.clone(),
                 style::code_action_color(&self.tokens),
                 style::text_color(&self.tokens),
             )
@@ -1823,17 +1829,17 @@ fn render_callout_label(kind: CalloutKind, accent: Hsla, opts: &MarkdownOptions)
                 .size(px(13.0))
                 .text_color(accent),
         )
-        .child(SharedString::from(callout_label(kind)))
+        .child(SharedString::from(callout_label(kind, opts).to_string()))
         .into_any_element()
 }
 
-fn callout_label(kind: CalloutKind) -> &'static str {
+fn callout_label<'a>(kind: CalloutKind, opts: &'a MarkdownOptions) -> &'a str {
     match kind {
-        CalloutKind::Note => "NOTE",
-        CalloutKind::Tip => "TIP",
-        CalloutKind::Important => "IMPORTANT",
-        CalloutKind::Warning => "WARNING",
-        CalloutKind::Caution => "CAUTION",
+        CalloutKind::Note => opts.callout_labels[0].as_str(),
+        CalloutKind::Tip => opts.callout_labels[1].as_str(),
+        CalloutKind::Important => opts.callout_labels[2].as_str(),
+        CalloutKind::Warning => opts.callout_labels[3].as_str(),
+        CalloutKind::Caution => opts.callout_labels[4].as_str(),
     }
 }
 
@@ -1851,7 +1857,7 @@ fn callout_color(kind: Option<CalloutKind>, tokens: &ThemeTokens) -> Hsla {
     match kind {
         Some(CalloutKind::Note) => style::hex_to_hsla(tokens.ui.info),
         Some(CalloutKind::Tip) => style::hex_to_hsla(tokens.ui.success),
-        Some(CalloutKind::Important) => style::hex_to_hsla(tokens.ui.accent_secondary),
+        Some(CalloutKind::Important) => style::hex_to_hsla(tokens.ui.accent),
         Some(CalloutKind::Warning) => style::hex_to_hsla(tokens.ui.warning),
         Some(CalloutKind::Caution) => style::hex_to_hsla(tokens.ui.error),
         None => style::blockquote_border_color(tokens),
@@ -1958,7 +1964,9 @@ fn render_selectable_table(
 
     // Both rendering paths share minimum widths so selection does not alter table layout.
     let has_body_rows = !rows.is_empty();
-    let table_radius = px(tokens.radii.md);
+    let table_radius = px(oxideterm_gpui_ui::modal::rounded_shell_child_radius(
+        tokens.radii.md,
+    ));
     let cell_divider = style::table_cell_divider_color(tokens);
     let zebra_bg = style::table_zebra_bg(tokens, opts);
     let hover_bg = style::table_row_hover_bg(tokens);

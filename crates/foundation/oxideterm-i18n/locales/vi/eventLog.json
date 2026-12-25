@@ -18,7 +18,8 @@
     "severity": {
       "info": "Thông tin",
       "warn": "Cảnh báo",
-      "error": "Lỗi"
+      "error": "Lỗi",
+      "critical": "Nghiêm trọng"
     },
     "category": {
       "connection": "Kết nối",
@@ -416,6 +417,21 @@
       "done": "Hoàn tất",
       "failed": "Thất bại",
       "cancelled": "Đã hủy"
+    },
+    "filter_status": "Lọc theo trạng thái",
+    "mark_all_read": "Đánh dấu tất cả đã đọc",
+    "notification_status": {
+      "unread": "Chưa đọc",
+      "read": "Đã đọc"
+    },
+    "notification_scope": {
+      "global": "Toàn cục"
+    },
+    "notification_kind": {
+      "update": "Cập nhật",
+      "health": "Sức khỏe",
+      "plugin": "Plugin",
+      "agent": "Tác nhân"
     }
   }
 }

@@ -168,6 +168,8 @@
     "officeDownloadToView": "請下載 {{filename}} 後檢視",
     "officeLoadingDocument": "正在載入文件...",
     "officeFailedLoadDocument": "文件載入失敗",
-    "officeUnsupportedType": "不支援的 Office 文件類型"
+    "officeUnsupportedType": "不支援的 Office 文件類型",
+    "videoInitializing": "正在初始化原生視訊播放。",
+    "fontPreviewSample": "敏捷的棕色狐狸跳過了懶惰的狗。天地玄黃，宇宙洪荒。"
   }
 }

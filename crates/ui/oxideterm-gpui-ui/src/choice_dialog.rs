@@ -232,9 +232,13 @@ impl ChoiceDialogView {
                 } else {
                     &details.expand
                 };
+                let details_view = cx.entity().clone();
                 row.child(
                     link(label)
                         .id("choice-details")
+                        .role(gpui::Role::Button)
+                        .aria_label(label.to_owned())
+                        .aria_expanded(self.expanded)
                         .debug_selector(|| "choice-details".into())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.focused_control = ChoiceFocus::Details;
@@ -242,7 +246,14 @@ impl ChoiceDialogView {
                             this.expanded = !this.expanded;
                             cx.stop_propagation();
                             cx.notify();
-                        })),
+                        }))
+                        .on_a11y_action(gpui::AccessibleAction::Click, move |_, _, cx| {
+                            details_view.update(cx, |this, cx| {
+                                this.focused_control = ChoiceFocus::Details;
+                                this.expanded = !this.expanded;
+                                cx.notify();
+                            });
+                        }),
                 )
             })
     }
@@ -314,6 +325,7 @@ impl Render for ChoiceDialogView {
                 .when_some(issue, |row, issue| {
                     row.child(self.issue_controls(issue, cx))
                 });
+            let option_view = cx.entity().clone();
             options = options.child(
                 button_focus_visible(
                     tokens,
@@ -321,6 +333,15 @@ impl Render for ChoiceDialogView {
                     self.keyboard_focus && self.focused_control == ChoiceFocus::Options && selected,
                 )
                 .id(("choice-dialog-option", index))
+                .role(gpui::Role::RadioButton)
+                .aria_label(action.label().clone())
+                .aria_toggled(if selected {
+                    gpui::Toggled::True
+                } else {
+                    gpui::Toggled::False
+                })
+                .aria_position_in_set(index + 1)
+                .aria_size_of_set(count)
                 .debug_selector(move || format!("choice-option-{index}"))
                 .on_mouse_down(
                     MouseButton::Left,
@@ -334,7 +355,17 @@ impl Render for ChoiceDialogView {
                         cx.notify();
                         cx.stop_propagation();
                     }),
-                ),
+                )
+                .on_a11y_action(gpui::AccessibleAction::Click, move |_, _, cx| {
+                    option_view.update(cx, |this, cx| {
+                        if this.issue.as_ref().is_some_and(|i| i.index == index) {
+                            return;
+                        }
+                        this.selected = index;
+                        this.focused_control = ChoiceFocus::Options;
+                        cx.notify();
+                    });
+                }),
             );
             if self.expanded
                 && let Some(details) = issue.and_then(|i| i.details.as_ref())
@@ -354,6 +385,8 @@ impl Render for ChoiceDialogView {
         // when description is absent on short two-choice prompts.
         let form = dialog_content(tokens)
             .id("choice-dialog-card")
+            .role(gpui::Role::Dialog)
+            .aria_label(self.title.clone())
             .w(px(CHOICE_DIALOG_WIDTH))
             .max_h(px(520.0))
             .flex()
@@ -380,14 +413,27 @@ impl Render for ChoiceDialogView {
                     }),
             )
             .child(
-                options
-                    .id("choice-dialog-body")
-                    .debug_selector(|| "choice-options-viewport".into())
+                div()
+                    .relative()
+                    .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .px(px(20.0))
-                    .py(px(4.0)),
+                    .flex()
+                    .flex_col()
+                    .child(
+                        options
+                            .id("choice-dialog-body")
+                            .role(gpui::Role::RadioGroup)
+                            .debug_selector(|| "choice-options-viewport".into())
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .px(px(20.0))
+                            .py(px(4.0)),
+                    )
+                    .child(
+                        crate::scroll::Scrollbar::new(&self.scroll).id("choice-dialog-scrollbar"),
+                    ),
             )
             .child(
                 div()
@@ -415,13 +461,23 @@ impl Render for ChoiceDialogView {
                             self.keyboard_focus && self.focused_control == ChoiceFocus::Cancel,
                         )
                         .id("choice-dialog-cancel")
+                        .role(gpui::Role::Button)
+                        .aria_label(self.actions[cancel_index].label().clone())
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |_, _, _, cx| {
                                 cx.emit(PromptResponse(cancel_index));
                                 cx.stop_propagation();
                             }),
-                        ),
+                        )
+                        .on_a11y_action(gpui::AccessibleAction::Click, {
+                            let view = cx.entity().clone();
+                            move |_, _, cx| {
+                                view.update(cx, |_, cx| {
+                                    cx.emit(PromptResponse(cancel_index));
+                                });
+                            }
+                        }),
                     )
                     .child(
                         button_focus_visible(
@@ -439,13 +495,23 @@ impl Render for ChoiceDialogView {
                             self.keyboard_focus && self.focused_control == ChoiceFocus::Confirm,
                         )
                         .id("choice-dialog-confirm")
+                        .role(gpui::Role::Button)
+                        .aria_label(self.confirm.clone())
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, _, cx| {
                                 cx.emit(PromptResponse(this.selected));
                                 cx.stop_propagation();
                             }),
-                        ),
+                        )
+                        .on_a11y_action(gpui::AccessibleAction::Click, {
+                            let view = cx.entity().clone();
+                            move |_, _, cx| {
+                                view.update(cx, |this, cx| {
+                                    cx.emit(PromptResponse(this.selected));
+                                });
+                            }
+                        }),
                     ),
             );
         let dialog = staged_overlay_root()

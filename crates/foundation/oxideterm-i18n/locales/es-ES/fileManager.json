@@ -168,6 +168,8 @@
     "officeDownloadToView": "Descargue {{filename}} para ver",
     "officeLoadingDocument": "Cargando documento...",
     "officeFailedLoadDocument": "Error al cargar el documento",
-    "officeUnsupportedType": "Tipo de documento Office no compatible"
+    "officeUnsupportedType": "Tipo de documento Office no compatible",
+    "videoInitializing": "Inicializando la reproducción de vídeo nativa.",
+    "fontPreviewSample": "El veloz murciélago hindú comía feliz cardillo y kiwi."
   }
 }

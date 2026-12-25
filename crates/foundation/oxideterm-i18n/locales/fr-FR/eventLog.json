@@ -18,7 +18,8 @@
     "severity": {
       "info": "Info",
       "warn": "Avertissement",
-      "error": "Erreur"
+      "error": "Erreur",
+      "critical": "Critique"
     },
     "category": {
       "connection": "Connexion",
@@ -416,6 +417,21 @@
       "done": "Terminé",
       "failed": "Échec",
       "cancelled": "Annulé"
+    },
+    "filter_status": "Filtrer par statut",
+    "mark_all_read": "Tout marquer comme lu",
+    "notification_status": {
+      "unread": "Non lu",
+      "read": "Lu"
+    },
+    "notification_scope": {
+      "global": "Global"
+    },
+    "notification_kind": {
+      "update": "Mise à jour",
+      "health": "Santé",
+      "plugin": "Extension",
+      "agent": "Agent"
     }
   }
 }

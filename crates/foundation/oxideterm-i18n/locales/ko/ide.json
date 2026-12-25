@@ -148,11 +148,15 @@
       "alreadyExists": "이미 존재함",
       "fileAlreadyOpen": "파일이 이미 열려 있습니다",
       "noSession": "SFTP 세션 없음",
-      "unsavedChanges": "저장되지 않은 변경사항이 있습니다"    },
+      "unsavedChanges": "저장되지 않은 변경사항이 있습니다"
+    },
     "tree": {
-      "truncated": "{{count}}개 항목이 더 있으나 표시되지 않음"    },
+      "truncated": "{{count}}개 항목이 더 있으나 표시되지 않음"
+    },
     "searchQueryTooLong": "검색 쿼리가 너무 깁니다",
     "split_editor": "편집기 분할",
-    "close_split": "분할 닫기"
+    "close_split": "분할 닫기",
+    "status_git_branch": "git: {{branch}}",
+    "status_unsaved_count": "저장되지 않음 {{count}}개"
   }
 }

@@ -18,7 +18,8 @@
     "severity": {
       "info": "情報",
       "warn": "警告",
-      "error": "エラー"
+      "error": "エラー",
+      "critical": "重大"
     },
     "category": {
       "connection": "接続",
@@ -416,6 +417,21 @@
       "done": "完了",
       "failed": "失敗",
       "cancelled": "キャンセル済み"
+    },
+    "filter_status": "ステータスで絞り込む",
+    "mark_all_read": "すべて既読にする",
+    "notification_status": {
+      "unread": "未読",
+      "read": "既読"
+    },
+    "notification_scope": {
+      "global": "全体"
+    },
+    "notification_kind": {
+      "update": "更新",
+      "health": "ヘルス",
+      "plugin": "プラグイン",
+      "agent": "エージェント"
     }
   }
 }

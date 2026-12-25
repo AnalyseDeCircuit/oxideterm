@@ -155,6 +155,8 @@
     },
     "searchQueryTooLong": "Query di ricerca troppo lunga",
     "split_editor": "Dividi editor",
-    "close_split": "Chiudi divisione"
+    "close_split": "Chiudi divisione",
+    "status_git_branch": "git: {{branch}}",
+    "status_unsaved_count": "{{count}} non salvati"
   }
 }

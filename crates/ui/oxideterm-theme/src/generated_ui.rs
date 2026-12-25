@@ -5,10 +5,10 @@ pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) ->
     match theme_id {
         "neutral" => {
             ui.bg = 0x09090b;
-            ui.bg_panel = 0x18181b;
-            ui.bg_card = 0x1e1e22;
-            ui.bg_hover = 0x27272a;
-            ui.bg_elevated = 0x1f1f23;
+            ui.bg_panel = 0x16161a;
+            ui.bg_card = 0x1f1f24;
+            ui.bg_hover = 0x2e2e36;
+            ui.bg_elevated = 0x28282f;
             ui.bg_sunken = 0x050506;
             ui.border = 0x2e2e33;
             ui.border_strong = 0x3f3f46;
@@ -25,8 +25,8 @@ pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) ->
             ui.bg = 0x0d1117;
             ui.bg_panel = 0x161b22;
             ui.bg_card = 0x1c2129;
-            ui.bg_hover = 0x21262d;
-            ui.bg_elevated = 0x1c2332;
+            ui.bg_hover = 0x2a313d;
+            ui.bg_elevated = 0x242b36;
             ui.bg_sunken = 0x080c12;
             ui.border = 0x2d333b;
             ui.border_strong = 0x363b42;
@@ -152,7 +152,7 @@ pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) ->
             ui.bg_panel = 0x21222c;
             ui.bg_card = 0x2d2f3b;
             ui.bg_hover = 0x44475a;
-            ui.bg_elevated = 0x2d2f3d;
+            ui.bg_elevated = 0x353746;
             ui.bg_sunken = 0x1d1e28;
             ui.border = 0x3a3c4e;
             ui.border_strong = 0x6272a4;
@@ -167,10 +167,10 @@ pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) ->
         }
         "nord" => {
             ui.bg = 0x2e3440;
-            ui.bg_panel = 0x3b4252;
+            ui.bg_panel = 0x383f4e;
             ui.bg_card = 0x3f4759;
-            ui.bg_hover = 0x434c5e;
-            ui.bg_elevated = 0x434c5e;
+            ui.bg_hover = 0x4e586e;
+            ui.bg_elevated = 0x475166;
             ui.bg_sunken = 0x272d38;
             ui.border = 0x4a5366;
             ui.border_strong = 0x4c566a;
@@ -313,8 +313,8 @@ pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) ->
             ui.bg = 0x1a1b26;
             ui.bg_panel = 0x16161e;
             ui.bg_card = 0x1e1f2c;
-            ui.bg_hover = 0x24283b;
-            ui.bg_elevated = 0x1f2233;
+            ui.bg_hover = 0x2c3047;
+            ui.bg_elevated = 0x26293d;
             ui.bg_sunken = 0x12131c;
             ui.border = 0x2d3148;
             ui.border_strong = 0x3b4261;
@@ -367,8 +367,8 @@ pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) ->
             ui.bg = 0x1f1f28;
             ui.bg_panel = 0x16161d;
             ui.bg_card = 0x24242e;
-            ui.bg_hover = 0x2a2a37;
-            ui.bg_elevated = 0x252530;
+            ui.bg_hover = 0x333342;
+            ui.bg_elevated = 0x2d2d3a;
             ui.bg_sunken = 0x131318;
             ui.border = 0x333340;
             ui.border_strong = 0x3e3e4e;

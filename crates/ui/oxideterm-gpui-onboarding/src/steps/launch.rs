@@ -61,7 +61,7 @@ pub(crate) fn render_launch_step(
         });
     let mut import_rows = Vec::new();
     if actions.import_ssh {
-        import_rows.push(import_ssh_row(frame, bindings));
+        import_rows.push(import_ssh_row(frame, bindings, !actions.import_apps));
     }
     if actions.import_apps {
         import_rows.push(utility_action_row(
@@ -73,6 +73,8 @@ pub(crate) fn render_launch_step(
             frame.i18n.t("onboarding.import_apps"),
             frame.i18n.t("onboarding.import_apps_desc"),
             false,
+            !actions.import_ssh,
+            true,
             OnboardingRequest::OpenConnectionImporters,
         ));
     }
@@ -114,6 +116,7 @@ pub(crate) fn render_launch_step(
         "onboarding.ai_tools_enable_hint",
         frame.ai_opt_in,
         true,
+        true,
         OnboardingRequest::ToggleAiOptIn,
     )];
     if actions.ai_tools {
@@ -125,6 +128,7 @@ pub(crate) fn render_launch_step(
             "onboarding.ai_tools_enable_tools_hint",
             frame.tool_use_opt_in,
             frame.ai_opt_in,
+            false,
             OnboardingRequest::ToggleToolUseOptIn,
         ));
     }
@@ -311,7 +315,11 @@ fn primary_action_tile(
         .into_any_element()
 }
 
-fn import_ssh_row(frame: &OnboardingFrame, bindings: &OnboardingViewBindings) -> AnyElement {
+fn import_ssh_row(
+    frame: &OnboardingFrame,
+    bindings: &OnboardingViewBindings,
+    round_bottom: bool,
+) -> AnyElement {
     let theme = frame.tokens.ui;
     let (icon, detail, disabled) = match frame.import_status {
         OnboardingImportStatus::Done => (
@@ -362,10 +370,13 @@ fn import_ssh_row(frame: &OnboardingFrame, bindings: &OnboardingViewBindings) ->
         frame.i18n.t("onboarding.import_ssh"),
         detail,
         disabled,
+        true,
+        round_bottom,
         OnboardingRequest::ImportSshHosts,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn utility_action_row(
     frame: &OnboardingFrame,
     bindings: &OnboardingViewBindings,
@@ -375,9 +386,12 @@ fn utility_action_row(
     title: String,
     detail: String,
     disabled: bool,
+    round_top: bool,
+    round_bottom: bool,
     request: OnboardingRequest,
 ) -> AnyElement {
     let theme = frame.tokens.ui;
+    let inner_radius = oxideterm_gpui_ui::modal::rounded_shell_child_radius(frame.tokens.radii.lg);
     let dispatch = bindings.dispatch.clone();
     div()
         .id(id)
@@ -386,6 +400,8 @@ fn utility_action_row(
         .min_w(px(0.0))
         .flex_1()
         .min_h(px(50.0))
+        .when(round_top, |row| row.rounded_t(px(inner_radius)))
+        .when(round_bottom, |row| row.rounded_b(px(inner_radius)))
         .px(px(14.0))
         .py(px(9.0))
         .flex()
@@ -435,6 +451,7 @@ fn utility_action_row(
         .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn ai_toggle_row(
     frame: &OnboardingFrame,
     bindings: &OnboardingViewBindings,
@@ -443,15 +460,18 @@ fn ai_toggle_row(
     hint_key: &str,
     checked: bool,
     enabled: bool,
+    round_top: bool,
     request: OnboardingRequest,
 ) -> AnyElement {
     let theme = frame.tokens.ui;
+    let inner_radius = oxideterm_gpui_ui::modal::rounded_shell_child_radius(frame.tokens.radii.lg);
     let dispatch = bindings.dispatch.clone();
     div()
         .id(id)
         .debug_selector(move || id.into())
         .w_full()
         .flex_1()
+        .when(round_top, |row| row.rounded_t(px(inner_radius)))
         .px(px(14.0))
         .py(px(10.0))
         .flex()

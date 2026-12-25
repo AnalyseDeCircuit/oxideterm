@@ -711,6 +711,12 @@ impl ThemeTokens {
                 ],
             );
         }
+        let surfaces = [ui.bg, ui.bg_panel, ui.bg_card, ui.bg_elevated];
+        // Keep muted and secondary copy legible on every panel, card, and floating
+        // overlay across all built-in themes without drifting off the palette's hue.
+        ui.text_muted = ensure_minimum_contrast_toward(ui.text_muted, &surfaces, ui.text, 3.2);
+        ui.text_secondary =
+            ensure_minimum_contrast_toward(ui.text_secondary, &surfaces, ui.text, 4.0);
         ui.success = ensure_minimum_contrast(ui.success, ui.bg, 3.0);
         ui.warning = ensure_minimum_contrast(ui.warning, ui.bg, 3.0);
         ui.error = ensure_minimum_contrast(ui.error, ui.bg, 3.0);
@@ -918,18 +924,32 @@ pub fn derive_ui_colors_from_terminal(theme: TerminalTheme) -> AppUiColors {
             info: theme.blue,
         }
     } else {
+        let bg_panel = shift(theme.background, 9);
+        let bg_card = shift(theme.background, 16);
+        let bg_elevated = shift(theme.background, 24);
+        let surfaces = [theme.background, bg_panel, bg_card, bg_elevated];
         AppUiColors {
             bg: theme.background,
-            bg_panel: shift(theme.background, 8),
-            bg_card: shift(theme.background, 13),
-            bg_hover: shift(theme.background, 20),
-            bg_active: shift(theme.background, 28),
+            bg_panel,
+            bg_card,
+            bg_hover: shift(theme.background, 29),
+            bg_active: shift(theme.background, 35),
             bg_secondary: shift(theme.background, 6),
-            bg_elevated: shift(theme.background, 18),
+            bg_elevated,
             bg_sunken: shift(theme.background, -7),
             text: theme.foreground,
-            text_muted: ensure_minimum_contrast(theme.bright_black, theme.background, 3.2),
-            text_secondary: mix(theme.foreground, theme.bright_black, 0.55),
+            text_muted: ensure_minimum_contrast_toward(
+                theme.bright_black,
+                &surfaces,
+                theme.foreground,
+                3.2,
+            ),
+            text_secondary: ensure_minimum_contrast_toward(
+                mix(theme.foreground, theme.bright_black, 0.55),
+                &surfaces,
+                theme.foreground,
+                4.0,
+            ),
             text_heading: shift(theme.foreground, 10),
             border: mix(theme.background, theme.foreground, 0.14),
             border_strong: mix(accent, theme.foreground, 0.45),
@@ -1020,6 +1040,44 @@ fn ensure_minimum_contrast(color: u32, background: u32, minimum: f32) -> u32 {
     target
 }
 
+fn ensure_minimum_contrast_toward(
+    color: u32,
+    backgrounds: &[u32],
+    preferred_target: u32,
+    minimum: f32,
+) -> u32 {
+    let min_ratio = |candidate: u32| {
+        backgrounds
+            .iter()
+            .map(|background| color_contrast_ratio(candidate, *background))
+            .fold(f32::INFINITY, f32::min)
+    };
+    if min_ratio(color) >= minimum {
+        return color;
+    }
+    // Blend toward the palette's own text color first so muted copy preserves
+    // the theme's hue before falling back to pure black/white.
+    for step in 1..=24 {
+        let adjusted = mix(preferred_target, color, step as f32 / 24.0);
+        if min_ratio(adjusted) >= minimum {
+            return adjusted;
+        }
+    }
+    let fallback = backgrounds
+        .iter()
+        .copied()
+        .next()
+        .map(|bg| highest_contrast_across([bg], [0x000000, 0xffffff]))
+        .unwrap_or(0xffffff);
+    for step in 1..=24 {
+        let adjusted = mix(fallback, preferred_target, step as f32 / 24.0);
+        if min_ratio(adjusted) >= minimum {
+            return adjusted;
+        }
+    }
+    fallback
+}
+
 fn clamp_channel(value: i32) -> u32 {
     value.clamp(0, 255) as u32
 }
@@ -1100,6 +1158,30 @@ mod tests {
                     theme.id
                 );
             }
+            for (label, background) in [
+                ("background", ui.bg),
+                ("panel", ui.bg_panel),
+                ("card", ui.bg_card),
+                ("elevated", ui.bg_elevated),
+            ] {
+                let ratio = color_contrast_ratio(ui.text_muted, background);
+                assert!(
+                    ratio >= 3.2,
+                    "{} muted/{label} contrast {ratio:.2} is below 3.2",
+                    theme.id
+                );
+            }
+            if color_relative_luminance(ui.bg) < 0.55 {
+                let card_luma = color_relative_luminance(ui.bg_card);
+                let elevated_luma = color_relative_luminance(ui.bg_elevated);
+                assert!(
+                    elevated_luma > card_luma + 0.002,
+                    "{} dark elevated surface ({:#08x}, {elevated_luma:.4}) must rise above card ({:#08x}, {card_luma:.4})",
+                    theme.id,
+                    ui.bg_elevated,
+                    ui.bg_card
+                );
+            }
             if [
                 "oxide",
                 "verdigris",
@@ -1129,18 +1211,6 @@ mod tests {
                     assert!(
                         ratio >= minimum,
                         "{} {label} contrast {ratio:.2} is below {minimum:.1}",
-                        theme.id
-                    );
-                }
-                for (label, background) in [
-                    ("background", ui.bg),
-                    ("panel", ui.bg_panel),
-                    ("card", ui.bg_card),
-                ] {
-                    let ratio = color_contrast_ratio(ui.text_muted, background);
-                    assert!(
-                        ratio >= 3.0,
-                        "{} muted/{label} contrast {ratio:.2} is below 3.0",
                         theme.id
                     );
                 }

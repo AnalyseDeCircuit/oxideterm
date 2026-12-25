@@ -47,6 +47,9 @@ pub(crate) fn render_disclaimer_step(
         div()
             .id("onboarding-disclaimer-gpl-link")
             .w_full()
+            .rounded_b(px(oxideterm_gpui_ui::modal::rounded_shell_child_radius(
+                frame.tokens.radii.lg,
+            )))
             .px(px(14.0))
             .py(px(10.0))
             .flex()

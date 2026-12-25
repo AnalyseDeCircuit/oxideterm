@@ -168,6 +168,8 @@
     "officeDownloadToView": "Scaricare {{filename}} per visualizzare",
     "officeLoadingDocument": "Caricamento documento...",
     "officeFailedLoadDocument": "Impossibile caricare il documento",
-    "officeUnsupportedType": "Tipo di documento Office non supportato"
+    "officeUnsupportedType": "Tipo di documento Office non supportato",
+    "videoInitializing": "Inizializzazione della riproduzione video nativa.",
+    "fontPreviewSample": "Ma la volpe, col suo balzo, ha raggiunto il quieto Fido."
   }
 }
