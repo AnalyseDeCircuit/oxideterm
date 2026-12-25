@@ -525,23 +525,43 @@ impl ForwardsView {
                             ),
                     ),
                 )
-                .when(forwarding_view.port_scan_failed, |table| {
-                    table.child(div().flex().justify_center().py_2().child(
-                        self.render_forward_button(
-                            self.i18n.t("forwards.detection.retryScan"),
-                            Some(LucideIcon::RefreshCcw),
-                            ForwardButtonVariant::Ghost,
-                            true,
-                            has_background,
-                            cx.listener(|this, _, _, cx| {
-                                this.request(crate::ForwardsRequest::ScanPorts, None, cx);
-                                cx.stop_propagation();
-                            }),
-                        ),
-                    ))
+                .when_some(forwarding_view.scan_unavailable, |table, reason| {
+                    table.child(
+                        div()
+                            .flex()
+                            .justify_center()
+                            .py_2()
+                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                            .text_color(rgb(theme.text_muted))
+                            .child(self.i18n.t(reason.message())),
+                    )
                 })
                 .when(
-                    visible_ports.is_empty() && !forwarding_view.port_scan_failed,
+                    forwarding_view
+                        .scan_unavailable
+                        .map_or(forwarding_view.port_scan_failed, |reason| {
+                            reason == crate::PortScanBlock::SystemDetectionFailed
+                        }),
+                    |table| {
+                        table.child(div().flex().justify_center().py_2().child(
+                            self.render_forward_button(
+                                self.i18n.t("forwards.detection.retryScan"),
+                                Some(LucideIcon::RefreshCcw),
+                                ForwardButtonVariant::Ghost,
+                                true,
+                                has_background,
+                                cx.listener(|this, _, _, cx| {
+                                    this.request(crate::ForwardsRequest::ScanPorts, None, cx);
+                                    cx.stop_propagation();
+                                }),
+                            ),
+                        ))
+                    },
+                )
+                .when(
+                    visible_ports.is_empty()
+                        && forwarding_view.scan_unavailable.is_none()
+                        && !forwarding_view.port_scan_failed,
                     |table| {
                         table.child(
                             div()

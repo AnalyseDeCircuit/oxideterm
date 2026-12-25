@@ -32,6 +32,11 @@ use uuid::Uuid;
 use crate::SshConfig;
 use crate::router::NodeEventEmitter;
 
+mod probe;
+pub use probe::{
+    ProbeCapture, RemoteEnvDiagnostics, RemoteEnvFailure, RemoteEnvProbe, RemoteEnvStage,
+};
+
 pub const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(15);
 pub const HEARTBEAT_FAIL_THRESHOLD: u8 = 3;
@@ -257,6 +262,22 @@ pub struct ConnectionPoolStats {
 struct PhysicalConnection {
     transport: Option<Arc<dyn Any + Send + Sync>>,
     audit: Option<oxideterm_audit::AuditContext>,
+    remote_env: Option<RemoteEnvInfo>,
+    first_visible_terminal_started: bool,
+    detection_started: bool,
+    lifetime: tokio_util::sync::CancellationToken,
+    identification: Arc<Mutex<()>>,
+    probe_failure: Option<Arc<RemoteEnvDiagnostics>>,
+}
+
+impl PhysicalConnection {
+    fn clear_transport(&mut self) {
+        self.lifetime.cancel();
+        *self = Self {
+            audit: self.audit.take(),
+            ..Default::default()
+        };
+    }
 }
 
 enum RetirementCondition {
@@ -292,9 +313,8 @@ struct ConnectionEntry {
     active_sftp: ParkingMutex<Vec<(u64, Weak<SftpSession>)>>,
     sftp_generation: AtomicU64,
     sftp_state: RwLock<SftpSessionState>,
-    remote_env: RwLock<Option<RemoteEnvInfo>>,
-    remote_env_detection_started: AtomicBool,
-    first_visible_terminal_started: AtomicBool,
+    terminal_ready: tokio::sync::Notify,
+    environment_finished: tokio::sync::Notify,
     initial_terminal_admitted: AtomicBool,
     heartbeat_failures: AtomicU64,
     last_active_probe_at: ParkingMutex<Option<std::time::Instant>>,
@@ -351,9 +371,8 @@ impl ConnectionEntry {
             active_sftp: ParkingMutex::new(Vec::new()),
             sftp_generation: AtomicU64::new(0),
             sftp_state: RwLock::new(SftpSessionState::default()),
-            remote_env: RwLock::new(None),
-            remote_env_detection_started: AtomicBool::new(false),
-            first_visible_terminal_started: AtomicBool::new(false),
+            terminal_ready: tokio::sync::Notify::new(),
+            environment_finished: tokio::sync::Notify::new(),
             initial_terminal_admitted: AtomicBool::new(false),
             heartbeat_failures: AtomicU64::new(0),
             last_active_probe_at: ParkingMutex::new(None),
@@ -485,23 +504,28 @@ impl ConnectionEntry {
     }
 
     fn remote_env(&self) -> Option<RemoteEnvInfo> {
-        self.remote_env.read().clone()
+        self.physical.read().remote_env.clone()
     }
 
     fn set_remote_env(&self, env: RemoteEnvInfo) -> bool {
+        let mut physical = self.physical.write();
         if env.os_type.eq_ignore_ascii_case("unknown") {
-            // A timeout or failed probe is transient. Do not make that failure
-            // the immutable platform identity for the lifetime of the connection.
-            self.remote_env_detection_started
-                .store(false, Ordering::Release);
+            physical.detection_started = false;
             return false;
         }
-        let mut cached = self.remote_env.write();
-        if cached.is_some() {
+        if physical.remote_env.is_some() {
             return false;
         }
-        *cached = Some(env);
-        drop(cached);
+        physical.remote_env = Some(env);
+        physical.probe_failure = None;
+        physical.detection_started = false;
+        drop(physical);
+        self.emit_environment_ready();
+        true
+    }
+
+    fn emit_environment_ready(&self) {
+        self.environment_finished.notify_waiters();
         // Publish only the transport identity. Consumers recheck the current binding
         // and read the cached probe result, including when a command won the race.
         if let Some(registry) = self.registry.upgrade()
@@ -511,24 +535,33 @@ impl ConnectionEntry {
                 connection_id: self.connection_id.clone(),
             });
         }
-        true
     }
 
-    fn try_begin_remote_env_detection(&self) -> bool {
-        self.remote_env.read().is_none()
-            && !self
-                .remote_env_detection_started
-                .swap(true, Ordering::AcqRel)
+    fn try_begin_remote_env_detection(
+        &self,
+        retry: bool,
+    ) -> Option<tokio_util::sync::CancellationToken> {
+        let mut physical = self.physical.write();
+        if physical.remote_env.is_some()
+            || physical.detection_started
+            || (!retry && physical.probe_failure.is_some())
+        {
+            return None;
+        }
+        physical.detection_started = true;
+        physical.probe_failure = None;
+        Some(physical.lifetime.clone())
     }
 
     fn mark_first_visible_terminal_started(&self) -> bool {
-        !self
-            .first_visible_terminal_started
-            .swap(true, Ordering::AcqRel)
+        !std::mem::replace(
+            &mut self.physical.write().first_visible_terminal_started,
+            true,
+        )
     }
 
     fn first_visible_terminal_started(&self) -> bool {
-        self.first_visible_terminal_started.load(Ordering::Acquire)
+        self.physical.read().first_visible_terminal_started
     }
 
     fn reset_heartbeat_failures(&self) {
@@ -659,6 +692,18 @@ impl Drop for ConnectionConsumerLease {
 }
 
 impl SshConnectionHandle {
+    // A pending terminal has first use of a new login. A command-only node
+    // has no such wait, and cancelling terminal startup releases the gate.
+    pub(crate) async fn wait_for_first_terminal(&self) {
+        loop {
+            let ready = self.entry.terminal_ready.notified();
+            if self.entry.first_visible_terminal_started() || !self.has_terminal_consumer() {
+                return;
+            }
+            ready.await;
+        }
+    }
+
     pub(crate) fn has_terminal_consumer(&self) -> bool {
         self.entry
             .consumers
@@ -686,6 +731,12 @@ impl SshConnectionHandle {
 
     pub fn connection_id(&self) -> &str {
         &self.entry.connection_id
+    }
+
+    pub fn requires_dedicated_consumers(&self) -> bool {
+        self.config()
+            .ssh_channel_strategy
+            .requires_dedicated_consumers()
     }
 
     pub fn is_dedicated(&self) -> bool {
@@ -726,8 +777,48 @@ impl SshConnectionHandle {
         self.entry.remote_env()
     }
 
+    /// Wait for the registry's verdict without starting a shell ahead of the
+    /// interactive login. A replacement transport must satisfy its own callers.
+    pub async fn wait_for_remote_env(&self, budget: Duration) -> Option<RemoteEnvInfo> {
+        if !self.remote_env_detection_enabled()
+            || self.requires_dedicated_consumers()
+            || !self.allows_additional_channels()
+        {
+            return None;
+        }
+        let finished = self.entry.environment_finished.notified();
+        let lifetime = {
+            let physical = self.entry.physical.read();
+            if physical.remote_env.is_some() {
+                return physical.remote_env.clone();
+            }
+            if physical.transport.is_none() || physical.probe_failure.is_some() {
+                return None;
+            }
+            physical.lifetime.clone()
+        };
+        tokio::select! {
+            biased;
+            _ = lifetime.cancelled() => None,
+            _ = tokio::time::sleep(budget) => None,
+            _ = finished => {
+                let physical = self.entry.physical.read();
+                if lifetime.is_cancelled() { None } else { physical.remote_env.clone() }
+            }
+        }
+    }
+
     pub fn remote_env_detection_enabled(&self) -> bool {
         !self.entry.config.disable_remote_env_detection
+    }
+
+    pub fn remote_env_diagnostics(&self) -> Option<Arc<RemoteEnvDiagnostics>> {
+        let physical = self.entry.physical.read();
+        if physical.remote_env.is_some() || physical.detection_started {
+            return None;
+        }
+        physical.transport.as_ref()?;
+        physical.probe_failure.clone()
     }
 
     pub fn remote_login_shell_is_fish(&self) -> bool {
@@ -737,11 +828,51 @@ impl SshConnectionHandle {
     }
 
     pub fn remote_env_detection_running(&self) -> bool {
-        self.entry.remote_env.read().is_none()
-            && self
-                .entry
-                .remote_env_detection_started
-                .load(Ordering::Acquire)
+        let physical = self.entry.physical.read();
+        physical.remote_env.is_none()
+            && (physical.detection_started || physical.identification.try_lock().is_err())
+    }
+
+    pub(crate) fn transport_lifetime(&self) -> tokio_util::sync::CancellationToken {
+        self.entry.physical.read().lifetime.clone()
+    }
+
+    /// Check identity and take the cancellation token under the same read lock.
+    pub(crate) fn lifetime_for_transport<T: Any + Send + Sync>(
+        &self,
+        expected: &Arc<T>,
+    ) -> Option<tokio_util::sync::CancellationToken> {
+        let physical = self.entry.physical.read();
+        let current = physical.transport.as_ref()?.downcast_ref::<T>()?;
+        std::ptr::eq(current, expected.as_ref()).then(|| physical.lifetime.clone())
+    }
+
+    pub(crate) fn notify_command_change(&self) {
+        if let Some(registry) = self.entry.registry.upgrade()
+            && let Some(emitter) = registry.node_event_emitter.read().clone()
+        {
+            emitter.emit(crate::router::NodeStateEvent::CommandChannelChanged {
+                connection_id: self.connection_id().to_owned(),
+            });
+        }
+    }
+
+    pub async fn ensure_remote_env(&self) -> Option<RemoteEnvInfo> {
+        let env = identify_environment(self).await;
+        (!env.os_type.eq_ignore_ascii_case("unknown")).then_some(env)
+    }
+
+    /// A shell command needs the platform dialect. Only the connection may initiate detection.
+    pub(crate) async fn identified_environment(&self) -> Option<RemoteEnvInfo> {
+        let gate = {
+            let physical = self.entry.physical.read();
+            if physical.remote_env.is_some() {
+                return physical.remote_env.clone();
+            }
+            physical.identification.clone()
+        };
+        let _guard = gate.lock().await;
+        self.remote_env()
     }
 
     pub fn set_remote_env(&self, env: RemoteEnvInfo) -> bool {
@@ -797,10 +928,13 @@ impl SshConnectionHandle {
     ) where
         T: Any + Send + Sync + 'static,
     {
-        *self.entry.physical.write() = PhysicalConnection {
-            transport: Some(physical),
-            audit,
-        };
+        let mut slot = self.entry.physical.write();
+        if slot.transport.is_some() {
+            slot.clear_transport();
+        }
+        slot.transport = Some(physical);
+        slot.audit = audit;
+        drop(slot);
         self.entry.touch();
     }
 
@@ -808,7 +942,7 @@ impl SshConnectionHandle {
         self.entry.discovery_watch.lock().take();
         // Keep the retired transport identity for its final lifecycle observations.
         let mut guard = self.entry.sftp.lock().await;
-        self.entry.physical.write().transport = None;
+        self.entry.physical.write().clear_transport();
         self.entry.sftp_generation.fetch_add(1, Ordering::AcqRel);
         guard.clear();
         *self.entry.sftp_state.write() = SftpSessionState::default();
@@ -1240,6 +1374,16 @@ impl SshConnectionRegistry {
             consumers.remove(index);
             entry.ref_count.fetch_sub(1, Ordering::SeqCst);
         }
+        if matches!(consumer, ConnectionConsumer::Terminal(_)) {
+            // A cancelled first terminal may leave a connected node with other owners.
+            if !entry.first_visible_terminal_started()
+                && entry.ref_count.load(Ordering::SeqCst) > 0
+                && matches!(*entry.state.read(), ConnectionState::Active)
+            {
+                self.maybe_spawn_remote_env_detection(entry.clone(), false);
+            }
+            entry.terminal_ready.notify_waiters();
+        }
         entry.audit_consumer("ssh_consumer_detached", consumer);
         entry.touch();
         // An attempt can fail locally while another node is using or establishing this transport.
@@ -1378,11 +1522,11 @@ impl SshConnectionRegistry {
             // whenever the connection has been registered to a node.
             let _ = emitter.emit_state_from_connection(&info.connection_id, &info.state, reason);
         }
-        if became_active && entry.first_visible_terminal_started() && !entry.retire_when_unused {
+        if became_active && entry.first_visible_terminal_started() {
             // Match Tauri's environment detector gate: hidden exec/shell probes
             // must not be the first session on a fresh SSH login because PAM
             // MOTD/lastlog output belongs to the user's first visible terminal.
-            self.maybe_spawn_remote_env_detection(entry);
+            self.maybe_spawn_remote_env_detection(entry, false);
         }
         Some(info)
     }
@@ -1390,26 +1534,37 @@ impl SshConnectionRegistry {
     pub fn mark_visible_terminal_ready(&self, connection_id: &str) -> Option<bool> {
         let entry = self.inner.by_id.get(connection_id)?.clone();
         let first = entry.mark_first_visible_terminal_started();
-        if first && !entry.retire_when_unused {
-            // A one-terminal connection must not start an environment probe
-            // that opens a second channel on servers requiring isolated login.
-            self.maybe_spawn_remote_env_detection(entry);
+        if first {
+            self.maybe_spawn_remote_env_detection(entry.clone(), false);
+            entry.terminal_ready.notify_waiters();
         }
         Some(first)
     }
 
-    pub fn retry_remote_env_detection(&self, connection_id: &str) {
-        let Some(handle) = self.get(connection_id) else {
-            return;
-        };
-        // Preserve first-terminal output and single-channel connection isolation.
-        if handle.entry.first_visible_terminal_started() && !handle.entry.retire_when_unused {
-            self.maybe_spawn_remote_env_detection(handle.entry);
+    /// A command-only node may have no terminal ready event.
+    pub fn ensure_remote_env_detection(&self, connection_id: &str) {
+        if let Some(handle) = self.get(connection_id) {
+            self.maybe_spawn_remote_env_detection(handle.entry, false);
         }
     }
 
-    fn maybe_spawn_remote_env_detection(&self, entry: Arc<ConnectionEntry>) {
-        if entry.config.disable_remote_env_detection {
+    pub fn retry_remote_env_detection(&self, connection_id: &str) {
+        if let Some(handle) = self.get(connection_id)
+            && handle.command_channel_state() == crate::CommandChannelState::Available
+        {
+            self.maybe_spawn_remote_env_detection(handle.entry, true);
+        }
+    }
+
+    fn maybe_spawn_remote_env_detection(&self, entry: Arc<ConnectionEntry>, retry: bool) {
+        let handle = SshConnectionHandle { entry };
+        if !handle.remote_env_detection_enabled()
+            || handle.entry.retire_when_unused
+            || handle.requires_dedicated_consumers()
+            || !handle.allows_additional_channels()
+            || !handle.has_open_transport()
+            || (handle.has_terminal_consumer() && !handle.entry.first_visible_terminal_started())
+        {
             return;
         }
         let runtime = self
@@ -1421,20 +1576,16 @@ impl SshConnectionRegistry {
         let Some(runtime) = runtime else {
             return;
         };
-        if !entry.try_begin_remote_env_detection() {
+        let Some(lifetime) = handle.entry.try_begin_remote_env_detection(retry) else {
             return;
-        }
-
-        let handle = SshConnectionHandle { entry };
-        let task = async move {
-            let env = detect_remote_env_for_handle(&handle).await;
-            let _ = handle.set_remote_env(env);
         };
-
-        // Tauri stores remote env on the connection entry after connect. Native
-        // uses the registry task runtime when available so detection is owned by
-        // the same long-lived SSH runtime as keepalive and idle tasks.
-        runtime.spawn(task);
+        runtime.spawn(async move {
+            tokio::select! {
+                biased;
+                _ = lifetime.cancelled() => {}
+                _ = handle.ensure_remote_env() => {}
+            }
+        });
     }
 
     fn emit_connection_status_changed(
@@ -1591,7 +1742,7 @@ impl SshConnectionRegistry {
         entry.discovery_watch.lock().take();
         if entry.config.discovery_origin.is_some() {
             // Retired handles are still inspectable; they cannot pin the source or lend this socket.
-            entry.physical.write().transport.take();
+            entry.physical.write().clear_transport();
             entry.discovery_ownership.lock().take();
         }
         let parent_ownership = entry
@@ -2363,93 +2514,165 @@ pub(crate) fn is_fish_login_shell(shell: &str) -> bool {
     binary.eq_ignore_ascii_case("fish") || binary.eq_ignore_ascii_case("fish.exe")
 }
 
-pub(crate) async fn detect_remote_env_for_handle(handle: &SshConnectionHandle) -> RemoteEnvInfo {
+// Explicit retries reuse the selected channel type and only repeat identification.
+async fn identify_environment(handle: &SshConnectionHandle) -> RemoteEnvInfo {
     if !handle.remote_env_detection_enabled() {
         return RemoteEnvInfo::unknown();
     }
-    let timeouts = remote_env_timeouts_for_rtt(handle.recent_rtt(REMOTE_ENV_RTT_MAX_AGE));
-    let env = tokio::time::timeout(
-        timeouts.total,
-        detect_remote_env_inner(handle, None, timeouts),
-    )
-    .await
-    .unwrap_or_else(|_| RemoteEnvInfo::unknown());
-    if !env.os_type.eq_ignore_ascii_case("unknown") {
-        return env;
-    }
-    // Probe through registry-owned channels so gateways can require a PTY
-    // without borrowing terminal input or triggering another authentication.
-    for with_pty in [false, true] {
-        let opened = handle
-            .open_sampling_shell_channel("", with_pty, timeouts.total)
-            .await;
-        let Ok(mut shell) = opened else {
-            continue;
-        };
-        let detected = tokio::time::timeout(
-            timeouts.total,
-            detect_remote_env_inner(handle, Some(&mut shell), timeouts),
-        )
-        .await
-        .unwrap_or_else(|_| RemoteEnvInfo::unknown());
-        // Retain the channel outside the timeout so cancellation still closes it.
-        let _ = tokio::time::timeout(REMOTE_ENV_CLOSE_TIMEOUT, shell.close()).await;
-        if !detected.os_type.eq_ignore_ascii_case("unknown") {
-            return detected;
+    let (gate, lifetime) = {
+        let physical = handle.entry.physical.read();
+        (physical.identification.clone(), physical.lifetime.clone())
+    };
+    let _exclusive = gate.lock().await;
+    {
+        let physical = handle.entry.physical.read();
+        if !Arc::ptr_eq(&physical.identification, &gate) {
+            return RemoteEnvInfo::unknown();
+        }
+        if let Some(env) = physical.remote_env.clone() {
+            return env;
+        }
+        if physical.probe_failure.is_some() {
+            return RemoteEnvInfo::unknown();
         }
     }
+    let timeouts = remote_env_timeouts_for_rtt(handle.recent_rtt(REMOTE_ENV_RTT_MAX_AGE));
+    let mut attempts = Vec::new();
+    let mut opened = None;
+    let env = if let Ok((kind, shell)) = handle.prepare_command(&mut attempts).await {
+        opened = shell;
+        let mut probe = ProbeCapture::for_connection(handle);
+        let result = tokio::select! {
+            biased;
+            _ = lifetime.cancelled() => return RemoteEnvInfo::unknown(),
+            env = detect_remote_env_attempt(handle, opened.as_mut(), timeouts, &mut probe) => env,
+        };
+        if result.os_type.eq_ignore_ascii_case("unknown") {
+            attempts.clear();
+            attempts.push((kind, probe.finish()));
+        }
+        result
+    } else {
+        RemoteEnvInfo::unknown()
+    };
+
+    if let Some(mut shell) = opened {
+        let _ = tokio::time::timeout(REMOTE_ENV_CLOSE_TIMEOUT, shell.close()).await;
+    }
+    let mut physical = handle.entry.physical.write();
+    if !Arc::ptr_eq(&physical.identification, &gate) {
+        return RemoteEnvInfo::unknown();
+    }
+    physical.detection_started = false;
+    if let Some(current) = physical.remote_env.clone() {
+        return current;
+    }
+    let detected = !env.os_type.eq_ignore_ascii_case("unknown");
+    if detected {
+        physical.remote_env = Some(env.clone());
+        physical.probe_failure = None;
+    } else {
+        physical.probe_failure = Some(Arc::new(RemoteEnvDiagnostics { attempts }));
+    }
+    drop(physical);
+    drop(_exclusive);
+    if detected {
+        handle.entry.emit_environment_ready();
+    } else {
+        handle.entry.environment_finished.notify_waiters();
+        handle.notify_command_change();
+    }
     env
+}
+
+async fn detect_remote_env_attempt(
+    handle: &SshConnectionHandle,
+    shell: Option<&mut crate::SshShellChannel>,
+    timeouts: RemoteEnvTimeouts,
+    probe: &mut ProbeCapture,
+) -> RemoteEnvInfo {
+    tokio::time::timeout(
+        timeouts.total,
+        detect_remote_env_inner(handle, shell, timeouts, probe),
+    )
+    .await
+    .unwrap_or_else(|_| {
+        probe.record_error(&crate::SshTransportError::Timeout);
+        RemoteEnvInfo::unknown()
+    })
 }
 
 async fn run_remote_env_probe(
     handle: &SshConnectionHandle,
     shell: &mut Option<&mut crate::SshShellChannel>,
+    probe: &mut ProbeCapture,
     command: &str,
     timeout: Duration,
-) -> Result<String, crate::SshTransportError> {
+) -> Result<zeroize::Zeroizing<String>, crate::SshTransportError> {
     match shell.as_deref_mut() {
         Some(shell) => {
+            if let Some(active) = probe.active() {
+                active.begin_command(command);
+            }
             shell
-                .sample_until(
+                .sample_until_observed(
                     &format!("{command}\n"),
                     "===END===",
                     timeout,
                     REMOTE_ENV_MAX_OUTPUT_SIZE,
+                    probe.active(),
                 )
                 .await
         }
         None => {
             handle
-                .run_command(command, timeout, REMOTE_ENV_MAX_OUTPUT_SIZE)
+                .run_command_observed(command, timeout, REMOTE_ENV_MAX_OUTPUT_SIZE, probe.active())
                 .await
         }
     }
+    .map(zeroize::Zeroizing::new)
+    .inspect_err(|error| probe.record_error(error))
 }
 
 async fn detect_remote_env_inner(
     handle: &SshConnectionHandle,
     mut shell: Option<&mut crate::SshShellChannel>,
     timeouts: RemoteEnvTimeouts,
+    probe: &mut ProbeCapture,
 ) -> RemoteEnvInfo {
-    let phase_a_output =
-        match run_remote_env_probe(handle, &mut shell, REMOTE_ENV_PHASE_A_CMD, timeouts.phase_a)
+    let phase_a_output = match run_remote_env_probe(
+        handle,
+        &mut shell,
+        probe,
+        REMOTE_ENV_PHASE_A_CMD,
+        timeouts.phase_a,
+    )
+    .await
+    {
+        Ok(output) => output,
+        // An overrun without a closing marker consumed the shell. Neither
+        // Windows detection nor a business command may write to it again.
+        Err(crate::SshTransportError::SampleOutputLimit {
+            channel_reusable: false,
+        }) => return RemoteEnvInfo::unknown(),
+        Err(_) => {
+            return run_remote_env_probe(
+                handle,
+                &mut shell,
+                probe,
+                REMOTE_ENV_PHASE_B_WINDOWS_CMD,
+                timeouts.phase_b,
+            )
             .await
-        {
-            Ok(output) => output,
-            Err(_) => {
-                return run_remote_env_probe(
-                    handle,
-                    &mut shell,
-                    REMOTE_ENV_PHASE_B_WINDOWS_CMD,
-                    timeouts.phase_b,
-                )
-                .await
-                .map(|output| parse_remote_windows_env(&output))
-                .unwrap_or_else(|_| RemoteEnvInfo::unknown());
-            }
-        };
+            .map(|output| parse_remote_windows_env(&output))
+            .unwrap_or_else(|_| RemoteEnvInfo::unknown());
+        }
+    };
 
     let raw_platform = parse_remote_platform(&phase_a_output).unwrap_or_default();
+    if raw_platform.is_empty() || raw_platform.eq_ignore_ascii_case("unknown") {
+        probe.fail(probe.output_failure());
+    }
     let is_windows = raw_platform.eq_ignore_ascii_case("windows");
     let phase_b_command = if is_windows {
         REMOTE_ENV_PHASE_B_WINDOWS_CMD
@@ -2457,9 +2680,12 @@ async fn detect_remote_env_inner(
         REMOTE_ENV_PHASE_B_UNIX_CMD
     };
 
-    match run_remote_env_probe(handle, &mut shell, phase_b_command, timeouts.phase_b).await {
+    match run_remote_env_probe(handle, &mut shell, probe, phase_b_command, timeouts.phase_b).await {
         Ok(output) if is_windows => parse_remote_windows_env(&output),
         Ok(output) => parse_remote_unix_env(&output, raw_platform),
+        Err(crate::SshTransportError::SampleOutputLimit {
+            channel_reusable: false,
+        }) => RemoteEnvInfo::unknown(),
         Err(_) => RemoteEnvInfo {
             os_type: if is_windows {
                 "Windows".to_string()
@@ -2658,23 +2884,33 @@ mod tests {
 
     #[tokio::test]
     async fn shell_only_otp_server_keeps_sampling_on_shared_connection_despite_command_echo() {
-        assert_shell_only_sampling(false).await;
+        assert_shell_only_sampling(false, false).await;
     }
 
     #[tokio::test]
-    async fn shell_only_otp_server_requiring_pty_keeps_sampling_on_shared_connection() {
-        assert_shell_only_sampling(true).await;
+    async fn shell_only_otp_server_caches_failed_stages_and_last_output() {
+        assert_shell_only_sampling(true, false).await;
     }
 
-    async fn assert_shell_only_sampling(require_sampling_pty: bool) {
+    #[tokio::test]
+    async fn shell_only_otp_server_runs_login_actions_once_per_new_probe_and_sampling_shell() {
+        assert_shell_only_sampling(true, true).await;
+    }
+
+    async fn assert_shell_only_sampling(require_sampling_pty: bool, login: bool) {
         use oxideterm_connection_monitor::ResourceSampler;
         use russh::{Channel, ChannelId, server};
+        use std::sync::atomic::AtomicUsize;
         struct ShellOnlyPeer {
             channels: HashMap<ChannelId, Channel<server::Msg>>,
             pty_channels: HashSet<ChannelId>,
             initialized_channels: HashSet<ChannelId>,
             readiness_attempts: HashMap<ChannelId, usize>,
             require_sampling_pty: bool,
+            waiting_for_input: Arc<AtomicBool>,
+            login: bool,
+            replies: HashMap<ChannelId, usize>,
+            logins: Arc<[AtomicUsize; 2]>,
         }
         struct OtpPrompt(Arc<std::sync::atomic::AtomicUsize>);
         impl crate::SshPromptHandler for OtpPrompt {
@@ -2757,7 +2993,13 @@ mod tests {
                 channel: ChannelId,
                 session: &mut server::Session,
             ) -> Result<(), Self::Error> {
-                session.channel_success(channel)
+                session.channel_success(channel)?;
+                if self.login {
+                    let prompt = "\x1b[32m选择目标 12>\x1b[0m".as_bytes();
+                    session.data(channel, prompt[..6].to_vec())?;
+                    session.data(channel, prompt[6..].to_vec())?;
+                }
+                Ok(())
             }
             async fn data(
                 &mut self,
@@ -2766,6 +3008,24 @@ mod tests {
                 session: &mut server::Session,
             ) -> Result<(), Self::Error> {
                 let command = std::str::from_utf8(data).unwrap();
+                if self.login {
+                    let replies = self.replies.entry(channel).or_default();
+                    match (*replies, data) {
+                        (0, b"target") => {
+                            *replies += 1;
+                            return session.extended_data(channel, 1, b"Confirm?".to_vec());
+                        }
+                        (1, b"\r") => {
+                            *replies += 1;
+                            self.logins[usize::from(self.pty_channels.contains(&channel))]
+                                .fetch_add(1, Ordering::SeqCst);
+                            return Ok(());
+                        }
+                        (2, b"target" | b"\r") => return session.close(channel),
+                        (2, _) => {}
+                        _ => return session.close(channel),
+                    }
+                }
                 if self.require_sampling_pty
                     && self.pty_channels.contains(&channel)
                     && !data.ends_with(b"\r")
@@ -2778,25 +3038,53 @@ mod tests {
                     && (!self.pty_channels.contains(&channel)
                         || !self.initialized_channels.contains(&channel))
                     && (command.contains("sample-ok")
+                        || (command.contains("__OXIDE_PROBE_")
+                            && !self.pty_channels.contains(&channel))
                         || command.contains("===STAT===")
                         || command.contains("===DETECT===")
                         || command.contains("===ENV==="))
                 {
+                    if self.waiting_for_input.load(Ordering::Acquire) {
+                        session.data(
+                            channel,
+                            b"Access denied: token=synthetic-secret\r\n".to_vec(),
+                        )?;
+                        session.data(channel, data.to_vec())?;
+                    }
                     return session.close(channel);
                 }
-                let output = if command.contains("__OXIDE_MONITOR_READY__") {
+                let marker_output;
+                let output = if command.contains("__OXIDE_PROBE_") {
                     assert!(
                         command.contains("stty -echo -icanon")
-                            || command.starts_with("echo __OXIDE_MONITOR_READY__")
+                            || command.starts_with("echo __OXIDE_PROBE_")
                     );
                     let attempts = self.readiness_attempts.entry(channel).or_default();
                     *attempts += 1;
-                    if *attempts == 1 {
+                    if self.waiting_for_input.load(Ordering::Acquire) {
+                        // The prompt crosses a UTF-8 boundary and only arrives before the first timeout.
+                        if *attempts == 1 {
+                            session.data(channel, b"private-menu-entry\r\n\x1b[3".to_vec())?;
+                            let prompt = "2m选择租户 [1-3] >\x1b[0m ".as_bytes();
+                            session.data(channel, prompt[..3].to_vec())?;
+                            session.data(channel, prompt[3..].to_vec())?;
+                        }
+                        return Ok(());
+                    }
+                    if *attempts == 1 && !self.login {
                         // Gateways can discard early input while target login is still running.
                         "Connecting to target...\r\n"
                     } else {
                         self.initialized_channels.insert(channel);
-                        "\r\n__OXIDE_MONITOR_READY__\r\n"
+                        let nonce = command
+                            .split("__OXIDE_PROBE_")
+                            .nth(1)
+                            .unwrap()
+                            .split("__")
+                            .next()
+                            .unwrap();
+                        marker_output = format!("\r\n__OXIDE_PROBE_{nonce}__\r\n");
+                        marker_output.as_str()
                     }
                 } else if command.contains("===DETECT===") {
                     session.data(channel, data.to_vec())?;
@@ -2829,6 +3117,10 @@ mod tests {
             .public_key()
             .fingerprint(russh::keys::HashAlg::Sha256)
             .to_string();
+        let waiting_for_input = Arc::new(AtomicBool::new(require_sampling_pty && !login));
+        let logins = Arc::new([AtomicUsize::new(0), AtomicUsize::new(0)]);
+        let completed = logins.clone();
+        let menu = waiting_for_input.clone();
         let server = tokio::spawn(async move {
             let (stream, _) = listener.accept().await.unwrap();
             let session = server::run_stream(
@@ -2843,6 +3135,10 @@ mod tests {
                     initialized_channels: HashSet::new(),
                     readiness_attempts: HashMap::new(),
                     require_sampling_pty,
+                    waiting_for_input: menu,
+                    login,
+                    replies: HashMap::new(),
+                    logins: completed,
                 },
             )
             .await
@@ -2850,6 +3146,23 @@ mod tests {
             let _ = session.await;
         });
         let mut config = SshConfig::password("127.0.0.1", port, "fixture", "fixture-password");
+        if login {
+            use crate::login::{Reply, ShellLogin, Step};
+            let text = |value: &str| Reply::Text(zeroize::Zeroizing::new(value.to_owned()));
+            config.shell_login = Some(Arc::new(ShellLogin::new(
+                "profile",
+                ("127.0.0.1", port, "fixture"),
+                Default::default(),
+                Duration::from_secs(1),
+                Some(
+                    [
+                        Step::new(r"选择目标 \d+>$", true, text("target"), false).unwrap(),
+                        Step::new("Confirm?", false, text(""), true).unwrap(),
+                    ]
+                    .into(),
+                ),
+            )));
+        }
         config.auth = crate::AuthMethod::KeyboardInteractive;
         config.trust_host_key = Some(false);
         config.expected_host_key_fingerprint = Some(fingerprint);
@@ -2863,24 +3176,90 @@ mod tests {
             )
             .await
             .unwrap();
-        let env = detect_remote_env_for_handle(&handle).await;
+        if require_sampling_pty && !login {
+            assert_eq!(handle.ensure_remote_env().await, None);
+            let diagnostics = handle.remote_env_diagnostics().unwrap();
+            let summary = |probe: &RemoteEnvProbe| (probe.stage, probe.failure);
+            use crate::SshCommandChannel::{Exec, PtyShell, Shell};
+            let [(Exec, exec), (Shell, shell), (PtyShell, pty)] = diagnostics.attempts.as_slice()
+            else {
+                panic!("all three methods should have failed in order");
+            };
+            assert_eq!(
+                summary(exec),
+                (RemoteEnvStage::CheckCommand, RemoteEnvFailure::Rejected)
+            );
+            assert_eq!(exec.last_line(), None);
+            assert_eq!(
+                summary(shell),
+                (RemoteEnvStage::WaitForShell, RemoteEnvFailure::Channel)
+            );
+            assert_eq!(shell.last_line(), Some("Access denied: token=[REDACTED]"));
+            assert_eq!(
+                summary(pty),
+                (RemoteEnvStage::WaitForShell, RemoteEnvFailure::Timeout)
+            );
+            assert_eq!(pty.last_line(), Some("选择租户 [1-3] >"));
+            let debug = format!("{diagnostics:?}");
+            assert!(!debug.contains("选择租户") && !debug.contains("Access denied"));
+            waiting_for_input.store(false, Ordering::Release);
+            assert_eq!(
+                handle.command_channel_state(),
+                crate::CommandChannelState::Unavailable
+            );
+            assert!(handle.ensure_command_channel().await.is_err());
+            registry.retry_remote_env_detection(handle.connection_id());
+            assert_eq!(handle.ensure_remote_env().await, None);
+            assert!(Arc::ptr_eq(
+                &diagnostics,
+                &handle.remote_env_diagnostics().unwrap()
+            ));
+            assert_eq!(prompts.load(Ordering::SeqCst), 1);
+            handle.clear_physical().await;
+            server.abort();
+            let _ = server.await;
+            return;
+        }
+        let emitter = crate::NodeEventEmitter::new();
+        let (_subscription, events) = emitter.subscribe_bounded(2);
+        registry.set_node_event_emitter(emitter);
+        registry.ensure_remote_env_detection(handle.connection_id());
+        let (first, second) = tokio::join!(handle.ensure_remote_env(), handle.ensure_remote_env());
+        assert_eq!(
+            events.try_recv().unwrap(),
+            crate::NodeStateEvent::CommandChannelChanged {
+                connection_id: handle.connection_id().into()
+            }
+        );
+        assert_eq!(
+            events.try_recv().unwrap(),
+            crate::NodeStateEvent::RemoteEnvironmentReady {
+                connection_id: handle.connection_id().into()
+            }
+        );
+        let env = first.unwrap();
+        assert_eq!(second.as_ref(), Some(&env));
         assert_eq!(env.os_type, "Linux");
         assert_eq!(env.arch.as_deref(), Some("x86_64"));
         assert_eq!(env.shell.as_deref(), Some("/bin/bash"));
         assert_eq!(env.home.as_deref(), Some("/home/fixture"));
+        assert_eq!(handle.remote_env(), Some(env));
+        assert_eq!(handle.remote_env_diagnostics(), None);
         let mut sample = handle.open_shell("", Duration::from_secs(2)).await.unwrap();
-        assert_eq!(
-            sample
-                .sample_until(
-                    "echo sample-ok; echo '===END==='\n",
-                    "===END===",
-                    Duration::from_secs(2),
-                    1024
-                )
-                .await
-                .unwrap(),
-            "echo sample-ok; echo '===END==='\nsample-ok\n===END===\n"
-        );
+        for _ in 0..if login { 2 } else { 1 } {
+            assert_eq!(
+                sample
+                    .sample_until(
+                        "echo sample-ok; echo '===END==='\n",
+                        "===END===",
+                        Duration::from_secs(2),
+                        1024
+                    )
+                    .await
+                    .unwrap(),
+                "echo sample-ok; echo '===END==='\nsample-ok\n===END===\n"
+            );
+        }
         sample.close().await.unwrap();
         let profiler = oxideterm_connection_monitor::ProfilerRegistry::new();
         let (updates, mut updated) = tokio::sync::mpsc::channel(1);
@@ -2907,6 +3286,13 @@ mod tests {
         assert_eq!(metrics.memory_total, Some(1_048_576));
         assert_eq!(metrics.memory_used, Some(524_288));
         assert_eq!(profiler.failure("fixture"), None);
+        if login {
+            // Only the first request should try the unavailable non-PTY shell.
+            assert_eq!(
+                logins.each_ref().map(|count| count.load(Ordering::SeqCst)),
+                [1, 3]
+            );
+        }
         assert_eq!(prompts.load(std::sync::atomic::Ordering::SeqCst), 1);
         profiler.stop("fixture");
         assert_eq!(
@@ -3181,63 +3567,52 @@ mod tests {
             ConnectionConsumer::Terminal("a".into()),
         );
 
-        assert!(handle.entry.try_begin_remote_env_detection());
+        assert!(handle.entry.try_begin_remote_env_detection(false).is_some());
         assert!(handle.remote_env_detection_running());
         assert!(!handle.set_remote_env(RemoteEnvInfo::unknown()));
         assert_eq!(handle.remote_env(), None);
         assert!(!handle.remote_env_detection_running());
-        assert!(handle.entry.try_begin_remote_env_detection());
+        assert!(handle.entry.try_begin_remote_env_detection(false).is_some());
     }
 
     #[tokio::test]
-    async fn disabled_remote_env_detection_skips_registry_and_lazy_probes() {
-        let registry = SshConnectionRegistry::default();
-        let mut config = SshConfig::password("host", 22, "me", "pw");
-        config.disable_remote_env_detection = true;
-        let handle = registry.acquire(config, ConnectionConsumer::Terminal("a".into()));
-
-        assert!(!handle.remote_env_detection_enabled());
-        assert_eq!(
-            registry.mark_visible_terminal_ready(handle.connection_id()),
-            Some(true)
-        );
-        registry.retry_remote_env_detection(handle.connection_id());
-        assert!(!handle.remote_env_detection_running());
-        assert!(
-            !handle
-                .entry
-                .remote_env_detection_started
-                .load(Ordering::Acquire)
-        );
-        let env = detect_remote_env_for_handle(&handle).await;
-        assert_eq!(env.os_type, "Unknown");
-        assert!(env.shell.is_none());
-        assert!(env.home.is_none());
-        assert!(
-            !handle
-                .entry
-                .remote_env_detection_started
-                .load(Ordering::Acquire)
-        );
-    }
-
-    #[test]
-    fn visible_terminal_ready_is_recorded_once() {
+    async fn visible_terminal_ready_is_recorded_once_per_transport() {
         let registry = SshConnectionRegistry::default();
         let handle = registry.acquire(
             SshConfig::password("host", 22, "me", "pw"),
             ConnectionConsumer::Terminal("a".into()),
         );
 
+        handle.set_physical(Arc::new("first"));
+        let mut awaiting_env = std::pin::pin!(handle.wait_for_remote_env(Duration::from_secs(2)));
+        assert!(futures_util::poll!(&mut awaiting_env).is_pending());
+        let mut pending = std::pin::pin!(handle.wait_for_first_terminal());
+        assert!(futures_util::poll!(&mut pending).is_pending());
         assert_eq!(
             registry.mark_visible_terminal_ready(handle.connection_id()),
             Some(true)
         );
+        pending.await;
         assert_eq!(
             registry.mark_visible_terminal_ready(handle.connection_id()),
             Some(false)
         );
         assert_eq!(registry.mark_visible_terminal_ready("missing"), None);
+        handle.set_physical(Arc::new("replacement"));
+        let mut fresh = std::pin::pin!(handle.wait_for_remote_env(Duration::from_secs(2)));
+        assert!(futures_util::poll!(&mut fresh).is_pending());
+        let mut env = RemoteEnvInfo::unknown();
+        env.os_type = "Linux".into();
+        assert!(handle.set_remote_env(env));
+        assert_eq!(awaiting_env.await, None);
+        assert_eq!(fresh.await.unwrap().os_type, "Linux");
+        let mut next = std::pin::pin!(handle.wait_for_first_terminal());
+        assert!(futures_util::poll!(&mut next).is_pending());
+        registry.release(
+            handle.connection_id(),
+            &ConnectionConsumer::Terminal("a".into()),
+        );
+        assert!(futures_util::poll!(&mut next).is_ready());
     }
 
     #[test]

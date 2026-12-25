@@ -10,26 +10,22 @@ use std::{
     time::Duration,
 };
 
+use oxideterm_connection_monitor::{
+    RESOURCE_CHANNEL_OPEN_TIMEOUT, ResourceSampler, shell_init_command,
+};
 use oxideterm_ssh::{ConnectionState, ConnectionTransportStatus, SshConnectionHandle};
 use tokio::{sync::oneshot, task::JoinHandle};
 
 use crate::{
     DetectedPort, ForwardEvent, ForwardEventDeliverySender, PortDetectionSnapshot,
     PortDetectionTracker,
-    detection::{
-        PORT_SCAN_MAX_OUTPUT_SIZE, PORT_SCAN_TIMEOUT_SECS, REMOTE_OS_PROBE_TIMEOUT_SECS,
-        REMOTE_OS_PROBE_UNIX, REMOTE_OS_PROBE_WINDOWS, RemotePortScanPlatform,
-    },
+    detection::{PORT_SCAN_MAX_OUTPUT_SIZE, PORT_SCAN_TIMEOUT_SECS},
 };
 
 const PROFILER_INTERVAL: Duration = Duration::from_secs(10);
-const PROFILER_CHANNEL_OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 const PROFILER_SAMPLE_TIMEOUT: Duration = Duration::from_secs(PORT_SCAN_TIMEOUT_SECS);
 const PROFILER_END_MARKER: &str = "===END===";
 const PROFILER_MAX_CONSECUTIVE_FAILURES: u32 = 3;
-const PROFILER_INIT_UNIX: &str =
-    "export PS1=''; export PS2=''; stty -echo 2>/dev/null; export LANG=C\n";
-const PROFILER_INIT_WINDOWS: &str = "set PROMPT=\r\n";
 
 #[derive(Debug)]
 pub struct PortDetectionProfiler {
@@ -194,20 +190,16 @@ async fn profiler_loop(
     lifecycle: Arc<AtomicU8>,
     mut stop_rx: oneshot::Receiver<()>,
 ) {
-    let platform = match detect_remote_port_scan_platform(&ssh_connection).await {
-        Some(platform) => platform,
-        None => {
-            lifecycle.store(ProfilerLifecycle::Degraded.as_u8(), Ordering::Release);
-            return;
-        }
+    let Some(env) = ssh_connection.remote_env() else {
+        lifecycle.store(ProfilerLifecycle::Degraded.as_u8(), Ordering::Release);
+        return;
     };
-    let scan_command = platform.scan_command();
-    let shell_command = format!("{scan_command}\n");
-    let init_command = match platform {
-        RemotePortScanPlatform::Windows => PROFILER_INIT_WINDOWS,
-        _ => PROFILER_INIT_UNIX,
-    };
-    let mut transport = open_profiler_transport(&ssh_connection, platform, init_command).await;
+    let platform = crate::detection::classify_unix_platform(&env.os_type);
+    let shell_command = format!("{}\n", platform.scan_command());
+    let init = shell_init_command(&env.os_type);
+    let mut transport = ssh_connection
+        .open_shell(init, RESOURCE_CHANNEL_OPEN_TIMEOUT)
+        .await;
 
     let mut consecutive_failures = 0;
     // Keep the first tick immediate so opening Forwards does not wait a full
@@ -223,49 +215,9 @@ async fn profiler_loop(
                     break;
                 }
                 let sample_result = match &mut transport {
-                    ProfilerTransport::Exec => ssh_connection
-                        .run_command(scan_command, PROFILER_SAMPLE_TIMEOUT, PORT_SCAN_MAX_OUTPUT_SIZE)
-                        .await,
-                    ProfilerTransport::Shell(shell) => {
-                        match shell
-                            .sample_until(
-                                &shell_command,
-                                PROFILER_END_MARKER,
-                                PROFILER_SAMPLE_TIMEOUT,
-                                PORT_SCAN_MAX_OUTPUT_SIZE,
-                            )
-                            .await
-                        {
-                            Ok(output) => Ok(output),
-                            Err(error) if platform != RemotePortScanPlatform::Windows => {
-                                // Non-PTY persistent shells block on login shells such as Fish.
-                                // Promote to one-shot exec if exec succeeds so periodic scans stop timing out.
-                                match ssh_connection
-                                    .run_command(
-                                        scan_command,
-                                        PROFILER_SAMPLE_TIMEOUT,
-                                        PORT_SCAN_MAX_OUTPUT_SIZE,
-                                    )
-                                    .await
-                                {
-                                    Ok(output) => {
-                                        let _ = tokio::time::timeout(
-                                            PROFILER_SAMPLE_TIMEOUT,
-                                            shell.close(),
-                                        )
-                                        .await;
-                                        transport = ProfilerTransport::Exec;
-                                        tracing::debug!(
-                                            "port detection profiler switched to one-shot exec for {connection_id} after persistent shell error: {error}"
-                                        );
-                                        Ok(output)
-                                    }
-                                    Err(_) => Err(error),
-                                }
-                            }
-                            Err(error) => Err(error),
-                        }
-                    }
+                    Ok(shell) => shell.sample_until(&shell_command, PROFILER_END_MARKER,
+                        PROFILER_SAMPLE_TIMEOUT, PORT_SCAN_MAX_OUTPUT_SIZE).await.map_err(|err| err.to_string()),
+                    Err(error) => Err(error.clone()),
                 };
                 let output = match sample_result {
                     Ok(output) if output.contains(PROFILER_END_MARKER) => output,
@@ -275,13 +227,16 @@ async fn profiler_loop(
                             Ok(_) => tracing::warn!("port detection profiler sample for {connection_id} was truncated; skipping diff"),
                             Err(error) => tracing::warn!("port detection profiler sample failed for {connection_id} ({consecutive_failures}/{PROFILER_MAX_CONSECUTIVE_FAILURES}): {error}"),
                         }
-                        if consecutive_failures >= PROFILER_MAX_CONSECUTIVE_FAILURES {
+                    if consecutive_failures >= PROFILER_MAX_CONSECUTIVE_FAILURES || ssh_connection.command_channel_state().blocked() {
                             lifecycle.store(ProfilerLifecycle::Degraded.as_u8(), Ordering::Release);
                             break;
                         }
-                        if failed.is_err() && matches!(transport, ProfilerTransport::Shell(_)) {
-                            transport = open_profiler_transport(&ssh_connection, platform, init_command).await;
+                    if failed.is_err() {
+                        if let Ok(shell) = &mut transport {
+                            let _ = tokio::time::timeout(PROFILER_SAMPLE_TIMEOUT, shell.close()).await;
                         }
+                        transport = ssh_connection.open_shell(init, RESOURCE_CHANNEL_OPEN_TIMEOUT).await;
+                    }
                         continue;
                     }
                 };
@@ -303,7 +258,7 @@ async fn profiler_loop(
             }
         }
     }
-    if let ProfilerTransport::Shell(mut shell) = transport {
+    if let Ok(mut shell) = transport {
         let _ = tokio::time::timeout(PROFILER_SAMPLE_TIMEOUT, shell.close()).await;
     }
     // Degraded profilers stay observable until an explicit retry replaces them.
@@ -313,91 +268,6 @@ async fn profiler_loop(
         Ordering::Release,
         Ordering::Relaxed,
     );
-}
-
-enum ProfilerTransport {
-    Shell(oxideterm_ssh::SshShellChannel),
-    Exec,
-}
-
-async fn open_profiler_transport(
-    ssh_connection: &SshConnectionHandle,
-    platform: RemotePortScanPlatform,
-    init_command: &str,
-) -> ProfilerTransport {
-    // Non-PTY Fish buffers stdin until EOF, so persistent shell channels time out
-    // on every tick. Use one-shot exec directly when Fish is already detected.
-    if platform != RemotePortScanPlatform::Windows && ssh_connection.remote_login_shell_is_fish() {
-        return ProfilerTransport::Exec;
-    }
-    match open_profiler_shell(ssh_connection, init_command).await {
-        Ok(shell) => ProfilerTransport::Shell(shell),
-        Err(error) => {
-            tracing::debug!("port detection profiler using one-shot exec fallback: {error}");
-            ProfilerTransport::Exec
-        }
-    }
-}
-
-async fn open_profiler_shell(
-    ssh_connection: &SshConnectionHandle,
-    init_command: &str,
-) -> Result<oxideterm_ssh::SshShellChannel, oxideterm_ssh::SshTransportError> {
-    tokio::time::timeout(
-        PROFILER_CHANNEL_OPEN_TIMEOUT,
-        ssh_connection.open_persistent_shell_channel(init_command),
-    )
-    .await
-    .map_err(|_| oxideterm_ssh::SshTransportError::Timeout)?
-}
-
-async fn detect_remote_port_scan_platform(
-    ssh_connection: &SshConnectionHandle,
-) -> Option<RemotePortScanPlatform> {
-    if !connection_is_profileable(ssh_connection).await {
-        return None;
-    }
-    match ssh_connection
-        .run_command(
-            REMOTE_OS_PROBE_UNIX,
-            Duration::from_secs(REMOTE_OS_PROBE_TIMEOUT_SECS),
-            PORT_SCAN_MAX_OUTPUT_SIZE,
-        )
-        .await
-    {
-        Ok(output) => {
-            let platform = crate::detection::classify_remote_platform(&output);
-            if platform == RemotePortScanPlatform::Unknown {
-                detect_windows_port_scan_platform(ssh_connection).await
-            } else {
-                Some(platform)
-            }
-        }
-        Err(_) => detect_windows_port_scan_platform(ssh_connection).await,
-    }
-}
-
-async fn detect_windows_port_scan_platform(
-    ssh_connection: &SshConnectionHandle,
-) -> Option<RemotePortScanPlatform> {
-    match ssh_connection
-        .run_command(
-            REMOTE_OS_PROBE_WINDOWS,
-            Duration::from_secs(REMOTE_OS_PROBE_TIMEOUT_SECS),
-            PORT_SCAN_MAX_OUTPUT_SIZE,
-        )
-        .await
-    {
-        Ok(output) => {
-            let platform = crate::detection::classify_remote_platform(&output);
-            if platform == RemotePortScanPlatform::Windows {
-                Some(RemotePortScanPlatform::Windows)
-            } else {
-                Some(RemotePortScanPlatform::Unknown)
-            }
-        }
-        Err(_) => None,
-    }
 }
 
 async fn connection_is_profileable(ssh_connection: &SshConnectionHandle) -> bool {
@@ -416,4 +286,36 @@ async fn connection_is_profileable(ssh_connection: &SshConnectionHandle) -> bool
         ssh_connection.transport_status().await,
         ConnectionTransportStatus::Open
     )
+}
+
+#[tokio::test]
+async fn port_scans_do_not_start_environment_detection() {
+    use oxideterm_ssh::{ConnectionConsumer, SshConfig, SshConnectionRegistry};
+
+    let registry = SshConnectionRegistry::default();
+    let handle = registry.acquire(
+        SshConfig::default(),
+        ConnectionConsumer::NodeRouter("ports".into()),
+    );
+    // A probe on this transport would cache a failure before the registry can identify it.
+    handle.set_physical(Arc::new(()));
+    let manager = crate::ForwardingManager::new("ports", handle.clone());
+    let mut scan = Box::pin(manager.scan_remote_ports());
+    tokio::select! {
+        biased;
+        _ = &mut scan => panic!("a ready node must wait for environment identification"),
+        _ = std::future::ready(()) => {}
+    }
+    assert!(!handle.remote_env_detection_running());
+    assert!(handle.remote_env_diagnostics().is_none());
+    handle.clear_physical().await;
+    assert!(matches!(scan.await, Err(crate::ForwardingError::Ssh(_))));
+    handle.set_physical(Arc::new(()));
+    let (sender, _receiver) = std::sync::mpsc::channel();
+    let profiler =
+        PortDetectionProfiler::spawn(handle.connection_id().into(), handle.clone(), sender);
+    let task = profiler.task.lock().unwrap().take().unwrap();
+    task.await.unwrap();
+    assert!(profiler.is_degraded());
+    assert!(handle.remote_env_diagnostics().is_none());
 }

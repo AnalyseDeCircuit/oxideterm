@@ -256,7 +256,7 @@ impl ForwardingRegistry {
     ) -> Option<Arc<PortDetectionProfiler>> {
         let event_tx = self.event_tx.clone()?;
         let connection_id = connection_id.into();
-        if !self.accepts_new_work() {
+        if !self.accepts_new_work() || ssh_connection.command_channel_state().blocked() {
             return None;
         }
         if let Some((_, old)) = self

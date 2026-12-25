@@ -29,7 +29,7 @@ impl PanelHost for ToolWindow {
                 this.open_terminal_cwd_path_in_sftp(target, value, window, cx)
             }
             PanelAction::OpenIde(target, value) => {
-                this.open_terminal_cwd_path_in_ide(target, value, cx)
+                this.open_terminal_cwd_path_in_ide(target, value, window, cx)
             }
             PanelAction::InsertPath(target) => this.insert_terminal_cwd_file_path(target, cx),
             PanelAction::Switch(target, value) => {

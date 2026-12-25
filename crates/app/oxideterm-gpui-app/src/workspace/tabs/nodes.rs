@@ -600,6 +600,8 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
                 if let Some(node) = self.ssh_nodes.get_mut(&node_id) {
                     node.readiness = state.clone();
                 }
+                self.ide_workspace
+                    .update(cx, |ide, cx| ide.access_route_changed(&node_id, cx));
                 self.sync_ai_runtime_node_owner(&node_id, &state, cx);
                 self.resume_forward_starts(&node_id, &state, cx);
                 if node_readiness_became_ready(previous.as_ref(), &state) {
@@ -846,8 +848,25 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
                 );
                 true
             }
+            runtime_entity::NodeRuntimeEffect::CommandChannelChanged { connection_id } => {
+                self.ide_workspace.update(cx, |workspace, cx| {
+                    workspace.command_channel_changed(&connection_id, cx)
+                });
+                self.host_tools.update(cx, |tools, cx| {
+                    tools.command_channels_changed(&connection_id, cx)
+                });
+                self.refresh_port_scan_availability(&connection_id, cx);
+                false
+            }
             runtime_entity::NodeRuntimeEffect::RemoteEnvironmentReady { connection_id } => {
                 self.remote_environment_ready(&connection_id, cx);
+                self.ide_workspace.update(cx, |workspace, cx| {
+                    workspace.command_channel_changed(&connection_id, cx)
+                });
+                self.host_tools.update(cx, |tools, cx| {
+                    tools.command_channels_changed(&connection_id, cx)
+                });
+                self.refresh_port_scan_availability(&connection_id, cx);
                 false
             }
             runtime_entity::NodeRuntimeEffect::TerminalEndpointChanged => {

@@ -5,10 +5,10 @@ use super::*;
 use gpui::{Div, StatefulInteractiveElement};
 use oxideterm_connection_monitor::{
     CompactMonitorOptions, CompactMonitorRow, MonitorSectionKind, MonitorSparklineKind,
-    MonitorUsageKind, ProfilerState, ResourceTrendSample, compact_monitor_row_signature,
-    compact_monitor_rows_with_options, format_boot_time, format_compact_system_parts,
-    format_compact_uptime, has_cpu_trend_series, has_network_trend_series,
-    metrics_source_label_key, rtt_level,
+    MonitorUsageKind, ProfilerFailure, ProfilerState, ResourceTrendSample,
+    compact_monitor_row_signature, compact_monitor_rows_with_options, format_boot_time,
+    format_compact_system_parts, format_compact_uptime, has_cpu_trend_series,
+    has_network_trend_series, metrics_source_label_key, rtt_level,
 };
 
 mod charts;
@@ -58,15 +58,21 @@ impl HostToolsEntity {
         let (current, profiler_state) = self.monitor_current(selected_id);
         let metrics = current.as_ref();
         let failure = self.profiler_failure(selected_id);
-        let failure_key = failure
-            .map(|failure| failure.label_key())
-            .unwrap_or("profiler.panel.sampling_failed");
         let is_running = profiler_state == ProfilerState::Running;
-        let can_retry_sampling = metrics.is_some_and(|metrics| {
-            failure.is_some()
+        let failure_key = match failure {
+            Some(reason @ (ProfilerFailure::CredentialRequired | ProfilerFailure::LoginAction)) => {
+                Some(reason.label_key())
+            }
+            _ if failure.is_some()
                 || profiler_state == ProfilerState::Degraded
-                || metrics.source == MetricsSource::Unsupported
-        });
+                || metrics.is_some_and(|m| {
+                    matches!(m.source, MetricsSource::Unsupported | MetricsSource::Failed)
+                }) =>
+            {
+                Some("profiler.panel.sampling_failed")
+            }
+            _ => None,
+        };
         let theme = render.tokens.ui;
         let header = div()
             .flex_none()
@@ -82,25 +88,18 @@ impl HostToolsEntity {
             .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
             .when_some(metrics, |header, metrics| {
                 self.render_monitor_header_summary(header, selected_id, metrics, render, cx)
-            })
-            .when(can_retry_sampling, |header| {
-                header.child(
-                    div()
-                        .px_1()
-                        .text_size(px(render.tokens.metrics.ui_text_2xs))
-                        .child(Self::render_monitor_text_with_role(
-                            render,
-                            HostToolsTextRole::PlainDocument,
-                            "host-monitor-profiler",
-                            "sampling-failed",
-                            render.i18n.t(failure_key),
-                            theme.text_muted,
-                            cx,
-                        )),
-                )
             });
         let body = if let Some(metrics) = metrics {
-            self.render_compact_monitor_metrics(metrics, selected_id, render, cx)
+            self.render_compact_monitor_metrics(metrics, selected_id, failure_key, render, cx)
+        } else if let Some(reason) = failure_key {
+            self.render_inventory_failure(
+                selected_id,
+                render.i18n.t(reason),
+                &render.tokens,
+                &render.i18n,
+                &render.selectable_text,
+                cx,
+            )
         } else if is_running {
             host_tools_center_state(
                 "lucide/activity.svg",
@@ -114,19 +113,31 @@ impl HostToolsEntity {
             let system_known = self
                 .connection_os_type(selected_id)
                 .is_some_and(|os| !os.eq_ignore_ascii_case("unknown"));
-            host_tools_center_state(
+            let message = host_tools_center_state(
                 "lucide/activity.svg",
                 theme.text_muted,
                 render.i18n.t(if detecting {
                     "profiler.panel.detecting_system"
                 } else if system_known {
-                    failure_key
+                    "profiler.panel.sampling_failed"
                 } else {
                     "profiler.panel.system_unavailable"
                 }),
                 &render.selectable_text,
                 cx,
-            )
+            );
+            #[cfg(not(target_family = "wasm"))]
+            let message = if !detecting
+                && !system_known
+                && let Some(handle) = self
+                    .desktop_registry()
+                    .and_then(|registry| registry.get(selected_id))
+            {
+                self.render_probe_failure(message, Some(&handle), render, cx)
+            } else {
+                message
+            };
+            message
         };
 
         div()
@@ -144,6 +155,204 @@ impl HostToolsEntity {
             .into_any_element()
     }
 
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn render_probe_state(
+        &self,
+        render: &MonitorRenderContext,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        use oxideterm_ssh::{CommandChannelState::*, RemoteEnvFailure};
+
+        let id = self.selected_connection_id()?;
+        let state = self.tool_channel_state(id);
+        // The channel gates the power control. OS detection only gates an enabled tool.
+        if state == Available
+            && (!self.active_tool().monitoring_enabled(&self.monitoring) || !self.commands_paused())
+        {
+            return None;
+        }
+        let handle = self.page_command_handle();
+        let diagnostics = handle
+            .as_ref()
+            .is_some_and(|h| h.remote_env_diagnostics().is_some());
+        let (reason, failed) = match state {
+            Disabled => ("profiler.probe.disabled", false),
+            Probing => ("profiler.probe.probing", false),
+            Unknown if !diagnostics => ("profiler.probe.channel_pending", false),
+            Available if !diagnostics => ("profiler.panel.detecting_system", false),
+            Available => ("profiler.panel.system_unavailable", true),
+            NeedsConfirmation => ("profiler.probe.credential_required", true),
+            _ => {
+                let invalid_login = handle.as_ref().is_some_and(|h| {
+                    h.command_channel_failures()
+                        .last()
+                        .is_some_and(|(_, p)| p.failure == RemoteEnvFailure::InvalidLogin)
+                });
+                (
+                    if invalid_login {
+                        "profiler.probe.invalid_login"
+                    } else {
+                        "terminal.shell_ide.ssh_probe_failed"
+                    },
+                    true,
+                )
+            }
+        };
+        let message = host_tools_center_state(
+            if failed {
+                "lucide/alert-triangle.svg"
+            } else {
+                "lucide/activity.svg"
+            },
+            if failed {
+                MONITOR_RED
+            } else {
+                render.tokens.ui.text_muted
+            },
+            render.i18n.t(reason),
+            &render.selectable_text,
+            cx,
+        );
+        Some(self.render_probe_failure(message, handle.as_ref().filter(|_| failed), render, cx))
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn render_probe_failure(
+        &self,
+        message: AnyElement,
+        handle: Option<&oxideterm_ssh::SshConnectionHandle>,
+        render: &MonitorRenderContext,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use oxideterm_gpui_ui::button::{ButtonOptions, ButtonSize, ButtonVariant, button_with};
+
+        let theme = render.tokens.ui;
+        let Some(id) = self.selected_connection_id() else {
+            return message;
+        };
+        let expanded = self.expanded_probe_connection.as_deref() == Some(id);
+        let target = id.to_owned();
+        let mut actions = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_center()
+            .gap_2();
+        if handle.is_some() {
+            let toggle = button_with(
+                &render.tokens,
+                render.i18n.t(if expanded {
+                    "connections.trace.failure.collapse"
+                } else {
+                    "profiler.probe.details"
+                }),
+                ButtonOptions {
+                    variant: ButtonVariant::Link,
+                    size: ButtonSize::Sm,
+                    ..Default::default()
+                },
+            )
+            .id(host_tools_row_id("host-monitor-probe", id, "toggle"))
+            .debug_selector(|| "host-monitor-probe-toggle".into())
+            .text_color(rgb(theme.accent))
+            .hover(|button| button.underline())
+            .on_click(cx.listener(move |host, _, _, cx| {
+                cx.stop_propagation();
+                if host.selected_connection_id() == Some(target.as_str()) {
+                    host.expanded_probe_connection = (!expanded).then(|| target.clone());
+                    cx.notify();
+                }
+            }));
+            actions = actions.child(toggle);
+        }
+        if handle.is_some_and(|h| h.remote_env_diagnostics().is_some()) && self.channel_ready(id) {
+            let target = id.to_owned();
+            actions = actions.child(
+                button_with(
+                    &render.tokens,
+                    render.i18n.t("sidebar.host_tools_polling.retry"),
+                    ButtonOptions {
+                        variant: ButtonVariant::Outline,
+                        size: ButtonSize::Sm,
+                        ..Default::default()
+                    },
+                )
+                .id(host_tools_row_id("host-monitor-probe", id, "retry"))
+                .debug_selector(|| "host-monitor-system-retry".into())
+                .on_click(cx.listener(move |host, _, _, cx| {
+                    cx.stop_propagation();
+                    if host.selected_connection_id() == Some(target.as_str()) {
+                        host.refresh_current_tool(true, cx);
+                    }
+                })),
+            );
+        }
+        let body = div()
+            .id(host_tools_row_id("host-monitor-probe", id, "scroll"))
+            .debug_selector(|| "host-tool-probe-content".into())
+            .min_h_0()
+            .flex_initial()
+            .overflow_y_scroll()
+            .child(message)
+            .child(actions)
+            .when_some(handle.filter(|_| expanded), |body, handle| {
+                let state = handle.command_channel_state();
+                let attempts = if state.blocked() {
+                    handle.command_channel_failures()
+                } else {
+                    handle
+                        .remote_env_diagnostics()
+                        .map(|report| report.attempts.clone())
+                        .unwrap_or_default()
+                };
+                let details = if attempts.is_empty() {
+                    render.i18n.t("profiler.probe.no_result")
+                } else {
+                    attempts
+                        .iter()
+                        .map(|(kind, probe)| {
+                            use oxideterm_ssh::SshCommandChannel::*;
+                            let key = match kind {
+                                Exec => "profiler.probe.exec",
+                                Shell => "profiler.probe.shell",
+                                PtyShell => "profiler.probe.pty_shell",
+                            };
+                            probe_description(&render.i18n, key, probe)
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n\n")
+                };
+                let login_hint = matches!(
+                    state,
+                    oxideterm_ssh::CommandChannelState::Unavailable
+                        | oxideterm_ssh::CommandChannelState::Unknown
+                )
+                .then(|| render.i18n.ssh_login_actions_hint(handle.has_shell_login()));
+                body.child(
+                    render
+                        .selectable_text
+                        .centered_failure_details(
+                            "host-monitor-probe",
+                            id,
+                            login_hint.map(|hint| ("host-monitor-login-hint", hint)),
+                            &details,
+                            &render.tokens,
+                            cx,
+                        )
+                        .debug_selector(|| "host-monitor-probe-details".into()),
+                )
+            });
+        div()
+            .debug_selector(|| "host-tool-probe".into())
+            .size_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .justify_center()
+            .child(body)
+            .into_any_element()
+    }
+
     fn render_monitor_header_summary(
         &self,
         header: Div,
@@ -155,6 +364,10 @@ impl HostToolsEntity {
         let tokens = render.tokens;
         let theme = tokens.ui;
         let info = metrics.system_info.as_ref();
+        let show_source = matches!(
+            metrics.source,
+            MetricsSource::Partial | MetricsSource::RttOnly
+        );
         let left = if let Some(uptime) = info.and_then(|info| info.uptime_seconds) {
             let uptime_row = div()
                 .min_w_0()
@@ -204,13 +417,12 @@ impl HostToolsEntity {
                 .flex_1()
                 .truncate()
                 .text_color(rgb(theme.text_muted))
-                .when(metrics.source != MetricsSource::Full, |row| {
+                .when(show_source, |row| {
                     row.child(monitor_source_label(&render.i18n, metrics.source))
                 })
                 .into_any_element()
         };
-        let has_left = info.and_then(|info| info.uptime_seconds).is_some()
-            || metrics.source != MetricsSource::Full;
+        let has_left = info.and_then(|info| info.uptime_seconds).is_some() || show_source;
         let (os_label, arch_label) = info
             .map(format_compact_system_parts)
             .unwrap_or((None, None));
@@ -301,6 +513,7 @@ impl HostToolsEntity {
         &self,
         metrics: &ResourceMetrics,
         connection_id: &str,
+        failure_key: Option<&str>,
         render: &MonitorRenderContext,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -321,18 +534,23 @@ impl HostToolsEntity {
             &signatures,
         );
         if rows.is_empty() {
-            return div()
-                .flex_1()
-                .min_h_0()
-                .p_3()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_align(gpui::TextAlign::Center)
-                .text_size(px(render.tokens.metrics.ui_text_xs))
-                .text_color(rgb(render.tokens.ui.text_muted))
-                .child(monitor_source_label(&render.i18n, metrics.source))
-                .into_any_element();
+            if let Some(key) = failure_key {
+                return self.render_inventory_failure(
+                    connection_id,
+                    render.i18n.t(key),
+                    &render.tokens,
+                    &render.i18n,
+                    &render.selectable_text,
+                    cx,
+                );
+            }
+            return host_tools_center_state(
+                "lucide/activity.svg",
+                render.tokens.ui.text_muted,
+                render.i18n.t("profiler.panel.no_data"),
+                &render.selectable_text,
+                cx,
+            );
         }
         let row_render = CompactMonitorRenderContext {
             tokens: render.tokens,
@@ -348,7 +566,7 @@ impl HostToolsEntity {
             COMPACT_MONITOR_LIST_OVERSCAN,
         );
         let host_tools = cx.entity();
-        div()
+        let list = div()
             .id("host-tools-monitor-metrics-scroll")
             .w_full()
             .flex_1()
@@ -372,7 +590,25 @@ impl HostToolsEntity {
                     })
                 },
             ))
-            .into_any_element()
+            .into_any_element();
+        match failure_key {
+            Some(key) => div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(self.render_inline_failure(
+                    connection_id,
+                    render.i18n.t(key),
+                    &render.tokens,
+                    &render.i18n,
+                    &render.selectable_text,
+                    cx,
+                ))
+                .child(list)
+                .into_any_element(),
+            None => list,
+        }
     }
 
     fn render_compact_monitor_virtual_row(
@@ -566,6 +802,34 @@ impl HostToolsEntity {
             .selectable_text
             .render_label(role, scope, key, text, color, cx)
     }
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(super) fn probe_reason(i18n: &I18n, failure: oxideterm_ssh::RemoteEnvFailure) -> String {
+    let mut reason = i18n.t(&format!("profiler.probe.{}", failure.code()));
+    if let oxideterm_ssh::RemoteEnvFailure::Exit(code) = failure {
+        reason = reason.replace("{{code}}", &code.to_string());
+    }
+    reason
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(super) fn probe_description(
+    i18n: &I18n,
+    key: &str,
+    probe: &oxideterm_ssh::RemoteEnvProbe,
+) -> String {
+    let mut stage = i18n.t(&format!("profiler.probe.{}", probe.stage.code()));
+    if let oxideterm_ssh::RemoteEnvStage::LoginAction(step) = probe.stage {
+        stage = stage.replace("{{step}}", &step.to_string());
+    }
+    let reason = probe_reason(i18n, probe.failure);
+    let mut text = format!("{} · {stage} · {reason}", i18n.t(key));
+    if let Some(line) = probe.last_line() {
+        text.push('\n');
+        text.push_str(&i18n.t("profiler.probe.last_line").replace("{{line}}", line));
+    }
+    text
 }
 
 fn compact_row(height: f32) -> Div {

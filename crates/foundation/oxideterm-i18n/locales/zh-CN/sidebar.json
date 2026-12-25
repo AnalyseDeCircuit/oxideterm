@@ -140,7 +140,7 @@
       "unavailable": "此主机未提供受支持的 GPU / NPU 监控工具。",
       "unsupported": "此操作系统暂不支持 GPU / NPU 监控。",
       "no_devices": "未发现受支持的 GPU / NPU 设备。",
-      "error": "GPU / NPU 查询失败：{{error}}",
+      "error": "无法获取 GPU / NPU 数据",
       "actions": {
         "refresh": "刷新 GPU / NPU 数据"
       },
@@ -220,35 +220,29 @@
         "renice_desc": "要调整 PID {{pid}}（{{command}}）的优先级吗？"
       },
       "toast": {
-        "action_already_running": "已有进程操作正在执行。",
-        "invalid_nice": "请输入 -20 到 19 之间的 nice 值。",
-        "connection_missing": "所选连接已不可用。",
-        "action_failed": "进程操作失败。",
-        "action_succeeded": "PID {{pid}} 的进程操作已完成。",
-        "partial_support": "{{os}} 上的进程管理为部分支持。"
+        "invalid_nice": "请输入 -20 到 19 之间的优先级值。",
+        "action_succeeded": "PID {{pid}} 的进程操作已完成。"
       },
       "sampling_interval": "{{seconds}} 秒",
       "sampling_interval_tooltip": "进程列表每 {{seconds}} 秒刷新一次，点击切换间隔。"
     },
     "host_docker": {
       "toast": {
-        "action_already_running": "已有 Docker 操作正在执行。",
-        "connection_missing": "所选连接已不可用。",
-        "action_failed": "Docker 操作失败。",
         "action_succeeded": "容器 {{name}} 的 Docker 操作已完成。"
       }
     },
     "host_container": {
+      "stats_failed": "无法读取容器资源用量",
       "sudo": {
-        "denied": "已检测到 Docker，但无权访问套接字",
-        "daemon": "无法连接 Docker 守护进程",
-        "missing": "未找到 Docker 命令行工具",
-        "failed": "无法监控 Docker，请检查守护进程和访问权限。",
+        "denied": "无权访问 Docker",
+        "daemon": "无法连接 Docker",
+        "missing": "未找到 Docker 工具",
+        "failed": "无法监控 Docker",
         "retry": "使用 sudo 重试",
         "prompt": "使用 sudo 读取此主机的 Docker 容器列表和资源用量。密码不会保存。",
         "password": "远程主机的 sudo 密码",
         "active": "Docker · sudo 只读监控",
-        "auth_failed": "sudo 授权失败或已取消。请确认远程主机允许在无终端的情况下使用 sudo。",
+        "auth_failed": "sudo 授权失败或已取消",
         "expired": "sudo 授权已过期，已暂停刷新。",
         "reauthorize": "重新授权",
         "stop": "停止 sudo 监控"
@@ -279,8 +273,7 @@
       "search_placeholder": "搜索",
       "loading": "加载中…",
       "unavailable": "无法连接任何容器引擎。",
-      "unavailable_detail": "无法连接任何容器引擎。{{detail}}",
-      "error": "容器命令失败。{{error}}",
+      "error": "无法加载容器数据",
       "counts": {
         "containers": "个容器",
         "images": "个镜像",
@@ -291,7 +284,7 @@
       },
       "pod_containers": "{{count}} 个容器",
       "empty": {
-        "discovery_failed": "引擎检测失败：{{error}}",
+        "discovery_failed": "容器引擎探测失败",
         "containers": "没有容器",
         "images": "没有镜像",
         "volumes": "没有卷",
@@ -382,7 +375,7 @@
         "pod_unpause": "恢复 Pod {{name}}？"
       },
       "captures": {
-        "failed": "容器命令失败。",
+        "failed": "无法加载容器详情",
         "loading": "加载中…",
         "close": "关闭",
         "empty": "没有内容可显示。",
@@ -390,12 +383,8 @@
       },
       "toast": {
         "action_succeeded": "{{name}} 已完成。",
-        "action_failed": "容器操作失败。",
-        "action_already_running": "另一个容器操作仍在执行。",
-        "connection_missing": "连接已不可用。",
-        "capture_failed": "容器命令失败。",
+        "capture_failed": "无法获取容器信息",
         "terminal_opened": "已打开终端。",
-        "terminal_missing": "连接已不可用。",
         "copied": "已复制：{{name}}"
       },
       "columns": {
@@ -450,16 +439,20 @@
       }
     },
     "host_redis": {
+      "keys_failed": "无法加载 Redis 键列表",
+      "read_failed": "无法读取 Redis 键值",
+      "permission_denied": "当前账号无权执行此操作",
+      "select_endpoint": "请选择 Redis 服务",
       "loading": "正在探测 Redis...",
-      "unavailable": "此主机上未找到 redis-cli，也没有正在运行的 Redis 容器。",
+      "unavailable": "此主机无法使用 Redis 工具",
       "no_endpoint": "没有正在运行的 Redis 服务或容器。",
-      "auth_required": "该 Redis 服务需要认证，输入密码后即可浏览 key。",
+      "auth_required": "请输入 Redis 密码以浏览键",
       "password_placeholder": "密码（可选）",
       "search_placeholder": "搜索键",
-      "keys_empty": "未找到 key。",
+      "keys_empty": "未找到键",
       "key_count": "{{count}} 个 key",
       "endpoint_hint": "端点",
-      "browse_unsupported": "浏览 key 需要 POSIX 主机 Shell。",
+      "browse_unsupported": "此主机不支持浏览 Redis 键",
       "tree_current": "{current}",
       "filter_all_databases": "查看全部 DB",
       "filter_only_with_keys": "只查看有值的 DB",
@@ -475,7 +468,7 @@
         "size": "大小",
         "ttl": "TTL",
         "ttl_never": "永不过期",
-        "ttl_missing": "key 已不存在",
+        "ttl_missing": "该键已不存在",
         "ttl_seconds": "{{seconds}} 秒",
         "loading": "正在读取 value...",
         "empty": "空 value",
@@ -494,7 +487,7 @@
         "json_hint": "JSON 视图：value 必须是合法 JSON。",
         "text_hint": "文本视图：可输入任意内容。",
         "confirm": "设置",
-        "invalid_json": "JSON 无效：{{error}}"
+        "invalid_json": "JSON 格式有误，请检查第 {{line}} 行第 {{column}} 列"
       },
       "create_key": {
         "ttl": "TTL",
@@ -544,7 +537,7 @@
         "prefix_description": "删除 {{prefix}} 下的全部 {{count}} 个键？",
         "more": "+{{count}} 个"
       },
-      "error": "Redis 探测失败：{{error}}",
+      "error": "Redis 探测失败",
       "actions": {
         "refresh": "探测 Redis",
         "new_key": "新建 key",
@@ -558,17 +551,13 @@
       },
       "toast": {
         "ttl_updated": "TTL 已更新：{{key}}",
-        "action_failed": "Redis 操作失败。",
-        "connection_missing": "所选连接已不可用。",
-        "probe_failed": "Redis 探测失败。",
         "key_copied": "已复制 key：{{key}}",
         "value_copied": "已复制 value：{{key}}",
-        "value_copy_failed": "复制 {{key}} 的 value 失败。",
+        "value_copy_failed": "无法复制 {{key}} 的值",
         "value_set": "已设置 value：{{key}}",
         "key_deleted": "已删除 key：{{key}}",
         "key_renamed": "已重命名为：{{key}}",
         "key_created": "已创建 key：{{key}}",
-        "key_action_failed": "Redis 操作失败：{{message}}",
         "prefix_delete_incomplete": "键列表不完整，未删除该子树。"
       }
     },
@@ -578,7 +567,7 @@
       "sampling": "正在采样服务...",
       "empty": "没有匹配的服务",
       "unavailable": "此主机上服务管理器不可用。",
-      "error": "服务命令失败：{{error}}",
+      "error": "无法获取服务列表",
       "capability": {
         "full": "完整支持",
         "partial": "部分支持",
@@ -638,15 +627,9 @@
         "disable_desc": "要将服务 {{id}}（{{name}}）设为开机禁用吗？"
       },
       "toast": {
-        "action_already_running": "已有服务操作正在执行。",
-        "logs_already_running": "服务日志正在加载。",
         "logs_failed": "服务日志加载失败。",
-        "exec_terminal_missing": "此服务没有可用的实时 SSH 终端路由。",
         "follow_opened": "正在追踪 {{name}} 的日志。",
-        "connection_missing": "所选连接已不可用。",
-        "action_failed": "服务操作失败。",
-        "action_succeeded": "服务 {{name}} 的操作已完成。",
-        "partial_support": "{{os}} 上的服务管理为部分支持。"
+        "action_succeeded": "服务 {{name}} 的操作已完成。"
       }
     },
     "host_logs": {
@@ -655,7 +638,7 @@
       "loading": "正在加载日志...",
       "empty": "没有匹配的日志",
       "unavailable": "此主机上日志不可用。",
-      "error": "日志命令失败：{{error}}",
+      "error": "无法加载主机日志",
       "capability": {
         "full": "完整支持",
         "partial": "部分支持",
@@ -688,15 +671,8 @@
       },
       "follow_title": "主机日志：{{preset}}",
       "toast": {
-        "snapshot_already_running": "已有日志快照正在执行。",
         "snapshot_loaded": "已加载 {{count}} 条日志。",
-        "snapshot_failed": "日志加载失败：{{reason}}",
-        "unavailable": "此主机上日志不可用。",
-        "connection_missing": "所选连接已不可用。",
-        "exec_terminal_missing": "主机日志没有可用的实时 SSH 终端路由。",
-        "follow_opened": "正在追踪 {{preset}} 日志。",
-        "partial_support": "{{os}} 上的主机日志为部分支持。",
-        "unknown_error": "未知错误"
+        "follow_opened": "正在追踪 {{preset}} 日志。"
       }
     },
     "multiplexer": {
@@ -709,10 +685,10 @@
       "loading": "加载中…",
       "empty": "没有匹配的会话",
       "unavailable": "所选主机未安装此复用器。",
-      "failed": "命令执行失败，请检查已安装的版本和会话状态。",
+      "failed": "无法获取会话信息",
       "server_not_running": "复用器服务器未运行。点击附加按钮启动它。",
       "sampling": "正在获取复用器会话…",
-      "error": "复用器命令失败：{{error}}",
+      "error": "无法获取会话列表",
       "sessions_title": "会话",
       "search_empty": "无匹配项",
       "search_child_empty": "该会话中没有匹配的对象",
@@ -780,12 +756,7 @@
         "close": "关闭"
       },
       "toast": {
-        "snapshot_already_running": "已有复用器快照正在加载。",
-        "connection_missing": "所选连接已不可用。",
-        "action_already_running": "已有复用器操作正在执行。",
-        "action_failed": "复用器操作失败。",
         "action_succeeded": "复用器操作已完成：{{target}}。",
-        "read_already_running": "已有窗格输出正在加载。",
         "read_failed": "读取窗格输出失败。",
         "attach_opened": "已在终端窗口打开复用器。"
       }
@@ -796,7 +767,7 @@
       "loading": "正在加载 tmux 会话...",
       "empty": "没有匹配的 tmux 会话",
       "unavailable": "此主机上 tmux 不可用。",
-      "error": "tmux 命令失败：{{error}}",
+      "error": "无法获取 tmux 会话列表",
       "capability": {
         "full": "完整支持",
         "partial": "部分支持",
@@ -839,18 +810,10 @@
         "action_desc": "要对会话 {{name}} 中的 {{target}} 执行 tmux 操作吗？"
       },
       "toast": {
-        "snapshot_already_running": "已有 tmux 快照正在执行。",
         "snapshot_loaded": "已加载 {{count}} 个 tmux 会话。",
-        "snapshot_failed": "tmux 会话加载失败：{{reason}}",
-        "unavailable": "此主机上 tmux 不可用。",
-        "connection_missing": "所选连接已不可用。",
-        "exec_terminal_missing": "tmux 没有可用的实时 SSH 终端路由。",
         "attach_opened": "正在连接到 {{name}}。",
         "new_session_opened": "正在打开 {{name}}。",
-        "action_already_running": "已有 tmux 操作正在执行。",
-        "action_failed": "tmux 操作失败。",
         "action_succeeded": "tmux 对 {{target}} 的操作已完成。",
-        "unknown_error": "未知错误",
         "input_required": "继续前请输入内容。"
       },
       "input": {
@@ -871,7 +834,7 @@
       "loading": "正在扫描计划任务...",
       "empty": "没有匹配的计划任务",
       "unavailable": "此主机不支持计划任务工具。",
-      "error": "计划任务命令失败：{{error}}",
+      "error": "无法获取计划任务列表",
       "capability": {
         "full": "完整支持",
         "partial": "部分支持",
@@ -948,23 +911,13 @@
         "run_now_desc": "现在运行计划任务 {{name}} 吗？Unit：{{unit}}。"
       },
       "toast": {
-        "snapshot_already_running": "计划任务扫描正在运行。",
         "snapshot_loaded": "已加载 {{count}} 个计划任务。",
-        "snapshot_failed": "扫描计划任务失败：{{reason}}",
-        "unavailable": "此主机不支持计划任务工具。",
-        "connection_missing": "所选连接不再可用。",
-        "exec_terminal_missing": "没有可用于诊断的实时 SSH 终端路由。",
         "diagnostic_opened": "已打开计划任务诊断。",
         "follow_opened": "已打开 {{name}} 的计划任务日志跟随。",
-        "logs_already_running": "计划任务日志正在加载。",
         "logs_failed": "加载计划任务日志失败。",
-        "action_already_running": "已有计划任务操作正在运行。",
-        "action_failed": "计划任务操作失败。",
         "enable_succeeded": "已启用 {{name}}。",
         "disable_succeeded": "已禁用 {{name}}。",
-        "run_now_started": "已启动 {{name}}。",
-        "partial_support": "{{os}} 上的计划任务支持为部分支持。",
-        "unknown_error": "未知计划任务错误。"
+        "run_now_started": "已启动 {{name}}。"
       }
     },
     "host_ports": {
@@ -972,8 +925,8 @@
       "count_suffix": "个端口",
       "loading": "正在扫描端口...",
       "empty": "没有匹配的端口",
-      "unavailable": "此主机不可用端口工具。",
-      "error": "端口命令失败：{{error}}",
+      "unavailable": "此主机无法查看端口",
+      "error": "无法获取端口列表",
       "capability": {
         "full": "完整支持",
         "partial": "部分支持",
@@ -1017,17 +970,10 @@
       },
       "diagnostic_title": "端口诊断",
       "toast": {
-        "snapshot_already_running": "端口扫描正在运行。",
         "snapshot_loaded": "已加载 {{count}} 个端口。",
-        "snapshot_failed": "端口扫描失败：{{reason}}",
-        "unavailable": "此主机不可用端口工具。",
-        "connection_missing": "所选连接已不可用。",
-        "exec_terminal_missing": "没有可用的 SSH 终端路由用于诊断。",
         "diagnostic_opened": "已打开端口诊断。",
         "copied_endpoint": "已复制 {{endpoint}}。",
-        "kill_command_copied": "已复制：{{command}}",
-        "partial_support": "{{os}} 上的端口检查为部分支持。",
-        "unknown_error": "未知端口扫描错误。"
+        "kill_command_copied": "已复制：{{command}}"
       }
     },
     "host_filesystems": {
@@ -1036,7 +982,7 @@
       "loading": "正在扫描磁盘...",
       "empty": "没有匹配的文件系统条目",
       "unavailable": "此主机没有可用的文件系统工具。",
-      "error": "文件系统命令失败：{{error}}",
+      "error": "无法获取文件系统列表",
       "capability": {
         "full": "完整支持",
         "partial": "部分支持",
@@ -1088,16 +1034,9 @@
       },
       "diagnostic_title": "磁盘诊断",
       "toast": {
-        "snapshot_already_running": "磁盘扫描已在运行。",
         "snapshot_loaded": "已加载 {{count}} 个文件系统条目。",
-        "snapshot_failed": "磁盘扫描失败：{{reason}}",
-        "unavailable": "此主机没有可用的文件系统工具。",
-        "connection_missing": "选中的连接已不可用。",
-        "exec_terminal_missing": "没有可用于诊断的实时 SSH 终端路由。",
         "diagnostic_opened": "已打开磁盘诊断。",
-        "copied_path": "已复制 {{path}}。",
-        "partial_support": "{{os}} 上的文件系统检查为部分支持。",
-        "unknown_error": "未知文件系统扫描错误。"
+        "copied_path": "已复制 {{path}}。"
       },
       "attention": {
         "critical_usage": "容量危险",
@@ -1121,7 +1060,14 @@
       "loading": "正在扫描软件包...",
       "empty": "没有匹配的软件包",
       "unavailable": "此主机上没有可用的包管理工具。",
-      "error": "包管理命令失败：{{error}}",
+      "error": "无法获取软件包列表",
+      "query_hint": {
+        "cache_missing": "没有可用的软件源缓存。请联系管理员更新缓存后再刷新。",
+        "permission_denied": "当前账号权限不足。请联系管理员确认软件包查询权限。",
+        "unsupported_option": "包管理器不支持此查询参数。请在终端检查包管理器版本。",
+        "failed": "无法检查软件包更新。请用同一账号在终端运行下方命令，查看具体报错。",
+        "winget": "无法读取 winget 返回的软件包列表。请在终端运行下方命令，检查输出。"
+      },
       "capability": {
         "full": "完整支持",
         "partial": "只读支持",
@@ -1172,12 +1118,7 @@
       },
       "inspect_title": "包详情",
       "toast": {
-        "snapshot_already_running": "软件包扫描已经在运行。",
         "snapshot_loaded": "已加载 {{count}} 个软件包。",
-        "snapshot_failed": "扫描软件包失败：{{reason}}",
-        "unavailable": "此主机上没有可用的包管理工具。",
-        "connection_missing": "选中的连接已不可用。",
-        "exec_terminal_missing": "没有可用于包详情的实时 SSH 终端路由。",
         "inspect_unsupported": "暂不支持 {{manager}} 的包详情命令。",
         "inspect_opened": "已打开 {{name}} 的详情。",
         "copied_name": "已复制 {{name}}。",
@@ -1185,14 +1126,19 @@
         "uninstall_opened": "正在终端中卸载 {{name}}。",
         "uninstall_unsupported": "不支持通过 {{manager}} 卸载。",
         "upgrade_opened": "正在更新 {{name}}。",
-        "upgrade_unsupported": "暂不支持更新 {{manager}} 包。",
-        "partial_support": "{{os}} 上的软件包检查为只读支持。",
-        "unknown_error": "未知的软件包扫描错误。"
+        "upgrade_unsupported": "暂不支持更新 {{manager}} 包。"
       }
     },
     "session_footer_counts": "活动 {{active}} · 已选 {{selected}}",
     "host_tools_polling": {
-      "action_outcome_unknown": "结果未知，请重新查询原目标。",
+      "connection_missing": "连接已不可用",
+      "busy": "已有操作正在进行",
+      "refreshing": "正在刷新，请稍候",
+      "action_failed": "{{tool}}操作失败",
+      "load_failed": "无法加载{{tool}}数据",
+      "terminal_failed": "无法打开终端",
+      "input_not_sent": "无法安全发送，已取消操作",
+      "action_outcome_unknown": "操作结果未知，请刷新确认",
       "enabled_field": "启用状态",
       "interval_field": "采集间隔",
       "inherit": "跟随全局",
@@ -1203,12 +1149,12 @@
       "inherit_interval": "间隔跟随全局",
       "inherit_value": "跟随全局（{{value}}）",
       "fix_value": "固定当前值（{{value}}）",
-      "reprobe_partial": "重新探测已停止项",
+      "retry_partial": "重试已停止项",
       "fixed": "已固定",
       "interval_source": "采集间隔 {{value}} · {{source}}",
       "retry_delay": "已连续失败 {{failures}} 次，{{seconds}} 秒后可重试",
-      "reprobe": "重新探测",
-      "refresh_partial": "刷新可用项，右键可重新探测已停止项",
+      "retry": "重试",
+      "refresh_partial": "刷新可用项，右键可重试已停止项",
       "refresh": "刷新",
       "turn_off": "关闭「{{host}}」的{{tool}}工具",
       "turn_on": "启用「{{host}}」的{{tool}}工具",

@@ -185,7 +185,7 @@ impl HostToolsEntity {
         let opened_notice = i18n
             .t("sidebar.host_tmux.toast.new_session_opened")
             .replace("{{name}}", &new_session_name);
-        let missing_notice = i18n.t("sidebar.host_tmux.toast.exec_terminal_missing");
+        let missing_notice = i18n.t("sidebar.host_tools_polling.terminal_failed");
         let connection_id_for_terminal = connection_id.to_string();
         div()
             .flex()
@@ -269,11 +269,11 @@ impl HostToolsEntity {
                 );
             }
             ResourceTmuxStatus::Error { message } => {
-                return host_tools_center_state(
-                    "lucide/alert-triangle.svg",
-                    MONITOR_RED,
-                    i18n.t("sidebar.host_tmux.error")
-                        .replace("{{error}}", &message),
+                return self.render_inventory_failure(
+                    connection_id,
+                    message,
+                    tokens,
+                    i18n,
                     selectable_text,
                     cx,
                 );
@@ -692,7 +692,7 @@ impl HostToolsEntity {
         let connection_id_for_kill = connection_id.to_string();
         let session_id_for_kill = session.id.clone();
         let session_name_for_kill = session.name.clone();
-        let missing_notice = i18n.t("sidebar.host_tmux.toast.exec_terminal_missing");
+        let missing_notice = i18n.t("sidebar.host_tools_polling.terminal_failed");
         let attach_title = i18n
             .t("sidebar.host_tmux.attach_title")
             .replace("{{name}}", &session.name);

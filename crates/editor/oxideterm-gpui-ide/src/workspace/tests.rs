@@ -44,6 +44,104 @@ fn test_surface(cx: &mut TestAppContext) -> Entity<IdeSurface> {
 }
 
 #[gpui::test]
+async fn ide_ssh_picker_keeps_sftp_available_while_waiting_for_channel_verification(
+    cx: &mut TestAppContext,
+) {
+    use oxideterm_ssh::{ConnectionConsumer, ConnectionState, SshConfig};
+
+    let registry = SshConnectionRegistry::default();
+    let router = NodeRouter::new(registry.clone());
+    let node = NodeId::new("shared");
+    let config = SshConfig::default();
+    router.upsert_node(node.clone(), config.clone());
+    let runtime = test_runtime();
+    let fs = NodeAgentIdeFileSystem::new(router.clone(), NodeAgentMode::Ask);
+    let workspace = cx.new(|_| IdeWorkspaceEntity::new(fs, runtime.clone()));
+    let window: gpui::AnyWindowHandle = cx.add_window(|_, _| gpui::EmptyView).into();
+    let result = window
+        .update(cx, |_, window, cx| {
+            let result = workspace.update(cx, |workspace, cx| {
+                workspace.choose_access(
+                    node.clone(),
+                    oxideterm_theme::default_tokens(),
+                    IdeLabels::default(),
+                    window,
+                    cx,
+                )
+            });
+            window.draw(cx).clear(cx);
+            result
+        })
+        .unwrap();
+    let mut view = gpui::VisualTestContext::from_window(window, cx);
+    assert!(view.debug_bounds("choice-issue-message").is_some());
+
+    let terminal = ConnectionConsumer::Terminal("foreground".into());
+    let foreground = registry.acquire(config, terminal.clone());
+    foreground.set_physical(Arc::new(()));
+    registry.mark_state(foreground.connection_id(), ConnectionState::Active);
+    router
+        .bind_connection(&node, foreground.connection_id())
+        .unwrap();
+    workspace.update(cx, |w, cx| w.access_route_changed(&node, cx));
+    cx.run_until_parked();
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(view.debug_bounds("choice-issue-message").is_some());
+    assert!(view.debug_bounds("choice-details").is_none());
+    cx.simulate_keystrokes(window, "down enter");
+    assert_eq!(result.await, Some(oxideterm_ide_fs::RemoteAccess::Sftp));
+    assert_eq!(foreground.info().consumers, [terminal]);
+}
+
+#[gpui::test]
+fn ide_ssh_restore_failure_stays_in_the_ide_and_skips_only_its_phase(cx: &mut TestAppContext) {
+    let runtime = test_runtime();
+    let registry = cx.new(|_| IdeWorkspaceEntity::new(test_file_system(), runtime.clone()));
+    let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
+    let target = NodeId::new("missing");
+    let parent = NodeId::new("jump");
+    let _subscription = registry.update(cx, |workspace, cx| {
+        let subscription = cx.subscribe_self(move |_, event: &IdeWorkspaceEvent, _| {
+            if let IdeWorkspaceEvent::ReconnectRestoreCompleted {
+                reconnect_node_id,
+                result,
+                ..
+            } = event
+            {
+                send.send((reconnect_node_id.clone(), *result)).unwrap();
+            }
+        });
+        workspace
+            .reconnect_access_by_node
+            .insert(target.clone(), oxideterm_ide_fs::RemoteAccess::Commands);
+        workspace.create_reconnect_surface(
+            TabId(1),
+            &parent,
+            target.clone(),
+            ReconnectIdeSnapshot {
+                connection_id: target.0.clone(),
+                project_path: "/project".into(),
+                tab_paths: vec![],
+                dirty_contents: Default::default(),
+                file_formats: Default::default(),
+            },
+            oxideterm_theme::default_tokens(),
+            IdeLabels::default(),
+            IdeRuntimeSettings::default(),
+            cx,
+        );
+        subscription
+    });
+    runtime.block_on(tokio::task::yield_now());
+    cx.run_until_parked();
+    assert_eq!(receive.try_recv().unwrap(), (parent, PhaseResult::Skipped));
+    registry.read_with(cx, |workspace, cx| {
+        let surface = workspace.surface_for_node(&target).unwrap();
+        assert!(matches!(surface.read(cx).load_state(), crate::IdeLoadState::Error(text) if text == &IdeLabels::default().ssh_unavailable));
+    });
+}
+
+#[gpui::test]
 fn ide_open_count_tracks_hidden_and_detached_projects_and_excludes_pending_pickers(
     cx: &mut TestAppContext,
 ) {

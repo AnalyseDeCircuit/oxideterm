@@ -8,6 +8,7 @@
 //! while this boundary hydrates secrets only when a runtime session needs them.
 
 mod auth;
+pub mod login;
 mod mosh;
 mod proxy;
 pub mod restore;

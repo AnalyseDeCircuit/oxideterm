@@ -7,6 +7,8 @@
 /// the crate testable without depending on the app-level locale crate.
 #[derive(Clone, Debug)]
 pub struct IdeLabels {
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) i18n: oxideterm_i18n::I18n,
     pub markdown_edit: String,
     pub markdown_preview: String,
     pub markdown_details: String,
@@ -135,6 +137,8 @@ pub struct IdeLabels {
 impl Default for IdeLabels {
     fn default() -> Self {
         Self {
+            #[cfg(not(target_family = "wasm"))]
+            i18n: oxideterm_i18n::I18n::new(oxideterm_i18n::Locale::En),
             markdown_edit: "Edit Markdown".into(),
             markdown_preview: "Preview Markdown".into(),
             markdown_details: "Details".into(),
@@ -159,7 +163,7 @@ impl Default for IdeLabels {
             agent_installing: "Installing agent: {{percent}}% ({{transferred}} / {{total}} KiB)".into(),
             agent_starting: "Starting agent…".into(),
             agent_choice_hint: "Choose how to access files. Agents are retained in ~/.oxideterm/oxideterm-agent.".into(),
-            ssh_unavailable: "SSH file access failed. Complete interactive login in a terminal, then right-click it and choose Convert to IDE.".into(),
+            ssh_unavailable: "SSH file access failed".into(),
             ssh_shell: "SSH (shell channel)".into(),
             sftp_unavailable: "SFTP is unavailable. Choose SSH.".into(),
             access_modes: ["SFTP", "SSH"].map(str::to_owned),
@@ -306,6 +310,8 @@ impl IdeLabels {
 
     pub fn localized(i18n: &oxideterm_i18n::I18n) -> Self {
         IdeLabels {
+            #[cfg(not(target_family = "wasm"))]
+            i18n: i18n.clone(),
             markdown_edit: i18n.t("ide.markdown_edit"),
             markdown_preview: i18n.t("ide.markdown_preview"),
             markdown_details: i18n.t("markdown.html_details"),

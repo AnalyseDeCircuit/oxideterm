@@ -304,7 +304,7 @@ impl HostToolsEntity {
             value,
             run,
             i18n.t("sidebar.host_container.toast.terminal_opened"),
-            i18n.t("sidebar.host_container.toast.connection_missing"),
+            i18n.t("sidebar.host_tools_polling.terminal_failed"),
             window,
             cx,
         );

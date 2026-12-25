@@ -185,7 +185,7 @@ impl HostToolsEntity {
         let open_label = i18n.t("sidebar.multiplexer.open");
         let attach_title = i18n.t("sidebar.multiplexer.attach_title");
         let attach_opened = i18n.t("sidebar.multiplexer.toast.attach_opened");
-        let attach_missing = i18n.t("sidebar.multiplexer.toast.connection_missing");
+        let attach_missing = i18n.t("sidebar.host_tools_polling.terminal_failed");
         div()
             .flex()
             .items_center()
@@ -317,22 +317,13 @@ impl HostToolsEntity {
                     cx,
                 );
             }
-            // The provider's own message is bounded by the model; anything else
-            // falls back to the localized failure text.
-            MuxStatus::Error(Some(message)) => {
-                return center(
-                    "lucide/alert-triangle.svg",
-                    MONITOR_RED,
-                    i18n.t("sidebar.multiplexer.error")
-                        .replace("{{error}}", message),
-                    cx,
-                );
-            }
-            MuxStatus::Error(None) => {
-                return center(
-                    "lucide/alert-triangle.svg",
-                    MONITOR_RED,
-                    i18n.t("sidebar.multiplexer.failed"),
+            MuxStatus::Error(_) => {
+                return self.render_inventory_failure(
+                    host,
+                    i18n.t("sidebar.multiplexer.error"),
+                    tokens,
+                    i18n,
+                    selectable_text,
                     cx,
                 );
             }
@@ -554,7 +545,7 @@ impl HostToolsEntity {
         let attach_command = provider.attach_command(windows, Some(&session.name));
         let attach_label = i18n.t("sidebar.multiplexer.actions.session_attach");
         let attach_opened = i18n.t("sidebar.multiplexer.toast.attach_opened");
-        let attach_missing = i18n.t("sidebar.multiplexer.toast.connection_missing");
+        let attach_missing = i18n.t("sidebar.host_tools_polling.terminal_failed");
         let attach_title = mux_row_title(provider, &session.name);
         let attach_host = host.to_owned();
         let row_host = host.to_owned();
@@ -783,7 +774,7 @@ impl HostToolsEntity {
                 i18n.t("sidebar.multiplexer.actions.agent_attach"),
                 mux_row_title(provider, session),
                 i18n.t("sidebar.multiplexer.toast.attach_opened"),
-                i18n.t("sidebar.multiplexer.toast.connection_missing"),
+                i18n.t("sidebar.host_tools_polling.terminal_failed"),
                 host.to_owned(),
             )
         });

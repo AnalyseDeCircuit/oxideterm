@@ -315,6 +315,7 @@ impl ConnectionFlowEntity {
                 config.proxy_chain = Some(chain);
                 config.strict_host_key_checking = true;
             }
+            oxideterm_session_adapter::login::bind_shell_login(&mut config, connection, settings);
             config = config.bind_shared_login_route(store, connection);
         }
         let remaining_tunnels = match action {

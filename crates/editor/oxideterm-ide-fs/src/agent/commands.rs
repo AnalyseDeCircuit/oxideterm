@@ -6,6 +6,7 @@ use zeroize::Zeroizing;
 
 const SEARCH_OUTPUT_LIMIT: usize = 1024 * 1024;
 const OUTPUT_LIMIT: usize = 150 * 1024 * 1024;
+pub(super) const SAVE_RECOVERY_REQUIRED: i32 = -32049;
 const TOOLS: &str = "[ \"$(uname -s)\" = Linux ] || exit 69; for t in sh base64 find stat sha256sum cut readlink mktemp cp mv ln rm rmdir mkdir grep cat head chmod dirname bash mkfifo; do command -v \"$t\" >/dev/null || exit 69; done; stat --version >/dev/null 2>&1 && find --version >/dev/null 2>&1 && cp --version >/dev/null 2>&1 && grep --version >/dev/null 2>&1 || exit 69";
 
 // Both execution contexts consume the same generated scripts and byte results.
@@ -41,6 +42,21 @@ impl CommandContext {
             .and_then(|v| v.parse::<i32>().ok())
             .ok_or(AgentError::ChannelClosed)?;
         let encoded = read_payload_line(channel, buffer).await?;
+        // A failed rollback or a renamed target needs recovery. Only display a
+        // validated recovery filename, never arbitrary output from the peer.
+        if status == 49
+            && encoded.len() <= 96
+            && let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(&*encoded)
+            && let Ok(path) = std::str::from_utf8(&bytes)
+            && let Some(id) = path.strip_prefix("/tmp/oxideterm-recovery.")
+            && id.len() == 12
+            && id.bytes().all(|b| b.is_ascii_alphanumeric())
+        {
+            return Err(AgentError::Rpc {
+                code: SAVE_RECOVERY_REQUIRED,
+                message: format!("Save interrupted. Original file preserved at {path}"),
+            });
+        }
         if status != 0 {
             return Err(command_error(status));
         }
@@ -80,6 +96,12 @@ fn command_error(status: i32) -> AgentError {
         44 => (-32001, "File not found"),
         45 => (-4, "CONFLICT: File changed or already exists"),
         46 => (-32602, "Expected a regular file"),
+        47 => (-3, "Permission denied: cannot preserve file permissions"),
+        48 => (-3, "Permission denied: cannot preserve file ownership"),
+        49 => (
+            SAVE_RECOVERY_REQUIRED,
+            "Save interrupted. Check the remote recovery file in /tmp",
+        ),
         69 => (-32601, "Linux GNU file utilities are required"),
         _ => (-32000, "File command failed"),
     };
@@ -225,9 +247,12 @@ impl CommandOperation {
                         json!({"size":size,"mtime":mtime,"hash":hash,"encoding":"base64","content":base64::engine::general_purpose::STANDARD.encode(fields.next().ok_or(AgentError::ChannelClosed)?)}),
                     )
                 } else {
-                    Ok(
-                        json!({"size":size,"mtime":mtime,"hash":hash,"atomic":self.method!="fs/createFile"}),
-                    )
+                    let atomic = match fields.next() {
+                        Some(b"0") => self.method != "fs/createFile",
+                        Some(b"1") => false,
+                        _ => return Err(AgentError::ChannelClosed),
+                    };
+                    Ok(json!({"size":size,"mtime":mtime,"hash":hash,"atomic":atomic}))
                 }
             }
             "fs/listDir" => {
@@ -333,6 +358,11 @@ esac
     ))
 }
 
+// Restore ownership before permissions because chown can clear setuid and setgid.
+const PRESERVE_STAGE_OWNER: &str = r#"owner=$(stat -c '%u:%g' -- "$p")
+    stage_owner=$(stat -c '%u:%g' -- "$stage")
+    if [ "$owner" != "$stage_owner" ]; then chown --reference="$p" -- "$stage" || exit 48; fi"#;
+
 fn transfer_script(method: &str, params: &serde_json::Value) -> Result<String, AgentError> {
     let number = |key: &str| params[key].as_u64().ok_or_else(|| command_error(1));
     if method == "transfer/read" {
@@ -386,18 +416,18 @@ printf '%s' {encoded} | base64 -d >> "$ref" "#
             let path = quoted(param(params, "path")?)?;
             let size = number("size")?;
             let install = if params["overwrite"].as_bool() == Some(true) {
-                r#"[ ! -L "$p" ] || exit 45
+                format!(
+                    r#"[ ! -L "$p" ] || exit 45
 if [ -e "$p" ]; then
     [ -f "$p" ] || exit 45
-    owner=$(stat -c '%u:%g' -- "$p")
-    stage_owner=$(stat -c '%u:%g' -- "$stage")
-    if [ "$owner" != "$stage_owner" ]; then chown --reference="$p" -- "$stage" || exit 43; fi
+    {PRESERVE_STAGE_OWNER}
     chmod --reference="$p" -- "$stage"
 fi
 mv -T -- "$stage" "$p""#
+                )
             } else {
                 r#"ln -T -- "$stage" "$p" || { if [ -e "$p" ] || [ -L "$p" ]; then exit 45; else exit 1; fi; }
-rm -f -- "$stage""#
+rm -f -- "$stage""#.to_owned()
             };
             format!(
                 r#"p={path}; stage=$(readlink -- "$ref") || exit 1
@@ -414,6 +444,42 @@ rm -f -- "$ref""#
     Ok(format!("ref=\"$oxide_dir/upload-{id}\"\n{action}"))
 }
 
+// A non-owner cannot atomically replace a shared file without taking ownership.
+// Pin the original inode, keep its ACL, and finish or roll back the bounded write
+// even if the IDE disconnects. Never redirect an unchecked path or follow a swap.
+const WRITE_SHARED: &str = r#"(
+    [ -f "$p" ] && [ ! -L "$p" ] && [ -w "$p" ] || exit 43
+    exec 3<"$p"
+    target=/proc/self/fd/3
+    [ -f "$target" ] && [ "$target" -ef "$p" ] || exit 45
+    [ "$(stat -Lc %h "$target")" = 1 ] && [ ! -u "$target" ] && [ ! -g "$target" ] || exit 48
+    [ "$(stat -Lc %s "$target")" -le "$max_size" ] || exit 45
+    command -v truncate >/dev/null && command -v dd >/dev/null || exit 69
+    backup=$(mktemp /tmp/oxideterm-recovery.XXXXXXXXXXXX) || exit 1
+    trap 'rm -f -- "$backup"' EXIT
+    cat <&3 > "$backup" || exit 1
+    if [ -n "$expected" ]; then
+        [ "$(sha256sum < "$backup" | cut -d ' ' -f 1)" = "$expected" ] || exit 45
+    fi
+    write_contents() {
+        size=$(stat -c %s -- "$1") || return 1
+        dd if="$1" of="$target" bs=65536 conv=notrunc,fsync 2>/dev/null &&
+            truncate -c -s "$size" -- "$target"
+    }
+    [ ! -L "$p" ] && [ "$target" -ef "$p" ] || exit 45
+    trap '' HUP INT TERM
+    keep_backup() {
+        trap - EXIT
+        printf '%s' "$backup"
+        exit 49
+    }
+    if ! write_contents "$stage"; then
+        write_contents "$backup" || keep_backup
+        exit 1
+    fi
+    [ ! -L "$p" ] && [ "$target" -ef "$p" ] || keep_backup
+)"#;
+
 fn write_script(method: &str, params: &serde_json::Value) -> Result<String, AgentError> {
     let content = param(params, "content")?;
     let bytes = Zeroizing::new(
@@ -426,29 +492,61 @@ fn write_script(method: &str, params: &serde_json::Value) -> Result<String, Agen
     }
     let create = method == "fs/createFile" || params["create_new"].as_bool() == Some(true);
     let expected = params["expect_hash"].as_str().map(quoted).transpose()?;
-    let check = expected
-        .map(|v| {
-            format!(
-                "[ -f \"$p\" ] && [ \"$(sha256sum < \"$p\" | cut -d ' ' -f 1)\" = {v} ] || exit 45"
-            )
-        })
-        .unwrap_or_default();
+    let expected = expected.as_deref().unwrap_or("''");
     let install = if create {
-        "ln -- \"$tmp\" \"$p\" || exit 45; rm -- \"$tmp\""
+        "ln -- \"$stage\" \"$p\" || exit 45; rm -- \"$stage\"".to_owned()
     } else {
-        "if [ -e \"$p\" ]; then cp --attributes-only --preserve=mode,ownership -- \"$p\" \"$tmp\"; fi; mv -T -- \"$tmp\" \"$p\""
+        // GNU cp 8.4 lacks --attributes-only. chmod alone can drop named ACLs
+        // or expose entries inherited from the directory by the staging file.
+        // Only inspect the GNU long-mode field, never parse the filename.
+        format!(
+            r#"if [ "$shared" = 1 ]; then
+    {WRITE_SHARED}
+elif [ -e "$p" ]; then
+    {PRESERVE_STAGE_OWNER}
+    if cp --attributes-only --help >/dev/null 2>&1; then
+        cp --attributes-only --preserve=mode -- "$p" "$stage" || exit 47
+    else
+        for file in "$p" "$stage"; do
+            attrs=$(LC_ALL=C ls -ldn -- "$file") || exit 47
+            case "$attrs" in
+                ??????????' '*|??????????.*) continue ;;
+                ??????????+*) acl=$(getfacl -cpn -- "$p") || exit 47
+                              printf '%s\n' "$acl" | setfacl -n --set-file=- -- "$stage" || exit 47
+                              break ;;
+                *) exit 47 ;;
+            esac
+        done
+        chmod --reference="$p" -- "$stage" || exit 47
+    fi
+fi
+if [ "$shared" = 0 ]; then mv -T -- "$stage" "$p"; fi"#
+        )
     };
     Ok(format!(
         r#"p={path}
 if [ -L "$p" ]; then {symlink}; fi
-{check}
+expected={expected}
+if [ -n "$expected" ]; then
+    [ -f "$p" ] && [ "$(sha256sum < "$p" | cut -d ' ' -f 1)" = "$expected" ] || exit 45
+fi
 [ ! -d "$p" ] || exit 1
-tmp=$(mktemp -- "$(dirname -- "$p")/.oxideterm-write.XXXXXXXX")
-trap 'rm -f -- "$tmp"' EXIT HUP INT TERM
-printf '%s' {content} | base64 -d > "$tmp"
+shared=0
+if [ {overwrite} = 1 ] && [ -f "$p" ] && [ "$(id -u)" != 0 ] && [ "$(stat -c %u -- "$p")" != "$(id -u)" ]; then
+    shared=1
+    max_size={max_size}
+    stage=$(mktemp)
+else
+    stage=$(mktemp -- "$(dirname -- "$p")/.oxideterm-write.XXXXXXXX")
+fi
+trap 'rm -f -- "$stage"' EXIT HUP INT TERM
+printf '%s' {content} | base64 -d > "$stage"
 {install}
-{VERSION}"#,
+{VERSION}
+printf '%s' "$shared""#,
         path = quoted(param(params, "path")?)?,
+        overwrite = u8::from(!create),
+        max_size = oxideterm_ide_core::MAX_EDITABLE_FILE_SIZE,
         symlink = if create {
             "exit 45"
         } else {
@@ -909,11 +1007,141 @@ PATH="$root/bin:$PATH" timeout 3 /bin/sh "$root/request"
         );
         assert_eq!(results[1]["content"], "aGVsbG8K");
         assert_eq!(results[1]["hash"], expected);
+        assert_eq!(results[2]["atomic"], true);
+        assert_eq!(results[7]["atomic"], false);
         assert_eq!(results[3]["content"], "dXBkYXRlZAo=");
         assert_eq!(results[4]["permissions"], "640");
         assert_eq!(results[7]["size"], 4);
         assert_eq!(results[8][0]["text"], "updated");
         assert_eq!(results[8][0]["line"], 1);
+    }
+
+    #[test]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        ignore = "requires local Docker for GNU tools"
+    )]
+    fn shared_editor_save_preserves_the_inode_and_rejects_stale_contents() {
+        let expected = "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03";
+        let save = CommandOperation::new(
+            "fs/writeIdeFile",
+            json!({"path":"shared","content":"b2sK","expect_hash":expected}),
+        )
+        .unwrap();
+        // Containers can exercise the complete command as a different UID. An
+        // unprivileged runner still exercises the actual shared-inode writer.
+        let input = json!({
+            "save": save.script.as_str(),
+            "writer": format!("set -e\np=shared\nstage=source\nmax_size=128\nexpected={expected}\n{WRITE_SHARED}"),
+        });
+        let python = r#"
+import json,os,subprocess,sys,tempfile
+scripts=json.load(sys.stdin)
+with tempfile.TemporaryDirectory() as root:
+ os.chdir(root)
+ with open('shared','wb') as f: f.write(b'hello\n')
+ with open('source','wb') as f: f.write(b'ok\n')
+ os.chmod('shared',0o660)
+ def member():
+  os.setgroups([])
+  os.setgid(2345)
+  os.setuid(3456)
+ privileged=os.geteuid()==0
+ if privileged:
+  os.chown('shared',1234,2345)
+  os.chmod('.',0o755)
+ def identity():
+  st=os.stat('shared')
+  return st.st_ino,st.st_uid,st.st_gid,st.st_mode
+ before=identity()
+ for status in [0,45]:
+  result=subprocess.run(['/bin/sh','-c',scripts['save' if privileged else 'writer']],
+                        preexec_fn=member if privileged else None, stdout=subprocess.PIPE)
+  assert result.returncode==status, result.returncode
+  if privileged and status==0: assert result.stdout.split(b'\0')[-1]==b'1'
+  assert identity()==before
+  with open('shared','rb') as f: assert f.read()==b'ok\n'
+ # Simulate a short write and a second I/O failure during recovery.
+ with open('shared','wb') as f: f.write(b'hello\n')
+ failed=subprocess.run(['/bin/sh','-c','dd() { printf x > "$target"; return 1; }\n'+scripts['writer']],
+                       stdout=subprocess.PIPE)
+ assert failed.returncode==49, failed.returncode
+ assert failed.stdout.startswith(b'/tmp/oxideterm-recovery.')
+ try:
+  with open(failed.stdout,'rb') as f: assert f.read()==b'hello\n'
+  assert os.stat(failed.stdout).st_mode & 0o077 == 0
+ finally:
+  os.unlink(failed.stdout)
+"#;
+        let output = run_linux("python3", &["-c", python], input.to_string().as_bytes());
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        ignore = "requires local Docker to run GNU tools on Linux"
+    )]
+    fn shell_save_updates_file_and_preserves_permissions_without_cp_attributes_only() {
+        let operation = CommandOperation::new(
+            "fs/writeIdeFile",
+            json!({"path":"file","content":"dXBkYXRlZAo="}),
+        )
+        .unwrap();
+        let script = format!(
+            r#"set -e
+root=$(mktemp -d)
+trap 'rm -rf -- "$root"' EXIT
+cd -- "$root"
+printf 'original\n' > file
+if [ "$(id -u)" = 0 ]; then chown 1234:2345 file; fi
+chmod 664 file
+owner=$(stat -c '%u:%g' file)
+cp() {{
+    for arg do [ "$arg" != --attributes-only ] || return 1; done
+    command cp "$@"
+}}
+save() (
+{}
+)
+save >/dev/null
+test "$(stat -c '%u:%g:%a' file)" = "$owner:664"
+cat file
+printf 'original\n' > file
+before=$(stat -c %i file)
+getfacl() {{ return 1; }}
+for location in file directory; do
+    python3 - "$location" <<'PY'
+import os, struct, sys
+# Linux POSIX ACL with a named reader. The test image has no ACL command-line tools.
+entries = [(1, 6, -1), (2, 4, 5678), (4, 6, -1), (16, 6, -1), (32, 4, -1)]
+acl = struct.pack('<I', 2) + b''.join(struct.pack('<HHi', *e) for e in entries)
+if sys.argv[1] == 'file':
+    os.setxattr('file', 'system.posix_acl_access', acl)
+else:
+    os.removexattr('file', 'system.posix_acl_access')
+    os.setxattr('.', 'system.posix_acl_default', acl)
+PY
+    status=0
+    save >/dev/null || status=$?
+    test "$status" = 47
+    test "$(stat -c %i file)" = "$before"
+    test "$(cat file)" = original
+done
+"#,
+            &*operation.script
+        );
+        let output = run_linux("/bin/sh", &[], script.as_bytes());
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, b"updated\n");
     }
 
     #[test]

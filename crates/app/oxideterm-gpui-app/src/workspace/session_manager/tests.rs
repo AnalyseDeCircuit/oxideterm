@@ -228,11 +228,17 @@ fn selected_tunnels_share_host_auth_and_leave_manager_active(cx: &mut TestAppCon
     let mut other = host.clone();
     other.id = "other".into();
     other.username = "other".into();
+    other.options.dedicated_new_terminal_connection = true;
+    let mut restricted = host.clone();
+    restricted.id = "single-channel".into();
+    restricted.username = "restricted".into();
+    restricted.options.ssh_channel_strategy =
+        oxideterm_connections::SshChannelStrategy::DedicatedPerConsumer;
     let path = dir.join("tunnel-hosts.json");
     std::fs::write(
         &path,
         serde_json::to_vec(&ConnectionStoreData {
-            connections: vec![host, other],
+            connections: vec![host, other, restricted],
             ..Default::default()
         })
         .unwrap(),
@@ -250,6 +256,7 @@ fn selected_tunnels_share_host_auth_and_leave_manager_active(cx: &mut TestAppCon
                 for (id, owner) in [
                     ("dev", "conn-1"),
                     ("other-dev", "other"),
+                    ("restricted", "single-channel"),
                     ("uat", "conn-1"),
                     ("prod", "conn-1"),
                 ] {
@@ -273,10 +280,16 @@ fn selected_tunnels_share_host_auth_and_leave_manager_active(cx: &mut TestAppCon
                         group: None,
                         connect_on_startup: false,
                     });
+                    assert_eq!(ws.ssh_tunnel_policy_disabled(&saved), id == "restricted");
                     store.persist_forward(saved).unwrap();
                 }
                 ws.start_ssh_tunnels(
-                    &["dev".into(), "uat".into(), "other-dev".into()],
+                    &[
+                        "dev".into(),
+                        "restricted".into(),
+                        "uat".into(),
+                        "other-dev".into(),
+                    ],
                     false,
                     window,
                     cx,
@@ -284,6 +297,7 @@ fn selected_tunnels_share_host_auth_and_leave_manager_active(cx: &mut TestAppCon
                 let first = ws.saved_ssh_nodes["conn-1"].clone();
                 let other = ws.saved_ssh_nodes["other"].clone();
                 assert_ne!(first, other);
+                assert!(!ws.saved_ssh_nodes.contains_key("single-channel"));
                 assert_eq!(
                     ws.ssh_tunnel_status("dev"),
                     oxideterm_forwarding::ForwardStatus::Starting
@@ -396,42 +410,47 @@ fn ide_access_prompt_defers_tab_creation_and_excludes_discovery_terminal_tools(
                     },
                 );
                 workspace.open_sftp_tab_surface(target.clone(), None, cx);
-                workspace.open_ide_folder_picker_tab_at_path(target.clone(), "/work".into(), cx);
+                workspace.open_ide_folder_picker_tab_at_path(
+                    target.clone(),
+                    "/work".into(),
+                    window,
+                    cx,
+                );
                 workspace.open_forwards_tab(target, window, cx);
             });
         })
         .unwrap();
     assert_eq!(tab_ids(cx), original_tabs);
     assert!(!prompt_open(cx));
-    for choose_ssh in [false, true] {
+    let open = |from_cwd: bool, cx: &mut TestAppContext| {
         window_handle
             .update(cx, |_, window, cx| {
                 workspace.update(cx, |workspace, cx| {
-                    workspace.open_ide_folder_picker_tab(node_id.clone(), window, cx);
+                    if from_cwd {
+                        workspace.open_terminal_cwd_path_in_ide(
+                            node_id.clone(),
+                            "/work".into(),
+                            window,
+                            cx,
+                        );
+                    } else {
+                        workspace.open_ide_folder_picker_tab(node_id.clone(), window, cx);
+                    }
                 });
             })
             .unwrap();
         assert!(prompt_open(cx));
         assert_eq!(tab_ids(cx), original_tabs);
-        if choose_ssh {
-            cx.simulate_keystrokes(window_handle, "down");
-            assert_eq!(tab_ids(cx), original_tabs);
-            cx.simulate_keystrokes(window_handle, "enter");
-            assert!(prompt_open(cx));
-            assert_eq!(tab_ids(cx), original_tabs);
-        }
-        cx.simulate_keystrokes(window_handle, "escape");
-        assert!(!prompt_open(cx));
-        assert_eq!(tab_ids(cx), original_tabs);
-    }
-    window_handle
-        .update(cx, |_, window, cx| {
-            workspace.update(cx, |workspace, cx| {
-                workspace.open_ide_folder_picker_tab(node_id.clone(), window, cx);
-            });
-        })
-        .unwrap();
-    assert!(prompt_open(cx));
+    };
+    open(false, cx);
+    cx.simulate_keystrokes(window_handle, "escape");
+    assert!(!prompt_open(cx));
+    assert_eq!(tab_ids(cx), original_tabs);
+    open(true, cx);
+    // Node readiness alone cannot unlock SSH. With no verified transport,
+    // arrow navigation must leave SFTP selected instead of opening the SSH subdialog.
+    cx.simulate_keystrokes(window_handle, "down");
+    assert_eq!(tab_ids(cx), original_tabs);
     cx.simulate_keystrokes(window_handle, "enter");
     assert!(!prompt_open(cx));
     workspace.read_with(cx, |workspace, cx| {

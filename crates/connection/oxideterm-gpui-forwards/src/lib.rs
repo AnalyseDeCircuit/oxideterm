@@ -13,7 +13,9 @@ mod style;
 mod surface;
 mod view;
 
-pub use model::{ForwardInput, ForwardsInputKey, ForwardsPageState, PortDetectionViewState};
+pub use model::{
+    ForwardInput, ForwardsInputKey, ForwardsPageState, PortDetectionViewState, PortScanBlock,
+};
 pub use request::{
     ForwardingQuickAction, ForwardingRuntimeOperation, ForwardingRuntimeSnapshot, ForwardsFrame,
     ForwardsImeFrame, ForwardsRequest, ForwardsViewBindings,

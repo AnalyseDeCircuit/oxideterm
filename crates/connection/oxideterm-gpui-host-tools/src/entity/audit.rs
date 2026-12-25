@@ -9,7 +9,7 @@ pub(super) enum AuditCaptureKind {
 pub(super) struct HostAudit(AuditOperation, AuditCaptureKind);
 
 impl HostAudit {
-    pub(super) fn finish_capture(self, result: &Result<HostCommandOutput, ()>) {
+    pub(super) fn finish_capture<E>(self, result: &Result<HostCommandOutput, E>) {
         let output = result.as_ref().ok();
         let code = output.and_then(|o| o.exit_code);
         let success = if result.is_err() {

@@ -322,8 +322,9 @@ async fn shared_socket_close_gets_a_new_id_before_the_old_failure_is_reported() 
     let pending_consumer = ConnectionConsumer::Terminal("pending".into());
     let pending = registry.acquire(config.clone(), pending_consumer.clone());
     assert_eq!(pending.connection_id(), old.connection_id());
+    // Trigger a peer disconnect independently of the pending terminal and its probe.
     let _ = old
-        .run_command("close-fixture-transport", Duration::from_secs(2), 64)
+        .run_secret_command_capture("close-fixture-transport", Duration::from_secs(2), 64)
         .await;
     tokio::time::timeout(Duration::from_secs(2), async {
         while old.transport_status().await != ConnectionTransportStatus::Closed {
@@ -369,7 +370,7 @@ async fn shared_socket_close_gets_a_new_id_before_the_old_failure_is_reported() 
         .unwrap();
     assert_eq!(*writes.lock().unwrap(), [(2, "/after-late-failure".into())]);
     let _ = replacement
-        .run_command("close-fixture-transport", Duration::from_secs(2), 64)
+        .run_secret_command_capture("close-fixture-transport", Duration::from_secs(2), 64)
         .await;
     tokio::time::timeout(Duration::from_secs(2), async {
         while replacement.transport_status().await != ConnectionTransportStatus::Closed {

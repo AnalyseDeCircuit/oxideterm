@@ -9244,7 +9244,7 @@ impl ConnectionFormView {
                 "ssh.form.tool_ide",
                 "ssh.form.tool_ide_hint",
                 ssh_tools.ide,
-                false,
+                single_channel_mode,
                 |form| form.ssh_tools.ide = !form.ssh_tools.ide,
                 cx,
             ))
@@ -9254,7 +9254,7 @@ impl ConnectionFormView {
                 "new-connection-tool-port-forwarding",
                 "ssh.form.tool_port_forwarding",
                 "ssh.form.tool_port_forwarding_hint",
-                ssh_tools.port_forwarding && !single_channel_mode,
+                ssh_tools.port_forwarding,
                 single_channel_mode,
                 |form| form.ssh_tools.port_forwarding = !form.ssh_tools.port_forwarding,
                 cx,
@@ -9266,7 +9266,7 @@ impl ConnectionFormView {
                 "ssh.form.tool_host_tools",
                 "ssh.form.tool_host_tools_hint",
                 ssh_tools.host_tools,
-                false,
+                single_channel_mode,
                 |form| form.ssh_tools.host_tools = !form.ssh_tools.host_tools,
                 cx,
             ))
@@ -9291,15 +9291,10 @@ impl ConnectionFormView {
         &self,
         agent_forwarding: bool,
         legacy_ssh_compatibility: bool,
+        ssh_tools: crate::form_model::ConnectionSshTools,
         content_width: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let ssh_tools = self
-            .connection_form_state(cx)
-            .form
-            .as_ref()
-            .map(|form| form.ssh_tools)
-            .unwrap_or_default();
         if self.environment.browser.is_some() {
             return div()
                 .flex()

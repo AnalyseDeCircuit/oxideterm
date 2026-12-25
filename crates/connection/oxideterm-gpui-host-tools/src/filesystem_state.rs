@@ -92,9 +92,13 @@ impl FilesystemPanel {
         self.running = Some(request);
     }
 
+    pub(super) fn owns_refresh(&self, request: &FilesystemSnapshotRequest) -> bool {
+        self.running.as_ref() == Some(request)
+    }
+
     /// A result for a different request must not clear the busy state.
     pub fn take_refresh(&mut self, request: &FilesystemSnapshotRequest) -> bool {
-        if self.running.as_ref() != Some(request) {
+        if !self.owns_refresh(request) {
             return false;
         }
         self.running = None;

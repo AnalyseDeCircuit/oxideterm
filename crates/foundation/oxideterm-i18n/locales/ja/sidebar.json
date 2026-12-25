@@ -140,7 +140,7 @@
       "unavailable": "このホストでは対応する GPU / NPU 監視ツールが見つかりません。",
       "unsupported": "このオペレーティングシステムでは GPU / NPU の監視をサポートしていません。",
       "no_devices": "対応する GPU / NPU デバイスが見つかりません。",
-      "error": "GPU / NPU の照会に失敗しました：{{error}}",
+      "error": "GPU / NPU のデータを取得できません",
       "actions": {
         "refresh": "GPU / NPU データを更新"
       },
@@ -220,35 +220,29 @@
         "renice_desc": "PID {{pid}}（{{command}}）の優先度を変更しますか？"
       },
       "toast": {
-        "action_already_running": "プロセス操作を実行中です。",
-        "invalid_nice": "nice 値は -20 から 19 の範囲で入力してください。",
-        "connection_missing": "選択した接続は利用できません。",
-        "action_failed": "プロセス操作に失敗しました。",
-        "action_succeeded": "PID {{pid}} のプロセス操作が完了しました。",
-        "partial_support": "{{os}} のプロセス管理は部分対応です。"
+        "invalid_nice": "優先度に -20 から 19 までの値を入力してください。",
+        "action_succeeded": "PID {{pid}} のプロセス操作が完了しました。"
       },
       "sampling_interval": "{{seconds}}秒",
       "sampling_interval_tooltip": "プロセス一覧を {{seconds}} 秒ごとに更新します。クリックして変更します。"
     },
     "host_docker": {
       "toast": {
-        "action_already_running": "Docker 操作を実行中です。",
-        "connection_missing": "選択した接続は利用できません。",
-        "action_failed": "Docker 操作に失敗しました。",
         "action_succeeded": "{{name}} の Docker 操作が完了しました。"
       }
     },
     "host_container": {
+      "stats_failed": "コンテナのリソース使用量を取得できません",
       "sudo": {
-        "denied": "Docker を検出しましたが、ソケットへのアクセスが拒否されました",
-        "daemon": "Docker デーモンに接続できません",
-        "missing": "Docker CLI が見つかりません",
-        "failed": "Docker を監視できません。デーモンと権限を確認してください。",
+        "denied": "Docker にアクセスする権限がありません",
+        "daemon": "Docker に接続できません",
+        "missing": "Docker ツールが見つかりません",
+        "failed": "Docker を監視できません",
         "retry": "sudo で再試行",
         "prompt": "sudo でこのホストの Docker コンテナ一覧とリソース使用量を読み取ります。パスワードは保存されません。",
         "password": "リモートホストの sudo パスワード",
         "active": "Docker · sudo · 読み取り専用",
-        "auth_failed": "sudo の認証に失敗したか、キャンセルされました。端末なしで sudo を使用できるか確認してください。",
+        "auth_failed": "sudo の認証に失敗したか、キャンセルされました",
         "expired": "sudo の認証期限が切れたため更新を一時停止しました。",
         "reauthorize": "再認証",
         "stop": "sudo による監視を停止"
@@ -279,8 +273,7 @@
       "search_placeholder": "検索",
       "loading": "読み込み中…",
       "unavailable": "接続可能なコンテナエンジンがありません。",
-      "unavailable_detail": "接続可能なコンテナエンジンがありません。{{detail}}",
-      "error": "コンテナコマンドが失敗しました。{{error}}",
+      "error": "コンテナのデータを読み込めません",
       "counts": {
         "containers": "コンテナ",
         "images": "イメージ",
@@ -291,7 +284,7 @@
       },
       "pod_containers": "コンテナ {{count}} 個",
       "empty": {
-        "discovery_failed": "エンジンの検出に失敗しました: {{error}}",
+        "discovery_failed": "コンテナエンジンの検出に失敗しました",
         "containers": "コンテナはありません",
         "images": "イメージはありません",
         "volumes": "ボリュームはありません",
@@ -382,7 +375,7 @@
         "pod_unpause": "Pod {{name}} を再開しますか？"
       },
       "captures": {
-        "failed": "コンテナコマンドに失敗しました。",
+        "failed": "コンテナの詳細を読み込めません",
         "loading": "読み込み中…",
         "close": "閉じる",
         "empty": "表示する内容がありません。",
@@ -390,12 +383,8 @@
       },
       "toast": {
         "action_succeeded": "{{name}} が完了しました。",
-        "action_failed": "コンテナ操作に失敗しました。",
-        "action_already_running": "別のコンテナ操作が実行中です。",
-        "connection_missing": "接続は利用できません。",
-        "capture_failed": "コンテナコマンドが失敗しました。",
+        "capture_failed": "コンテナの情報を取得できません",
         "terminal_opened": "ターミナルを開きました。",
-        "terminal_missing": "接続は利用できません。",
         "copied": "コピーしました: {{name}}"
       },
       "columns": {
@@ -450,16 +439,20 @@
       }
     },
     "host_redis": {
+      "keys_failed": "Redis のキー一覧を読み込めません",
+      "read_failed": "Redis の値を読み取れません",
+      "permission_denied": "このアカウントには操作の権限がありません",
+      "select_endpoint": "Redis サービスを選択してください",
       "loading": "Redis を検出しています…",
-      "unavailable": "このホストには redis-cli がなく、実行中の Redis コンテナもありません。",
+      "unavailable": "このホストでは Redis ツールを利用できません",
       "no_endpoint": "実行中の Redis サーバーまたはコンテナがありません。",
-      "auth_required": "この Redis サーバーは認証が必要です。パスワードを入力するとキーを参照できます。",
+      "auth_required": "キーを表示するには Redis のパスワードを入力してください。",
       "password_placeholder": "パスワード（任意）",
       "search_placeholder": "キーを検索",
       "keys_empty": "キーが見つかりません。",
       "key_count": "{{count}} キー",
       "endpoint_hint": "エンドポイント",
-      "browse_unsupported": "キーの参照には POSIX ホストシェルが必要です。",
+      "browse_unsupported": "このホストでは Redis キーを参照できません",
       "tree_current": "{current}",
       "filter_all_databases": "すべての DB を表示",
       "filter_only_with_keys": "キーのある DB のみ表示",
@@ -494,7 +487,7 @@
         "json_hint": "JSON 表示: 値は有効な JSON である必要があります。",
         "text_hint": "テキスト表示: 任意の値を入力できます。",
         "confirm": "設定",
-        "invalid_json": "無効な JSON: {{error}}"
+        "invalid_json": "JSON の {{line}} 行 {{column}} 列を確認してください"
       },
       "create_key": {
         "ttl": "TTL",
@@ -544,7 +537,7 @@
         "prefix_description": "{{prefix}} 配下の {{count}} 個のキーを削除しますか？",
         "more": "他 {{count}} 件"
       },
-      "error": "Redis の検出に失敗しました: {{error}}",
+      "error": "Redis の検出に失敗しました",
       "actions": {
         "refresh": "Redis を検出",
         "new_key": "キーを作成",
@@ -558,9 +551,6 @@
       },
       "toast": {
         "ttl_updated": "TTL を更新しました: {{key}}",
-        "action_failed": "Redis の操作に失敗しました。",
-        "connection_missing": "選択した接続は利用できません。",
-        "probe_failed": "Redis の検出に失敗しました。",
         "key_copied": "キーをコピーしました: {{key}}",
         "value_copied": "値をコピーしました: {{key}}",
         "value_copy_failed": "{{key}} の値をコピーできませんでした。",
@@ -568,7 +558,6 @@
         "key_deleted": "キーを削除しました: {{key}}",
         "key_renamed": "キー名を変更しました: {{key}}",
         "key_created": "キーを作成しました: {{key}}",
-        "key_action_failed": "Redis 操作に失敗しました: {{message}}",
         "prefix_delete_incomplete": "キー一覧が不完全なため、サブツリーは削除されませんでした。"
       }
     },
@@ -578,7 +567,7 @@
       "sampling": "サービスを取得中...",
       "empty": "一致するサービスはありません",
       "unavailable": "このホストではサービスマネージャーを利用できません。",
-      "error": "サービスコマンドに失敗しました: {{error}}",
+      "error": "サービス一覧を取得できません",
       "capability": {
         "full": "完全対応",
         "partial": "一部対応",
@@ -638,15 +627,9 @@
         "disable_desc": "サービス {{id}}（{{name}}）を起動時に無効化しますか？"
       },
       "toast": {
-        "action_already_running": "サービス操作はすでに実行中です。",
-        "logs_already_running": "サービスログはすでに読み込み中です。",
         "logs_failed": "サービスログの読み込みに失敗しました。",
-        "exec_terminal_missing": "このサービスで利用できるライブ SSH ターミナル経路がありません。",
         "follow_opened": "{{name}} のログを追跡しています。",
-        "connection_missing": "選択した接続は利用できなくなりました。",
-        "action_failed": "サービス操作に失敗しました。",
-        "action_succeeded": "{{name}} のサービス操作が完了しました。",
-        "partial_support": "{{os}} でのサービス管理は一部対応です。"
+        "action_succeeded": "{{name}} のサービス操作が完了しました。"
       }
     },
     "host_logs": {
@@ -655,7 +638,7 @@
       "loading": "ログを読み込み中...",
       "empty": "一致するログはありません",
       "unavailable": "このホストではホストログを利用できません。",
-      "error": "ログコマンドに失敗しました: {{error}}",
+      "error": "ホストのログを読み込めません",
       "capability": {
         "full": "完全対応",
         "partial": "一部対応",
@@ -688,15 +671,8 @@
       },
       "follow_title": "ホストログ: {{preset}}",
       "toast": {
-        "snapshot_already_running": "ログスナップショットはすでに実行中です。",
         "snapshot_loaded": "{{count}} 件のログを読み込みました。",
-        "snapshot_failed": "ログを読み込めませんでした: {{reason}}",
-        "unavailable": "このホストではホストログを利用できません。",
-        "connection_missing": "選択した接続は利用できなくなりました。",
-        "exec_terminal_missing": "ホストログ用の有効な SSH ターミナル経路がありません。",
-        "follow_opened": "{{preset}} ログを追跡しています。",
-        "partial_support": "{{os}} でのホストログは一部対応です。",
-        "unknown_error": "不明なエラー"
+        "follow_opened": "{{preset}} ログを追跡しています。"
       }
     },
     "multiplexer": {
@@ -709,10 +685,10 @@
       "loading": "読み込み中…",
       "empty": "一致するセッションはありません",
       "unavailable": "選択したホストにこのマルチプレクサはインストールされていません。",
-      "failed": "コマンドが失敗しました。バージョンとセッションの状態を確認してください。",
+      "failed": "セッション情報を取得できません",
       "server_not_running": "マルチプレクサのサーバーが実行されていません。アタッチボタンで起動してください。",
       "sampling": "マルチプレクサのセッションを取得中…",
-      "error": "マルチプレクサのコマンドが失敗しました: {{error}}",
+      "error": "セッション一覧を取得できません",
       "sessions_title": "セッション",
       "search_empty": "一致する項目はありません",
       "search_child_empty": "このセッションに一致する項目はありません",
@@ -780,12 +756,7 @@
         "close": "閉じる"
       },
       "toast": {
-        "snapshot_already_running": "マルチプレクサのスナップショットはすでに読み込み中です。",
-        "connection_missing": "選択した接続は利用できなくなりました。",
-        "action_already_running": "マルチプレクサの操作が既に実行中です。",
-        "action_failed": "マルチプレクサの操作に失敗しました。",
         "action_succeeded": "マルチプレクサの操作が完了しました: {{target}}。",
-        "read_already_running": "ペイン出力はすでに読み込み中です。",
         "read_failed": "ペイン出力の読み込みに失敗しました。",
         "attach_opened": "ターミナルでマルチプレクサを開きました。"
       }
@@ -796,7 +767,7 @@
       "loading": "tmux セッションを読み込み中...",
       "empty": "一致する tmux セッションはありません",
       "unavailable": "このホストでは tmux を利用できません。",
-      "error": "tmux コマンドに失敗しました: {{error}}",
+      "error": "tmux セッションの一覧を取得できません",
       "capability": {
         "full": "完全対応",
         "partial": "一部対応",
@@ -839,18 +810,10 @@
         "action_desc": "セッション {{name}} の {{target}} に tmux 操作を実行しますか？"
       },
       "toast": {
-        "snapshot_already_running": "tmux スナップショットはすでに実行中です。",
         "snapshot_loaded": "{{count}} 件の tmux セッションを読み込みました。",
-        "snapshot_failed": "tmux セッションを読み込めませんでした: {{reason}}",
-        "unavailable": "このホストでは tmux を利用できません。",
-        "connection_missing": "選択した接続は利用できなくなりました。",
-        "exec_terminal_missing": "tmux 用の有効な SSH ターミナル経路がありません。",
         "attach_opened": "{{name}} に接続しています。",
         "new_session_opened": "{{name}} を開いています。",
-        "action_already_running": "tmux 操作はすでに実行中です。",
-        "action_failed": "tmux 操作に失敗しました。",
         "action_succeeded": "{{target}} の tmux 操作が完了しました。",
-        "unknown_error": "不明なエラー",
         "input_required": "続行する前に値を入力してください。"
       },
       "input": {
@@ -871,7 +834,7 @@
       "loading": "スケジュールタスクをスキャン中...",
       "empty": "一致するスケジュールタスクはありません",
       "unavailable": "スケジュール tools are not available on this host.",
-      "error": "スケジュール command failed: {{error}}",
+      "error": "スケジュールされたタスクを取得できません",
       "capability": {
         "full": "完全サポート",
         "partial": "部分サポート",
@@ -948,23 +911,13 @@
         "run_now_desc": "Run スケジュールタスク {{name}} now? Unit: {{unit}}."
       },
       "toast": {
-        "snapshot_already_running": "Schedule scan is already running.",
         "snapshot_loaded": "Loaded {{count}} scheduled tasks.",
-        "snapshot_failed": "Failed to scan scheduled tasks: {{reason}}",
-        "unavailable": "Scheduled task tools are not available on this host.",
-        "connection_missing": "The selected connection is no longer available.",
-        "exec_terminal_missing": "No live SSH terminal route is available for diagnostics.",
         "diagnostic_opened": "Opened schedule diagnostics.",
         "follow_opened": "Opened schedule log follow for {{name}}.",
-        "logs_already_running": "Schedule logs are already loading.",
         "logs_failed": "Failed to load schedule logs.",
-        "action_already_running": "A scheduled task action is already running.",
-        "action_failed": "Scheduled task action failed.",
         "enable_succeeded": "{{name}} を有効化しました。",
         "disable_succeeded": "{{name}} を無効化しました。",
-        "run_now_started": "Started {{name}}.",
-        "partial_support": "Scheduled task support is partial on {{os}}.",
-        "unknown_error": "Unknown scheduled task error."
+        "run_now_started": "Started {{name}}."
       }
     },
     "host_ports": {
@@ -972,8 +925,8 @@
       "count_suffix": "ポート",
       "loading": "ポートをスキャン中...",
       "empty": "一致するポートがありません",
-      "unavailable": "このホストではポートツールを使用できません。",
-      "error": "ポートコマンドに失敗しました: {{error}}",
+      "unavailable": "このホストではポートを確認できません。",
+      "error": "ポート一覧を取得できません",
       "capability": {
         "full": "完全対応",
         "partial": "部分対応",
@@ -1017,17 +970,10 @@
       },
       "diagnostic_title": "ポート診断",
       "toast": {
-        "snapshot_already_running": "ポートスキャンは実行中です。",
         "snapshot_loaded": "{{count}} 件のポートを読み込みました。",
-        "snapshot_failed": "ポートスキャンに失敗しました: {{reason}}",
-        "unavailable": "このホストではポートツールを使用できません。",
-        "connection_missing": "選択した接続は利用できません。",
-        "exec_terminal_missing": "診断に使える SSH ターミナル経路がありません。",
         "diagnostic_opened": "ポート診断を開きました。",
         "copied_endpoint": "{{endpoint}} をコピーしました。",
-        "kill_command_copied": "コピーしました: {{command}}",
-        "partial_support": "{{os}} ではポート検査は部分対応です。",
-        "unknown_error": "不明なポートスキャンエラーです。"
+        "kill_command_copied": "コピーしました: {{command}}"
       }
     },
     "host_filesystems": {
@@ -1036,7 +982,7 @@
       "loading": "ディスクをスキャン中...",
       "empty": "一致するファイルシステム項目はありません",
       "unavailable": "このホストではファイルシステムツールを利用できません。",
-      "error": "ファイルシステムコマンドに失敗しました: {{error}}",
+      "error": "ファイルシステムの一覧を取得できません",
       "capability": {
         "full": "完全サポート",
         "partial": "部分サポート",
@@ -1088,16 +1034,9 @@
       },
       "diagnostic_title": "ディスク診断",
       "toast": {
-        "snapshot_already_running": "ディスクスキャンはすでに実行中です。",
         "snapshot_loaded": "{{count}} 件のファイルシステム項目を読み込みました。",
-        "snapshot_failed": "ディスクスキャンに失敗しました: {{reason}}",
-        "unavailable": "このホストではファイルシステムツールを利用できません。",
-        "connection_missing": "選択した接続は利用できなくなりました。",
-        "exec_terminal_missing": "診断に使えるライブ SSH ターミナル経路がありません。",
         "diagnostic_opened": "ディスク診断を開きました。",
-        "copied_path": "{{path}} をコピーしました。",
-        "partial_support": "{{os}} でのファイルシステム検査は部分サポートです。",
-        "unknown_error": "不明なファイルシステムスキャンエラーです。"
+        "copied_path": "{{path}} をコピーしました。"
       },
       "attention": {
         "critical_usage": "使用率危険",
@@ -1121,7 +1060,14 @@
       "loading": "パッケージをスキャン中...",
       "empty": "一致するパッケージはありません",
       "unavailable": "このホストではパッケージ管理ツールを使用できません。",
-      "error": "パッケージコマンドに失敗しました: {{error}}",
+      "error": "パッケージ一覧を取得できません",
+      "query_hint": {
+        "cache_missing": "利用できるリポジトリキャッシュがありません。管理者にキャッシュの更新を依頼してから、一覧を再読み込みしてください。",
+        "permission_denied": "このアカウントにはパッケージを照会する権限がありません。管理者に権限の確認を依頼してください。",
+        "unsupported_option": "パッケージマネージャーがこのオプションに対応していません。ターミナルでバージョンを確認してください。",
+        "failed": "パッケージの更新を確認できませんでした。同じアカウントでターミナルから以下のコマンドを実行し、エラーの内容を確認してください。",
+        "winget": "winget が返したパッケージ一覧を読み取れませんでした。ターミナルで以下のコマンドを実行し、出力を確認してください。"
+      },
       "capability": {
         "full": "完全対応",
         "partial": "読み取り専用対応",
@@ -1172,12 +1118,7 @@
       },
       "inspect_title": "パッケージ詳細",
       "toast": {
-        "snapshot_already_running": "パッケージスキャンは既に実行中です。",
         "snapshot_loaded": "{{count}} 件のパッケージを読み込みました。",
-        "snapshot_failed": "パッケージのスキャンに失敗しました: {{reason}}",
-        "unavailable": "このホストではパッケージ管理ツールを使用できません。",
-        "connection_missing": "選択した接続は利用できなくなりました。",
-        "exec_terminal_missing": "パッケージ詳細に使えるライブ SSH 端末ルートがありません。",
         "inspect_unsupported": "{{manager}} のパッケージ詳細コマンドはまだ対応していません。",
         "inspect_opened": "{{name}} の詳細を開きました。",
         "copied_name": "{{name}} をコピーしました。",
@@ -1185,14 +1126,19 @@
         "uninstall_opened": "ターミナルで {{name}} を削除しています。",
         "uninstall_unsupported": "{{manager}} による削除はサポートされていません。",
         "upgrade_opened": "{{name}} を更新しています。",
-        "upgrade_unsupported": "{{manager}} パッケージの更新はまだサポートされていません。",
-        "partial_support": "{{os}} のパッケージ検査は読み取り専用対応です。",
-        "unknown_error": "不明なパッケージスキャンエラーです。"
+        "upgrade_unsupported": "{{manager}} パッケージの更新はまだサポートされていません。"
       }
     },
     "session_footer_counts": "アクティブ：{{active}} · 選択中：{{selected}}",
     "host_tools_polling": {
-      "action_outcome_unknown": "結果を確認できませんでした。元の対象を再度確認してください。",
+      "connection_missing": "接続は利用できなくなりました",
+      "busy": "別の操作が進行中です",
+      "refreshing": "更新中です。しばらくお待ちください",
+      "action_failed": "「{{tool}}」の操作に失敗しました",
+      "load_failed": "「{{tool}}」のデータを読み込めません",
+      "terminal_failed": "ターミナルを開けません",
+      "input_not_sent": "安全に送信できないため、操作をキャンセルしました",
+      "action_outcome_unknown": "操作結果が不明です。更新して確認してください",
       "enabled_field": "有効状態",
       "interval_field": "間隔",
       "inherit": "全体設定に従う",
@@ -1203,12 +1149,12 @@
       "inherit_interval": "間隔は全体設定に従う",
       "inherit_value": "全体設定に従う（{{value}}）",
       "fix_value": "現在の値に固定（{{value}}）",
-      "reprobe_partial": "停止した項目を再検出",
+      "retry_partial": "停止した項目を再試行",
       "fixed": "固定",
       "interval_source": "更新間隔 {{value}} · {{source}}",
       "retry_delay": "{{failures}} 回連続で失敗しました。{{seconds}} 秒後に再試行できます。",
-      "reprobe": "再検出",
-      "refresh_partial": "利用可能な項目を更新します。右クリックで停止した項目を再検出できます。",
+      "retry": "再試行",
+      "refresh_partial": "利用可能な項目を更新します。右クリックで停止した項目を再試行できます。",
       "refresh": "更新",
       "turn_off": "「{{host}}」の{{tool}}を無効にする",
       "turn_on": "「{{host}}」の{{tool}}を有効にする",

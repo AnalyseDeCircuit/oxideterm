@@ -1,6 +1,6 @@
 use super::*;
 use crate::workspace::ConfirmKeyboardAction;
-use oxideterm_gpui_forwards::ForwardsInputKey;
+use oxideterm_gpui_forwards::{ForwardsInputKey, PortScanBlock};
 use oxideterm_gpui_ui::motion::{self, MotionDuration};
 
 impl WorkspaceApp {
@@ -342,13 +342,49 @@ impl WorkspaceApp {
         }
     }
 
+    pub(super) fn port_scan_unavailable(&self, node_id: &NodeId) -> Option<PortScanBlock> {
+        let handle = self
+            .node_router
+            .resolve_connection_now(node_id)
+            .ok()?
+            .handle;
+        PortScanBlock::for_connection(&handle)
+    }
+
+    pub(in crate::workspace) fn refresh_port_scan_availability(
+        &mut self,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        for node in self.forwarding.read(cx).tracked_port_profiler_nodes() {
+            if self.node_router.connection_id_for_node(&node).as_deref() != Some(id) {
+                continue;
+            }
+            if self.port_scan_unavailable(&node).is_some() {
+                self.forwarding_service.registry().stop_port_profiler(id);
+            } else if self.forwards_node_has_visible_tab(&node, cx)
+                && self
+                    .forwarding
+                    .read(cx)
+                    .port_scan_due(&node, FORWARDS_PORT_SCAN_INTERVAL)
+            {
+                self.start_port_scan(node, false, cx);
+                continue;
+            }
+            self.forwarding
+                .update(cx, |view, cx| view.notify_node(&node, cx));
+        }
+    }
+
     pub(in crate::workspace) fn start_port_scan(
         &mut self,
         node_id: NodeId,
         restart_degraded_profiler: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.forwarding.read(cx).port_scan_pending(&node_id) {
+        if self.forwarding.read(cx).port_scan_pending(&node_id)
+            || self.port_scan_unavailable(&node_id).is_some()
+        {
             return;
         }
         // Port detection follows the same nodeReady gate as Tauri's

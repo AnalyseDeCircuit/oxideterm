@@ -2,6 +2,7 @@
 //! the machine running the application; both return the same output shape so
 //! the per-tool parsers and delivery paths stay unchanged.
 
+use crate::HostCaptureFailure;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -10,7 +11,9 @@ use zeroize::Zeroizing;
 use oxideterm_connection_monitor::{
     ResourceSampleError, ResourceSampleShell, ResourceSampler, ResourceSamplerFuture,
 };
-use oxideterm_ssh::{SshCommandOutput, SshConnectionHandle, SshSecretCommandOutput};
+use oxideterm_ssh::{
+    SshCommandOutput, SshConnectionHandle, SshSecretCommandOutput, SshTransportError,
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 #[cfg(windows)]
@@ -36,7 +39,17 @@ pub fn local_host_os_type() -> &'static str {
 /// Where one Host Tools capture or action runs.
 pub enum HostCommandTarget {
     Ssh(SshConnectionHandle),
+    SshSnapshot(SshConnectionHandle, Arc<oxideterm_ssh::SshSnapshotShell>),
     Local,
+}
+
+impl From<SshTransportError> for HostCaptureFailure {
+    fn from(error: SshTransportError) -> Self {
+        match error {
+            SshTransportError::CommandOutcomeUnknown => Self::OutcomeUnknown,
+            _ => Self::NotSubmitted,
+        }
+    }
 }
 
 impl HostCommandTarget {
@@ -46,13 +59,29 @@ impl HostCommandTarget {
         timeout: Duration,
         max_output_size: usize,
     ) -> Result<SshCommandOutput, ()> {
-        match self {
-            Self::Ssh(handle) => handle
-                .run_command_capture(command, timeout, max_output_size)
-                .await
-                .map_err(|_| ()),
-            Self::Local => run_local_command_capture(command, timeout, max_output_size).await,
-        }
+        self.capture_observed(command, timeout, max_output_size, &mut Default::default())
+            .await
+            .map_err(|_| ())
+    }
+
+    pub(super) async fn capture_observed(
+        &self,
+        command: &str,
+        timeout: Duration,
+        max_output_size: usize,
+        report: &mut oxideterm_ssh::SshSnapshotDiagnostics,
+    ) -> Result<SshCommandOutput, HostCaptureFailure> {
+        let (handle, shell) = match self {
+            Self::Ssh(handle) => (handle, None),
+            Self::SshSnapshot(handle, shell) => (handle, Some(shell.as_ref())),
+            Self::Local => {
+                return run_local_command_capture(command, timeout, max_output_size).await;
+            }
+        };
+        handle
+            .capture_snapshot_observed(shell, command, timeout, max_output_size, report)
+            .await
+            .map_err(Into::into)
     }
 
     /// Secret-bearing capture: the payload travels on stdin, never in argv.
@@ -63,15 +92,41 @@ impl HostCommandTarget {
         timeout: Duration,
         max_output_size: usize,
     ) -> Result<SshSecretCommandOutput, ()> {
-        match self {
-            Self::Ssh(handle) => handle
-                .run_command_capture_with_stdin(command, stdin, timeout, max_output_size)
-                .await
-                .map_err(|_| ()),
+        self.capture_input_observed(
+            command,
+            stdin,
+            timeout,
+            max_output_size,
+            &mut Default::default(),
+        )
+        .await
+        .map_err(|_| ())
+    }
+
+    pub(super) async fn capture_input_observed(
+        &self,
+        command: &str,
+        stdin: Zeroizing<Vec<u8>>,
+        timeout: Duration,
+        max_output_size: usize,
+        report: &mut oxideterm_ssh::SshSnapshotDiagnostics,
+    ) -> Result<SshSecretCommandOutput, HostCaptureFailure> {
+        let handle = match self {
+            Self::Ssh(handle) | Self::SshSnapshot(handle, _) => handle,
             Self::Local => {
-                run_local_secret_capture_with_stdin(command, stdin, timeout, max_output_size).await
+                return run_local_secret_capture_with_stdin(
+                    command,
+                    stdin,
+                    timeout,
+                    max_output_size,
+                )
+                .await;
             }
-        }
+        };
+        handle
+            .capture_host_input(command, stdin, timeout, max_output_size, report)
+            .await
+            .map_err(Into::into)
     }
 }
 
@@ -82,7 +137,7 @@ async fn run_local_command_capture(
     command: &str,
     timeout: Duration,
     max_output_size: usize,
-) -> Result<SshCommandOutput, ()> {
+) -> Result<SshCommandOutput, HostCaptureFailure> {
     let capture = run_local_capture(command, None, timeout, max_output_size).await?;
     Ok(SshCommandOutput {
         stdout: String::from_utf8_lossy(&capture.stdout).into_owned(),
@@ -100,7 +155,7 @@ async fn run_local_secret_capture_with_stdin(
     stdin: Zeroizing<Vec<u8>>,
     timeout: Duration,
     max_output_size: usize,
-) -> Result<SshSecretCommandOutput, ()> {
+) -> Result<SshSecretCommandOutput, HostCaptureFailure> {
     let capture = run_local_capture(command, Some(stdin), timeout, max_output_size).await?;
     Ok(SshSecretCommandOutput {
         stdout: capture.stdout,
@@ -122,7 +177,8 @@ async fn run_local_capture(
     stdin: Option<Zeroizing<Vec<u8>>>,
     timeout: Duration,
     max_output_size: usize,
-) -> Result<LocalCapture, ()> {
+) -> Result<LocalCapture, HostCaptureFailure> {
+    use HostCaptureFailure::{NotSubmitted, OutcomeUnknown};
     let line = command.trim_end_matches(['\r', '\n']);
     let mut process = local_shell_command(line);
     if stdin.is_some() {
@@ -134,14 +190,14 @@ async fn run_local_capture(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
-    let child = process.spawn().map_err(|_| ())?;
+    let child = process.spawn().map_err(|_| NotSubmitted)?;
     // Dropping the capture future is a cancellation, not a timeout: `kill_on_drop`
     // only ends the shell, so the guard ends the tree the same way the timeout
     // path does.
-    let mut child = LocalCaptureChild::new(child)?;
+    let mut child = LocalCaptureChild::new(child).map_err(|_| OutcomeUnknown)?;
     let mut stdin_pipe = child.child.stdin.take();
-    let stdout = child.child.stdout.take().ok_or(())?;
-    let stderr = child.child.stderr.take().ok_or(())?;
+    let stdout = child.child.stdout.take().ok_or(OutcomeUnknown)?;
+    let stderr = child.child.stderr.take().ok_or(OutcomeUnknown)?;
     // Both streams share one budget, matching the SSH capture limit.
     let budget = Arc::new(AtomicUsize::new(max_output_size));
     // EOF is not process completion: commands may redirect both streams and keep running.
@@ -161,10 +217,10 @@ async fn run_local_capture(
             // A Windows capture is `cmd /C powershell …`; killing only the
             // shell leaves the PowerShell running its hung CIM call.
             child.kill_tree().await;
-            return Err(());
+            return Err(OutcomeUnknown);
         }
     };
-    let status = status.map_err(|_| ())?;
+    let status = status.map_err(|_| OutcomeUnknown)?;
     child.disarm();
     let (stdout, stdout_truncated) = stdout;
     let (stderr, stderr_truncated) = stderr;
@@ -284,7 +340,7 @@ impl ResourceSampleShell for LocalResourceSampleShell {
             };
             let output = run_local_command_capture(&line, timeout, max_output_size)
                 .await
-                .map_err(|()| ResourceSampleError::Failed("Local sample capture failed.".into()))?;
+                .map_err(|_| ResourceSampleError::Failed("Local sample capture failed.".into()))?;
             // A local sample owns a fresh process, so a truncated read never
             // leaves the channel unusable; only the sample itself is dropped.
             if output.truncated {
@@ -482,8 +538,8 @@ mod tests {
         .await
         .expect("capture must enforce its deadline after EOF");
         assert!(
-            result.is_err(),
-            "a timed out command must not report success"
+            matches!(result, Err(HostCaptureFailure::OutcomeUnknown)),
+            "a process that already closed its output may have completed its action"
         );
     }
 

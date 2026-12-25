@@ -24,6 +24,54 @@ pub struct ChoiceDialog {
     pub confirm: String,
 }
 
+/// An unavailable choice stays visible with its explanation.
+pub struct ChoiceIssue {
+    pub index: usize,
+    pub message: String,
+    pub details: Option<ChoiceDetails>,
+}
+
+pub struct ChoiceDetails {
+    pub text: String,
+    pub expand: String,
+    pub collapse: String,
+}
+
+/// The window owns the prompt. Updates must never touch a replacement prompt.
+pub struct ChoiceDialogHandle(gpui::WeakEntity<ChoiceDialogView>);
+
+impl ChoiceDialogHandle {
+    pub fn set_issue(&self, issue: Option<ChoiceIssue>, cx: &mut App) {
+        let _ = self.0.update(cx, |view, cx| {
+            if issue.is_none() && view.issue.is_none() {
+                return;
+            }
+            let disabled = issue.as_ref().map(|i| i.index);
+            if Some(view.selected) == disabled {
+                let count = view.actions.len() - 1;
+                view.selected = (0..count).find(|i| Some(*i) != disabled).unwrap_or(count);
+            }
+            if disabled != view.issue.as_ref().map(|i| i.index)
+                || issue.as_ref().is_none_or(|i| i.details.is_none())
+            {
+                view.expanded = false;
+            }
+            view.issue = issue;
+            if !view.controls().contains(&view.focused_control) {
+                // A second Enter after recovery must not confirm the fallback choice.
+                view.focused_control = ChoiceFocus::Idle;
+            }
+            cx.notify();
+        });
+    }
+
+    pub fn dismiss(&self, cx: &mut App) {
+        let _ = self.0.update(cx, |view, cx| {
+            cx.emit(PromptResponse(view.actions.len() - 1))
+        });
+    }
+}
+
 /// Uses GPUI's window-owned prompt lifetime and focus restoration with our dialog components.
 pub fn choice_dialog(
     tokens: ThemeTokens,
@@ -31,7 +79,7 @@ pub fn choice_dialog(
     window: &mut Window,
     cx: &mut App,
 ) -> impl Future<Output = Option<usize>> + use<> {
-    show_choice_dialog(tokens, dialog, window, cx).0
+    choice_dialog_with_issue(tokens, dialog, None, window, cx).0
 }
 
 /// Leave an existing prompt undisturbed. The dismiss callback addresses only this prompt view.
@@ -44,20 +92,26 @@ pub fn try_cancellable_choice_dialog(
     impl Future<Output = Option<usize>> + use<>,
     impl FnOnce(&mut App) + use<>,
 )> {
-    (!window.has_pending_prompt()).then(|| show_choice_dialog(tokens, dialog, window, cx))
+    (!window.has_pending_prompt()).then(|| {
+        let (response, handle) = choice_dialog_with_issue(tokens, dialog, None, window, cx);
+        (response, move |cx: &mut App| handle.dismiss(cx))
+    })
 }
 
-fn show_choice_dialog(
+pub fn choice_dialog_with_issue(
     tokens: ThemeTokens,
     dialog: ChoiceDialog,
+    issue: Option<ChoiceIssue>,
     window: &mut Window,
     cx: &mut App,
 ) -> (
     impl Future<Output = Option<usize>> + use<>,
-    impl FnOnce(&mut App) + use<>,
+    ChoiceDialogHandle,
 ) {
     let count = dialog.choices.len();
     let mut actions: Vec<_> = dialog.choices.into_iter().map(PromptButton::new).collect();
+    let disabled = issue.as_ref().map(|i| i.index);
+    let selected = (0..count).find(|i| Some(*i) != disabled).unwrap_or(count);
     actions.push(PromptButton::cancel(dialog.cancel));
     let view = cx.new(|cx| ChoiceDialogView {
         tokens,
@@ -65,7 +119,9 @@ fn show_choice_dialog(
         description: dialog.description.clone(),
         actions: actions.clone(),
         focus: cx.focus_handle(),
-        selected: 0,
+        selected,
+        issue,
+        expanded: false,
         scroll: ScrollHandle::new(),
         focused_control: ChoiceFocus::Options,
         keyboard_focus: false,
@@ -87,9 +143,7 @@ fn show_choice_dialog(
     cx.reset_prompt_builder();
     (
         async move { response.await.ok().filter(|index| *index < count) },
-        move |cx| {
-            let _ = owner.update(cx, |_, cx| cx.emit(PromptResponse(count)));
-        },
+        ChoiceDialogHandle(owner),
     )
 }
 
@@ -100,6 +154,8 @@ struct ChoiceDialogView {
     actions: Vec<PromptButton>,
     focus: FocusHandle,
     selected: usize,
+    issue: Option<ChoiceIssue>,
+    expanded: bool,
     scroll: ScrollHandle,
     keyboard_focus: bool,
     focused_control: ChoiceFocus,
@@ -108,9 +164,88 @@ struct ChoiceDialogView {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ChoiceFocus {
+    Idle,
     Options,
+    Details,
     Cancel,
     Confirm,
+}
+
+impl ChoiceDialogView {
+    fn controls(&self) -> &'static [ChoiceFocus] {
+        use ChoiceFocus::*;
+        if self.issue.as_ref().is_some_and(|i| i.details.is_some()) {
+            &[Options, Details, Cancel, Confirm]
+        } else {
+            &[Options, Cancel, Confirm]
+        }
+    }
+
+    fn issue_controls(&self, issue: &ChoiceIssue, cx: &mut Context<Self>) -> gpui::Div {
+        let tokens = &self.tokens;
+        let link = |label: &str| {
+            button_focus_visible(
+                tokens,
+                button_with(
+                    tokens,
+                    label.to_owned(),
+                    ButtonOptions {
+                        variant: ButtonVariant::Link,
+                        size: ButtonSize::Sm,
+                        ..Default::default()
+                    },
+                )
+                .h_auto()
+                .min_h(px(tokens.metrics.ui_text_sm * 1.35))
+                .px(px(tokens.spacing.one))
+                .max_w_full()
+                .min_w_0()
+                .whitespace_normal()
+                .text_color(rgb(tokens.ui.accent))
+                .hover(|button| button.underline()),
+                self.keyboard_focus && self.focused_control == ChoiceFocus::Details,
+            )
+        };
+        // Let translated text and actions wrap inside the option's own border.
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(tokens.spacing.one))
+            .text_size(px(tokens.metrics.ui_text_xs))
+            .line_height(px(tokens.metrics.ui_text_xs * 1.35))
+            .child(
+                div()
+                    .debug_selector(|| "choice-issue-message".into())
+                    .flex_auto()
+                    .min_w_0()
+                    .max_w_full()
+                    .whitespace_normal()
+                    .text_color(rgb(tokens.ui.text_muted))
+                    .child(issue.message.clone()),
+            )
+            .when_some(issue.details.as_ref(), |row, details| {
+                let label = if self.expanded {
+                    &details.collapse
+                } else {
+                    &details.expand
+                };
+                row.child(
+                    link(label)
+                        .id("choice-details")
+                        .debug_selector(|| "choice-details".into())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.focused_control = ChoiceFocus::Details;
+                            this.keyboard_focus = false;
+                            this.expanded = !this.expanded;
+                            cx.stop_propagation();
+                            cx.notify();
+                        })),
+                )
+            })
+    }
 }
 
 impl EventEmitter<PromptResponse> for ChoiceDialogView {}
@@ -126,11 +261,15 @@ impl Render for ChoiceDialogView {
         let tokens = &self.tokens;
         let theme = tokens.ui;
         let mut options = radio_group(tokens)
+            .when(self.issue.is_some(), |group| group.grid_cols(1))
             .w_full()
             .gap(px(8.0))
             .text_align(gpui::TextAlign::Left);
         let cancel_index = self.actions.len() - 1;
-        for (index, action) in self.actions.iter().take(cancel_index).enumerate() {
+        let count = cancel_index;
+        for (index, action) in self.actions.iter().take(count).enumerate() {
+            let issue = self.issue.as_ref().filter(|i| i.index == index);
+            let disabled = issue.is_some();
             let selected = self.selected == index;
             let row = div()
                 .w_full()
@@ -142,7 +281,7 @@ impl Render for ChoiceDialogView {
                 .py(px(11.0))
                 .rounded(px(tokens.radii.md))
                 .border_1()
-                .cursor_pointer()
+                .when(!disabled, |row| row.cursor_pointer())
                 .when(selected, |row| {
                     row.bg(rgba((theme.accent << 8) | 0x1a))
                         .border_color(rgba((theme.accent << 8) | 0x80))
@@ -150,14 +289,17 @@ impl Render for ChoiceDialogView {
                 .when(!selected, |row| {
                     row.bg(rgba((theme.bg_panel << 8) | 0x2e))
                         .border_color(rgba((theme.border << 8) | 0x66))
-                        .hover(move |row| {
-                            row.bg(rgb(theme.bg_hover)).border_color(rgb(theme.border))
+                        .when(!disabled, |row| {
+                            row.hover(move |row| {
+                                row.bg(rgb(theme.bg_hover)).border_color(rgb(theme.border))
+                            })
                         })
                 })
-                .child(radio_group_item(tokens, selected, false).flex_none())
+                .child(radio_group_item(tokens, selected, disabled).flex_none())
                 .child(
                     div()
-                        .flex_1()
+                        .when(!disabled, |label| label.flex_1())
+                        .when(disabled, |label| label.flex_none().opacity(0.5))
                         .min_w_0()
                         .text_size(px(tokens.metrics.ui_text_sm))
                         .line_height(px(tokens.metrics.ui_text_sm * 1.35))
@@ -168,7 +310,10 @@ impl Render for ChoiceDialogView {
                         })
                         .when(!selected, |label| label.text_color(rgb(theme.text)))
                         .child(action.label().clone()),
-                );
+                )
+                .when_some(issue, |row, issue| {
+                    row.child(self.issue_controls(issue, cx))
+                });
             options = options.child(
                 button_focus_visible(
                     tokens,
@@ -180,6 +325,9 @@ impl Render for ChoiceDialogView {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
+                        if this.issue.as_ref().is_some_and(|i| i.index == index) {
+                            return;
+                        }
                         this.selected = index;
                         this.focused_control = ChoiceFocus::Options;
                         this.keyboard_focus = false;
@@ -188,6 +336,19 @@ impl Render for ChoiceDialogView {
                     }),
                 ),
             );
+            if self.expanded
+                && let Some(details) = issue.and_then(|i| i.details.as_ref())
+            {
+                options = options.child(
+                    div()
+                        .debug_selector(|| "choice-issue-details".into())
+                        .w_full()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .text_color(rgb(theme.text_muted))
+                        .child(details.text.clone()),
+                );
+            }
         }
         // Compact unified card layout avoids the fragmented three-band divider look
         // when description is absent on short two-choice prompts.
@@ -322,46 +483,55 @@ impl Render for ChoiceDialogView {
                     let previous = this.selected;
                     match event.keystroke.key.as_str() {
                         "escape" => cx.emit(PromptResponse(cancel_index)),
-                        "enter" => cx.emit(PromptResponse(
-                            if this.focused_control == ChoiceFocus::Cancel {
-                                cancel_index
-                            } else {
-                                this.selected
-                            },
-                        )),
-                        "space" | " " if this.focused_control != ChoiceFocus::Options => {
-                            cx.emit(PromptResponse(
-                                if this.focused_control == ChoiceFocus::Cancel {
-                                    cancel_index
-                                } else {
-                                    this.selected
-                                },
-                            ));
+                        "enter" | "space" | " "
+                            if event.keystroke.key == "enter"
+                                || this.focused_control != ChoiceFocus::Options =>
+                        {
+                            match this.focused_control {
+                                ChoiceFocus::Idle => {}
+                                ChoiceFocus::Details => this.expanded = !this.expanded,
+                                ChoiceFocus::Cancel => cx.emit(PromptResponse(cancel_index)),
+                                _ => cx.emit(PromptResponse(this.selected)),
+                            }
                         }
                         "tab" => {
-                            this.focused_control =
-                                match (this.focused_control, event.keystroke.modifiers.shift) {
-                                    (ChoiceFocus::Options, false)
-                                    | (ChoiceFocus::Confirm, true) => ChoiceFocus::Cancel,
-                                    (ChoiceFocus::Cancel, false) | (ChoiceFocus::Options, true) => {
-                                        ChoiceFocus::Confirm
-                                    }
-                                    _ => ChoiceFocus::Options,
-                                }
+                            let controls = this.controls();
+                            let current = controls
+                                .iter()
+                                .position(|c| *c == this.focused_control)
+                                .unwrap_or(0);
+                            let step = if event.keystroke.modifiers.shift {
+                                controls.len() - 1
+                            } else {
+                                1
+                            };
+                            this.focused_control = controls[(current + step) % controls.len()];
                         }
-                        "down" | "right"
-                            if this.focused_control == ChoiceFocus::Options && cancel_index > 0 =>
+                        key if matches!(
+                            this.focused_control,
+                            ChoiceFocus::Options | ChoiceFocus::Idle
+                        ) && count > 0 =>
                         {
-                            this.selected = (this.selected + 1) % cancel_index
-                        }
-                        "up" | "left"
-                            if this.focused_control == ChoiceFocus::Options && cancel_index > 0 =>
-                        {
-                            this.selected = (this.selected + cancel_index - 1) % cancel_index
-                        }
-                        "home" if this.focused_control == ChoiceFocus::Options => this.selected = 0,
-                        "end" if this.focused_control == ChoiceFocus::Options => {
-                            this.selected = cancel_index.saturating_sub(1)
+                            let mut enabled = (0..count).filter(|&index| {
+                                !this.issue.as_ref().is_some_and(|i| i.index == index)
+                            });
+                            let next = match key {
+                                "down" | "right" => enabled
+                                    .clone()
+                                    .find(|&i| i > previous)
+                                    .or_else(|| enabled.next()),
+                                "up" | "left" => enabled
+                                    .clone()
+                                    .rfind(|&i| i < previous)
+                                    .or_else(|| enabled.next_back()),
+                                "home" => enabled.next(),
+                                "end" => enabled.next_back(),
+                                _ => None,
+                            };
+                            if let Some(next) = next {
+                                this.selected = next;
+                                this.focused_control = ChoiceFocus::Options;
+                            }
                         }
                         _ => {}
                     }
@@ -388,6 +558,111 @@ impl Render for ChoiceDialogView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    async fn disabled_access_keeps_sftp_available_and_details_accessible(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let window: gpui::AnyWindowHandle = cx.add_window(|_, _| gpui::EmptyView).into();
+        let issue = || ChoiceIssue {
+            index: 1,
+            message: "SSH 通道探测失败".into(),
+            details: Some(ChoiceDetails {
+                text: "Timeout".into(),
+                expand: "查看详情".into(),
+                collapse: "收起详情".into(),
+            }),
+        };
+        let show = |initial, cx: &mut gpui::TestAppContext| {
+            window
+                .update(cx, |_, window, cx| {
+                    let response = choice_dialog_with_issue(
+                        oxideterm_theme::default_tokens(),
+                        ChoiceDialog {
+                            title: "Access".into(),
+                            description: None,
+                            choices: vec!["SFTP".into(), "SSH".into()],
+                            cancel: "Cancel".into(),
+                            confirm: "Select".into(),
+                        },
+                        initial,
+                        window,
+                        cx,
+                    );
+                    window.draw(cx).clear(cx);
+                    response
+                })
+                .unwrap()
+        };
+        let (access, _) = show(Some(issue()), cx);
+        cx.simulate_keystrokes(window, "down enter");
+        assert_eq!(access.await, Some(0));
+        let (access, dialog) = show(None, cx);
+        cx.simulate_keystrokes(window, "down");
+        cx.update(|cx| dialog.set_issue(Some(issue()), cx));
+        cx.simulate_keystrokes(window, "enter");
+        assert_eq!(access.await, Some(0));
+        let (access, dialog) = show(Some(issue()), cx);
+        let mut view = gpui::VisualTestContext::from_window(window, cx);
+        let row = view.debug_bounds("choice-option-1").unwrap();
+        let message = view.debug_bounds("choice-issue-message").unwrap();
+        let details = view.debug_bounds("choice-details").unwrap();
+        assert!(message.right() <= details.left());
+        for child in [message, details] {
+            assert!(child.left() >= row.left() && child.right() <= row.right());
+            assert!(child.top() <= row.center().y && child.bottom() >= row.center().y);
+        }
+        assert!(view.debug_bounds("choice-issue-details").is_none());
+        cx.simulate_keystrokes(window, "tab enter");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("choice-issue-details").is_some());
+        view.update(|window, cx| {
+            assert!(window.has_pending_prompt());
+            dialog.set_issue(
+                Some(ChoiceIssue {
+                    index: 1,
+                    message: "正在探测 SSH 通道…".into(),
+                    details: None,
+                }),
+                cx,
+            );
+            window.draw(cx).clear(cx);
+        });
+        assert!(view.debug_bounds("choice-issue-details").is_none());
+        assert!(view.debug_bounds("choice-details").is_none());
+        cx.simulate_keystrokes(window, "enter");
+        view.update(|window, cx| {
+            assert!(window.has_pending_prompt());
+            let mut long = issue();
+            long.message = "The remote command channel could not be established before the connection timed out.".into();
+            dialog.set_issue(Some(long), cx);
+            window.draw(cx).clear(cx);
+        });
+        let wrapped = view.debug_bounds("choice-option-1").unwrap();
+        assert_eq!(wrapped.size.width, row.size.width);
+        assert!(wrapped.size.height > row.size.height);
+        assert!(
+            view.debug_bounds("choice-issue-message")
+                .unwrap()
+                .size
+                .height
+                > message.size.height
+        );
+        for id in ["choice-issue-message", "choice-details"] {
+            let child = view.debug_bounds(id).unwrap();
+            assert!(
+                child.left() >= wrapped.left() && child.right() <= wrapped.right(),
+                "{id}"
+            );
+            assert!(
+                child.top() >= wrapped.top() && child.bottom() <= wrapped.bottom(),
+                "{id}"
+            );
+        }
+        cx.update(|cx| dialog.set_issue(None, cx));
+        cx.simulate_keystrokes(window, "down enter");
+        assert_eq!(access.await, Some(1));
+    }
 
     #[gpui::test]
     async fn public_mcp_account_choice_preserves_other_prompts_and_cancels_its_own(

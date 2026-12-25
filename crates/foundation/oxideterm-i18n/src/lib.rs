@@ -216,6 +216,17 @@ impl I18n {
         }
         message
     }
+
+    /// Keep the settings path in both SSH probe views in sync with the connection editor.
+    pub fn ssh_login_actions_hint(&self, configured: bool) -> String {
+        self.t(if configured {
+            "profiler.probe.check_login_actions"
+        } else {
+            "profiler.probe.add_login_actions"
+        })
+        .replace("{{edit}}", &self.t("sessionManager.edit_properties.title"))
+        .replace("{{actions}}", &self.t("ssh.login_actions.title"))
+    }
 }
 
 impl Default for I18n {

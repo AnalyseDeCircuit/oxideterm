@@ -132,10 +132,9 @@ impl WorkspaceRuntimeEntity {
                 ) {
                     return None;
                 }
-                let restore = self
-                    .node_transport_attempts
-                    .get_mut(&node_id)
-                    .and_then(|attempt| attempt.discovery_restore.take());
+                let attempt = self.node_transport_attempts.get_mut(&node_id)?;
+                let interactive_proxy_step = attempt.interactive_proxy_step;
+                let restore = attempt.discovery_restore.take();
                 let binding = self
                     .node_router
                     .bind_established_connection(&node_id, &connection_id);
@@ -175,6 +174,12 @@ impl WorkspaceRuntimeEntity {
                             self.node_router.lease_connection_handoff(&connection_id);
                     }
                 }
+                // A queued terminal has not acquired its registry consumer yet. Preserve its
+                // first login output; transport-only ancestors need no command session.
+                let mut terminal_pending = self
+                    .pending_ssh_terminal_opens
+                    .iter()
+                    .any(|request| request.node_id == node_id);
                 if let Some(snapshot) = restore {
                     if let Some(origin) =
                         self.node_router.runtime_store().discovery_origin(&node_id)
@@ -189,6 +194,7 @@ impl WorkspaceRuntimeEntity {
                     if snapshot.old_terminal_session_ids.is_empty()
                         && snapshot.terminal_sessions_by_node.is_empty()
                     {
+                        terminal_pending = true;
                         self.queue_ssh_terminal_open(
                             PendingSshTerminalOpen {
                                 origin: TerminalLaunchOrigin::Other,
@@ -222,6 +228,17 @@ impl WorkspaceRuntimeEntity {
                     let _ = self
                         .reconnect_orchestrator
                         .advance(&node_id.0, ReconnectPhase::AwaitTerminal);
+                }
+                let intermediate = self
+                    .connection_chain_position(&node_id)
+                    .is_some_and(|(index, len)| index + 1 < len);
+                if !intermediate
+                    && !interactive_proxy_step
+                    && !terminal_pending
+                    && (!reconnecting || self.reconnect_terminal_session_ids(&node_id).is_empty())
+                {
+                    self.ssh_registry
+                        .ensure_remote_env_detection(&connection_id);
                 }
                 Some(ReconnectRuntimeEffect::NodeConnected {
                     node_id,
@@ -480,6 +497,9 @@ impl WorkspaceRuntimeEntity {
             self.node_event_generations.insert(node_id, generation);
         }
         match event {
+            NodeStateEvent::CommandChannelChanged { connection_id } => {
+                Some(NodeRuntimeEffect::CommandChannelChanged { connection_id })
+            }
             NodeStateEvent::RemoteEnvironmentReady { connection_id } => {
                 Some(NodeRuntimeEffect::RemoteEnvironmentReady { connection_id })
             }

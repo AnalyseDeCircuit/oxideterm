@@ -60,6 +60,7 @@ impl HostToolsEntity {
                     .child(status),
             )
             .child(self.render_host_gpu_list(
+                selected_id,
                 devices,
                 snapshot.cloned(),
                 tokens,
@@ -72,6 +73,7 @@ impl HostToolsEntity {
 
     fn render_host_gpu_list(
         &self,
+        id: &str,
         devices: Vec<GpuDevice>,
         snapshot: Option<GpuSnapshot>,
         tokens: &ThemeTokens,
@@ -116,17 +118,33 @@ impl HostToolsEntity {
                     cx,
                 );
             }
-            GpuSnapshotStatus::Error(message) => {
-                let error = i18n
-                    .t("sidebar.host_gpu.error")
-                    .replace("{{error}}", message);
-                return host_tools_center_state(
-                    "lucide/alert-triangle.svg",
-                    MONITOR_RED,
-                    error,
-                    selectable_text,
-                    cx,
-                );
+            GpuSnapshotStatus::Error(_) => {
+                let message = i18n.t("sidebar.host_gpu.error");
+                if devices.is_empty() {
+                    return self.render_inventory_failure(
+                        id,
+                        message,
+                        tokens,
+                        i18n,
+                        selectable_text,
+                        cx,
+                    );
+                }
+                return div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(self.render_inline_failure(
+                        id,
+                        message,
+                        tokens,
+                        i18n,
+                        selectable_text,
+                        cx,
+                    ))
+                    .child(self.render_gpu_device_list(devices, snapshot, tokens, i18n, cx))
+                    .into_any_element();
             }
             GpuSnapshotStatus::Unknown if devices.is_empty() => {
                 return host_tools_center_state(

@@ -87,7 +87,9 @@ fn snapshot_timer_tracks_visibility_tool_and_monitoring(cx: &mut TestAppContext)
         host.select_connection("alpha".into(), None, cx);
         apply(host, 0, cx);
         assert!(host.snapshot_poll_task.is_none());
+        assert_eq!(host.snapshot_idle_timeout(Logs), Duration::from_secs(30));
         apply(host, 5, cx);
+        assert_eq!(host.snapshot_idle_timeout(Logs), Duration::from_secs(15));
         assert_eq!(
             host.snapshot_poll_key,
             Some((Logs, "alpha".into(), 5, true))
@@ -99,6 +101,7 @@ fn snapshot_timer_tracks_visibility_tool_and_monitoring(cx: &mut TestAppContext)
     entity.update(cx, |host, cx| {
         assert_eq!(host.test_snapshot_dispatches.as_deref(), Some(&[Logs][..]));
         host.set_window_active(false, cx);
+        assert_eq!(host.snapshot_idle_timeout(Logs), Duration::from_secs(45));
         host.select_connection("beta".into(), None, cx);
         assert_eq!(
             host.snapshot_poll_key,
@@ -156,7 +159,7 @@ fn log_request() -> HostLogSnapshotRequest {
 }
 
 #[gpui::test]
-fn failed_log_deliveries_park_polling_until_explicit_reprobe(cx: &mut TestAppContext) {
+fn failed_log_deliveries_park_polling_until_explicit_retry(cx: &mut TestAppContext) {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let (tx, rx) = tokio::sync::mpsc::channel(1);
     let entity = cx.new(|cx| HostToolsEntity::new(tx, rx, SshConnectionRegistry::default(), cx));
@@ -292,6 +295,7 @@ fn switching_away_and_back_rejects_an_identical_old_log_reply(cx: &mut TestAppCo
         assert!(host.host_logs.snapshot_in_flight);
         assert!(host.host_logs.snapshot.is_none());
         assert_eq!(host.refresh_state().failures, 0);
+        assert!(host.page_failure.is_none());
     });
 }
 
@@ -450,6 +454,96 @@ fn wait_for_counter(counter: &AtomicUsize, expected: usize) {
 }
 
 #[gpui::test]
+fn single_channel_is_excluded_while_shared_monitor_and_process_refresh_still_work(
+    cx: &mut TestAppContext,
+) {
+    use oxideterm_connection_monitor::SamplingTarget;
+
+    // Keep the worker parked so the manual reservation remains observable.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let registry = SshConnectionRegistry::default();
+    let terminal = registry.acquire(
+        SshConfig {
+            ssh_channel_strategy: serde_json::from_str(r#""dedicated_per_consumer""#).unwrap(),
+            ..Default::default()
+        },
+        ConnectionConsumer::Terminal("foreground".into()),
+    );
+    let shared = registry.acquire(
+        SshConfig {
+            host: "shared.example".into(),
+            ..Default::default()
+        },
+        ConnectionConsumer::NodeRouter("shared".into()),
+    );
+    for handle in [&terminal, &shared] {
+        handle.set_physical(Arc::new("transport"));
+        registry
+            .mark_state(
+                handle.connection_id(),
+                oxideterm_ssh::ConnectionState::Active,
+            )
+            .unwrap();
+        handle.set_remote_env(RemoteEnvInfo {
+            os_type: "Linux".into(),
+            ..RemoteEnvInfo::unknown()
+        });
+    }
+    let id = shared.connection_id();
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    let entity = cx.new(|cx| HostToolsEntity::new(tx, rx, registry, cx));
+    entity.update(cx, |host, cx| {
+        host.visibility = HostToolsVisibility::VisibleSidebar;
+        host.set_messages(HostToolsMessages::default());
+        let connections = host.monitor_connections();
+        assert_eq!(
+            connections
+                .iter()
+                .map(|row| row.connection_id.as_str())
+                .collect::<Vec<_>>(),
+            [id, LOCAL_HOST_CONNECTION_ID]
+        );
+        assert!(host.host_command_target(terminal.connection_id()).is_none());
+        let HostBackend::Desktop(desktop) = &host.backend else {
+            unreachable!()
+        };
+        assert!(
+            host.desktop_sampler(desktop, terminal.connection_id(), &host.sampler_report)
+                .is_none()
+        );
+        host.select_connection(id.into(), None, cx);
+        for (tool, target) in [
+            (ContextSidebarTool::Monitor, SamplingTarget::Monitor),
+            (ContextSidebarTool::Processes, SamplingTarget::Processes),
+        ] {
+            host.active_tool = tool;
+            host.profiler_registry.start_with_sampler_on_config(
+                id,
+                Arc::new(VisibilityCountingSampler {
+                    shell_open_count: Default::default(),
+                    shell_close_count: Default::default(),
+                }),
+                "Linux",
+                host.effective_sampling_config(),
+                None,
+                runtime.handle().clone(),
+            );
+            assert!(
+                !host.profiler_registry.sampling_status(id, target).in_flight,
+                "{tool:?}"
+            );
+            host.refresh_current_tool(false, cx);
+            assert!(
+                host.profiler_registry.sampling_status(id, target).in_flight,
+                "{tool:?}"
+            );
+        }
+    });
+}
+
+#[gpui::test]
 fn visibility_preserves_only_monitor_metrics_across_window_occlusion(cx: &mut TestAppContext) {
     use HostToolsVisibility::{Hidden, OccludedSidebar, VisibleSidebar};
     use oxideterm_connection_monitor::{ProfilerUpdate, parse_top_processes};
@@ -541,6 +635,13 @@ fn visibility_preserves_only_monitor_metrics_across_window_occlusion(cx: &mut Te
         show(host, occluded, cx);
         handle.set_physical(Arc::new("replacement transport"));
         show(host, VisibleSidebar, cx);
+        assert_eq!(host.monitor_current(id), (None, ProfilerState::Stopped));
+        assert!(host.monitor_trend_history(id).is_empty());
+        handle.set_remote_env(RemoteEnvInfo {
+            os_type: "Linux".into(),
+            ..RemoteEnvInfo::unknown()
+        });
+        host.command_channels_changed(id, cx);
         assert_eq!(host.monitor_current(id), (None, ProfilerState::Running));
         assert!(host.monitor_trend_history(id).is_empty());
         record(9000, 40.0, 400);
@@ -679,11 +780,7 @@ fn visibility_stops_page_samplers_but_keeps_reliable_actions_and_node_owner(
                 unreachable!("sampling must not prompt")
             }
         }
-        entity.set_ssh_consumer_context(
-            router.clone(),
-            Arc::new(NoPrompts),
-            Arc::new(|_| unreachable!("sampling must not request keys")),
-        );
+        entity.set_ssh_consumer_context(router.clone(), Arc::new(NoPrompts));
         // An explicit request is not a page refresh. Neither the hidden sidebar
         // nor a different selected host/provider may redirect it.
         entity.visibility = HostToolsVisibility::Hidden;
@@ -703,13 +800,13 @@ fn visibility_stops_page_samplers_but_keeps_reliable_actions_and_node_owner(
         entity.test_snapshot_dispatches = Some(Vec::new());
         entity.messages = Some(HostToolsMessages {
             service_connection_missing: "Service connection missing".to_string(),
-            service_action_failed: "Service action failed".to_string(),
-            log_unknown_error: "Log capture failed".to_string(),
-            port_unknown_error: "Port capture failed".to_string(),
-            filesystem_unknown_error: "Filesystem capture failed".to_string(),
-            package_unknown_error: "Package capture failed".to_string(),
-            schedule_unknown_error: "Schedule capture failed".to_string(),
-            tmux_unknown_error: "tmux capture failed".to_string(),
+            service_load_failed: "Service action failed".to_string(),
+            log_load_failed: "Log capture failed".to_string(),
+            port_load_failed: "Port capture failed".to_string(),
+            filesystem_load_failed: "Filesystem capture failed".to_string(),
+            package_load_failed: "Package capture failed".to_string(),
+            schedule_load_failed: "Schedule capture failed".to_string(),
+            tmux_load_failed: "tmux capture failed".to_string(),
             tmux_unavailable: "tmux unavailable".to_string(),
             local_connection_label: "This machine".to_string(),
             ..HostToolsMessages::default()
@@ -889,7 +986,11 @@ fn visibility_stops_page_samplers_but_keeps_reliable_actions_and_node_owner(
         let HostBackend::Desktop(host) = &entity.backend else {
             unreachable!()
         };
-        assert!(entity.desktop_sampler(host, &connection_id).is_none());
+        assert!(
+            entity
+                .desktop_sampler(host, &connection_id, &Default::default())
+                .is_none()
+        );
         assert!(
             !entity
                 .monitor_connections()
@@ -1092,13 +1193,16 @@ fn service_snapshot_actions_and_logs_are_entity_owned_and_redacted(cx: &mut Test
         failure_fallback: "Service capture failed".to_string(),
     };
     let logs_request = HostServiceLogsRequest {
+        generation: 1,
         connection_id: "connection-1".to_string(),
         service_id: "ssh.service".to_string(),
         description: "SSH".to_string(),
         failure_fallback: "Service logs failed".to_string(),
         empty_fallback: "No service logs".to_string(),
     };
-    let sender = entity.update(cx, |entity, _cx| {
+    let sender = entity.update(cx, |entity, cx| {
+        entity.select_tool(ContextSidebarTool::Services, cx);
+        entity.select_connection(snapshot_request.connection_id.clone(), None, cx);
         entity.host_services.snapshot_running = Some(snapshot_request.clone());
         entity.host_services.snapshot_in_flight = true;
         entity.host_services.logs_dialog = Some(HostServiceLogsDialog {
@@ -1124,18 +1228,40 @@ fn service_snapshot_actions_and_logs_are_entity_owned_and_redacted(cx: &mut Test
             },
         ))
         .unwrap();
+    let mut details = SnapshotDetails::default();
+    details.record_status(Some(Some(9)));
     sender
-        .send(super::delivery::HostToolsReliableDelivery::ServiceLogs(
-            HostServiceLogsDelivery {
+        .send_observed(
+            details,
+            super::delivery::HostToolsReliableDelivery::ServiceLogs(HostServiceLogsDelivery {
+                request: HostServiceLogsRequest {
+                    generation: 0,
+                    ..logs_request.clone()
+                },
+                result: Err(()),
+            }),
+        )
+        .unwrap();
+    cx.run_until_parked();
+    entity.read_with(cx, |host, _| {
+        assert!(host.host_services.logs_dialog.as_ref().unwrap().loading);
+        assert!(host.dialog_failure.is_none());
+    });
+    let mut details = SnapshotDetails::default();
+    details.record_status(Some(Some(7)));
+    sender
+        .send_observed(
+            details,
+            super::delivery::HostToolsReliableDelivery::ServiceLogs(HostServiceLogsDelivery {
                 request: logs_request,
                 result: Ok(SshCommandOutput {
                     stdout: secret_marker.to_string(),
                     stderr: secret_marker.to_string(),
-                    exit_code: Some(1),
+                    exit_code: Some(7),
                     truncated: false,
                 }),
-            },
-        ))
+            }),
+        )
         .unwrap();
     cx.run_until_parked();
 
@@ -1154,8 +1280,21 @@ fn service_snapshot_actions_and_logs_are_entity_owned_and_redacted(cx: &mut Test
         assert!(dialog.output.is_none());
         assert_eq!(dialog.error.as_deref(), Some("Service logs failed"));
         assert!(!dialog.error.as_deref().unwrap().contains(secret_marker));
+        let i18n = I18n::new(oxideterm_i18n::Locale::En);
+        assert_eq!(
+            entity.dialog_failure.as_ref().unwrap().description(&i18n),
+            "Running the query · Command exited with code 7"
+        );
+        assert_eq!(
+            entity.page_failure.as_ref().unwrap().1.description(&i18n),
+            "Running the query · Command exited with code 1"
+        );
     });
     assert!(events.try_recv().is_err());
+    entity.update(cx, |entity, cx| {
+        entity.dismiss_service_logs_dialog(cx);
+        assert!(entity.dialog_failure.is_none());
+    });
 
     let action_request = HostServiceActionRequest {
         connection_id: "connection-1".to_string(),
@@ -1168,13 +1307,13 @@ fn service_snapshot_actions_and_logs_are_entity_owned_and_redacted(cx: &mut Test
         entity.lifecycle_runtime = Some(runtime.handle().clone());
         entity.messages = Some(HostToolsMessages {
             service_connection_missing: "Service connection missing".to_string(),
-            service_action_failed: "Service capture failed".to_string(),
-            log_unknown_error: "Log capture failed".to_string(),
-            port_unknown_error: "Port capture failed".to_string(),
-            filesystem_unknown_error: "Filesystem capture failed".to_string(),
-            package_unknown_error: "Package capture failed".to_string(),
-            schedule_unknown_error: "Schedule capture failed".to_string(),
-            tmux_unknown_error: "tmux capture failed".to_string(),
+            service_load_failed: "Service capture failed".to_string(),
+            log_load_failed: "Log capture failed".to_string(),
+            port_load_failed: "Port capture failed".to_string(),
+            filesystem_load_failed: "Filesystem capture failed".to_string(),
+            package_load_failed: "Package capture failed".to_string(),
+            schedule_load_failed: "Schedule capture failed".to_string(),
+            tmux_load_failed: "tmux capture failed".to_string(),
             tmux_unavailable: "tmux unavailable".to_string(),
             local_connection_label: "This machine".to_string(),
             ..HostToolsMessages::default()
@@ -1193,14 +1332,47 @@ fn service_snapshot_actions_and_logs_are_entity_owned_and_redacted(cx: &mut Test
         entity.reliable_delivery_tx.clone()
     });
 
+    let disconnected = SshConnectionRegistry::default().acquire(
+        SshConfig::default(),
+        ConnectionConsumer::NodeRouter("service".into()),
+    );
+    let capture = |target| {
+        runtime.block_on(
+            PendingHostCapture {
+                target: Arc::new(target),
+                audit: None,
+            }
+            .capture_action("exit 7", Duration::from_secs(5), 1024),
+        )
+    };
+    let (result, details) = capture(HostCommandTarget::Ssh(disconnected));
     sender
-        .send(super::delivery::HostToolsReliableDelivery::ServiceAction(
-            HostServiceActionDelivery {
+        .send_observed(
+            details,
+            super::delivery::HostToolsReliableDelivery::ServiceAction(HostServiceActionDelivery {
                 request: action_request.clone(),
-                // Worker output is intentionally reduced to this boolean.
-                result: Ok(false),
-            },
-        ))
+                result,
+            }),
+        )
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        events.try_recv().unwrap(),
+        HostToolsEvent::ShowNotice(HostToolsNotice::ServiceActionFailed)
+    );
+    entity.update(cx, |host, _| {
+        assert!(host.host_services.action_running.is_none());
+        host.host_services.action_running = Some(action_request.clone());
+    });
+    let (result, details) = capture(HostCommandTarget::Local);
+    sender
+        .send_observed(
+            details,
+            super::delivery::HostToolsReliableDelivery::ServiceAction(HostServiceActionDelivery {
+                request: action_request.clone(),
+                result,
+            }),
+        )
         .unwrap();
     cx.run_until_parked();
 
@@ -1227,7 +1399,7 @@ fn service_snapshot_actions_and_logs_are_entity_owned_and_redacted(cx: &mut Test
         host.finish_host_service_action(
             HostServiceActionDelivery {
                 request: action_request,
-                result: Err(()),
+                result: Err(oxideterm_ssh::SshTransportError::CommandOutcomeUnknown.into()),
             },
             cx,
         );
@@ -1387,7 +1559,9 @@ fn mux_capture_failures_are_redacted_and_stale_deliveries_are_ignored(cx: &mut T
         feedback: HostSnapshotFeedback::Silent,
         generation: 3,
     };
-    let sender = entity.update(cx, |entity, _cx| {
+    let sender = entity.update(cx, |entity, cx| {
+        entity.select_tool(ContextSidebarTool::Tmux, cx);
+        entity.select_connection("connection-1".into(), None, cx);
         entity.host_tmux.mux.provider = Some(Multiplexer::Herdr);
         entity.host_tmux.mux.host = "connection-1".to_string();
         entity.host_tmux.mux.snapshot_running = Some(current.clone());
@@ -1419,6 +1593,32 @@ fn mux_capture_failures_are_redacted_and_stale_deliveries_are_ignored(cx: &mut T
         );
     });
     assert!(events.try_recv().is_err());
+
+    // An exit status of zero cannot turn an unexpected gateway response into a list.
+    entity.update(cx, |host, _| {
+        host.host_tmux.mux.snapshot_running = Some(current.clone());
+    });
+    sender
+        .send(super::delivery::HostToolsReliableDelivery::MuxSnapshot(
+            MuxSnapshotDelivery {
+                request: current.clone(),
+                result: Ok(SshCommandOutput {
+                    stdout: secret_marker.into(),
+                    stderr: String::new(),
+                    exit_code: Some(0),
+                    truncated: false,
+                }),
+            },
+        ))
+        .unwrap();
+    cx.run_until_parked();
+    entity.read_with(cx, |host, _| {
+        let i18n = I18n::new(oxideterm_i18n::Locale::En);
+        assert_eq!(
+            host.page_failure.as_ref().unwrap().1.description(&i18n),
+            "Parsing the result · Unrecognized output"
+        );
+    });
 
     // A capture that started before the panel moved on answers for a list
     // nobody waits for: same provider, same connection, same feedback, only
@@ -1749,7 +1949,9 @@ fn mux_read_delivery_requires_its_own_capture(cx: &mut TestAppContext) {
         target_label: "omp".to_string(),
         generation: 7,
     };
-    let sender = entity.update(cx, |entity, _cx| {
+    let sender = entity.update(cx, |entity, cx| {
+        entity.select_tool(ContextSidebarTool::Tmux, cx);
+        entity.select_connection(current.connection_id.clone(), None, cx);
         entity.host_tmux.mux.read = Some(MuxReadDialog {
             request: current.clone(),
             output: None,
@@ -1791,6 +1993,31 @@ fn mux_read_delivery_requires_its_own_capture(cx: &mut TestAppContext) {
         );
         assert!(dialog.output.is_none());
         assert!(!dialog.failed);
+    });
+    sender
+        .send(super::delivery::HostToolsReliableDelivery::MuxRead(
+            MuxReadDelivery {
+                request: current,
+                result: Ok(SshCommandOutput {
+                    stdout: secret_marker.into(),
+                    stderr: String::new(),
+                    exit_code: Some(0),
+                    truncated: true,
+                }),
+            },
+        ))
+        .unwrap();
+    cx.run_until_parked();
+    entity.read_with(cx, |host, _| {
+        let dialog = host.host_tmux.mux.read.as_ref().unwrap();
+        assert!(dialog.failed && dialog.output.is_none());
+        assert_eq!(
+            host.dialog_failure
+                .as_ref()
+                .unwrap()
+                .description(&I18n::new(oxideterm_i18n::Locale::En)),
+            "Parsing the result · Output limit exceeded"
+        );
     });
     assert!(events.try_recv().is_err());
 }
@@ -1849,12 +2076,10 @@ fn log_snapshot_delivery_is_entity_owned_and_redacted(cx: &mut TestAppContext) {
         );
         assert!(!format!("{:?}", snapshot.status).contains(secret_marker));
     });
-    let notice = events.try_recv().unwrap();
-    assert_eq!(
-        notice,
-        HostToolsEvent::ShowNotice(HostToolsNotice::LogSnapshotFailed)
+    assert!(
+        events.try_recv().is_err(),
+        "the failed log list already displays the error, including on manual refresh"
     );
-    assert!(!format!("{notice:?}").contains(secret_marker));
 }
 
 #[gpui::test]
@@ -1870,6 +2095,7 @@ fn schedule_logs_and_actions_are_entity_owned_and_redacted(cx: &mut TestAppConte
     });
     let mut events = cx.events(&entity);
     let logs_request = HostScheduleLogsRequest {
+        generation: 1,
         connection_id: "connection-1".to_string(),
         task_id: "backup.timer".to_string(),
         task_name: "Backup".to_string(),
@@ -2159,9 +2385,88 @@ fn disabling_containers_retires_a_running_text_capture_dialog(cx: &mut TestAppCo
         let dialog = entity.host_container.text_dialog.as_ref().unwrap();
         assert!(dialog.loading);
         assert!(dialog.output.is_none());
-        assert!(entity.host_container.text_dialog_running.is_some());
-        assert!(entity.host_container.text_dialog_running_generation.is_some());
+        let replaced = entity.host_container.text_dialog_running.clone().unwrap();
         entity.dismiss_container_text_dialog(cx);
+        entity.open_container_text_capture(
+            oxideterm_connection_monitor::container::ContainerCapture::SystemDf,
+            "Disk usage".into(),
+            cx,
+        );
+        entity.finish_host_container_capture(
+            HostContainerCaptureDelivery { request: replaced, result: Err(()) }, cx,
+        );
+        assert!(entity.container_text_dialog().unwrap().loading);
+        let mut request = entity.host_container.text_dialog_running.clone().unwrap();
+        request.failure_fallback = "Cannot read container details".into();
+        assert!(entity.host_container.text_dialog_running_generation.is_some());
+        entity.finish_host_container_capture(
+            HostContainerCaptureDelivery {
+                request,
+                result: Ok(SshCommandOutput {
+                    stdout: String::new(),
+                    stderr: "docker: token=synthetic".into(),
+                    exit_code: Some(1),
+                    truncated: false,
+                }),
+            },
+            cx,
+        );
+        let dialog = entity.container_text_dialog().unwrap();
+        assert_eq!(dialog.error.as_deref(), Some("Cannot read container details"));
+        entity.dismiss_container_text_dialog(cx);
+    });
+}
+
+#[gpui::test]
+fn paused_container_snapshot_keeps_diagnostics_until_cancelled(cx: &mut TestAppContext) {
+    use crate::delivery::HostToolsReliableDelivery;
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    let entity = cx.new(|cx| HostToolsEntity::new(tx, rx, SshConnectionRegistry::default(), cx));
+    entity.update(cx, |host, cx| {
+        host.select_tool(ContextSidebarTool::Container, cx);
+        host.select_connection("alpha".into(), None, cx);
+        let discovery = oxideterm_connection_monitor::container::parse_discovery(
+            "===CONTAINER_DISCOVER===\nINST\tDOCKER\tCLI\t\t28.0.1\t0\n===CONTAINER_DISCOVER_END===",
+        );
+        let instance = discovery.instances[0].clone();
+        host.host_container.discovery_connection_id = Some("alpha".into());
+        host.host_container.discovery = Some(discovery);
+        host.host_container.selected_instance_id = Some(instance.id());
+        let mut details = SnapshotDetails::default();
+        details.ssh.channel = Some(oxideterm_ssh::SshCommandChannel::PtyShell);
+        host.reliable_delivery_tx
+            .send_observed(
+                details,
+                HostToolsReliableDelivery::ContainerCapture(HostContainerCaptureDelivery {
+                    request: HostContainerCaptureRequest {
+                        connection_id: "alpha".into(),
+                        instance_id: Some(instance.id()),
+                        kind: HostContainerCaptureKind::Snapshot(instance),
+                        feedback: HostSnapshotFeedback::Silent,
+                        capture_epoch: host.host_container.capture_epoch,
+                        discovery_generation: host.host_container.discovery_generation,
+                        failure_fallback: "failed".into(),
+                    },
+                    result: Ok(SshCommandOutput {
+                        stdout: "incomplete inventory".into(),
+                        stderr: String::new(),
+                        exit_code: Some(0),
+                        truncated: false,
+                    }),
+                }),
+            )
+            .unwrap();
+    });
+    cx.run_until_parked();
+    entity.update(cx, |host, cx| {
+        host.pause_page_reads(cx);
+        let i18n = I18n::new(oxideterm_i18n::Locale::En);
+        assert_eq!(
+            host.page_failure.as_ref().unwrap().1.description(&i18n),
+            "Shell with PTY · Parsing the result · Unrecognized output"
+        );
+        host.cancel_page_reads(cx);
+        assert!(host.page_failure.is_none());
     });
 }
 
@@ -2264,13 +2569,10 @@ fn failed_container_discovery_is_silent_and_one_shot_until_refreshed(cx: &mut Te
         );
     });
     cx.run_until_parked();
-    assert_eq!(
-        events
-            .try_recv()
-            .expect("manual refresh reports its failure"),
-        HostToolsEvent::ShowNotice(HostToolsNotice::ContainerCaptureFailed)
+    assert!(
+        events.try_recv().is_err(),
+        "the empty container panel already shows the failure"
     );
-    assert!(events.try_recv().is_err());
 
     entity.update(cx, |entity, cx| {
         assert_eq!(
@@ -2322,6 +2624,12 @@ fn failed_container_discovery_is_silent_and_one_shot_until_refreshed(cx: &mut Te
         entity.refresh_host_container(id.clone(), cx);
         assert!(entity.host_container.discovery_running);
         entity.cancel_container_discovery();
+        // A failed refresh with a usable inventory must not silently leave stale data.
+        let discovery = oxideterm_connection_monitor::container::parse_discovery(
+            "===CONTAINER_DISCOVER===\nINST\tDOCKER\tCLI\t\t28.0.1\t0\n===CONTAINER_DISCOVER_END===",
+        );
+        entity.host_container.selected_instance_id = Some(discovery.instances[0].id());
+        entity.host_container.discovery = Some(discovery);
         entity.finish_host_container_capture(
             HostContainerCaptureDelivery {
                 request: HostContainerCaptureRequest {
@@ -2477,13 +2785,13 @@ fn connection_selector_lists_and_selects_local_after_ssh(cx: &mut TestAppContext
     entity.update(cx, |entity, cx| {
         entity.messages = Some(HostToolsMessages {
             service_connection_missing: "Service connection missing".to_string(),
-            service_action_failed: "Service action failed".to_string(),
-            log_unknown_error: "Log capture failed".to_string(),
-            port_unknown_error: "Port capture failed".to_string(),
-            filesystem_unknown_error: "Filesystem capture failed".to_string(),
-            package_unknown_error: "Package capture failed".to_string(),
-            schedule_unknown_error: "Schedule capture failed".to_string(),
-            tmux_unknown_error: "tmux capture failed".to_string(),
+            service_load_failed: "Service action failed".to_string(),
+            log_load_failed: "Log capture failed".to_string(),
+            port_load_failed: "Port capture failed".to_string(),
+            filesystem_load_failed: "Filesystem capture failed".to_string(),
+            package_load_failed: "Package capture failed".to_string(),
+            schedule_load_failed: "Schedule capture failed".to_string(),
+            tmux_load_failed: "tmux capture failed".to_string(),
             tmux_unavailable: "tmux unavailable".to_string(),
             local_connection_label: "This machine".to_string(),
             ..HostToolsMessages::default()
@@ -2589,8 +2897,14 @@ fn connection_selector_stays_in_the_title_bar_and_overlays_the_page(cx: &mut Tes
                     tokens: oxideterm_theme::default_tokens(),
                     i18n: I18n::default(),
                     mono_font_family: "monospace".into(),
-                    selectable_text: HostToolsText::new(|_, _, _, text, _, _| {
-                        text.into_any_element()
+                    selectable_text: HostToolsText::new(|_, scope, _, text, _, _| {
+                        div()
+                            .debug_selector(|| match scope {
+                                "host-monitor-login-hint" | "monitor-center-state" => text.clone(),
+                                _ => scope.into(),
+                            })
+                            .child(text)
+                            .into_any_element()
                     }),
                     sidebar_width: 280.,
                 },
@@ -2672,8 +2986,21 @@ fn connection_selector_stays_in_the_title_bar_and_overlays_the_page(cx: &mut Tes
         },
         ConnectionConsumer::NodeRouter("test-header".into()),
     );
+    // A non-SSH transport produces diagnostics without verifying any channel.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    registry.set_task_runtime(runtime.handle().clone());
+    handle.set_physical(Arc::new("unverified transport"));
+    registry
+        .mark_state(
+            handle.connection_id(),
+            oxideterm_ssh::ConnectionState::Active,
+        )
+        .unwrap();
     let (tx, rx) = tokio::sync::mpsc::channel(1);
-    let host = cx.new(|cx| HostToolsEntity::new(tx, rx, registry, cx));
+    let host = cx.new(|cx| HostToolsEntity::new(tx, rx, registry.clone(), cx));
     host.update(cx, |host, cx| {
         let mut local = HostToolOverrides::default();
         local
@@ -2684,7 +3011,11 @@ fn connection_selector_stays_in_the_title_bar_and_overlays_the_page(cx: &mut Tes
         host.set_messages(HostToolsMessages::from_i18n(&I18n::default()));
         host.visibility = HostToolsVisibility::VisibleSidebar;
         host.select_connection(handle.connection_id().to_owned(), None, cx);
+        host.sync_selected_sampling(cx);
+        host.request_active_tool_snapshot(HostSnapshotFeedback::Silent, cx);
     });
+    assert!(!handle.remote_env_detection_running());
+    runtime.block_on(handle.ensure_remote_env());
     let (sidebar, window) = cx.add_window_view(|_, cx| Sidebar {
         panel: cx
             .new(|cx| HostToolsContextPanelView::new(host.clone(), Box::new(MonitorWindow), cx)),
@@ -2694,7 +3025,7 @@ fn connection_selector_stays_in_the_title_bar_and_overlays_the_page(cx: &mut Tes
     window.update(|w, app| w.draw(app).clear(app));
     let caption = window.debug_bounds("tool-caption").unwrap();
     let trigger = window.debug_bounds("host-tools-connection").unwrap();
-    let body = window.debug_bounds("host-monitor-panel").unwrap();
+    let body = window.debug_bounds("host-tool-probe").unwrap();
     let refresh = window.debug_bounds("host-tool-refresh").unwrap();
     assert!(window.debug_bounds("host-tool-interval-0").is_none());
     assert!(window.debug_bounds("host-tool-power-0").is_none());
@@ -2706,13 +3037,43 @@ fn connection_selector_stays_in_the_title_bar_and_overlays_the_page(cx: &mut Tes
     assert!(trigger.size.width > px(40.) && trigger.bottom() <= body.top());
     assert!(trigger.right() <= refresh.left() && refresh.right() <= body.right());
 
+    let toggle = window.debug_bounds("host-monitor-probe-toggle").unwrap();
+    assert!(
+        window
+            .debug_bounds("SSH 命令通道不可用，请重新连接服务器。")
+            .is_some()
+    );
+    assert!(window.debug_bounds("host-monitor-system-retry").is_none());
+    let content = window.debug_bounds("host-tool-probe-content").unwrap();
+    assert!(content.top() > body.top() && content.bottom() < body.bottom());
+    assert!((content.center().y - body.center().y).abs() <= px(1.));
+    assert!((toggle.center().x - body.center().x).abs() <= px(1.));
+    let login_hint = "若登录后还需选择账号或主机，可在「编辑连接」中添加「登录动作 (Expect / Send)」，然后重新连接。";
+    assert!(window.debug_bounds("host-monitor-probe-details").is_none());
+    assert!(window.debug_bounds(login_hint).is_none());
+    window.simulate_click(toggle.center(), gpui::Modifiers::default());
+    let details = window.debug_bounds("host-monitor-probe-details").unwrap();
+    let hint = window.debug_bounds(login_hint).unwrap();
+    let line = window.debug_bounds("host-monitor-probe").unwrap();
+    let collapse = window.debug_bounds("host-monitor-probe-toggle").unwrap();
+    assert!(details.top() >= collapse.bottom() && details.right() <= body.right());
+    assert!(hint.top() >= details.top() && hint.bottom() < line.top());
+    for label in [hint, line] {
+        assert!((label.center().x - body.center().x).abs() <= px(1.));
+        assert!(label.left() >= body.left() && label.right() <= body.right());
+    }
+    window.simulate_click(collapse.center(), gpui::Modifiers::default());
+    assert!(window.debug_bounds("host-monitor-probe-details").is_none());
+    assert!(window.debug_bounds(login_hint).is_none());
+    window.simulate_click(toggle.center(), gpui::Modifiers::default());
+
     window.simulate_click(trigger.center(), gpui::Modifiers::default());
     let popup = window
         .debug_bounds("host-tools-connection-selector-scroll")
         .unwrap();
     assert!(popup.left() < trigger.left() && popup.right() > refresh.center().x);
     assert!(popup.top() >= body.top() && popup.bottom() <= body.bottom());
-    assert_eq!(window.debug_bounds("host-monitor-panel").unwrap(), body);
+    assert_eq!(window.debug_bounds("host-tool-probe").unwrap(), body);
     let surface = window.debug_bounds("host-tools-connection-popup").unwrap();
     window.update(|w, app| {
         w.draw(app).clear(app);
@@ -2733,6 +3094,18 @@ fn connection_selector_stays_in_the_title_bar_and_overlays_the_page(cx: &mut Tes
     assert!(interval.right() <= power.left() && power.right() <= popup.right());
     assert!(power.bottom() <= local_power.top() && local_power.bottom() <= popup.bottom());
     assert_eq!(power.right(), local_power.right());
+    window.simulate_click(power.center(), gpui::Modifiers::default());
+    window.simulate_mouse_down(
+        power.center(),
+        MouseButton::Right,
+        gpui::Modifiers::default(),
+    );
+    window.simulate_mouse_up(
+        power.center(),
+        MouseButton::Right,
+        gpui::Modifiers::default(),
+    );
+    assert!(window.debug_bounds("host-tool-options").is_none());
     window.simulate_click(local_interval.center(), gpui::Modifiers::default());
     assert!(window.debug_bounds("host-tool-options").is_none());
     window.simulate_click(local_power.center(), gpui::Modifiers::default());
@@ -2765,21 +3138,11 @@ fn connection_selector_stays_in_the_title_bar_and_overlays_the_page(cx: &mut Tes
         assert!(!host.selector_open());
     });
     let local = window.debug_bounds("host-tools-connection").unwrap();
+    assert!(window.debug_bounds("host-tool-disabled").is_some());
     window.simulate_click(local.center(), gpui::Modifiers::default());
+    window.simulate_click(power.center(), gpui::Modifiers::default());
     window.simulate_click(interval.center(), gpui::Modifiers::default());
-    let option = window.debug_bounds("host-tool-option-4").unwrap();
-    assert!(option.center().y > popup.bottom());
-    window.simulate_click(option.center(), gpui::Modifiers::default());
     assert!(window.debug_bounds("host-tool-options").is_none());
-    sidebar.read_with(window, |sidebar, _| {
-        assert_eq!(
-            sidebar.changes[1],
-            (
-                handle.connection_id().to_owned(),
-                HostToolChange::IntervalSecs(Some(15))
-            )
-        );
-    });
     host.read_with(window, |host, _| {
         assert_eq!(
             host.selected_connection_id(),
@@ -2788,28 +3151,41 @@ fn connection_selector_stays_in_the_title_bar_and_overlays_the_page(cx: &mut Tes
         assert!(!host.monitoring.monitor_enabled && host.selector_open());
     });
     window.simulate_click(name.center(), gpui::Modifiers::default());
-    host.read_with(window, |host, _| {
-        assert_eq!(host.selected_connection_id(), Some(handle.connection_id()));
-        assert!(host.monitoring.monitor_enabled);
-        assert!(!host.selector_open());
-    });
+    assert!(window.debug_bounds("host-monitor-probe-details").is_none());
     host.update(window, |host, cx| {
-        host.messages = None;
+        host.set_local_host_overrides(&HostToolOverrides::default());
         cx.notify();
     });
     window.simulate_click(trigger.center(), gpui::Modifiers::default());
-    assert!(window.debug_bounds("host-tool-power-1").is_none());
-    window.simulate_keystrokes("tab enter end enter tab space");
+    window.simulate_click(local_interval.center(), gpui::Modifiers::default());
+    let option = window.debug_bounds("host-tool-option-4").unwrap();
+    assert!(option.center().y > popup.bottom());
+    window.simulate_click(option.center(), gpui::Modifiers::default());
+    assert!(window.debug_bounds("host-tool-options").is_none());
+    sidebar.read_with(window, |sidebar, _| {
+        assert_eq!(
+            sidebar.changes[1],
+            (
+                LOCAL_HOST_CONNECTION_ID.to_owned(),
+                HostToolChange::IntervalSecs(Some(15))
+            )
+        );
+    });
+    host.read_with(window, |host, _| {
+        assert_eq!(host.selected_connection_id(), Some(handle.connection_id()));
+        assert!(host.monitoring.monitor_enabled && host.selector_open());
+    });
+    window.simulate_keystrokes("end tab enter end enter tab space");
     sidebar.read_with(window, |sidebar, _| {
         assert_eq!(
             sidebar.changes[2..],
             [
                 (
-                    handle.connection_id().to_owned(),
+                    LOCAL_HOST_CONNECTION_ID.to_owned(),
                     HostToolChange::IntervalSecs(Some(60))
                 ),
                 (
-                    handle.connection_id().to_owned(),
+                    LOCAL_HOST_CONNECTION_ID.to_owned(),
                     HostToolChange::Enabled(Some(false))
                 ),
             ]
@@ -2817,12 +3193,190 @@ fn connection_selector_stays_in_the_title_bar_and_overlays_the_page(cx: &mut Tes
     });
     window.simulate_keystrokes("escape");
     host.read_with(window, |host, _| assert!(!host.selector_open()));
+    host.update(window, |host, cx| {
+        host.messages = None;
+        let mut defaults = host.global_monitoring().clone();
+        defaults.monitor_enabled = false;
+        host.set_monitoring_defaults(defaults, cx);
+    });
+    window.simulate_click(trigger.center(), gpui::Modifiers::default());
+    assert!(window.debug_bounds("host-tool-power-1").is_none());
+    window.simulate_keystrokes("right space");
+    host.read_with(window, |host, _| assert!(!host.selector_open()));
+    assert!(window.debug_bounds("host-tool-disabled").is_none());
+    window.simulate_click(refresh.center(), gpui::Modifiers::default());
+    assert!(!handle.remote_env_detection_running());
+    assert!(
+        window
+            .debug_bounds("SSH 命令通道不可用，请重新连接服务器。")
+            .is_some()
+    );
+    host.read_with(window, |host, _| assert!(!host.monitoring.monitor_enabled));
+    sidebar.read_with(window, |sidebar, _| {
+        assert!(sidebar.changes[4..].is_empty())
+    });
+
+    let disabled = registry.acquire(
+        SshConfig {
+            host: "disabled.example".into(),
+            disable_remote_env_detection: true,
+            ..SshConfig::default()
+        },
+        ConnectionConsumer::NodeRouter("disabled".into()),
+    );
+    disabled.set_physical(Arc::new("unverified transport"));
+    registry
+        .mark_state(
+            disabled.connection_id(),
+            oxideterm_ssh::ConnectionState::Active,
+        )
+        .unwrap();
+    host.update(window, |host, cx| {
+        host.select_connection(disabled.connection_id().into(), None, cx);
+        assert!(!host.channel_ready(disabled.connection_id()));
+        assert!(host.host_command_target(disabled.connection_id()).is_none());
+    });
+    window.update(|w, app| w.draw(app).clear(app));
+    assert!(
+        window
+            .debug_bounds("已关闭自动探测远端环境，请在连接设置中开启后重新连接。")
+            .is_some()
+    );
+    assert!(window.debug_bounds("host-monitor-probe-toggle").is_none());
+    assert!(window.debug_bounds("host-monitor-system-retry").is_none());
+    assert!(window.debug_bounds("host-tool-disabled").is_none());
+    assert!(!disabled.remote_env_detection_running());
 }
 
 fn redis_endpoint(target: &str) -> oxideterm_connection_monitor::ResourceRedisEndpoint {
     oxideterm_connection_monitor::ResourceRedisEndpoint {
         kind: oxideterm_connection_monitor::ResourceRedisEndpointKind::Host,
         target: target.to_string(),
+    }
+}
+
+#[gpui::test]
+fn redis_writes_distinguish_unsubmitted_input_from_a_lost_reply(cx: &mut TestAppContext) {
+    use zeroize::Zeroizing;
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let registry = SshConnectionRegistry::default();
+    let handle = registry.acquire(
+        SshConfig::default(),
+        ConnectionConsumer::NodeRouter("redis".into()),
+    );
+    let request = HostRedisMutationRequest {
+        connection_id: handle.connection_id().into(),
+        endpoint: redis_endpoint("direct"),
+        database: 0,
+        kind: HostRedisMutationKind::Delete,
+        key: "key".into(),
+        keys: vec![],
+        new_key: None,
+        ttl_seconds: None,
+        password: Zeroizing::new("synthetic-password".into()),
+        failure_fallback: "Delete failed".into(),
+    };
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    let host = cx.new(|cx| HostToolsEntity::new(tx, rx, registry, cx));
+    let mut events = cx.events(&host);
+    // This target has no transport on which to start the input protocol.
+    let (unsubmitted, _) = runtime.block_on(capture_host_input(
+        Arc::new(HostCommandTarget::Ssh(handle)),
+        "delete",
+        redis_stdin_payload(&request.password, &["0", &request.key]).unwrap(),
+        Duration::from_secs(1),
+        1024,
+    ));
+    for (result, expected) in [
+        (
+            unsubmitted,
+            HostToolsNotice::RedisKeyActionFailed {
+                message: "Delete failed".into(),
+            },
+        ),
+        (
+            Err(oxideterm_ssh::SshTransportError::CommandOutcomeUnknown.into()),
+            HostToolsNotice::ActionOutcomeUnknown,
+        ),
+    ] {
+        host.update(cx, |host, cx| {
+            host.host_redis.mutation_running = Some(request.clone());
+            host.finish_host_redis_mutation(
+                HostRedisMutationDelivery {
+                    request: request.clone(),
+                    result,
+                },
+                cx,
+            );
+            assert!(host.host_redis.mutation_running.is_none());
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            events.try_recv().unwrap(),
+            HostToolsEvent::ShowNotice(expected)
+        );
+    }
+    assert!(events.try_recv().is_err());
+}
+
+#[gpui::test]
+fn redis_discovery_failure_keeps_diagnostics_and_the_selected_server(cx: &mut TestAppContext) {
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    let entity = cx.new(|cx| HostToolsEntity::new(tx, rx, SshConnectionRegistry::default(), cx));
+    entity.update(cx, |host, cx| {
+        host.select_tool(ContextSidebarTool::Redis, cx);
+        host.select_connection("first".into(), None, cx);
+    });
+    for selected in [None, Some(redis_endpoint("direct"))] {
+        entity.update(cx, |host, cx| {
+            if let Some(endpoint) = &selected {
+                host.host_redis.snapshot = Some(ResourceRedisSnapshot {
+                    status: ResourceRedisStatus::Available,
+                    endpoints: vec![endpoint.clone()],
+                });
+                host.select_redis_endpoint(endpoint.clone(), cx);
+            }
+            let request = HostRedisSnapshotRequest {
+                connection_id: "first".into(),
+                connection_fallback: "Disconnected".into(),
+                failure_fallback: "Redis unavailable".into(),
+            };
+            host.host_redis.snapshot_running = Some(request.clone());
+            host.reliable_delivery_tx
+                .send(super::delivery::HostToolsReliableDelivery::RedisSnapshot(
+                    HostRedisSnapshotDelivery {
+                        request,
+                        result: Ok(SshCommandOutput {
+                            stdout: String::new(),
+                            stderr: "token=synthetic".into(),
+                            exit_code: Some(3),
+                            truncated: false,
+                        }),
+                    },
+                ))
+                .unwrap();
+        });
+        cx.run_until_parked();
+        entity.read_with(cx, |host, _| {
+            let snapshot = host.host_redis.snapshot.as_ref().unwrap();
+            assert_eq!(
+                snapshot.status,
+                ResourceRedisStatus::Error {
+                    message: "Redis unavailable".into()
+                }
+            );
+            assert_eq!(snapshot.endpoints.first(), selected.as_ref());
+            assert_eq!(host.host_redis.keys_endpoint, selected);
+            assert_eq!(
+                host.page_failure
+                    .as_ref()
+                    .unwrap()
+                    .1
+                    .description(&I18n::new(oxideterm_i18n::Locale::En)),
+                "Running the query · Command exited with code 3"
+            );
+        });
     }
 }
 

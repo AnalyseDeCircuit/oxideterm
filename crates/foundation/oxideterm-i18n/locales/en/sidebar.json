@@ -140,7 +140,7 @@
       "unavailable": "No supported GPU / NPU monitoring tool was found on this host.",
       "unsupported": "GPU / NPU monitoring is not supported on this operating system.",
       "no_devices": "No supported GPU / NPU devices were found.",
-      "error": "GPU / NPU query failed: {{error}}",
+      "error": "Could not load GPU / NPU data",
       "actions": {
         "refresh": "Refresh GPU / NPU data"
       },
@@ -220,35 +220,29 @@
         "renice_desc": "Change priority for PID {{pid}} ({{command}})?"
       },
       "toast": {
-        "action_already_running": "A process action is already running.",
-        "invalid_nice": "Enter a nice value from -20 to 19.",
-        "connection_missing": "The selected connection is no longer available.",
-        "action_failed": "Process action failed.",
-        "action_succeeded": "Process action completed for PID {{pid}}.",
-        "partial_support": "Process management is partial on {{os}}."
+        "invalid_nice": "Enter a priority from -20 to 19.",
+        "action_succeeded": "Process action completed for PID {{pid}}."
       },
       "sampling_interval": "{{seconds}}s",
       "sampling_interval_tooltip": "Refresh processes every {{seconds}} seconds. Click to change."
     },
     "host_docker": {
       "toast": {
-        "action_already_running": "A Docker action is already running.",
-        "connection_missing": "The selected connection is no longer available.",
-        "action_failed": "Docker action failed.",
         "action_succeeded": "Docker action completed for {{name}}."
       }
     },
     "host_container": {
+      "stats_failed": "Could not read container resource usage",
       "sudo": {
-        "denied": "Docker detected · Socket access denied",
-        "daemon": "Docker daemon unreachable",
-        "missing": "Docker CLI not found",
-        "failed": "Docker monitoring unavailable. Check the daemon and permissions.",
+        "denied": "Permission denied for Docker",
+        "daemon": "Could not connect to Docker",
+        "missing": "Docker tools not found",
+        "failed": "Could not monitor Docker",
         "retry": "Retry with sudo",
         "prompt": "Use sudo to read the Docker container list and resource usage on this host. The password is not saved.",
         "password": "Remote sudo password",
         "active": "Docker · sudo · Read-only",
-        "auth_failed": "sudo authorization failed or was canceled. Check whether this host allows sudo without a terminal.",
+        "auth_failed": "sudo authorization failed or was canceled",
         "expired": "sudo authorization expired. Refresh paused.",
         "reauthorize": "Authorize again",
         "stop": "Stop sudo monitoring"
@@ -279,8 +273,7 @@
       "search_placeholder": "Search",
       "loading": "Loading…",
       "unavailable": "No container engine is reachable.",
-      "unavailable_detail": "No container engine is reachable. {{detail}}",
-      "error": "Container command failed. {{error}}",
+      "error": "Could not load container data",
       "counts": {
         "containers": "containers",
         "images": "images",
@@ -291,7 +284,7 @@
       },
       "pod_containers": "{{count}} containers",
       "empty": {
-        "discovery_failed": "Engine detection failed: {{error}}",
+        "discovery_failed": "Container engine detection failed",
         "containers": "No containers",
         "images": "No images",
         "volumes": "No volumes",
@@ -382,7 +375,7 @@
         "pod_unpause": "Resume pod {{name}}?"
       },
       "captures": {
-        "failed": "Container command failed.",
+        "failed": "Could not load container details",
         "loading": "Loading…",
         "close": "Close",
         "empty": "Nothing to show.",
@@ -390,12 +383,8 @@
       },
       "toast": {
         "action_succeeded": "{{name}} succeeded.",
-        "action_failed": "Container action failed.",
-        "action_already_running": "Another container action is still running.",
-        "connection_missing": "The connection is no longer available.",
-        "capture_failed": "Container command failed.",
+        "capture_failed": "Could not retrieve container information",
         "terminal_opened": "Opened a terminal.",
-        "terminal_missing": "The connection is no longer available.",
         "copied": "Copied: {{name}}"
       },
       "columns": {
@@ -450,16 +439,20 @@
       }
     },
     "host_redis": {
+      "keys_failed": "Could not load Redis keys",
+      "read_failed": "Could not read the Redis value",
+      "permission_denied": "This account does not have permission to perform this operation.",
+      "select_endpoint": "Select a Redis service",
       "loading": "Probing Redis...",
-      "unavailable": "redis-cli was not found on this host, and no Redis container is running.",
+      "unavailable": "Redis tools are unavailable on this host.",
       "no_endpoint": "No Redis server or Redis container is running.",
-      "auth_required": "This Redis server requires authentication. Enter the password to browse keys.",
+      "auth_required": "Enter the Redis password to browse keys.",
       "password_placeholder": "Password (optional)",
       "search_placeholder": "Search keys",
       "keys_empty": "No keys found.",
       "key_count": "{{count}} keys",
       "endpoint_hint": "Endpoints",
-      "browse_unsupported": "Key browsing needs a POSIX host shell.",
+      "browse_unsupported": "This host does not support browsing Redis keys.",
       "tree_current": "{current}",
       "filter_all_databases": "Show all databases",
       "filter_only_with_keys": "Show only databases with keys",
@@ -494,7 +487,7 @@
         "json_hint": "JSON view: the value must be valid JSON.",
         "text_hint": "Text view: any value is accepted.",
         "confirm": "Set",
-        "invalid_json": "Invalid JSON: {{error}}"
+        "invalid_json": "Invalid JSON at line {{line}}, column {{column}}"
       },
       "create_key": {
         "ttl": "TTL",
@@ -544,7 +537,7 @@
         "prefix_description": "Delete all {{count}} keys under {{prefix}}?",
         "more": "+{{count}} more"
       },
-      "error": "Redis probe failed: {{error}}",
+      "error": "Redis detection failed",
       "actions": {
         "refresh": "Probe Redis",
         "new_key": "Create key",
@@ -558,9 +551,6 @@
       },
       "toast": {
         "ttl_updated": "TTL updated: {{key}}",
-        "action_failed": "Redis action failed.",
-        "connection_missing": "The selected connection is no longer available.",
-        "probe_failed": "Failed to probe Redis.",
         "key_copied": "Key copied: {{key}}",
         "value_copied": "Value copied: {{key}}",
         "value_copy_failed": "Failed to copy the value of {{key}}.",
@@ -568,7 +558,6 @@
         "key_deleted": "Key deleted: {{key}}",
         "key_renamed": "Key renamed to {{key}}",
         "key_created": "Key created: {{key}}",
-        "key_action_failed": "Redis action failed: {{message}}",
         "prefix_delete_incomplete": "The key list is incomplete, so the subtree was not deleted."
       }
     },
@@ -578,7 +567,7 @@
       "sampling": "Sampling services...",
       "empty": "No services match",
       "unavailable": "Service manager is not available on this host.",
-      "error": "Service command failed: {{error}}",
+      "error": "Could not load the service list",
       "capability": {
         "full": "Full support",
         "partial": "Partial support",
@@ -638,15 +627,9 @@
         "disable_desc": "Disable service {{id}} ({{name}}) at startup?"
       },
       "toast": {
-        "action_already_running": "A service action is already running.",
-        "logs_already_running": "Service logs are already loading.",
         "logs_failed": "Failed to load service logs.",
-        "exec_terminal_missing": "No live SSH terminal route is available for this service.",
         "follow_opened": "Following logs for {{name}}.",
-        "connection_missing": "The selected connection is no longer available.",
-        "action_failed": "Service action failed.",
-        "action_succeeded": "Service action completed for {{name}}.",
-        "partial_support": "Service management is partial on {{os}}."
+        "action_succeeded": "Service action completed for {{name}}."
       }
     },
     "host_logs": {
@@ -655,7 +638,7 @@
       "loading": "Loading logs...",
       "empty": "No logs match",
       "unavailable": "Host logs are not available on this host.",
-      "error": "Log command failed: {{error}}",
+      "error": "Could not load host logs",
       "capability": {
         "full": "Full support",
         "partial": "Partial support",
@@ -688,15 +671,8 @@
       },
       "follow_title": "Host logs: {{preset}}",
       "toast": {
-        "snapshot_already_running": "A log snapshot is already running.",
         "snapshot_loaded": "Loaded {{count}} log entries.",
-        "snapshot_failed": "Failed to load logs: {{reason}}",
-        "unavailable": "Host logs are unavailable on this host.",
-        "connection_missing": "The selected connection is no longer available.",
-        "exec_terminal_missing": "No live SSH terminal route is available for host logs.",
-        "follow_opened": "Following {{preset}} logs.",
-        "partial_support": "Host logs are partial on {{os}}.",
-        "unknown_error": "Unknown error"
+        "follow_opened": "Following {{preset}} logs."
       }
     },
     "multiplexer": {
@@ -709,10 +685,10 @@
       "loading": "Loading…",
       "empty": "No matching sessions",
       "unavailable": "This multiplexer is not installed on the selected host.",
-      "failed": "The command failed. Check the installed version and session state.",
+      "failed": "Could not retrieve session information",
       "server_not_running": "The multiplexer server is not running. Use the attach button to launch it.",
       "sampling": "Sampling multiplexer sessions…",
-      "error": "The multiplexer command failed: {{error}}",
+      "error": "Could not load sessions",
       "sessions_title": "Sessions",
       "search_empty": "No matches",
       "search_child_empty": "No matching objects in this session",
@@ -780,12 +756,7 @@
         "close": "Close"
       },
       "toast": {
-        "snapshot_already_running": "A multiplexer snapshot is already loading.",
-        "connection_missing": "The selected connection is no longer available.",
-        "action_already_running": "A multiplexer action is already running.",
-        "action_failed": "Multiplexer action failed.",
         "action_succeeded": "Multiplexer action completed for {{target}}.",
-        "read_already_running": "Pane output is already loading.",
         "read_failed": "Failed to read pane output.",
         "attach_opened": "Opened the multiplexer in a terminal window."
       }
@@ -796,7 +767,7 @@
       "loading": "Loading tmux sessions...",
       "empty": "No tmux sessions match",
       "unavailable": "tmux is not available on this host.",
-      "error": "tmux command failed: {{error}}",
+      "error": "Could not load tmux sessions",
       "capability": {
         "full": "Full support",
         "partial": "Partial support",
@@ -839,18 +810,10 @@
         "action_desc": "Run tmux action on {{target}} in session {{name}}?"
       },
       "toast": {
-        "snapshot_already_running": "A tmux snapshot is already running.",
         "snapshot_loaded": "Loaded {{count}} tmux sessions.",
-        "snapshot_failed": "Failed to load tmux sessions: {{reason}}",
-        "unavailable": "tmux is unavailable on this host.",
-        "connection_missing": "The selected connection is no longer available.",
-        "exec_terminal_missing": "No live SSH terminal route is available for tmux.",
         "attach_opened": "Attaching to {{name}}.",
         "new_session_opened": "Opening {{name}}.",
-        "action_already_running": "A tmux action is already running.",
-        "action_failed": "tmux action failed.",
         "action_succeeded": "tmux action completed for {{target}}.",
-        "unknown_error": "Unknown error",
         "input_required": "Enter a value before continuing."
       },
       "input": {
@@ -871,7 +834,7 @@
       "loading": "Scanning schedules...",
       "empty": "No scheduled tasks match",
       "unavailable": "Scheduled task tools are not available on this host.",
-      "error": "Scheduled task command failed: {{error}}",
+      "error": "Could not load scheduled tasks",
       "capability": {
         "full": "Full support",
         "partial": "Partial support",
@@ -948,23 +911,13 @@
         "run_now_desc": "Run scheduled task {{name}} now? Unit: {{unit}}."
       },
       "toast": {
-        "snapshot_already_running": "Schedule scan is already running.",
         "snapshot_loaded": "Loaded {{count}} scheduled tasks.",
-        "snapshot_failed": "Failed to scan scheduled tasks: {{reason}}",
-        "unavailable": "Scheduled task tools are not available on this host.",
-        "connection_missing": "The selected connection is no longer available.",
-        "exec_terminal_missing": "No live SSH terminal route is available for diagnostics.",
         "diagnostic_opened": "Opened schedule diagnostics.",
         "follow_opened": "Opened schedule log follow for {{name}}.",
-        "logs_already_running": "Schedule logs are already loading.",
         "logs_failed": "Failed to load schedule logs.",
-        "action_already_running": "A scheduled task action is already running.",
-        "action_failed": "Scheduled task action failed.",
         "enable_succeeded": "Enabled {{name}}.",
         "disable_succeeded": "Disabled {{name}}.",
-        "run_now_started": "Started {{name}}.",
-        "partial_support": "Scheduled task support is partial on {{os}}.",
-        "unknown_error": "Unknown scheduled task error."
+        "run_now_started": "Started {{name}}."
       }
     },
     "host_ports": {
@@ -972,8 +925,8 @@
       "count_suffix": "ports",
       "loading": "Scanning ports...",
       "empty": "No ports match",
-      "unavailable": "Port tools are not available on this host.",
-      "error": "Port command failed: {{error}}",
+      "unavailable": "Port information is unavailable on this host.",
+      "error": "Could not load the port list",
       "capability": {
         "full": "Full support",
         "partial": "Partial support",
@@ -1017,17 +970,10 @@
       },
       "diagnostic_title": "Port diagnostics",
       "toast": {
-        "snapshot_already_running": "Port scan is already running.",
         "snapshot_loaded": "Loaded {{count}} ports.",
-        "snapshot_failed": "Failed to scan ports: {{reason}}",
-        "unavailable": "Port tools are not available on this host.",
-        "connection_missing": "The selected connection is no longer available.",
-        "exec_terminal_missing": "No live SSH terminal route is available for diagnostics.",
         "diagnostic_opened": "Opened port diagnostics.",
         "copied_endpoint": "Copied {{endpoint}}.",
-        "kill_command_copied": "Copied: {{command}}",
-        "partial_support": "Port inspection is partial on {{os}}.",
-        "unknown_error": "Unknown port scan error."
+        "kill_command_copied": "Copied: {{command}}"
       }
     },
     "host_filesystems": {
@@ -1036,7 +982,7 @@
       "loading": "Scanning disks...",
       "empty": "No filesystem entries match",
       "unavailable": "Filesystem tools are not available on this host.",
-      "error": "Filesystem command failed: {{error}}",
+      "error": "Could not load the filesystem list",
       "capability": {
         "full": "Full support",
         "partial": "Partial support",
@@ -1088,16 +1034,9 @@
       },
       "diagnostic_title": "Disk diagnostics",
       "toast": {
-        "snapshot_already_running": "Disk scan is already running.",
         "snapshot_loaded": "Loaded {{count}} filesystem entries.",
-        "snapshot_failed": "Failed to scan disks: {{reason}}",
-        "unavailable": "Filesystem tools are not available on this host.",
-        "connection_missing": "The selected connection is no longer available.",
-        "exec_terminal_missing": "No live SSH terminal route is available for diagnostics.",
         "diagnostic_opened": "Opened disk diagnostics.",
-        "copied_path": "Copied {{path}}.",
-        "partial_support": "Filesystem inspection is partial on {{os}}.",
-        "unknown_error": "Unknown filesystem scan error."
+        "copied_path": "Copied {{path}}."
       },
       "attention": {
         "critical_usage": "Critical usage",
@@ -1121,7 +1060,14 @@
       "loading": "Scanning packages...",
       "empty": "No packages match",
       "unavailable": "Package tools are not available on this host.",
-      "error": "Package command failed: {{error}}",
+      "error": "Could not load the package list",
+      "query_hint": {
+        "cache_missing": "No repository cache is available. Ask an administrator to update the cache, then refresh the list.",
+        "permission_denied": "This account lacks permission to query packages. Ask an administrator to check its permissions.",
+        "unsupported_option": "The package manager does not support this option. Check its version in the terminal.",
+        "failed": "Could not check for package updates. Run the command below in the terminal with the same account to see the error.",
+        "winget": "Could not read the package list from winget. Run the command below in the terminal to check the output."
+      },
       "capability": {
         "full": "Full support",
         "partial": "Read-only support",
@@ -1172,12 +1118,7 @@
       },
       "inspect_title": "Package details",
       "toast": {
-        "snapshot_already_running": "Package scan is already running.",
         "snapshot_loaded": "Loaded {{count}} packages.",
-        "snapshot_failed": "Failed to scan packages: {{reason}}",
-        "unavailable": "Package tools are not available on this host.",
-        "connection_missing": "The selected connection is no longer available.",
-        "exec_terminal_missing": "No live SSH terminal route is available for package details.",
         "inspect_unsupported": "Package details are not supported for {{manager}} yet.",
         "inspect_opened": "Opened details for {{name}}.",
         "copied_name": "Copied {{name}}.",
@@ -1185,14 +1126,19 @@
         "uninstall_opened": "Uninstalling {{name}} in a terminal.",
         "uninstall_unsupported": "Uninstalling through {{manager}} is not supported.",
         "upgrade_opened": "Updating {{name}}.",
-        "upgrade_unsupported": "Updating {{manager}} packages is not supported yet.",
-        "partial_support": "Package inspection is read-only on {{os}}.",
-        "unknown_error": "Unknown package scan error."
+        "upgrade_unsupported": "Updating {{manager}} packages is not supported yet."
       }
     },
     "session_footer_counts": "Active: {{active}} · Selected: {{selected}}",
     "host_tools_polling": {
-      "action_outcome_unknown": "The outcome is unknown. Check the original target again.",
+      "connection_missing": "Connection no longer available",
+      "busy": "An operation is already in progress",
+      "refreshing": "Refresh in progress. Please wait.",
+      "action_failed": "Operation failed in {{tool}}",
+      "load_failed": "Could not load data for {{tool}}",
+      "terminal_failed": "Could not open the terminal",
+      "input_not_sent": "Operation canceled because the input could not be sent securely.",
+      "action_outcome_unknown": "Outcome unknown. Refresh to check the result.",
       "enabled_field": "Enabled state",
       "interval_field": "Interval",
       "inherit": "Use global default",
@@ -1203,11 +1149,11 @@
       "inherit_interval": "Use global interval",
       "inherit_value": "Use global default ({{value}})",
       "fix_value": "Keep current value ({{value}})",
-      "reprobe_partial": "Retry stopped checks",
+      "retry_partial": "Retry stopped checks",
       "fixed": "Fixed",
       "interval_source": "Interval {{value}} · {{source}}",
       "retry_delay": "{{failures}} consecutive failures. Retry in {{seconds}}s.",
-      "reprobe": "Retry detection",
+      "retry": "Retry",
       "refresh_partial": "Refresh available items. Right-click to retry stopped checks.",
       "refresh": "Refresh",
       "turn_off": "Disable {{tool}} on “{{host}}”",

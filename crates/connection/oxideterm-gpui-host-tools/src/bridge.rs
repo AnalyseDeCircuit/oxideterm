@@ -51,8 +51,8 @@ impl HostToolsRuntime {
 }
 
 #[cfg(not(target_family = "wasm"))]
-pub type HostCaptureFuture<'a, T> =
-    std::pin::Pin<Box<dyn Future<Output = Result<T, ()>> + Send + 'a>>;
+pub type HostCaptureFuture<'a, T, E = ()> =
+    std::pin::Pin<Box<dyn Future<Output = Result<T, E>> + Send + 'a>>;
 #[cfg(target_family = "wasm")]
 pub type HostCaptureFuture<'a, T> = std::pin::Pin<Box<dyn Future<Output = Result<T, ()>> + 'a>>;
 
@@ -61,15 +61,55 @@ pub type HostCaptureTarget = Arc<dyn HostCapture + Send + Sync>;
 #[cfg(target_family = "wasm")]
 pub type HostCaptureTarget = std::rc::Rc<dyn HostCapture>;
 
+/// Only the transport knows whether an interrupted action may have run.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HostCaptureFailure {
+    NotSubmitted,
+    OutcomeUnknown,
+}
+
 /// A connection-scoped capability. Dropping a pending future cancels that capture,
 /// not the shared connection.
 pub trait HostCapture {
+    #[cfg(not(target_family = "wasm"))]
+    fn capture_observed<'a>(
+        &'a self,
+        command: &'a str,
+        timeout: Duration,
+        max_output_size: usize,
+        _report: &'a mut oxideterm_ssh::SshSnapshotDiagnostics,
+    ) -> HostCaptureFuture<'a, HostCommandOutput, HostCaptureFailure> {
+        let capture = self.run_command_capture(command, timeout, max_output_size);
+        Box::pin(async move {
+            capture
+                .await
+                .map_err(|_| HostCaptureFailure::OutcomeUnknown)
+        })
+    }
+
     fn run_command_capture<'a>(
         &'a self,
         command: &'a str,
         timeout: Duration,
         max_output_size: usize,
     ) -> HostCaptureFuture<'a, HostCommandOutput>;
+    #[cfg(not(target_family = "wasm"))]
+    fn capture_input_observed<'a>(
+        &'a self,
+        command: &'a str,
+        stdin: Zeroizing<Vec<u8>>,
+        timeout: Duration,
+        max_output_size: usize,
+        _report: &'a mut oxideterm_ssh::SshSnapshotDiagnostics,
+    ) -> HostCaptureFuture<'a, HostSecretCommandOutput, HostCaptureFailure> {
+        let capture =
+            self.run_secret_command_capture_with_stdin(command, stdin, timeout, max_output_size);
+        Box::pin(async move {
+            capture
+                .await
+                .map_err(|_| HostCaptureFailure::OutcomeUnknown)
+        })
+    }
     fn run_secret_command_capture_with_stdin<'a>(
         &'a self,
         command: &'a str,
@@ -81,6 +121,16 @@ pub trait HostCapture {
 
 #[cfg(not(target_family = "wasm"))]
 impl HostCapture for HostCommandTarget {
+    fn capture_observed<'a>(
+        &'a self,
+        command: &'a str,
+        timeout: Duration,
+        max_output_size: usize,
+        report: &'a mut oxideterm_ssh::SshSnapshotDiagnostics,
+    ) -> HostCaptureFuture<'a, HostCommandOutput, HostCaptureFailure> {
+        Box::pin(self.capture_observed(command, timeout, max_output_size, report))
+    }
+
     fn run_command_capture<'a>(
         &'a self,
         command: &'a str,
@@ -89,6 +139,17 @@ impl HostCapture for HostCommandTarget {
     ) -> HostCaptureFuture<'a, HostCommandOutput> {
         Box::pin(self.run_command_capture(command, timeout, max_output_size))
     }
+    fn capture_input_observed<'a>(
+        &'a self,
+        command: &'a str,
+        stdin: Zeroizing<Vec<u8>>,
+        timeout: Duration,
+        max_output_size: usize,
+        report: &'a mut oxideterm_ssh::SshSnapshotDiagnostics,
+    ) -> HostCaptureFuture<'a, HostSecretCommandOutput, HostCaptureFailure> {
+        Box::pin(self.capture_input_observed(command, stdin, timeout, max_output_size, report))
+    }
+
     fn run_secret_command_capture_with_stdin<'a>(
         &'a self,
         command: &'a str,

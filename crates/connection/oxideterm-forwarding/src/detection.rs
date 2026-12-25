@@ -8,12 +8,6 @@ use serde::{Deserialize, Serialize};
 pub const PORT_SCAN_TIMEOUT_SECS: u64 = 5;
 pub const PORT_SCAN_MAX_OUTPUT_SIZE: usize = 65_536;
 
-pub const REMOTE_OS_PROBE_TIMEOUT_SECS: u64 = 3;
-
-pub const REMOTE_OS_PROBE_UNIX: &str = "echo '===DETECT==='; uname -s; echo '===END==='";
-
-pub const REMOTE_OS_PROBE_WINDOWS: &str = "powershell -NoProfile -Command \"Write-Output '===DETECT==='; Write-Output ('PLATFORM=' + [System.Environment]::OSVersion.Platform); Write-Output ('OS=' + [System.Environment]::OSVersion.VersionString); Write-Output '===END==='\"";
-
 pub const PORT_SCAN_COMMAND_LINUX: &str = concat!(
     "/bin/sh -c '",
     "echo ===PORTS===; ",
@@ -170,28 +164,6 @@ impl PortDetectionTracker {
     }
 }
 
-pub fn classify_remote_platform(output: &str) -> RemotePortScanPlatform {
-    let upper = output.to_uppercase();
-    if upper.contains("PLATFORM=WIN32NT") || upper.contains("WINDOWS") {
-        return RemotePortScanPlatform::Windows;
-    }
-
-    let platform = extract_section(output, "DETECT")
-        .and_then(|section| {
-            section
-                .lines()
-                .map(str::trim)
-                .find(|line| {
-                    !line.is_empty()
-                        && !line.starts_with("PLATFORM=")
-                        && !line.eq_ignore_ascii_case("===DETECT===")
-                })
-                .map(ToOwned::to_owned)
-        })
-        .unwrap_or_default();
-    classify_unix_platform(&platform)
-}
-
 pub fn classify_unix_platform(uname_s: &str) -> RemotePortScanPlatform {
     let upper = uname_s.trim().to_uppercase();
     if upper.starts_with("MINGW") || upper.starts_with("MSYS") || upper.starts_with("CYGWIN") {
@@ -199,6 +171,8 @@ pub fn classify_unix_platform(uname_s: &str) -> RemotePortScanPlatform {
     }
 
     match uname_s.trim() {
+        "Windows" => RemotePortScanPlatform::Windows,
+        "Windows_MinGW" | "Windows_MSYS" | "Windows_Cygwin" => RemotePortScanPlatform::WindowsUnix,
         "Linux" | "linux" => RemotePortScanPlatform::Linux,
         "Darwin" | "macOS" | "macos" => RemotePortScanPlatform::MacOs,
         "FreeBSD" | "freebsd" | "OpenBSD" | "NetBSD" => RemotePortScanPlatform::FreeBsd,
@@ -574,6 +548,23 @@ abc\tweb\t0.0.0.0:3000->3000/tcp, :::3000->3000/tcp
         let mut empty = PortDetectionTracker::default();
         assert!(empty.apply_scan_event(vec![]).unwrap().has_scanned);
         assert!(empty.apply_scan_event(vec![]).is_none());
+    }
+
+    #[test]
+    fn scan_dialect_follows_the_shared_environment() {
+        use RemotePortScanPlatform::*;
+        for (os, expected) in [
+            ("Linux", Linux),
+            ("macOS", MacOs),
+            ("FreeBSD", FreeBsd),
+            ("Windows", Windows),
+            ("Windows_MinGW", WindowsUnix),
+            ("Windows_MSYS", WindowsUnix),
+            ("Windows_Cygwin", WindowsUnix),
+            ("Unknown", Unknown),
+        ] {
+            assert_eq!(classify_unix_platform(os), expected, "{os}");
+        }
     }
 
     #[test]

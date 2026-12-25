@@ -173,4 +173,5 @@ mod process;
 pub(crate) mod redis;
 mod scheduled_tasks;
 mod services;
+pub(crate) mod snapshot;
 pub(crate) mod tmux;

@@ -35,6 +35,18 @@ impl HostToolsEntity {
             .map(|metrics| self.visible_host_process_rows(&metrics.top_processes))
             .unwrap_or_default();
         self.sync_host_process_list_state(&rows, selected_id);
+        let failure = self.profiler_failure(selected_id).map(|failure| {
+            use oxideterm_connection_monitor::ProfilerFailure;
+            match failure {
+                ProfilerFailure::CredentialRequired | ProfilerFailure::LoginAction => {
+                    i18n.t(failure.label_key())
+                }
+                _ => i18n.t("sidebar.host_tools_polling.load_failed").replace(
+                    "{{tool}}",
+                    &i18n.t(ContextSidebarTool::Processes.label_key()),
+                ),
+            }
+        });
 
         div()
             .id("host-processes-panel")
@@ -62,9 +74,23 @@ impl HostToolsEntity {
                     .child(self.render_host_process_filter_row(tokens, i18n, selectable_text, cx))
                     .child(self.render_host_process_sort_row(rows.len(), tokens, i18n, cx)),
             )
+            .when_some(
+                failure.as_ref().filter(|_| !rows.is_empty()),
+                |panel, message| {
+                    panel.child(self.render_inline_failure(
+                        selected_id,
+                        message.clone(),
+                        tokens,
+                        i18n,
+                        selectable_text,
+                        cx,
+                    ))
+                },
+            )
             .child(self.render_host_process_list(
                 rows,
-                current.is_some(),
+                metrics.is_some(),
+                failure,
                 selected_id,
                 renice_ime,
                 sidebar_width,
@@ -348,6 +374,7 @@ impl HostToolsEntity {
         &self,
         rows: Vec<ResourceTopProcess>,
         has_metrics: bool,
+        failure: Option<String>,
         selected_id: &str,
         renice_ime: HostToolsPlainTextImeFrame,
         sidebar_width: f32,
@@ -357,20 +384,30 @@ impl HostToolsEntity {
         selectable_text: &HostToolsText,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if !has_metrics {
-            return host_tools_center_state(
-                "lucide/activity.svg",
-                tokens.ui.text_muted,
-                i18n.t("sidebar.host_processes.sampling"),
-                selectable_text,
-                cx,
-            );
-        }
         if rows.is_empty() {
+            if let Some(message) = failure {
+                return self.render_inventory_failure(
+                    selected_id,
+                    message,
+                    tokens,
+                    i18n,
+                    selectable_text,
+                    cx,
+                );
+            }
+            let key = if !has_metrics {
+                "sidebar.host_processes.sampling"
+            } else if self.ui.host_process_search_query.trim().is_empty()
+                && self.ui.host_process_filter == ProcessFilter::All
+            {
+                "profiler.panel.no_data"
+            } else {
+                "sidebar.host_processes.empty"
+            };
             return host_tools_center_state(
                 "lucide/list-checks.svg",
                 tokens.ui.text_muted,
-                i18n.t("sidebar.host_processes.empty"),
+                i18n.t(key),
                 selectable_text,
                 cx,
             );
@@ -1273,10 +1310,6 @@ impl HostToolsEntity {
                 Ok(command) => command,
                 Err(_) => return vec![HostToolsNotice::ProcessActionFailed],
             };
-        let mut notices = Vec::new();
-        if command.capability == ProcessCommandCapability::Partial {
-            notices.push(HostToolsNotice::ProcessPartialSupport { os_type });
-        }
         self.host_process_actions.running = Some(request.clone());
         let spawned = self.spawn_process_action(
             command.command,
@@ -1290,7 +1323,7 @@ impl HostToolsEntity {
             return vec![HostToolsNotice::ProcessConnectionMissing];
         }
         cx.notify();
-        notices
+        Vec::new()
     }
 
     pub(crate) fn finish_host_process_action(
@@ -1302,7 +1335,11 @@ impl HostToolsEntity {
             return;
         }
         self.host_process_actions.running = None;
-        let Some(succeeded) = Self::confirmed_action_outcome(delivery.result, cx) else {
+        let Some(succeeded) = Self::confirmed_action_outcome(
+            delivery.result,
+            HostToolsNotice::ProcessActionFailed,
+            cx,
+        ) else {
             return;
         };
         cx.emit(HostToolsEvent::ShowNotice(

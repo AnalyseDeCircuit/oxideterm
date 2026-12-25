@@ -195,6 +195,9 @@ pub enum ReconnectFailureAction {
 
 #[derive(Debug)]
 pub enum NodeRuntimeEffect {
+    CommandChannelChanged {
+        connection_id: String,
+    },
     RemoteEnvironmentReady {
         connection_id: String,
     },
@@ -280,6 +283,7 @@ struct NodeTransportAttempt {
     progress: Option<tokio::sync::watch::Sender<oxideterm_ssh::ConnectionChainProgress>>,
     observer_cleanup: Option<Task<()>>,
     discovery_restore: Option<ReconnectSnapshot>,
+    interactive_proxy_step: bool,
     id: NodeTransportAttemptId,
     connection_id: String,
     abort_handle: tokio::task::AbortHandle,
@@ -898,6 +902,7 @@ fn node_event_generation(event: &NodeStateEvent) -> Option<(NodeId, u64)> {
             ..
         }
         | NodeStateEvent::RemoteEnvironmentReady { .. }
+        | NodeStateEvent::CommandChannelChanged { .. }
         | NodeStateEvent::ConnectionStatusChanged { .. } => None,
         NodeStateEvent::ConnectionStateChanged {
             node_id,

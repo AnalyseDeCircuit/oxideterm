@@ -413,3 +413,4 @@ mod commands;
 mod shell;
 mod transfer;
 use binding::{BoundNodeOwner, RemoteBinding};
+pub use binding::{IdeBindError, IdeBindStage};

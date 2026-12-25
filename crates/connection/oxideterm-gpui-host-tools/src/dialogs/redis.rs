@@ -702,14 +702,19 @@ impl HostToolsDialogs {
                 }
             }
         }
-        body = body.when_some(error, |body, error| {
-            body.child(
+        if let Some(error) = error {
+            body = body.child(
                 div()
                     .text_size(px(self.tokens.metrics.ui_text_2xs))
                     .text_color(rgb(MONITOR_RED))
                     .child(error),
-            )
-        });
+            );
+        } else if let HostRedisValueBody::Error(error) = &dialog.body {
+            // A refresh must leave the user's draft in place while showing the read failure.
+            body = body.child(self.host_tools.update(cx, |tools, cx| {
+                tools.render_dialog_failure(error.clone(), &self.tokens, i18n, cx)
+            }));
+        }
         if edit_unsupported {
             body = body.child(
                 div()
@@ -779,19 +784,9 @@ impl HostToolsDialogs {
                     .text_color(rgb(theme.text_muted))
                     .child(i18n.t("sidebar.host_redis.value.loading"))
                     .into_any_element(),
-                HostRedisValueBody::Error(error) => div()
-                    .p_4()
-                    .text_color(rgb(MONITOR_RED))
-                    .child(self.window.selection(
-                        group_id,
-                        "host-redis-value-error",
-                        0,
-                        error.clone(),
-                        MONITOR_RED,
-                        None,
-                        cx,
-                    ))
-                    .into_any_element(),
+                HostRedisValueBody::Error(error) => self.host_tools.update(cx, |tools, cx| {
+                    tools.render_dialog_failure(error.clone(), &self.tokens, i18n, cx)
+                }),
                 HostRedisValueBody::Unsupported(raw_type) => div()
                     .p_4()
                     .text_color(rgb(theme.text_muted))

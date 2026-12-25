@@ -123,6 +123,7 @@ impl HostToolsEntity {
             return;
         }
         if self.host_tmux.mux.host != host {
+            self.dismiss_mux_read_dialog(cx);
             self.host_tmux.mux.clear_host();
             self.host_tmux.mux.host = host.clone();
         }
@@ -163,7 +164,7 @@ impl HostToolsEntity {
             // button can all ask for the same sample; keep only the newest.
             if request.feedback.should_toast() {
                 cx.emit(HostToolsEvent::ShowNotice(
-                    HostToolsNotice::MuxSnapshotAlreadyRunning,
+                    HostToolsNotice::SnapshotAlreadyRunning,
                 ));
             }
             state.snapshot_pending = Some(request);
@@ -236,8 +237,11 @@ impl HostToolsEntity {
         self.host_tmux.mux.snapshot_task = None;
         let snapshot = match delivery.result {
             Ok(mut output) if !output.truncated => {
-                let snapshot =
+                let mut snapshot =
                     provider.parse_sessions(&output.stdout, &output.stderr, output.exit_code);
+                if let MuxStatus::Error(message) = &mut snapshot.status {
+                    message.zeroize();
+                }
                 output.stdout.zeroize();
                 output.stderr.zeroize();
                 snapshot
@@ -586,7 +590,9 @@ impl HostToolsEntity {
         self.host_tmux.mux.action_running = None;
         self.host_tmux.mux.action_task = None;
         let MuxActionDelivery { request, result } = delivery;
-        let Some(succeeded) = Self::confirmed_action_outcome(result, cx) else {
+        let Some(succeeded) =
+            Self::confirmed_action_outcome(result, HostToolsNotice::MuxActionFailed, cx)
+        else {
             return;
         };
         cx.emit(HostToolsEvent::ShowNotice(if succeeded {
@@ -681,6 +687,7 @@ impl HostToolsEntity {
         if self.ui.input_is_focused(HostToolsTextInput::TmuxSearch) {
             self.ui.clear_input_focus();
         }
+        self.dialog_failure = None;
         self.host_tmux.mux.read = Some(MuxReadDialog {
             request: request.clone(),
             output: None,
@@ -712,6 +719,7 @@ impl HostToolsEntity {
         // instead of letting scrollback arrive for a dialog the user left.
         MuxPanel::cancel(&mut self.host_tmux.mux.read_task);
         if self.host_tmux.mux.read.take().is_some() {
+            self.dialog_failure = None;
             cx.notify();
         }
     }

@@ -110,7 +110,11 @@ impl HostToolsEntity {
         let same_target = self.docker_target(&delivery.request.connection_id).as_ref()
             == Some(&self.host_docker_operations.target);
         self.host_docker_operations = HostDockerOperationsState::new();
-        let Some(succeeded) = Self::confirmed_action_outcome(delivery.result, cx) else {
+        let Some(succeeded) = Self::confirmed_action_outcome(
+            delivery.result,
+            HostToolsNotice::DockerActionFailed,
+            cx,
+        ) else {
             return;
         };
         if !same_target {

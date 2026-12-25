@@ -77,7 +77,12 @@ pub struct FilesystemPanelView<'a> {
     pub tokens: &'a ThemeTokens,
     pub i18n: &'a I18n,
     pub mono_font_family: SharedString,
-    pub render_status: &'a dyn Fn(FilesystemStatusIcon, u32, String, &mut App) -> AnyElement,
+    pub render_status: &'a dyn Fn(
+        FilesystemStatusIcon,
+        u32,
+        String,
+        &mut gpui::Context<crate::HostToolsEntity>,
+    ) -> AnyElement,
     pub on_action: ActionHandler,
 }
 
@@ -93,7 +98,7 @@ fn mouse_action(
 }
 
 impl FilesystemPanelView<'_> {
-    pub fn render(self, cx: &mut App) -> AnyElement {
+    pub fn render(self, cx: &mut gpui::Context<crate::HostToolsEntity>) -> AnyElement {
         let tokens = self.tokens;
         let i18n = self.i18n;
         let selected_id = self.connection_id;
@@ -305,7 +310,7 @@ impl FilesystemPanelView<'_> {
         tokens: &ThemeTokens,
         i18n: &I18n,
         mono_font_family: SharedString,
-        cx: &mut App,
+        cx: &mut gpui::Context<crate::HostToolsEntity>,
     ) -> AnyElement {
         let state = self.state.list_state(&rows, selected_id);
         if loading && rows.is_empty() {
@@ -329,11 +334,7 @@ impl FilesystemPanelView<'_> {
                 return (self.render_status)(
                     FilesystemStatusIcon::Warning,
                     MONITOR_RED,
-                    crate::notice::i18n_replace(
-                        i18n,
-                        "sidebar.host_filesystems.error",
-                        &[("error", message)],
-                    ),
+                    message,
                     cx,
                 );
             }

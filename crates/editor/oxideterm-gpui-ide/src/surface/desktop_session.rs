@@ -1,7 +1,73 @@
+struct SshStartupFailure {
+    access: Option<oxideterm_ide_fs::RemoteAccess>,
+    stage: oxideterm_ide_fs::IdeBindStage,
+    kind: IdeFileErrorKind,
+    login_configured: bool,
+    expanded: bool,
+    blocked_transport: Option<oxideterm_ssh::SshTransportIdentity>,
+}
+
+impl IdeSurface {
+    fn access_connection(&self) -> Option<oxideterm_ssh::SshConnectionHandle> {
+        let (node, _) = self.desktop.access_request.as_ref()?;
+        self.fs.ide_connection(node)
+    }
+
+    pub(crate) fn awaiting_access_on(&self, connection_id: &str) -> bool {
+        self.access_connection()
+            .is_some_and(|handle| handle.connection_id() == connection_id)
+    }
+
+    fn ssh_access_blocked(&self) -> bool {
+        self.access_connection().is_none_or(|handle| {
+            handle.command_channel_state() != oxideterm_ssh::CommandChannelState::Available
+                || handle.command_stream_failures().is_some()
+        })
+    }
+
+    pub(crate) fn refresh_ssh_access(&mut self, cx: &mut Context<Self>) {
+        if self.desktop.access_request.is_none() {
+            return;
+        }
+        let handle = self.access_connection();
+        let issue = handle.as_ref().and_then(SshStartupFailure::from_channel);
+        if let Some(mut issue) = issue {
+            if let Some(previous) = &self.desktop.ssh_failure {
+                if previous.blocked_transport.is_none()
+                    || previous.blocked_transport == issue.blocked_transport
+                {
+                    issue.access = previous.access;
+                    issue.expanded = previous.expanded;
+                }
+                // A live probe failure replaces startup diagnostics, but not an SFTP error.
+                if previous.blocked_transport.is_none() {
+                    self.last_error = None;
+                }
+            }
+            self.desktop.ssh_failure = Some(issue);
+        } else if self
+            .desktop
+            .ssh_failure
+            .as_ref()
+            .is_some_and(|failure| failure.blocked_transport.is_some())
+        {
+            self.desktop.ssh_failure = None;
+        }
+        if self.ssh_access_blocked()
+            && let Some(prompt) = self.desktop.ssh_choice.take()
+        {
+            prompt.dismiss(cx);
+        }
+        cx.notify();
+    }
+}
+
 #[derive(Default)]
 struct DesktopSession {
     transfer: Option<TreeTransfer>,
     access_request: Option<(String, String)>,
+    ssh_failure: Option<SshStartupFailure>,
+    ssh_choice: Option<oxideterm_gpui_ui::choice_dialog::ChoiceDialogHandle>,
     backend_binding_abort: Option<tokio::task::AbortHandle>,
     agent_install_progress: Option<oxideterm_ide_fs::AgentInstallProgress>,
     agent_install_task: Option<Task<()>>,

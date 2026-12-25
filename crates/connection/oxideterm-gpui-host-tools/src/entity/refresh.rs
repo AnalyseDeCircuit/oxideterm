@@ -10,6 +10,87 @@ pub(crate) struct PollFailure {
 }
 
 impl HostToolsEntity {
+    pub(crate) fn channel_ready(&self, id: &str) -> bool {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.tool_channel_state(id) == oxideterm_ssh::CommandChannelState::Available
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = id;
+            true
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn tool_channel_state(&self, id: &str) -> oxideterm_ssh::CommandChannelState {
+        use oxideterm_ssh::CommandChannelState::*;
+        let HostBackend::Desktop(host) = &self.backend else {
+            return Available;
+        };
+        if id == LOCAL_HOST_CONNECTION_ID {
+            return Available;
+        }
+        let Some(handle) = host.registry.get(id) else {
+            return Unknown;
+        };
+        if !matches!(
+            handle.state(),
+            oxideterm_ssh::ConnectionState::Active | oxideterm_ssh::ConnectionState::Idle
+        ) {
+            return Unknown;
+        }
+        match handle.command_channel_state() {
+            Unknown if handle.remote_env_detection_running() => Probing,
+            state => state,
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn page_command_handle(&self) -> Option<oxideterm_ssh::SshConnectionHandle> {
+        self.desktop_registry()?.get(self.selected_connection_id()?)
+    }
+
+    pub(crate) fn commands_paused(&self) -> bool {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(handle) = self.page_command_handle() {
+            return handle.command_channel_state().blocked() || handle.remote_env().is_none();
+        }
+        false
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub fn command_channels_changed(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.visibility.sidebar_is_visible() {
+            return;
+        }
+        if self.selected_connection_id() != Some(id) {
+            if self.selector_open() {
+                cx.notify();
+            }
+            return;
+        }
+        self.sync_snapshot_polling(cx);
+        if self.commands_paused() {
+            if self.page_command_handle().is_some_and(|h| {
+                h.command_channel_state().blocked() || h.remote_env_diagnostics().is_some()
+            }) {
+                self.stop_page_sampling();
+                self.cancel_page_reads(cx);
+            }
+        } else {
+            self.expanded_probe_connection = None;
+            self.sync_selected_sampling(cx);
+            if !self.snapshot_exists()
+                && !self.poll_in_flight(self.active_tool())
+                && self.sampler_target().is_none()
+            {
+                self.request_active_tool_snapshot(HostSnapshotFeedback::Silent, cx);
+            }
+        }
+        cx.notify();
+    }
+
     pub(crate) fn waiting_for_transport(&self) -> bool {
         #[cfg(not(target_family = "wasm"))]
         if let HostBackend::Desktop(host) = &self.backend
@@ -25,9 +106,9 @@ impl HostToolsEntity {
         false
     }
 
-    pub(crate) fn snapshot_allowed(&self, reprobe: bool) -> bool {
+    pub(crate) fn snapshot_allowed(&self, retry_stopped: bool) -> bool {
         let status = self.refresh_state();
-        !status.busy && status.retry_after_secs == 0 && (!status.stopped || reprobe)
+        !status.busy && status.retry_after_secs == 0 && (!status.stopped || retry_stopped)
     }
 
     pub(crate) fn snapshot_exists(&self) -> bool {
@@ -77,7 +158,10 @@ impl HostToolsEntity {
         success: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.active_tool() != tool || self.selected_connection_id() != Some(id) {
+        if self.active_tool() != tool
+            || self.selected_connection_id() != Some(id)
+            || self.commands_paused()
+        {
             return;
         }
         use ContextSidebarTool::*;
@@ -221,6 +305,17 @@ impl HostToolsEntity {
             return state;
         };
         #[cfg(not(target_family = "wasm"))]
+        if let Some(handle) = self.page_command_handle() {
+            if handle.remote_env_diagnostics().is_some() && self.channel_ready(id) {
+                state.stopped = true;
+                return state;
+            }
+            if self.commands_paused() {
+                state.busy = true;
+                return state;
+            }
+        }
+        #[cfg(not(target_family = "wasm"))]
         if let Some(session) = self.docker_monitor() {
             state.busy = session.sample.as_ref().is_none_or(Result::is_err);
             return state;
@@ -255,6 +350,19 @@ impl HostToolsEntity {
             || !tool.monitoring_enabled(&self.monitoring)
             || !self.snapshot_allowed(retry_stopped)
         {
+            return;
+        }
+        #[cfg(not(target_family = "wasm"))]
+        if retry_stopped
+            && self.channel_ready(&id)
+            && self
+                .page_command_handle()
+                .is_some_and(|handle| handle.remote_env_diagnostics().is_some())
+            && let HostBackend::Desktop(host) = &self.backend
+        {
+            self.expanded_probe_connection = None;
+            host.registry.retry_remote_env_detection(&id);
+            cx.notify();
             return;
         }
         if retry_stopped {

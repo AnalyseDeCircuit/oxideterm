@@ -7704,6 +7704,7 @@ dependencies = [
  "oxideterm-atomic-file",
  "oxideterm-audit",
  "oxideterm-backend-classification",
+ "oxideterm-connection-monitor",
  "oxideterm-connections",
  "oxideterm-ssh",
  "oxideterm-workspace",
@@ -9133,6 +9134,7 @@ dependencies = [
  "oxideterm-sftp",
  "oxideterm-ssh",
  "oxideterm-terminal",
+ "zeroize",
 ]
 
 [[package]]
@@ -9265,10 +9267,14 @@ dependencies = [
  "oxideterm-security-key",
  "oxideterm-settings",
  "oxideterm-sftp",
+ "oxideterm-terminal-encoding",
+ "oxideterm-terminal-engine-core",
+ "oxideterm-terminal-triggers",
  "oxideterm-topology",
  "oxideterm-x11-forwarding",
  "parking_lot",
  "rand 0.10.2",
+ "regex",
  "russh",
  "russh-sftp",
  "serde",

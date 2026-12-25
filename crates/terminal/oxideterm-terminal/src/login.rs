@@ -7,11 +7,10 @@
 use crate::TerminalEvent;
 use crate::activity::TerminalActivitySender;
 use oxideterm_i18n::I18n;
+pub use oxideterm_ssh::login::{Credential, MAX_STEPS, Reply, Step};
+use oxideterm_ssh::login::{PromptMatch, PromptMatcher};
 use oxideterm_ssh::{SshOutputBoundary, SshTrackedWriteOutcome, SshTransportCommand};
 use oxideterm_terminal_encoding::TerminalInputEncoder;
-use oxideterm_terminal_triggers::{
-    MAX_LOGICAL_LINE_BYTES, TerminalTriggerMatch, TerminalTriggerMatchMode, compile_output_pattern,
-};
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex, Weak},
@@ -20,59 +19,10 @@ use std::{
 use tokio_util::sync::CancellationToken;
 use zeroize::{Zeroize, Zeroizing};
 
-pub const MAX_STEPS: usize = 32;
-
 pub struct Plan {
     pub steps: VecDeque<Step>,
     pub timeout: Duration,
     pub i18n: I18n,
-}
-
-#[derive(Clone)]
-pub struct Credential {
-    pub connection_id: String,
-    pub id: String,
-    pub label: String,
-    pub revision: String,
-}
-
-pub enum Reply {
-    Text(Zeroizing<String>),
-    Credential(Credential),
-}
-
-pub struct Step {
-    pattern: regex::Regex,
-    reply: Reply,
-    enter: bool,
-}
-
-impl Step {
-    pub fn new(expect: &str, regex: bool, reply: Reply, enter: bool) -> Option<Self> {
-        if let Reply::Text(text) = &reply
-            && (text.len() > 4096
-                || text.chars().any(char::is_control)
-                || (!enter && text.is_empty()))
-        {
-            return None;
-        }
-        let pattern = compile_output_pattern(&TerminalTriggerMatch {
-            pattern: expect.to_owned(),
-            mode: if regex {
-                TerminalTriggerMatchMode::Regex
-            } else {
-                TerminalTriggerMatchMode::Literal
-            },
-            case_sensitive: true,
-            whole_word: false,
-        })
-        .ok()?;
-        Some(Self {
-            pattern,
-            reply,
-            enter,
-        })
-    }
 }
 
 #[derive(Clone)]
@@ -135,7 +85,7 @@ pub(crate) struct Run {
     phase: Arc<Mutex<Phase>>,
     wake: TerminalActivitySender,
     cancel: CancellationToken,
-    line: Zeroizing<String>,
+    matcher: PromptMatcher,
     matched: bool,
     approved_boundary: Option<u64>,
     pub(crate) deadline: Instant,
@@ -167,7 +117,7 @@ impl Run {
             wake,
             phase: Arc::new(Mutex::new(Phase::Waiting)),
             cancel: CancellationToken::new(),
-            line: Zeroizing::default(),
+            matcher: PromptMatcher::default(),
             matched: false,
             approved_boundary: None,
         });
@@ -219,21 +169,10 @@ impl Run {
         let Some(step) = self.plan.steps.front() else {
             return;
         };
-        for segment in text.split_inclusive(['\r', '\n']) {
-            let line = segment.trim_end_matches(['\r', '\n']);
-            if self.line.len().saturating_add(line.len()) > MAX_LOGICAL_LINE_BYTES {
-                *self.phase.lock().unwrap() = Phase::Failed;
-                return;
-            }
-            self.line.push_str(line);
-            if step.pattern.find(&self.line).is_some_and(|m| !m.is_empty()) {
-                self.matched = true;
-                self.line.zeroize();
-                break;
-            }
-            if line.len() != segment.len() {
-                self.line.zeroize();
-            }
+        match self.matcher.observe(step, text) {
+            PromptMatch::Waiting => {}
+            PromptMatch::Matched => self.matched = true,
+            PromptMatch::Overflow => *self.phase.lock().unwrap() = Phase::Failed,
         }
     }
 
@@ -282,7 +221,7 @@ impl Run {
             return Poll::Continue;
         }
         let step = self.plan.steps.front().expect("active login step");
-        let secret = match &step.reply {
+        let secret = match step.reply() {
             Reply::Credential(credential) if matches!(*state, Phase::Waiting) => {
                 self.approved_boundary = Some(consumed);
                 *state = Phase::Confirm;
@@ -292,20 +231,18 @@ impl Run {
             Reply::Credential(_) => true,
             Reply::Text(_) => false,
         };
-        let value = match (&step.reply, std::mem::replace(&mut *state, Phase::Sending)) {
+        let value = match (step.reply(), std::mem::replace(&mut *state, Phase::Sending)) {
             (Reply::Text(text), Phase::Waiting) => text.clone(),
             (Reply::Credential(_), Phase::Approved(value)) => value,
             _ => return Poll::Stop,
         };
         self.approved_boundary = None;
-        let mut encoded = Zeroizing::new(encoder.encode_text(&value).into_owned());
-        let echo = secret.then(|| Echo::new(encoded.clone()));
-        if step.enter {
-            let mut line = Zeroizing::new(Vec::with_capacity(encoded.len() + 1));
-            line.extend_from_slice(&encoded);
-            line.push(b'\r');
-            encoded = line;
-        }
+        let encoded = step.encode(*encoder, &value);
+        let echo = secret.then(|| {
+            Echo::new(Zeroizing::new(
+                encoded.strip_suffix(b"\r").unwrap_or(&encoded).to_vec(),
+            ))
+        });
         let deadline = self.deadline;
         let done = Arc::downgrade(&phase);
         let wake = self.wake.clone();

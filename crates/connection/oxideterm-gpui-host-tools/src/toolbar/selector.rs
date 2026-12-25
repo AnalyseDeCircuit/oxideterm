@@ -50,7 +50,9 @@ impl HostToolsToolbar {
                 // Focus stays on the trigger. Only the highlighted host owns a keyboard action.
                 self.row_control = match (self.row_control, back) {
                     (None, false) if interval => Some(Control::Interval),
-                    (None | Some(Control::Interval), false) => Some(Control::Power),
+                    (None | Some(Control::Interval), false) if target.channel_ready => {
+                        Some(Control::Power)
+                    }
                     (Some(Control::Power), true) if interval => Some(Control::Interval),
                     (Some(_), true) => None,
                     _ if key.key == "tab" => return false,
@@ -110,6 +112,7 @@ impl HostToolsToolbar {
         &self,
         tokens: &ThemeTokens,
         i18n: &I18n,
+        enabled: bool,
         window: &Window,
         cx: &Context<Self>,
     ) -> (AnyElement, String) {
@@ -129,8 +132,7 @@ impl HostToolsToolbar {
         let focused = window.last_input_was_keyboard()
             && (self.selector_focus.is_focused(window)
                 || browser_focus_visible(origin.is_some(), origin));
-        let running = host.active_tool().monitoring_enabled(&host.monitoring)
-            && id.is_some_and(|id| host.connection_indicator_active(id));
+        let running = enabled && id.is_some_and(|id| host.connection_indicator_active(id));
         let tooltip = connection
             .and_then(connection_tooltip)
             .map_or_else(|| label.clone(), |endpoint| format!("{label}\n{endpoint}"));
@@ -143,7 +145,7 @@ impl HostToolsToolbar {
                 "trigger",
             ))
             .debug_selector(|| "host-tools-connection".into())
-            .flex_initial()
+            .w_full()
             .min_w_0()
             .h(px(24.))
             .px_1()
@@ -163,13 +165,7 @@ impl HostToolsToolbar {
                     theme.text_muted
                 }),
             )))
-            .child(
-                div()
-                    .flex_initial()
-                    .min_w_0()
-                    .truncate()
-                    .child(label.clone()),
-            )
+            .child(div().flex_1().min_w_0().truncate().child(label.clone()))
             .when(can_open, |trigger| {
                 trigger
                     .role(gpui::Role::Button)

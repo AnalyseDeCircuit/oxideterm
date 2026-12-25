@@ -684,7 +684,9 @@
       "ssh": "SSH",
       "agent_choice_hint": "Shell thuần không cài tác nhân. Tác nhân được cài hoặc tái sử dụng tại ~/.oxideterm/oxideterm-agent trong môi trường đã chọn.",
       "sftp_unavailable": "SFTP không khả dụng. Hãy chọn SSH.",
-      "ssh_unavailable": "Không thể khởi động truy cập tệp SSH. Hãy kiểm tra môi trường. Nếu cần đăng nhập tương tác, hãy hoàn tất trong terminal, sau đó nhấp chuột phải vào terminal đó và chọn Chuyển thành IDE.",
+      "ssh_unavailable": "Không thể khởi động truy cập tệp SSH",
+      "ssh_probe_failed": "Kênh lệnh SSH không khả dụng. Vui lòng kết nối lại với máy chủ.",
+      "ssh_login_hint": "Nếu cần đăng nhập tương tác, hãy đăng nhập trong terminal, sau đó nhấp chuột phải vào terminal đó và chọn Chuyển thành IDE.",
       "ssh_shell": "SSH (kênh Shell)",
       "agent_installing": "Đang cài đặt tác nhân: {{percent}}% ({{transferred}} / {{total}} KiB)",
       "agent_starting": "Đang khởi động tác nhân…"

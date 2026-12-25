@@ -684,7 +684,9 @@
       "ssh": "SSH",
       "agent_choice_hint": "Shell puro não instala agentes. O agente é instalado ou reutilizado em ~/.oxideterm/oxideterm-agent no ambiente selecionado.",
       "sftp_unavailable": "SFTP indisponível. Escolha SSH.",
-      "ssh_unavailable": "Falha no acesso a arquivos SSH. Verifique o ambiente. Se for necessário login interativo, conclua-o no terminal e depois clique nele com o botão direito e escolha Converter para IDE.",
+      "ssh_unavailable": "Falha no acesso a arquivos por SSH",
+      "ssh_probe_failed": "O canal de comandos SSH não está disponível. Reconecte-se ao servidor.",
+      "ssh_login_hint": "Se for necessário login interativo, entre pelo terminal, clique nele com o botão direito e escolha Converter para IDE.",
       "ssh_shell": "SSH (canal Shell)",
       "agent_installing": "Instalando agente: {{percent}}% ({{transferred}} / {{total}} KiB)",
       "agent_starting": "Iniciando agente…"

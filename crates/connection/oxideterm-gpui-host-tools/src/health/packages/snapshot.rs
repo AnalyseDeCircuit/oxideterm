@@ -87,18 +87,10 @@ impl HostToolsEntity {
             return Vec::new();
         }
         if self.host_packages.snapshot_in_flight {
-            return feedback
-                .should_toast()
-                .then_some(HostToolsNotice::PackageSnapshotAlreadyRunning)
-                .into_iter()
-                .collect();
+            return feedback.rejected(HostToolsNotice::SnapshotAlreadyRunning);
         }
         let Some(os_type) = self.connection_os_type(&connection_id) else {
-            return feedback
-                .should_toast()
-                .then_some(HostToolsNotice::PackageConnectionMissing)
-                .into_iter()
-                .collect();
+            return feedback.rejected(HostToolsNotice::PackageConnectionMissing);
         };
         let command = build_package_snapshot_command(&os_type);
         let request = HostPackageSnapshotRequest {
@@ -119,11 +111,7 @@ impl HostToolsEntity {
         if !spawned {
             self.host_packages.snapshot_in_flight = false;
             self.host_packages.running = None;
-            return feedback
-                .should_toast()
-                .then_some(HostToolsNotice::PackageConnectionMissing)
-                .into_iter()
-                .collect();
+            return feedback.rejected(HostToolsNotice::PackageConnectionMissing);
         }
         cx.notify();
         Vec::new()
@@ -132,6 +120,7 @@ impl HostToolsEntity {
     pub(crate) fn finish_host_packages_snapshot(
         &mut self,
         mut delivery: HostPackageSnapshotDelivery,
+        mut details: crate::health::snapshot::SnapshotDetails,
         cx: &mut Context<Self>,
     ) {
         if self.host_packages.running.as_ref() != Some(&delivery.request) {
@@ -140,79 +129,57 @@ impl HostToolsEntity {
             }
             return;
         }
-        let feedback = delivery.request.feedback;
-        let failure_fallback = delivery.request.failure_fallback.clone();
+        let request = delivery.request;
         self.host_packages.snapshot_in_flight = false;
         self.host_packages.running = None;
-        match delivery.result {
-            Ok(mut output) if output.exit_code.unwrap_or(0) == 0 => {
-                // The error-marker payload quotes raw host output, which can
-                // carry credentials; only the request's fallback copy may
-                // reach renderable state.
-                let mut snapshot = parse_package_snapshot(&output.stdout);
-                if matches!(&snapshot.status, ResourcePackageStatus::Error { .. }) {
-                    snapshot.status = ResourcePackageStatus::Error {
-                        message: failure_fallback,
-                    };
-                }
+        let snapshot = delivery
+            .result
+            .ok()
+            .and_then(|mut output| {
+                let mut parsed = (output.exit_code.unwrap_or(0) == 0)
+                    .then(|| parse_package_snapshot(&output.stdout));
                 zeroize_host_snapshot_output(&mut output);
-                if feedback.should_toast() {
-                    match &snapshot.status {
-                        ResourcePackageStatus::Available { .. } => {
-                            cx.emit(HostToolsEvent::ShowNotice(
-                                HostToolsNotice::PackageSnapshotLoaded {
-                                    count: snapshot.entries.len(),
-                                },
-                            ));
-                        }
-                        ResourcePackageStatus::Unavailable => {
-                            cx.emit(HostToolsEvent::ShowNotice(
-                                HostToolsNotice::PackageUnavailable,
-                            ));
-                        }
-                        ResourcePackageStatus::Error { .. } => {
-                            cx.emit(HostToolsEvent::ShowNotice(
-                                HostToolsNotice::PackageSnapshotFailed,
-                            ));
-                        }
-                        ResourcePackageStatus::Unknown => {}
-                    }
-                }
-                self.host_packages.snapshot_connection_id = Some(delivery.request.connection_id);
-                self.host_packages.snapshot = Some(snapshot);
-            }
-            Ok(mut output) => {
-                zeroize_host_snapshot_output(&mut output);
-                self.host_packages.snapshot_connection_id = Some(delivery.request.connection_id);
-                self.host_packages.snapshot = Some(ResourcePackageSnapshot {
-                    status: ResourcePackageStatus::Error {
-                        message: failure_fallback,
-                    },
-                    managers: Vec::new(),
-                    entries: Vec::new(),
-                });
-                if feedback.should_toast() {
-                    cx.emit(HostToolsEvent::ShowNotice(
-                        HostToolsNotice::PackageSnapshotFailed,
+                // Partial results (e.g. a failed Homebrew cask query) retain their
+                // valid entries, but the original error may quote raw host output.
+                if let Some(ResourcePackageSnapshot {
+                    status: ResourcePackageStatus::Error { message },
+                    ..
+                }) = &mut parsed
+                {
+                    details.record_warning(std::mem::replace(
+                        message,
+                        request.failure_fallback.clone(),
                     ));
                 }
-            }
-            Err(()) => {
-                self.host_packages.snapshot_connection_id = Some(delivery.request.connection_id);
-                self.host_packages.snapshot = Some(ResourcePackageSnapshot {
-                    status: ResourcePackageStatus::Error {
-                        message: failure_fallback,
-                    },
-                    managers: Vec::new(),
-                    entries: Vec::new(),
-                });
-                if feedback.should_toast() {
-                    cx.emit(HostToolsEvent::ShowNotice(
-                        HostToolsNotice::PackageSnapshotFailed,
-                    ));
-                }
-            }
+                parsed
+            })
+            .unwrap_or_else(|| ResourcePackageSnapshot {
+                status: ResourcePackageStatus::Error {
+                    message: request.failure_fallback,
+                },
+                ..Default::default()
+            });
+        let failed = matches!(
+            snapshot.status,
+            ResourcePackageStatus::Error { .. } | ResourcePackageStatus::Unknown
+        );
+        if failed {
+            details.unrecognized();
+        } else {
+            self.failure_expanded = false;
         }
+        self.host_packages.details.replace(details, failed);
+        if request.feedback.should_toast()
+            && matches!(snapshot.status, ResourcePackageStatus::Available { .. })
+        {
+            cx.emit(HostToolsEvent::ShowNotice(
+                HostToolsNotice::PackageSnapshotLoaded {
+                    count: snapshot.entries.len(),
+                },
+            ));
+        }
+        self.host_packages.snapshot_connection_id = Some(request.connection_id);
+        self.host_packages.snapshot = Some(snapshot);
         // A manager filter only exists while the host reports that manager;
         // otherwise the list would be empty with no chip to switch back.
         let filter_manager = package_filter_manager(self.host_packages.filter);

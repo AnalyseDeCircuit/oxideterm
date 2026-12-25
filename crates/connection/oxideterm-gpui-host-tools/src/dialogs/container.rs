@@ -86,11 +86,9 @@ impl HostToolsDialogs {
                 .child(self.i18n.t("sidebar.host_container.captures.loading"))
                 .into_any_element()
         } else if let Some(error) = dialog.error.as_ref() {
-            div()
-                .p_4()
-                .text_color(rgb(MONITOR_RED))
-                .child(error.clone())
-                .into_any_element()
+            self.host_tools.update(cx, |tools, cx| {
+                tools.render_dialog_failure(error.clone(), &self.tokens, &self.i18n, cx)
+            })
         } else {
             let mut lines = div()
                 .p_3()

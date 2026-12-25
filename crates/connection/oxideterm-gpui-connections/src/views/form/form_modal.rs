@@ -168,6 +168,11 @@ impl ConnectionFormModalSnapshot {
             single_channel_mode: form.ssh_channel_strategy.requires_dedicated_consumers(),
             dedicated_new_terminal_connection: form.dedicated_new_terminal_connection,
             remote_env_detection: form.remote_env_detection,
+            #[cfg(not(target_family = "wasm"))]
+            ssh_tools: form
+                .ssh_tools
+                .for_channel_strategy(form.ssh_channel_strategy),
+            #[cfg(target_family = "wasm")]
             ssh_tools: form.ssh_tools,
             open_sftp_on_connect: form.ssh_tools.sftp
                 && form.sftp_on_connect_policy
@@ -1859,6 +1864,7 @@ impl ConnectionFormView {
                                                 self.render_connection_ssh_options(
                                                     form.agent_forwarding,
                                                     form.legacy_ssh_compatibility,
+                                                    form.ssh_tools,
                                                     studio_layout.content_width,
                                                     cx,
                                                 ),

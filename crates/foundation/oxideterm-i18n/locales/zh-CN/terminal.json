@@ -684,7 +684,9 @@
       "ssh": "SSH",
       "agent_choice_hint": "纯 Shell 不安装代理；使用代理会在所选环境的 ~/.oxideterm/oxideterm-agent 安装或复用代理。",
       "sftp_unavailable": "SFTP 不可用，请选择 SSH。",
-      "ssh_unavailable": "SSH 文件访问启动失败。请检查环境；如需交互式登录，请先在终端完成，再右键该终端选择“转换为 IDE”。",
+      "ssh_unavailable": "SSH 文件访问启动失败",
+      "ssh_probe_failed": "SSH 命令通道不可用，请重新连接服务器。",
+      "ssh_login_hint": "如需交互式登录，请先在终端完成登录，再右键该终端选择“转换为 IDE”。",
       "ssh_shell": "SSH（Shell 通道）",
       "agent_installing": "正在安装代理：{{percent}}%（{{transferred}} / {{total}} KiB）",
       "agent_starting": "正在启动代理…"

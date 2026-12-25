@@ -12,6 +12,7 @@ Start with the [crate map](crate-map.md) to find who owns the behavior, then use
 | A page, dialog or shared control | [GPUI product UI](gpui-product-ui.md) |
 | IDE file operations or plugin-provided capabilities | [IDE file workflows](gpui-product-ui.md#ide-file-workflows) · [Plugin discovery and installed lifecycle](gpui-product-ui.md#plugin-discovery-and-installed-lifecycle) |
 | SSH node reuse, jump hosts, reconnect, SFTP/forwarding consumers, or tab and pane lifetime | [Runtime ownership](runtime-ownership.md) · [Page and pane mounts](runtime-ownership.md#pages-panes-and-window-mounts) |
+| Remote command execution, login actions, channel fallback or shell reuse | [SSH command channels](ssh-command-channels.md) |
 | RDP, VNC, SPICE, installed helpers, input, clipboard, or PCM audio | [Remote desktop](remote-desktop.md) |
 | Container engines or Redis, including local and SSH execution targets | [Host tools](host-tools.md) |
 | Parent/child AI runs, ACP, or the Public MCP service | [OxideSens agents and Public MCP](ai-agents.md) |

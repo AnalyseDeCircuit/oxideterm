@@ -99,19 +99,15 @@ impl HostToolsEntity {
         let follow_opened_notice = i18n
             .t("sidebar.host_services.toast.follow_opened")
             .replace("{{name}}", &follow_description);
-        let follow_missing_notice = i18n.t("sidebar.host_services.toast.exec_terminal_missing");
+        let follow_missing_notice = i18n.t("sidebar.host_tools_polling.terminal_failed");
         let content = if dialog.loading {
             div()
                 .p_4()
                 .text_color(rgb(theme.text_muted))
                 .child(i18n.t("sidebar.host_services.logs.loading"))
                 .into_any_element()
-        } else if let Some(error) = dialog.error.as_ref() {
-            div()
-                .p_4()
-                .text_color(rgb(MONITOR_RED))
-                .child(error.clone())
-                .into_any_element()
+        } else if let Some(error) = dialog.error {
+            self.render_dialog_failure(error, tokens, i18n, cx)
         } else {
             let output = dialog.output.clone().unwrap_or_default();
             // The zeroizing Arc remains Entity-owned while rows borrow its text.
@@ -528,11 +524,11 @@ impl HostToolsEntity {
                 );
             }
             ResourceServiceStatus::Error { message } => {
-                return host_tools_center_state(
-                    "lucide/alert-triangle.svg",
-                    MONITOR_RED,
-                    i18n.t("sidebar.host_services.error")
-                        .replace("{{error}}", &message),
+                return self.render_inventory_failure(
+                    selected_id,
+                    message,
+                    tokens,
+                    i18n,
                     selectable_text,
                     cx,
                 );
@@ -1062,7 +1058,7 @@ impl HostToolsEntity {
         let opened_notice = i18n
             .t("sidebar.host_services.toast.follow_opened")
             .replace("{{name}}", &service.description);
-        let missing_notice = i18n.t("sidebar.host_services.toast.exec_terminal_missing");
+        let missing_notice = i18n.t("sidebar.host_tools_polling.terminal_failed");
         host_tools_tooltip_icon_button(
             tokens,
             "lucide/activity.svg",

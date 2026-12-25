@@ -360,9 +360,7 @@ struct HostContainerPanelSnapshot {
     selected_connection_id: String,
     instances: Vec<ContainerInstance>,
     instance: Option<ContainerInstance>,
-    /// Why discovery could not run at all (for example a missing Git Bash),
-    /// kept apart from an empty engine list.
-    discovery_error: Option<String>,
+    failure: Option<HostContainerCaptureKind>,
     status: ContainerStatus,
     tab: HostContainerTab,
     rows: Vec<ContainerRow>,
@@ -427,7 +425,7 @@ impl HostToolsEntity {
         instances
     }
 
-    fn container_sampling(
+    pub(super) fn container_sampling(
         &self,
         connection_id: &str,
     ) -> Option<oxideterm_connection_monitor::container::ContainerSamplingSnapshot> {
@@ -456,7 +454,16 @@ impl HostToolsEntity {
         oxideterm_connection_monitor::container::preferred_instance(&instances).cloned()
     }
 
+    pub(crate) fn visible_container_failure(&self) -> Option<HostContainerCaptureKind> {
+        self.container_panel(false)?.failure
+    }
+
     fn container_panel_snapshot(&self) -> Option<HostContainerPanelSnapshot> {
+        self.container_panel(true)
+    }
+
+    // Diagnostics need the same source selection as rendering, without cloning or sorting rows.
+    fn container_panel(&self, include_rows: bool) -> Option<HostContainerPanelSnapshot> {
         let selected_connection_id = self.selected_connection_id_owned()?;
         #[cfg(not(target_family = "wasm"))]
         if let Some(session) = self.docker_monitor() {
@@ -470,7 +477,7 @@ impl HostToolsEntity {
                 selected_connection_id,
                 instances: Vec::new(),
                 instance: None,
-                discovery_error: None,
+                failure: None,
                 status: if sample.is_some() {
                     ContainerStatus::Available
                 } else {
@@ -478,6 +485,7 @@ impl HostToolsEntity {
                 },
                 tab: HostContainerTab::Containers,
                 rows: sample
+                    .filter(|_| include_rows)
                     .map(|sample| self.container_rows(&sample.containers, &sample.stats))
                     .unwrap_or_default(),
             });
@@ -559,14 +567,14 @@ impl HostToolsEntity {
             .map(|(status, _)| status.clone())
             .unwrap_or_default();
         let mut rows = Vec::new();
-        if tab == HostContainerTab::Containers {
+        if include_rows && tab == HostContainerTab::Containers {
             if let Some((_, source)) = inventory {
                 rows = self.container_rows(
                     source,
                     self.host_container.stats.as_deref().unwrap_or_default(),
                 );
             }
-        } else if let Some(snapshot) = snapshot {
+        } else if include_rows && let Some(snapshot) = snapshot {
             let query = self.ui.host_container_search_query.trim().to_lowercase();
             let matches = |value: &str| query.is_empty() || value.to_lowercase().contains(&query);
             match tab {
@@ -617,21 +625,48 @@ impl HostToolsEntity {
                 HostContainerTab::Registries | HostContainerTab::Containers => {}
             }
         }
-        let discovery_error = match sampling.as_ref() {
-            Some(sample) => match &sample.status {
-                ContainerStatus::Error { message } => Some(message.clone()),
+        let discovery_failed = match sampling.as_ref() {
+            Some(sample) => matches!(
+                sample.status,
+                ContainerStatus::Error { .. } | ContainerStatus::Unavailable { detail: Some(_) }
+            ),
+            None => {
+                self.host_container
+                    .discovery_failed_connection_id
+                    .as_deref()
+                    == Some(&selected_connection_id)
+                    || (self.host_container.discovery_connection_id.as_deref()
+                        == Some(&selected_connection_id)
+                        && self
+                            .host_container
+                            .discovery
+                            .as_ref()
+                            .is_some_and(|discovery| discovery.error.is_some()))
+            }
+        };
+        let failure = match &instance {
+            None if discovery_failed && docker_issue.is_none() => {
+                Some(HostContainerCaptureKind::Discovery)
+            }
+            None => None,
+            Some(_) if tab == HostContainerTab::Registries => {
+                (!self.host_container.registries_running
+                    && self.host_container.registries_error.is_some())
+                .then_some(HostContainerCaptureKind::Registries)
+            }
+            Some(selected) => match &status {
+                ContainerStatus::Unavailable { detail: Some(_) }
+                | ContainerStatus::Error { .. } => {
+                    Some(HostContainerCaptureKind::Snapshot(selected.clone()))
+                }
+                ContainerStatus::Available
+                    if tab == HostContainerTab::Containers
+                        && self.host_container.stats_error.is_some() =>
+                {
+                    Some(HostContainerCaptureKind::Stats)
+                }
                 _ => None,
             },
-            None => self
-                .host_container
-                .discovery
-                .as_ref()
-                .filter(|_| {
-                    self.host_container.discovery_connection_id.as_deref()
-                        == Some(&selected_connection_id)
-                })
-                .and_then(|discovery| discovery.error.as_ref())
-                .map(|error| error.message().to_string()),
         };
         Some(HostContainerPanelSnapshot {
             docker_issue,
@@ -639,7 +674,7 @@ impl HostToolsEntity {
             selected_connection_id,
             instances,
             instance,
-            discovery_error,
+            failure,
             status,
             tab,
             rows,
@@ -734,9 +769,7 @@ impl HostToolsEntity {
     }
 
     pub fn dismiss_container_text_dialog(&mut self, cx: &mut Context<Self>) {
-        if self.host_container.invalidate_container_text_dialog() {
-            cx.notify();
-        }
+        self.invalidate_container_text_dialog(cx);
     }
 
     // ---- panel rendering ----
@@ -759,7 +792,7 @@ impl HostToolsEntity {
                 cx,
             );
         };
-        let access = self.render_docker_access(&panel, tokens, i18n, cx);
+        let access = self.render_docker_access(&panel, tokens, i18n, selectable_text, cx);
         let diagnostic_only = access.is_some() && panel.instance.is_none() && !panel.read_only;
         let header = div()
             .flex_none()
@@ -811,32 +844,35 @@ impl HostToolsEntity {
         panel: &HostContainerPanelSnapshot,
         tokens: &ThemeTokens,
         i18n: &I18n,
+        selectable_text: &HostToolsText,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let message = match panel.docker_issue {
-            Some(DockerIssue::SocketDenied) => i18n.t("sidebar.host_container.sudo.denied"),
+        let (label, show_details) = match panel.docker_issue {
+            Some(DockerIssue::SocketDenied) => ("sidebar.host_container.sudo.denied", false),
             Some(DockerIssue::DaemonUnavailable) if panel.instances.is_empty() => {
-                i18n.t("sidebar.host_container.sudo.daemon")
+                ("sidebar.host_container.sudo.daemon", false)
             }
             Some(DockerIssue::CliMissing) if panel.instances.is_empty() => {
-                i18n.t("sidebar.host_container.sudo.missing")
+                ("sidebar.host_container.sudo.missing", false)
             }
             Some(DockerIssue::ProbeFailed) if panel.instances.is_empty() => {
-                i18n.t("sidebar.host_container.sudo.failed")
+                ("sidebar.host_container.sudo.failed", false)
             }
             #[cfg(not(target_family = "wasm"))]
             None if panel.read_only => {
                 use oxideterm_ssh::DockerMonitorError::*;
                 match &self.docker_monitor()?.sample {
-                    None => i18n.t("sidebar.host_container.loading"),
-                    Some(Ok(_)) => i18n.t("sidebar.host_container.sudo.active"),
-                    Some(Err(Authorization)) => i18n.t("sidebar.host_container.sudo.auth_failed"),
-                    Some(Err(Expired)) => i18n.t("sidebar.host_container.sudo.expired"),
-                    Some(Err(Unavailable)) => i18n.t("sidebar.host_container.sudo.failed"),
+                    None => ("sidebar.host_container.loading", false),
+                    Some(Ok(_)) => ("sidebar.host_container.sudo.active", false),
+                    Some(Err(Authorization)) => ("sidebar.host_container.sudo.auth_failed", false),
+                    Some(Err(Expired)) => ("sidebar.host_container.sudo.expired", false),
+                    Some(Err(Unavailable)) => ("sidebar.host_container.sudo.failed", false),
+                    Some(Err(Setup(_))) => ("sidebar.host_container.sudo.failed", true),
                 }
             }
             _ => return None,
         };
+        let message = i18n.t(label);
         let banner = div()
             .w_full()
             .min_w_0()
@@ -844,10 +880,19 @@ impl HostToolsEntity {
             .flex_col()
             .gap_2()
             .text_size(px(tokens.metrics.ui_text_xs))
-            .text_color(rgb(tokens.ui.text))
-            .child(message);
-        #[cfg(target_family = "wasm")]
-        let _ = cx;
+            .text_color(rgb(tokens.ui.text));
+        let banner = if show_details {
+            banner.child(self.render_inline_failure(
+                &panel.selected_connection_id,
+                message,
+                tokens,
+                i18n,
+                selectable_text,
+                cx,
+            ))
+        } else {
+            banner.child(message)
+        };
         #[cfg(not(target_family = "wasm"))]
         let banner = {
             use oxideterm_gpui_ui::button::{ButtonTone, button};
@@ -1069,17 +1114,18 @@ impl HostToolsEntity {
         selectable_text: &HostToolsText,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let id = &panel.selected_connection_id;
         if panel.instance.is_none() && !panel.read_only {
-            return match panel.discovery_error.as_deref() {
-                Some(error) => host_tools_center_state(
-                    "lucide/alert-triangle.svg",
-                    MONITOR_RED,
-                    i18n.t("sidebar.host_container.empty.discovery_failed")
-                        .replace("{{error}}", error),
+            return match &panel.failure {
+                Some(HostContainerCaptureKind::Discovery) => self.render_inventory_failure(
+                    id,
+                    i18n.t("sidebar.host_container.empty.discovery_failed"),
+                    tokens,
+                    i18n,
                     selectable_text,
                     cx,
                 ),
-                None => host_tools_center_state(
+                _ => host_tools_center_state(
                     "lucide/layers.svg",
                     tokens.ui.text_muted,
                     i18n.t("sidebar.host_container.empty.no_engine"),
@@ -1088,33 +1134,42 @@ impl HostToolsEntity {
                 ),
             };
         }
-        match &panel.status {
-            ContainerStatus::Unavailable { detail } => {
-                let label = match detail {
-                    Some(detail) => i18n
-                        .t("sidebar.host_container.unavailable_detail")
-                        .replace("{{detail}}", detail),
-                    None => i18n.t("sidebar.host_container.unavailable"),
-                };
-                return host_tools_center_state(
-                    "lucide/layers.svg",
-                    tokens.ui.text_muted,
-                    label,
+        if matches!(panel.status, ContainerStatus::Unavailable { detail: None }) {
+            return host_tools_center_state(
+                "lucide/layers.svg",
+                tokens.ui.text_muted,
+                i18n.t("sidebar.host_container.unavailable"),
+                selectable_text,
+                cx,
+            );
+        }
+        let failure = match &panel.failure {
+            Some(HostContainerCaptureKind::Snapshot(_)) => Some("sidebar.host_container.error"),
+            Some(HostContainerCaptureKind::Stats) => Some("sidebar.host_container.stats_failed"),
+            Some(HostContainerCaptureKind::Registries) => {
+                return self.render_inventory_failure(
+                    id,
+                    i18n.t("sidebar.host_container.captures.failed"),
+                    tokens,
+                    i18n,
                     selectable_text,
                     cx,
                 );
             }
-            ContainerStatus::Error { message } => {
-                return host_tools_center_state(
-                    "lucide/alert-triangle.svg",
-                    MONITOR_RED,
-                    i18n.t("sidebar.host_container.error")
-                        .replace("{{error}}", message),
-                    selectable_text,
-                    cx,
-                );
-            }
-            ContainerStatus::Unknown | ContainerStatus::Available => {}
+            _ => None,
+        };
+        if let Some(label) = failure
+            && panel.rows.is_empty()
+            && self.ui.host_container_search_query.is_empty()
+        {
+            return self.render_inventory_failure(
+                id,
+                i18n.t(label),
+                tokens,
+                i18n,
+                selectable_text,
+                cx,
+            );
         }
         if panel.tab == HostContainerTab::Registries {
             return self.render_container_registries(
@@ -1147,6 +1202,16 @@ impl HostToolsEntity {
             .flex()
             .flex_col()
             .overflow_hidden()
+            .when_some(failure, |body, label| {
+                body.child(self.render_inline_failure(
+                    id,
+                    i18n.t(label),
+                    tokens,
+                    i18n,
+                    selectable_text,
+                    cx,
+                ))
+            })
             .child(
                 div()
                     .flex_none()
@@ -1195,15 +1260,6 @@ impl HostToolsEntity {
             .registries
             .as_deref()
             .unwrap_or_default();
-        if let Some(error) = self.host_container.registries_error.as_deref() {
-            return host_tools_center_state(
-                "lucide/alert-triangle.svg",
-                MONITOR_RED,
-                error.to_string(),
-                selectable_text,
-                cx,
-            );
-        }
         if registries.is_empty() {
             return host_tools_center_state(
                 "lucide/key-round.svg",
@@ -1831,7 +1887,6 @@ impl HostToolsEntity {
         shell: gpui::Div,
         container: &oxideterm_connection_monitor::container::Container,
         stats: &[oxideterm_connection_monitor::container::ContainerStat],
-        stats_error: Option<&str>,
         tokens: &ThemeTokens,
         i18n: &I18n,
         mono_font_family: SharedString,
@@ -1850,30 +1905,22 @@ impl HostToolsEntity {
         // sampled, so a separate column per value would read as a table
         // that also moves the rows on every refresh.
         let stat = container_stat_for(stats, &container.id);
-        // A failed sample read keeps its reason in the row instead of
-        // showing dashes that would read like "not running".
-        let (stats_line, stats_color) = match stats_error {
-            Some(error) => (error.to_string(), MONITOR_RED),
-            None => (
-                format!(
-                    "{} {} · {} {} · {} {}",
-                    i18n.t("sidebar.host_container.columns.cpu"),
-                    stat.map(|stat| stat.cpu_percent.as_str())
-                        .filter(|value| !value.is_empty())
-                        .unwrap_or("—"),
-                    i18n.t("sidebar.host_container.columns.memory"),
-                    stat.map(|stat| stat.mem_usage.as_str())
-                        .filter(|value| !value.is_empty())
-                        .unwrap_or("—"),
-                    i18n.t("sidebar.host_container.columns.pid"),
-                    container
-                        .pid
-                        .map(|pid| pid.to_string())
-                        .unwrap_or_else(|| "—".to_string()),
-                ),
-                theme.text_muted,
-            ),
-        };
+        let stats_line = format!(
+            "{} {} · {} {} · {} {}",
+            i18n.t("sidebar.host_container.columns.cpu"),
+            stat.map(|stat| stat.cpu_percent.as_str())
+                .filter(|value| !value.is_empty())
+                .unwrap_or("—"),
+            i18n.t("sidebar.host_container.columns.memory"),
+            stat.map(|stat| stat.mem_usage.as_str())
+                .filter(|value| !value.is_empty())
+                .unwrap_or("—"),
+            i18n.t("sidebar.host_container.columns.pid"),
+            container
+                .pid
+                .map(|pid| pid.to_string())
+                .unwrap_or_else(|| "—".to_string()),
+        );
         // Info and actions are separate lines: a single row let the
         // action strip squeeze the container name out of the panel.
         shell
@@ -1946,7 +1993,7 @@ impl HostToolsEntity {
                     .min_w_0()
                     .truncate()
                     .text_size(px(tokens.metrics.ui_text_2xs))
-                    .text_color(rgb(stats_color))
+                    .text_color(rgb(theme.text_muted))
                     .child(stats_line),
             )
     }
@@ -1989,7 +2036,6 @@ impl HostToolsEntity {
                             shell,
                             &container,
                             &sample.stats,
-                            None,
                             tokens,
                             i18n,
                             mono_font_family,
@@ -2346,7 +2392,6 @@ impl HostToolsEntity {
                     shell.when(selected, |row| row.bg(rgb(theme.bg_hover))),
                     &container,
                     self.host_container.stats.as_deref().unwrap_or_default(),
-                    self.host_container.stats_error.as_deref(),
                     tokens,
                     i18n,
                     mono_font_family,
@@ -3429,7 +3474,7 @@ impl HostToolsEntity {
                 .messages
                 .as_ref()
                 .map(|messages| messages.container_capture_failed.clone())
-                .unwrap_or_else(|| "Container detection failed.".to_string()),
+                .unwrap_or_default(),
         };
         self.host_container.discovery_task = self.spawn_container_capture_handle(
             command,
@@ -3475,19 +3520,21 @@ impl HostToolsEntity {
                 .messages
                 .as_ref()
                 .map(|messages| messages.container_capture_failed.clone())
-                .unwrap_or_else(|| "Container snapshot failed.".to_string()),
+                .unwrap_or_default(),
         };
         let command =
             match oxideterm_connection_monitor::container::snapshot_command(&os_type, &instance) {
                 Ok(command) => command,
-                Err(message) => {
+                Err(_) => {
                     self.host_container.snapshot_inventory_at = self
                         .container_sampling(&request.connection_id)
                         .map(|sample| sample.sampled_at_ms);
                     self.host_container.snapshot_connection_id = Some(request.connection_id);
                     self.host_container.snapshot =
                         Some(oxideterm_connection_monitor::container::ContainerSnapshot {
-                            status: ContainerStatus::Error { message },
+                            status: ContainerStatus::Error {
+                                message: request.failure_fallback,
+                            },
                             ..Default::default()
                         });
                     self.host_container.snapshot_running = false;
@@ -3526,6 +3573,7 @@ impl HostToolsEntity {
             return;
         };
         // A new dialog epoch retires every capture started for the prior one.
+        self.dialog_failure = None;
         let generation = self.host_container.begin_container_text_dialog();
         self.host_container.text_dialog = Some(HostContainerTextDialog {
             title: title.clone(),
@@ -3537,6 +3585,7 @@ impl HostToolsEntity {
         let request = HostContainerCaptureRequest {
             connection_id,
             kind: HostContainerCaptureKind::Text {
+                generation,
                 capture: capture.clone(),
                 title,
             },
@@ -3548,7 +3597,7 @@ impl HostToolsEntity {
                 .messages
                 .as_ref()
                 .map(|messages| messages.container_capture_failed.clone())
-                .unwrap_or_else(|| "Container capture failed.".to_string()),
+                .unwrap_or_default(),
         };
         let command = match oxideterm_connection_monitor::container::capture_command(
             &os_type, &instance, &capture,
@@ -3610,6 +3659,17 @@ impl HostToolsEntity {
         );
     }
 
+    pub(crate) fn owns_container_text_capture(
+        &self,
+        request: &HostContainerCaptureRequest,
+    ) -> bool {
+        let state = &self.host_container;
+        state.text_dialog_running_generation == Some(state.text_dialog_generation)
+            && state.text_dialog_running.as_ref().is_some_and(|running| {
+                running.connection_id == request.connection_id && running.kind == request.kind
+            })
+    }
+
     pub(crate) fn finish_host_container_capture(
         &mut self,
         delivery: HostContainerCaptureDelivery,
@@ -3626,10 +3686,6 @@ impl HostToolsEntity {
             self.host_container.discovery_generation =
                 self.host_container.discovery_generation.wrapping_add(1);
         }
-        let succeeded = delivery
-            .result
-            .as_ref()
-            .is_ok_and(container_action_succeeded);
         // A capture can finish after the user switched hosts or engines; its
         // output belongs to the old selection and must not be installed on the
         // current one. Stats and registry reads also carry the engine they were
@@ -3662,12 +3718,21 @@ impl HostToolsEntity {
                 }
                 self.host_container.discovery_task = None;
                 self.host_container.discovery_running = false;
-                let Ok(mut output) = delivery.result else {
-                    // Failed automatic probes stay quiet; the failure marker
-                    // keeps lifecycle ticks from retrying them.
+                let discovery = delivery.result.ok().and_then(|mut output| {
+                    let parsed = container_action_succeeded(&output).then(|| {
+                        oxideterm_connection_monitor::container::parse_discovery(&output.stdout)
+                    });
+                    zeroize_host_snapshot_output(&mut output);
+                    parsed
+                });
+                let Some(discovery) = discovery else {
                     self.host_container.discovery_failed_connection_id =
                         Some(delivery.request.connection_id.clone());
-                    if delivery.request.feedback.should_toast() {
+                    // A visible inventory keeps its rows. Only that case needs
+                    // a notice, since the empty panel already shows the failure.
+                    if delivery.request.feedback.should_toast()
+                        && self.selected_container_instance().is_some()
+                    {
                         cx.emit(HostToolsEvent::ShowNotice(
                             HostToolsNotice::ContainerCaptureFailed,
                         ));
@@ -3675,20 +3740,6 @@ impl HostToolsEntity {
                     cx.notify();
                     return;
                 };
-                let text = std::mem::take(&mut output.stdout);
-                zeroize::Zeroize::zeroize(&mut output.stderr);
-                if !succeeded {
-                    self.host_container.discovery_failed_connection_id =
-                        Some(delivery.request.connection_id.clone());
-                    if delivery.request.feedback.should_toast() {
-                        cx.emit(HostToolsEvent::ShowNotice(
-                            HostToolsNotice::ContainerCaptureFailed,
-                        ));
-                    }
-                    cx.notify();
-                    return;
-                }
-                let discovery = oxideterm_connection_monitor::container::parse_discovery(&text);
                 let connection_id = delivery.request.connection_id.clone();
                 self.host_container.discovery_connection_id = Some(connection_id.clone());
                 self.host_container.discovery = Some(discovery);
@@ -3705,35 +3756,17 @@ impl HostToolsEntity {
                     cx.notify();
                     return;
                 }
-                let failure = delivery.request.failure_fallback.clone();
-                let (registries, error) = match delivery.result {
-                    Ok(mut output) if output.exit_code.unwrap_or(0) == 0 => {
-                        let text = std::mem::take(&mut output.stdout);
-                        zeroize::Zeroize::zeroize(&mut output.stderr);
-                        (
-                            oxideterm_connection_monitor::container::parse_registries(&text),
-                            None,
-                        )
-                    }
-                    Ok(mut output) => {
-                        zeroize::Zeroize::zeroize(&mut output.stdout);
-                        zeroize::Zeroize::zeroize(&mut output.stderr);
-                        // An unreachable engine must not look like "no registries"
-                        // once the notice is gone; the body keeps the error.
-                        cx.emit(HostToolsEvent::ShowNotice(
-                            HostToolsNotice::ContainerCaptureFailed,
-                        ));
-                        (Vec::new(), Some(failure))
-                    }
-                    Err(_) => {
-                        cx.emit(HostToolsEvent::ShowNotice(
-                            HostToolsNotice::ContainerCaptureFailed,
-                        ));
-                        (Vec::new(), Some(failure))
-                    }
-                };
-                self.host_container.registries = Some(registries);
-                self.host_container.registries_error = error;
+                let registries = delivery.result.ok().and_then(|mut output| {
+                    let parsed = (output.exit_code.unwrap_or(0) == 0).then(|| {
+                        oxideterm_connection_monitor::container::parse_registries(&output.stdout)
+                    });
+                    zeroize_host_snapshot_output(&mut output);
+                    parsed
+                });
+                self.host_container.registries_error = registries
+                    .is_none()
+                    .then_some(delivery.request.failure_fallback);
+                self.host_container.registries = Some(registries.unwrap_or_default());
                 cx.notify();
             }
             HostContainerCaptureKind::Stats => {
@@ -3742,39 +3775,19 @@ impl HostToolsEntity {
                     cx.notify();
                     return;
                 }
-                let failure = delivery.request.failure_fallback.clone();
-                let (stats, error) = match delivery.result {
-                    Ok(mut output) if output.exit_code.unwrap_or(0) == 0 => {
-                        let text = std::mem::take(&mut output.stdout);
-                        zeroize::Zeroize::zeroize(&mut output.stderr);
-                        match oxideterm_connection_monitor::container::parse_stats(&text) {
-                            Ok(stats) => (stats, None),
-                            Err(_) => {
-                                // A failed read is not an empty table.
-                                cx.emit(HostToolsEvent::ShowNotice(
-                                    HostToolsNotice::ContainerCaptureFailed,
-                                ));
-                                (Vec::new(), Some(failure))
-                            }
-                        }
-                    }
-                    Ok(mut output) => {
-                        zeroize::Zeroize::zeroize(&mut output.stdout);
-                        zeroize::Zeroize::zeroize(&mut output.stderr);
-                        cx.emit(HostToolsEvent::ShowNotice(
-                            HostToolsNotice::ContainerCaptureFailed,
-                        ));
-                        (Vec::new(), Some(failure))
-                    }
-                    Err(_) => {
-                        cx.emit(HostToolsEvent::ShowNotice(
-                            HostToolsNotice::ContainerCaptureFailed,
-                        ));
-                        (Vec::new(), Some(failure))
-                    }
-                };
-                self.host_container.stats = Some(stats);
-                self.host_container.stats_error = error;
+                let stats = delivery.result.ok().and_then(|mut output| {
+                    let parsed = (output.exit_code.unwrap_or(0) == 0)
+                        .then(|| {
+                            oxideterm_connection_monitor::container::parse_stats(&output.stdout)
+                                .ok()
+                        })
+                        .flatten();
+                    zeroize_host_snapshot_output(&mut output);
+                    parsed
+                });
+                self.host_container.stats_error =
+                    stats.is_none().then_some(delivery.request.failure_fallback);
+                self.host_container.stats = Some(stats.unwrap_or_default());
                 cx.notify();
             }
             HostContainerCaptureKind::Snapshot(instance) => {
@@ -3791,38 +3804,36 @@ impl HostToolsEntity {
                     cx.notify();
                     return;
                 }
-                let snapshot = match delivery.result {
-                    Ok(mut output) if output.exit_code.unwrap_or(0) == 0 => {
-                        let text = std::mem::take(&mut output.stdout);
-                        zeroize::Zeroize::zeroize(&mut output.stderr);
-                        let mut parsed =
-                            oxideterm_connection_monitor::container::parse_snapshot(&text);
-                        // A capture without any recognised section never
-                        // produced a snapshot; surface it instead of an empty list.
-                        if matches!(parsed.status, ContainerStatus::Unknown) {
-                            parsed.status = ContainerStatus::Error {
-                                message: delivery.request.failure_fallback.clone(),
-                            };
-                        }
+                let mut snapshot = delivery
+                    .result
+                    .ok()
+                    .map(|mut output| {
+                        let parsed = if output.exit_code.unwrap_or(0) == 0 {
+                            oxideterm_connection_monitor::container::parse_snapshot(&output.stdout)
+                        } else {
+                            Default::default()
+                        };
+                        zeroize_host_snapshot_output(&mut output);
                         parsed
+                    })
+                    .unwrap_or_default();
+                // Missing sections and raw engine errors share the same safe
+                // read failure. Partial inventories keep the rows that parsed.
+                match &mut snapshot.status {
+                    ContainerStatus::Error { message }
+                    | ContainerStatus::Unavailable {
+                        detail: Some(message),
+                    } => {
+                        zeroize::Zeroize::zeroize(message);
+                        *message = delivery.request.failure_fallback;
                     }
-                    Ok(mut output) => {
-                        let hint = first_stderr_line(&output.stderr)
-                            .unwrap_or_else(|| delivery.request.failure_fallback.clone());
-                        zeroize::Zeroize::zeroize(&mut output.stdout);
-                        zeroize::Zeroize::zeroize(&mut output.stderr);
-                        oxideterm_connection_monitor::container::ContainerSnapshot {
-                            status: ContainerStatus::Error { message: hint },
-                            ..oxideterm_connection_monitor::container::ContainerSnapshot::default()
-                        }
+                    ContainerStatus::Unknown => {
+                        snapshot.status = ContainerStatus::Error {
+                            message: delivery.request.failure_fallback,
+                        };
                     }
-                    Err(_) => oxideterm_connection_monitor::container::ContainerSnapshot {
-                        status: ContainerStatus::Error {
-                            message: delivery.request.failure_fallback.clone(),
-                        },
-                        ..oxideterm_connection_monitor::container::ContainerSnapshot::default()
-                    },
-                };
+                    _ => {}
+                }
                 self.host_container.snapshot_inventory_at = self
                     .container_sampling(&delivery.request.connection_id)
                     .map(|sample| sample.sampled_at_ms);
@@ -3849,17 +3860,7 @@ impl HostToolsEntity {
                 // The dialog may have been replaced by another capture while
                 // this one ran; only the request opened for the current dialog
                 // generation may fill it.
-                let matches_dialog = self.host_container.text_dialog_running_generation
-                    == Some(self.host_container.text_dialog_generation)
-                    && self
-                        .host_container
-                        .text_dialog_running
-                        .as_ref()
-                        .is_some_and(|running| {
-                            running.connection_id == delivery.request.connection_id
-                                && same_container_capture(&running.kind, &delivery.request.kind)
-                        });
-                if !matches_dialog {
+                if !self.owns_container_text_capture(&delivery.request) {
                     // A superseded capture must not clear the newer request's
                     // marker, or its dialog would stay loading forever. Its
                     // inspect/log output may hold secrets, so wipe it instead
@@ -3906,19 +3907,12 @@ impl HostToolsEntity {
                             )
                         })
                         .flatten();
-                        let hint = first_stderr_line(&output.stderr);
-                        zeroize::Zeroize::zeroize(&mut output.stdout);
-                        zeroize::Zeroize::zeroize(&mut output.stderr);
+                        zeroize_host_snapshot_output(&mut output);
                         if let Some(manifest) = recovered {
                             dialog.output = Some(Arc::new(zeroize::Zeroizing::new(manifest)));
                             dialog.error = None;
                         } else {
-                            dialog.error = Some(match hint {
-                                Some(hint) => {
-                                    format!("{} ({hint})", delivery.request.failure_fallback)
-                                }
-                                None => delivery.request.failure_fallback.clone(),
-                            });
+                            dialog.error = Some(delivery.request.failure_fallback);
                         }
                     }
                     Err(_) => {
@@ -4133,7 +4127,11 @@ impl HostToolsEntity {
         if !std::mem::take(&mut self.host_container.action_running) {
             return;
         }
-        let Some(output) = Self::confirmed_action_outcome(delivery.result, cx) else {
+        let Some(output) = Self::confirmed_action_outcome(
+            delivery.result,
+            HostToolsNotice::ContainerActionFailed,
+            cx,
+        ) else {
             return;
         };
         // A completion that arrives after the user moved to another host or
@@ -4196,14 +4194,14 @@ impl HostToolsEntity {
             connection_id,
             kind: HostContainerCaptureKind::Registries,
             instance_id: Some(instance.id()),
-            feedback: HostSnapshotFeedback::Toast,
+            feedback: HostSnapshotFeedback::Silent,
             capture_epoch: self.host_container.capture_epoch,
             discovery_generation: self.host_container.discovery_generation,
             failure_fallback: self
                 .messages
                 .as_ref()
                 .map(|messages| messages.container_capture_failed.clone())
-                .unwrap_or_else(|| "Container registry read failed.".to_string()),
+                .unwrap_or_default(),
         };
         let command =
             oxideterm_connection_monitor::container::registries_command(&os_type, &instance);
@@ -4248,20 +4246,20 @@ impl HostToolsEntity {
             connection_id,
             kind: HostContainerCaptureKind::Stats,
             instance_id: Some(instance.id()),
-            feedback: HostSnapshotFeedback::Toast,
+            feedback: HostSnapshotFeedback::Silent,
             capture_epoch: self.host_container.capture_epoch,
             discovery_generation: self.host_container.discovery_generation,
             failure_fallback: self
                 .messages
                 .as_ref()
                 .map(|messages| messages.container_capture_failed.clone())
-                .unwrap_or_else(|| "Container stats failed.".to_string()),
+                .unwrap_or_default(),
         };
         let command =
             match oxideterm_connection_monitor::container::stats_command(&os_type, &instance) {
                 Ok(command) => command,
-                Err(message) => {
-                    self.host_container.stats_error = Some(message);
+                Err(_) => {
+                    self.host_container.stats_error = Some(request.failure_fallback);
                     self.host_container.stats_running = false;
                     cx.notify();
                     return;
@@ -4690,39 +4688,6 @@ impl HostToolsEntity {
 }
 
 /// Whether a delivered text capture is the one the open dialog is waiting for.
-fn same_container_capture(
-    left: &HostContainerCaptureKind,
-    right: &HostContainerCaptureKind,
-) -> bool {
-    match (left, right) {
-        (
-            HostContainerCaptureKind::Text {
-                capture: left_capture,
-                title: left_title,
-            },
-            HostContainerCaptureKind::Text {
-                capture: right_capture,
-                title: right_title,
-            },
-        ) => left_capture == right_capture && left_title == right_title,
-        (HostContainerCaptureKind::Stats, HostContainerCaptureKind::Stats) => true,
-        (HostContainerCaptureKind::Registries, HostContainerCaptureKind::Registries) => true,
-        (HostContainerCaptureKind::Discovery, HostContainerCaptureKind::Discovery) => true,
-        (HostContainerCaptureKind::Snapshot(left), HostContainerCaptureKind::Snapshot(right)) => {
-            left.id() == right.id()
-        }
-        _ => false,
-    }
-}
-
-fn first_stderr_line(stderr: &str) -> Option<String> {
-    stderr
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .map(|line| line.chars().take(200).collect())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

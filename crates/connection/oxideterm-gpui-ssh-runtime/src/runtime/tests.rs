@@ -154,12 +154,81 @@ fn register_test_node_transport_attempt(
             progress: None,
             observer_cleanup: None,
             discovery_restore: None,
+            interactive_proxy_step: false,
             id: attempt_id,
             connection_id: connection_id.to_string(),
             abort_handle: task.abort_handle(),
         },
     );
     attempt_id
+}
+
+#[gpui::test]
+fn connected_node_defers_detection_for_a_pending_terminal_or_interactive_proxy(
+    cx: &mut TestAppContext,
+) {
+    let entity = test_runtime_entity(cx);
+    entity.update(cx, |runtime, cx| {
+        runtime
+            .ssh_registry
+            .set_task_runtime(runtime.task_runtime.handle().clone());
+        for (host, terminal, proxy) in [
+            ("tools.test", false, false),
+            ("terminal.test", true, false),
+            ("proxy.test", false, true),
+        ] {
+            let node = NodeId::new(host);
+            let config = SshConfig::password(host, 22, "fixture", "");
+            runtime
+                .node_router
+                .upsert_node(node.clone(), config.clone());
+            if terminal {
+                runtime.queue_ssh_terminal_open(
+                    PendingSshTerminalOpen {
+                        origin: TerminalLaunchOrigin::Other,
+                        node_id: node.clone(),
+                        title: host.into(),
+                        reconnect_session_id: None,
+                        post_connect_command: None,
+                        mark_used_connection_id: None,
+                        save_after_open: None,
+                        cleanup_node_id: None,
+                        open_sftp_on_connect: false,
+                    },
+                    cx,
+                );
+            }
+            let handle = runtime
+                .ssh_registry
+                .acquire(config, ConnectionConsumer::NodeRouter(node.0.clone()));
+            let id = handle.connection_id();
+            let attempt_id = register_test_node_transport_attempt(runtime, &node, id);
+            if proxy {
+                runtime.mark_interactive_proxy_step(&node);
+            }
+            handle.set_physical(Arc::new(()));
+            runtime.ssh_registry.mark_state(id, ConnectionState::Active);
+            let effect = runtime.reduce_reconnect_worker_result(
+                ReconnectWorkerResult::NodeConnected {
+                    node_id: node,
+                    connection_id: id.into(),
+                    attempt_id,
+                    job_id: None,
+                },
+                cx,
+            );
+            assert!(matches!(
+                effect,
+                Some(ReconnectRuntimeEffect::NodeConnected { .. })
+            ));
+            // The current-thread runtime has not polled the background job yet.
+            if terminal || proxy {
+                assert!(!handle.remote_env_detection_running(), "{host}");
+                runtime.ssh_registry.mark_visible_terminal_ready(id);
+            }
+            assert!(handle.remote_env_detection_running(), "{host}");
+        }
+    });
 }
 
 #[gpui::test]
