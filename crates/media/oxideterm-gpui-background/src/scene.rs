@@ -482,21 +482,30 @@ fn mix_color(a: u32, b: u32, amount: f32) -> u32 {
 }
 
 fn daylight(hour: f32, dark: bool) -> (u32, f32) {
-    let stops = [
-        (0.0, 0x183052, 0.22),
-        (6.0, 0xf3be82, 0.14),
-        (12.0, 0xdceafa, 0.04),
-        (18.0, 0xb77585, 0.16),
-        (24.0, 0x183052, 0.22),
-    ];
+    // Light themes need luminous color-temperature washes rather than dark
+    // nocturnal tints, which otherwise turn white frosted cards muddy gray.
+    let stops = if dark {
+        [
+            (0.0, 0x183052, 0.22 * 0.7),
+            (6.0, 0xf3be82, 0.14 * 0.7),
+            (12.0, 0xdceafa, 0.04 * 0.7),
+            (18.0, 0xb77585, 0.16 * 0.7),
+            (24.0, 0x183052, 0.22 * 0.7),
+        ]
+    } else {
+        [
+            (0.0, 0xc8d9ee, 0.06),
+            (6.0, 0xf8dbb8, 0.08),
+            (12.0, 0xebf4ff, 0.03),
+            (18.0, 0xebc8d4, 0.07),
+            (24.0, 0xc8d9ee, 0.06),
+        ]
+    };
     let hour = hour.rem_euclid(24.0);
     let pair = stops.windows(2).find(|pair| hour < pair[1].0).unwrap();
     let amount = (hour - pair[0].0) / (pair[1].0 - pair[0].0);
     let opacity = pair[0].2 + (pair[1].2 - pair[0].2) * amount;
-    (
-        mix_color(pair[0].1, pair[1].1, amount),
-        if dark { opacity * 0.7 } else { opacity },
-    )
+    (mix_color(pair[0].1, pair[1].1, amount), opacity)
 }
 
 #[cfg(test)]

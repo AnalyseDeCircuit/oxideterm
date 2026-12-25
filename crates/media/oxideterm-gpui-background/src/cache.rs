@@ -2,7 +2,7 @@ use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -24,6 +24,63 @@ const BACKGROUND_TARGET_ALIGN: u32 = 64;
 // Serialize source decodes across panes; cache admission only accounts for
 // final pixels, not the temporary full-resolution image.
 static BACKGROUND_DECODE_LOCK: Mutex<()> = Mutex::new(());
+// Stores sampled perceptual luminance (0.0..=1.0) per decoded RenderImage so
+// light themes can soften dark wallpapers before frosted panels composite over them.
+static IMAGE_LUMINANCE_MAP: OnceLock<Mutex<HashMap<gpui::ImageId, f32>>> = OnceLock::new();
+
+fn image_luminance_map() -> &'static Mutex<HashMap<gpui::ImageId, f32>> {
+    IMAGE_LUMINANCE_MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn record_image_luminance(id: gpui::ImageId, luma: f32) {
+    if let Ok(mut map) = image_luminance_map().lock() {
+        map.insert(id, luma.clamp(0.0, 1.0));
+    }
+}
+
+fn forget_image_luminances<'a>(images: impl IntoIterator<Item = &'a Arc<RenderImage>>) {
+    if let Ok(mut map) = image_luminance_map().lock() {
+        for image in images {
+            map.remove(&image.id);
+        }
+    }
+}
+
+pub(crate) fn cached_image_luminance(id: gpui::ImageId) -> Option<f32> {
+    image_luminance_map()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&id).copied())
+}
+
+/// Computes mean perceptual luminance (0.0..=1.0) across strided BGRA pixels.
+pub(crate) fn sample_bgra_luminance(pixels: &[u8]) -> f32 {
+    let pixel_count = pixels.len() / 4;
+    if pixel_count == 0 {
+        return 0.5;
+    }
+    let stride = (pixel_count / 2048).max(1);
+    let mut sum = 0.0_f64;
+    let mut weight_sum = 0.0_f64;
+    let mut idx = 0;
+    while idx < pixel_count {
+        let base = idx * 4;
+        let b = pixels[base] as f64 / 255.0;
+        let g = pixels[base + 1] as f64 / 255.0;
+        let r = pixels[base + 2] as f64 / 255.0;
+        let a = pixels[base + 3] as f64 / 255.0;
+        if a > 0.01 {
+            sum += (0.2126 * r + 0.7152 * g + 0.0722 * b) * a;
+            weight_sum += a;
+        }
+        idx += stride;
+    }
+    if weight_sum <= 0.0 {
+        0.5
+    } else {
+        (sum / weight_sum).clamp(0.0, 1.0) as f32
+    }
+}
 
 /// The device-pixel size the background image should be downscaled to.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -115,7 +172,9 @@ impl BackgroundImageRenderCache {
     }
 
     pub fn take_retired_images(&mut self) -> Vec<Arc<RenderImage>> {
-        std::mem::take(&mut self.retired_images)
+        let retired = std::mem::take(&mut self.retired_images);
+        forget_image_luminances(&retired);
+        retired
     }
 
     pub(crate) fn take_all_images(&mut self) -> Vec<Arc<RenderImage>> {
@@ -327,6 +386,12 @@ impl BackgroundImageRenderCache {
 impl Drop for BackgroundImageRenderCache {
     fn drop(&mut self) {
         self.cancelled.store(true, Ordering::Release);
+        forget_image_luminances(
+            self.entries
+                .values()
+                .map(|entry| &entry.image)
+                .chain(self.retired_images.iter()),
+        );
         self.bytes = 0;
     }
 }
@@ -471,15 +536,18 @@ fn load_background_image(
     let (_, mut frame) =
         oxideterm_background_media::decode_poster(&background.path, params).ok()?;
     let bytes = frame.pixels.len();
+    let luminance = sample_bgra_luminance(&frame.pixels);
     // Admission continues to count the texture even after releasing CPU storage.
     // Streaming media and native-size tiles have separate playback/asset owners.
     if !crate::is_streaming_source(&background.path) {
         let image = RenderImage::from_upload(frame.width, frame.height, PosterUpload(frame))?;
+        record_image_luminance(image.id, luminance);
         return Some((Arc::new(image), bytes));
     }
     let pixels =
         image::RgbaImage::from_raw(frame.width, frame.height, std::mem::take(&mut frame.pixels))?;
     let image = RenderImage::new(vec![Frame::new(pixels)]).retaining(frame);
+    record_image_luminance(image.id, luminance);
     Some((Arc::new(image), bytes))
 }
 

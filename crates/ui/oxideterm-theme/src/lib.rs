@@ -509,9 +509,9 @@ impl UiMetrics {
             settings_background_tab_icon_size: 16.0,
             settings_background_badge_padding_x: 6.0,
             settings_background_badge_padding_y: 2.0,
-            window_vibrancy_tint_alpha: 0.72,
-            panel_vibrancy_alpha: 0.78,
-            sidebar_vibrancy_alpha: 0.64,
+            window_vibrancy_tint_alpha: 0.82,
+            panel_vibrancy_alpha: 0.90,
+            sidebar_vibrancy_alpha: 0.78,
             terminal_vibrancy_alpha: 0.92,
             markdown_body_font_family: "SF Pro Text",
             markdown_code_font_family: "JetBrainsMono NFM",
@@ -743,9 +743,11 @@ impl ThemeTokens {
         let (window, panel, sidebar) = if background_luminance < 0.18 {
             (0.80, 0.84, 0.72)
         } else if background_luminance < 0.55 {
-            (0.76, 0.81, 0.68)
+            (0.76, 0.82, 0.70)
         } else {
-            (0.72, 0.78, 0.64)
+            // Light surfaces over dark wallpapers turn muddy mid-gray below ~0.75;
+            // keep a milky frosted base and brighter elevated cards by default.
+            (0.82, 0.90, 0.78)
         };
         self.metrics.window_vibrancy_tint_alpha = window;
         self.metrics.panel_vibrancy_alpha = panel;

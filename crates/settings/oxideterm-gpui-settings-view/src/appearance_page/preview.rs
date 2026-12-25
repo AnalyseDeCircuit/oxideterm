@@ -56,6 +56,9 @@ impl AppearancePreview<'_> {
         preview_tokens.refresh_palette_metrics();
         let page = self.state.read(cx).theme_preview_page;
         let mut style = settings.terminal.background_for_scheme(Some(preview_dark));
+        if let Some(surface_opacity) = style.surface_opacity {
+            preview_tokens.apply_surface_opacity(surface_opacity);
+        }
         if let Some(blur) = self.state.read(cx).background_blur_preview(Some(
             self.state.read(cx).appearance_edit_dark.unwrap_or(false),
         )) {
@@ -274,7 +277,11 @@ pub fn background_preferences_for_style(
                 }),
             day_cycle: style.day_cycle,
             dark: {
-                let color = tokens.terminal.background;
+                let color = if style.scope == BackgroundScope::Window {
+                    tokens.ui.bg
+                } else {
+                    tokens.terminal.background
+                };
                 ((color >> 16 & 255) * 299 + (color >> 8 & 255) * 587 + (color & 255) * 114)
                     < 128000
             },
@@ -284,7 +291,11 @@ pub fn background_preferences_for_style(
         effect,
         readability: (style.readability > 0.0).then_some(
             oxideterm_gpui_background::ReadingOverlay {
-                color: tokens.terminal.background,
+                color: if style.scope == BackgroundScope::Window {
+                    tokens.ui.bg
+                } else {
+                    tokens.terminal.background
+                },
                 opacity: style.readability.clamp(0.0, 1.0),
             },
         ),

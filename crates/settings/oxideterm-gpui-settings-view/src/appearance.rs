@@ -291,7 +291,9 @@ pub fn settings_appearance_theme_preview(
             settings_application_theme_sample(tokens, page, i18n, content_layer, window_background)
         }
     };
-    div()
+    let sidebar_alpha =
+        (tokens.metrics.sidebar_vibrancy_alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let preview_card = div()
         .relative()
         .w_full()
         .min_w_0()
@@ -313,6 +315,9 @@ pub fn settings_appearance_theme_preview(
         .child(
             div()
                 .relative()
+                .when(window_background, |header| {
+                    header.bg(rgba((ui.bg_panel << 8) | sidebar_alpha))
+                })
                 .px(px(tokens.metrics.settings_theme_preview_padding))
                 .py(px(tokens.spacing.two))
                 .border_b_1()
@@ -328,6 +333,9 @@ pub fn settings_appearance_theme_preview(
                         .w(relative(0.28))
                         .flex_none()
                         .min_w_0()
+                        .when(window_background, |sidebar| {
+                            sidebar.bg(rgba((ui.bg_panel << 8) | sidebar_alpha))
+                        })
                         .p(px(tokens.spacing.two))
                         .border_r_1()
                         .border_color(rgb(ui.border))
@@ -399,7 +407,9 @@ pub fn settings_appearance_theme_preview(
                             |body| {
                                 body.child(
                                     oxideterm_gpui_ui::tabs::tabs_list(tokens)
-                                        .when(window_background, |tabs| tabs.bg(rgba(0x00000000)))
+                                        .when(window_background, |tabs| {
+                                            tabs.bg(rgba((ui.bg_panel << 8) | sidebar_alpha))
+                                        })
                                         .rounded_none()
                                         .border_b_1()
                                         .border_color(rgb(ui.border))
@@ -418,8 +428,10 @@ pub fn settings_appearance_theme_preview(
                         )
                         .child(content),
                 ),
-        )
-        .into_any_element()
+        );
+    // Isolate the preview card from the enclosing Settings TabSurface tint budget
+    // so its own candidate theme colors render at true opacity over its preview wallpaper.
+    oxideterm_gpui_ui::surface::opaque_control_surface(preview_card)
 }
 
 fn settings_application_theme_sample(
@@ -467,8 +479,7 @@ fn settings_application_theme_sample(
             tokens.radii.md,
         )))
         .bg(if window_background {
-            // The composed window layer already supplies the preview's readability tint.
-            rgba(0x00000000)
+            oxideterm_gpui_ui::surface::tab_base_background(tokens)
         } else {
             rgb(tokens.ui.bg)
         })
@@ -570,8 +581,9 @@ fn settings_terminal_theme_sample(
             tokens.radii.md,
         )))
         .bg(if window_background {
-            // Live terminal panes let the window background provide its own readability tint.
-            rgba(0x00000000)
+            let alpha =
+                (tokens.metrics.terminal_vibrancy_alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
+            rgba((terminal.background << 8) | alpha)
         } else {
             rgb(terminal.background)
         })
