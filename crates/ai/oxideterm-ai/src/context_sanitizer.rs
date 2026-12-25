@@ -1,4 +1,4 @@
-use std::sync::LazyLock;
+use std::{borrow::Cow, sync::LazyLock};
 
 use regex::Regex;
 use serde_json::Value;
@@ -63,23 +63,33 @@ static RUNTIME_REGISTRY_EPOCH: LazyLock<Regex> =
 static RUNTIME_SNAPSHOT_ID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\bsnap_[0-9a-fA-F]{32}\b").unwrap());
 
-pub fn sanitize_for_ai(text: &str) -> String {
-    if text.is_empty() {
-        return String::new();
+// A non-match borrows the current input. Keep its allocation for the next rule.
+fn redact(text: &mut Cow<'_, str>, pattern: &Regex, replacement: impl regex::Replacer) {
+    if let Cow::Owned(updated) = pattern.replace_all(text.as_ref(), replacement) {
+        *text = Cow::Owned(updated);
     }
+}
 
-    let mut result = text.to_string();
-    result = PRIVATE_KEY_BLOCK
-        .replace_all(
-            &result,
-            format!("-----BEGIN PRIVATE KEY-----\n{REDACTED}\n-----END PRIVATE KEY-----"),
-        )
-        .into_owned();
-    result = EXPORT_SECRET
-        .replace_all(&result, format!("${{1}}{REDACTED}"))
-        .into_owned();
-    result = KEY_VALUE_SECRET
-        .replace_all(&result, |captures: &regex::Captures<'_>| {
+pub fn sanitize_for_ai(text: &str) -> String {
+    sanitized_text(text).into_owned()
+}
+
+fn sanitized_text(text: &str) -> Cow<'_, str> {
+    let mut result = Cow::Borrowed(text);
+    if text.is_empty() {
+        return result;
+    }
+    redact(
+        &mut result,
+        &PRIVATE_KEY_BLOCK,
+        format!("-----BEGIN PRIVATE KEY-----\n{REDACTED}\n-----END PRIVATE KEY-----"),
+    );
+    let secret = format!("${{1}}{REDACTED}");
+    redact(&mut result, &EXPORT_SECRET, secret.as_str());
+    redact(
+        &mut result,
+        &KEY_VALUE_SECRET,
+        |captures: &regex::Captures<'_>| {
             let full_match = captures
                 .get(0)
                 .map(|value| value.as_str())
@@ -94,21 +104,18 @@ pub fn sanitize_for_ai(text: &str) -> String {
             } else {
                 format!("{prefix}{REDACTED}")
             }
-        })
-        .into_owned();
-    result = JSON_DOUBLE_QUOTED_SECRET
-        .replace_all(&result, format!("${{1}}{REDACTED}${{2}}"))
-        .into_owned();
-    result = JSON_SINGLE_QUOTED_SECRET
-        .replace_all(&result, format!("${{1}}{REDACTED}${{2}}"))
-        .into_owned();
-    result = AUTH_HEADER
-        .replace_all(&result, format!("${{1}}{REDACTED}"))
-        .into_owned();
-    result = AWS_KEY.replace_all(&result, REDACTED).into_owned();
-    result = VENDOR_TOKEN.replace_all(&result, REDACTED).into_owned();
-    result = LONG_TOKEN
-        .replace_all(&result, |captures: &regex::Captures<'_>| {
+        },
+    );
+    let quoted = format!("${{1}}{REDACTED}${{2}}");
+    redact(&mut result, &JSON_DOUBLE_QUOTED_SECRET, quoted.as_str());
+    redact(&mut result, &JSON_SINGLE_QUOTED_SECRET, quoted.as_str());
+    redact(&mut result, &AUTH_HEADER, secret.as_str());
+    redact(&mut result, &AWS_KEY, REDACTED);
+    redact(&mut result, &VENDOR_TOKEN, REDACTED);
+    redact(
+        &mut result,
+        &LONG_TOKEN,
+        |captures: &regex::Captures<'_>| {
             let token = captures
                 .get(0)
                 .map(|value| value.as_str())
@@ -121,11 +128,14 @@ pub fn sanitize_for_ai(text: &str) -> String {
             } else {
                 token.to_string()
             }
-        })
-        .into_owned();
-    CONNECTION_PASSWORD
-        .replace_all(&result, format!("${{1}}{REDACTED}${{3}}"))
-        .into_owned()
+        },
+    );
+    redact(
+        &mut result,
+        &CONNECTION_PASSWORD,
+        format!("${{1}}{REDACTED}${{3}}"),
+    );
+    result
 }
 
 /// Long-term memory accepts only content that survives secret screening and
@@ -188,15 +198,19 @@ pub fn sanitize_json_text_for_ai(text: &str) -> String {
 /// Provider messages deliberately use `sanitize_for_ai` instead because a current
 /// tool session may need its live handle again during the same turn.
 pub fn sanitize_for_persistence(text: &str) -> String {
-    let without_handles = RUNTIME_HANDLE
-        .replace_all(&sanitize_for_ai(text), "[REDACTED_RUNTIME_HANDLE]")
-        .into_owned();
-    let without_epochs = RUNTIME_REGISTRY_EPOCH
-        .replace_all(&without_handles, "[REDACTED_RUNTIME_EPOCH]")
-        .into_owned();
-    RUNTIME_SNAPSHOT_ID
-        .replace_all(&without_epochs, "[REDACTED_RUNTIME_SNAPSHOT]")
-        .into_owned()
+    let mut result = sanitized_text(text);
+    redact(&mut result, &RUNTIME_HANDLE, "[REDACTED_RUNTIME_HANDLE]");
+    redact(
+        &mut result,
+        &RUNTIME_REGISTRY_EPOCH,
+        "[REDACTED_RUNTIME_EPOCH]",
+    );
+    redact(
+        &mut result,
+        &RUNTIME_SNAPSHOT_ID,
+        "[REDACTED_RUNTIME_SNAPSHOT]",
+    );
+    result.into_owned()
 }
 
 pub fn sanitize_json_for_persistence(value: &Value) -> Value {
@@ -562,8 +576,8 @@ pub fn sanitize_api_messages_for_provider(messages: Vec<AiChatMessage>) -> Vec<A
     messages
         .into_iter()
         .map(|mut message| {
-            if !message.content.is_empty() {
-                message.content = sanitize_for_ai(&message.content);
+            if let Cow::Owned(clean) = sanitized_text(&message.content) {
+                message.content = clean;
             }
             message
         })
@@ -592,6 +606,15 @@ mod tests {
         assert!(!text.contains(epoch));
         assert!(!text.contains(snapshot));
         assert!(!value.to_string().contains(handle));
+        let mixed = format!("password=example_value {handle} redis://user:example@localhost");
+        assert_eq!(
+            super::sanitize_for_ai(&mixed),
+            format!("password=[REDACTED] {handle} redis://user:[REDACTED]@localhost")
+        );
+        assert_eq!(
+            sanitize_for_persistence(&mixed),
+            "password=[REDACTED] [REDACTED_RUNTIME_HANDLE] redis://user:[REDACTED]@localhost"
+        );
     }
 
     #[test]

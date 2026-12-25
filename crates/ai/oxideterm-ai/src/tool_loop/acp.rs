@@ -62,6 +62,7 @@ pub async fn handle_acp_application_tool_call(
         arguments,
     };
 
+    let status_source = StatusCall::from_parsed(&status_call, &canonical_arguments);
     if let Some(executed) = preflight_ai_tool(
         &turn.ui_tx,
         turn.generation,
@@ -70,7 +71,7 @@ pub async fn handle_acp_application_tool_call(
         &turn.assistant_id,
         call.id.clone(),
         call.name.clone(),
-        canonical_arguments.clone(),
+        &canonical_arguments,
     )
     .await
     {
@@ -79,9 +80,9 @@ pub async fn handle_acp_application_tool_call(
             turn.generation,
             &turn.conversation_id,
             &turn.assistant_id,
-            &status_call,
+            &status_source,
             "rejected",
-            Some(executed.envelope.clone()),
+            Some(&executed.envelope),
             None,
             Some(executed_summary(&executed)),
         );
@@ -105,7 +106,7 @@ pub async fn handle_acp_application_tool_call(
                 turn.generation,
                 &turn.conversation_id,
                 &turn.assistant_id,
-                &status_call,
+                &status_source,
                 "rejected",
                 None,
                 Some(risk.clone()),
@@ -142,7 +143,7 @@ pub async fn handle_acp_application_tool_call(
                     turn.generation,
                     &turn.conversation_id,
                     &turn.assistant_id,
-                    &status_call,
+                    &status_source,
                     "rejected",
                     None,
                     Some(risk.clone()),
@@ -164,7 +165,7 @@ pub async fn handle_acp_application_tool_call(
                     turn.generation,
                     &turn.conversation_id,
                     &turn.assistant_id,
-                    &status_call,
+                    &status_source,
                     "approved",
                     None,
                     Some(risk.clone()),
@@ -175,7 +176,7 @@ pub async fn handle_acp_application_tool_call(
                     turn.generation,
                     &turn.conversation_id,
                     &turn.assistant_id,
-                    &status_call,
+                    &status_source,
                     "running",
                     None,
                     Some(risk.clone()),
@@ -210,7 +211,7 @@ pub async fn handle_acp_application_tool_call(
                 turn.generation,
                 &turn.conversation_id,
                 &turn.assistant_id,
-                &status_call,
+                &status_source,
                 "approved",
                 None,
                 Some(risk.clone()),
@@ -221,7 +222,7 @@ pub async fn handle_acp_application_tool_call(
                 turn.generation,
                 &turn.conversation_id,
                 &turn.assistant_id,
-                &status_call,
+                &status_source,
                 "running",
                 None,
                 Some(risk.clone()),
@@ -271,9 +272,9 @@ pub async fn handle_acp_application_tool_call(
         turn.generation,
         &turn.conversation_id,
         &turn.assistant_id,
-        &status_call,
+        &status_source,
         status,
-        Some(executed.envelope.clone()),
+        Some(&executed.envelope),
         Some(risk),
         Some(executed_summary(&executed)),
     );

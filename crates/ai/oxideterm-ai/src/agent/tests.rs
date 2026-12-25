@@ -330,6 +330,16 @@ async fn mailbox_isolated_and_resume_rejects_late_results() {
     let resumed = runtime.resume(&parent, &first).unwrap();
     assert_ne!(resumed.run_id, first.run_id);
     assert_eq!(
+        runtime.tool_allowed(&first, "observe_terminal"),
+        Err(AgentError::StaleRun)
+    );
+    assert_eq!(runtime.tool_allowed(&resumed, "observe_terminal"), Ok(true));
+    assert_eq!(runtime.tool_allowed(&resumed, "run_command"), Ok(false));
+    assert_eq!(
+        runtime.save_context(&first, Vec::new()),
+        Err(AgentError::StaleRun)
+    );
+    assert_eq!(
         runtime.complete(&first, result()),
         Err(AgentError::StaleRun)
     );
@@ -870,16 +880,18 @@ fn dependency_failures_block_mutations_without_blocking_independent_reads() {
         arguments: r#"{"command":"touch /result"}"#.into(),
     };
     let after = read("after", "/result");
-    let mut deps = ToolDependencies::new(&[a.clone(), b.clone(), write.clone(), after.clone()]);
-    deps.record(&a, false);
-    assert!(!deps.failed_dependency(&b));
-    deps.record(&b, true);
-    assert!(deps.failed_dependency(&write));
-    deps.record(&write, false);
-    assert!(deps.failed_dependency(&after));
+    let mut deps = ToolDependencies::default();
+    let description = ToolExecutionDescription::for_call(&a);
+    let independent = ToolExecutionDescription::for_call(&b);
+    let mutation = ToolExecutionDescription::for_call(&write);
+    deps.record(&description, false);
+    assert!(!deps.failed_dependency(&independent));
+    deps.record(&independent, true);
+    assert!(deps.failed_dependency(&mutation));
+    deps.record(&mutation, false);
+    assert!(deps.failed_dependency(&ToolExecutionDescription::for_call(&after)));
     let mut failed = progress_result(&a, false, "temporary failure");
     failed.envelope["error"]["code"] = serde_json::json!("network_timeout");
-    let description = ToolExecutionDescription::for_call(&a);
     assert_eq!(
         description.retry_delay(&failed, 0),
         Some(std::time::Duration::from_secs(1))

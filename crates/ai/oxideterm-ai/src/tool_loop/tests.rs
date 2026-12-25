@@ -347,11 +347,11 @@ mod agent_loop_tests {
                     &ToolSessionId::new(),
                     "conversation",
                     "assistant",
-                    &AiToolCall {
+                    &RoundCall::new(AiToolCall {
                         id: "question".into(),
                         name: "ask_user".into(),
                         arguments: json!({"question":"Which host?"}).to_string(),
-                    },
+                    }),
                     Some(&dispatch),
                 )
                 .await
@@ -434,11 +434,11 @@ mod agent_loop_tests {
             &ToolSessionId::new(),
             "conversation",
             "assistant",
-            &AiToolCall {
+            &RoundCall::new(AiToolCall {
                 id: "wait".into(),
                 name: "wait_agents".into(),
                 arguments: "{}".into(),
-            },
+            }),
             None,
         )
         .await;
@@ -510,7 +510,7 @@ mod agent_loop_tests {
         let call=AiToolCall { id:"write".into(),name:"run_command".into(),arguments:serde_json::json!({"command":"touch /tmp/result","handle_id":"rt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}).to_string() };
         let temp = tempfile::tempdir().unwrap();
         let result = execute_ai_round_call(
-            call,
+            &mut RoundCall::new(call),
             &config,
             &services(temp.path()),
             &std::collections::HashSet::from(["run_command".into()]),

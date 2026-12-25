@@ -684,7 +684,6 @@ async fn execute_ai_chat_tool_loop(
         let mut stream_error = None;
         let mut round_content = String::new();
         let mut round_thinking = String::new();
-        let mut pending_calls = BTreeMap::<String, AiToolCall>::new();
         let mut call_ids = HashMap::<String, String>::new();
         let mut completed_calls = Vec::<AiToolCall>::new();
         let mut round_provider_parts = Vec::<serde_json::Value>::new();
@@ -803,14 +802,6 @@ async fn execute_ai_chat_tool_loop(
                             None,
                         );
                     }
-                    pending_calls.insert(
-                        id.clone(),
-                        AiToolCall {
-                            id: id.clone(),
-                            name: name.clone(),
-                            arguments: arguments.clone(),
-                        },
-                    );
                     if send_ai_loop_delivery(
                         execution.is_some(),
                         &ui_tx,
@@ -857,7 +848,6 @@ async fn execute_ai_chat_tool_loop(
                         name: name.clone(),
                         arguments: arguments.clone(),
                     };
-                    pending_calls.insert(id.clone(), call.clone());
                     record_completed_ai_tool_call(&mut completed_calls, call);
                     if send_ai_loop_delivery(
                         execution.is_some(),
@@ -1098,13 +1088,13 @@ async fn execute_ai_chat_tool_loop(
                     generation,
                     &conversation_id,
                     &assistant_id,
-                    &synthetic_call,
+                    &StatusCall::new(&synthetic_call),
                     "rejected",
-                    Some(synthetic_result.envelope.clone()),
+                    Some(&synthetic_result.envelope),
                     Some("write".to_string()),
                     Some(executed_summary(&synthetic_result)),
                     true,
-                    Some(round_content.clone()),
+                    None,
                     Some(synthetic_round_id.clone()),
                     Some(retry_attempt as i64),
                 )
@@ -1419,15 +1409,16 @@ async fn execute_ai_chat_tool_loop(
         last_round_failed = false;
         let mut warn_no_progress = false;
         let mut round_results = Vec::new();
-        let mut dependencies = crate::agent::ToolDependencies::new(&completed_calls);
-        let mut calls = std::collections::VecDeque::from(completed_calls);
-        while let Some(call) = calls.pop_front() {
-            let can_parallel = |call: &AiToolCall| {
-                crate::agent::parallel_read_call(call)
-                    && parse_ai_tool_args(&call.name, &call.arguments).is_some_and(|args| {
+        let mut dependencies = crate::agent::ToolDependencies::default();
+        let mut calls = completed_calls.into_iter().map(RoundCall::new).peekable();
+        while let Some(call) = calls.next() {
+            let can_parallel = |prepared: &RoundCall| {
+                let call = &prepared.call;
+                prepared.description.read_only
+                    && prepared.arguments.as_ref().is_some_and(|args| {
                         let decision = resolve_ai_policy_decision(
                             &call.name,
-                            Some(&args),
+                            Some(args),
                             &config.tool_policy,
                             config.safety_mode,
                             config.profile_id.as_deref(),
@@ -1438,21 +1429,21 @@ async fn execute_ai_chat_tool_loop(
                     && execution.as_ref().is_none_or(|agent| {
                         agent
                             .runtime
-                            .snapshot(&agent.run)
-                            .is_ok_and(|snapshot| snapshot.scope.tools.contains(&call.name))
+                            .tool_allowed(&agent.run, &call.name)
+                            .unwrap_or(false)
                     })
             };
             let mut batch = vec![call];
             if can_parallel(&batch[0]) {
                 while batch.len() < crate::agent::MAX_PARALLEL_READS
-                    && calls.front().is_some_and(&can_parallel)
+                    && calls.peek().is_some_and(&can_parallel)
                 {
-                    batch.push(calls.pop_front().unwrap());
+                    batch.push(calls.next().unwrap());
                 }
             }
             // Persist uncertainty before dispatch: cancellation can arrive after a remote side effect.
-            for call in &batch {
-                checkpoint.pending(call);
+            for prepared in &batch {
+                checkpoint.pending(&prepared.call);
             }
             let _ = send_ai_loop_delivery(
                 execution.is_some(),
@@ -1470,12 +1461,13 @@ async fn execute_ai_chat_tool_loop(
             }
             let results = if mixed_question_batch {
                 // No speculative operations may run before the model has read the user's answer.
-                batch.iter().map(|call| Ok(pre_execution_rejected_ai_tool_result(call.id.clone(), call.name.clone(),
+                batch.iter().map(|item| Ok(pre_execution_rejected_ai_tool_result(item.call.id.clone(), item.call.name.clone(),
                     "invalid_tool_arguments", "Call ask_user alone, then plan other operations after receiving the answer. This batch was not executed."))).collect()
-            } else if dependencies.failed_dependency(&batch[0]) {
+            } else if dependencies.failed_dependency(&batch[0].description) {
                 batch
                     .iter()
-                    .map(|call| {
+                    .map(|prepared| {
+                        let call = &prepared.call;
                         Ok(pre_execution_rejected_ai_tool_result(
                             call.id.clone(),
                             call.name.clone(),
@@ -1485,13 +1477,10 @@ async fn execute_ai_chat_tool_loop(
                     })
                     .collect()
             } else if batch.len() > 1 {
-                use futures_util::StreamExt;
-                // Each future borrows the loop's owner. Dropping the batch cancels all reads;
-                // writes, unknown MCP actions and agent coordination never enter this path.
-                // Own each call before building its future so the spawned loop
-                // does not retain an iterator borrowing the current batch.
-                let owned_calls = batch.iter().cloned();
-                futures_util::stream::iter(owned_calls.map(|call| {
+                // The batch is capped above. Poll in place and preserve dispatch
+                // order; dropping the parent cancels every borrowed read.
+                let mut reads = Vec::with_capacity(batch.len());
+                for call in &mut batch {
                     let config = &config;
                     let services = &services;
                     let available = &available_tool_names;
@@ -1501,7 +1490,7 @@ async fn execute_ai_chat_tool_loop(
                     let assistant = &assistant_id;
                     let request_text = request_text.as_str();
                     let dispatch = dispatch.as_ref();
-                    async move {
+                    reads.push(async move {
                         execute_ai_round_call(
                             call,
                             config,
@@ -1519,15 +1508,13 @@ async fn execute_ai_chat_tool_loop(
                             dispatch,
                         )
                         .await
-                    }
-                }))
-                .buffered(crate::agent::MAX_PARALLEL_READS)
-                .collect::<Vec<_>>()
-                .await
+                    });
+                }
+                futures_util::future::join_all(reads).await
             } else {
                 vec![
                     execute_ai_round_call(
-                        batch[0].clone(),
+                        &mut batch[0],
                         &config,
                         &services,
                         &available_tool_names,
@@ -1545,7 +1532,8 @@ async fn execute_ai_chat_tool_loop(
                     .await,
                 ]
             };
-            for (call, result) in batch.iter().zip(results) {
+            for (prepared, result) in batch.iter().zip(results) {
+                let call = &prepared.call;
                 let Ok(mut executed) = result else {
                     emit_turn_wire_replay(
                         execution.as_ref(),
@@ -1590,13 +1578,13 @@ async fn execute_ai_chat_tool_loop(
                             generation,
                             &conversation_id,
                             &assistant_id,
-                            call,
+                            &prepared.status,
                             if executed.success {
                                 "completed"
                             } else {
                                 "error"
                             },
-                            Some(executed.envelope.clone()),
+                            Some(&executed.envelope),
                             Some(ai_policy_risk_label(crate::AiActionRisk::Read).to_string()),
                             Some(executed_summary(&executed)),
                         )
@@ -1614,9 +1602,9 @@ async fn execute_ai_chat_tool_loop(
                         generation,
                         &conversation_id,
                         &assistant_id,
-                        call,
+                        &prepared.status,
                         "rejected",
-                        Some(executed.envelope.clone()),
+                        Some(&executed.envelope),
                         None,
                         None,
                     );
@@ -1627,7 +1615,7 @@ async fn execute_ai_chat_tool_loop(
                     .and_then(serde_json::Value::as_str)
                     == Some("agent_wait_paused");
                 crate::agent::annotate_recovery(&mut executed);
-                dependencies.record(call, executed.success);
+                dependencies.record(&prepared.description, executed.success);
                 last_round_failed |= !executed.success;
                 checkpoint.record(call, &executed);
                 refresh_targets |= !executed.success
@@ -1636,7 +1624,12 @@ async fn execute_ai_chat_tool_loop(
                         .pointer("/error/code")
                         .and_then(serde_json::Value::as_str)
                         .is_some_and(crate::agent::needs_target_refresh);
-                warn_no_progress |= progress_guard.observe(call, &executed);
+                warn_no_progress |= progress_guard.observe_call(
+                    call,
+                    &executed,
+                    Some(&prepared.description),
+                    prepared.arguments.as_ref(),
+                );
                 let _ = send_ai_loop_delivery(
                     execution.is_some(),
                     &ui_tx,

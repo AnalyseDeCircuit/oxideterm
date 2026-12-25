@@ -31,9 +31,9 @@ pub fn reject_ai_tool_calls_for_protocol_guard(
             generation,
             conversation_id,
             assistant_id,
-            call,
+            &StatusCall::new(call),
             "rejected",
-            Some(executed.envelope.clone()),
+            Some(&executed.envelope),
             Some("write".to_string()),
             Some(executed_summary(&executed)),
         );
@@ -214,14 +214,40 @@ pub fn send_ai_stream_delivery(
         .map_err(Box::new)
 }
 
-pub fn send_ai_tool_status(
+// A status can be sent many times, but its arguments always describe the
+// same call. Keep this separate from approval and execution payloads.
+struct StatusCall {
+    id: String,
+    name: String,
+    arguments: String,
+}
+
+impl StatusCall {
+    fn new(call: &AiToolCall) -> Self {
+        Self {
+            id: call.id.clone(),
+            name: call.name.clone(),
+            arguments: sanitize_ai_tool_arguments_for_persistence(&call.arguments),
+        }
+    }
+
+    fn from_parsed(call: &AiToolCall, args: &serde_json::Value) -> Self {
+        Self {
+            id: call.id.clone(),
+            name: call.name.clone(),
+            arguments: crate::sanitize_tool_arguments_json_for_persistence(args).to_string(),
+        }
+    }
+}
+
+fn send_ai_tool_status(
     ui_tx: &AiStreamDeliverySender,
     generation: u64,
     conversation_id: &str,
     assistant_id: &str,
-    call: &AiToolCall,
+    call: &StatusCall,
     status: &str,
-    result: Option<serde_json::Value>,
+    result: Option<&serde_json::Value>,
     risk: Option<String>,
     summary: Option<String>,
 ) -> Result<(), Box<std::sync::mpsc::SendError<AiStreamDelivery>>> {
@@ -243,14 +269,14 @@ pub fn send_ai_tool_status(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn send_ai_tool_status_with_payload(
+fn send_ai_tool_status_with_payload(
     ui_tx: &AiStreamDeliverySender,
     generation: u64,
     conversation_id: &str,
     assistant_id: &str,
-    call: &AiToolCall,
+    call: &StatusCall,
     status: &str,
-    result: Option<serde_json::Value>,
+    result: Option<&serde_json::Value>,
     risk: Option<String>,
     summary: Option<String>,
     synthetic_denied: bool,
@@ -258,10 +284,8 @@ pub fn send_ai_tool_status_with_payload(
     round_id: Option<String>,
     round_number: Option<i64>,
 ) -> Result<(), Box<std::sync::mpsc::SendError<AiStreamDelivery>>> {
-    let arguments = sanitize_ai_tool_arguments_for_persistence(&call.arguments);
-    let result = result
-        .as_ref()
-        .map(|result| crate::sanitize_tool_result_json_for_persistence(&call.name, result));
+    let result =
+        result.map(|result| crate::sanitize_tool_result_json_for_persistence(&call.name, result));
     let summary = summary.as_deref().map(crate::sanitize_for_persistence);
     send_ai_stream_delivery(
         ui_tx,
@@ -271,7 +295,7 @@ pub fn send_ai_tool_status_with_payload(
         AiStreamDeliveryEvent::ToolStatus {
             tool_call_id: call.id.clone(),
             name: call.name.clone(),
-            arguments,
+            arguments: call.arguments.clone(),
             status: status.to_string(),
             result,
             risk,

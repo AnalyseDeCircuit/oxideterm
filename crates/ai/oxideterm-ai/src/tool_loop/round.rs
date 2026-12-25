@@ -1,6 +1,40 @@
+// Only immutable parsing and classification survive a retry. Approval,
+// dispatch identity and resource access are checked on every attempt.
+struct RoundCall {
+    call: AiToolCall,
+    description: crate::agent::ToolExecutionDescription,
+    arguments: Option<serde_json::Value>,
+    status: StatusCall,
+}
+
+impl RoundCall {
+    fn new(call: AiToolCall) -> Self {
+        let raw = serde_json::from_str::<serde_json::Value>(&call.arguments).ok();
+        let description = crate::agent::ToolExecutionDescription::from_args(
+            &call,
+            raw.as_ref().unwrap_or(&serde_json::Value::Null),
+        );
+        let status = match raw.as_ref() {
+            Some(args) => StatusCall::from_parsed(&call, args),
+            None => StatusCall::new(&call),
+        };
+        let arguments = if crate::agent::is_agent_tool(&call.name) {
+            raw
+        } else {
+            raw.and_then(|value| validate_ai_tool_args(&call.name, value))
+        };
+        Self {
+            call,
+            description,
+            arguments,
+            status,
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn execute_ai_round_call(
-    call: AiToolCall,
+    prepared: &mut RoundCall,
     config: &AiChatStreamConfig,
     services: &AiModelBackendServices,
     available_tool_names: &std::collections::HashSet<String>,
@@ -15,10 +49,9 @@ async fn execute_ai_round_call(
     allow_selection: bool,
     dispatch: Option<&crate::agent::AgentDispatch>,
 ) -> Result<AiExecutedToolResult, ()> {
-    let description = crate::agent::ToolExecutionDescription::for_call(&call);
     for attempt in 0.. {
         let mut result = execute_ai_round_call_once(
-            call.clone(),
+            prepared,
             config,
             services,
             available_tool_names,
@@ -46,21 +79,21 @@ async fn execute_ai_round_call(
                 generation,
                 conversation_id,
                 assistant_id,
-                &call,
+                &prepared.status,
                 "rejected",
-                Some(result.envelope.clone()),
+                Some(&result.envelope),
                 None,
                 None,
             );
         }
-        let Some(delay) = description.retry_delay(&result, attempt) else {
+        let Some(delay) = prepared.description.retry_delay(&result, attempt) else {
             return Ok(result);
         };
         if ai_pending_dispatch(dispatch, tokio::time::sleep(delay))
             .await
             .is_err()
         {
-            return Ok(ai_direction_changed_result(&call));
+            return Ok(ai_direction_changed_result(&prepared.call));
         }
     }
     unreachable!()
@@ -68,7 +101,7 @@ async fn execute_ai_round_call(
 
 #[allow(clippy::too_many_arguments)]
 async fn execute_ai_round_call_once(
-    call: AiToolCall,
+    prepared: &mut RoundCall,
     config: &AiChatStreamConfig,
     services: &AiModelBackendServices,
     available_tool_names: &std::collections::HashSet<String>,
@@ -89,7 +122,7 @@ async fn execute_ai_round_call_once(
             context.source = oxideterm_audit::AuditSource::Ai;
             context.agent_id = Some(oxideterm_audit::redact(&format!(
                 "{conversation_id}:{}",
-                call.id
+                prepared.call.id
             )));
             context
         });
@@ -97,7 +130,7 @@ async fn execute_ai_round_call_once(
         context.operation(
             oxideterm_audit::AuditCategory::Automation,
             "ai_tool_call",
-            Some(&call.name),
+            Some(&prepared.call.name),
         )
     });
     let request_context = audit_context.map(|mut context| {
@@ -107,22 +140,21 @@ async fn execute_ai_round_call_once(
         context
     });
     let execute = async {
+        let call = &prepared.call;
         if dispatch.is_some_and(|guard| guard.check().is_err()) {
-            return Ok(ai_direction_changed_result(&call));
+            return Ok(ai_direction_changed_result(call));
         }
         if !available_tool_names.contains(&call.name) {
-            // Tauri rejects unavailable tool names before argument parsing
-            // or policy approval; keep stale/model-invented names out of
-            // the executor path.
+            // Classification never grants access to tools outside this run.
             let executed = unavailable_ai_tool_result(call.id.clone(), call.name.clone());
             send_ai_tool_status(
                 &ui_tx,
                 generation,
                 &conversation_id,
                 &assistant_id,
-                &call,
+                &prepared.status,
                 "rejected",
-                Some(executed.envelope.clone()),
+                Some(&executed.envelope),
                 None,
                 Some(executed_summary(&executed)),
             )
@@ -137,7 +169,7 @@ async fn execute_ai_round_call_once(
                 &tool_session_id,
                 &conversation_id,
                 &assistant_id,
-                &call,
+                prepared,
                 dispatch,
             )
             .await;
@@ -146,19 +178,19 @@ async fn execute_ai_round_call_once(
                 generation,
                 &conversation_id,
                 &assistant_id,
-                &call,
+                &prepared.status,
                 if executed.success {
                     "completed"
                 } else {
                     "error"
                 },
-                Some(executed.envelope.clone()),
+                Some(&executed.envelope),
                 Some("read".into()),
                 Some(executed_summary(&executed)),
             );
             return Ok(executed);
         }
-        let Some(parsed_args) = parse_ai_tool_args(&call.name, &call.arguments) else {
+        let Some(parsed_args) = prepared.arguments.as_ref() else {
             let executed = pre_execution_rejected_ai_tool_result(
                 call.id.clone(),
                 call.name.clone(),
@@ -170,9 +202,9 @@ async fn execute_ai_round_call_once(
                 generation,
                 &conversation_id,
                 &assistant_id,
-                &call,
+                &prepared.status,
                 "rejected",
-                Some(executed.envelope.clone()),
+                Some(&executed.envelope),
                 None,
                 Some(executed_summary(&executed)),
             )
@@ -189,30 +221,29 @@ async fn execute_ai_round_call_once(
                 &assistant_id,
                 call.id.clone(),
                 call.name.clone(),
-                parsed_args.clone(),
+                parsed_args,
             ),
         )
         .await
-        .unwrap_or_else(|_| Some(ai_direction_changed_result(&call)))
+        .unwrap_or_else(|_| Some(ai_direction_changed_result(call)))
         {
             send_ai_tool_status(
                 &ui_tx,
                 generation,
                 &conversation_id,
                 &assistant_id,
-                &call,
+                &prepared.status,
                 "rejected",
-                Some(executed.envelope.clone()),
+                Some(&executed.envelope),
                 None,
                 Some(executed_summary(&executed)),
             )
             .ok();
             return Ok(executed);
         }
-        let approval_args = parsed_args.clone();
         let mut decision = resolve_ai_policy_decision(
             &call.name,
-            Some(&approval_args),
+            Some(parsed_args),
             &config.tool_policy,
             config.safety_mode,
             config.profile_id.as_deref(),
@@ -248,7 +279,7 @@ async fn execute_ai_round_call_once(
                     .await
                     {
                         Ok(verdict) => verdict,
-                        Err(()) => return Ok(ai_direction_changed_result(&call)),
+                        Err(()) => return Ok(ai_direction_changed_result(call)),
                     };
                     if let (Some(cache), Some(allowed)) = (auto_classifier_cache, verdict) {
                         cache.insert(cache_key, allowed);
@@ -265,10 +296,7 @@ async fn execute_ai_round_call_once(
         let risk = ai_policy_risk_label(decision.risk).to_string();
         let summary = decision.reason_code.clone();
         let policy_ref = decision.reason_code.as_str();
-        let mut executed_after_policy = false;
-        let mut execution_summary_args = serde_json::json!({});
-
-        let mut executed = match decision.decision {
+        let rejection = match decision.decision {
             crate::AiPolicyDecisionKind::Deny => {
                 if let Some(audit) = audit.as_mut() {
                     audit.authorization(
@@ -281,19 +309,19 @@ async fn execute_ai_round_call_once(
                     generation,
                     &conversation_id,
                     &assistant_id,
-                    &call,
+                    &prepared.status,
                     "rejected",
                     None,
                     Some(risk.clone()),
                     Some(summary.clone()),
                 )
                 .ok();
-                pre_execution_rejected_ai_tool_result(
+                Some(pre_execution_rejected_ai_tool_result(
                     call.id.clone(),
                     call.name.clone(),
                     decision.reason_code.clone(),
                     decision.reason_code.clone(),
-                )
+                ))
             }
             crate::AiPolicyDecisionKind::RequireApproval => {
                 if let Some(audit) = audit.as_mut() {
@@ -340,23 +368,14 @@ async fn execute_ai_round_call_once(
                     }
                 })
                 .await;
-                let Ok(approved) = approved else {
+                let Ok(Some(approved)) = approved else {
                     if let Some(audit) = audit.as_mut() {
                         audit.authorization(
                             oxideterm_audit::AuditAuthorization::Cancelled,
                             Some(policy_ref),
                         );
                     }
-                    return Ok(ai_direction_changed_result(&call));
-                };
-                let Some(approved) = approved else {
-                    if let Some(audit) = audit.as_mut() {
-                        audit.authorization(
-                            oxideterm_audit::AuditAuthorization::Cancelled,
-                            Some(policy_ref),
-                        );
-                    }
-                    return Ok(ai_direction_changed_result(&call));
+                    return Ok(ai_direction_changed_result(call));
                 };
                 if !approved {
                     if let Some(audit) = audit.as_mut() {
@@ -370,128 +389,86 @@ async fn execute_ai_round_call_once(
                         generation,
                         &conversation_id,
                         &assistant_id,
-                        &call,
+                        &prepared.status,
                         "rejected",
                         None,
                         Some(risk.clone()),
                         Some("Rejected by user.".to_string()),
                     )
                     .ok();
-                    pre_execution_rejected_ai_tool_result(
+                    Some(pre_execution_rejected_ai_tool_result(
                         call.id.clone(),
                         call.name.clone(),
                         "user_rejected",
                         "Tool call rejected by user.",
-                    )
+                    ))
                 } else {
-                    if let Some(audit) = audit.as_mut() {
-                        audit.authorization(
-                            oxideterm_audit::AuditAuthorization::Approved,
-                            Some(policy_ref),
-                        );
-                    }
-                    send_ai_tool_status(
-                        &ui_tx,
-                        generation,
-                        &conversation_id,
-                        &assistant_id,
-                        &call,
-                        "approved",
-                        None,
-                        Some(risk.clone()),
-                        Some("Approved by user.".to_string()),
-                    )
-                    .ok();
-                    send_ai_tool_status(
-                        &ui_tx,
-                        generation,
-                        &conversation_id,
-                        &assistant_id,
-                        &call,
-                        "running",
-                        None,
-                        Some(risk.clone()),
-                        Some("Approved by user.".to_string()),
-                    )
-                    .ok();
-                    let execution_args = parsed_args.clone();
-                    // Keep the policy outcome out of the canonical model argument object.
-                    let dangerous_command_approved = call.name == "run_command"
-                        && decision.risk == crate::AiActionRisk::Destructive;
-                    execution_summary_args = execution_args.clone();
-                    executed_after_policy = true;
-                    execute_ai_tool(
-                        &services,
-                        &ui_tx,
-                        generation,
-                        &tool_session_id,
-                        &conversation_id,
-                        &assistant_id,
-                        call.id.clone(),
-                        call.name.clone(),
-                        execution_args,
-                        true,
-                        dangerous_command_approved,
-                        execution.as_mut(),
-                        dispatch.cloned(),
-                    )
-                    .await
+                    None
                 }
             }
-            crate::AiPolicyDecisionKind::Allow => {
-                if let Some(audit) = audit.as_mut() {
-                    audit.authorization(
-                        oxideterm_audit::AuditAuthorization::Approved,
-                        Some(policy_ref),
-                    );
-                }
-                send_ai_tool_status(
-                    &ui_tx,
-                    generation,
-                    &conversation_id,
-                    &assistant_id,
-                    &call,
-                    "approved",
-                    None,
-                    Some(risk.clone()),
-                    Some(summary.clone()),
-                )
-                .ok();
-                send_ai_tool_status(
-                    &ui_tx,
-                    generation,
-                    &conversation_id,
-                    &assistant_id,
-                    &call,
-                    "running",
-                    None,
-                    Some(risk.clone()),
-                    Some(summary.clone()),
-                )
-                .ok();
-                let execution_args = parsed_args.clone();
-                // Bypass mode is prior user consent, represented as backend state only.
-                let dangerous_command_approved =
-                    call.name == "run_command" && decision.risk == crate::AiActionRisk::Destructive;
-                execution_summary_args = execution_args.clone();
-                executed_after_policy = true;
-                execute_ai_tool(
-                    &services,
-                    &ui_tx,
-                    generation,
-                    &tool_session_id,
-                    &conversation_id,
-                    &assistant_id,
-                    call.id.clone(),
-                    call.name.clone(),
-                    execution_args,
-                    false,
-                    dangerous_command_approved,
-                    execution.as_mut(),
-                    dispatch.cloned(),
-                )
-                .await
+            crate::AiPolicyDecisionKind::Allow => None,
+        };
+        let executed_after_policy = rejection.is_none();
+        let mut command_summary = None;
+        let mut executed = if let Some(rejected) = rejection {
+            rejected
+        } else {
+            let manual = decision.decision == crate::AiPolicyDecisionKind::RequireApproval;
+            if let Some(audit) = audit.as_mut() {
+                audit.authorization(
+                    oxideterm_audit::AuditAuthorization::Approved,
+                    Some(policy_ref),
+                );
             }
+            let reason = if manual {
+                "Approved by user."
+            } else {
+                summary.as_str()
+            };
+            for status in ["approved", "running"] {
+                let _ = send_ai_tool_status(
+                    ui_tx,
+                    generation,
+                    conversation_id,
+                    assistant_id,
+                    &prepared.status,
+                    status,
+                    None,
+                    Some(risk.clone()),
+                    Some(reason.to_owned()),
+                );
+            }
+            // Approval provenance is backend state, never part of model arguments.
+            let dangerous_command_approved =
+                call.name == "run_command" && decision.risk == crate::AiActionRisk::Destructive;
+            if call.name == "run_command" {
+                command_summary = Some(serde_json::json!({
+                    "command": parsed_args.get("command"),
+                    "cwd": parsed_args.get("cwd"),
+                }));
+            }
+            // Only replay-safe reads retain canonical arguments for a retry.
+            let execution_args = if prepared.description.retry_safe {
+                parsed_args.clone()
+            } else {
+                prepared.arguments.take().expect("validated tool arguments")
+            };
+            execute_ai_tool(
+                services,
+                ui_tx,
+                generation,
+                tool_session_id,
+                conversation_id,
+                assistant_id,
+                call.id.clone(),
+                call.name.clone(),
+                execution_args,
+                manual,
+                dangerous_command_approved,
+                execution.as_mut(),
+                dispatch.cloned(),
+            )
+            .await
         };
         if allow_selection && !execution.as_ref().is_some_and(AgentExecution::is_child) {
             executed = resolve_ai_candidate_selection_if_needed(
@@ -499,14 +476,14 @@ async fn execute_ai_round_call_once(
                 generation,
                 &conversation_id,
                 &assistant_id,
-                &call,
+                call,
                 executed,
             )
             .await;
         }
         if executed_after_policy {
-            if call.name == "run_command" {
-                annotate_ai_run_command_execution_result(&mut executed, &execution_summary_args);
+            if let Some(args) = command_summary {
+                annotate_ai_run_command_execution_result(&mut executed, &args);
             }
             annotate_executed_ai_tool_result_policy(&mut executed, &decision);
         }
@@ -521,9 +498,9 @@ async fn execute_ai_round_call_once(
             generation,
             &conversation_id,
             &assistant_id,
-            &call,
+            &prepared.status,
             status,
-            Some(executed.envelope.clone()),
+            Some(&executed.envelope),
             Some(risk),
             Some(executed_summary(&executed)),
         )

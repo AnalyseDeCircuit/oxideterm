@@ -309,6 +309,15 @@ impl AgentRuntime {
             .collect()
     }
 
+    pub(crate) fn tool_allowed(&self, run: &AgentRunRef, name: &str) -> Result<bool, AgentError> {
+        let mut state = self.state.lock();
+        Ok(current_group(&mut state, run)?.runs[&run.agent_id]
+            .snapshot
+            .scope
+            .tools
+            .contains(name))
+    }
+
     pub fn snapshot(&self, run: &AgentRunRef) -> Result<AgentSnapshot, AgentError> {
         let mut state = self.state.lock();
         Ok(current_group(&mut state, run)?.runs[&run.agent_id]
@@ -339,15 +348,20 @@ impl AgentRuntime {
         run: &AgentRunRef,
         history: Vec<crate::AiChatMessage>,
     ) -> Result<(), AgentError> {
+        // Redaction can span an entire transcript. Check the run again after
+        // it finishes, since cancellation can retire it while the lock is free.
+        if *self.cancellation(run)?.borrow() {
+            return Err(AgentError::Cancelled);
+        }
+        let history = crate::sanitize_api_messages_for_provider(history);
         let mut state = self.state.lock();
         let group = current_group(&mut state, run)?;
         if *group.runs[&run.agent_id].cancellation.borrow() {
             return Err(AgentError::Cancelled);
         }
-        group.contexts.insert(
-            run.agent_id.clone(),
-            crate::sanitize_api_messages_for_provider(history),
-        );
+        let previous = group.contexts.insert(run.agent_id.clone(), history);
+        drop(state);
+        drop(previous);
         Ok(())
     }
 

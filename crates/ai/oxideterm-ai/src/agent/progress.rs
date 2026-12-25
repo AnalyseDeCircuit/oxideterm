@@ -25,6 +25,16 @@ impl ProgressGuard {
     }
 
     pub fn observe(&mut self, call: &AiToolCall, result: &AiExecutedToolResult) -> bool {
+        self.observe_call(call, result, None, None)
+    }
+
+    pub(crate) fn observe_call(
+        &mut self,
+        call: &AiToolCall,
+        result: &AiExecutedToolResult,
+        description: Option<&super::ToolExecutionDescription>,
+        arguments: Option<&serde_json::Value>,
+    ) -> bool {
         let code = result
             .envelope
             .pointer("/error/code")
@@ -63,15 +73,19 @@ impl ProgressGuard {
         }
         // Hashes retain no command, credential, or file content.
         if result.success && call.name != "read_resource" && !waiting {
-            if !parallel_read_call(call) {
+            if !description.map_or_else(|| parallel_read_call(call), |d| d.read_only) {
                 self.reset();
             }
             return false;
         }
         let mut key = Sha256::new();
         key.update(call.name.as_bytes());
-        let args = zeroize::Zeroizing::new(
-            serde_json::from_str::<serde_json::Value>(&call.arguments)
+        let args = zeroize::Zeroizing::new(if let Some(value) = arguments.filter(|_| !waiting) {
+            value.to_string()
+        } else {
+            arguments
+                .cloned()
+                .or_else(|| serde_json::from_str(&call.arguments).ok())
                 .map(|mut value| {
                     if waiting && let Some(args) = value.as_object_mut() {
                         args.remove("timeout_secs");
@@ -79,8 +93,8 @@ impl ProgressGuard {
                     }
                     value.to_string()
                 })
-                .unwrap_or_else(|_| call.arguments.clone()),
-        );
+                .unwrap_or_else(|| call.arguments.clone())
+        });
         key.update(args.as_bytes());
         let key = key.finalize().into();
         let mut evidence = Sha256::new();

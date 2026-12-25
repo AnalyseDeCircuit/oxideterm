@@ -1,7 +1,5 @@
 //! Provider tool rounds. Requests to live application owners travel through a scoped delivery channel.
 
-use std::collections::BTreeMap;
-
 use crate::agent::{AgentExecution, AgentMessageKind, AgentResult, AgentState, AgentText};
 use crate::stream_state::*;
 use crate::terminal_observation::annotate_ai_run_command_execution_result;

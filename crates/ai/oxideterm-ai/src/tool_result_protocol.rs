@@ -564,6 +564,13 @@ pub fn ai_round_summary_text(results: &[AiRoundToolResultSummary]) -> String {
 
 pub fn parse_ai_tool_args(tool_name: &str, arguments: &str) -> Option<serde_json::Value> {
     let parsed = serde_json::from_str::<serde_json::Value>(arguments).ok()?;
+    validate_ai_tool_args(tool_name, parsed)
+}
+
+pub(crate) fn validate_ai_tool_args(
+    tool_name: &str,
+    parsed: serde_json::Value,
+) -> Option<serde_json::Value> {
     if !parsed.is_object() {
         return None;
     }

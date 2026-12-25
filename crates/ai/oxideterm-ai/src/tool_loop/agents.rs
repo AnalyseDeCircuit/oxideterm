@@ -207,9 +207,10 @@ async fn execute_ai_agent_coordination(
     session: &ToolSessionId,
     conversation_id: &str,
     assistant_id: &str,
-    call: &AiToolCall,
+    prepared: &RoundCall,
     dispatch: Option<&crate::agent::AgentDispatch>,
 ) -> AiExecutedToolResult {
+    let call = &prepared.call;
     let rejected = |message: String| {
         rejected_ai_tool_result(
             call.id.clone(),
@@ -221,9 +222,8 @@ async fn execute_ai_agent_coordination(
     let Some(agent) = execution.as_mut() else {
         return rejected("Agent coordination is unavailable".into());
     };
-    let args: serde_json::Value = match serde_json::from_str(&call.arguments) {
-        Ok(value) => value,
-        Err(_) => return rejected("Invalid agent arguments".into()),
+    let Some(args) = prepared.arguments.as_ref() else {
+        return rejected("Invalid agent arguments".into());
     };
     if call.name == "ask_user" && !agent.is_child() {
         let question = args

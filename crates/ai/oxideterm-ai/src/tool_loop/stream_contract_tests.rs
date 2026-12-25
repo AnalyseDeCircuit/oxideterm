@@ -24,9 +24,9 @@ mod ai_turn_order_tests {
             1,
             "conversation-1",
             "assistant-1",
-            &call,
+            &StatusCall::new(&call),
             "completed",
-            Some(serde_json::json!({
+            Some(&serde_json::json!({
                 "output": "export TOKEN=result-secret-value",
             })),
             Some("execute".to_string()),

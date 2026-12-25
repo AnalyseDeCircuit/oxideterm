@@ -1,6 +1,5 @@
 use crate::{AiExecutedToolResult, AiToolCall};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -126,6 +125,10 @@ pub struct ToolExecutionDescription {
 impl ToolExecutionDescription {
     pub fn for_call(call: &AiToolCall) -> Self {
         let args = serde_json::from_str::<serde_json::Value>(&call.arguments).unwrap_or_default();
+        Self::from_args(call, &args)
+    }
+
+    pub(crate) fn from_args(call: &AiToolCall, args: &serde_json::Value) -> Self {
         let handle = args
             .get("handle_id")
             .and_then(serde_json::Value::as_str)
@@ -137,7 +140,7 @@ impl ToolExecutionDescription {
             _ => None,
         };
         let read_only = resource.is_some()
-            && crate::orchestrator_risk_for_tool(&call.name, Some(&args))
+            && crate::orchestrator_risk_for_tool(&call.name, Some(args))
                 == crate::AiActionRisk::Read;
         Self {
             resources: resource.into_iter().map(str::to_owned).collect(),
@@ -164,44 +167,25 @@ impl ToolExecutionDescription {
     }
 }
 
+// Results are recorded in dispatch order. A read depends on earlier barriers;
+// a mutation or unknown effect depends on all earlier outcomes.
+#[derive(Default)]
 pub struct ToolDependencies {
-    dependencies: HashMap<String, Vec<String>>,
-    outcomes: HashMap<String, bool>,
+    any_failed: bool,
+    barrier_failed: bool,
 }
 
 impl ToolDependencies {
-    pub fn new(calls: &[AiToolCall]) -> Self {
-        let descriptions: Vec<_> = calls
-            .iter()
-            .map(ToolExecutionDescription::for_call)
-            .collect();
-        let dependencies = calls
-            .iter()
-            .enumerate()
-            .map(|(index, call)| {
-                let edges = (0..index)
-                    .filter(|&previous| {
-                        // Mutations and unknown effects are ordering barriers, even across different handles.
-                        !descriptions[index].read_only || !descriptions[previous].read_only
-                    })
-                    .map(|previous| calls[previous].id.clone())
-                    .collect();
-                (call.id.clone(), edges)
-            })
-            .collect();
-        Self {
-            dependencies,
-            outcomes: HashMap::new(),
+    pub fn failed_dependency(&self, description: &ToolExecutionDescription) -> bool {
+        if description.read_only {
+            self.barrier_failed
+        } else {
+            self.any_failed
         }
     }
 
-    pub fn failed_dependency(&self, call: &AiToolCall) -> bool {
-        self.dependencies
-            .get(&call.id)
-            .is_some_and(|edges| edges.iter().any(|id| self.outcomes.get(id) == Some(&false)))
-    }
-
-    pub fn record(&mut self, call: &AiToolCall, success: bool) {
-        self.outcomes.insert(call.id.clone(), success);
+    pub fn record(&mut self, description: &ToolExecutionDescription, success: bool) {
+        self.any_failed |= !success;
+        self.barrier_failed |= !success && !description.read_only;
     }
 }
