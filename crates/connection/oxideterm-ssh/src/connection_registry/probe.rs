@@ -231,18 +231,27 @@ impl ProbeCapture {
             .map(|(_, line, end)| {
                 // A login reply can itself contain the start of a probe command.
                 // Never expose an unmatched prefix after cutting off the echo.
-                let login = self.login.as_deref();
+                let replies: Vec<_> = self
+                    .login
+                    .iter()
+                    .flat_map(|plan| plan.text_replies())
+                    .filter_map(|reply| {
+                        let mut visible = Zeroizing::new(reply.to_owned());
+                        visible.retain(diagnostic_char);
+                        let trimmed = visible.trim();
+                        (!trimmed.is_empty()).then(|| Zeroizing::new(trimmed.to_owned()))
+                    })
+                    .collect();
                 if end < line.len()
-                    && login.is_some_and(|plan| {
-                        plan.text_replies().any(|reply| {
-                            line.match_indices(reply)
-                                .any(|(at, _)| at < end && at + reply.len() > end)
+                    && line[..end].char_indices().any(|(at, _)| {
+                        replies.iter().any(|reply| {
+                            at + reply.len() > end && line[at..].starts_with(reply.as_str())
                         })
                     })
                 {
                     return Zeroizing::new("[REDACTED]".into());
                 }
-                redact_line(&line[..end], login)
+                redact_line(&line[..end], &replies)
             });
         RemoteEnvProbe {
             stage: self.stage,
@@ -294,11 +303,13 @@ impl TextObserver for ProbeLines {
     }
 }
 
+fn diagnostic_char(c: char) -> bool {
+    !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 impl ProbeLines {
     fn commit(&mut self) {
-        self.current.retain(|c| {
-            !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        });
+        self.current.retain(diagnostic_char);
         if !self.skip_line
             && let Some(text) = useful_line(&self.current)
         {
@@ -346,7 +357,7 @@ fn useful_line(text: &str) -> Option<&str> {
     Some(line)
 }
 
-fn redact_line(line: &str, login: Option<&crate::login::ShellLogin>) -> Zeroizing<String> {
+fn redact_line(line: &str, replies: &[Zeroizing<String>]) -> Zeroizing<String> {
     static EXTRA_SECRETS: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?ix)
             ((?:\b(?:bearer|passcode|otp|pin|password|passwd|passphrase|token|secret|verification\s+code)\b
@@ -366,10 +377,9 @@ fn redact_line(line: &str, login: Option<&crate::login::ShellLogin>) -> Zeroizin
                 .into_owned(),
         );
     }
-    let Some(plan) = login.filter(|plan| plan.text_replies().any(|reply| line.contains(reply)))
-    else {
+    if !replies.iter().any(|reply| line.contains(reply.as_str())) {
         return safe;
-    };
+    }
     // Both checks need the original bytes. A short reply can split an OTP,
     // and generic scrubbing can leave a recognizable prefix of a longer reply.
     if safe.as_str() != line {
@@ -380,8 +390,8 @@ fn redact_line(line: &str, login: Option<&crate::login::ShellLogin>) -> Zeroizin
     let mut end = 0;
     for (start, c) in line.char_indices() {
         let covered = start < end;
-        for reply in plan.text_replies() {
-            if line[start..].starts_with(reply) {
+        for reply in replies {
+            if line[start..].starts_with(reply.as_str()) {
                 end = end.max(start + reply.len());
             }
         }
@@ -406,6 +416,7 @@ mod tests {
             "abc",
             "cde",
             "demotoken=sample",
+            "gate\u{202a}way",
             "private echo __OXIDE_PROBE_xyz__",
         ]
         .map(|text| {
@@ -428,6 +439,7 @@ mod tests {
             ("demotoken=sample", "[REDACTED]"),
             ("Confirm 123456", "[REDACTED]"),
             ("abcde选择> 1", "•选择> •"),
+            ("gate\u{202a}way>", "•>"),
             ("  private echo __OXIDE_PROBE_xyz__\r\n", "[REDACTED]"),
             ("Choose host> echo __OXIDE_PROBE_1__", "Choose host>"),
             ("Choose host>", "Choose host>"),
