@@ -133,11 +133,7 @@ impl Browser {
             if let SftpWorkspaceEvent::CancelOrRemoveTransferRequested { id } = event {
                 state.update(cx, |s, cx| {
                     if s.cancel_or_remove_transfer(*id, cx).is_some() {
-                        let batch = s
-                            .transfers
-                            .iter_mut()
-                            .find(|i| i.id == *id)
-                            .and_then(|i| i.batch_id.take());
+                        let batch = s.transfer_mut(*id).and_then(|i| i.batch_id.take());
                         if let Some(batch) = batch {
                             s.complete_transfer_batch_item(batch, SftpTransferState::Cancelled);
                         }
@@ -313,7 +309,7 @@ impl Browser {
         }
         // Preserve transfer jobs and dirty previews when browsing is parked.
         self.state.update(cx, |state, cx| {
-            state.remote_files.clear();
+            state.replace_pane_files(SftpPane::Remote, Vec::new());
             state.remote_selected.clear();
             state.clear_sftp_tree_state();
             cx.notify();
@@ -335,19 +331,19 @@ impl Browser {
             return;
         }
         self.state.update(cx, |s, cx| {
-            let (path, rows) = match pane {
-                SftpPane::Local => (&s.local_path, &mut s.local_files),
-                SftpPane::Remote => (&s.remote_path, &mut s.remote_files),
+            let path = match pane {
+                SftpPane::Local => &s.local_path,
+                SftpPane::Remote => &s.remote_path,
             };
             match self.fs(pane).sftp_list(path) {
                 Ok(files) => {
-                    *rows = files;
+                    s.replace_pane_files(pane, files);
                     s.select_completed_path(pane);
                 }
                 Err(error) => {
-                    rows.clear();
                     s.sync_browsing = false;
                     s.init_error = Some(SftpViewError::Directory(format!("{path}: {error}")));
+                    s.replace_pane_files(pane, Vec::new());
                 }
             }
             if pane == SftpPane::Remote {

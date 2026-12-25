@@ -108,7 +108,48 @@ pub fn sftp_file_list_virtual_spec(row_height: f32) -> TauriVirtualListSpec {
     TauriVirtualListSpec::new(px(row_height), SFTP_VIRTUAL_OVERSCAN)
 }
 
+#[derive(Default)]
+pub(crate) struct FileOrder(std::cell::RefCell<Option<OrderedRows>>);
+
+struct OrderedRows {
+    filter: String,
+    field: SftpSortField,
+    direction: SftpSortDirection,
+    indices: Rc<Vec<usize>>,
+}
+
+impl FileOrder {
+    pub(crate) fn indices(
+        &self,
+        files: &[SftpFileEntry],
+        filter: &str,
+        field: SftpSortField,
+        direction: SftpSortDirection,
+    ) -> Rc<Vec<usize>> {
+        let filter = filter.trim();
+        let mut cache = self.0.borrow_mut();
+        if let Some(rows) = cache.as_ref()
+            && rows.filter == filter
+            && rows.field == field
+            && rows.direction == direction
+        {
+            return rows.indices.clone();
+        }
+        let indices = Rc::new(sftp_sorted_filtered_indices(
+            files, filter, field, direction,
+        ));
+        *cache = Some(OrderedRows {
+            filter: filter.to_owned(),
+            field,
+            direction,
+            indices: indices.clone(),
+        });
+        indices
+    }
+}
+
 pub struct SftpFileListData<'a> {
+    pub(crate) order: &'a FileOrder,
     pub files: &'a [SftpFileEntry],
     pub filter: &'a str,
     pub sort_field: SftpSortField,
@@ -120,6 +161,17 @@ pub struct SftpFileListData<'a> {
     pub drag_over: bool,
     pub tree: SftpTreeData<'a>,
     pub tree_selected: Option<&'a str>,
+}
+
+impl SftpFileListData<'_> {
+    pub(crate) fn visible_indices(&self) -> Rc<Vec<usize>> {
+        self.order.indices(
+            self.files,
+            self.filter,
+            self.sort_field,
+            self.sort_direction,
+        )
+    }
 }
 
 pub struct SftpFileListFrame {
@@ -513,12 +565,7 @@ impl Render for SftpFileListView {
             return self.render_sftp_tree_rows(list, rows, has_background, data.scroll.clone());
         }
 
-        let visible_indices = sftp_sorted_filtered_indices(
-            data.files,
-            data.filter,
-            data.sort_field,
-            data.sort_direction,
-        );
+        let visible_indices = data.visible_indices();
         if visible_indices.is_empty() {
             return self.render_sftp_empty_file_list(list, pane);
         }
@@ -526,7 +573,6 @@ impl Render for SftpFileListView {
         let focus = self.frame.focus.clone();
         let source = self.source.clone();
         let dispatch = self.dispatch.clone();
-        let visible_indices = std::sync::Arc::new(visible_indices);
         let needle = data.filter.trim().to_lowercase();
         let scroll_handle = data.scroll.clone();
         let scrollbar_handle = scroll_handle.0.borrow().base_handle.clone();

@@ -455,35 +455,50 @@ impl SftpWorkspaceEntity {
         }
     }
 
+    pub fn named_files(
+        &self,
+        pane: SftpPane,
+        selected_names: impl Iterator<Item = String>,
+    ) -> impl Iterator<Item = (String, &SftpFileEntry)> {
+        let source_files = match pane {
+            SftpPane::Local => &self.local_files,
+            SftpPane::Remote => &self.remote_files,
+        };
+        let mut by_name = HashMap::new();
+        if !matches!(selected_names.size_hint().1, Some(0 | 1)) {
+            by_name.reserve(source_files.len());
+            for file in source_files {
+                by_name.entry(file.name.as_str()).or_insert(file);
+            }
+        }
+        selected_names.filter_map(move |name| {
+            let file = if by_name.is_empty() {
+                source_files.iter().find(|file| file.name == name)
+            } else {
+                by_name.get(name.as_str()).copied()
+            };
+            file.map(|source| (name, source))
+        })
+    }
+
     pub fn pending_named_transfers(
         &self,
         pane: SftpPane,
         direction: SftpTransferDirection,
         selected_names: Vec<String>,
     ) -> Vec<SftpPendingTransfer> {
-        let source_files = match pane {
-            SftpPane::Local => &self.local_files,
-            SftpPane::Remote => &self.remote_files,
-        };
-        selected_names
-            .into_iter()
-            .filter_map(|name| {
-                source_files
-                    .iter()
-                    .find(|file| file.name == name)
-                    .cloned()
-                    .map(|source| SftpPendingTransfer {
-                        name: if direction == SftpTransferDirection::Download
-                            && self.pair_primary_remote_id.is_none()
-                        {
-                            oxideterm_sftp::local_download_name(&name)
-                        } else {
-                            name
-                        },
-                        direction,
-                        source,
-                        protocol_override: None,
-                    })
+        self.named_files(pane, selected_names.into_iter())
+            .map(|(name, source)| SftpPendingTransfer {
+                name: if direction == SftpTransferDirection::Download
+                    && self.pair_primary_remote_id.is_none()
+                {
+                    oxideterm_sftp::local_download_name(&name)
+                } else {
+                    name
+                },
+                direction,
+                source: source.clone(),
+                protocol_override: None,
             })
             .collect()
     }
@@ -568,19 +583,51 @@ impl SftpWorkspaceEntity {
         } else {
             HashSet::new()
         };
+        let mut target_times = HashMap::new();
+        if resolved_actions
+            .values()
+            .any(|action| *action == SftpConflictResolution::SkipOlder)
+        {
+            for file in target_files
+                .iter()
+                .filter(|file| file.file_type != SftpFileType::Directory)
+            {
+                target_times
+                    .entry(file.name.as_str())
+                    .or_insert(file.modified);
+            }
+        }
         let planned_transfers = pending_transfers
             .into_iter()
             .filter_map(|transfer| {
                 let resolution = resolved_actions.get(&transfer.name).copied();
-                if resolution == Some(SftpConflictResolution::Skip)
-                    || (resolution == Some(SftpConflictResolution::SkipOlder)
-                        && sftp_source_not_newer_than_target(&transfer, target_files))
-                {
-                    batch.skipped += 1;
-                    return None;
-                }
+                // Unknown times never authorize an overwrite.
+                let replace = match resolution {
+                    Some(SftpConflictResolution::Skip) => {
+                        batch.skipped += 1;
+                        return None;
+                    }
+                    Some(SftpConflictResolution::SkipOlder) => {
+                        match (
+                            transfer.source.modified,
+                            target_times.get(transfer.name.as_str()).copied().flatten(),
+                        ) {
+                            (Some(source), Some(target)) if source <= target => {
+                                batch.skipped += 1;
+                                return None;
+                            }
+                            (Some(_), Some(_)) => true,
+                            _ => false,
+                        }
+                    }
+                    Some(SftpConflictResolution::Overwrite) => true,
+                    _ => false,
+                };
                 let target_name = if resolution == Some(SftpConflictResolution::Rename) {
-                    let name = oxideterm_sftp::unique_conflict_name(&transfer.name, reserved.iter().map(String::as_str));
+                    let name =
+                        oxideterm_sftp::unique_conflict_name_by(&transfer.name, |candidate| {
+                            reserved.contains(candidate)
+                        });
                     reserved.insert(name.clone());
                     name
                 } else {
@@ -590,10 +637,6 @@ impl SftpWorkspaceEntity {
                     batch.queued += 1;
                 }
                 batch.total += 1;
-                let replace = resolution == Some(SftpConflictResolution::Overwrite)
-                    || (resolution == Some(SftpConflictResolution::SkipOlder)
-                        && target_files.iter().find(|f| f.name == transfer.name && f.file_type != SftpFileType::Directory)
-                            .is_some_and(|target| matches!((transfer.source.modified, target.modified), (Some(source), Some(target)) if source > target)));
                 Some((transfer, target_name, replace))
             })
             .collect::<Vec<_>>();

@@ -645,7 +645,7 @@ impl SftpWorkspaceEntity {
         let deferred_remote = mirrored.clone();
         self.local_listing_task = listing.deliver(self, cx, move |state, result, cx| {
             finish(&result);
-            state.local_listing_task = None;
+            state.finish_local_listing();
             if result.is_err() {
                 state.sync_browsing = false;
             } else if pending
@@ -656,7 +656,7 @@ impl SftpWorkspaceEntity {
                 state.set_remote_browse_path(remote);
                 state.load_mirrored_remote(cx);
             }
-            state.local_files = local_files_or_error(&path, result);
+            state.replace_pane_files(SftpPane::Local, local_files_or_error(&path, result));
             state.select_completed_path(SftpPane::Local);
             cx.notify();
         });
@@ -697,7 +697,7 @@ impl SftpWorkspaceEntity {
                     self.local_listing_task =
                         listing.deliver(self, cx, move |state, result, cx| {
                             finish(&result);
-                            state.local_listing_task = None;
+                            state.finish_local_listing();
                             if !state.sync_browsing || state.remote_path != remote {
                                 return;
                             }
@@ -705,7 +705,10 @@ impl SftpWorkspaceEntity {
                                 if let Some(id) = &state.current_remote_id {
                                     state.local_path_by_remote.insert(id.clone(), local.clone());
                                 }
+                                // A transfer may have finished after this mirrored read began.
+                                let refresh = state.local_load_pending;
                                 state.apply_local_listing(local, files);
+                                state.local_load_pending = refresh;
                             } else {
                                 state.sync_browsing = false;
                             }

@@ -314,7 +314,7 @@ impl<R: Clone + 'static> SftpTransferRowRenderer<R> {
             .into_any_element()
     }
 
-    fn render_compact_queue_item(&self, transfer: SftpTransferItem<R>) -> AnyElement {
+    fn render_compact_queue_item(&self, transfer: &SftpTransferItem<R>) -> AnyElement {
         let ui = self.sftp_ui_metrics();
         let progress = if transfer.size == 0 {
             0.0
@@ -328,7 +328,7 @@ impl<R: Clone + 'static> SftpTransferRowRenderer<R> {
             SftpTransferState::Cancelled => self.theme.warning,
             _ => self.theme.text_muted,
         };
-        let status_text = self.status_text(&transfer);
+        let status_text = self.status_text(transfer);
 
         div()
             .flex()
@@ -373,7 +373,7 @@ impl<R: Clone + 'static> SftpTransferRowRenderer<R> {
                             .text_color(rgb(status_color))
                             .child(status_text),
                     )
-                    .child(self.render_transfer_actions(&transfer)),
+                    .child(self.render_transfer_actions(transfer)),
             )
             .child(
                 div()
@@ -743,6 +743,75 @@ impl<R: Clone + 'static> SftpTransferRowRenderer<R> {
 type QueueReader<R> = Rc<dyn for<'a> Fn(&'a App) -> Option<SftpQueueData<'a, R>>>;
 type QueueDispatch = Rc<dyn Fn(SftpQueueRequest, &mut App)>;
 
+fn sidebar_transfers<'a, R: Eq>(
+    items: &'a [SftpTransferItem<R>],
+    remote: &R,
+) -> (usize, usize, Vec<&'a SftpTransferItem<R>>) {
+    let priority = |item: &SftpTransferItem<R>| match item.state {
+        SftpTransferState::Active => 0,
+        SftpTransferState::Pending => 1,
+        SftpTransferState::Paused => 2,
+        SftpTransferState::Error => 3,
+        SftpTransferState::Completed => 4,
+        SftpTransferState::Cancelled => 5,
+    };
+    let mut total = 0;
+    let mut active = 0;
+    let mut rows: Vec<&SftpTransferItem<R>> = Vec::new();
+    for item in items.iter().rev().filter(|item| &item.remote_id == remote) {
+        total += 1;
+        let rank = priority(item);
+        active += usize::from(rank <= 1);
+        // Insert after ties: newer transfers already occupy the earlier slots.
+        let index = rows.partition_point(|row| priority(row) <= rank);
+        if index < SFTP_SIDEBAR_TRANSFER_MAX_ROWS {
+            if rows.len() == SFTP_SIDEBAR_TRANSFER_MAX_ROWS {
+                rows.pop();
+            }
+            rows.insert(index, item);
+        }
+    }
+    (total, active, rows)
+}
+
+#[test]
+fn sidebar_prefers_active_then_newest_within_one_remote() {
+    use SftpTransferState::{Active, Completed, Pending};
+    let items = [
+        (1, Active),
+        (1, Pending),
+        (1, Active),
+        (1, Pending),
+        (1, Completed),
+        (2, Active),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(id, (remote_id, state))| SftpTransferItem {
+        id: id as u64,
+        remote_id,
+        state,
+        transfer_id: id.to_string(),
+        batch_id: None,
+        name: String::new(),
+        local_path: String::new(),
+        remote_path: String::new(),
+        direction: SftpTransferDirection::Upload,
+        protocol: RemoteTransferProtocol::Sftp,
+        size: 1,
+        transferred: 0,
+        speed: 0,
+        error: None,
+    })
+    .collect::<Vec<_>>();
+    let (total, active, visible) = sidebar_transfers(&items, &1);
+    assert_eq!((total, active), (5, 4));
+    assert_eq!(
+        visible.iter().map(|row| row.id).collect::<Vec<_>>(),
+        [2, 0, 3]
+    );
+}
+
 pub struct SftpQueueData<'a, R> {
     pub transfers: &'a [SftpTransferItem<R>],
     pub incomplete_transfers: &'a [StoredTransferProgress],
@@ -882,40 +951,12 @@ impl<R: Clone + Hash + Eq + 'static> SftpQueueView<R> {
 
     fn render_sftp_sidebar_transfer_queue(&self, remote_id: &R, cx: &App) -> Option<AnyElement> {
         let ui = self.sftp_ui_metrics();
-        let (transfer_count, active_count, mut transfers) = {
-            let sftp = (self.source)(cx)?;
-            let mut transfers = sftp
-                .transfers
-                .iter()
-                .rev()
-                .filter(|transfer| &transfer.remote_id == remote_id)
-                .cloned()
-                .collect::<Vec<_>>();
-            let transfer_count = transfers.len();
-            let active_count = transfers
-                .iter()
-                .filter(|transfer| {
-                    matches!(
-                        transfer.state,
-                        SftpTransferState::Active | SftpTransferState::Pending
-                    )
-                })
-                .count();
-            // Stable sorting keeps the newest item first within each state group.
-            transfers.sort_by_key(|transfer| match transfer.state {
-                SftpTransferState::Active => 0,
-                SftpTransferState::Pending => 1,
-                SftpTransferState::Paused => 2,
-                SftpTransferState::Error => 3,
-                SftpTransferState::Completed => 4,
-                SftpTransferState::Cancelled => 5,
-            });
-            (transfer_count, active_count, transfers)
-        };
+        let sftp = (self.source)(cx)?;
+        let (transfer_count, active_count, transfers) =
+            sidebar_transfers(sftp.transfers, remote_id);
         if transfer_count == 0 {
             return None;
         }
-        transfers.truncate(SFTP_SIDEBAR_TRANSFER_MAX_ROWS);
 
         let theme = self.frame.tokens.ui;
         let renderer = self.sftp_transfer_row_renderer();

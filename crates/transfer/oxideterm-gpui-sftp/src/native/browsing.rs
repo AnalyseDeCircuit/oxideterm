@@ -464,11 +464,25 @@ impl SftpWorkers<'_> {
                     cwd,
                 ));
             }
-            SftpWorkspaceEffect::LoadBackgroundTransfers { remote_id } => {
-                self.spawn_sftp_background_transfer_load_with_sender(remote_id, delivery.clone());
+            SftpWorkspaceEffect::LoadBackgroundTransfers {
+                remote_id,
+                generation,
+            } => {
+                self.spawn_sftp_background_transfer_load_with_sender(
+                    remote_id,
+                    generation,
+                    delivery.clone(),
+                );
             }
-            SftpWorkspaceEffect::LoadIncompleteTransfers { remote_id } => {
-                self.spawn_sftp_incomplete_load_with_sender(remote_id, delivery.clone());
+            SftpWorkspaceEffect::LoadIncompleteTransfers {
+                remote_id,
+                generation,
+            } => {
+                self.spawn_sftp_incomplete_load_with_sender(
+                    remote_id,
+                    generation,
+                    delivery.clone(),
+                );
             }
             SftpWorkspaceEffect::RemoteLoadPending {
                 surface_id,

@@ -28,9 +28,15 @@ pub(super) async fn load_remote_sftp_listing_inner(
     )>,
 ) -> Result<RemoteSftpListing, String> {
     if let SftpRemoteBackend::Ftp { runtime } = &backend {
+        if let Some((ticket, _)) = browse {
+            ticket.observe_owner(&(Arc::downgrade(runtime) as std::sync::Weak<dyn Send + Sync>));
+        }
         return runtime.listing(path).await;
     }
     if let SftpRemoteBackend::Container { runtime } = &backend {
+        if let Some((ticket, _)) = browse {
+            ticket.observe_owner(&(Arc::downgrade(runtime) as std::sync::Weak<dyn Send + Sync>));
+        }
         return runtime.listing(path).await;
     }
     let current = || browse.is_none_or(|(ticket, _)| ticket.current());

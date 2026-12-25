@@ -21,6 +21,7 @@ struct CachedDirectory {
 #[derive(Default)]
 struct DirectoryCache {
     owner: Option<Owner>,
+    owner_changed: bool,
     directories: VecDeque<CachedDirectory>,
 }
 
@@ -31,6 +32,7 @@ impl DirectoryCache {
         if !self.owner.as_ref().is_some_and(|old| old.ptr_eq(owner)) {
             self.directories.clear();
             self.owner = Some(owner.clone());
+            self.owner_changed = true;
         }
         self.directories
             .retain(|entry| entry.fetched.elapsed() < TTL);
@@ -88,12 +90,20 @@ pub(crate) struct BrowseSlot {
     cache: Option<Arc<parking_lot::Mutex<DirectoryCache>>>,
     pub(crate) delayed: bool,
     pub(crate) preview: Option<Vec<SftpFileEntry>>,
+    pub(crate) preview_order: crate::file_list::FileOrder,
 }
 
 impl BrowseSlot {
+    pub(crate) fn take_owner_change(&self) -> bool {
+        self.cache
+            .as_ref()
+            .is_some_and(|cache| std::mem::take(&mut cache.lock().owner_changed))
+    }
+
     pub(crate) fn begin(&mut self, pane: SftpPane) -> BrowseTicket {
         self.delayed = false;
         self.preview = None;
+        self.preview_order = Default::default();
         let active = self.active.insert(Arc::new(()));
         BrowseTicket {
             pane,
@@ -104,6 +114,7 @@ impl BrowseSlot {
 
     pub(crate) fn stop(&mut self) -> bool {
         self.preview = None;
+        self.preview_order = Default::default();
         self.delayed = false;
         self.active.take().is_some()
     }
@@ -123,6 +134,13 @@ pub enum BrowseUpdate {
 }
 
 impl BrowseTicket {
+    pub(super) fn observe_owner(&self, owner: &Owner) {
+        let mut cache = self.cache.lock();
+        if self.current() {
+            cache.use_owner(owner);
+        }
+    }
+
     pub(super) fn current(&self) -> bool {
         self.live.strong_count() != 0
     }

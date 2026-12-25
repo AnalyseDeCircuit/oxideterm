@@ -40,7 +40,7 @@ impl DownloadTarget {
             let step = view
                 .update(cx, |b, cx| {
                     let s = b.state.read(cx);
-                    let Some(item) = s.transfers.iter().find(|item| item.id == id) else {
+                    let Some(item) = s.transfer(id) else {
                         return Ok(TransferStep::Cancel);
                     };
                     if item.state == SftpTransferState::Cancelled {
@@ -55,7 +55,7 @@ impl DownloadTarget {
                         return Ok(TransferStep::Wait(rx));
                     }
                     b.state.update(cx, |s, cx| {
-                        if let Some(item) = s.transfers.iter_mut().find(|t| t.id == id) {
+                        if let Some(item) = s.transfer_mut(id) {
                             item.size = total;
                             item.transferred = transferred;
                             item.state = SftpTransferState::Active;
@@ -225,7 +225,7 @@ impl Browser {
                         && !b.state.read(cx).dialog_is_open() =>
                 {
                     b.state.update(cx, |s, cx| {
-                        s.local_files = rows;
+                        s.replace_pane_files(SftpPane::Local, rows);
                         cx.notify();
                     });
                     b.plan_batch(

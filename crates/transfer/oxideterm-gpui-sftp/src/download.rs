@@ -141,9 +141,9 @@ impl SftpWorkspaceEntity {
         {
             return false;
         }
-        let Some(index) = self.transfers.iter().position(|item| {
-            item.id == id
-                && item.transfer_id == transfer_id
+        let Some(index) = self.transfer_index(id).filter(|&index| {
+            let item = &self.transfers[index];
+            item.transfer_id == transfer_id
                 && &item.remote_id == remote
                 && item.direction == SftpTransferDirection::Download
                 && item.state != SftpTransferState::Cancelled

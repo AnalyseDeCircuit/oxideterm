@@ -187,6 +187,7 @@ pub enum SftpWorkerResult {
     },
     IncompleteTransfersLoaded {
         remote_id: SftpRemoteId,
+        generation: u64,
         result: Result<Vec<StoredTransferProgress>, String>,
     },
     IncompleteTransferDiscarded {
@@ -195,6 +196,9 @@ pub enum SftpWorkerResult {
     },
     BackgroundTransfersLoaded {
         remote_id: SftpRemoteId,
+        generation: u64,
+        #[cfg(not(target_family = "wasm"))]
+        changes: tokio::sync::watch::Receiver<()>,
         result: Result<Vec<BackgroundTransferSnapshot>, String>,
     },
     PreviewLoaded {
@@ -280,9 +284,11 @@ pub enum SftpWorkspaceEffect {
     },
     LoadBackgroundTransfers {
         remote_id: SftpRemoteId,
+        generation: u64,
     },
     LoadIncompleteTransfers {
         remote_id: SftpRemoteId,
+        generation: u64,
     },
     RemoteLoadPending {
         surface_id: SftpSurfaceId,
@@ -634,6 +640,7 @@ pub struct SftpWorkspaceEntity {
     pub tree_generation: u64,
     pub tree_selected: Option<String>,
     pub local_files: Vec<SftpFileEntry>,
+    pub(crate) file_order: [file_list::FileOrder; 2],
     pub(crate) default_local_path: String,
     pub(crate) local_load_pending: bool,
     pub(crate) local_listing_task: Option<Task<()>>,
@@ -735,6 +742,10 @@ pub struct SftpWorkspaceEntity {
     pub(crate) ime_overrides: HashMap<SftpInput, SftpDialogIme>,
     pub(crate) transfer_batches: HashMap<u64, SftpTransferBatch>,
     pub incomplete_transfers: Vec<StoredTransferProgress>,
+    pub(crate) transfer_generation: u64,
+    pub(crate) restore_transfers: bool,
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) background_changes: Option<tokio::sync::watch::Receiver<()>>,
     pub incomplete_load_inflight: bool,
     pub(crate) incomplete_load_remote: Option<SftpRemoteId>,
     pub(crate) incomplete_load_pending_remote: Option<SftpRemoteId>,
@@ -809,6 +820,7 @@ impl SftpWorkspaceEntity {
             tree_generation: 0,
             tree_selected: None,
             local_files: Vec::new(),
+            file_order: Default::default(),
             default_local_path: local_path,
             local_load_pending: false,
             local_listing_task: None,
@@ -903,6 +915,10 @@ impl SftpWorkspaceEntity {
             ime_overrides: HashMap::new(),
             transfer_batches: HashMap::new(),
             incomplete_transfers: Vec::new(),
+            transfer_generation: 0,
+            restore_transfers: true,
+            #[cfg(not(target_family = "wasm"))]
+            background_changes: None,
             incomplete_load_inflight: false,
             incomplete_load_remote: None,
             incomplete_load_pending_remote: None,
@@ -978,9 +994,7 @@ impl SftpWorkspaceEntity {
     }
 
     pub(crate) fn drain_worker_results(&mut self, cx: &mut Context<Self>) -> bool {
-        if std::mem::take(&mut self.local_load_pending) {
-            self.reload_local_directory(None, cx);
-        }
+        let mut refresh = worker::TransferRefresh::default();
         let delivery_batch =
             delivery::drain_channel(&self.worker_rx, delivery::LIFECYCLE_DELIVERY_BUDGET);
         let mut effects = VecDeque::new();
@@ -992,7 +1006,7 @@ impl SftpWorkspaceEntity {
                 SftpWorkerResult::TransferProgress { .. }
                     | SftpWorkerResult::TransferProtocolResolved { .. }
             );
-            if self.reduce_worker_result(result, &mut effects, cx) {
+            if self.reduce_in_batch(result, &mut effects, &mut refresh, cx) {
                 if queue_only {
                     queue_changed = true;
                 } else {
@@ -1000,6 +1014,7 @@ impl SftpWorkspaceEntity {
                 }
             }
         }
+        self.flush_transfer_refresh(refresh, &mut effects, cx);
         if changed {
             cx.notify();
         } else if queue_changed {

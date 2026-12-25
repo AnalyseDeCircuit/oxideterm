@@ -236,13 +236,7 @@ impl Browser {
                 let mut error = None;
                 loop {
                     let Ok(step) = view.update(cx, |b, cx| {
-                        let state = b
-                            .state
-                            .read(cx)
-                            .transfers
-                            .iter()
-                            .find(|i| i.id == launch.id)
-                            .map(|i| i.state);
+                        let state = b.state.read(cx).transfer(launch.id).map(|i| i.state);
                         match state {
                             None | Some(SftpTransferState::Cancelled) => {
                                 return UploadStep::Cancelled;
@@ -279,7 +273,7 @@ impl Browser {
                             return UploadStep::Finish(result);
                         }
                         b.state.update(cx, |s, cx| {
-                            if let Some(item) = s.transfers.iter_mut().find(|i| i.id == launch.id) {
+                            if let Some(item) = s.transfer_mut(launch.id) {
                                 item.size = size;
                                 item.transferred = import.read;
                                 item.state = SftpTransferState::Active;

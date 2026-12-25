@@ -203,6 +203,20 @@ impl SftpWorkspaceEntity {
         })
     }
 
+    // Only reset the page's recovery state. Transfers and their leases belong
+    // to the runtime, including when a pane changes login or goes away.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn reset_transfer_scope(&mut self) {
+        self.transfer_generation = self.transfer_generation.wrapping_add(1);
+        self.restore_transfers = true;
+        self.incomplete_load_inflight = false;
+        self.incomplete_load_remote = None;
+        self.incomplete_load_pending_remote = None;
+        self.incomplete_transfers.clear();
+        self.show_incomplete = false;
+        self.background_changes = None;
+    }
+
     pub fn begin_incomplete_transfer_load(&mut self, remote_id: SftpRemoteId) -> bool {
         if self.incomplete_load_inflight {
             if self.incomplete_load_remote.as_ref() != Some(&remote_id) {
@@ -335,13 +349,30 @@ impl SftpWorkspaceEntity {
         }
     }
 
+    // IDs increase on append; removal and retain preserve order. Sidebar
+    // priority is a presentation detail and never reorders the backing queue.
+    pub(crate) fn transfer_index(&self, id: u64) -> Option<usize> {
+        self.transfers
+            .binary_search_by_key(&id, |item| item.id)
+            .ok()
+    }
+
+    pub fn transfer(&self, id: u64) -> Option<&SftpTransferItem> {
+        self.transfer_index(id).map(|index| &self.transfers[index])
+    }
+
+    pub fn transfer_mut(&mut self, id: u64) -> Option<&mut SftpTransferItem> {
+        let index = self.transfer_index(id)?;
+        Some(&mut self.transfers[index])
+    }
+
     pub fn set_transfer_state(
         &mut self,
         id: u64,
         state: SftpTransferState,
         cx: &mut Context<Self>,
     ) -> Option<SftpTransferControl> {
-        let item = self.transfers.iter_mut().find(|item| item.id == id)?;
+        let item = self.transfer_mut(id)?;
         let transfer_id = item.transfer_id.clone();
         item.state = state;
         cx.notify();
@@ -360,7 +391,7 @@ impl SftpWorkspaceEntity {
         id: u64,
         cx: &mut Context<Self>,
     ) -> Option<SftpTransferControl> {
-        let index = self.transfers.iter().position(|item| item.id == id)?;
+        let index = self.transfer_index(id)?;
         let active = matches!(
             self.transfers[index].state,
             SftpTransferState::Active | SftpTransferState::Pending | SftpTransferState::Paused
@@ -377,10 +408,49 @@ impl SftpWorkspaceEntity {
         control
     }
 
-    pub fn upsert_background_transfer_snapshot(
+    pub(crate) fn merge_background_transfers(
+        &mut self,
+        remote_id: SftpRemoteId,
+        snapshots: Vec<BackgroundTransferSnapshot>,
+    ) {
+        if snapshots.len() <= 1 {
+            if let Some(snapshot) = snapshots.into_iter().next() {
+                let index = self
+                    .transfers
+                    .iter()
+                    .position(|item| item.transfer_id == snapshot.id)
+                    .unwrap_or(self.transfers.len());
+                self.merge_background_transfer(remote_id, snapshot, index);
+            }
+            return;
+        }
+        // A resumed transfer may have more than one row. Preserve first-match semantics.
+        let mut positions = HashMap::with_capacity(self.transfers.len() + snapshots.len());
+        for (index, item) in self.transfers.iter().enumerate() {
+            positions.entry(item.transfer_id.as_str()).or_insert(index);
+        }
+        let mut next = self.transfers.len();
+        let indices = snapshots
+            .iter()
+            .map(|snapshot| {
+                *positions.entry(snapshot.id.as_str()).or_insert_with(|| {
+                    let index = next;
+                    next += 1;
+                    index
+                })
+            })
+            .collect::<Vec<_>>();
+        drop(positions);
+        for (snapshot, index) in snapshots.into_iter().zip(indices) {
+            self.merge_background_transfer(remote_id.clone(), snapshot, index);
+        }
+    }
+
+    fn merge_background_transfer(
         &mut self,
         remote_id: SftpRemoteId,
         snapshot: BackgroundTransferSnapshot,
+        index: usize,
     ) {
         let direction = match snapshot.direction {
             BackgroundTransferDirection::Upload => SftpTransferDirection::Upload,
@@ -388,11 +458,7 @@ impl SftpWorkspaceEntity {
         };
         let state = sftp_transfer_state_from_background(snapshot.state);
         let size = snapshot.size.max(1);
-        if let Some(item) = self
-            .transfers
-            .iter_mut()
-            .find(|item| item.transfer_id == snapshot.id)
-        {
+        if let Some(item) = self.transfers.get_mut(index) {
             item.remote_id = remote_id;
             item.name = snapshot.name;
             item.local_path = snapshot.local_path;

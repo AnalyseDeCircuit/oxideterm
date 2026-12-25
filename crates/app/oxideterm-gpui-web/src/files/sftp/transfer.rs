@@ -27,9 +27,9 @@ impl Browser {
     ) {
         if dir == TransferDirection::Upload && self.device.folder.is_some() {
             let s = self.state.read(cx);
-            let selected = entries
-                .into_iter()
-                .filter_map(|(name, _)| s.local_files.iter().find(|f| f.name == name).cloned())
+            let selected = s
+                .named_files(SftpPane::Local, entries.into_iter().map(|(name, _)| name))
+                .map(|(_, file)| file.clone())
                 .collect();
             self.upload_device_selection(selected, cx);
             return;
@@ -224,7 +224,7 @@ impl Browser {
 
     pub(super) fn finish_item(&self, id: u64, result: Result<u64, String>, cx: &mut Context<Self>) {
         self.state.update(cx, |s, cx| {
-            if let Some(item) = s.transfers.iter_mut().find(|i| i.id == id) {
+            if let Some(item) = s.transfer_mut(id) {
                 if let Ok(size) = &result {
                     item.size = *size;
                 }

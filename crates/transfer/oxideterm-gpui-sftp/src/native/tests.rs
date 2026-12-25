@@ -98,32 +98,62 @@ mod entity_delivery_tests {
     #[gpui::test]
     fn worker_state_is_applied_before_effect_event(cx: &mut TestAppContext) {
         let entity = cx.new(SftpWorkspaceEntity::new);
-        entity.update(cx, |sftp, _cx| sftp.transfers.push(transfer_item()));
+        entity.update(cx, |sftp, _cx| {
+            let first = transfer_item();
+            sftp.current_remote_id = Some(first.remote_id.clone());
+            sftp.current_surface_id = Some(SftpSurfaceId::Tab(TabId(1)));
+            sftp.pair_primary_remote_id = Some(SftpRemoteId::Node(NodeId::new("other")));
+            sftp.transfers.push(first);
+            sftp.transfers.push(SftpTransferItem {
+                id: 17,
+                transfer_id: "transfer-17".into(),
+                ..transfer_item()
+            });
+        });
         let observed_completed_state = Arc::new(AtomicBool::new(false));
         let observed_state = observed_completed_state.clone();
         let _subscription = entity.update(cx, |_, cx| {
             cx.subscribe(&entity, move |sftp, _, event: &SftpWorkspaceEvent, _cx| {
                 if let SftpWorkspaceEvent::WorkerEffectsReady(effects) = event {
                     observed_state.store(
-                        sftp.transfers[0].state == SftpTransferState::Completed,
+                        sftp.transfers[0].state == SftpTransferState::Completed
+                            && sftp.transfers[1].state == SftpTransferState::Completed,
                         Ordering::Release,
                     );
-                    let _ = effects.take();
+                    let mut finished = Vec::new();
+                    let mut refreshes = (0, 0, 0);
+                    for effect in effects.take() {
+                        match effect {
+                            SftpWorkspaceEffect::TransferFinishedForReconnect {
+                                transfer_id,
+                                success: true,
+                                ..
+                            } => finished.push(transfer_id),
+                            SftpWorkspaceEffect::RemoteLoadPending { .. } => refreshes.0 += 1,
+                            SftpWorkspaceEffect::ReloadPairPrimaryDirectory => refreshes.1 += 1,
+                            SftpWorkspaceEffect::LoadIncompleteTransfers { .. } => refreshes.2 += 1,
+                            _ => {}
+                        }
+                    }
+                    assert_eq!(finished, ["transfer-1", "transfer-17"]);
+                    assert_eq!(refreshes, (1, 1, 1));
                 }
             })
         });
         let sender = cx.read(|cx| entity.read(cx).worker_sender());
 
-        sender
-            .send(SftpWorkerResult::TransferComplete {
-                remote_id: SftpRemoteId::Node(NodeId::new("delivery-test")),
-                transfer_id: "transfer-1".to_string(),
-                id: 1,
-                result: Ok(()),
-                refresh_remote: false,
-                refresh_local: false,
-            })
-            .expect("SFTP completion delivery");
+        for id in [1, 17] {
+            sender
+                .send(SftpWorkerResult::TransferComplete {
+                    remote_id: SftpRemoteId::Node(NodeId::new("delivery-test")),
+                    transfer_id: format!("transfer-{id}"),
+                    id,
+                    result: Ok(()),
+                    refresh_remote: true,
+                    refresh_local: true,
+                })
+                .expect("SFTP completion delivery");
+        }
         cx.run_until_parked();
 
         assert!(observed_completed_state.load(Ordering::Acquire));
@@ -643,30 +673,56 @@ mod tests {
             sftp.tree_pending.push_back("/root/other".to_string());
             sftp.tree_selected = Some("/root/dir".to_string());
         });
+        let remote_id = SftpRemoteId::Node(NodeId::new("node"));
+        let listing = |path: &str| SftpWorkerResult::RemoteList {
+            surface_id: SftpSurfaceId::Sidebar,
+            remote_id: remote_id.clone(),
+            view_generation: 1,
+            session_id: "session".to_string(),
+            path: path.to_string(),
+            result: Ok(RemoteSftpListing {
+                cwd: path.to_string(),
+                files: Vec::new(),
+            }),
+        };
+        let mut effects = VecDeque::new();
         let changed = entity.update(cx, |sftp, cx| {
-            sftp.reduce_worker_result(
-                SftpWorkerResult::RemoteList {
-                    surface_id: SftpSurfaceId::Sidebar,
-                    remote_id: SftpRemoteId::Node(NodeId::new("node")),
-                    view_generation: 1,
-                    session_id: "session".to_string(),
-                    path: "/root".to_string(),
-                    result: Ok(RemoteSftpListing {
-                        cwd: "/root".to_string(),
-                        files: Vec::new(),
-                    }),
-                },
-                &mut VecDeque::new(),
-                cx,
-            )
+            sftp.reduce_worker_result(listing("/root"), &mut effects, cx)
         });
         assert!(changed);
+        let generation = effects
+            .iter()
+            .find_map(|effect| match effect {
+                SftpWorkspaceEffect::LoadIncompleteTransfers { generation, .. } => {
+                    Some(*generation)
+                }
+                _ => None,
+            })
+            .expect("first listing restores transfers");
         entity.read_with(cx, |sftp, _| {
             assert!(sftp.tree_expanded.is_empty());
             assert!(sftp.tree_children.is_empty());
             assert!(sftp.tree_loading.is_empty());
             assert!(sftp.tree_pending.is_empty());
             assert!(sftp.tree_selected.is_none());
+        });
+        entity.update(cx, |sftp, cx| {
+            effects.clear();
+            sftp.remote_path = "/next".into();
+            sftp.remote_load_inflight = true;
+            sftp.reduce_worker_result(listing("/next"), &mut effects, cx);
+            assert!(matches!(effects.pop_front(), Some(SftpWorkspaceEffect::BindSession { cwd, .. }) if cwd == "/next"));
+            assert!(effects.is_empty());
+
+            // Reconnecting to the same logical node must retire the old recovery read.
+            sftp.apply_router_sftp_ready(false, None);
+            sftp.reduce_worker_result(listing("/next"), &mut effects, cx);
+            assert!(effects.iter().any(|effect| matches!(effect,
+                SftpWorkspaceEffect::LoadIncompleteTransfers { generation: new, .. } if *new != generation)));
+            assert!(!sftp.reduce_worker_result(SftpWorkerResult::IncompleteTransfersLoaded {
+                remote_id: remote_id.clone(), generation, result: Err("retired".into()),
+            }, &mut effects, cx));
+            assert!(sftp.incomplete_load_inflight && sftp.init_error.is_none());
         });
     }
 }

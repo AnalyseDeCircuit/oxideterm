@@ -14,6 +14,13 @@ struct SftpRemoteListOutcome {
     changed: bool,
 }
 
+#[derive(Default)]
+pub(crate) struct TransferRefresh {
+    remote: bool,
+    local: bool,
+    recovery: bool,
+}
+
 impl SftpWorkspaceEntity {
     #[cfg(not(target_family = "wasm"))]
     fn take_remote_browse_request(
@@ -58,15 +65,16 @@ impl SftpWorkspaceEntity {
         self.clear_context_menu_immediately();
         match pane {
             SftpPane::Remote => {
+                self.reset_transfer_scope();
                 self.remote_load_inflight = false;
                 self.remote_loading = self.remote_load_pending;
-                self.remote_files.clear();
+                self.replace_pane_files(SftpPane::Remote, Vec::new());
                 self.clear_sftp_tree_state();
                 self.remote_load_retry_task = None;
             }
             SftpPane::Local => {
                 self.pair_primary_loading = false;
-                self.local_files.clear();
+                self.replace_pane_files(SftpPane::Local, Vec::new());
             }
         }
     }
@@ -110,6 +118,7 @@ impl SftpWorkspaceEntity {
     }
 
     pub fn activate_view(&mut self, surface_id: SftpSurfaceId, remote_id: SftpRemoteId) {
+        self.restore_transfers = true;
         let surface_changed = self.current_surface_id != Some(surface_id);
         #[cfg(not(target_family = "wasm"))]
         if self.pair_primary_remote_id.is_some() {
@@ -186,7 +195,7 @@ impl SftpWorkspaceEntity {
         self.remote_path_input = remembered_remote;
         self.remote_path_completion.dismiss();
         self.completion_selection.clear();
-        self.remote_files.clear();
+        self.replace_pane_files(SftpPane::Remote, Vec::new());
         self.remote_selected.clear();
         self.remote_last_selected = None;
         self.remote_path_scroll
@@ -240,7 +249,7 @@ impl SftpWorkspaceEntity {
             .or_else(|| self.local_path_by_remote.get(&primary_remote_id).cloned())
             .unwrap_or_default();
         self.set_browser_directory(SftpPane::Local, path);
-        self.local_files.clear();
+        self.replace_pane_files(SftpPane::Local, Vec::new());
         self.local_selected.clear();
         self.local_last_selected = None;
         self.pair_primary_loading = true;
@@ -285,7 +294,7 @@ impl SftpWorkspaceEntity {
         self.remote_load_pending = false;
         self.remote_load_retry_count = 0;
         self.remote_load_retry_task = None;
-        self.remote_files.clear();
+        self.replace_pane_files(SftpPane::Remote, Vec::new());
         self.remote_selected.clear();
         self.remote_last_selected = None;
         self.remote_path_completion.dismiss();
@@ -349,15 +358,31 @@ impl SftpWorkspaceEntity {
                 self.remote_load_retry_task = None;
                 self.remote_path.clone_from(&cwd);
                 self.remote_path_input.clone_from(&cwd);
-                self.remote_files = listing.files;
+                self.replace_pane_files(SftpPane::Remote, listing.files);
                 self.clear_sftp_tree_state();
                 self.remote_selected.clear();
                 self.remote_last_selected = None;
                 self.select_completed_path(SftpPane::Remote);
                 self.init_error = None;
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    if self.browse[SftpPane::Remote as usize].take_owner_change() {
+                        self.reset_transfer_scope();
+                    }
+                    // Observe lifecycle changes without polling or subscribing to byte progress.
+                    if self
+                        .background_changes
+                        .as_mut()
+                        .is_some_and(|changes| changes.has_changed().unwrap_or(true))
+                    {
+                        self.restore_transfers = true;
+                        self.background_changes = None;
+                    }
+                }
                 SftpRemoteListOutcome {
                     bind_session: Some((remote_id.clone(), session_id, cwd)),
-                    load_transfer_state_for: Some(remote_id),
+                    load_transfer_state_for: std::mem::take(&mut self.restore_transfers)
+                        .then_some(remote_id),
                     changed: true,
                 }
             }
@@ -379,7 +404,7 @@ impl SftpWorkspaceEntity {
                     self.init_error = None;
                 } else {
                     self.sync_browsing = false;
-                    self.remote_files.clear();
+                    self.replace_pane_files(SftpPane::Remote, Vec::new());
                     self.clear_sftp_tree_state();
                     self.remote_load_retry_count = 0;
                     self.remote_load_retry_task = None;
@@ -454,6 +479,70 @@ impl SftpWorkspaceEntity {
         effects: &mut VecDeque<SftpWorkspaceEffect>,
         cx: &mut Context<Self>,
     ) -> bool {
+        let mut refresh = TransferRefresh::default();
+        let changed = self.reduce_in_batch(result, effects, &mut refresh, cx);
+        self.flush_transfer_refresh(refresh, effects, cx);
+        changed
+    }
+
+    fn request_incomplete_refresh(
+        &mut self,
+        remote_id: SftpRemoteId,
+        effects: &mut VecDeque<SftpWorkspaceEffect>,
+    ) {
+        let generation = self.transfer_generation;
+        if self.begin_incomplete_transfer_load(remote_id.clone()) {
+            effects.push_back(SftpWorkspaceEffect::LoadIncompleteTransfers {
+                remote_id,
+                generation,
+            });
+        } else if !effects.iter().any(|effect| {
+            matches!(effect,
+            SftpWorkspaceEffect::LoadIncompleteTransfers { generation: current, remote_id: remote }
+                if *current == generation && remote == &remote_id)
+        }) {
+            // A read dispatched in an earlier batch may predate this completion.
+            self.incomplete_load_pending_remote = Some(remote_id);
+        }
+    }
+
+    pub(crate) fn flush_transfer_refresh(
+        &mut self,
+        refresh: TransferRefresh,
+        effects: &mut VecDeque<SftpWorkspaceEffect>,
+        cx: &mut Context<Self>,
+    ) {
+        if refresh.recovery
+            && let Some(remote) = self.current_remote_id.clone()
+        {
+            self.request_incomplete_refresh(remote, effects);
+        }
+        if refresh.remote && !self.remote_load_pending {
+            // Unlike navigation, a transfer must not retire a user's active browse ticket.
+            self.set_remote_load_state(self.remote_load_state().request());
+            self.push_remote_load_pending_effect(effects);
+        }
+        self.local_load_pending |= refresh.local;
+        if self.local_load_pending
+            && self.local_listing_task.is_none()
+            && !self.pair_primary_loading
+        {
+            self.local_load_pending = false;
+            if self.pair_primary_remote_id.is_some() {
+                effects.push_back(SftpWorkspaceEffect::ReloadPairPrimaryDirectory);
+            } else {
+                self.reload_local_directory(None, cx);
+            }
+        }
+    }
+
+    pub(crate) fn reduce_in_batch(
+        &mut self,
+        result: SftpWorkerResult,
+        effects: &mut VecDeque<SftpWorkspaceEffect>,
+        refresh: &mut TransferRefresh,
+        cx: &mut Context<Self>,
+    ) -> bool {
         match result {
             #[cfg(not(target_family = "wasm"))]
             SftpWorkerResult::Browse {
@@ -469,10 +558,13 @@ impl SftpWorkspaceEntity {
                 let slot = &mut self.browse[pane as usize];
                 match update {
                     native::BrowseUpdate::Delayed => slot.delayed = true,
-                    native::BrowseUpdate::Preview(files) => slot.preview = Some(files),
+                    native::BrowseUpdate::Preview(files) => {
+                        slot.preview_order = Default::default();
+                        slot.preview = Some(files);
+                    }
                     native::BrowseUpdate::Finished(result) => {
                         slot.stop();
-                        return self.reduce_worker_result(*result, effects, cx);
+                        return self.reduce_in_batch(*result, effects, refresh, cx);
                     }
                 }
                 true
@@ -514,11 +606,9 @@ impl SftpWorkspaceEntity {
                 if let Some(remote_id) = outcome.load_transfer_state_for {
                     effects.push_back(SftpWorkspaceEffect::LoadBackgroundTransfers {
                         remote_id: remote_id.clone(),
+                        generation: self.transfer_generation,
                     });
-                    if self.begin_incomplete_transfer_load(remote_id.clone()) {
-                        effects
-                            .push_back(SftpWorkspaceEffect::LoadIncompleteTransfers { remote_id });
-                    }
+                    self.request_incomplete_refresh(remote_id, effects);
                 }
                 self.reap_closed_elevations(effects);
                 self.push_remote_load_pending_effect(effects);
@@ -592,14 +682,14 @@ impl SftpWorkspaceEntity {
                             .or_insert_with(|| cwd.clone());
                         self.local_path.clone_from(&cwd);
                         self.local_path_input = cwd;
-                        self.local_files = listing.files;
+                        self.replace_pane_files(SftpPane::Local, listing.files);
                         self.local_selected.clear();
                         self.local_last_selected = None;
                         self.select_completed_path(SftpPane::Local);
                         self.init_error = None;
                     }
                     Err(error) => {
-                        self.local_files.clear();
+                        self.replace_pane_files(SftpPane::Local, Vec::new());
                         self.init_error =
                             Some(SftpViewError::Directory(format!("{path}: {error}")));
                     }
@@ -652,7 +742,7 @@ impl SftpWorkspaceEntity {
                     });
                     return true;
                 }
-                self.reduce_worker_result(
+                self.reduce_in_batch(
                     SftpWorkerResult::TransferComplete {
                         remote_id,
                         transfer_id,
@@ -662,6 +752,7 @@ impl SftpWorkspaceEntity {
                         refresh_local: false,
                     },
                     effects,
+                    refresh,
                     cx,
                 )
             }
@@ -680,35 +771,22 @@ impl SftpWorkspaceEntity {
                     success,
                 });
                 let mut batch_update = None;
-                let should_refresh =
-                    if let Some(item) = self.transfers.iter_mut().find(|item| item.id == id) {
-                        let should_refresh = apply_tauri_transfer_completion(item, &result);
-                        batch_update = item.batch_id.take().map(|batch_id| (batch_id, item.state));
-                        should_refresh
-                    } else {
-                        success
-                    };
+                let should_refresh = if let Some(item) = self.transfer_mut(id) {
+                    let should_refresh = apply_tauri_transfer_completion(item, &result);
+                    batch_update = item.batch_id.take().map(|batch_id| (batch_id, item.state));
+                    should_refresh
+                } else {
+                    success
+                };
                 if let Some((batch_id, state)) = batch_update
                     && let Some(batch) = self.complete_transfer_batch_item(batch_id, state)
                 {
                     effects.push_back(SftpWorkspaceEffect::TransferBatchCompleted(batch));
                 }
                 if self.current_remote_id.as_ref() == Some(&remote_id) {
-                    if should_refresh && refresh_remote {
-                        self.request_remote_load();
-                        self.push_remote_load_pending_effect(effects);
-                    }
-                    if should_refresh && refresh_local {
-                        if self.pair_primary_remote_id.is_some() {
-                            effects.push_back(SftpWorkspaceEffect::ReloadPairPrimaryDirectory);
-                        } else {
-                            self.reload_local_directory(None, cx);
-                        }
-                    }
-                    if self.begin_incomplete_transfer_load(remote_id.clone()) {
-                        effects
-                            .push_back(SftpWorkspaceEffect::LoadIncompleteTransfers { remote_id });
-                    }
+                    refresh.remote |= should_refresh && refresh_remote;
+                    refresh.local |= should_refresh && refresh_local;
+                    refresh.recovery = true;
                 }
                 self.reap_closed_elevations(effects);
                 true
@@ -788,10 +866,20 @@ impl SftpWorkspaceEntity {
                 self.reap_closed_elevations(effects);
                 true
             }
-            SftpWorkerResult::IncompleteTransfersLoaded { remote_id, result } => {
+            SftpWorkerResult::IncompleteTransfersLoaded {
+                remote_id,
+                generation,
+                result,
+            } => {
+                if generation != self.transfer_generation {
+                    return false;
+                }
                 let (changed, next_load) = self.apply_incomplete_transfers(&remote_id, result);
                 if let Some(remote_id) = next_load {
-                    effects.push_back(SftpWorkspaceEffect::LoadIncompleteTransfers { remote_id });
+                    effects.push_back(SftpWorkspaceEffect::LoadIncompleteTransfers {
+                        remote_id,
+                        generation,
+                    });
                 }
                 changed
             }
@@ -824,17 +912,28 @@ impl SftpWorkspaceEntity {
                 }
                 true
             }
-            SftpWorkerResult::BackgroundTransfersLoaded { remote_id, result } => {
-                if self.current_remote_id.as_ref() != Some(&remote_id) {
+            SftpWorkerResult::BackgroundTransfersLoaded {
+                remote_id,
+                generation,
+                result,
+                #[cfg(not(target_family = "wasm"))]
+                changes,
+            } => {
+                if generation != self.transfer_generation
+                    || self.current_remote_id.as_ref() != Some(&remote_id)
+                {
                     return false;
                 }
                 match result {
                     Ok(snapshots) => {
-                        for snapshot in snapshots {
-                            self.upsert_background_transfer_snapshot(remote_id.clone(), snapshot);
+                        #[cfg(not(target_family = "wasm"))]
+                        {
+                            self.background_changes = Some(changes);
                         }
+                        self.merge_background_transfers(remote_id, snapshots);
                     }
                     Err(error) => {
+                        self.restore_transfers = true;
                         tracing::warn!(
                             remote_id = ?remote_id,
                             error = %error,
@@ -1094,9 +1193,7 @@ impl SftpWorkspaceEntity {
         total: u64,
         speed: u64,
     ) -> bool {
-        self.transfers
-            .iter_mut()
-            .find(|item| item.id == id)
+        self.transfer_mut(id)
             .is_some_and(|item| apply_tauri_transfer_progress(item, transferred, total, speed))
     }
 
@@ -1105,7 +1202,7 @@ impl SftpWorkspaceEntity {
         id: u64,
         protocol: RemoteTransferProtocol,
     ) -> bool {
-        let Some(item) = self.transfers.iter_mut().find(|item| item.id == id) else {
+        let Some(item) = self.transfer_mut(id) else {
             return false;
         };
         let changed = item.protocol != protocol;
@@ -1116,6 +1213,13 @@ impl SftpWorkspaceEntity {
     pub(crate) fn cancel_local_listing(&mut self) {
         self.local_load_pending = false;
         self.local_listing_task = None;
+    }
+
+    pub(crate) fn finish_local_listing(&mut self) {
+        self.local_listing_task = None;
+        if self.local_load_pending {
+            self.worker_tx.wake().mark();
+        }
     }
 
     fn request_local_listing(&mut self, surface: SftpSurfaceId) {
@@ -1146,9 +1250,9 @@ impl SftpWorkspaceEntity {
             if let Some(finish) = finish {
                 finish(&result);
             }
-            state.local_listing_task = None;
+            state.finish_local_listing();
             if state.local_path == path {
-                state.local_files = local_files_or_error(&path, result);
+                state.replace_pane_files(SftpPane::Local, local_files_or_error(&path, result));
                 state.select_completed_path(SftpPane::Local);
                 cx.notify();
             }
@@ -1177,6 +1281,7 @@ impl SftpWorkspaceEntity {
                     }
                 }
                 Err(error) => {
+                    self.restore_transfers = true;
                     if !is_sftp_incomplete_store_compat_error(&error) {
                         self.init_error = Some(SftpViewError::Operation(error));
                     }
