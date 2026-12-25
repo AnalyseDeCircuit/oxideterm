@@ -1,6 +1,6 @@
 use super::{REMOTE_ENV_PHASE_A_CMD, REMOTE_ENV_PHASE_B_UNIX_CMD, REMOTE_ENV_PHASE_B_WINDOWS_CMD};
 use crate::SshTransportError;
-use oxideterm_terminal_encoding::{TerminalEncoding, TerminalOutputDecoder};
+use oxideterm_terminal_encoding::{TerminalEncoding, TerminalInputEncoder, TerminalOutputDecoder};
 use oxideterm_terminal_engine_core::stream::{TextObserver, TextStream};
 use regex::Regex;
 use russh::ChannelMsg;
@@ -231,24 +231,15 @@ impl ProbeCapture {
             .map(|(_, line, end)| {
                 // A login reply can itself contain the start of a probe command.
                 // Never expose an unmatched prefix after cutting off the echo.
-                let replies: Vec<_> = self
-                    .login
-                    .iter()
-                    .flat_map(|plan| plan.text_replies())
-                    .filter_map(|reply| {
-                        let mut visible = Zeroizing::new(reply.to_owned());
-                        visible.retain(diagnostic_char);
-                        let trimmed = visible.trim();
-                        (!trimmed.is_empty()).then(|| Zeroizing::new(trimmed.to_owned()))
+                let replies = diagnostic_replies(self.login.as_deref());
+                if line[..end].char_indices().any(|(at, _)| {
+                    let tail = &line[at..];
+                    replies.iter().any(|reply| {
+                        // An interrupted echo may end in the middle of the answer.
+                        at + reply.len() > end
+                            && (reply.starts_with(tail) || tail.starts_with(reply.as_str()))
                     })
-                    .collect();
-                if end < line.len()
-                    && line[..end].char_indices().any(|(at, _)| {
-                        replies.iter().any(|reply| {
-                            at + reply.len() > end && line[at..].starts_with(reply.as_str())
-                        })
-                    })
-                {
+                }) {
                     return Zeroizing::new("[REDACTED]".into());
                 }
                 redact_line(&line[..end], &replies)
@@ -305,6 +296,38 @@ impl TextObserver for ProbeLines {
 
 fn diagnostic_char(c: char) -> bool {
     !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+fn diagnostic_replies(login: Option<&crate::login::ShellLogin>) -> Vec<Zeroizing<String>> {
+    let mut replies = Vec::new();
+    let Some(plan) = login else { return replies };
+    let encoder = TerminalInputEncoder::new(plan.encoding);
+    let mut add = |text: &str| {
+        let mut visible = Zeroizing::new(String::with_capacity(text.len()));
+        visible.extend(text.chars().filter(|&c| diagnostic_char(c)));
+        let trimmed = visible.trim();
+        if !trimmed.is_empty() {
+            replies.push(Zeroizing::new(trimmed.to_owned()));
+        }
+    };
+    for text in plan.text_replies() {
+        add(text);
+        // Legacy encodings can replace unmappable characters on the wire.
+        if let std::borrow::Cow::Owned(bytes) = encoder.encode_text(text) {
+            let bytes = Zeroizing::new(bytes);
+            let decoded = Zeroizing::new(
+                TerminalOutputDecoder::new(plan.encoding)
+                    .decode_to_utf8_bytes(&bytes)
+                    .into_owned(),
+            );
+            if let Ok(echo) = std::str::from_utf8(&decoded)
+                && echo != text
+            {
+                add(echo);
+            }
+        }
+    }
+    replies
 }
 
 impl ProbeLines {
@@ -440,6 +463,7 @@ mod tests {
             ("Confirm 123456", "[REDACTED]"),
             ("abcde选择> 1", "•选择> •"),
             ("gate\u{202a}way>", "•>"),
+            ("Choose> private", "[REDACTED]"),
             ("  private echo __OXIDE_PROBE_xyz__\r\n", "[REDACTED]"),
             ("Choose host> echo __OXIDE_PROBE_1__", "Choose host>"),
             ("Choose host>", "Choose host>"),
@@ -492,5 +516,32 @@ mod tests {
             });
         }
         assert_eq!(prompt.finish().last_line(), Some("选择>"));
+
+        use crate::login::{Reply, ShellLogin, Step};
+        let login = ShellLogin::new(
+            "profile",
+            ("host", 22, "fixture"),
+            TerminalEncoding::Gbk,
+            std::time::Duration::from_secs(1),
+            Some(
+                [Step::new(
+                    ">",
+                    false,
+                    Reply::Text(Zeroizing::new("a😀你".into())),
+                    true,
+                )
+                .unwrap()]
+                .into(),
+            ),
+        );
+        let mut prompt = ProbeCapture {
+            login: Some(std::sync::Arc::new(login)),
+            encoding: TerminalEncoding::Gbk,
+            ..Default::default()
+        };
+        prompt.observe(&ChannelMsg::Data {
+            data: b"a?\xc4\xe3>".to_vec().into(),
+        });
+        assert_eq!(prompt.finish().last_line(), Some("•>"));
     }
 }
