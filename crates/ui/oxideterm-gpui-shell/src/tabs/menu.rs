@@ -789,7 +789,10 @@ impl Render for TabMenu {
             y += rh;
         }
         let main = oxideterm_gpui_ui::modal::overlay_content_boundary(context_menu_event_boundary(
-            div().child(menu),
+            div().relative().child(menu).child(
+                oxideterm_gpui_ui::scroll::Scrollbar::new(&self.scroll)
+                    .id("tab-context-menu-scrollbar"),
+            ),
         ));
         let mut layer = div().child(
             anchored()
@@ -882,7 +885,12 @@ impl Render for TabMenu {
                     .position_mode(AnchoredPositionMode::Window)
                     .position(point(px(p.x), px(p.y)))
                     .child(oxideterm_gpui_ui::modal::overlay_content_boundary(
-                        context_menu_event_boundary(div().child(sub)),
+                        context_menu_event_boundary(
+                            div().relative().child(sub).child(
+                                oxideterm_gpui_ui::scroll::Scrollbar::new(&self.sub_scroll)
+                                    .id("tab-context-submenu-scrollbar"),
+                            ),
+                        ),
                     )),
             );
         }

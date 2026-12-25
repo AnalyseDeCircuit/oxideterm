@@ -79,6 +79,7 @@ pub struct TransientOverlays<N, A> {
     tooltip_pending: Option<WorkspaceTooltipPending>,
     tooltip_generation: u64,
     tooltip_warm_until: Option<Instant>,
+    suppressed_tooltip_id: Option<String>,
 }
 impl<N, A> TransientOverlays<N, A> {
     pub fn new(control_exit_duration: Duration) -> Self {
@@ -91,6 +92,7 @@ impl<N, A> TransientOverlays<N, A> {
             tooltip_pending: None,
             tooltip_generation: 0,
             tooltip_warm_until: None,
+            suppressed_tooltip_id: None,
         }
     }
     pub fn set_exit_duration(&mut self, duration: Duration) -> bool {
@@ -149,6 +151,11 @@ impl<N, A> TransientOverlays<N, A> {
         y: f32,
         now: Instant,
     ) -> bool {
+        if self.suppressed_tooltip_id.as_deref() == Some(id.as_str()) {
+            return false;
+        }
+        // Entering another trigger lifts any previous trigger's press suppression.
+        self.suppressed_tooltip_id = None;
         if let Some(tooltip) = self.tooltip.as_mut()
             && tooltip.id == id
             && tooltip.remove_at.is_none_or(|deadline| now < deadline)
@@ -210,6 +217,9 @@ impl<N, A> TransientOverlays<N, A> {
     }
 
     pub fn clear_tooltip(&mut self, id: &str, now: Instant) -> bool {
+        if self.suppressed_tooltip_id.as_deref() == Some(id) {
+            self.suppressed_tooltip_id = None;
+        }
         let mut changed = false;
         if self
             .tooltip_pending
@@ -240,8 +250,42 @@ impl<N, A> TransientOverlays<N, A> {
         changed
     }
 
+    /// Immediately dismisses any active or pending tooltip (without exit animation)
+    /// and prevents the given trigger from re-queuing until the pointer leaves it.
+    pub fn suppress_tooltip(&mut self, id: String) -> bool {
+        self.suppressed_tooltip_id = Some(id);
+        self.tooltip_warm_until = None;
+        let visible = self.tooltip.take().is_some();
+        let pending = self.tooltip_pending.take().is_some();
+        let changed = visible || pending;
+        if changed {
+            self.tooltip_generation = self.tooltip_generation.wrapping_add(1);
+        }
+        changed
+    }
+
+    /// Suppresses whichever tooltip is currently visible or queued, typically on pointer press.
+    pub fn suppress_active_tooltip(&mut self) -> bool {
+        let active_id = self
+            .tooltip
+            .as_ref()
+            .map(|tooltip| tooltip.id.clone())
+            .or_else(|| {
+                self.tooltip_pending
+                    .as_ref()
+                    .map(|pending| pending.id.clone())
+            });
+        if let Some(id) = active_id {
+            self.suppress_tooltip(id)
+        } else {
+            self.tooltip_warm_until = None;
+            false
+        }
+    }
+
     pub fn clear_all_tooltips(&mut self) -> bool {
         self.tooltip_warm_until = None;
+        self.suppressed_tooltip_id = None;
         let visible = self.tooltip.take().is_some();
         let pending = self.tooltip_pending.take().is_some();
         let changed = visible || pending;
@@ -584,4 +628,60 @@ pub fn render_tooltip(
     deferred(anchored_surface)
         .with_priority(oxideterm_gpui_ui::modal::TAURI_TOOLTIP_LAYER_PRIORITY)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn suppressed_tooltip_dismisses_immediately_and_stays_hidden_until_leave() {
+        let mut overlays: TransientOverlays<(), ()> =
+            TransientOverlays::new(Duration::from_millis(120));
+        let t0 = Instant::now();
+
+        assert!(overlays.queue_tooltip("copy-btn".into(), "Copy".into(), 10.0, 20.0, t0,));
+        let t_shown = t0 + TOOLTIP_DELAY + Duration::from_millis(1);
+        assert!(overlays.process_due_deadlines(t_shown));
+        assert_eq!(
+            overlays.tooltip.as_ref().map(|t| t.id.as_str()),
+            Some("copy-btn")
+        );
+
+        // Pressing the trigger removes the tooltip immediately (no exit fade)
+        // and blocks re-queueing while the pointer remains inside the trigger.
+        assert!(overlays.suppress_active_tooltip());
+        assert!(overlays.tooltip.is_none());
+        assert!(!overlays.queue_tooltip(
+            "copy-btn".into(),
+            "Copy".into(),
+            11.0,
+            20.0,
+            t_shown + Duration::from_millis(10),
+        ));
+        assert!(overlays.tooltip.is_none());
+        assert!(overlays.next_deadline().is_none());
+
+        // Leaving the trigger lifts suppression so a future hover queues normally.
+        overlays.clear_tooltip("copy-btn", t_shown + Duration::from_millis(20));
+        assert!(overlays.queue_tooltip(
+            "copy-btn".into(),
+            "Copy".into(),
+            10.0,
+            20.0,
+            t_shown + Duration::from_millis(30),
+        ));
+        assert!(overlays.next_deadline().is_some());
+
+        // Suppressing one trigger still allows hovering a different trigger immediately.
+        assert!(overlays.suppress_tooltip("copy-btn".into()));
+        assert!(overlays.queue_tooltip(
+            "paste-btn".into(),
+            "Paste".into(),
+            40.0,
+            20.0,
+            t_shown + Duration::from_millis(40),
+        ));
+        assert!(overlays.next_deadline().is_some());
+    }
 }

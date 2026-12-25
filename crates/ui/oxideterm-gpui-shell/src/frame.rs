@@ -87,7 +87,9 @@ impl Render for WorkspaceShell {
                         .border_color(gpui::rgb(env.tokens.ui.border))
                         .flex()
                         .flex_row()
-                        .shadow_lg(),
+                        .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
+                            &env.tokens,
+                        )),
                     oxideterm_gpui_ui::surface::MaterialRole::Popover,
                 )
                 .children(

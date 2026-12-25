@@ -157,7 +157,7 @@ impl ZenExitAffordance {
             .text_size(px(13.0))
             .line_height(px(18.0))
             .text_color(rgb(tokens.ui.text))
-            .shadow_lg()
+            .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(&tokens))
             .occlude()
             .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
                 this.request(ShellRequest::HoverZenPill(*hovered), window, cx);

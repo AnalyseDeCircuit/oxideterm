@@ -32,18 +32,19 @@ pub enum ShellPaletteRequest {
     Select(usize),
 }
 
-pub fn key_request<A>(
+pub fn key_request<A, R: AsRef<[RankedItem<A>]>>(
     stroke: &gpui::Keystroke,
     query: &str,
     selected: Option<usize>,
-    items: impl FnOnce() -> Vec<RankedItem<A>>,
+    items: impl FnOnce() -> R,
 ) -> Option<ShellPaletteRequest> {
     use ShellPaletteRequest::*;
     let step = match stroke.key.as_str() {
         "escape" if !stroke.modifiers.platform => return Some(Close),
         "enter" if !stroke.modifiers.platform => {
             let items = items();
-            return resolve_command_palette_selected_index(&items, selected)
+            let items = items.as_ref();
+            return resolve_command_palette_selected_index(items, selected)
                 .map(|i| Execute(items[i].item.id.clone()));
         }
         "arrowdown" | "down" => PaletteStep::Forward(1),
@@ -66,8 +67,9 @@ pub fn key_request<A>(
         }
     };
     let items = items();
+    let items = items.as_ref();
     let index = match selected {
-        Some(index) => next_enabled_palette_index(&items, index, step),
+        Some(index) => next_enabled_palette_index(items, index, step),
         None if matches!(step, PaletteStep::Last | PaletteStep::Backward(_)) => {
             items.iter().rposition(|row| !row.item.disabled)
         }
@@ -463,7 +465,7 @@ impl PaletteStyle {
             .flex_none()
             .rounded(px(self.tokens.radii.sm))
             .border_1()
-            .border_color(rgba((self.tokens.ui.border << 8) | 0x80))
+            .border_color(rgba((self.tokens.ui.border << 8) | 0x4d))
             .bg(rgb(self.tokens.ui.bg_panel))
             .px(px(6.0))
             .py(px(2.0))
@@ -484,19 +486,36 @@ impl PaletteStyle {
         let disabled = ranked.item.disabled;
         let selected = !disabled && selected_index == Some(index);
         let id = ranked.item.id.clone();
-        let mut label_row = div().flex().flex_1().items_center().min_w_0().child(
-            self.render_highlighted_palette_text(
-                &ranked.item.label,
-                &ranked.highlights,
-                selected,
-                disabled,
-                false,
-            ),
+        let has_detail = ranked.item.detail.is_some();
+        let primary_label = self.render_highlighted_palette_text(
+            &ranked.item.label,
+            &ranked.highlights,
+            selected,
+            disabled,
+            false,
         );
+        let mut label_row = div()
+            .flex()
+            .flex_1()
+            .items_center()
+            .min_w_0()
+            .child(if has_detail {
+                // Protect the primary title from being crushed by long secondary
+                // paths or host details; detail truncates first.
+                div()
+                    .flex_shrink_0()
+                    .max_w(gpui::relative(0.6))
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(primary_label)
+            } else {
+                div().flex_1().min_w_0().child(primary_label)
+            });
         if let Some(detail) = ranked.item.detail.as_ref() {
             label_row = label_row.child(
                 div()
                     .ml(px(8.0))
+                    .flex_1()
                     .min_w_0()
                     .truncate()
                     .text_size(px(self.tokens.metrics.ui_text_xs))
@@ -519,6 +538,10 @@ impl PaletteStyle {
 
         let row_pill = div()
             .id(("command-palette-row", index))
+            .role(gpui::Role::ListBoxOption)
+            .aria_label(ranked.item.label.clone())
+            .aria_selected(selected)
+            .when(selected, |row| row.aria_active_descendant())
             .w_full()
             .h_full()
             .px(px(8.0))
@@ -527,12 +550,14 @@ impl PaletteStyle {
             .items_center()
             .gap(px(COMMAND_PALETTE_ITEM_GAP))
             .bg(if selected {
-                rgba((self.tokens.ui.accent << 8) | COMMAND_PALETTE_SELECTED_ALPHA)
+                // Keep row selection neutral so accent-highlighted match glyphs
+                // remain crisp across vivid themes.
+                rgb(self.tokens.ui.bg_hover)
             } else {
                 rgba(0x00000000)
             })
             .text_color(if selected {
-                rgb(self.tokens.ui.accent)
+                rgb(self.tokens.ui.text_heading)
             } else if disabled {
                 rgb(self.tokens.ui.text_muted)
             } else {
@@ -703,7 +728,7 @@ impl PaletteStyle {
             }))
             .line_height(px(if muted { 16.0 } else { 20.0 }))
             .text_color(rgb(if selected {
-                self.tokens.ui.accent
+                self.tokens.ui.text_heading
             } else if muted || disabled {
                 self.tokens.ui.text_muted
             } else {

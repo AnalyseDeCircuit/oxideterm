@@ -262,7 +262,12 @@ impl ToolbarMenu {
                         .position_mode(AnchoredPositionMode::Window)
                         .position(self.position)
                         .snap_to_window_with_margin(px(8.))
-                        .child(context_menu_event_boundary(div().child(menu))),
+                        .child(context_menu_event_boundary(
+                            div().relative().child(menu).child(
+                                oxideterm_gpui_ui::scroll::Scrollbar::new(&self.scroll)
+                                    .id("toolbar-menu-scrollbar"),
+                            ),
+                        )),
                 )
                 .with_priority(oxideterm_gpui_ui::modal::TAURI_SELECT_LAYER_PRIORITY),
             )

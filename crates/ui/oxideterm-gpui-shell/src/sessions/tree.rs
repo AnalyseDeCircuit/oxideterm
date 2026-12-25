@@ -118,6 +118,7 @@ impl NodeHeader<'_> {
         let row_text = rgb(theme.text);
         let icon_selector = format!("session-header-icon-{id}");
         let title_selector = format!("session-header-title-{id}");
+        let focus_ring = oxideterm_gpui_ui::button::tauri_focus_visible_ring(tokens);
         row.child(
             div()
                 .id(gpui::SharedString::from(format!(
@@ -130,11 +131,12 @@ impl NodeHeader<'_> {
                 .flex()
                 .items_center()
                 .justify_center()
+                .rounded(px(tokens.radii.sm))
                 .role(gpui::Role::Button)
                 .aria_label(chevron_label)
                 .focusable()
                 .tab_stop(true)
-                .focus_visible(move |style| style.border_1().border_color(rgb(theme.accent)))
+                .focus_visible(move |style| style.shadow(focus_ring))
                 .child(oxideterm_gpui_ui::motion::animated_chevron(
                     tokens,
                     (

@@ -548,192 +548,202 @@ impl Render for MeasuredTabStrip {
             let drag_layout = layout.clone();
             let tooltip = visual.tooltip.unwrap_or_else(|| tab_text.clone());
             let detachable = frame.supports_detach && visual.detachable;
-            let tab_element = div()
-                .id(("workspace-tab", tab_id.0))
-                .debug_selector(move || format!("workspace-tab-{}", tab_id.0))
-                .h_full()
-                .flex_none()
-                .w(px(tab_width))
-                .px(px(tokens.metrics.tab_padding_x))
-                .relative()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(tokens.metrics.tab_gap))
-                .border_r_1()
-                .border_color(if show_reconnect_progress {
-                    rgb(theme.warning)
-                } else {
-                    frame.divider
-                })
-                .bg(if active {
-                    frame.active_background
-                } else {
-                    frame.idle_background
-                })
-                .when(!active, |tab| {
-                    tab.hover(|style| style.bg(rgb(theme.bg_hover)))
-                })
-                .text_color(tab_text_color)
-                .opacity(if is_being_dragged && drag_active {
-                    0.5
-                } else {
-                    1.0
-                })
-                .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                    let _ = select_strip.update(cx, |strip, cx| {
-                        strip.state.pending_close_anchor_tab = None;
-                        if visual.draggable && event.click_count == 1 {
-                            cx.notify();
-                            strip.state.start_drag(
-                                tab_id,
-                                current_visible_index,
-                                frame.active.filter(|id| *id != tab_id),
-                                event.position,
-                                &drag_layout,
-                                detachable,
-                            )
-                        }
-                    });
-                    select(ShellTabRequest::Select(tab_id), window, cx);
-                    cx.stop_propagation()
-                })
-                .on_mouse_down(MouseButton::Right, move |event, window, cx| {
-                    context(
-                        ShellTabRequest::ContextMenu(tab_id, event.position),
-                        window,
-                        cx,
-                    );
-                    cx.stop_propagation()
-                })
-                .on_mouse_down(MouseButton::Middle, move |_, window, cx| {
-                    if visual.closeable {
-                        close(
-                            ShellTabRequest::CloseTab {
-                                tab: tab_id,
-                                select_first: false,
-                            },
-                            window,
-                            cx,
+            let a11y_select = self.dispatch.clone();
+            let tab_element = oxideterm_gpui_ui::tab_a11y(
+                div().id(("workspace-tab", tab_id.0)),
+                tab_text.clone(),
+                active,
+                current_visible_index,
+                live_tab_count,
+            )
+            .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
+                a11y_select(ShellTabRequest::Select(tab_id), window, cx);
+            })
+            .debug_selector(move || format!("workspace-tab-{}", tab_id.0))
+            .h_full()
+            .flex_none()
+            .w(px(tab_width))
+            .px(px(tokens.metrics.tab_padding_x))
+            .relative()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(tokens.metrics.tab_gap))
+            .border_r_1()
+            .border_color(if show_reconnect_progress {
+                rgb(theme.warning)
+            } else {
+                frame.divider
+            })
+            .bg(if active {
+                frame.active_background
+            } else {
+                frame.idle_background
+            })
+            .when(!active, |tab| {
+                tab.hover(|style| style.bg(rgb(theme.bg_hover)))
+            })
+            .text_color(tab_text_color)
+            .opacity(if is_being_dragged && drag_active {
+                0.5
+            } else {
+                1.0
+            })
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                let _ = select_strip.update(cx, |strip, cx| {
+                    strip.state.pending_close_anchor_tab = None;
+                    if visual.draggable && event.click_count == 1 {
+                        cx.notify();
+                        strip.state.start_drag(
+                            tab_id,
+                            current_visible_index,
+                            frame.active.filter(|id| *id != tab_id),
+                            event.position,
+                            &drag_layout,
+                            detachable,
                         )
                     }
-                    cx.stop_propagation()
-                })
-                .on_mouse_move(move |event, window, cx| {
-                    title_move(
-                        ShellTabRequest::ShowTitle(tab_id, tooltip.clone(), event.position),
-                        window,
-                        cx,
-                    )
-                })
-                .on_hover(move |hovered, window, cx| {
-                    if !hovered {
-                        title_leave(ShellTabRequest::HideTitle(tab_id), window, cx)
-                    }
-                })
-                .when(
-                    insertion_slot == Some(current_visible_index) || after_last,
-                    |tab| {
-                        tab.child(
-                            div()
-                                .absolute()
-                                .when_else(after_last, |line| line.right_0(), |line| line.left_0())
-                                .top_0()
-                                .bottom_0()
-                                .w(px(2.0))
-                                .bg(rgb(theme.accent)),
-                        )
-                    },
-                )
-                .when(active || show_reconnect_progress, |tab| {
-                    tab.child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .right_0()
-                            .h(px(tokens.metrics.tab_active_accent_height))
-                            .bg(rgb(if show_reconnect_progress {
-                                theme.warning
-                            } else {
-                                theme.accent
-                            })),
-                    )
-                })
-                .when_some(
-                    visual.progress.filter(|_| !show_reconnect_progress),
-                    |tab, (percent, color)| {
-                        let bar = div()
-                            .absolute()
-                            .bottom_0()
-                            .left_0()
-                            .h(px(tokens.metrics.tab_active_accent_height));
-                        if let Some(p) = percent {
-                            tab.child(bar.w(gpui::relative(f32::from(p) / 100.)).bg(rgb(color)))
-                        } else {
-                            // An unknown duration is not a percentage. Avoid an idle animation clock.
-                            tab.child(
-                                bar.w_full().flex().gap(px(3.)).children(
-                                    (0..12).map(|_| div().flex_1().h_full().bg(rgb(color))),
-                                ),
-                            )
-                        }
-                    },
-                )
-                .child(visual.icon)
-                .child(
-                    div()
-                        .id(("workspace-tab-title", tab_id.0))
-                        .debug_selector(move || format!("workspace-tab-title-{}", tab_id.0))
-                        .flex_1()
-                        .whitespace_nowrap()
-                        .text_size(px(tokens.metrics.tab_font_size))
-                        .child(tab_text),
-                )
-                .when(has_bell_highlight && !active, |tab| {
-                    tab.child(
-                        div()
-                            .size(px(6.0))
-                            .rounded_full()
-                            .bg(rgb(theme.warning))
-                            .flex_shrink_0(),
-                    )
-                })
-                .children(visual.status)
-                .when(visual.closeable && !show_reconnect_progress, |tab| {
-                    tab.child(
-                        div()
-                            .size(px(tokens.metrics.tab_close_button_size))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(tokens.radii.sm))
-                            .cursor_pointer()
-                            .text_color(rgb(theme.text_muted))
-                            .child(icon(
-                                LucideIcon::X,
-                                tokens.metrics.tab_close_icon_size,
-                                rgb(theme.text_muted),
-                            ))
-                            .on_mouse_down(MouseButton::Left, {
-                                let strip = strip.clone();
-                                move |_, window, cx| {
-                                    let _ = strip.update(cx, |strip, _| {
-                                        strip.state.pending_close_anchor_tab = Some(tab_id);
-                                    });
-                                    close_button(
-                                        ShellTabRequest::CloseTab {
-                                            tab: tab_id,
-                                            select_first: true,
-                                        },
-                                        window,
-                                        cx,
-                                    );
-                                    cx.stop_propagation()
-                                }
-                            }),
-                    )
                 });
+                select(ShellTabRequest::Select(tab_id), window, cx);
+                cx.stop_propagation()
+            })
+            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                context(
+                    ShellTabRequest::ContextMenu(tab_id, event.position),
+                    window,
+                    cx,
+                );
+                cx.stop_propagation()
+            })
+            .on_mouse_down(MouseButton::Middle, move |_, window, cx| {
+                if visual.closeable {
+                    close(
+                        ShellTabRequest::CloseTab {
+                            tab: tab_id,
+                            select_first: false,
+                        },
+                        window,
+                        cx,
+                    )
+                }
+                cx.stop_propagation()
+            })
+            .on_mouse_move(move |event, window, cx| {
+                title_move(
+                    ShellTabRequest::ShowTitle(tab_id, tooltip.clone(), event.position),
+                    window,
+                    cx,
+                )
+            })
+            .on_hover(move |hovered, window, cx| {
+                if !hovered {
+                    title_leave(ShellTabRequest::HideTitle(tab_id), window, cx)
+                }
+            })
+            .when(
+                insertion_slot == Some(current_visible_index) || after_last,
+                |tab| {
+                    tab.child(
+                        div()
+                            .absolute()
+                            .when_else(after_last, |line| line.right_0(), |line| line.left_0())
+                            .top_0()
+                            .bottom_0()
+                            .w(px(2.0))
+                            .bg(rgb(theme.accent)),
+                    )
+                },
+            )
+            .when(active || show_reconnect_progress, |tab| {
+                tab.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(tokens.metrics.tab_active_accent_height))
+                        .bg(rgb(if show_reconnect_progress {
+                            theme.warning
+                        } else {
+                            theme.accent
+                        })),
+                )
+            })
+            .when_some(
+                visual.progress.filter(|_| !show_reconnect_progress),
+                |tab, (percent, color)| {
+                    let bar = div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .h(px(tokens.metrics.tab_active_accent_height));
+                    if let Some(p) = percent {
+                        tab.child(bar.w(gpui::relative(f32::from(p) / 100.)).bg(rgb(color)))
+                    } else {
+                        // An unknown duration is not a percentage. Avoid an idle animation clock.
+                        tab.child(
+                            bar.w_full()
+                                .flex()
+                                .gap(px(3.))
+                                .children((0..12).map(|_| div().flex_1().h_full().bg(rgb(color)))),
+                        )
+                    }
+                },
+            )
+            .child(visual.icon)
+            .child(
+                div()
+                    .id(("workspace-tab-title", tab_id.0))
+                    .debug_selector(move || format!("workspace-tab-title-{}", tab_id.0))
+                    .flex_1()
+                    .whitespace_nowrap()
+                    .text_size(px(tokens.metrics.tab_font_size))
+                    .child(tab_text),
+            )
+            .when(has_bell_highlight && !active, |tab| {
+                tab.child(
+                    div()
+                        .size(px(6.0))
+                        .rounded_full()
+                        .bg(rgb(theme.warning))
+                        .flex_shrink_0(),
+                )
+            })
+            .children(visual.status)
+            .when(visual.closeable && !show_reconnect_progress, |tab| {
+                tab.child(
+                    div()
+                        .size(px(tokens.metrics.tab_close_button_size))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(tokens.radii.sm))
+                        .cursor_pointer()
+                        .text_color(rgb(theme.text_muted))
+                        .child(icon(
+                            LucideIcon::X,
+                            tokens.metrics.tab_close_icon_size,
+                            rgb(theme.text_muted),
+                        ))
+                        .on_mouse_down(MouseButton::Left, {
+                            let strip = strip.clone();
+                            move |_, window, cx| {
+                                let _ = strip.update(cx, |strip, _| {
+                                    strip.state.pending_close_anchor_tab = Some(tab_id);
+                                });
+                                close_button(
+                                    ShellTabRequest::CloseTab {
+                                        tab: tab_id,
+                                        select_first: true,
+                                    },
+                                    window,
+                                    cx,
+                                );
+                                cx.stop_propagation()
+                            }
+                        }),
+                )
+            });
             scroll_viewport = scroll_viewport.child(oxideterm_gpui_ui::motion::slide_fade_in_x(
                 &tokens,
                 ("workspace-tab-open", tab_id.0),

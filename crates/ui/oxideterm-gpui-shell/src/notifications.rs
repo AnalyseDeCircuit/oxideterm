@@ -385,28 +385,77 @@ impl NotificationFrame {
     }
 
     fn render_notifications_toolbar(&self) -> AnyElement {
+        let dnd_label = self.i18n.t(if self.notifications.dnd_enabled {
+            "event_log.dnd.disable"
+        } else {
+            "event_log.dnd.enable"
+        });
+        let status_label = format!(
+            "{}: {}",
+            self.i18n.t("event_log.filter_status"),
+            self.i18n.t(match self.notifications.filter.status {
+                NotificationStatusFilter::All => "event_log.all",
+                NotificationStatusFilter::Unread => "event_log.notification_status.unread",
+            })
+        );
+        let severity_label = format!(
+            "{}: {}",
+            self.i18n.t("event_log.filter_severity"),
+            self.i18n.t(match self.notifications.filter.severity {
+                NotificationSeverityFilter::All => "event_log.all",
+                NotificationSeverityFilter::Info => "event_log.severity.info",
+                NotificationSeverityFilter::Warning => "event_log.severity.warn",
+                NotificationSeverityFilter::Error => "event_log.severity.error",
+                NotificationSeverityFilter::Critical => "event_log.severity.critical",
+            })
+        );
+        let kind_label = format!(
+            "{}: {}",
+            self.i18n.t("event_log.filter_category"),
+            self.i18n.t(match self.notifications.filter.kind {
+                NotificationKindFilter::All => "event_log.all",
+                NotificationKindFilter::Connection => "event_log.category.connection",
+                NotificationKindFilter::Security => "event_log.category.security",
+                NotificationKindFilter::Transfer => "event_log.category.file",
+                NotificationKindFilter::Update => "event_log.notification_kind.update",
+                NotificationKindFilter::Health => "event_log.notification_kind.health",
+                NotificationKindFilter::Plugin => "event_log.notification_kind.plugin",
+                NotificationKindFilter::Agent => "event_log.notification_kind.agent",
+            })
+        );
+        let mark_all_read_label = self.i18n.t("event_log.mark_all_read");
+        let clear_label = self.i18n.t("event_log.clear");
+
         self.activity_toolbar_shell()
             .flex()
             .items_center()
             .child(
                 self.activity_toolbar_group()
                     .child(self.render_activity_icon_button(
+                        "notification-toolbar-dnd",
                         LucideIcon::Bell,
+                        dnd_label,
                         self.notifications.dnd_enabled,
                         NotificationRequest::ToggleDnd,
                     ))
                     .child(self.render_activity_icon_button(
+                        "notification-toolbar-status",
                         LucideIcon::ListTree,
+                        status_label,
                         self.notifications.filter.status != NotificationStatusFilter::All,
                         NotificationRequest::CycleStatus,
                     ))
                     .child(self.render_activity_icon_button(
+                        "notification-toolbar-severity",
                         LucideIcon::AlertCircle,
+                        severity_label,
                         self.notifications.filter.severity != NotificationSeverityFilter::All,
                         NotificationRequest::CycleSeverity,
                     ))
                     .child(self.render_activity_icon_button(
+                        "notification-toolbar-kind",
                         LucideIcon::Hash,
+                        kind_label,
                         self.notifications.filter.kind != NotificationKindFilter::All,
                         NotificationRequest::CycleKind,
                     )),
@@ -425,12 +474,16 @@ impl NotificationFrame {
             .child(
                 self.activity_toolbar_group()
                     .child(self.render_activity_icon_button(
+                        "notification-toolbar-mark-all-read",
                         LucideIcon::Check,
+                        mark_all_read_label,
                         false,
                         NotificationRequest::MarkAllRead,
                     ))
                     .child(self.render_activity_icon_button(
+                        "notification-toolbar-clear",
                         LucideIcon::Trash2,
+                        clear_label,
                         false,
                         NotificationRequest::Clear,
                     )),
@@ -440,18 +493,21 @@ impl NotificationFrame {
 
     fn render_activity_icon_button(
         &self,
+        id: &'static str,
         icon: LucideIcon,
+        tooltip: String,
         active: bool,
         request: NotificationRequest,
     ) -> AnyElement {
-        let theme = self.tokens.ui;
+        let tokens = self.tokens;
+        let theme = tokens.ui;
         let icon_color = if active {
             rgb(theme.accent)
         } else {
             rgb(theme.text_muted)
         };
         oxideterm_gpui_ui::button::icon_button(
-            &self.tokens,
+            &tokens,
             Self::render_lucide_icon(icon, ACTIVITY_TOOLBAR_ICON_SIZE, icon_color),
             oxideterm_gpui_ui::button::IconButtonOptions {
                 background: active
@@ -465,6 +521,11 @@ impl NotificationFrame {
                 )
             },
         )
+        .id(id)
+        .aria_label(tooltip.clone())
+        .tooltip(move |_, cx| {
+            oxideterm_gpui_ui::tooltip::tooltip_view(tokens, tooltip.clone(), None, cx)
+        })
         .on_mouse_down(MouseButton::Left, self.listener(request))
         .into_any_element()
     }
@@ -515,17 +576,25 @@ impl NotificationFrame {
             NotificationSeverity::Error => (LucideIcon::AlertCircle, theme.error),
             NotificationSeverity::Critical => (LucideIcon::Shield, theme.error),
         };
-        let kind = notification_kind_label(entry.kind);
+        let kind = self.i18n.t(notification_kind_key(entry.kind));
         let status_unread = entry.status == NotificationStatus::Unread;
-        let timestamp = entry
-            .created_at
-            .duration_since(web_time::SystemTime::UNIX_EPOCH)
-            .map(|duration| duration.as_secs().to_string())
-            .unwrap_or_else(|_| "0".to_string());
+        let timestamp = format_notification_relative_time(&self.i18n, entry.created_at);
         let scope = match &entry.scope {
-            NotificationScope::Global => "global".to_string(),
-            NotificationScope::Node(node_id) => node_id.clone(),
-            NotificationScope::Connection(connection_id) => connection_id.clone(),
+            NotificationScope::Global => self.i18n.t("event_log.notification_scope.global"),
+            NotificationScope::Node(node_id) => {
+                format!(
+                    "{}: {}",
+                    self.i18n.t("event_log.category.node"),
+                    short_scope_id(node_id)
+                )
+            }
+            NotificationScope::Connection(connection_id) => {
+                format!(
+                    "{}: {}",
+                    self.i18n.t("event_log.category.connection"),
+                    short_scope_id(connection_id)
+                )
+            }
         };
 
         let action = self.actions.label(entry);
@@ -641,15 +710,43 @@ impl NotificationFrame {
             .into_any_element()
     }
 }
-fn notification_kind_label(kind: NotificationKind) -> &'static str {
+fn notification_kind_key(kind: NotificationKind) -> &'static str {
     match kind {
-        NotificationKind::Connection => "connection",
-        NotificationKind::Security => "security",
-        NotificationKind::Transfer => "transfer",
-        NotificationKind::Update => "update",
-        NotificationKind::Health => "health",
-        NotificationKind::Plugin => "plugin",
-        NotificationKind::Agent => "agent",
+        NotificationKind::Connection => "event_log.category.connection",
+        NotificationKind::Security => "event_log.category.security",
+        NotificationKind::Transfer => "event_log.category.file",
+        NotificationKind::Update => "event_log.notification_kind.update",
+        NotificationKind::Health => "event_log.notification_kind.health",
+        NotificationKind::Plugin => "event_log.notification_kind.plugin",
+        NotificationKind::Agent => "event_log.notification_kind.agent",
+    }
+}
+
+fn format_notification_relative_time(i18n: &I18n, created_at: web_time::SystemTime) -> String {
+    let elapsed_secs = web_time::SystemTime::now()
+        .duration_since(created_at)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    if elapsed_secs < 60 {
+        i18n.t("sessionManager.time.just_now")
+    } else if elapsed_secs < 3600 {
+        i18n.t("sessionManager.time.minutes_ago")
+            .replace("{{count}}", &(elapsed_secs / 60).to_string())
+    } else if elapsed_secs < 86_400 {
+        i18n.t("sessionManager.time.hours_ago")
+            .replace("{{count}}", &(elapsed_secs / 3600).to_string())
+    } else {
+        i18n.t("sessionManager.time.days_ago")
+            .replace("{{count}}", &(elapsed_secs / 86_400).to_string())
+    }
+}
+
+fn short_scope_id(id: &str) -> String {
+    let trimmed = id.trim();
+    if trimmed.len() <= 16 {
+        trimmed.to_string()
+    } else {
+        format!("{}…", &trimmed[..12])
     }
 }
 
