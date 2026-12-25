@@ -428,8 +428,17 @@ impl IdeSurface {
         self.render_modal_overlay(dialog)
     }
 
-    fn render_project_search_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_project_search_panel(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let tokens = &self.tokens;
+        let viewport = window.viewport_size();
+        let margin = 12.0;
+        let top = 48.0;
+        let available_width = (f32::from(viewport.width) - margin * 2.0).max(240.0);
+        let panel_width = 420.0_f32.min(available_width);
+        let left = (self.tree_width + margin)
+            .min((f32::from(viewport.width) - panel_width - margin).max(margin));
+        let max_height = (f32::from(viewport.height) - top - margin).clamp(200.0, 560.0);
+        let results_max_height = (max_height - 104.0).max(100.0);
         let result_count = self
             .search
             .results
@@ -439,17 +448,18 @@ impl IdeSurface {
         let panel = div()
             .debug_selector(|| "ide-project-search-panel".into())
             .absolute()
-            .top(px(48.0))
-            .left(px(self.tree_width + 12.0))
-            .w(px(420.0))
-            .max_h(px(560.0))
+            .top(px(top))
+            .left(px(left))
+            .w(px(panel_width))
+            .max_h(px(max_height))
             .flex()
             .flex_col()
+            .overflow_hidden()
             .rounded(px(tokens.radii.md))
             .border_1()
             .border_color(rgb(tokens.ui.border))
             .bg(rgb(tokens.ui.bg))
-            .shadow_lg()
+            .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(&tokens))
             .occlude()
             .child(
                 div()
@@ -534,10 +544,10 @@ impl IdeSurface {
                         .mx_3()
                         .mb_2()
                         .rounded(px(tokens.radii.sm))
-                        .bg(rgba((TAILWIND_RED_500 << 8) | 0x1a))
+                        .bg(rgba((tokens.ui.error << 8) | 0x1a))
                         .px_2()
                         .py_1()
-                        .text_color(rgb(TAILWIND_RED_400))
+                        .text_color(rgb(tokens.ui.error))
                         .text_size(px(tokens.metrics.ui_text_xs))
                         .child(error),
                 )
@@ -547,12 +557,12 @@ impl IdeSurface {
                     div()
                         .mx_3()
                         .mb_2()
-                        .text_color(rgb(TAILWIND_AMBER_400))
+                        .text_color(rgb(tokens.ui.warning))
                         .text_size(px(tokens.metrics.ui_text_xs))
                         .child(self.labels.search_truncated.clone()),
                 )
             })
-            .child(self.render_project_search_results(cx))
+            .child(self.render_project_search_results(results_max_height, cx))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
 
         popover_backdrop()
@@ -567,18 +577,22 @@ impl IdeSurface {
             .into_any_element()
     }
 
-    fn render_project_search_results(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_project_search_results(&self, max_height: f32, cx: &mut Context<Self>) -> AnyElement {
         let tokens = &self.tokens;
-        let mut list = div()
-            .id("ide-project-search-results")
-            .h(px(450.0))
-            .overflow_y_scroll()
-            .px_2()
-            .pb_2()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .on_scroll(|_, _, cx| cx.stop_propagation());
+        let mut list = {
+            use oxideterm_gpui_ui::scroll::ScrollableElement;
+            div()
+                .w_full()
+                .max_h(px(max_height))
+                .px_2()
+                .pb_2()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .overflow_y_scrollbar()
+                .id("ide-project-search-results")
+                .stop_scroll_propagation()
+        };
 
         if self.search.results.is_empty() {
             return list
@@ -665,7 +679,29 @@ impl IdeSurface {
                             div()
                                 .text_color(rgb(tokens.ui.text))
                                 .text_size(px(tokens.metrics.ui_text_xs))
-                                .child(hit.preview.clone()),
+                                .child({
+                                    let ranges = project_search_match_ranges(
+                                        &hit.preview,
+                                        self.search.query.trim(),
+                                    );
+                                    if ranges.is_empty() {
+                                        div().child(hit.preview.clone()).into_any_element()
+                                    } else {
+                                        let highlight = gpui::HighlightStyle {
+                                            color: Some(rgb(tokens.ui.accent).into()),
+                                            background_color: Some(
+                                                rgba((tokens.ui.accent << 8) | 0x26).into(),
+                                            ),
+                                            font_weight: Some(FontWeight::SEMIBOLD),
+                                            ..Default::default()
+                                        };
+                                        gpui::StyledText::new(hit.preview.clone())
+                                            .with_highlights(
+                                                ranges.into_iter().map(|range| (range, highlight)),
+                                            )
+                                            .into_any_element()
+                                    }
+                                }),
                         )
                         .on_mouse_down(
                             MouseButton::Left,
@@ -690,26 +726,30 @@ impl IdeSurface {
         let affected = confirm.affected_tab_count;
         let unsaved = confirm.unsaved_tab_count;
 
-        let mut target_list = div()
-            .id("ide-delete-targets")
-            .w_full()
-            .max_h(px(140.0))
-            .overflow_y_scroll()
-            .rounded(px(tokens.radii.md))
-            .border_1()
-            .border_color(rgba((theme.border << 8) | 0x66))
-            .bg(rgba((theme.bg_hover << 8) | 0x66))
-            .px_3()
-            .py_2()
-            .flex()
-            .flex_col()
-            .gap_1p5();
+        let mut target_list = {
+            use oxideterm_gpui_ui::scroll::ScrollableElement;
+            div()
+                .w_full()
+                .max_h(px(140.0))
+                .rounded(px(tokens.radii.md))
+                .border_1()
+                .border_color(rgba((theme.border << 8) | 0x66))
+                .bg(rgba((theme.bg_hover << 8) | 0x66))
+                .px_3()
+                .py_2()
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .overflow_y_scrollbar()
+                .id("ide-delete-targets")
+                .stop_scroll_propagation()
+        };
 
         if !confirm.entries.is_empty() {
             for entry in &confirm.entries {
                 let is_dir = entry.kind == FileKind::Directory;
                 let (icon_path, icon_color) = if is_dir {
-                    ("lucide/folder.svg", TAILWIND_AMBER_400)
+                    ("lucide/folder.svg", theme.warning)
                 } else {
                     ("lucide/file.svg", theme.text_muted)
                 };
@@ -720,7 +760,11 @@ impl IdeSurface {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().flex_none().child(self.icon(icon_path, 14.0, icon_color)))
+                        .child(
+                            div()
+                                .flex_none()
+                                .child(self.icon(icon_path, 14.0, icon_color)),
+                        )
                         .child(
                             div()
                                 .min_w_0()
@@ -759,17 +803,21 @@ impl IdeSurface {
                     .py_2()
                     .rounded(px(tokens.radii.sm))
                     .border_1()
-                    .border_color(rgba((TAILWIND_AMBER_400 << 8) | 0x33))
-                    .bg(rgba((TAILWIND_AMBER_400 << 8) | 0x14))
+                    .border_color(rgba((theme.warning << 8) | 0x33))
+                    .bg(rgba((theme.warning << 8) | 0x14))
                     .text_size(px(tokens.metrics.ui_text_xs))
-                    .text_color(rgb(TAILWIND_AMBER_400))
+                    .text_color(rgb(theme.warning))
+                    .child(div().flex_none().mt(px(1.0)).child(self.icon(
+                        "lucide/alert-triangle.svg",
+                        14.0,
+                        theme.warning,
+                    )))
                     .child(
                         div()
-                            .flex_none()
-                            .mt(px(1.0))
-                            .child(self.icon("lucide/alert-triangle.svg", 14.0, TAILWIND_AMBER_400)),
-                    )
-                    .child(div().min_w_0().flex_1().child(self.labels.delete_folder_warning.clone())),
+                            .min_w_0()
+                            .flex_1()
+                            .child(self.labels.delete_folder_warning.clone()),
+                    ),
             );
         }
         if affected > 0 && unsaved == 0 {
@@ -787,7 +835,11 @@ impl IdeSurface {
                     .bg(rgba((theme.bg_panel << 8) | 0x40))
                     .text_size(px(tokens.metrics.ui_text_xs))
                     .text_color(rgb(theme.text_muted))
-                    .child(div().flex_none().child(self.icon("lucide/info.svg", 14.0, theme.text_muted)))
+                    .child(div().flex_none().child(self.icon(
+                        "lucide/info.svg",
+                        14.0,
+                        theme.text_muted,
+                    )))
                     .child(
                         div().min_w_0().flex_1().child(
                             self.labels
@@ -812,12 +864,11 @@ impl IdeSurface {
                     .bg(rgba((theme.error << 8) | 0x18))
                     .text_size(px(tokens.metrics.ui_text_xs))
                     .text_color(rgb(theme.error))
-                    .child(
-                        div()
-                            .flex_none()
-                            .mt(px(1.0))
-                            .child(self.icon("lucide/circle-alert.svg", 14.0, theme.error)),
-                    )
+                    .child(div().flex_none().mt(px(1.0)).child(self.icon(
+                        "lucide/circle-alert.svg",
+                        14.0,
+                        theme.error,
+                    )))
                     .child(
                         div().min_w_0().flex_1().child(
                             self.labels
@@ -1151,14 +1202,17 @@ impl IdeSurface {
 
     fn render_folder_picker_list(&self, cx: &mut Context<Self>) -> AnyElement {
         let tokens = &self.tokens;
-        let mut list = div()
-            .id("ide-folder-picker-list")
-            .h(px(IDE_FOLDER_DIALOG_LIST_HEIGHT))
-            .overflow_y_scroll()
-            .rounded(px(tokens.radii.md))
-            .border_1()
-            .border_color(rgb(tokens.ui.border))
-            .on_scroll(|_, _, cx| cx.stop_propagation());
+        let mut list = {
+            use oxideterm_gpui_ui::scroll::ScrollableElement;
+            div()
+                .h(px(IDE_FOLDER_DIALOG_LIST_HEIGHT))
+                .rounded(px(tokens.radii.md))
+                .border_1()
+                .border_color(rgb(tokens.ui.border))
+                .overflow_y_scrollbar()
+                .id("ide-folder-picker-list")
+                .stop_scroll_propagation()
+        };
 
         if self.folder_picker.loading {
             return list
@@ -1300,4 +1354,41 @@ impl IdeSurface {
         list = list.child(rows);
         list.into_any_element()
     }
+}
+
+fn project_search_match_ranges(haystack: &str, needle: &str) -> Vec<std::ops::Range<usize>> {
+    if haystack.is_empty() || needle.is_empty() {
+        return Vec::new();
+    }
+    let needle_lower = needle.to_lowercase();
+    if needle_lower.is_empty() {
+        return Vec::new();
+    }
+    // Map each lowercased byte back to its originating UTF-8 span in `haystack`
+    // so case-folding characters that change byte length cannot misalign ranges.
+    let mut folded = String::with_capacity(haystack.len());
+    let mut byte_map: Vec<(usize, usize)> = Vec::with_capacity(haystack.len());
+    for (orig_start, ch) in haystack.char_indices() {
+        let orig_end = orig_start + ch.len_utf8();
+        for lower_ch in ch.to_lowercase() {
+            let len = lower_ch.len_utf8();
+            folded.push(lower_ch);
+            for _ in 0..len {
+                byte_map.push((orig_start, orig_end));
+            }
+        }
+    }
+    let mut ranges = Vec::new();
+    let mut offset = 0;
+    while let Some(pos) = folded[offset..].find(&needle_lower) {
+        let match_start = offset + pos;
+        let match_end = match_start + needle_lower.len();
+        if let (Some(&(orig_start, _)), Some(&(_, orig_end))) =
+            (byte_map.get(match_start), byte_map.get(match_end - 1))
+        {
+            ranges.push(orig_start..orig_end);
+        }
+        offset = match_end;
+    }
+    ranges
 }

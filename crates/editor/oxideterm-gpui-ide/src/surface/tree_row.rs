@@ -35,7 +35,9 @@ fn render_tree_row_virtual(
         .cursor_pointer()
         .bg(row_bg)
         .text_size(px(tokens.metrics.ui_text_xs))
-        .hover(|style| style.bg(rgba((tokens.ui.bg_hover << 8) | IDE_HOVER_ALPHA)))
+        .when(!selected, |row| {
+            row.hover(|style| style.bg(rgba((tokens.ui.bg_hover << 8) | IDE_HOVER_ALPHA)))
+        })
         .on_mouse_down(MouseButton::Left, {
             move |event: &MouseDownEvent, window, cx| {
                 let _ = entity.update(cx, |this, cx| {

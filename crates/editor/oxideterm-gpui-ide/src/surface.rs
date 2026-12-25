@@ -127,9 +127,6 @@ const IDE_SEARCH_DEBOUNCE_MS: u64 = 300;
 const IDE_SEARCH_CACHE_TTL_SECS: u64 = 60;
 const IDE_SEARCH_CACHE_MAX_ENTRIES: usize = 50;
 const IDE_SEARCH_MAX_RESULTS: u32 = 200;
-const TAILWIND_RED_400: u32 = 0xf87171;
-const TAILWIND_RED_500: u32 = 0xef4444;
-const TAILWIND_AMBER_400: u32 = 0xfbbf24;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum IdeSurfaceEvent {

@@ -213,6 +213,30 @@ impl LanguageId {
         )
     }
 
+    pub fn display_name(&self) -> &str {
+        if let Some(name) = self.plugin_display_name() {
+            return name;
+        }
+        match self {
+            Self::Bash => "Bash",
+            Self::CMake => "CMake",
+            Self::Diff => "Diff",
+            Self::Dockerfile => "Dockerfile",
+            Self::Fish => "Fish",
+            Self::Json => "JSON",
+            Self::Lua => "Lua",
+            Self::Make => "Makefile",
+            Self::Markdown => "Markdown",
+            Self::Powershell => "PowerShell",
+            Self::Python => "Python",
+            Self::Sql => "SQL",
+            Self::Toml => "TOML",
+            Self::Yaml => "YAML",
+            Self::Zsh => "Zsh",
+            _ => "Plain text",
+        }
+    }
+
     pub fn plugin_display_name(&self) -> Option<&str> {
         match self {
             Self::C => Some("C"),

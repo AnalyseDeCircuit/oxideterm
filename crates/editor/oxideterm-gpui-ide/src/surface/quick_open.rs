@@ -41,7 +41,9 @@ impl IdeSurface {
     }
 
     fn open_quick_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.has_modal() || self.shell_return_requested() || !self.ensure_remote_actions_ready(cx)
+        if self.has_modal()
+            || self.shell_return_requested()
+            || !self.ensure_remote_actions_ready(cx)
         {
             return;
         }
@@ -308,13 +310,16 @@ impl IdeSurface {
         let picker = self.quick_open.as_ref().unwrap();
         let tokens = &self.tokens;
         let selected = picker.selected_index();
-        let mut list = div()
-            .id("ide-quick-open-results")
-            .min_h_0()
-            .max_h(px(336.0))
-            .overflow_y_scroll()
-            .track_scroll(&picker.scroll)
-            .on_scroll(|_, _, cx| cx.stop_propagation());
+        let mut list = {
+            use oxideterm_gpui_ui::scroll::ScrollableElement;
+            div()
+                .min_h_0()
+                .max_h(px(336.0))
+                .overflow_y_scrollbar()
+                .id("ide-quick-open-results")
+                .track_scroll(&picker.scroll)
+                .stop_scroll_propagation()
+        };
         let root = self
             .workspace
             .project_root()

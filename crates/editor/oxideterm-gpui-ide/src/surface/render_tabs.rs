@@ -65,7 +65,8 @@ impl IdeSurface {
         let active_tab = self.workspace.active_tab();
         let mut scroll_viewport = tab_scroll_viewport(&self.tab_scroll_handle);
 
-        for tab in tabs {
+        let tab_count = tabs.len();
+        for (tab_index, tab) in tabs.into_iter().enumerate() {
             let active = Some(tab.id) == active_tab;
             let dirty = self.is_tab_dirty(tab.id, cx);
             let loading = self.loading_file_tabs.contains(&tab.id);
@@ -74,140 +75,159 @@ impl IdeSurface {
                 .tab_drag
                 .is_some_and(|drag| drag.activated && drag.tab_id == tab_id);
             let file_icon = file_icons::file_icon(&tab.title);
+            let a11y_view = cx.entity().clone();
             scroll_viewport = scroll_viewport.child(
-                div()
-                    .h_full()
-                    .flex_none()
-                    .px(px(IDE_TAB_PADDING_X))
-                    .py(px(IDE_TAB_PADDING_Y))
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .text_size(px(self.tokens.metrics.ui_text_xs))
-                    .border_r_1()
-                    .border_color(rgba((self.tokens.ui.border << 8) | IDE_BORDER_HALF_ALPHA))
-                    .relative()
-                    .bg(if active {
-                        rgb(self.tokens.ui.bg_hover)
-                    } else {
-                        self.ide_bg(self.tokens.ui.bg, IDE_BG_HALF_ALPHA)
-                    })
-                    .opacity(if is_dragging { 0.7 } else { 1.0 })
-                    .when(is_dragging, |this| {
-                        this.shadow_lg().rounded(px(self.tokens.radii.sm))
-                    })
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
-                            this.tab_context_menu = None;
-                            this.tree_context_menu = None;
-                            this.start_tab_drag(tab_id, event.position);
-                            if event.click_count >= 2 {
-                                this.toggle_tab_pin(tab_id, cx);
-                            } else {
-                                this.activate_tab(tab_id, cx);
-                            }
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Middle,
-                        cx.listener(move |this, _event, _window, cx| {
-                            this.close_tab(tab_id, cx);
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .on_mouse_move(
-                        cx.listener(move |this, event: &MouseMoveEvent, _window, cx| {
-                            this.update_tab_drag(tab_id, event, cx);
-                        }),
-                    )
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|this, _event: &MouseUpEvent, _window, cx| {
-                            this.finish_tab_drag(cx);
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
-                            this.tab_context_menu = Some(TabContextMenu {
-                                tab_id,
-                                x: f32::from(event.position.x),
-                                y: f32::from(event.position.y),
-                            });
-                            this.tree_context_menu = None;
-                            cx.stop_propagation();
-                            cx.notify();
-                        }),
-                    )
-                    .when(tab.is_pinned, |this| {
-                        this.child(self.icon("lucide/pin.svg", 12.0, self.tokens.ui.accent))
-                    })
-                    .child(file_icon.render(IDE_FILE_ICON_SIZE, &self.tokens))
-                    .child(
-                        div()
-                            .max_w(px(120.0))
-                            .truncate()
-                            .text_color(rgb(if active {
-                                self.tokens.ui.text
-                            } else {
-                                self.tokens.ui.text_muted
-                            }))
-                            .when(dirty, |this| this.italic())
-                            .child(tab.title.clone()),
-                    )
-                    .when(dirty && !loading, |this| {
-                        this.child(
-                            div()
-                                .size(px(6.0))
-                                .rounded(px(self.tokens.radii.active_indicator))
-                                .bg(rgb(self.tokens.ui.accent)),
-                        )
-                    })
-                    .child(if loading {
-                        div()
-                            .ml_1()
-                            .size(px(18.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(self.spinner_icon(
-                                SharedString::from(format!("ide-tab-loading-{tab_id:?}")),
-                                12.0,
-                                self.tokens.ui.text_muted,
-                            ))
-                            .into_any_element()
-                    } else {
-                        div()
-                            .ml_1()
-                            .size(px(18.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(self.tokens.radii.sm))
-                            .hover(|style| style.bg(rgba((self.tokens.ui.bg_active << 8) | 0xcc)))
-                            .child(self.icon("lucide/x.svg", 12.0, self.tokens.ui.text_secondary))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _event, _window, cx| {
-                                    this.close_tab(tab_id, cx);
-                                    cx.stop_propagation();
-                                }),
-                            )
-                            .into_any_element()
-                    })
-                    .when(active, |this| {
-                        this.child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .right_0()
-                                .bottom_0()
-                                .h(px(2.0))
-                                .bg(rgb(self.tokens.ui.accent)),
-                        )
+                oxideterm_gpui_ui::tab_a11y(
+                    div().id(gpui::SharedString::from(format!("ide-tab-{}", tab_id.0))),
+                    tab.title.clone(),
+                    active,
+                    tab_index,
+                    tab_count,
+                )
+                .on_a11y_action(gpui::AccessibleAction::Click, move |_, _, cx| {
+                    a11y_view.update(cx, |this, cx| {
+                        this.activate_tab(tab_id, cx);
+                    });
+                })
+                .h_full()
+                .flex_none()
+                .px(px(IDE_TAB_PADDING_X))
+                .py(px(IDE_TAB_PADDING_Y))
+                .flex()
+                .items_center()
+                .gap_1()
+                .text_size(px(self.tokens.metrics.ui_text_xs))
+                .border_r_1()
+                .border_color(rgba((self.tokens.ui.border << 8) | IDE_BORDER_HALF_ALPHA))
+                .relative()
+                .bg(if active {
+                    rgb(self.tokens.ui.bg_hover)
+                } else {
+                    self.ide_bg(self.tokens.ui.bg, IDE_BG_HALF_ALPHA)
+                })
+                .when(!active, |tab| {
+                    let hover_bg = rgba((self.tokens.ui.bg_hover << 8) | 0x99);
+                    tab.hover(move |style| style.bg(hover_bg))
+                })
+                .opacity(if is_dragging { 0.7 } else { 1.0 })
+                .when(is_dragging, |this| {
+                    this.shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
+                        &self.tokens,
+                    ))
+                    .rounded(px(self.tokens.radii.sm))
+                })
+                .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
+                        this.tab_context_menu = None;
+                        this.tree_context_menu = None;
+                        this.start_tab_drag(tab_id, event.position);
+                        if event.click_count >= 2 {
+                            this.toggle_tab_pin(tab_id, cx);
+                        } else {
+                            this.activate_tab(tab_id, cx);
+                        }
                     }),
+                )
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(move |this, _event, _window, cx| {
+                        this.close_tab(tab_id, cx);
+                        cx.stop_propagation();
+                    }),
+                )
+                .on_mouse_move(
+                    cx.listener(move |this, event: &MouseMoveEvent, _window, cx| {
+                        this.update_tab_drag(tab_id, event, cx);
+                    }),
+                )
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _event: &MouseUpEvent, _window, cx| {
+                        this.finish_tab_drag(cx);
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
+                        this.tab_context_menu = Some(TabContextMenu {
+                            tab_id,
+                            x: f32::from(event.position.x),
+                            y: f32::from(event.position.y),
+                        });
+                        this.tree_context_menu = None;
+                        cx.stop_propagation();
+                        cx.notify();
+                    }),
+                )
+                .when(tab.is_pinned, |this| {
+                    this.child(self.icon("lucide/pin.svg", 12.0, self.tokens.ui.accent))
+                })
+                .child(file_icon.render(IDE_FILE_ICON_SIZE, &self.tokens))
+                .child(
+                    div()
+                        .max_w(px(120.0))
+                        .truncate()
+                        .text_color(rgb(if active {
+                            self.tokens.ui.text
+                        } else {
+                            self.tokens.ui.text_muted
+                        }))
+                        .when(dirty, |this| this.italic())
+                        .child(tab.title.clone()),
+                )
+                .when(dirty && !loading, |this| {
+                    this.child(
+                        div()
+                            .size(px(6.0))
+                            .rounded(px(self.tokens.radii.active_indicator))
+                            .bg(rgb(self.tokens.ui.accent)),
+                    )
+                })
+                .child(if loading {
+                    div()
+                        .ml_1()
+                        .size(px(18.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(self.spinner_icon(
+                            SharedString::from(format!("ide-tab-loading-{tab_id:?}")),
+                            12.0,
+                            self.tokens.ui.text_muted,
+                        ))
+                        .into_any_element()
+                } else {
+                    div()
+                        .ml_1()
+                        .size(px(18.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(self.tokens.radii.sm))
+                        .hover(|style| style.bg(rgba((self.tokens.ui.bg_active << 8) | 0xcc)))
+                        .child(self.icon("lucide/x.svg", 12.0, self.tokens.ui.text_secondary))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _event, _window, cx| {
+                                this.close_tab(tab_id, cx);
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .into_any_element()
+                })
+                .when(active, |this| {
+                    this.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .bottom_0()
+                            .h(px(2.0))
+                            .bg(rgb(self.tokens.ui.accent)),
+                    )
+                }),
             );
         }
         div()
@@ -603,7 +623,7 @@ impl IdeSurface {
             }),
         ))
         .child(self.render_tree_context_menu_item(
-            "lucide/file-text.svg",
+            "lucide/clipboard-paste.svg",
             self.labels.context_paste.clone(),
             None,
             false,

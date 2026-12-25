@@ -132,6 +132,14 @@ pub struct IdeLabels {
     pub agent_manual_update_current_compatibility_version: String,
     pub agent_manual_update_expected_compatibility_version: String,
     pub agent_retry_btn: String,
+    pub status_git_branch: String,
+    pub status_unsaved_count: String,
+    pub status_line: String,
+    pub status_column: String,
+    pub status_plain_text: String,
+    pub markdown_code_copy: String,
+    pub markdown_code_copied: String,
+    pub markdown_callouts: [String; 5],
 }
 
 impl Default for IdeLabels {
@@ -214,6 +222,7 @@ impl Default for IdeLabels {
             find_next: "Next match (Enter)".into(),
             find_previous: "Previous match (Shift+Enter)".into(),
             match_case: "Match case".into(),
+            whole_word: "Whole word".into(),
             toggle_replace: "Toggle replace".into(),
             insert_newline: "Insert newline".into(),
             close_search: "Close search (Esc)".into(),
@@ -283,6 +292,15 @@ impl Default for IdeLabels {
             agent_manual_update_expected_compatibility_version:
                 "Required compatibility version: {{version}}".into(),
             agent_retry_btn: "Retry Deploy".into(),
+            status_git_branch: "git: {{branch}}".into(),
+            status_unsaved_count: "{{count}} unsaved".into(),
+            status_line: "Line".into(),
+            status_column: "Column".into(),
+            status_plain_text: "Plain text".into(),
+            markdown_code_copy: "Copy".into(),
+            markdown_code_copied: "Copied".into(),
+            markdown_callouts: ["Note", "Tip", "Important", "Warning", "Caution"]
+                .map(str::to_owned),
         }
     }
 }
@@ -297,6 +315,7 @@ impl IdeLabels {
             find_next: i18n.t("ide.find_next"),
             find_previous: i18n.t("ide.find_previous"),
             match_case: i18n.t("ide.match_case"),
+            whole_word: i18n.t("settings_view.terminal.triggers.whole_word"),
             toggle_replace: i18n.t("ide.toggle_replace"),
             insert_newline: i18n.t("ide.insert_newline"),
             close_search: i18n.t("ide.close_search"),
@@ -439,6 +458,20 @@ impl IdeLabels {
             agent_manual_update_expected_compatibility_version: i18n
                 .t("ide.agent_manual_update_expected_compatibility_version"),
             agent_retry_btn: i18n.t("ide.agent_retry_btn"),
+            status_git_branch: i18n.t("ide.status_git_branch"),
+            status_unsaved_count: i18n.t("ide.status_unsaved_count"),
+            status_line: i18n.t("sftp.preview.line"),
+            status_column: i18n.t("sftp.preview.column"),
+            status_plain_text: i18n.t("settings_view.knowledge.format_plain_text"),
+            markdown_code_copy: i18n.t("markdown.code_copy"),
+            markdown_code_copied: i18n.t("markdown.code_copied"),
+            markdown_callouts: [
+                i18n.t("markdown.callout.note"),
+                i18n.t("markdown.callout.tip"),
+                i18n.t("markdown.callout.important"),
+                i18n.t("markdown.callout.warning"),
+                i18n.t("markdown.callout.caution"),
+            ],
         }
     }
 

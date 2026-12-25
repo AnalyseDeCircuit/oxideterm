@@ -721,6 +721,10 @@ impl TextEditorView {
         &self.buffer
     }
 
+    pub fn language(&self) -> Option<&LanguageId> {
+        self.language.as_ref()
+    }
+
     pub fn cursor(&self) -> &Cursor {
         &self.cursor
     }

@@ -117,6 +117,9 @@ impl IdeSurface {
         options.html_details_label = self.labels.markdown_details.clone();
         options.mermaid_error_prefix = self.labels.markdown_mermaid_error.clone();
         options.mermaid_loading_label = self.labels.markdown_mermaid_loading.clone();
+        options.code_copy_label = self.labels.markdown_code_copy.clone();
+        options.code_copied_label = self.labels.markdown_code_copied.clone();
+        options.callout_labels = self.labels.markdown_callouts.clone();
         // Remote paths must never resolve against the client filesystem.
         options.allowed_link_schemes = vec!["http", "https", "mailto"];
         options.allowed_image_schemes = vec!["http", "https", "data"];
@@ -702,11 +705,25 @@ mod markdown_preview_tests {
                 editor.replace_text_external("# Unsaved\n中文 Unsaved", cx);
             });
             surface.search.query = "Unsaved".into();
-            surface.open_search_match(IdeSearchMatch {
-                path: "/repo/README.MD".into(), line: 2, column: 8, preview: "中文 Unsaved".into(),
-                match_start: 7, match_end: 14,
-            }, cx);
-            assert_eq!(surface.active_editor().unwrap().read(cx).active_find_position(), Some((2, 2)));
+            surface.open_search_match(
+                IdeSearchMatch {
+                    path: "/repo/README.MD".into(),
+                    line: 2,
+                    column: 8,
+                    preview: "中文 Unsaved".into(),
+                    match_start: 7,
+                    match_end: 14,
+                },
+                cx,
+            );
+            assert_eq!(
+                surface
+                    .active_editor()
+                    .unwrap()
+                    .read(cx)
+                    .active_find_position(),
+                Some((2, 2))
+            );
             assert!(!surface.is_markdown_preview());
             assert_eq!(
                 surface.active_editor().unwrap().read(cx).find_query(),

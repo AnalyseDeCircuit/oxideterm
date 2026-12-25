@@ -26,6 +26,7 @@ pub struct EditorSearchLabels {
     pub find_next: String,
     pub find_previous: String,
     pub match_case: String,
+    pub whole_word: String,
     pub toggle_replace: String,
     pub close_search: String,
     pub replace_btn: String,
@@ -48,6 +49,7 @@ mod tests {
             find_next: "Next".into(),
             find_previous: "Previous".into(),
             match_case: "Match case".into(),
+            whole_word: "Whole word".into(),
             toggle_replace: "Replace".into(),
             close_search: "Close".into(),
             replace_btn: "Replace".into(),
@@ -692,10 +694,12 @@ impl TextEditorView {
     fn render_search_input(
         &self,
         replacement: bool,
-        _window: &Window,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let input = self.search_input(replacement).unwrap();
+        let focused = input.read(cx).focus_handle(cx).is_focused(window);
+        let tokens = self.language_notice_tokens;
         let height = search_input_height(
             input.read(cx).buffer.line_count(),
             input.read(cx).line_height(),
@@ -726,6 +730,16 @@ impl TextEditorView {
             .flex()
             .items_center()
             .gap(px(4.0))
+            .pl(px(6.0))
+            .pr(px(2.0))
+            .rounded(px(tokens.radii.sm))
+            .border_1()
+            .border_color(if focused {
+                rgb(tokens.ui.accent)
+            } else {
+                rgb(tokens.ui.border)
+            })
+            .bg(rgb(tokens.ui.bg_sunken))
             .child(div().flex_1().min_w_0().h(px(height)).child(input))
             .child(
                 self.search_icon_button(
@@ -835,6 +849,22 @@ impl TextEditorView {
                                         !this.find_options().case_sensitive,
                                         cx,
                                     );
+                                    cx.stop_propagation();
+                                }),
+                            ),
+                    )
+                    .child(
+                        search_mode_button(&tokens, "Ab", self.find_options().whole_word)
+                            .id("find-whole-word")
+                            .debug_selector(|| "find-whole-word".into())
+                            .aria_label(labels.whole_word.clone())
+                            .tooltip(move |_, cx| {
+                                tooltip_view(tokens, labels.whole_word.clone(), None, cx)
+                            })
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.set_find_whole_word(!this.find_options().whole_word, cx);
                                     cx.stop_propagation();
                                 }),
                             ),

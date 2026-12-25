@@ -1167,7 +1167,9 @@ impl TextEditorView {
             .border_color(rgba((self.appearance.border_hex << 8) | 0x99))
             .bg(rgba((self.appearance.gutter_background_hex << 8) | 0xf2))
             .font_family(oxideterm_gpui_ui::tauri_ui_font_family(""))
-            .shadow_lg()
+            .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow_for_color(
+                self.appearance.gutter_background_hex,
+            ))
             .child(self.render_context_menu_item(
                 "lucide/copy.svg",
                 self.context_menu_labels.copy.clone(),
@@ -1190,7 +1192,7 @@ impl TextEditorView {
                 }),
             ))
             .child(self.render_context_menu_item(
-                "lucide/file-text.svg",
+                "lucide/clipboard-paste.svg",
                 self.context_menu_labels.paste.clone(),
                 can_edit,
                 cx.listener(|this, _event, _window, cx| {

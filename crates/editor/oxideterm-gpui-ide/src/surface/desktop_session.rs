@@ -103,8 +103,6 @@ const IDE_AGENT_POLL_DEPLOYING_SECS: u64 = 2;
 const IDE_AGENT_POLL_MANUAL_SECS: u64 = 10;
 const IDE_AGENT_WATCH_RETRY_SECS: u64 = 3;
 
-const TAILWIND_EMERALD_400: u32 = 0x34d399;
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct AgentStatusMenu {
     trigger_bounds: Bounds<Pixels>,

@@ -165,6 +165,17 @@ impl TextEditorView {
         cx.notify();
     }
 
+    pub fn set_find_whole_word(&mut self, whole_word: bool, cx: &mut Context<Self>) {
+        if self.settings.find_whole_word == whole_word && !self.find_work.project_query {
+            return;
+        }
+        self.find_work.project_query = false;
+        self.settings.find_whole_word = whole_word;
+        self.find_work.actions.clear();
+        self.request_find(Some(FindTarget::First), cx);
+        cx.notify();
+    }
+
     pub fn set_find_regex(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if self.find_regex == enabled && !self.find_work.project_query {
             return;

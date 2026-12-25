@@ -184,7 +184,7 @@ impl Render for IdeSurface {
             };
         }
         if self.search.open {
-            root = root.child(self.render_project_search_panel(cx));
+            root = root.child(self.render_project_search_panel(_window, cx));
         }
         if self.quick_open.is_some() {
             root = root.child(self.render_quick_open(cx));
