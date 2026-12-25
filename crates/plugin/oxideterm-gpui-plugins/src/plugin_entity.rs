@@ -81,6 +81,7 @@ fn plugin_management_audit(
     )
 }
 
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum PluginWorkspaceEvent {
     ManagerDeliveryReady,
     RuntimeRequestsReady,

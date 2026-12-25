@@ -113,7 +113,6 @@ impl PortablePasswordDialog {
         let form = dialog_content(&frame.tokens)
             .w(px(PORTABLE_SETTINGS_DIALOG_WIDTH))
             .max_w(relative(0.92))
-            .shadow_lg()
             .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
                 cx.stop_propagation();
             })

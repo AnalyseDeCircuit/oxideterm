@@ -947,6 +947,16 @@ impl McpSettingsPage<'_> {
             )
             .child(families);
 
+        let confirming_revoke = self.state.read(cx).public_mcp_confirm_revoke.as_deref()
+            == Some(client_ref_for_remove.as_str());
+        let state_for_arm = self.state.clone();
+        let state_for_cancel = self.state.clone();
+        let state_for_remove = self.state.clone();
+        let state_for_close = self.state.clone();
+        let dispatch_for_remove = self.dispatch.clone();
+        let dispatch_for_close = self.dispatch.clone();
+        let arm_ref = client_ref_for_remove.as_str().to_string();
+
         let dialog = oxideterm_gpui_ui::modal_container(&self.tokens)
             .w(px(PUBLIC_MCP_CLIENT_MODAL_WIDTH))
             .max_w_full()
@@ -987,23 +997,73 @@ impl McpSettingsPage<'_> {
                             next_enabled,
                         )),
                     ))
-                    .child(self.workspace_toolbar_action_button(
-                        self.i18n.t("settings_view.network.revoke_client"),
-                        Some(render_icon(
-                            "lucide/trash-2.svg",
-                            SETTINGS_PUBLIC_MCP_ACTION_ICON_SIZE,
-                            rgb(self.tokens.ui.error),
-                        )),
-                        ToolbarButtonOptions {
-                            button: ButtonOptions {
-                                variant: ButtonVariant::Ghost,
+                    .when(!confirming_revoke, |footer| {
+                        footer.child(self.workspace_toolbar_action_button(
+                            self.i18n.t("settings_view.network.revoke_client"),
+                            Some(render_icon(
+                                "lucide/trash-2.svg",
+                                SETTINGS_PUBLIC_MCP_ACTION_ICON_SIZE,
+                                rgb(self.tokens.ui.error),
+                            )),
+                            ToolbarButtonOptions {
+                                button: ButtonOptions {
+                                    variant: ButtonVariant::Ghost,
+                                    ..Default::default()
+                                },
+                                text_color: Some(rgb(self.tokens.ui.error)),
                                 ..Default::default()
                             },
-                            text_color: Some(rgb(self.tokens.ui.error)),
-                            ..Default::default()
-                        },
-                        self.press(McpSettingsRequest::RemoveClient(client_ref_for_remove)),
-                    ))
+                            move |_, _, cx| {
+                                state_for_arm.update(cx, |state, cx| {
+                                    state.public_mcp_confirm_revoke = Some(arm_ref.clone());
+                                    cx.notify();
+                                });
+                                cx.stop_propagation();
+                            },
+                        ))
+                    })
+                    .when(confirming_revoke, |footer| {
+                        footer
+                            .child(self.workspace_toolbar_action_button(
+                                self.i18n.t("common.actions.cancel"),
+                                None,
+                                ToolbarButtonOptions::default(),
+                                move |_, _, cx| {
+                                    state_for_cancel.update(cx, |state, cx| {
+                                        state.public_mcp_confirm_revoke = None;
+                                        cx.notify();
+                                    });
+                                    cx.stop_propagation();
+                                },
+                            ))
+                            .child(self.workspace_toolbar_action_button(
+                                self.i18n.t("settings_view.network.revoke_client"),
+                                Some(render_icon(
+                                    "lucide/trash-2.svg",
+                                    SETTINGS_PUBLIC_MCP_ACTION_ICON_SIZE,
+                                    rgb(0xffffff),
+                                )),
+                                ToolbarButtonOptions {
+                                    button: ButtonOptions {
+                                        variant: ButtonVariant::Destructive,
+                                        ..Default::default()
+                                    },
+                                    ..Default::default()
+                                },
+                                move |_, _, cx| {
+                                    state_for_remove.update(cx, |state, _| {
+                                        state.public_mcp_confirm_revoke = None;
+                                    });
+                                    dispatch_for_remove(
+                                        McpSettingsRequest::RemoveClient(
+                                            client_ref_for_remove.clone(),
+                                        ),
+                                        cx,
+                                    );
+                                    cx.stop_propagation();
+                                },
+                            ))
+                    })
                     .child(div().flex_1())
                     .child(self.workspace_toolbar_action_button(
                         self.i18n.t("settings_view.terminal.command_specs_close"),
@@ -1015,7 +1075,13 @@ impl McpSettingsPage<'_> {
                             },
                             ..ToolbarButtonOptions::default()
                         },
-                        self.press(McpSettingsRequest::CloseEditor),
+                        move |_, _, cx| {
+                            state_for_close.update(cx, |state, _| {
+                                state.public_mcp_confirm_revoke = None;
+                            });
+                            dispatch_for_close(McpSettingsRequest::CloseEditor, cx);
+                            cx.stop_propagation();
+                        },
                     )),
             );
 

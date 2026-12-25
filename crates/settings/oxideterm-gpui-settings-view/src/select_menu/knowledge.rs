@@ -1,5 +1,5 @@
 use super::*;
-use gpui::{Div, Stateful};
+use gpui::Div;
 
 pub struct KnowledgeSelectInputs<'a> {
     pub connections: &'a [oxideterm_connections::SavedConnection],
@@ -12,7 +12,7 @@ impl SettingsSelectMenu<'_> {
         &self,
         select: SettingsSelect,
         width: f32,
-    ) -> Option<Stateful<Div>> {
+    ) -> Option<oxideterm_gpui_ui::scroll::Scrollable<Div>> {
         match select {
             SettingsSelect::AiEmbeddingProvider => {
                 let current = self

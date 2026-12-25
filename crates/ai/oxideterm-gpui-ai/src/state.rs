@@ -100,6 +100,7 @@ pub struct AiPendingChatStream {
     pub rag_system_prompt: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum AiWorkspaceEvent {
     AcpAgentProbeDeliveryReady,
     AcpModelDiscoveryDeliveryReady,

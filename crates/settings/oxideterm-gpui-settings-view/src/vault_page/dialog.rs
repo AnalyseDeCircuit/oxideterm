@@ -95,7 +95,6 @@ impl Render for VaultPasswordDialog {
         let form = dialog_content(tokens)
             .w(px(460.0))
             .max_w(relative(0.92))
-            .shadow_lg()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(dialog_header(tokens).child(dialog_title(tokens, controls.i18n.t(mode.title()))))
             .child(body)

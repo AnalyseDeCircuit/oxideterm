@@ -11,7 +11,7 @@ impl<S: CoreSelectOwner> CoreSelectMenu<'_, S> {
         tab: SettingsTab,
         select: SettingsSelect,
         width: f32,
-    ) -> Option<gpui::Stateful<gpui::Div>> {
+    ) -> Option<oxideterm_gpui_ui::scroll::Scrollable<gpui::Div>> {
         let settings = self.settings;
         match (tab, select) {
             (SettingsTab::Network, SettingsSelect::NetworkProxyAuth) => {

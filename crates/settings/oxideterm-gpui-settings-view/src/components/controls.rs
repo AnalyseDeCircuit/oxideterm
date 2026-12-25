@@ -354,14 +354,17 @@ pub(crate) fn render_settings_select_control(
     dispatch: SettingsWindowDispatch,
 ) -> AnyElement {
     let open = dispatch.clone();
-    let trigger = trigger.when(!disabled, |trigger| {
-        trigger
-            .cursor_pointer()
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                open(SettingsWindowRequest::OpenSelect(select), window, cx);
-                cx.stop_propagation();
-            })
-    });
+    let trigger = trigger
+        .id(SharedString::from(format!("settings-select-{select:?}")))
+        .role(gpui::Role::ComboBox)
+        .when(!disabled, |trigger| {
+            trigger
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    open(SettingsWindowRequest::OpenSelect(select), window, cx);
+                    cx.stop_propagation();
+                })
+        });
     div()
         .relative()
         .min_w(px(0.0))
@@ -387,26 +390,41 @@ pub(crate) fn render_settings_text_field(
     dispatch: SettingsWindowDispatch,
 ) -> AnyElement {
     let target = frame.input;
+    let view = TextInputView {
+        value: frame.value,
+        placeholder: placeholder.clone(),
+        focused: frame.focused,
+        caret_visible: frame.caret_visible,
+        secret,
+        selected_all: false,
+        selected_range: frame.selected_range,
+        marked_text: frame.marked_text,
+    };
     let input = text_input_with_viewport_and_content_align(
         tokens,
         TextInputView {
-            value: frame.value,
-            placeholder,
-            focused: frame.focused,
-            caret_visible: frame.caret_visible,
-            secret,
-            selected_all: false,
-            selected_range: frame.selected_range,
-            marked_text: frame.marked_text,
+            value: view.value,
+            placeholder: view.placeholder.clone(),
+            focused: view.focused,
+            caret_visible: view.caret_visible,
+            secret: view.secret,
+            selected_all: view.selected_all,
+            selected_range: view.selected_range.clone(),
+            marked_text: view.marked_text,
         },
         align,
         &frame.viewport,
         frame.active_offset,
     );
     let down = dispatch.clone();
+    let styled_input = oxideterm_gpui_ui::text_input_a11y(
+        style(input).id(("settings-text-input", frame.anchor_id.0)),
+        placeholder,
+        &view,
+    );
     text_input_anchor_probe(
         frame.anchor_id,
-        style(input)
+        styled_input
             .cursor(CursorStyle::IBeam)
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 down(
@@ -510,7 +528,9 @@ impl SettingsComponents<'_> {
         set: fn(&mut PersistedSettings, bool),
         dispatch: SettingsWindowDispatch,
     ) -> AnyElement {
+        let on_a11y = dispatch.clone();
         oxideterm_gpui_ui::switch::switch(self.tokens, label_key.to_owned(), String::new(), value)
+            .aria_label(self.i18n.t(label_key))
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 dispatch(
                     SettingsWindowRequest::Edit(Box::new(move |settings| set(settings, !value))),
@@ -518,6 +538,13 @@ impl SettingsComponents<'_> {
                     cx,
                 );
                 cx.stop_propagation();
+            })
+            .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
+                on_a11y(
+                    SettingsWindowRequest::Edit(Box::new(move |settings| set(settings, !value))),
+                    window,
+                    cx,
+                );
             })
             .into_any_element()
     }

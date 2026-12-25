@@ -352,16 +352,6 @@ impl AiSkillsPage<'_> {
             String::new(),
             checked,
         )
-        .id(SharedString::from(format!(
-            "skill-enabled-{}",
-            path.display()
-        )))
-        .role(gpui::Role::CheckBox)
-        .aria_toggled(if checked {
-            gpui::Toggled::True
-        } else {
-            gpui::Toggled::False
-        })
         .focusable()
         .tab_stop(true)
         .focus_visible(|style| style.border_1().border_color(rgb(self.tokens.ui.accent)))

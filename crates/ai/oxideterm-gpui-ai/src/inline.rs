@@ -136,7 +136,9 @@ impl AiInlinePanelView {
                     .overflow_hidden()
                     .border_1()
                     .border_color(rgb(theme.border))
-                    .shadow_lg()
+                    .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
+                        &self.tokens,
+                    ))
                     .when(panel_loading, |panel| {
                         panel.child(
                             div()
@@ -285,7 +287,7 @@ impl AiInlinePanelView {
             .flex()
             .items_center()
             .gap(px(6.0))
-            .text_size(px(10.0))
+            .text_size(px(self.tokens.metrics.ui_text_2xs))
             .text_color(rgb(theme.text_muted))
             .when(!response_has_text && !loading && prompt_has_text, |hints| {
                 hints.when_some(frame.submit_label.clone(), |hints, key| {
@@ -605,7 +607,7 @@ fn inline_ai_keycap(tokens: &ThemeTokens, label: String) -> AnyElement {
         .bg(rgb(tokens.ui.bg_hover))
         .px(px(4.0))
         .py(px(1.0))
-        .text_size(px(9.0))
+        .text_size(px(tokens.metrics.ui_text_2xs))
         .child(label)
         .into_any_element()
 }

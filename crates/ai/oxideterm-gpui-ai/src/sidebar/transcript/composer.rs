@@ -7,9 +7,10 @@ impl AiAssistantSidebarView {
             .items_center()
             .gap(px(4.0))
             .child(self.views.model_trigger.clone())
-            .when_some(self.render_ai_reasoning_indicator(cx), |group, indicator| {
-                group.child(indicator)
-            });
+            .when_some(
+                self.render_ai_reasoning_indicator(cx),
+                |group, indicator| group.child(indicator),
+            );
         let trailing = div()
             .flex_none()
             .flex()
@@ -79,7 +80,7 @@ impl AiAssistantSidebarView {
                 .min_w_0()
                 .items_center()
                 .gap(px(4.0))
-                .text_size(px(9.0))
+                .text_size(px(self.tokens.metrics.ui_text_2xs))
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(rgb(self.tokens.ui.accent))
                 .child(Self::render_lucide_icon(
@@ -389,7 +390,7 @@ impl AiAssistantSidebarView {
                             .when_some(method.description, |column, description| {
                                 column.child(
                                     div()
-                                        .text_size(px(10.0))
+                                        .text_size(px(self.tokens.metrics.ui_text_2xs))
                                         .text_color(rgb(self.tokens.ui.text_muted))
                                         .child(description),
                                 )
@@ -397,7 +398,7 @@ impl AiAssistantSidebarView {
                             .when_some(setup_hint, |column, hint| {
                                 column.child(
                                     div()
-                                        .text_size(px(10.0))
+                                        .text_size(px(self.tokens.metrics.ui_text_2xs))
                                         .text_color(rgb(self.tokens.ui.text_muted))
                                         .child(hint),
                                 )
@@ -638,7 +639,7 @@ impl AiAssistantSidebarView {
                 .min_w_0()
                 .items_center()
                 .gap(px(4.0))
-                .text_size(px(10.0))
+                .text_size(px(self.tokens.metrics.ui_text_2xs))
                 .text_color(rgb(self.tokens.ui.text_muted))
                 .child(Self::render_lucide_icon(
                     LucideIcon::ListChecks,
@@ -665,7 +666,7 @@ impl AiAssistantSidebarView {
             .rounded(px(self.tokens.radii.md))
             .px(px(self.tokens.spacing.one))
             .py(px(self.tokens.spacing.one / 2.0))
-            .text_size(px(10.0))
+            .text_size(px(self.tokens.metrics.ui_text_2xs))
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(if open {
                 rgb(self.tokens.ui.text)

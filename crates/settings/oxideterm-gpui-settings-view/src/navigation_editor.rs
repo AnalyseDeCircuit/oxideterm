@@ -67,7 +67,9 @@ impl Render for SettingsNavigationDrag {
                 .bg(self.background)
                 .text_color(self.text)
                 .text_size(px(13.0))
-                .shadow_lg()
+                .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow_for_rgba(
+                    self.background,
+                ))
                 .child(self.label.clone()),
         )
     }
@@ -543,7 +545,6 @@ impl NavigationEditorBody<'_> {
                 .max_h(relative(0.90))
                 .flex()
                 .flex_col()
-                .shadow_lg()
                 .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
                     cx.stop_propagation();
                 })

@@ -132,7 +132,7 @@ impl AiBackgroundTaskView {
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(10.0))
+                            .text_size(px(self.tokens.metrics.ui_text_2xs))
                             .text_color(rgb(self.tokens.ui.text_muted))
                             .child(format!("{state_label} · {run_label}")),
                     )
@@ -183,7 +183,7 @@ impl AiBackgroundTaskView {
                 .bg(self.background)
                 .child(
                     div()
-                        .text_size(px(10.0))
+                        .text_size(px(self.tokens.metrics.ui_text_2xs))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(rgb(self.tokens.ui.text_muted))
                         .child(self.i18n.t("ai.background_tasks.title")),

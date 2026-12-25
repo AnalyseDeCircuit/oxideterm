@@ -352,7 +352,13 @@ impl<T: SettingsRouteOwner> Sidebar<'_, T> {
                 None => surface.into_any_element(),
             }
         });
+        let a11y_owner = owner.clone();
         nav_row(&frame.tokens, &frame.i18n, tab, active, selection_surface)
+            .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
+                let _ = a11y_owner.update(cx, |this, cx| {
+                    this.select_tab(tab, window, cx);
+                });
+            })
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 let _ = owner.update(cx, |this, cx| {
                     let active_tab = this.active_tab(cx);
@@ -535,9 +541,14 @@ pub(super) fn nav_row(
     tab: SettingsTab,
     active: bool,
     selection_surface: Option<AnyElement>,
-) -> gpui::Div {
+) -> gpui::Stateful<gpui::Div> {
     let theme = tokens.ui;
+    let label = i18n.t(tab.label_key());
     div()
+        .id(SharedString::from(format!("settings-nav-{}", tab.id())))
+        .role(gpui::Role::Tab)
+        .aria_label(label.clone())
+        .aria_selected(active)
         // Keep selection and hover surfaces stable when the settings
         // window has spare vertical space. Do not clip overflow on the row
         // itself: `nav_motion.render_vertical` slides `selection_surface`
@@ -576,11 +587,5 @@ pub(super) fn nav_row(
                 .flex_none()
                 .child(render_icon(tab_icon(tab), 18.0, rgb(theme.accent))),
         )
-        .child(
-            div()
-                .min_w(px(0.0))
-                .flex_1()
-                .truncate()
-                .child(i18n.t(tab.label_key())),
-        )
+        .child(div().min_w(px(0.0)).flex_1().truncate().child(label))
 }

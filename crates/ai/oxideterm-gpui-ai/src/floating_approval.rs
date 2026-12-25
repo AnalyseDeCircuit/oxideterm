@@ -520,7 +520,7 @@ impl Render for FloatingApprovalOverlay {
             .bg(rgb(theme.bg_elevated))
             .border_1()
             .border_color(rgb(theme.border))
-            .shadow_lg()
+            .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(&tokens))
             .text_size(px(tokens.metrics.ui_text_sm))
             .text_color(rgb(theme.text));
 

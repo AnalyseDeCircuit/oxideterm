@@ -579,7 +579,7 @@ impl NativeUpdateNotice<'_> {
             .rounded(px(tokens.radii.lg))
             .border_1()
             .border_color(border_color)
-            .shadow_lg()
+            .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(tokens))
             .child(
                 div()
                     .w_full()

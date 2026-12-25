@@ -244,7 +244,9 @@ impl AiAssistantSidebarView {
             .rounded(px(self.tokens.radii.md))
             .border_1()
             .border_color(rgb(self.tokens.ui.border))
-            .shadow_lg()
+            .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
+                &self.tokens,
+            ))
             // Keep rounded clipping on a shell separate from the inner scroll
             // owner; setting overflow-hidden on the scroll owner disables it.
             .overflow_hidden()
@@ -501,7 +503,7 @@ impl AiAssistantSidebarView {
                     )
                     .child(
                         div()
-                            .text_size(px(9.0))
+                            .text_size(px(self.tokens.metrics.ui_text_2xs))
                             .text_color(rgba((self.tokens.ui.text_muted << 8) | 0x66))
                             .child(meta),
                     ),
@@ -623,7 +625,9 @@ impl AiAssistantSidebarView {
             .rounded(px(self.tokens.radii.md))
             .border_1()
             .border_color(rgb(self.tokens.ui.border))
-            .shadow_lg()
+            .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
+                &self.tokens,
+            ))
             .child(self.render_ai_chat_menu_item(
                 LucideIcon::Archive,
                 self.i18n.t("ai.chat.archived_conversations"),
@@ -733,7 +737,9 @@ impl AiAssistantSidebarView {
             .rounded(px(self.tokens.radii.lg))
             .border_1()
             .border_color(rgb(self.tokens.ui.border))
-            .shadow_lg()
+            .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
+                &self.tokens,
+            ))
             // Safety mode dropdown follows the same menu wheel boundary as
             // Tauri DropdownMenuContent.
             .on_scroll(|_, _, cx| cx.stop_propagation())
@@ -906,7 +912,7 @@ impl AiAssistantSidebarView {
                     )
                     .child(
                         div()
-                            .text_size(px(10.0))
+                            .text_size(px(self.tokens.metrics.ui_text_2xs))
                             .line_height(px(15.0))
                             .text_color(rgb(self.tokens.ui.text_muted))
                             .child(self.render_display_text_with_role(
@@ -1061,7 +1067,7 @@ impl AiAssistantSidebarView {
                     .child(
                         div()
                             .mb(px(6.0))
-                            .text_size(px(10.0))
+                            .text_size(px(self.tokens.metrics.ui_text_2xs))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(self.tokens.ui.text_muted))
                             .child(self.render_display_text_with_role(
@@ -1101,7 +1107,7 @@ impl AiAssistantSidebarView {
                     .child(
                         div()
                             .mb(px(6.0))
-                            .text_size(px(10.0))
+                            .text_size(px(self.tokens.metrics.ui_text_2xs))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(self.tokens.ui.text_muted))
                             .child(self.render_display_text_with_role(
@@ -1153,7 +1159,7 @@ impl AiAssistantSidebarView {
                             .child(
                                 div()
                                     .mb(px(6.0))
-                                    .text_size(px(10.0))
+                                    .text_size(px(self.tokens.metrics.ui_text_2xs))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(self.tokens.ui.text_muted))
                                     .child(self.render_display_text_with_role(
@@ -1265,7 +1271,7 @@ impl AiAssistantSidebarView {
                                     div()
                                         .id("ai-context-popover-jump-summary")
                                         .flex_none()
-                                        .text_size(px(10.0))
+                                        .text_size(px(self.tokens.metrics.ui_text_2xs))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(rgb(self.tokens.ui.accent))
                                         .cursor_pointer()
@@ -1618,7 +1624,9 @@ impl AiAssistantSidebarView {
             .rounded(px(self.tokens.radii.lg))
             .border_1()
             .border_color(rgb(self.tokens.ui.border))
-            .shadow_lg()
+            .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
+                &self.tokens,
+            ))
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .py(px(self.tokens.spacing.one))
             .child(
@@ -1689,7 +1697,7 @@ impl AiAssistantSidebarView {
                     .px(px(self.tokens.spacing.three))
                     .pt(px(self.tokens.spacing.two))
                     .pb(px(self.tokens.spacing.one))
-                    .text_size(px(9.0))
+                    .text_size(px(self.tokens.metrics.ui_text_2xs))
                     .text_color(rgb(self.tokens.ui.text_muted))
                     .child(self.i18n.t("ai.reasoning.custom_model_hint")),
             )

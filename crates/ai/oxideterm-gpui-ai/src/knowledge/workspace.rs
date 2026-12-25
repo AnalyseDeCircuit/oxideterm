@@ -1087,6 +1087,7 @@ impl KnowledgeWorkspaceView {
         let documents = navigator_snapshot.documents;
         let navigator_query = self.state.read(cx).navigator_query.clone();
         let filtered_documents = documents;
+        let navigator_loading = !navigator_snapshot.loaded;
         let navigator_error = if let Some(error) = self.state.read(cx).metadata_error.clone() {
             Some(error)
         } else if let Some(error) = self.status(cx).error {
@@ -1094,7 +1095,7 @@ impl KnowledgeWorkspaceView {
         } else if navigator_snapshot.error.is_some() {
             Some(labels.navigator_load_failed.clone())
         } else {
-            (!navigator_snapshot.loaded).then(|| labels.loading.clone())
+            None
         };
         let (editor, loading, error, pending_switch, pending_close, pending_app_quit) = {
             let knowledge = self.state.read(cx);
@@ -1235,9 +1236,22 @@ impl KnowledgeWorkspaceView {
             })
             .child(navigator_toolbar)
             .child(navigator_search)
-            .when_some(navigator_error, |navigator, error| {
-                navigator.child(self.knowledge_error_row(&error))
+            .when_some(navigator_error.as_deref(), |navigator, error| {
+                navigator.child(self.knowledge_error_row(error))
             })
+            .when(
+                navigator_loading && navigator_error.is_none(),
+                |navigator| {
+                    navigator.child(
+                        div()
+                            .px(px(10.0))
+                            .py(px(6.0))
+                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                            .text_color(rgb(self.tokens.ui.text_muted))
+                            .child(labels.loading.clone()),
+                    )
+                },
+            )
             .child(documents_section)
             .relative()
             .when(!narrow_layout, |navigator| {

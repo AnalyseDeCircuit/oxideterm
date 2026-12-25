@@ -1,6 +1,6 @@
 use super::*;
 
-use gpui::{Div, Stateful};
+use gpui::Div;
 use oxideterm_ai::{AI_PROVIDER_TEMPLATES, McpAuthHeaderMode, McpTransport, agent::AgentModel};
 use oxideterm_settings::{IdeAgentMode, PluginMarketplaceSort};
 use oxideterm_settings_model::ai_provider_views;
@@ -26,7 +26,7 @@ impl SettingsSelectMenu<'_> {
         &self,
         select: SettingsSelect,
         width: f32,
-    ) -> Option<Stateful<Div>> {
+    ) -> Option<oxideterm_gpui_ui::scroll::Scrollable<Div>> {
         let settings = self.settings;
         match select {
             SettingsSelect::PluginMarketplaceSort => Some(
@@ -256,9 +256,9 @@ impl SettingsSelectMenu<'_> {
 
     fn external_options(
         &self,
-        mut popup: Stateful<Div>,
+        mut popup: oxideterm_gpui_ui::scroll::Scrollable<Div>,
         options: impl IntoIterator<Item = (String, bool, ExternalSelect)>,
-    ) -> Stateful<Div> {
+    ) -> oxideterm_gpui_ui::scroll::Scrollable<Div> {
         for (label, selected, request) in options {
             popup = popup.child(select_option_action(
                 select_option(self.tokens, label, selected),

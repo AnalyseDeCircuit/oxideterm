@@ -292,7 +292,7 @@ impl AiModelPickerView {
                     .mt(px(self.display().tokens.spacing.one))
                     .px(px(self.display().tokens.spacing.two))
                     .py(px(self.display().tokens.spacing.one))
-                    .text_size(px(10.0))
+                    .text_size(px(self.display().tokens.metrics.ui_text_2xs))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(self.display().tokens.ui.text_muted))
                     .child(self.display().i18n.t("ai.model_selector.session_mode")),
@@ -345,7 +345,7 @@ impl AiModelPickerView {
                     .mt(px(self.display().tokens.spacing.one))
                     .px(px(self.display().tokens.spacing.two))
                     .py(px(self.display().tokens.spacing.one))
-                    .text_size(px(10.0))
+                    .text_size(px(self.display().tokens.metrics.ui_text_2xs))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(self.display().tokens.ui.text_muted))
                     .child(config_option.name.clone()),

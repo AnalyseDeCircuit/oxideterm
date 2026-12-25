@@ -142,7 +142,7 @@ impl AiAssistantSidebarView {
                                 .px(px(6.0))
                                 .py(px(2.0))
                                 .rounded(px(self.tokens.radii.sm))
-                                .text_size(px(10.0))
+                                .text_size(px(self.tokens.metrics.ui_text_2xs))
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(rgb(accent))
                                 .cursor_pointer()

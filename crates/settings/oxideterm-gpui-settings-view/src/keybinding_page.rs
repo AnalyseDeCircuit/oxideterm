@@ -506,7 +506,7 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
         ])
     }
 
-    fn terminal_priority_switch(&self, definition: &ActionDefinition) -> Div {
+    fn terminal_priority_switch(&self, definition: &ActionDefinition) -> gpui::Stateful<Div> {
         let id = definition.id.to_string();
         let checked = self.settings.keybindings.terminal_actions.contains(&id);
         let edit = self.edit.clone();

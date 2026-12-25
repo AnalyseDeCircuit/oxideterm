@@ -334,7 +334,7 @@ impl AiAssistantSidebarView {
                                             .font_family(SharedString::from(
                                                 self.tokens.metrics.font_family,
                                             ))
-                                            .text_size(px(10.0))
+                                            .text_size(px(self.tokens.metrics.ui_text_2xs))
                                             .text_color(rgb(self.tokens.ui.success))
                                             .child(delta),
                                     )
@@ -425,7 +425,7 @@ impl AiAssistantSidebarView {
                         .border_1()
                         .border_color(rgba((self.tokens.ui.accent << 8) | 0x33))
                         .bg(rgba((self.tokens.ui.accent << 8) | 0x12))
-                        .text_size(px(10.0))
+                        .text_size(px(self.tokens.metrics.ui_text_2xs))
                         .text_color(rgb(self.tokens.ui.accent))
                         .child(Self::render_lucide_icon(
                             LucideIcon::MessageSquare,
@@ -642,7 +642,7 @@ impl AiAssistantSidebarView {
                         .border_1()
                         .border_color(rgba((self.tokens.ui.accent << 8) | 0x33))
                         .bg(rgba((self.tokens.ui.accent << 8) | 0x12))
-                        .text_size(px(10.0))
+                        .text_size(px(self.tokens.metrics.ui_text_2xs))
                         .text_color(rgb(self.tokens.ui.accent))
                         .child(Self::render_lucide_icon(
                             LucideIcon::Archive,
@@ -668,7 +668,7 @@ impl AiAssistantSidebarView {
                         .border_1()
                         .border_color(rgba((self.tokens.ui.border << 8) | 0x4d))
                         .bg(rgb(self.tokens.ui.bg_sunken))
-                        .text_size(px(10.0))
+                        .text_size(px(self.tokens.metrics.ui_text_2xs))
                         .text_color(rgb(self.tokens.ui.text_muted))
                         .child(Self::render_lucide_icon(
                             LucideIcon::Scissors,
@@ -735,7 +735,7 @@ impl AiAssistantSidebarView {
                         div()
                             .min_w(px(28.0))
                             .text_align(gpui::TextAlign::Center)
-                            .text_size(px(10.0))
+                            .text_size(px(self.tokens.metrics.ui_text_2xs))
                             .text_color(rgba((self.tokens.ui.text_muted << 8) | 0x80))
                             .child(self.render_display_text_with_role_and_alpha(
                                 SelectableTextRole::PlainDocument,
@@ -2114,7 +2114,7 @@ impl AiAssistantSidebarView {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_size(px(10.0))
+                        .text_size(px(self.tokens.metrics.ui_text_2xs))
                         .text_color(rgba((self.tokens.ui.text_muted << 8) | 0xcc))
                         .child(self.i18n.t("ai.tool_use.recoverable_error")),
                     ai_tool_approval_button(
@@ -2160,7 +2160,7 @@ impl AiAssistantSidebarView {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(10.0))
+                            .text_size(px(self.tokens.metrics.ui_text_2xs))
                             .text_color(rgba((self.tokens.ui.text_muted << 8) | 0xcc))
                             .child(self.i18n.t(if wait_expired {
                                 "settings_view.ai.wait_expired"
@@ -2275,7 +2275,7 @@ impl AiAssistantSidebarView {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(10.0))
+                            .text_size(px(self.tokens.metrics.ui_text_2xs))
                             .text_color(rgba((self.tokens.ui.text_muted << 8) | 0xcc))
                             .child(self.i18n.t("ai.tool_use.approval_required")),
                         option_buttons,
@@ -2311,7 +2311,7 @@ impl AiAssistantSidebarView {
                         .py(px(self.tokens.spacing.two))
                         .child(
                             div()
-                                .text_size(px(10.0))
+                                .text_size(px(self.tokens.metrics.ui_text_2xs))
                                 .text_color(rgba((self.tokens.ui.text_muted << 8) | 0xcc))
                                 .child(self.i18n.t("ai.tool_use.choose_target")),
                         )
@@ -2375,7 +2375,7 @@ impl AiAssistantSidebarView {
                                     .when(!kind.is_empty(), |row| {
                                         row.child(
                                             div()
-                                                .text_size(px(9.0))
+                                                .text_size(px(self.tokens.metrics.ui_text_2xs))
                                                 .text_color(rgba(
                                                     (self.tokens.ui.text_muted << 8) | 0x99,
                                                 ))
@@ -2698,12 +2698,7 @@ impl AiAssistantSidebarView {
             );
 
         if active && !options.is_empty() {
-            let mut list = div()
-                .w_full()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(6.0));
+            let mut list = div().w_full().min_w_0().flex().flex_col().gap(px(6.0));
             for (index, option) in options.into_iter().enumerate() {
                 let answer_value = option.to_owned();
                 let call_id = id.to_owned();
@@ -2736,7 +2731,7 @@ impl AiAssistantSidebarView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(px(10.0))
+                            .text_size(px(self.tokens.metrics.ui_text_2xs))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(ui.accent))
                             .child((index + 1).to_string()),
@@ -2874,21 +2869,9 @@ impl AiAssistantSidebarView {
                     for (option_index, option) in question.options.iter().enumerate() {
                         let selected = selections[question_index].contains(&option.id);
                         let call_id = id.to_owned();
-                        body = body.child(self.agent_control(
-                            format!(
-                                "cursor-choice-{generation}-{id}-{question_index}-{option_index}"
-                            ),
-                            option.label.clone(),
-                            checkbox(
-                                &self.tokens,
-                                format!(
-                                    "cursor-choice-{generation}-{id}-{question_index}-{}",
-                                    option.id
-                                ),
-                                option.label.clone(),
-                                selected,
-                            ),
-                            move |this, _, cx| {
+                        let toggle_view = cx.entity().clone();
+                        let toggle_action = std::rc::Rc::new(
+                            move |this: &mut AiAssistantSidebarView, cx: &mut Context<AiAssistantSidebarView>| {
                                 this.state.update(cx, |ai, _| {
                                     ai.select_cursor_option(
                                         generation,
@@ -2899,8 +2882,44 @@ impl AiAssistantSidebarView {
                                 });
                                 cx.notify();
                             },
-                            cx,
-                        ));
+                        );
+                        let on_click = toggle_action.clone();
+                        let on_key = toggle_action.clone();
+                        let focus_ring = oxideterm_gpui_ui::tauri_focus_visible_ring(&self.tokens);
+                        body = body.child(
+                            checkbox(
+                                &self.tokens,
+                                format!(
+                                    "cursor-choice-{generation}-{id}-{question_index}-{}",
+                                    option.id
+                                ),
+                                option.label.clone(),
+                                selected,
+                            )
+                            .focusable()
+                            .tab_stop(true)
+                            .focus_visible(move |style| style.shadow(focus_ring))
+                            .on_click(cx.listener(move |this, _event, _window, cx| {
+                                on_click(this, cx);
+                                cx.stop_propagation();
+                            }))
+                            .on_key_down(cx.listener(
+                                move |this, event: &gpui::KeyDownEvent, _window, cx| {
+                                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                                        on_key(this, cx);
+                                        cx.stop_propagation();
+                                    }
+                                },
+                            ))
+                            .on_a11y_action(
+                                gpui::AccessibleAction::Click,
+                                move |_, _, cx| {
+                                    toggle_view.update(cx, |this, cx| {
+                                        toggle_action(this, cx);
+                                    });
+                                },
+                            ),
+                        );
                     }
                 }
             }
@@ -3162,17 +3181,22 @@ fn ai_runtime_recovery_message_key(code: &str) -> Option<&'static str> {
         "agent_direction_changed" => Some("settings_view.ai.replanning"),
         "dependency_failed" => Some("settings_view.ai.dependency_failed"),
         "agent_wait_paused" => Some("settings_view.ai.stop_waiting"),
-        "command_outcome_unknown" | "terminal_command_not_found" => Some("ai.tool_use.recovery.unknown"),
+        "command_outcome_unknown" | "terminal_command_not_found" => {
+            Some("ai.tool_use.recovery.unknown")
+        }
         "terminal_command_pending" => Some("ai.tool_use.recovery.pending"),
-        "terminal_wait_timeout" | "terminal_command_wait_timeout" => Some("ai.tool_use.recovery.timeout"),
+        "terminal_wait_timeout" | "terminal_command_wait_timeout" => {
+            Some("ai.tool_use.recovery.timeout")
+        }
         "terminal_taken_over" => Some("ai.tool_use.recovery.taken_over"),
         "terminal_not_ready" => Some("ai.tool_use.recovery.not_ready"),
         "agent_no_progress" => Some("ai.tool_use.recovery.stalled"),
         "tool_budget_limit" => Some("settings_view.ai.tool_round_limit"),
         "runtime_handle_missing" | "runtime_handle_expired" => Some("ai.tool_use.recovery.handle"),
         "runtime_capability_unavailable" => Some("ai.tool_use.recovery.capability"),
-        "runtime_owner_closed"
-        | "runtime_owner_replaced" => Some("ai.tool_use.recovery.stale_target"),
+        "runtime_owner_closed" | "runtime_owner_replaced" => {
+            Some("ai.tool_use.recovery.stale_target")
+        }
         "runtime_state_changed_after_approval" => {
             Some("ai.tool_use.recovery.state_changed_after_approval")
         }
@@ -3188,8 +3212,11 @@ fn ai_runtime_recovery_message_key(code: &str) -> Option<&'static str> {
 
 fn ai_runtime_recovery_action(code: &str) -> Option<(&'static str, &'static str)> {
     match code {
-        "terminal_command_pending" | "terminal_wait_timeout" | "terminal_command_wait_timeout"
-        | "command_outcome_unknown" | "terminal_command_not_found" => Some((
+        "terminal_command_pending"
+        | "terminal_wait_timeout"
+        | "terminal_command_wait_timeout"
+        | "command_outcome_unknown"
+        | "terminal_command_not_found" => Some((
             "ai.tool_use.recovery.check",
             "ai.tool_use.recovery.check_prompt",
         )),

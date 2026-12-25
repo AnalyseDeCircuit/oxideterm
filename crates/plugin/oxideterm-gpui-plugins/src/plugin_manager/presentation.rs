@@ -132,7 +132,7 @@ impl ManagerStyle<'_> {
             .flex_none()
             .rounded(px(self.tokens.radii.md))
             .border_1()
-            .border_color(rgb(theme.border))
+            .border_color(rgb(if disabled { theme.border } else { theme.accent }))
             .bg(rgb(if disabled {
                 theme.bg_card
             } else {
@@ -145,19 +145,29 @@ impl ManagerStyle<'_> {
             .gap(px(6.0))
             .whitespace_nowrap()
             .text_size(px(self.tokens.metrics.ui_text_xs))
-            .text_color(rgb(if disabled { theme.text_muted } else { theme.bg }))
+            .text_color(rgb(if disabled {
+                theme.text_muted
+            } else {
+                theme.accent_text
+            }))
             .cursor(if disabled {
-                CursorStyle::Arrow
+                CursorStyle::OperationNotAllowed
             } else {
                 CursorStyle::PointingHand
             })
             .when(!disabled, |button| {
-                button.on_mouse_down(MouseButton::Left, listener)
+                button
+                    .hover(move |style| style.bg(rgb(theme.accent_hover)))
+                    .on_mouse_down(MouseButton::Left, listener)
             })
             .child(Self::render_lucide_icon(
                 icon,
                 13.0,
-                rgb(if disabled { theme.text_muted } else { theme.bg }),
+                rgb(if disabled {
+                    theme.text_muted
+                } else {
+                    theme.accent_text
+                }),
             ))
             .child(label)
             .into_any_element()
@@ -229,7 +239,10 @@ impl ManagerStyle<'_> {
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
-                    .child(self.plugin_page().detail("ID", manifest.id.clone()))
+                    .child(
+                        self.plugin_page()
+                            .detail(self.i18n.t("plugin.create_plugin_id"), manifest.id.clone()),
+                    )
                     .child(
                         self.plugin_page()
                             .detail(self.i18n.t("plugin.detail_entry"), main_entry),

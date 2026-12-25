@@ -10,7 +10,7 @@ impl SettingsSelectMenu<'_> {
         open_select: SettingsSelect,
         width: f32,
         cx: &App,
-    ) -> Option<gpui::Stateful<gpui::Div>> {
+    ) -> Option<oxideterm_gpui_ui::scroll::Scrollable<gpui::Div>> {
         match open_select {
             SettingsSelect::TerminalTriggerMatchMode => {
                 let draft = self

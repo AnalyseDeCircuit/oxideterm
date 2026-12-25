@@ -1,7 +1,7 @@
 use gpui::{AnyElement, MouseButton, div, prelude::*, px};
 use oxideterm_gpui_ui::{
     select::{SelectAnchorId, select_anchor_probe},
-    slider::{SliderView, slider},
+    slider::SliderView,
 };
 use oxideterm_settings::{MAX_WINDOW_OPACITY, MIN_WINDOW_OPACITY};
 use oxideterm_theme::ThemeTokens;
@@ -23,18 +23,22 @@ pub fn render_appearance_slider(
     let down = dispatch.clone();
     let up = dispatch.clone();
     let motion = dispatch.clone();
+    let step = ((f64::from(max) - f64::from(min)) / 100.0).max(0.01);
     div()
         .w(px(tokens.metrics.settings_slider_width))
         .child(select_anchor_probe(
             anchor,
-            slider(
+            oxideterm_gpui_ui::slider::slider_with_a11y(
                 tokens,
+                gpui::SharedString::from(format!("settings-slider-{id:?}")),
+                format!("{id:?}"),
                 SliderView {
                     min,
                     max,
                     value,
                     disabled: false,
                 },
+                step,
             )
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {

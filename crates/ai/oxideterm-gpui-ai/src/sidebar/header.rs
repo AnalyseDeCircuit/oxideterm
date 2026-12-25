@@ -126,7 +126,7 @@ impl Render for AiChatHeaderView {
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(10.0))
+                            .text_size(px(tokens.metrics.ui_text_2xs))
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(rgb(tokens.ui.text_muted))
                             .child(label(
