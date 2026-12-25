@@ -69,6 +69,7 @@ corresponding GitHub Release.
 - **Shared scrollback, incremental snapshots & sparse damage**: Reads packed history directly with retained Unicode width hints, shares wrapped scrollback segments with accumulated reflow summaries, and batches short Unicode runs alongside batched SGR writes, colored scrollback handoff, skipped redundant erases, and row-indexed Kitty placeholder tracking. Snapshots share unchanged rows, precompute column signatures, reuse logical line mappings, carry sparse cell-level edits across updates, and defer redraws while the session mutex is busy.
 - **Cached frame rows, links & GPUI glyph replay**: Terminal views cache links per logical line (skipping unnecessary URL scans), share link and semantic highlight mappings, patch only dirty rows in cached frames, reuse row hints, shaped text runs, and background layers, and snap smooth-scroll offsets to device pixels across fractional display scales so text stays crisp during scrolling. GPUI scene replay now reuses sorted glyph instances for eligible static batches without allocating an extra texture.
 - **Keyboard mode stack & scroll-margin fixes**: Fixed Kitty keyboard mode eviction so overflowing entries no longer touch the window title stack, and validated DECSTBM scroll margins before clipping to the last row.
+- **2.6.0 terminal parser throughput benchmark (16 MiB fixture, 1 warm-up + 3 measured runs, median)**: `plain` 324.6 MiB/s (49.3 ms), `long-csi` 307.9 MiB/s (52.0 ms), `ansi` 288.6 MiB/s (55.4 ms), and `unicode` 142.6 MiB/s (112.2 ms).
 
 #### 🤖 OxideSens AI and MCP
 
