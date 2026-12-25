@@ -122,7 +122,6 @@ zstd = "0.13"
 
 [build-dependencies]
 embed-resource.workspace = true
-zstd = "0.13"
 
 [dev-dependencies]
 rand10.workspace = true

@@ -3,13 +3,32 @@
 Scripts are grouped by responsibility:
 
 - `automation/`: maintenance routing, safety policy, and shadow-analysis tools;
-- `build/`: local artifact builders for the CLI and remote agent;
+- `build/`: local artifact builders for the CLI, remote agent and bundled fonts;
 - `ci/`: shared CI environment setup;
 - `quality/`: repository and vendored-source audits;
 - `release/`: versioning, legal notices, packaging, and package verification;
 - `tests/`: unit tests for repository automation.
 
 Run scripts from the repository root unless a script documents otherwise.
+
+## Updating Maple Mono
+
+Only font maintainers need the `zstd` CLI (1.5.7 for the current frames).
+The original [Maple Mono](https://github.com/subframe7536/maple-font) subsets
+are pinned in OxideTerm commit `731db1273f8587eeae86ede6cedf9c8d36820806`
+under `crates/oxideterm-gpui-app/resources/fonts/MapleMono/`.
+
+Place the four `MapleMono-NF-CN-Subset-{Regular,Bold,Italic,BoldItalic}.ttf`
+files in a directory outside the checkout, then run:
+
+```bash
+python3 scripts/build/update_maple_fonts.py /path/to/subsets
+```
+
+Review `SHA256SUMS` against the original TTFs, not the compressed files.
+Commit the four independent `.ttf.zst` frames and `SHA256SUMS` together.
+When changing the source fonts, update the source reference above and check
+the accompanying SIL OFL license. Normal builds need neither the TTFs nor the CLI.
 
 ## Screenshot capture & framing
 

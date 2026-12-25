@@ -169,7 +169,7 @@ def crate_table(crates: list[CrateNotice]) -> str:
 
 
 def bundled_asset_notices(cwd: Path) -> list[BundledAssetNotice]:
-    # The native app embeds decompressed terminal font subsets. Keep asset
+    # The native app embeds raw and precompressed terminal font subsets. Keep asset
     # notices here so binary distributions do not omit their attribution.
     fonts_dir = cwd / "crates" / "app" / "oxideterm-gpui-app" / "resources" / "fonts"
     candidates = [
@@ -201,7 +201,9 @@ def bundled_asset_notices(cwd: Path) -> list[BundledAssetNotice]:
                 name=name,
                 license_name=license_name,
                 license_file=license_file.relative_to(cwd).as_posix(),
-                file_count=len(list(asset_dir.glob("*.ttf"))),
+                file_count=sum(
+                    path.name.endswith((".ttf", ".ttf.zst")) for path in asset_dir.iterdir()
+                ),
             )
         )
     return notices
