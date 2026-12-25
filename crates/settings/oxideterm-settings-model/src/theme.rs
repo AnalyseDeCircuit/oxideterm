@@ -1305,7 +1305,7 @@ mod tests {
         }
         let tokens = theme_tokens_from_settings(&settings);
         assert_eq!(tokens.ui.bg, 0xffffff);
-        assert_eq!(tokens.metrics.window_vibrancy_tint_alpha, 0.72);
+        assert_eq!(tokens.metrics.window_vibrancy_tint_alpha, 0.82);
         assert_eq!(tokens.metrics.terminal_vibrancy_alpha, 0.94);
 
         settings.terminal.background_surface_opacity = Some(0.80);

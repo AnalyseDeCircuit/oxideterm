@@ -450,6 +450,8 @@ pub fn ai_model_selector_footer(
     icon: impl IntoElement,
     label: impl Into<String>,
 ) -> Div {
+    let child_radius =
+        crate::modal::rounded_shell_child_radius((tokens.radii.lg - tokens.spacing.one).max(0.0));
     div()
         .border_t_1()
         .border_color(bg_alpha(
@@ -457,14 +459,16 @@ pub fn ai_model_selector_footer(
             tokens.ui.border,
             MODEL_SELECTOR_FOOTER_BORDER_ALPHA,
         ))
+        .p(px(tokens.spacing.one))
         .child(
             div()
                 .w_full()
+                .h(px(26.0))
                 .flex()
                 .items_center()
                 .gap(px(tokens.spacing.two))
-                .px(px(tokens.spacing.three))
-                .py(px(tokens.spacing.two))
+                .px(px(tokens.spacing.two))
+                .rounded(px(child_radius))
                 .text_size(px(ai_text_xs(tokens)))
                 .text_color(rgb(tokens.ui.text_muted))
                 .cursor_pointer()
@@ -473,9 +477,84 @@ pub fn ai_model_selector_footer(
                         .bg(rgb(tokens.ui.bg_hover))
                         .text_color(rgb(tokens.ui.text))
                 })
-                .child(div().size(px(MODEL_SELECTOR_SEARCH_ICON_SIZE)).child(icon))
-                .child(label.into()),
+                .child(
+                    div()
+                        .flex_none()
+                        .size(px(MODEL_SELECTOR_SEARCH_ICON_SIZE))
+                        .child(icon),
+                )
+                .child(div().min_w_0().flex_1().truncate().child(label.into())),
         )
+}
+
+pub fn ai_model_selector_footer_primary(
+    tokens: &ThemeTokens,
+    icon: impl IntoElement,
+    label: impl Into<String>,
+) -> Div {
+    let child_radius =
+        crate::modal::rounded_shell_child_radius((tokens.radii.lg - tokens.spacing.one).max(0.0));
+    div()
+        .min_w_0()
+        .flex_1()
+        .h(px(26.0))
+        .flex()
+        .items_center()
+        .gap(px(tokens.spacing.two))
+        .px(px(tokens.spacing.two))
+        .rounded(px(child_radius))
+        .text_size(px(ai_text_xs(tokens)))
+        .text_color(rgb(tokens.ui.text_muted))
+        .cursor_pointer()
+        .hover(|style| {
+            style
+                .bg(rgb(tokens.ui.bg_hover))
+                .text_color(rgb(tokens.ui.text))
+        })
+        .child(
+            div()
+                .flex_none()
+                .size(px(MODEL_SELECTOR_SEARCH_ICON_SIZE))
+                .child(icon),
+        )
+        .child(div().min_w_0().flex_1().truncate().child(label.into()))
+}
+
+/// Single-row inset footer bar so hover fills stay concentric inside the
+/// rounded popover shell instead of bleeding square corners over the border.
+pub fn ai_model_selector_footer_bar(
+    tokens: &ThemeTokens,
+    primary: impl IntoElement,
+    trailing_actions: Vec<AnyElement>,
+) -> Div {
+    div()
+        .w_full()
+        .border_t_1()
+        .border_color(bg_alpha(
+            tokens,
+            tokens.ui.border,
+            MODEL_SELECTOR_FOOTER_BORDER_ALPHA,
+        ))
+        .p(px(tokens.spacing.one))
+        .flex()
+        .items_center()
+        .gap(px(tokens.spacing.one))
+        .child(primary)
+        .when(!trailing_actions.is_empty(), |bar| {
+            bar.child(div().flex_none().w(px(1.0)).h(px(14.0)).bg(bg_alpha(
+                tokens,
+                tokens.ui.border,
+                MODEL_SELECTOR_FOOTER_BORDER_ALPHA,
+            )))
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.0))
+                    .children(trailing_actions),
+            )
+        })
 }
 
 fn ai_model_selector_active_model_chip(tokens: &ThemeTokens, label: impl Into<String>) -> Div {

@@ -170,7 +170,7 @@ suppaftp = { path = "crates/vendor/suppaftp" }
 edition = "2024"
 license = "GPL-3.0-only"
 publish = false
-version = "2.5.7"
+version = "2.6.0"
 
 [workspace.dependencies]
 # Local packages. Opt into defaults at the call site for dependencies shared
@@ -557,6 +557,7 @@ oxideterm-terminal-model = { opt-level = 3 }
 oxideterm-terminal-unicode = { opt-level = 3 }
 oxideterm-terminal-encoding = { opt-level = 3 }
 oxideterm-terminal-graphics = { opt-level = 3 }
+oxideterm-terminal-semantic = { opt-level = 3 }
 oxideterm-terminal-triggers = { opt-level = 3 }
 oxideterm-gpui-terminal-view = { opt-level = 3 }
 oxideterm-gpui-terminal = { opt-level = 3 }
@@ -567,6 +568,7 @@ aho-corasick = { opt-level = 3 }
 unicode-width = { opt-level = 3 }
 unicode-segmentation = { opt-level = 3 }
 simdutf8 = { opt-level = 3 }
+encoding_rs = { opt-level = 3 }
 icy_sixel = { opt-level = 3 }
 
 # GPUI rendering, layout solver, text shaping, and vector rasterization
@@ -583,6 +585,9 @@ harfrust = { opt-level = 3 }
 cosmic-text = { opt-level = 3 }
 etagere = { opt-level = 3 }
 pathfinder_geometry = { opt-level = 3 }
+pathfinder_simd = { opt-level = 3 }
+ttf-parser = { opt-level = 3 }
+usvg = { opt-level = 3 }
 resvg = { opt-level = 3 }
 tiny-skia = { opt-level = 3 }
 
@@ -606,6 +611,8 @@ russh-sftp = { opt-level = 3 }
 russh-cryptovec = { opt-level = 3 }
 oxideterm-sftp = { opt-level = 3 }
 oxideterm-trzsz = { opt-level = 3 }
+oxideterm-et-engine = { opt-level = 3 }
+oxideterm-modem-transfer = { opt-level = 3 }
 fernomade-crypto = { opt-level = 3 }
 fernomade-state = { opt-level = 3 }
 fernomade-predict = { opt-level = 3 }
@@ -616,6 +623,8 @@ zlib-rs = { opt-level = 3 }
 crc32fast = { opt-level = 3 }
 simd-adler32 = { opt-level = 3 }
 zstd = { opt-level = 3 }
+zstd-safe = { opt-level = 3 }
+zstd-sys = { opt-level = 3 }
 aes = { opt-level = 3 }
 aes-gcm = { opt-level = 3 }
 chacha20 = { opt-level = 3 }

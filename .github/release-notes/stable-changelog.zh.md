@@ -32,7 +32,9 @@
 
 #### 🔐 SSH 与 FTP
 
-- **SSH 有序登录步骤**：新建或编辑已保存的 SSH 连接时，打开「登录动作 (Expect / Send)」即可编排最多 32 个步骤，支持字面文本或正则等待提示，发送非敏感文本或引用凭据并可选追加回车。主机工具、端口转发探测与 IDE Shell 新开通道时同样会自动执行已配置的登录动作（仅在单条 SSH 传输内共享环境与通道选择，需要凭据的步骤保持授权门控，探测诊断自动脱敏登录回显，并在共享 IDE 保存时保留文件属主）。（[#993](https://github.com/AnalyseDeCircuit/oxideterm/issues/993)、PR [#1025](https://github.com/AnalyseDeCircuit/oxideterm/pull/1025)）
+- **SSH 有序登录步骤**：新建或编辑已保存的 SSH 连接时，打开「登录动作 (Expect / Send)」即可在清晰的分组卡片界面中编排最多 32 个步骤（支持行内上下排序、删除及「文本 / 凭据」分段切换），按字面文本或正则等待提示，发送非敏感文本或引用凭据并可选追加回车。主机工具、端口转发探测与 IDE Shell 新开通道时同样会自动执行已配置的登录动作（仅在单条 SSH 传输内共享环境与通道选择，需要凭据的步骤保持授权门控，探测诊断自动脱敏登录回显，并在共享 IDE 保存时保留文件属主）。（[#993](https://github.com/AnalyseDeCircuit/oxideterm/issues/993)、PR [#1025](https://github.com/AnalyseDeCircuit/oxideterm/pull/1025)）
+- **按连接关闭远端环境探测**：SSH 连接配置新增开关，可在受限或非标准主机上按需禁用自动远端环境探测。（PR [#1023](https://github.com/AnalyseDeCircuit/oxideterm/pull/1023)）
+- **从 OpenSSH 配置探测 `sftp-server`**：SFTP 提权现在会自动解析 `sshd_config` 中的 `Subsystem sftp` 配置，以兼容非标准路径的 `sftp-server`。（PR [#1021](https://github.com/AnalyseDeCircuit/oxideterm/pull/1021)）
 - **相同提示区分与本机隔离**：在 SSH 认证完成、交互终端就绪后开始匹配，兼容跨包到达的提示，每步发送后仅匹配新输出，确保连续多个 `Password:` 提示可分配不同凭据。仅可选用当前连接已启用的密码型提权凭据，且登录动作仅保存在本机。（[#924](https://github.com/AnalyseDeCircuit/oxideterm/issues/924)）
 - **随时接管与超时保护**：终端顶部显示当前步骤，每步默认超时 30 秒（可调 1–300 秒）。手动输入、取消、超时或断开连接都会立即停止后续步骤；原有的「连接后执行」命令仅在全部步骤完成后运行。
 - **macOS X11 转发**：启用 X11 转发的 SSH 连接现在按需在后台启动 XQuartz，避免额外弹出 `xterm` 窗口。若 XQuartz 启动失败，仍可正常使用 SSH 终端。
@@ -70,7 +72,7 @@
 #### 🤖 OxideSens AI 与 MCP
 
 - **AI 提供商加密自定义请求头**：所有 HTTP AI 提供商均支持配置自定义请求头，内置 RFC 9110 校验并拦截传输层及内置鉴权/协议头。设置文件只记录名称，请求头值在界面中始终掩码显示且不回显明文，加密保存在本地独立钥匙串（`com.oxideterm.ai.headers`）；全面接入对话、Responses、向量嵌入、模型拉取与在线探测，并在子代理切换提供商时严格清空隔离。（[#1016](https://github.com/AnalyseDeCircuit/oxideterm/issues/1016)）
-- **更稳健的多轮任务执行**：连接或终端引用过期时可自动找回原目标并重新核对权限，避免跨目标复用旧授权。等待终端命令时，在确认上一条命令退出或提示符返回前不抢发后续命令，超时报错不泄露终端原文，连续无进展自动暂停并明确区分手动接管、工具后回复中断与对话保存失败。同步将 AI 侧栏过小的硬编码字号提升至遵循系统 UI 缩放下限，改善可读性。
+- **更稳健的多轮任务执行**：连接或终端引用过期时可自动找回原目标并重新核对权限，避免跨目标复用旧授权。等待终端命令时，在确认上一条命令退出或提示符返回前不抢发后续命令，超时报错不泄露终端原文，连续无进展自动暂停并明确区分手动接管、工具后回复中断与对话保存失败。同步将 AI 侧栏过小的硬编码字号提升至遵循系统 UI 缩放下限，并将 AI 模型选择器底部的三行入口收拢为单行内缩底栏，修复悬停底色溢出圆角边框的问题。
 
 #### 🛡️ 主机工具与 Docker
 
@@ -92,8 +94,9 @@
 感谢以下外部贡献者参与本次更新：
 
 - @BilityLeu：固定/浮动侧栏与禅模式、后台会话恢复、按主机采集控制，以及主机工具与 IDE Shell 的 SSH 登录动作支持（PR [#1009](https://github.com/AnalyseDeCircuit/oxideterm/pull/1009)、PR [#1008](https://github.com/AnalyseDeCircuit/oxideterm/pull/1008)、PR [#1006](https://github.com/AnalyseDeCircuit/oxideterm/pull/1006)、PR [#1025](https://github.com/AnalyseDeCircuit/oxideterm/pull/1025)）。
+- @closehandle：支持按 SSH 连接配置关闭远端环境探测（PR [#1023](https://github.com/AnalyseDeCircuit/oxideterm/pull/1023)）。
 - @TrustAsia：活跃会话日志定时刷新落盘（PR [#1003](https://github.com/AnalyseDeCircuit/oxideterm/pull/1003)）。
-- @Ecamika：NixOS 开发环境工具链锁定与缺失打包依赖修复（PR [#1002](https://github.com/AnalyseDeCircuit/oxideterm/pull/1002)）。
+- @Ecamika：NixOS 开发环境工具链锁定、缺失打包依赖修复，以及从 `sshd_config` 自动探测 `sftp-server` 路径（PR [#1002](https://github.com/AnalyseDeCircuit/oxideterm/pull/1002)、PR [#1021](https://github.com/AnalyseDeCircuit/oxideterm/pull/1021)）。
 
 同时特别感谢 @hotime 提供 Linux 窗口尺寸问题的复现方式、参考补丁及桌面实机测试（[#1007](https://github.com/AnalyseDeCircuit/oxideterm/issues/1007)）。
 

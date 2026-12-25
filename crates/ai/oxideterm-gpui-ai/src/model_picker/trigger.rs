@@ -104,69 +104,65 @@ impl AiModelPickerView {
         providers: &[AiProviderView],
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        ai_model_selector_dropdown(&self.display().tokens, AiModelSelectorPlacement::Up)
+        let tokens = self.display().tokens;
+        let icon_color = rgb(tokens.ui.text_muted);
+        let icon_options = oxideterm_gpui_ui::button::IconButtonOptions {
+            hover_background: Some(rgb(tokens.ui.bg_hover)),
+            ..oxideterm_gpui_ui::button::IconButtonOptions::opaque_toolbar(
+                26.0,
+                oxideterm_gpui_ui::button::ButtonRadius::Sm,
+            )
+        };
+        let manage_providers = ai_model_selector_footer_primary(
+            &tokens,
+            render_lucide_icon(LucideIcon::Settings, 12.0, icon_color),
+            self.display().i18n.t("ai.model_selector.manage_providers"),
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _event, window, cx| {
+                (this.bindings.request)(AiModelPickerRequest::Settings { close: true }, window, cx);
+                cx.stop_propagation();
+            }),
+        );
+        let manage_acp = oxideterm_gpui_ui::button::icon_button_with_tooltip(
+            &tokens,
+            LucideIcon::Puzzle.path(),
+            13.0,
+            icon_color,
+            icon_options,
+            self.display().i18n.t("ai.model_selector.manage_acp_agents"),
+            "ai-model-selector-manage-acp",
+            true,
+            cx.listener(|this, _event, window, cx| {
+                (this.bindings.request)(AiModelPickerRequest::ManageAcp(false), window, cx);
+                cx.stop_propagation();
+            }),
+        );
+        let add_acp = oxideterm_gpui_ui::button::icon_button_with_tooltip(
+            &tokens,
+            LucideIcon::Plus.path(),
+            13.0,
+            icon_color,
+            icon_options,
+            self.display()
+                .i18n
+                .t("ai.model_selector.add_custom_acp_agent"),
+            "ai-model-selector-add-acp",
+            true,
+            cx.listener(|this, _event, window, cx| {
+                (this.bindings.request)(AiModelPickerRequest::ManageAcp(true), window, cx);
+                cx.stop_propagation();
+            }),
+        );
+        ai_model_selector_dropdown(&tokens, AiModelSelectorPlacement::Up)
             .child(self.render_ai_model_selector_search(cx))
             .child(self.render_ai_model_selector_list(providers, cx))
-            .child(
-                ai_model_selector_footer(
-                    &self.display().tokens,
-                    render_lucide_icon(
-                        LucideIcon::Puzzle,
-                        12.0,
-                        rgb(self.display().tokens.ui.text_muted),
-                    ),
-                    self.display().i18n.t("ai.model_selector.manage_acp_agents"),
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _event, window, cx| {
-                        (this.bindings.request)(AiModelPickerRequest::ManageAcp(false), window, cx);
-                        cx.stop_propagation();
-                    }),
-                ),
-            )
-            .child(
-                ai_model_selector_footer(
-                    &self.display().tokens,
-                    render_lucide_icon(
-                        LucideIcon::Plus,
-                        12.0,
-                        rgb(self.display().tokens.ui.text_muted),
-                    ),
-                    self.display()
-                        .i18n
-                        .t("ai.model_selector.add_custom_acp_agent"),
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _event, window, cx| {
-                        (this.bindings.request)(AiModelPickerRequest::ManageAcp(true), window, cx);
-                        cx.stop_propagation();
-                    }),
-                ),
-            )
-            .child(
-                ai_model_selector_footer(
-                    &self.display().tokens,
-                    render_lucide_icon(
-                        LucideIcon::Settings,
-                        12.0,
-                        rgb(self.display().tokens.ui.text_muted),
-                    ),
-                    self.display().i18n.t("ai.model_selector.manage_providers"),
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _event, window, cx| {
-                        (this.bindings.request)(
-                            AiModelPickerRequest::Settings { close: true },
-                            window,
-                            cx,
-                        );
-                        cx.stop_propagation();
-                    }),
-                ),
-            )
+            .child(ai_model_selector_footer_bar(
+                &tokens,
+                manage_providers,
+                vec![manage_acp, add_acp],
+            ))
             .into_any_element()
     }
 
