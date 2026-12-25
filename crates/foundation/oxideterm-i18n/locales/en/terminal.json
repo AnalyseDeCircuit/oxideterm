@@ -1,5 +1,7 @@
 {
   "terminal": {
+    "function_key_confirm": "Send the program’s definition for this function key? It may run commands immediately.",
+    "function_key_send": "Send once",
     "demo_shell_welcome": "Browser demo shell. Type help to list commands.",
     "ssh_latency": {
       "measured": "SSH round-trip time: {{millis}} ms, including network and server response. Updated {{seconds}} s ago.",

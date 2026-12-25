@@ -1,5 +1,7 @@
 {
   "terminal": {
+    "function_key_confirm": "Gửi nội dung chương trình đã gán cho phím chức năng này? Lệnh có thể chạy ngay lập tức.",
+    "function_key_send": "Gửi một lần",
     "demo_shell_welcome": "Đây là terminal mô phỏng trong trình duyệt. Nhập help để xem các lệnh.",
     "ssh_latency": {
       "measured": "Thời gian khứ hồi SSH: {{millis}} ms, gồm thời gian mạng và phản hồi máy chủ. Cập nhật {{seconds}} giây trước.",

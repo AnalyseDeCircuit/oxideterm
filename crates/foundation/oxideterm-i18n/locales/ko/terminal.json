@@ -1,5 +1,7 @@
 {
   "terminal": {
+    "function_key_confirm": "프로그램에서 이 기능 키에 지정한 내용을 보낼까요? 명령이 즉시 실행될 수 있습니다.",
+    "function_key_send": "한 번만 보내기",
     "demo_shell_welcome": "브라우저 데모 터미널입니다. help를 입력하면 명령 목록을 볼 수 있습니다.",
     "ssh_latency": {
       "measured": "SSH 왕복 지연: {{millis}} ms. 네트워크 및 서버 응답 시간을 포함합니다. {{seconds}}초 전에 갱신되었습니다.",

@@ -63,6 +63,11 @@ impl TerminalUiPreferences {
         let session_log_settings = &terminal.session_log;
         TerminalUiPreferences {
             processing_failed_message: i18n.t("terminal.processing_failed"),
+            function_key_prompt: [
+                i18n.t("terminal.function_key_confirm"),
+                i18n.t("common.cancel"),
+                i18n.t("terminal.function_key_send"),
+            ],
             reconnect_label: i18n.t("sessions.actions.reconnect"),
             reconnect_hint: i18n.t("terminal.reconnect_hint"),
             archive_link_hint: i18n.t("terminal.archive.open_hint"),

@@ -234,6 +234,12 @@ impl TerminalView {
             - point(px(TERMINAL_CONTENT_PADDING), px(TERMINAL_CONTENT_PADDING));
         let row = ((local.y / self.metrics.line_height) as usize).min(self.size.rows - 1);
         let visual = ((local.x / self.metrics.cell_width) as usize).min(self.size.cols - 1);
+        let visual = visual
+            / self
+                .snapshot
+                .lines
+                .get(row)
+                .map_or(1, |r| r.hints.column_scale());
         let col = self
             .snapshot
             .lines

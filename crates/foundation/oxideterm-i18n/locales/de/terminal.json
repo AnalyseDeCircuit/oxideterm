@@ -1,5 +1,7 @@
 {
   "terminal": {
+    "function_key_confirm": "Die vom Programm für diese Funktionstaste festgelegte Eingabe senden? Befehle können sofort ausgeführt werden.",
+    "function_key_send": "Einmal senden",
     "demo_shell_welcome": "Demo-Shell im Browser. Mit help werden die Befehle angezeigt.",
     "ssh_latency": {
       "measured": "SSH-Rundlaufzeit: {{millis}} ms, einschließlich Netzwerk und Serverantwort. Vor {{seconds}} s aktualisiert.",

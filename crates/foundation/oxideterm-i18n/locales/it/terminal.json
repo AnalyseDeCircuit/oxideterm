@@ -1,5 +1,7 @@
 {
   "terminal": {
+    "function_key_confirm": "Inviare la sequenza definita dal programma per questo tasto funzione? Potrebbe eseguire subito dei comandi.",
+    "function_key_send": "Invia una volta",
     "demo_shell_welcome": "Terminale dimostrativo nel browser. Digita help per elencare i comandi.",
     "ssh_latency": {
       "measured": "Tempo di andata e ritorno SSH: {{millis}} ms, inclusi rete e risposta del server. Aggiornato {{seconds}} s fa.",

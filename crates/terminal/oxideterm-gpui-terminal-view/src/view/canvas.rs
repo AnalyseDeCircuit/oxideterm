@@ -80,13 +80,20 @@ impl TerminalView {
 
     pub(super) fn resize_grid(&mut self, size: TerminalSize, cx: &mut Context<Self>) {
         let old = self.size;
+        let scale = self.viewport.map_or(1., |(_, scale)| scale);
+        let area = Some((
+            (self.metrics.cell_width_f32() * scale * size.cols as f32).ceil() as u32,
+            (self.metrics.line_height_f32() * scale * size.rows as f32).ceil() as u32,
+        ));
         if (old.cols, old.rows, old.cell_width, old.cell_height)
             == (size.cols, size.rows, size.cell_width, size.cell_height)
+            && self.pixel_area == area
         {
             return;
         }
         self.size = size;
-        let events = self.emulator.get_mut().resize(size);
+        self.pixel_area = area;
+        let events = self.emulator.get_mut().resize_with_area(size, area);
         self.route_events(events, cx);
         self.publish_snapshot(true, cx);
         self.refresh_search(cx);
@@ -204,7 +211,12 @@ impl TerminalSurfaceHost for TerminalView {
         }
     }
 
-    fn terminal_key_down(&mut self, event: &gpui::KeyDownEvent, cx: &mut Context<Self>) -> bool {
+    fn terminal_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.key_down(event, cx)
     }
 

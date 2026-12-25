@@ -64,6 +64,7 @@ pub struct TerminalView {
     metrics: TerminalMetrics,
     layout: Rc<RefCell<TerminalLayoutCache>>,
     viewport: Option<(Bounds<Pixels>, f32)>,
+    pixel_area: Option<(u32, u32)>,
     selection: Option<TerminalSelection>,
     search: Option<search::PaneSearch>,
     pointer: interactions::PointerState,
@@ -116,6 +117,7 @@ impl TerminalView {
             metrics,
             layout: Default::default(),
             viewport: None,
+            pixel_area: None,
             selection: None,
             search: None,
             pointer: Default::default(),
@@ -189,10 +191,16 @@ impl TerminalView {
 
     pub fn set_backspace_sequence(&mut self, sequence: TerminalBackspaceSequence) {
         self.backspace = sequence;
+        self.emulator
+            .get_mut()
+            .set_legacy_keys(crate::input::legacy_keys(self.backspace, self.delete));
     }
 
     pub fn set_delete_sequence(&mut self, sequence: TerminalDeleteSequence) {
         self.delete = sequence;
+        self.emulator
+            .get_mut()
+            .set_legacy_keys(crate::input::legacy_keys(self.backspace, self.delete));
     }
 
     pub fn feed_local(&mut self, bytes: &[u8], cx: &mut Context<Self>) {

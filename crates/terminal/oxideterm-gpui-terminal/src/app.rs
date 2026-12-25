@@ -733,6 +733,7 @@ pub struct TerminalPane {
     bounds: Option<Bounds<Pixels>>,
     viewport_scale_factor_bits: Option<u32>,
     last_pty_resize: Option<(usize, usize, u16, u16)>,
+    last_pixel_area: Option<(u32, u32)>,
     pending_pty_resize: Option<(usize, usize, u16, u16)>,
     pty_resize_generation: u64,
     pty_resize_task: Option<gpui::Task<()>>,
@@ -1773,6 +1774,7 @@ impl TerminalPane {
             bounds: None,
             viewport_scale_factor_bits: None,
             last_pty_resize: None,
+            last_pixel_area: None,
             pending_pty_resize: None,
             pty_resize_generation: 0,
             pty_resize_task: None,
@@ -5524,8 +5526,15 @@ impl TerminalPane {
 
         let result = {
             let mut terminal = self.terminal.lock();
-            // Telnet's user newline policy must not rewrite mouse reports or protocol replies.
-            if user_input && terminal.kind() == TerminalSessionKind::Telnet {
+            // Apply an explicit transport newline policy once, never to mouse
+            // reports, negotiated key envelopes, or binary serial input.
+            if user_input
+                && (terminal.kind() == TerminalSessionKind::Telnet
+                    || (matches!(bytes, b"\r" | b"\r\n")
+                        && terminal
+                            .serial_runtime_options()
+                            .is_some_and(|opts| opts.send_mode == SerialSendMode::Text)))
+            {
                 terminal.write_input(bytes)
             } else {
                 terminal.write_protocol_bytes(bytes)
@@ -6051,6 +6060,7 @@ impl TerminalPane {
         let resize = self.grid_size_for_viewport(bounds, scale_factor);
 
         if self.last_pty_resize == Some(resize)
+            && self.last_pixel_area == self.measured_resize(resize).area()
             && (self.snapshot.cols, self.snapshot.rows) == (resize.0, resize.1)
         {
             // Returning to the settled viewport must discard any intermediate animation size.
@@ -6065,6 +6075,21 @@ impl TerminalPane {
         self.pending_pty_resize = Some(resize);
         self.pty_resize_generation = self.pty_resize_generation.wrapping_add(1);
         self.schedule_pty_resize(cx);
+    }
+
+    fn measured_resize(
+        &self,
+        (cols, rows, w, h): (usize, usize, u16, u16),
+    ) -> oxideterm_terminal::TerminalResize {
+        match self.viewport_scale_factor_bits.map(f32::from_bits) {
+            Some(scale) => oxideterm_terminal::TerminalResize::measured(
+                cols,
+                rows,
+                self.metrics.cell_width_f32() * scale,
+                self.metrics.line_height_f32() * scale,
+            ),
+            None => oxideterm_terminal::TerminalResize::new(cols, rows, w, h),
+        }
     }
 
     fn grid_size_for_viewport(
@@ -6162,7 +6187,9 @@ impl TerminalPane {
             return;
         };
         let resize = (cols, rows, cell_width_px, cell_height_px);
-        let submitted = self.last_pty_resize == Some(resize);
+        let measured = self.measured_resize(resize);
+        let submitted =
+            self.last_pty_resize == Some(resize) && self.last_pixel_area == measured.area();
         // The displayed snapshot can lag an accepted resize. A cell-metric-only
         // update must not wait for a second reflow event that the backend won't emit.
         let grid_changed = self.last_pty_resize.map_or(
@@ -6172,11 +6199,7 @@ impl TerminalPane {
 
         let next = {
             let mut terminal = self.terminal.lock();
-            if !submitted
-                && terminal
-                    .request_resize(cols, rows, cell_width_px, cell_height_px)
-                    .is_err()
-            {
+            if !submitted && terminal.request_measured_resize(measured).is_err() {
                 // Backpressure must not discard the latest measured geometry.
                 return;
             }
@@ -6188,6 +6211,7 @@ impl TerminalPane {
             // Remember acceptance even if the parser is busy, so retries only
             // observe the grid instead of enqueueing the same resize again.
             self.last_pty_resize = Some(resize);
+            self.last_pixel_area = measured.area();
             if let Some(recorder) = self.recorder.as_mut() {
                 recorder.record_resize(cols, rows);
             }

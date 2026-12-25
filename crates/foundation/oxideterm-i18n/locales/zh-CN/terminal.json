@@ -1,5 +1,7 @@
 {
   "terminal": {
+    "function_key_confirm": "发送程序为此功能键定义的内容？其中可能包含会立即执行的命令。",
+    "function_key_send": "仅发送一次",
     "demo_shell_welcome": "浏览器模拟终端。输入 help 查看可用命令。",
     "ssh_latency": {
       "measured": "SSH 往返延迟：{{millis}} ms，包含网络和服务器响应时间。{{seconds}} 秒前更新。",

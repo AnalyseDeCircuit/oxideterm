@@ -177,6 +177,7 @@ pub struct TerminalUiPreferences {
     pub background: Option<TerminalBackgroundPreferences>,
     pub transparent_background: bool,
     pub processing_failed_message: String,
+    pub function_key_prompt: [String; 3],
     pub reconnect_label: String,
     pub reconnect_hint: String,
     pub archive_link_hint: String,
@@ -338,6 +339,7 @@ impl Default for TerminalUiPreferences {
             render_policy: EffectiveRenderPolicy::quality(),
             background: None,
             transparent_background: false,
+            function_key_prompt: Default::default(),
             processing_failed_message:
                 "Terminal processing stopped. Reconnect this session to continue.".into(),
             reconnect_label: String::new(),

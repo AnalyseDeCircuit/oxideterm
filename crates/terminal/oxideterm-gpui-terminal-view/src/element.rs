@@ -333,7 +333,10 @@ pub fn terminal_visual_cursor_cell(
         .get(logical_col)
         .filter(|cell| cell.wide)
         .map_or(1, |_| 2);
-    (visual_col, cell_span)
+    (
+        visual_col * row.hints.column_scale(),
+        cell_span * row.hints.column_scale(),
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -670,8 +673,8 @@ impl TerminalLayoutCache {
         logical: usize,
         bidi: bool,
     ) -> (usize, usize) {
-        if !bidi {
-            return terminal_visual_cursor_cell(row, logical, false);
+        if !bidi || row.hints.rendition() != 0 {
+            return terminal_visual_cursor_cell(row, logical, bidi);
         }
         if self.cursor_row.as_ptr() != Arc::as_ptr(&row.cells) {
             self.cursor_row = Arc::downgrade(&row.cells);

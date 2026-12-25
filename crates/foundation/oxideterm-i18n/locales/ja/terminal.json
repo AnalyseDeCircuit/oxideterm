@@ -1,5 +1,7 @@
 {
   "terminal": {
+    "function_key_confirm": "このファンクションキーにプログラムが設定した内容を送信しますか？ コマンドが直ちに実行される可能性があります。",
+    "function_key_send": "今回のみ送信",
     "demo_shell_welcome": "ブラウザーのデモ端末です。help で使えるコマンドを表示します。",
     "ssh_latency": {
       "measured": "SSH 往復遅延：{{millis}} ms。ネットワークとサーバーの応答時間を含みます。{{seconds}} 秒前に更新。",

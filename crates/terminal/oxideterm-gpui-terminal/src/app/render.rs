@@ -308,8 +308,13 @@ impl TerminalSurfaceHost for TerminalPane {
             TerminalPointer::Scroll(event) => self.handle_scroll(event, cx),
         }
     }
-    fn terminal_key_down(&mut self, event: &gpui::KeyDownEvent, cx: &mut Context<Self>) -> bool {
-        self.handle_key(event, cx)
+    fn terminal_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.handle_surface_key(event, Some(window), cx)
     }
     fn terminal_key_up(
         &mut self,

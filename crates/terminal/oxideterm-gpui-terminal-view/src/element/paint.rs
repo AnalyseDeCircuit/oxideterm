@@ -1387,7 +1387,40 @@ pub(super) fn paint_cached_text_runs_in_layer<'a>(
                 // Each row clips its own slice. Scrolling the anchor into history
                 // cannot orphan or double-paint the bottom of a tall glyph.
                 let slice = grid_span_bounds(origin, metrics, row, run.col, run.cells, window);
-                let scale = f32::from(block.scale);
+                let scale = if block.stretch {
+                    2.0
+                } else {
+                    f32::from(block.scale)
+                };
+                if let Some(glyph) = &block.raster {
+                    let height = slice.size.height * f32::from(block.scale);
+                    let top = slice.origin.y - slice.size.height * f32::from(block.y);
+                    let dx = slice.size.width / f32::from(glyph.width.max(1));
+                    let dy = height / f32::from(glyph.height.max(1));
+                    window.with_content_mask(Some(gpui::ContentMask { bounds: slice }), |window| {
+                        for (y, &bits) in glyph.rows.iter().take(glyph.height as usize).enumerate()
+                        {
+                            let mut x = 0;
+                            while x < glyph.width.min(16) {
+                                if bits & (1 << x) == 0 {
+                                    x += 1;
+                                    continue;
+                                }
+                                let start = x;
+                                while x < glyph.width.min(16) && bits & (1 << x) != 0 {
+                                    x += 1;
+                                }
+                                let mut rect = slice;
+                                rect.origin.x += dx * f32::from(start);
+                                rect.origin.y = top + dy * y as f32;
+                                rect.size.width = dx * f32::from(x - start);
+                                rect.size.height = dy;
+                                window.paint_quad(fill(rect, live_color));
+                            }
+                        }
+                    });
+                    return;
+                }
                 let fraction = if block.numerator != 0 && block.denominator != 0 {
                     f32::from(block.numerator) / f32::from(block.denominator)
                 } else {
@@ -1411,6 +1444,33 @@ pub(super) fn paint_cached_text_runs_in_layer<'a>(
                     + (slice.size.width - shaped.width()).max(px(0.)) * align(block.horizontal);
                 let y = slice.origin.y - metrics.line_height * f32::from(block.y)
                     + height * ((1. - fraction) * align(block.vertical));
+                if block.stretch {
+                    // DECDWL has the same horizontal pitch as DECDHL but only
+                    // one row of height. Sample the 2x outline in device rows.
+                    let dpi = window.scale_factor();
+                    let first = (f32::from(slice.origin.y) * dpi).round();
+                    let last = (f32::from(slice.origin.y + slice.size.height) * dpi).round();
+                    for i in 0..(last - first) as usize {
+                        let mut clip = slice;
+                        clip.origin.y = px((first + i as f32) / dpi);
+                        clip.size.height = px(1.0 / dpi);
+                        window.with_content_mask(
+                            Some(gpui::ContentMask { bounds: clip }),
+                            |window| {
+                                let y = slice.origin.y - px(i as f32 / dpi);
+                                let _ = shaped.paint(
+                                    point(x, y),
+                                    height,
+                                    TextAlign::Left,
+                                    None,
+                                    window,
+                                    cx,
+                                );
+                            },
+                        );
+                    }
+                    return;
+                }
                 window.with_content_mask(Some(gpui::ContentMask { bounds: slice }), |window| {
                     let _ = shaped.paint(
                         point(x, y),

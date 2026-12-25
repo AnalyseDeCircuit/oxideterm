@@ -110,6 +110,22 @@ fn win32_input_leaves_printable_and_ime_text_on_the_platform_commit_path() {
 
 #[test]
 fn legacy_navigation_emits_normal_application_and_modified_sequences() {
+    for (key, expected) in [("left", "\x1bD"), ("f1", "\x1bP"), ("kp_1", "\x1b?q")] {
+        let stroke = Keystroke {
+            key: key.into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            oxideterm_key_escape_sequence(
+                &stroke,
+                &(TermMode::VT52 | TermMode::APP_KEYPAD),
+                false,
+                KittyKeyEventType::Press
+            )
+            .as_deref(),
+            Some(expected)
+        );
+    }
     for (key, expected) in [
         ("kp_1", Some("\x1bOq")),
         ("numpadenter", Some("\x1bOM")),
@@ -232,6 +248,43 @@ fn legacy_backspace_and_delete_sequences_are_configurable() {
 
     assert_eq!(delete.as_deref(), Some("\x7f"));
     assert_eq!(control_h.as_deref(), Some("\x08"));
+    for (name, mode, expected) in [
+        ("enter", TermMode::LINE_FEED_NEW_LINE, "\r\n"),
+        ("kp_enter", TermMode::LINE_FEED_NEW_LINE, "\r\n"),
+        (
+            "kp_enter",
+            TermMode::LINE_FEED_NEW_LINE | TermMode::APP_KEYPAD,
+            "\x1bOM",
+        ),
+        ("kp_enter", TermMode::VT52 | TermMode::APP_KEYPAD, "\x1b?M"),
+        ("backspace", TermMode::BACKARROW, "\x08"),
+        (
+            "backspace",
+            TermMode::BACKARROW | TermMode::REPORT_ALL_KEYS_AS_ESC,
+            "\x1b[127;1u",
+        ),
+    ] {
+        let key = Keystroke {
+            key: name.to_string(),
+            ..Default::default()
+        };
+        let send = |kind| {
+            configurable_key_escape_sequence(
+                &key,
+                &mode,
+                false,
+                TerminalBackspaceSequence::Delete,
+                TerminalDeleteSequence::Csi3Tilde,
+                kind,
+            )
+        };
+        assert_eq!(
+            send(KittyKeyEventType::Press).as_deref(),
+            Some(expected),
+            "{name}"
+        );
+        assert_eq!(send(KittyKeyEventType::Release), None);
+    }
 
     let key = Keystroke {
         key: "delete".to_string(),
