@@ -211,6 +211,7 @@ impl ManagerPanel {
             .manager_view(cx)
             .render_native_plugin_install_activity(Some(&plugin.manifest.id));
         let mut row = div()
+            .id(format!("plugin-installed-row-{}", plugin.manifest.id))
             .w_full()
             .min_w_0()
             .flex()

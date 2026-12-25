@@ -833,6 +833,7 @@ impl PluginPage<'_> {
         });
 
         div()
+            .id(format!("plugin-marketplace-row-{}", entry.id))
             .w_full()
             .min_w_0()
             .flex()

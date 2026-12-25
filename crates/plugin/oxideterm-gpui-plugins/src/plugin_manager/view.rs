@@ -5,6 +5,8 @@ mod installed;
 mod marketplace;
 mod package;
 mod pagination;
+#[cfg(test)]
+mod tests;
 
 use super::presentation::ButtonListener;
 use super::*;

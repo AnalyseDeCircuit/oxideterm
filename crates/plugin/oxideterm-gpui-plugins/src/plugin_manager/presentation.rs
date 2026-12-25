@@ -704,6 +704,7 @@ impl ManagerView<'_> {
             .is_some_and(|package| !package.checksum.trim().is_empty());
         let capabilities = native_plugin_registry_capabilities_label(&self.i18n, entry);
         div()
+            .id(format!("plugin-update-row-{}", entry.id))
             .w_full()
             .rounded(px(self.tokens.radii.md))
             .border_1()
