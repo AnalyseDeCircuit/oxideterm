@@ -240,7 +240,7 @@ pub use slash::{
 };
 pub use stream_state::*;
 #[cfg(not(target_family = "wasm"))]
-pub use streaming::stream_chat_completion;
+pub use streaming::{stream_chat_completion, stream_chat_completion_with};
 pub use suggestions::{
     AiSuggestionParseResult, ai_has_partial_suggestions_block, ai_visible_suggestion_content,
     parse_ai_suggestions,

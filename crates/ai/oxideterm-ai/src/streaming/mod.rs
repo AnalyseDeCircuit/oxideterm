@@ -49,9 +49,27 @@ fn chat_stream_provider_family(provider_type: &str) -> ChatStreamProviderFamily 
 
 pub async fn stream_chat_completion(
     config: AiChatStreamConfig,
-    mut messages: Vec<AiChatMessage>,
+    messages: Vec<AiChatMessage>,
     events: tokio::sync::mpsc::UnboundedSender<AiStreamEvent>,
 ) {
+    stream_chat_completion_with(
+        config,
+        messages,
+        |event| events.send(event).is_ok(),
+        events.closed(),
+    )
+    .await
+}
+
+/// A consumer that only needs a short result can stop the request directly,
+/// without a second event queue or a detached stream task.
+pub async fn stream_chat_completion_with(
+    config: AiChatStreamConfig,
+    mut messages: Vec<AiChatMessage>,
+    mut emit: impl FnMut(AiStreamEvent) -> bool + Send,
+    cancelled: impl std::future::Future<Output = ()> + Send,
+) {
+    tokio::pin!(cancelled);
     let span = tracing::info_span!(
         "ai_chat_stream",
         provider = %config.provider_type,
@@ -69,7 +87,7 @@ pub async fn stream_chat_completion(
                 == Some(false)
         {
             tracing::warn!("rejected AI chat completion: model does not support image input");
-            let _ = events.send(AiStreamEvent::Error("ai_image_model_unsupported".into()));
+            let _ = emit(AiStreamEvent::Error("ai_image_model_unsupported".into()));
             return;
         }
         tracing::debug!(message_count = messages.len(), "starting AI chat completion stream");
@@ -86,7 +104,7 @@ pub async fn stream_chat_completion(
                         if let AiStreamEvent::Error(message) = &event {
                             tracing::warn!(attempt, delivered_output, error = %message, "AI stream emitted error event");
                         }
-                        if events.send(event).is_err() || failed { return; }
+                        if !emit(event) || failed { return; }
                     }
                 }
             };
@@ -97,7 +115,7 @@ pub async fn stream_chat_completion(
                 if let AiStreamEvent::Error(message) = &event {
                     tracing::warn!(attempt, delivered_output, error = %message, "AI stream emitted trailing error event");
                 }
-                if events.send(event).is_err() || failed {
+                if !emit(event) || failed {
                     return;
                 }
             }
@@ -116,7 +134,7 @@ pub async fn stream_chat_completion(
                         );
                         // This sleep belongs to the same request future; cancellation drops it with the network stream.
                         tokio::select! {
-                            _ = events.closed() => return,
+                            _ = &mut cancelled => return,
                             _ = tokio::time::sleep(delay) => continue,
                         }
                     }
@@ -135,7 +153,7 @@ pub async fn stream_chat_completion(
                     } else {
                         error.to_string()
                     };
-                    let _ = events.send(AiStreamEvent::Error(error));
+                    let _ = emit(AiStreamEvent::Error(error));
                     return;
                 }
             }
