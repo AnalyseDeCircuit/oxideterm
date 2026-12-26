@@ -30,6 +30,7 @@ use tracing_subscriber::{
     reload,
     util::SubscriberInitExt,
 };
+use zeroize::{Zeroize, Zeroizing};
 
 const LOG_FILE_NAME: &str = "oxideterm-native.log";
 const CRASH_LOG_FILE_NAME: &str = "oxideterm-native-crash.log";
@@ -207,16 +208,14 @@ impl FlightRecorderRing {
         }
     }
 
-    fn push(&mut self, entry: String) {
+    fn push(&mut self, entry: FlightEntry) {
         if self.capacity == 0 {
             return;
         }
-        let redacted = oxideterm_audit::redact(&entry);
-        let bounded = truncate_utf8_bytes(redacted.as_str(), FLIGHT_RECORDER_MAX_ENTRY_BYTES);
         if self.entries.len() >= self.capacity {
             self.entries.pop_front();
         }
-        self.entries.push_back(bounded);
+        self.entries.push_back(entry.0);
     }
 
     fn snapshot_tail(&self, limit: usize) -> Vec<String> {
@@ -234,31 +233,31 @@ fn flight_recorder() -> &'static Mutex<FlightRecorderRing> {
     FLIGHT_RECORDER.get_or_init(|| Mutex::new(FlightRecorderRing::new(FLIGHT_RECORDER_CAPACITY)))
 }
 
-fn truncate_utf8_bytes(text: &str, max_bytes: usize) -> String {
-    if text.len() <= max_bytes {
-        return text.to_owned();
+struct FlightEntry(String);
+
+impl FlightEntry {
+    fn prepare(line: String) -> Self {
+        let mut safe = oxideterm_audit::redact_owned(line);
+        if safe.len() > FLIGHT_RECORDER_MAX_ENTRY_BYTES {
+            safe.truncate(safe.floor_char_boundary(FLIGHT_RECORDER_MAX_ENTRY_BYTES));
+            safe.push_str("...[truncated]");
+        }
+        Self(safe)
     }
-    let mut end = max_bytes;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    let mut out = text[..end].to_owned();
-    out.push_str("...[truncated]");
-    out
 }
 
 struct FlightSpanFields(String);
 
 #[derive(Default)]
 struct CompactFieldVisitor {
-    message: Option<String>,
-    fields: String,
+    message: Option<Zeroizing<String>>,
+    fields: Zeroizing<String>,
 }
 
 impl Visit for CompactFieldVisitor {
     fn record_str(&mut self, field: &Field, value: &str) {
         if field.name() == "message" {
-            self.message = Some(value.to_owned());
+            self.message = Some(Zeroizing::new(value.to_owned()));
         } else {
             if !self.fields.is_empty() {
                 self.fields.push(' ');
@@ -269,7 +268,7 @@ impl Visit for CompactFieldVisitor {
 
     fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
         if field.name() == "message" {
-            self.message = Some(format!("{value:?}"));
+            self.message = Some(Zeroizing::new(format!("{value:?}")));
         } else {
             if !self.fields.is_empty() {
                 self.fields.push(' ');
@@ -324,9 +323,8 @@ where
                 formatted.push_str(&visitor.fields);
                 formatted.push('}');
             }
-            let redacted = oxideterm_audit::redact(&formatted);
-            span.extensions_mut()
-                .insert(FlightSpanFields(redacted.as_str().to_owned()));
+            let redacted = oxideterm_audit::redact_owned(formatted);
+            span.extensions_mut().insert(FlightSpanFields(redacted));
         }
     }
 
@@ -367,15 +365,16 @@ where
             let _ = write!(line, "[{spans}] ");
         }
         let _ = write!(line, "{target}:");
-        if let Some(message) = visitor.message {
+        if let Some(message) = visitor.message.as_deref() {
             let _ = write!(line, " {message}");
         }
         if !visitor.fields.is_empty() {
-            let _ = write!(line, " {}", visitor.fields);
+            let _ = write!(line, " {}", visitor.fields.as_str());
         }
 
+        let entry = FlightEntry::prepare(line);
         if let Ok(mut ring) = flight_recorder().try_lock() {
-            ring.push(line);
+            ring.push(entry);
         }
     }
 }
@@ -385,48 +384,49 @@ where
 /// or unexpected tokens never leak into `oxideterm-native.log`.
 struct RedactingLogWriter<W: Write> {
     inner: W,
-    pending: Vec<u8>,
+    pending: Zeroizing<Vec<u8>>,
+    discarding: bool,
 }
 
 impl<W: Write> RedactingLogWriter<W> {
     fn new(inner: W) -> Self {
         Self {
             inner,
-            pending: Vec::with_capacity(512),
+            pending: Zeroizing::default(),
+            discarding: false,
         }
     }
 
-    fn flush_line(&mut self) -> io::Result<()> {
-        if self.pending.is_empty() {
-            return Ok(());
+    fn write_record(inner: &mut W, bytes: &[u8]) -> io::Result<()> {
+        let text = String::from_utf8_lossy(bytes);
+        let mut safe = oxideterm_audit::redact(&text);
+        // Redaction may discard the suffix including the record delimiter.
+        if bytes.ends_with(b"\n") && !safe.ends_with('\n') {
+            safe.push('\n');
         }
-        let text = String::from_utf8_lossy(&self.pending);
-        let redacted = oxideterm_audit::redact(&text);
-        self.pending.clear();
-        self.inner.write_all(redacted.as_bytes())
+        inner.write_all(safe.as_bytes())
     }
 }
 
 impl<W: Write> Write for RedactingLogWriter<W> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let mut cursor = bytes;
-        while !cursor.is_empty() {
-            if let Some(newline_pos) = cursor.iter().position(|&b| b == b'\n') {
-                let (head, tail) = cursor.split_at(newline_pos + 1);
-                self.pending.extend_from_slice(head);
-                self.flush_line()?;
-                cursor = tail;
+        for part in bytes.split_inclusive(|&byte| byte == b'\n') {
+            let complete = part.ends_with(b"\n");
+            if self.discarding {
+                self.discarding = !complete;
+            } else if part.len() > MAX_REDACT_LINE_BYTES - self.pending.len() {
+                // Never redact a prefix and resume in the middle of a credential.
+                self.pending.zeroize();
+                self.discarding = !complete;
+                self.inner.write_all(OVERSIZED_LOG_ENTRY_MARKER)?;
+            } else if complete && self.pending.is_empty() {
+                Self::write_record(&mut self.inner, part)?;
             } else {
-                let remaining_cap = MAX_REDACT_LINE_BYTES.saturating_sub(self.pending.len());
-                if remaining_cap == 0 {
-                    self.flush_line()?;
-                    continue;
-                }
-                let take = cursor.len().min(remaining_cap);
-                self.pending.extend_from_slice(&cursor[..take]);
-                cursor = &cursor[take..];
-                if self.pending.len() >= MAX_REDACT_LINE_BYTES {
-                    self.flush_line()?;
+                self.pending.extend_from_slice(part);
+                if complete {
+                    let result = Self::write_record(&mut self.inner, &self.pending);
+                    self.pending.zeroize();
+                    result?;
                 }
             }
         }
@@ -434,14 +434,16 @@ impl<W: Write> Write for RedactingLogWriter<W> {
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.flush_line()?;
+        // A flush is not a record boundary. The formatter owns one writer per event.
         self.inner.flush()
     }
 }
 
 impl<W: Write> Drop for RedactingLogWriter<W> {
     fn drop(&mut self) {
-        let _ = self.flush();
+        if !self.pending.is_empty() {
+            let _ = Self::write_record(&mut self.inner, &self.pending);
+        }
     }
 }
 
@@ -586,10 +588,8 @@ fn activate_file_logging(
     }
 
     let log_path = log_dir.join(LOG_FILE_NAME);
-    let file_writer = RedactingLogWriter::new(
-        SizeLimitedLogWriter::open(&log_path, MAX_LOG_FILE_BYTES)
-            .with_context(|| format!("failed to open log file at {}", log_path.display()))?,
-    );
+    let file_writer = SizeLimitedLogWriter::open(&log_path, MAX_LOG_FILE_BYTES)
+        .with_context(|| format!("failed to open log file at {}", log_path.display()))?;
     let (writer, guard) = NonBlockingBuilder::default()
         .buffered_lines_limit(LOG_QUEUE_CAPACITY)
         .finish(file_writer);
@@ -602,7 +602,8 @@ fn activate_file_logging(
 
     let file_layer = fmt::layer()
         .with_timer(LocalRfc3339Timer)
-        .with_writer(writer)
+        // The bounded async queue must only ever own redacted bytes.
+        .with_writer(move || RedactingLogWriter::new(writer.clone()))
         .with_ansi(false)
         .with_target(true)
         .with_thread_names(true)
@@ -1026,9 +1027,17 @@ mod tests {
             writer
                 .write_all(b"secret@host.example:22 token=ghp_1234567890abcdef\n")
                 .unwrap();
+            writer.write_all(b"token=first-secret").unwrap();
+            writer
+                .write_all(&vec![b'x'; MAX_REDACT_LINE_BYTES])
+                .unwrap();
+            writer.write_all(b"secret-tail\nnext record\n").unwrap();
             writer.flush().unwrap();
         }
         let written = String::from_utf8(sink).unwrap();
+        assert!(written.ends_with("\n[oversized log entry omitted]\nnext record\n"));
+        assert!(!written.contains("first-secret"));
+        assert!(!written.contains("secret-tail"));
         assert!(!written.contains("chunk-secret"));
         assert!(!written.contains("ghp_1234567890abcdef"));
         assert!(written.contains("ssh://alice:[REDACTED]@host.example:22"));
@@ -1037,9 +1046,11 @@ mod tests {
     #[test]
     fn flight_recorder_ring_bounds_capacity_and_redacts_entries() {
         let mut ring = FlightRecorderRing::new(2);
-        ring.push("event-1 password=alpha".to_string());
-        ring.push("event-2 password=beta".to_string());
-        ring.push("event-3 ssh://bob:gamma@db.internal:22".to_string());
+        ring.push(FlightEntry::prepare("event-1 password=alpha".to_string()));
+        ring.push(FlightEntry::prepare("event-2 password=beta".to_string()));
+        ring.push(FlightEntry::prepare(
+            "event-3 ssh://bob:gamma@db.internal:22".to_string(),
+        ));
 
         let snapshot = ring.snapshot_tail(5);
         assert_eq!(snapshot.len(), 2);
