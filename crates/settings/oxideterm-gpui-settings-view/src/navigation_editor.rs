@@ -614,7 +614,15 @@ impl NavigationEditorBody<'_> {
                 ),
         );
 
-        Some(backdrop.child(form).into_any_element())
+        Some(
+            backdrop
+                .child(oxideterm_gpui_ui::modal::dialog_enter(
+                    &self.tokens,
+                    "settings-navigation-editor-dialog",
+                    form,
+                ))
+                .into_any_element(),
+        )
     }
 }
 

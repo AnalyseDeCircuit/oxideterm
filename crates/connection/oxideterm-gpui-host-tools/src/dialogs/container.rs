@@ -172,88 +172,94 @@ impl HostToolsDialogs {
                         });
                     }),
                 )
-                .child(oxideterm_gpui_ui::modal::overlay_content_boundary(
-                    oxideterm_gpui_ui::modal::dialog_content(&self.tokens)
-                        .relative()
-                        .w(px(dialog_width))
-                        .max_h(px(dialog_height + 96.0))
-                        .child(
-                            div()
-                                .flex_none()
-                                .px_4()
-                                .py_3()
-                                .border_b_1()
-                                .border_color(rgb(theme.border))
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap_3()
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(px(self.tokens.metrics.ui_text_sm))
-                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                        .text_color(rgb(theme.text))
-                                        .child(dialog.title.clone()),
-                                )
-                                .child(host_tools_tooltip_icon_button(
-                                    &self.tokens,
-                                    "lucide/x.svg",
-                                    14.0,
-                                    rgb(theme.text_muted),
-                                    IconButtonOptions {
-                                        size: 24.0,
-                                        has_background: true,
-                                        background: Some(rgb(theme.bg_hover)),
-                                        hover_background: Some(rgb(theme.bg_panel)),
-                                        idle_opacity: 1.0,
-                                        ..IconButtonOptions::compact(24.0)
-                                    },
-                                    self.i18n.t("sidebar.host_container.captures.close"),
-                                    "host-container-capture-close",
-                                    true,
-                                    cx.listener(|this, _event, _window, cx| {
-                                        this.host_tools.update(cx, |host_tools, cx| {
-                                            host_tools.dismiss_container_text_dialog(cx);
-                                        });
-                                        cx.stop_propagation();
-                                    }),
-                                )),
-                        )
-                        .child(
-                            div()
-                                .id("host-container-capture-scroll")
-                                .h(px(dialog_height))
-                                .vertical_scrollbar(&dialog.scroll_handle.0.borrow().base_handle)
-                                .child(content),
-                        )
-                        .child(
-                            // Invisible corner hotzone: drag resizes, double
-                            // click restores the default size.
-                            div()
-                                .id("host-container-capture-resize")
-                                .absolute()
-                                .right(px(2.0))
-                                .bottom(px(2.0))
-                                .w(px(14.0))
-                                .h(px(14.0))
-                                .border_r_2()
-                                .border_b_2()
-                                .border_color(rgba((theme.text_muted << 8) | 0x66))
-                                .cursor(CursorStyle::ResizeUpLeftDownRight)
-                                .occlude()
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, event: &MouseDownEvent, _window, cx| {
-                                        this.host_tools.update(cx, |host_tools, cx| {
-                                            host_tools
-                                                .start_container_text_dialog_resize(event, cx);
-                                        });
-                                        cx.stop_propagation();
-                                    }),
-                                ),
-                        ),
+                .child(oxideterm_gpui_ui::modal::dialog_enter(
+                    &self.tokens,
+                    "host-container-text-dialog",
+                    oxideterm_gpui_ui::modal::overlay_content_boundary(
+                        oxideterm_gpui_ui::modal::dialog_content(&self.tokens)
+                            .relative()
+                            .w(px(dialog_width))
+                            .max_h(px(dialog_height + 96.0))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .px_4()
+                                    .py_3()
+                                    .border_b_1()
+                                    .border_color(rgb(theme.border))
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_3()
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(px(self.tokens.metrics.ui_text_sm))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(rgb(theme.text))
+                                            .child(dialog.title.clone()),
+                                    )
+                                    .child(host_tools_tooltip_icon_button(
+                                        &self.tokens,
+                                        "lucide/x.svg",
+                                        14.0,
+                                        rgb(theme.text_muted),
+                                        IconButtonOptions {
+                                            size: 24.0,
+                                            has_background: true,
+                                            background: Some(rgb(theme.bg_hover)),
+                                            hover_background: Some(rgb(theme.bg_panel)),
+                                            idle_opacity: 1.0,
+                                            ..IconButtonOptions::compact(24.0)
+                                        },
+                                        self.i18n.t("sidebar.host_container.captures.close"),
+                                        "host-container-capture-close",
+                                        true,
+                                        cx.listener(|this, _event, _window, cx| {
+                                            this.host_tools.update(cx, |host_tools, cx| {
+                                                host_tools.dismiss_container_text_dialog(cx);
+                                            });
+                                            cx.stop_propagation();
+                                        }),
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .id("host-container-capture-scroll")
+                                    .h(px(dialog_height))
+                                    .vertical_scrollbar(
+                                        &dialog.scroll_handle.0.borrow().base_handle,
+                                    )
+                                    .child(content),
+                            )
+                            .child(
+                                // Invisible corner hotzone: drag resizes, double
+                                // click restores the default size.
+                                div()
+                                    .id("host-container-capture-resize")
+                                    .absolute()
+                                    .right(px(2.0))
+                                    .bottom(px(2.0))
+                                    .w(px(14.0))
+                                    .h(px(14.0))
+                                    .border_r_2()
+                                    .border_b_2()
+                                    .border_color(rgba((theme.text_muted << 8) | 0x66))
+                                    .cursor(CursorStyle::ResizeUpLeftDownRight)
+                                    .occlude()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, event: &MouseDownEvent, _window, cx| {
+                                            this.host_tools.update(cx, |host_tools, cx| {
+                                                host_tools
+                                                    .start_container_text_dialog_resize(event, cx);
+                                            });
+                                            cx.stop_propagation();
+                                        }),
+                                    ),
+                            ),
+                    ),
                 ))
                 .into_any_element(),
         )
@@ -457,9 +463,12 @@ impl HostToolsDialogs {
                         cx.stop_propagation();
                     }),
                 )
-                .child(oxideterm_gpui_ui::modal::overlay_content_boundary(
-                    oxideterm_gpui_ui::modal::dialog_content(&self.tokens)
-                        .w(px(560.0))
+                .child(oxideterm_gpui_ui::modal::dialog_enter(
+                    &self.tokens,
+                    "host-container-input-dialog",
+                    oxideterm_gpui_ui::modal::overlay_content_boundary(
+                        oxideterm_gpui_ui::modal::dialog_content(&self.tokens)
+                            .w(px(560.0))
                         .child(
                             div()
                                 .px_4()
@@ -551,6 +560,7 @@ impl HostToolsDialogs {
                                 .child(cancel_action)
                                 .child(submit_action),
                         ),
+                    ),
                 ))
                 .into_any_element(),
         )

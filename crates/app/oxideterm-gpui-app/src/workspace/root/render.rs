@@ -112,7 +112,13 @@ impl WorkspaceApp {
                             .position_mode(gpui::AnchoredPositionMode::Window)
                             .position(position)
                             .snap_to_window_with_margin(px(8.))
-                            .child(menu),
+                            .child(oxideterm_gpui_ui::motion::popover_zoom_enter(
+                                &self.tokens,
+                                "workspace-chrome-context-menu-motion",
+                                menu,
+                                -4.0,
+                                gpui::point(0.0, 0.0),
+                            )),
                     )
                     .with_priority(oxideterm_gpui_ui::modal::TAURI_SELECT_LAYER_PRIORITY),
                 )

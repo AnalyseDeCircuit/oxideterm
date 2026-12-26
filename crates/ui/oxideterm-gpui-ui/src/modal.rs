@@ -361,6 +361,23 @@ pub fn staged_dialog_overlay(
     .into_any_element()
 }
 
+pub fn dialog_enter(
+    tokens: &ThemeTokens,
+    id: impl Into<gpui::ElementId>,
+    card: impl IntoElement,
+) -> AnyElement {
+    crate::motion::zoom_fade_y(
+        tokens,
+        id,
+        div().child(card),
+        8.0,
+        0.95,
+        gpui::point(0.5, 0.5),
+        crate::motion::MotionDuration::Control,
+        true,
+    )
+}
+
 pub fn dialog_overlay(tokens: &ThemeTokens, dialog: impl IntoElement) -> AnyElement {
     staged_dialog_overlay(
         tokens,

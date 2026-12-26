@@ -900,7 +900,11 @@ impl AuditView {
                     cx.stop_propagation();
                 }),
             )
-            .child(overlay_content_boundary(card));
+            .child(oxideterm_gpui_ui::modal::dialog_enter(
+                &self.tokens,
+                "audit-confirm-dialog",
+                overlay_content_boundary(card),
+            ));
 
         Some(
             gpui::deferred(modal)

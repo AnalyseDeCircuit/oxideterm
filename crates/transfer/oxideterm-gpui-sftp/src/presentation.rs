@@ -123,7 +123,9 @@ pub fn render_presentation_choice(
                     cx.stop_propagation();
                 }
             })
-            .child(
+            .child(oxideterm_gpui_ui::modal::dialog_enter(
+                tokens,
+                "sftp-presentation-dialog",
                 div()
                     .w(px(520.0))
                     .max_w(relative(0.9))
@@ -174,7 +176,7 @@ pub fn render_presentation_choice(
                             .text_color(rgb(theme.text_muted))
                             .child(i18n.t("sftp.presentation.remember_hint")),
                     ),
-            )
+            ))
             .into_any_element()
     }
 }

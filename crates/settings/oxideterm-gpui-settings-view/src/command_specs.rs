@@ -236,7 +236,11 @@ impl CommandSpecsBody<'_> {
                 MouseButton::Left,
                 self.press(TerminalCommandSpecsAction::Close),
             )
-            .child(overlay_content_boundary(dialog))
+            .child(oxideterm_gpui_ui::modal::dialog_enter(
+                &self.tokens,
+                "terminal-command-specs-dialog",
+                overlay_content_boundary(dialog),
+            ))
             .into_any_element()
     }
 

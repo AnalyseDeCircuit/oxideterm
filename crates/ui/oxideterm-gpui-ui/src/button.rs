@@ -1108,6 +1108,16 @@ fn button_radius_px(tokens: &ThemeTokens, radius: ButtonRadius) -> f32 {
     }
 }
 
+/// Applies zero-animation-frame tactile press dimming via GPUI's native
+/// `.active(...)` state while leaving click activation instantaneous.
+pub fn button_press_feedback<E: gpui::StatefulInteractiveElement>(button: E, disabled: bool) -> E {
+    if disabled {
+        button
+    } else {
+        button.active(|style| style.opacity(0.76))
+    }
+}
+
 pub fn button_focus_visible<E: Styled>(tokens: &ThemeTokens, button: E, focused: bool) -> E {
     if !focused {
         return button;

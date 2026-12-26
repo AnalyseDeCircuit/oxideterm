@@ -68,8 +68,7 @@ impl Workspace {
         let tokens = self.tokens;
         let owner = cx.weak_entity();
         let accessible = activate.clone();
-        button
-            .id(id)
+        oxideterm_gpui_ui::button::button_press_feedback(button.id(id), false)
             .flex_none()
             .role(Role::Button)
             .aria_label(label.clone())

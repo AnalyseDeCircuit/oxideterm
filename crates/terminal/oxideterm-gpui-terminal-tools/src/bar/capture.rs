@@ -108,9 +108,15 @@ pub fn capture_menu(
     if session_log_status.path.is_some() {
         menu = menu.child(row(i18n.t("terminal.session_log.open_file"), OpenLog));
     }
-    menu.child(row(
+    let menu = menu.child(row(
         i18n.t("terminal.session_log.open_directory"),
         OpenFolder,
-    ))
-    .into_any_element()
+    ));
+    oxideterm_gpui_ui::motion::popover_zoom_enter(
+        tokens,
+        "terminal-capture-menu-motion",
+        gpui::div().child(menu),
+        -6.0,
+        gpui::point(1.0, 0.0),
+    )
 }

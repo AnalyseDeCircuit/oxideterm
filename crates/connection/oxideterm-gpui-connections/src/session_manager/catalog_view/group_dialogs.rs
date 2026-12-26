@@ -277,8 +277,11 @@ impl CatalogView {
                 cx.stop_propagation();
             }),
         )
-        .child(overlay_content_boundary(
-            material_surface(&self.tokens, div(), MaterialRole::Popover)
+        .child(oxideterm_gpui_ui::modal::dialog_enter(
+            &self.tokens,
+            "session-group-manager-dialog",
+            overlay_content_boundary(
+                material_surface(&self.tokens, div(), MaterialRole::Popover)
                 .w(px(460.0))
                 .flex()
                 .flex_col()
@@ -494,6 +497,7 @@ impl CatalogView {
                         ),
                     ))
                 }),
+            ),
         ));
 
         div()

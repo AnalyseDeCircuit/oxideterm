@@ -1069,9 +1069,12 @@ impl HostToolsEntity {
                         cx.stop_propagation();
                     }),
                 )
-                .child(oxideterm_gpui_ui::modal::overlay_content_boundary(
-                    oxideterm_gpui_ui::modal::dialog_content(tokens)
-                        .w(px(HOST_SCHEDULE_LOGS_DIALOG_WIDTH))
+                .child(oxideterm_gpui_ui::modal::dialog_enter(
+                    tokens,
+                    "host-schedule-logs-dialog",
+                    oxideterm_gpui_ui::modal::overlay_content_boundary(
+                        oxideterm_gpui_ui::modal::dialog_content(tokens)
+                            .w(px(HOST_SCHEDULE_LOGS_DIALOG_WIDTH))
                         .max_h(px(HOST_SCHEDULE_LOGS_DIALOG_MAX_HEIGHT))
                         .child(
                             div()
@@ -1194,6 +1197,7 @@ impl HostToolsEntity {
                                 .overflow_scrollbar()
                                 .child(content),
                         ),
+                    ),
                 ))
                 .into_any_element(),
         )

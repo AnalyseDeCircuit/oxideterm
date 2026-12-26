@@ -1091,7 +1091,11 @@ impl McpSettingsPage<'_> {
                     MouseButton::Left,
                     self.press(McpSettingsRequest::CloseEditor),
                 )
-                .child(dialog)
+                .child(oxideterm_gpui_ui::modal::dialog_enter(
+                    &self.tokens,
+                    "settings-mcp-client-dialog",
+                    dialog,
+                ))
                 .into_any_element(),
         )
     }

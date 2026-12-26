@@ -801,6 +801,12 @@ impl Render for DeployPublicKeyDialog {
                 ),
         );
 
-        backdrop.child(modal).into_any_element()
+        backdrop
+            .child(oxideterm_gpui_ui::modal::dialog_enter(
+                &self.tokens,
+                "deploy-key-dialog",
+                modal,
+            ))
+            .into_any_element()
     }
 }

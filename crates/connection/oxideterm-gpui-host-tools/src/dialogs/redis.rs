@@ -906,93 +906,101 @@ impl HostToolsDialogs {
                         });
                     }),
                 )
-                .child(oxideterm_gpui_ui::modal::overlay_content_boundary(
-                    oxideterm_gpui_ui::modal::dialog_content(&self.tokens)
-                        .relative()
-                        .w(px(dialog_width))
-                        .child(self.render_redis_value_header(
-                            &dialog,
-                            editor_open,
-                            &self.tokens,
-                            i18n,
-                            mono_font_family,
-                            cx,
-                        ))
-                        .child(body)
-                        .when(dialog.omitted_rows > 0, |panel| {
-                            panel.child(
+                .child(oxideterm_gpui_ui::modal::dialog_enter(
+                    &self.tokens,
+                    "host-redis-value-dialog",
+                    oxideterm_gpui_ui::modal::overlay_content_boundary(
+                        oxideterm_gpui_ui::modal::dialog_content(&self.tokens)
+                            .relative()
+                            .w(px(dialog_width))
+                            .child(self.render_redis_value_header(
+                                &dialog,
+                                editor_open,
+                                &self.tokens,
+                                i18n,
+                                mono_font_family,
+                                cx,
+                            ))
+                            .child(body)
+                            .when(dialog.omitted_rows > 0, |panel| {
+                                panel.child(
+                                    div()
+                                        .px_4()
+                                        .pb_3()
+                                        .text_size(px(self.tokens.metrics.ui_text_2xs))
+                                        .text_color(rgb(theme.text_muted))
+                                        .child(
+                                            i18n.t("sidebar.host_redis.value.truncated").replace(
+                                                "{{count}}",
+                                                &dialog.rows.len().to_string(),
+                                            ),
+                                        ),
+                                )
+                            })
+                            .child(
                                 div()
                                     .px_4()
-                                    .pb_3()
-                                    .text_size(px(self.tokens.metrics.ui_text_2xs))
-                                    .text_color(rgb(theme.text_muted))
+                                    .py_3()
+                                    .border_t_1()
+                                    .border_color(rgb(theme.border))
+                                    .flex()
+                                    .justify_end()
                                     .child(
-                                        i18n.t("sidebar.host_redis.value.truncated")
-                                            .replace("{{count}}", &dialog.rows.len().to_string()),
+                                        div()
+                                            .id("host-redis-value-close")
+                                            .cursor_pointer()
+                                            .px_3()
+                                            .py_1()
+                                            .rounded(px(self.tokens.radii.md))
+                                            .hover(|button| button.bg(rgb(theme.bg_hover)))
+                                            .text_size(px(self.tokens.metrics.ui_text_2xs))
+                                            .text_color(rgb(theme.text))
+                                            .child(i18n.t("sidebar.host_redis.actions.close"))
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(|this, _event, _window, cx| {
+                                                    this.host_tools.update(cx, |host_tools, cx| {
+                                                        host_tools.dismiss_redis_value(cx);
+                                                    });
+                                                    this.window.clear_composition(cx);
+                                                    cx.stop_propagation();
+                                                }),
+                                            ),
                                     ),
                             )
-                        })
-                        .child(
-                            div()
-                                .px_4()
-                                .py_3()
-                                .border_t_1()
-                                .border_color(rgb(theme.border))
-                                .flex()
-                                .justify_end()
-                                .child(
-                                    div()
-                                        .id("host-redis-value-close")
-                                        .cursor_pointer()
-                                        .px_3()
-                                        .py_1()
-                                        .rounded(px(self.tokens.radii.md))
-                                        .hover(|button| button.bg(rgb(theme.bg_hover)))
-                                        .text_size(px(self.tokens.metrics.ui_text_2xs))
-                                        .text_color(rgb(theme.text))
-                                        .child(i18n.t("sidebar.host_redis.actions.close"))
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(|this, _event, _window, cx| {
-                                                this.host_tools.update(cx, |host_tools, cx| {
-                                                    host_tools.dismiss_redis_value(cx);
-                                                });
-                                                this.window.clear_composition(cx);
-                                                cx.stop_propagation();
-                                            }),
-                                        ),
-                                ),
-                        )
-                        .child(
-                            // Invisible corner hotzone: drag resizes, double
-                            // click restores the default size.
-                            div()
-                                .id("host-redis-value-resize")
-                                .absolute()
-                                .right(px(2.0))
-                                .bottom(px(2.0))
-                                .w(px(14.0))
-                                .h(px(14.0))
-                                .border_r_2()
-                                .border_b_2()
-                                .border_color(rgba((theme.text_muted << 8) | 0x66))
-                                .cursor(CursorStyle::ResizeUpLeftDownRight)
-                                .occlude()
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                                        let viewport = window.viewport_size();
-                                        let viewport =
-                                            (f32::from(viewport.width), f32::from(viewport.height));
-                                        this.host_tools.update(cx, |host_tools, cx| {
-                                            host_tools.start_redis_value_dialog_resize(
-                                                event, viewport, cx,
+                            .child(
+                                // Invisible corner hotzone: drag resizes, double
+                                // click restores the default size.
+                                div()
+                                    .id("host-redis-value-resize")
+                                    .absolute()
+                                    .right(px(2.0))
+                                    .bottom(px(2.0))
+                                    .w(px(14.0))
+                                    .h(px(14.0))
+                                    .border_r_2()
+                                    .border_b_2()
+                                    .border_color(rgba((theme.text_muted << 8) | 0x66))
+                                    .cursor(CursorStyle::ResizeUpLeftDownRight)
+                                    .occlude()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                                            let viewport = window.viewport_size();
+                                            let viewport = (
+                                                f32::from(viewport.width),
+                                                f32::from(viewport.height),
                                             );
-                                        });
-                                        cx.stop_propagation();
-                                    }),
-                                ),
-                        ),
+                                            this.host_tools.update(cx, |host_tools, cx| {
+                                                host_tools.start_redis_value_dialog_resize(
+                                                    event, viewport, cx,
+                                                );
+                                            });
+                                            cx.stop_propagation();
+                                        }),
+                                    ),
+                            ),
+                    ),
                 ))
                 .into_any_element(),
         )

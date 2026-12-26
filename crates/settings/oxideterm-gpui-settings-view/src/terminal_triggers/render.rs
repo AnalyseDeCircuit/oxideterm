@@ -176,7 +176,11 @@ impl TerminalTriggerPage<'_> {
                 MouseButton::Left,
                 self.trigger_listener(move || TerminalTriggerRequest::CloseEditor, true),
             )
-            .child(overlay_content_boundary(dialog))
+            .child(oxideterm_gpui_ui::modal::dialog_enter(
+                &self.tokens,
+                "terminal-trigger-editor-dialog",
+                overlay_content_boundary(dialog),
+            ))
             .into_any_element()
     }
 

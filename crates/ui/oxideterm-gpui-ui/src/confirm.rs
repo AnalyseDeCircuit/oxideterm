@@ -370,6 +370,7 @@ pub fn confirm_dialog_with_focus_motion(
                             std::sync::Arc::new(id.clone()),
                             "cancel".into(),
                         ))
+                        .active(|style| style.opacity(0.76))
                         .role(gpui::Role::Button)
                         .debug_selector({
                             let id = id.clone();
@@ -406,6 +407,7 @@ pub fn confirm_dialog_with_focus_motion(
                             std::sync::Arc::new(id.clone()),
                             "confirm".into(),
                         ))
+                        .active(|style| style.opacity(0.76))
                         .role(gpui::Role::Button)
                         .debug_selector({
                             let id = id.clone();

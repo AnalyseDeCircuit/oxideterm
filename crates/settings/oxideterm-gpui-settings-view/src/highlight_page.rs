@@ -327,7 +327,11 @@ impl HighlightPage<'_> {
                     MouseButton::Left,
                     self.request(HighlightRequest::CloseSemantic),
                 )
-                .child(overlay_content_boundary(dialog))
+                .child(oxideterm_gpui_ui::modal::dialog_enter(
+                    &self.tokens,
+                    "highlight-semantic-dialog",
+                    overlay_content_boundary(dialog),
+                ))
                 .into_any_element(),
         )
     }
@@ -403,7 +407,11 @@ impl HighlightPage<'_> {
         Some(
             dismissible_dialog_backdrop()
                 .on_mouse_down(MouseButton::Left, self.request(HighlightRequest::CloseRule))
-                .child(overlay_content_boundary(dialog))
+                .child(oxideterm_gpui_ui::modal::dialog_enter(
+                    &self.tokens,
+                    "highlight-rule-editor-dialog",
+                    overlay_content_boundary(dialog),
+                ))
                 .into_any_element(),
         )
     }

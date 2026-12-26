@@ -392,34 +392,38 @@ impl HostToolsDialogs {
                         cx.stop_propagation();
                     }),
                 )
-                .child(oxideterm_gpui_ui::modal::overlay_content_boundary(
-                    oxideterm_gpui_ui::modal::dialog_content(&self.tokens)
-                        .w(px(560.0))
-                        .max_h(px(620.0))
-                        .child(
-                            div()
-                                .px_4()
-                                .py_3()
-                                .border_b_1()
-                                .border_color(rgb(theme.border))
-                                .text_size(px(self.tokens.metrics.ui_text_sm))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(rgb(theme.text))
-                                .child(i18n.t("sidebar.host_redis.create_key.title")),
-                        )
-                        .child(body)
-                        .child(
-                            div()
-                                .px_4()
-                                .py_3()
-                                .border_t_1()
-                                .border_color(rgb(theme.border))
-                                .flex()
-                                .justify_end()
-                                .gap_2()
-                                .child(cancel_action)
-                                .child(submit_action),
-                        ),
+                .child(oxideterm_gpui_ui::modal::dialog_enter(
+                    &self.tokens,
+                    "host-redis-create-key-dialog",
+                    oxideterm_gpui_ui::modal::overlay_content_boundary(
+                        oxideterm_gpui_ui::modal::dialog_content(&self.tokens)
+                            .w(px(560.0))
+                            .max_h(px(620.0))
+                            .child(
+                                div()
+                                    .px_4()
+                                    .py_3()
+                                    .border_b_1()
+                                    .border_color(rgb(theme.border))
+                                    .text_size(px(self.tokens.metrics.ui_text_sm))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(rgb(theme.text))
+                                    .child(i18n.t("sidebar.host_redis.create_key.title")),
+                            )
+                            .child(body)
+                            .child(
+                                div()
+                                    .px_4()
+                                    .py_3()
+                                    .border_t_1()
+                                    .border_color(rgb(theme.border))
+                                    .flex()
+                                    .justify_end()
+                                    .gap_2()
+                                    .child(cancel_action)
+                                    .child(submit_action),
+                            ),
+                    ),
                 ))
                 .into_any_element(),
         )

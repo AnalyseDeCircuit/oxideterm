@@ -42,7 +42,9 @@ impl WorkspaceApp {
         let compact = dialog_width < VERSION_MIGRATION_COMPACT_WIDTH;
 
         oxideterm_gpui_ui::modal::dialog_backdrop()
-            .child(
+            .child(oxideterm_gpui_ui::modal::dialog_enter(
+                &self.tokens,
+                "version-migration-dialog",
                 oxideterm_gpui_ui::modal_container(&self.tokens)
                     .w(px(dialog_width))
                     .h(px(dialog_height))
@@ -65,7 +67,7 @@ impl WorkspaceApp {
                             .child(self.version_migration_page(compact, cx)),
                     )
                     .child(self.version_migration_footer(cx)),
-            )
+            ))
             .into_any_element()
     }
 

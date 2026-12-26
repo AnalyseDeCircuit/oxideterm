@@ -95,7 +95,11 @@ impl HostToolsDialogs {
                         cx.stop_propagation();
                     }),
                 )
-                .child(oxideterm_gpui_ui::modal::overlay_content_boundary(dialog))
+                .child(oxideterm_gpui_ui::modal::dialog_enter(
+                    &self.tokens,
+                    "host-mux-input-dialog",
+                    oxideterm_gpui_ui::modal::overlay_content_boundary(dialog),
+                ))
                 .into_any_element(),
         )
     }

@@ -223,7 +223,11 @@ impl AiTextEditor {
                     cx.stop_propagation();
                 }),
             )
-            .child(overlay_content_boundary(modal))
+            .child(oxideterm_gpui_ui::modal::dialog_enter(
+                tokens,
+                "ai-text-editor-dialog",
+                overlay_content_boundary(modal),
+            ))
             .into_any_element()
     }
 

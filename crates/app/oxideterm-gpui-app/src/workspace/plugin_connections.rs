@@ -194,7 +194,11 @@ impl WorkspaceApp {
             modal_backdrop(oxideterm_gpui_ui::modal::backdrop_color(
                 oxideterm_gpui_ui::modal::TauriBackdropRole::Dialog,
             ))
-            .child(overlay_content_boundary(panel))
+            .child(oxideterm_gpui_ui::modal::dialog_enter(
+                &self.tokens,
+                "plugin-connection-form-dialog",
+                overlay_content_boundary(panel),
+            ))
             .into_any_element(),
         )
     }
