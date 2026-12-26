@@ -1263,6 +1263,8 @@ impl WorkspaceApp {
         }
         self.privacy_mode = !self.privacy_mode;
         oxideterm_gpui_ui::set_privacy_mode(self.privacy_mode);
+        self.command_palette
+            .update(cx, |model, cx| model.invalidate_display(cx));
         self.connections
             .session_manager
             .update(cx, |_, cx| cx.notify());

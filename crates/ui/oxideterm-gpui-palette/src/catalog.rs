@@ -7,14 +7,23 @@ use oxideterm_gpui_connections::session_manager::{
     SessionManagerDisplayItem, saved_session_manager_items,
 };
 use oxideterm_gpui_shell::palette::{
-    catalog as palette_catalog,
-    model::{rank_commands, resolve_command_palette_selected_index},
+    PaletteResults, Source, catalog as palette_catalog,
+    model::resolve_command_palette_selected_index,
 };
 use oxideterm_gpui_ui::icons::LucideIcon;
 use oxideterm_i18n::I18n;
 use oxideterm_ssh_launch::{format_user_host_port_target, parse_explicit_user_host_port_target};
 use oxideterm_workspace::{Tab, TabKind, parse_command_palette_query};
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
+    rc::Rc,
+};
+fn revision(input: impl Hash) -> u64 {
+    let mut h = DefaultHasher::new();
+    input.hash(&mut h);
+    h.finish()
+}
 fn quick_command_category_lucide_icon(
     icon: oxideterm_quick_commands::QuickCommandIcon,
 ) -> LucideIcon {
@@ -44,39 +53,136 @@ pub struct Catalog<'a> {
     ) -> Option<String>,
 }
 impl Catalog<'_> {
+    #[allow(clippy::too_many_arguments)]
     pub fn rank(
         &self,
-        raw_query: &str,
+        model: &CommandPaletteEntity,
         mru: &[String],
         store: &ConnectionStore,
-        tunnels: Vec<oxideterm_forwarding::PersistedForward>,
-        hosts: &[SshConfigHost],
+        tunnels: Option<std::sync::Arc<oxideterm_forwarding::SavedForwardStore>>,
         discovery: &[oxideterm_discovery::CatalogEntry],
+        discovery_revision: u64,
         plugins: &oxideterm_plugin_registry::NativePluginContributionStore,
-    ) -> Vec<RankedItem> {
-        let (mode, query) = parse_command_palette_query(raw_query);
-        let command_items = self.command_palette_command_items();
-        let quick_command_items = self.command_palette_quick_command_items(mode);
-        let session_items = self.command_palette_session_items();
-        let mut connection_items = Self::command_palette_connection_items(store, tunnels);
-        connection_items.extend(ssh_config_items(self.i18n, self.auto_load_hosts, hosts));
-        connection_items.extend(Self::command_palette_discovery_items(discovery));
-        let plugin_items = self.command_palette_plugin_items(plugins);
-
-        let help_items = self.command_palette_help_items();
-
-        rank_commands(
-            mode,
-            &query,
-            self.quick_connect_item(&query),
-            mru,
-            command_items,
-            quick_command_items,
-            session_items,
-            connection_items,
-            plugin_items,
-            help_items,
-        )
+        bindings_revision: u64,
+    ) -> Rc<PaletteResults<PaletteAction>> {
+        let (mode, query) = parse_command_palette_query(model.query());
+        let mut directory = model.provider.directory.borrow_mut();
+        let locale = self.i18n.locale();
+        let privacy = oxideterm_gpui_ui::privacy_mode_enabled();
+        if Source::Commands.includes(mode) {
+            let key = revision((
+                locale,
+                bindings_revision,
+                self.sftp_console_enabled,
+                self.kermit_available,
+                self.sftp_disabled,
+            ));
+            directory.update(Source::Commands, key, true, || {
+                self.command_palette_command_items()
+            });
+            directory.update(Source::Help, key, true, || {
+                self.command_palette_help_items()
+            });
+            let mut h = DefaultHasher::new();
+            key.hash(&mut h);
+            for c in &plugins.api_commands {
+                (&c.plugin_id, &c.plugin_name, &c.command).hash(&mut h);
+            }
+            for c in &plugins.runtime_commands {
+                (
+                    &c.plugin_id,
+                    &c.plugin_name,
+                    &c.registration_id,
+                    &c.command,
+                    &c.label,
+                    &c.shortcut,
+                )
+                    .hash(&mut h);
+            }
+            for c in &plugins.runtime_keybindings {
+                (
+                    &c.plugin_id,
+                    &c.plugin_name,
+                    &c.registration_id,
+                    &c.command,
+                    &c.label,
+                    &c.keybinding,
+                    &c.normalized_keybinding,
+                )
+                    .hash(&mut h);
+            }
+            for c in &plugins.terminal_shortcuts {
+                (
+                    &c.plugin_id,
+                    &c.plugin_name,
+                    &c.definition.command,
+                    &c.definition.key,
+                )
+                    .hash(&mut h);
+            }
+            directory.update(Source::Plugins, h.finish(), true, || {
+                self.command_palette_plugin_items(plugins)
+            });
+        }
+        if Source::Quick.includes(mode) {
+            let key = revision((
+                locale,
+                self.quick_commands.palette_revision(self.target.as_ref()),
+                self.target.is_none()
+                    && mode == oxideterm_workspace::CommandPaletteMode::QuickCommands,
+            ));
+            directory.update(Source::Quick, key, true, || {
+                self.command_palette_quick_command_items(mode)
+            });
+        }
+        if Source::Sessions.includes(mode) {
+            let mut h = DefaultHasher::new();
+            (self.active_tab_id, locale, privacy).hash(&mut h);
+            for tab in self.tabs {
+                (tab.id, &tab.title, std::mem::discriminant(&tab.kind)).hash(&mut h);
+            }
+            directory.update(Source::Sessions, h.finish(), true, || {
+                self.command_palette_session_items()
+            });
+        }
+        if Source::Saved.includes(mode) {
+            let search = !query.is_empty();
+            let key = revision((
+                store.catalog_revision(),
+                tunnels.as_ref().map(|t| t.revision()),
+                privacy,
+            ));
+            directory.update(Source::Saved, key, search, || {
+                Self::command_palette_connection_items(
+                    store,
+                    tunnels.map(|t| t.load_saved_tunnels()).unwrap_or_default(),
+                    search,
+                )
+            });
+            let key = revision((
+                locale,
+                privacy,
+                self.auto_load_hosts,
+                model.provider.hosts_revision,
+            ));
+            directory.update(Source::Aliases, key, search, || {
+                ssh_config_rows(
+                    self.i18n,
+                    self.auto_load_hosts,
+                    &model.ssh_config_hosts(),
+                    search,
+                )
+            });
+            directory.update(
+                Source::Discovery,
+                revision((privacy, discovery_revision)),
+                search,
+                || Self::command_palette_discovery_items(discovery, search),
+            );
+        }
+        directory.rank(mode, &query, model.query_revision(), mru, || {
+            self.quick_connect_item(&query)
+        })
     }
 
     fn quick_connect_item(&self, query: &str) -> Option<PaletteItem> {
@@ -261,7 +367,11 @@ impl Catalog<'_> {
                 };
                 PaletteItem {
                     id: format!("session:{}", tab.id.0),
-                    label: tab.title.clone(),
+                    label: if oxideterm_gpui_ui::privacy_mode_enabled() {
+                        oxideterm_gpui_ui::mask_text_endpoints(&tab.title)
+                    } else {
+                        tab.title.clone()
+                    },
                     section: PaletteSection::Sessions,
                     icon: tab_kind_icon(&tab.kind),
                     detail: Some(detail),
@@ -279,6 +389,7 @@ impl Catalog<'_> {
     fn command_palette_connection_items(
         store: &ConnectionStore,
         tunnels: Vec<oxideterm_forwarding::PersistedForward>,
+        search: bool,
     ) -> Vec<PaletteItem> {
         saved_session_manager_items(store, tunnels)
             .into_iter()
@@ -405,11 +516,19 @@ impl Catalog<'_> {
                     label,
                     section: PaletteSection::Connections,
                     icon,
-                    detail: Some(detail),
+                    detail: Some(if privacy_mode {
+                        oxideterm_gpui_ui::mask_text_endpoints(&detail)
+                    } else {
+                        detail
+                    }),
                     shortcut: None,
                     count: None,
                     active: false,
-                    value: item.search_text(),
+                    value: if search {
+                        item.search_text()
+                    } else {
+                        String::new()
+                    },
                     action,
                     disabled: false,
                 })
@@ -419,19 +538,33 @@ impl Catalog<'_> {
 
     fn command_palette_discovery_items(
         entries: &[oxideterm_discovery::CatalogEntry],
+        search: bool,
     ) -> Vec<PaletteItem> {
         entries
             .iter()
             .map(|entry| {
                 let detail = entry.display_detail();
-                let mut value = format!("{} {}", entry.label, detail);
-                oxideterm_connections::append_pinyin_search_channels(
-                    &mut value,
-                    [entry.label.as_str(), detail.as_str()],
-                );
+                let mut value = String::new();
+                if search {
+                    value = format!("{} {}", entry.label, detail);
+                    oxideterm_connections::append_pinyin_search_channels(
+                        &mut value,
+                        [entry.label.as_str(), detail.as_str()],
+                    );
+                }
+                let privacy = oxideterm_gpui_ui::privacy_mode_enabled();
+                let detail = if privacy {
+                    oxideterm_gpui_ui::mask_endpoint(&detail)
+                } else {
+                    detail
+                };
                 PaletteItem {
                     id: entry.row_id.clone(),
-                    label: entry.label.clone(),
+                    label: if privacy {
+                        oxideterm_gpui_ui::mask_display_name(&entry.label, None)
+                    } else {
+                        entry.label.clone()
+                    },
                     section: PaletteSection::Discovery,
                     icon: LucideIcon::FileTerminal,
                     value,
@@ -561,13 +694,29 @@ impl Catalog<'_> {
     }
 
     fn quick_connect_label(&self, target: &str) -> String {
-        format!("{}: {target}", self.i18n.t("command_palette.quick_connect"))
+        let display = if oxideterm_gpui_ui::privacy_mode_enabled() {
+            oxideterm_gpui_ui::mask_endpoint(target)
+        } else {
+            target.to_owned()
+        };
+        format!(
+            "{}: {display}",
+            self.i18n.t("command_palette.quick_connect")
+        )
     }
 }
 pub fn ssh_config_items(
     i18n: &I18n,
     auto_load: bool,
     ssh_config_hosts: &[SshConfigHost],
+) -> Vec<PaletteItem> {
+    ssh_config_rows(i18n, auto_load, ssh_config_hosts, true)
+}
+fn ssh_config_rows(
+    i18n: &I18n,
+    auto_load: bool,
+    ssh_config_hosts: &[SshConfigHost],
+    search: bool,
 ) -> Vec<PaletteItem> {
     if !auto_load {
         return Vec::new();
@@ -586,11 +735,28 @@ pub fn ssh_config_items(
                 format!("{user}@{hostname}:{port}")
             };
             let detail = format!("{} {detail}", i18n.t("command_palette.ssh_config_source"));
-            let mut value = format!("{alias} {detail}");
-            oxideterm_connections::append_pinyin_search_channels(&mut value, [alias.as_str()]);
+            let mut value = String::new();
+            if search {
+                value = format!("{alias} {detail}");
+                oxideterm_connections::append_pinyin_search_channels(&mut value, [alias.as_str()]);
+            }
+            let privacy = oxideterm_gpui_ui::privacy_mode_enabled();
+            let detail = if privacy {
+                format!(
+                    "{} {}",
+                    i18n.t("command_palette.ssh_config_source"),
+                    oxideterm_gpui_ui::mask_endpoint(hostname)
+                )
+            } else {
+                detail
+            };
             PaletteItem {
                 id: format!("ssh-config:{alias}"),
-                label: alias.clone(),
+                label: if privacy {
+                    oxideterm_gpui_ui::mask_display_name(&alias, Some(hostname))
+                } else {
+                    alias.clone()
+                },
                 section: PaletteSection::Connections,
                 icon: LucideIcon::FileTerminal,
                 detail: Some(detail),
@@ -804,7 +970,7 @@ mod panel_layout_tests {
                 connect_on_startup: false,
             }),
         };
-        let items = Catalog::command_palette_connection_items(&store, vec![tunnel]);
+        let items = Catalog::command_palette_connection_items(&store, vec![tunnel], true);
         let mut results = rank_palette_section(items.clone(), "shared target");
         results.sort_by(|a, b| a.item.id.cmp(&b.item.id));
         let actual = results
@@ -891,7 +1057,7 @@ mod panel_layout_tests {
         }
         for (query, expected) in [("wsl", vec!["wsl", "PowerShell"]), ("ubuntu", vec!["wsl"])] {
             let results = rank_palette_section(
-                Catalog::command_palette_connection_items(&store, Vec::new()),
+                Catalog::command_palette_connection_items(&store, Vec::new(), true),
                 query,
             );
             assert_eq!(
@@ -943,12 +1109,12 @@ mod panel_layout_tests {
             palette_detail_highlights("operator@db.example:22 zone-on", "#demo on"),
             vec![28, 29]
         );
-        let rows = command_palette_virtual_rows(ranked.clone());
+        let rows = command_palette_virtual_rows(&ranked);
         for index in 0..ranked.len() {
             let row_index = command_palette_scroll_child_index(&ranked, index).unwrap();
             assert!(
-                matches!(&rows[row_index], CommandPaletteVirtualRow::Item { ranked: row, item_index }
-                if *item_index == index && row.item.id == ranked[index].item.id)
+                matches!(&rows[row_index], CommandPaletteVirtualRow::Item { item_index }
+                if *item_index == index && ranked[*item_index].item.id == ["active","saved","auxiliary"][index])
             );
         }
     }
@@ -1016,7 +1182,7 @@ mod panel_layout_tests {
             Some(3)
         );
 
-        let rows = command_palette_virtual_rows(ranked);
+        let rows = command_palette_virtual_rows(&ranked);
         assert!(matches!(
             rows.first(),
             Some(CommandPaletteVirtualRow::Heading {

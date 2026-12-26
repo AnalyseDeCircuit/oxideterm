@@ -2,13 +2,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use gpui::{Context, Task};
-use oxideterm_connections::{SshConfigHost, list_ssh_config_hosts};
+use oxideterm_connections::{SshConfigHost, SshConfigListing};
 use oxideterm_gpui_shell::palette::{PaletteContent, PaletteModel, PaletteProvider};
 use std::{collections::HashSet, sync::Arc};
 pub type CommandPaletteEntity = PaletteModel<DesktopPaletteProvider>;
 pub struct DesktopPaletteProvider {
     ssh_config_hosts: Arc<[SshConfigHost]>,
     ssh_config_hosts_loading: bool,
+    listing: Arc<std::sync::Mutex<SshConfigListing>>,
+    pub(crate) hosts_revision: u64,
+    pub(crate) directory:
+        std::cell::RefCell<oxideterm_gpui_shell::palette::PaletteDirectory<crate::PaletteAction>>,
+    pub alias_task: Option<Task<()>>,
+    pub mru_task: Option<Task<()>>,
+    pub pending_mru: Vec<String>,
 
     load_generation: u64,
     load_task: Option<Task<()>>,
@@ -19,6 +26,12 @@ impl From<Arc<tokio::runtime::Runtime>> for DesktopPaletteProvider {
         Self {
             ssh_config_hosts: Arc::default(),
             ssh_config_hosts_loading: false,
+            listing: Default::default(),
+            hosts_revision: 0,
+            directory: Default::default(),
+            alias_task: None,
+            mru_task: None,
+            pending_mru: Vec::new(),
 
             load_generation: 0,
             load_task: None,
@@ -27,6 +40,12 @@ impl From<Arc<tokio::runtime::Runtime>> for DesktopPaletteProvider {
     }
 }
 impl PaletteProvider for DesktopPaletteProvider {
+    fn invalidate_display(&mut self) {
+        *self.directory.get_mut() = Default::default();
+    }
+    fn clear_results(&mut self) {
+        self.directory.get_mut().end_session();
+    }
     fn cancel_pending(&mut self) {
         self.load_generation = self.load_generation.wrapping_add(1);
         self.load_task = None;
@@ -51,6 +70,7 @@ pub trait DesktopPalette: Sized {
 }
 impl DesktopPalette for CommandPaletteEntity {
     fn open(&mut self, auto_load: bool, names: HashSet<String>, cx: &mut Context<Self>) {
+        self.provider.alias_task = None;
         self.open_content(PaletteContent::Commands, cx);
         self.reload_ssh_config_hosts(auto_load, names, cx);
     }
@@ -66,15 +86,22 @@ impl DesktopPalette for CommandPaletteEntity {
         if !auto_load {
             self.provider.cancel_pending();
             self.provider.ssh_config_hosts = Arc::default();
+            self.provider.hosts_revision = self.provider.hosts_revision.wrapping_add(1);
             self.set_provider_error(None);
             cx.notify();
             return;
         }
         let generation = self.begin_load_generation();
         let runtime = self.provider.runtime.clone();
+        let listing = self.provider.listing.clone();
         self.provider.load_task = Some(cx.spawn(async move |entity, cx| {
             let result = runtime
-                .spawn_blocking(move || list_ssh_config_hosts(&existing_names))
+                .spawn_blocking(move || {
+                    listing
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .load(&existing_names)
+                })
                 .await
                 .map_err(|error| error.to_string())
                 .and_then(|result| result.map_err(|error| error.to_string()));
@@ -103,6 +130,7 @@ impl DesktopPalette for CommandPaletteEntity {
         }
         self.provider.load_task = None;
         self.provider.ssh_config_hosts_loading = false;
+        self.provider.hosts_revision = self.provider.hosts_revision.wrapping_add(1);
         match result {
             Ok(hosts) => {
                 self.provider.ssh_config_hosts = hosts.into();
@@ -176,6 +204,56 @@ mod tests {
             assert_eq!(entity.view().mode, PaletteMode::Sessions);
             assert!(!(entity.content() == PaletteContent::BackgroundTasks));
         });
+    }
+
+    #[test]
+    fn directory_reuses_results_and_keeps_stable_ties_at_the_limit() {
+        use oxideterm_gpui_shell::palette::{PaletteDirectory, Source};
+        let mut directory = PaletteDirectory::default();
+        let row = |i: usize| PaletteItem {
+            id: format!("host:{i}"),
+            label: "prod".into(),
+            section: PaletteSection::Connections,
+            ..palette_item(false)
+        };
+        directory.update(Source::Saved, 1, true, || (0..2000).map(row).collect());
+        let mru = ["host:1900".to_owned(), "host:1".to_owned()];
+        let empty = directory.rank(PaletteMode::All, "", 1, &mru, || None);
+        assert_eq!(
+            empty
+                .iter()
+                .take(4)
+                .map(|r| r.item.id.as_str())
+                .collect::<Vec<_>>(),
+            ["host:1900", "host:1", "host:0", "host:2"]
+        );
+        assert_eq!(empty[0].item.section, PaletteSection::Recent);
+        let found = directory.rank(PaletteMode::Connections, "prod", 2, &mru, || None);
+        assert_eq!(
+            found.iter().map(|r| r.item.id.clone()).collect::<Vec<_>>(),
+            (0..80).map(|i| format!("host:{i}")).collect::<Vec<_>>()
+        );
+        directory.update(Source::Saved, 1, true, || {
+            panic!("rebuilt unchanged catalog")
+        });
+        assert!(Rc::ptr_eq(
+            &found,
+            &directory.rank(PaletteMode::Connections, "prod", 2, &mru, || None)
+        ));
+        directory.update(Source::Saved, 2, true, || vec![row(42)]);
+        let updated = directory.rank(PaletteMode::Connections, "prod", 2, &mru, || None);
+        assert_eq!(
+            updated
+                .iter()
+                .map(|r| r.item.id.as_str())
+                .collect::<Vec<_>>(),
+            ["host:42"]
+        );
+        assert!(
+            directory
+                .rank(PaletteMode::Sessions, "prod", 3, &mru, || None)
+                .is_empty()
+        );
     }
 
     #[gpui::test]
@@ -261,16 +339,16 @@ mod tests {
             palette.open(false, HashSet::new(), cx);
             let previous = [row("west:gamma"), row("west:beta")];
             palette.set_selected_index(Some(1), cx);
-            let selected = palette.selected_item_id(&previous).unwrap();
+            palette.reconcile_selection(&previous);
             // Sync can insert a saved connection without changing either discovery row.
             let refreshed = vec![row("saved:alpha"), row("west:gamma"), row("west:beta")];
-            palette.restore_item_selection(selected, &refreshed, cx);
+            palette.reconcile_selection(&refreshed);
             assert!(matches!(
                 key_request(&enter, palette.query(), palette.selected_index(), || refreshed),
                 Some(ShellPaletteRequest::Execute(id)) if id == "west:beta"
             ));
             let replaced = vec![row("west:gamma"), row("east:beta")];
-            palette.restore_item_selection(selected, &replaced, cx);
+            palette.reconcile_selection(&replaced);
             assert!(
                 key_request(&enter, palette.query(), palette.selected_index(), || {
                     replaced

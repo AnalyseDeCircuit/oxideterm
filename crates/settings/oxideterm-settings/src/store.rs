@@ -287,6 +287,7 @@ pub fn save_settings_to_path(
 
 enum SettingsUpdate<'a> {
     Preferences(&'a PersistedSettings),
+    PaletteUses(&'a [String], &'a PersistedSettings),
     DiscoverySources(&'a [DiscoverySource]),
     DiscoveryEnabled(&'a str, bool),
 }
@@ -331,6 +332,19 @@ fn write_settings(path: &Path, update: SettingsUpdate<'_>) -> Result<SettingsSav
                 } else if let Some(fields) = proposed.as_object_mut() {
                     fields.remove("discoverySources");
                 }
+                proposed
+            }
+            SettingsUpdate::PaletteUses(ids, current) => {
+                // Never replace another window's preferences with our old snapshot.
+                let mut proposed = previous.clone().unwrap_or_else(|| current.to_value());
+                let mut recent = PersistedSettings::default();
+                if let Some(value) = proposed.get_mut("commandPaletteMru") {
+                    recent.command_palette_mru = serde_json::from_value(value.take())?;
+                }
+                for id in ids.iter().rev() {
+                    recent.record_command_palette_use(id);
+                }
+                proposed["commandPaletteMru"] = serde_json::to_value(recent.command_palette_mru)?;
                 proposed
             }
             SettingsUpdate::DiscoveryEnabled(id, enabled) => {
@@ -643,6 +657,19 @@ impl SettingsStore {
         self.settings = Arc::new(saved.settings);
         self.updated_at = saved.updated_at;
         Ok(())
+    }
+
+    /// Return whether the external watcher may acknowledge the entire envelope.
+    pub fn save_palette_uses(&mut self, newest_first: &[String]) -> Result<bool> {
+        let saved = self.write(SettingsUpdate::PaletteUses(newest_first, &self.settings))?;
+        if self.settings.command_palette_mru != saved.settings.command_palette_mru {
+            self.settings_mut().command_palette_mru = saved.settings.command_palette_mru.clone();
+        }
+        if *self.settings != saved.settings {
+            return Ok(false);
+        }
+        self.updated_at = saved.updated_at;
+        Ok(true)
     }
 
     pub fn replace_and_save(&mut self, settings: PersistedSettings) -> Result<SettingsSaveResult> {
@@ -1031,6 +1058,28 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(raw["version"], SETTINGS_SCHEMA_VERSION);
         assert!(raw.get("settings").is_some());
+    }
+
+    #[test]
+    fn delayed_palette_writes_merge_with_another_windows_preferences() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("settings.json");
+        let mut first = SettingsStore::load_from_path(&path).unwrap();
+        let mut second = SettingsStore::load_from_path(&path).unwrap();
+        second.settings_mut().terminal.font_size = 23;
+        second.settings_mut().record_command_palette_use("other");
+        second.save_current().unwrap();
+        assert!(
+            !first
+                .save_palette_uses(&["latest".into(), "older".into()])
+                .unwrap()
+        );
+        let stored = SettingsStore::load_from_path(&path).unwrap();
+        assert_eq!(stored.settings().terminal.font_size, 23);
+        assert_eq!(
+            stored.settings().command_palette_mru,
+            ["latest", "older", "other"]
+        );
     }
 
     #[test]

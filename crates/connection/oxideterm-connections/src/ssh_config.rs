@@ -1,5 +1,5 @@
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -132,13 +132,21 @@ pub fn list_ssh_config_hosts_from_path(
         return Ok(Vec::new());
     }
     let blocks = parse_ssh_config_file(path)?;
+    list_hosts(&blocks, existing_names)
+}
+
+fn list_hosts(
+    blocks: &[SshHostBlock],
+    existing_names: &HashSet<String>,
+) -> Result<Vec<SshConfigHost>> {
+    let index = HostIndex::new(blocks);
     let existing_names = existing_names
         .iter()
         .map(|name| name.to_lowercase())
         .collect::<HashSet<_>>();
     let mut hosts = Vec::new();
     let mut seen_aliases = HashSet::new();
-    for block in &blocks {
+    for block in blocks {
         for alias in &block.patterns {
             let alias = alias.trim_start_matches('!');
             if !seen_aliases.insert(alias.to_lowercase()) {
@@ -147,9 +155,10 @@ pub fn list_ssh_config_hosts_from_path(
             if alias_contains_pattern(&alias) {
                 continue;
             }
-            let Some(mut host) = resolve_ssh_config_alias_from_blocks(alias, &blocks)? else {
+            if !index.declared.contains(&alias.to_ascii_lowercase()) {
                 continue;
-            };
+            }
+            let mut host = resolve_host(alias, &|name| index.options(name))?;
             host.already_imported = existing_names.contains(&alias.to_lowercase());
             hosts.push(host);
         }
@@ -239,13 +248,87 @@ pub fn canonical_ssh_config_alias<'a>(hosts: &'a [SshConfigHost], query: &str) -
         .map(|host| host.alias.as_str())
 }
 
+#[derive(Default)]
+struct ListingInputs {
+    files: Vec<(PathBuf, PathBuf, u64, std::time::SystemTime)>,
+    includes: Vec<(PathBuf, String, Vec<PathBuf>)>,
+}
+impl ListingInputs {
+    fn valid(&self, root: &Path) -> bool {
+        self.files.first().is_some_and(|file| file.0 == root)
+            && self.files.iter().all(|(path, canonical, len, modified)| {
+                path.canonicalize().is_ok_and(|p| p == *canonical)
+                    && fs::metadata(path)
+                        .is_ok_and(|m| m.len() == *len && m.modified().ok() == Some(*modified))
+            })
+            && self
+                .includes
+                .iter()
+                .all(|(base, pattern, files)| expand_include_path(base, pattern) == *files)
+    }
+}
+
+/// Window-local display cache. Never use a cached row to open a connection:
+/// agent paths, proxy arguments, and remote commands are resolved on demand.
+#[derive(Default)]
+pub struct SshConfigListing {
+    inputs: ListingInputs,
+    rows: Vec<SshConfigHost>,
+}
+impl SshConfigListing {
+    pub fn load(&mut self, names: &HashSet<String>) -> Result<Vec<SshConfigHost>> {
+        self.load_path(&default_ssh_config_path(), names)
+    }
+    fn load_path(&mut self, path: &Path, names: &HashSet<String>) -> Result<Vec<SshConfigHost>> {
+        if !path.try_exists()? {
+            *self = Self::default();
+            return Ok(Vec::new());
+        }
+        if !self.inputs.valid(path) {
+            *self = Self::default();
+            let mut inputs = Some(ListingInputs::default());
+            let blocks = parse_with_inputs(path, &mut inputs)?;
+            let hosts = list_hosts(&blocks, &HashSet::new())?;
+            self.rows = hosts
+                .into_iter()
+                .map(|host| SshConfigHost {
+                    alias: host.alias,
+                    hostname: host.hostname,
+                    user: host.user,
+                    port: host.port,
+                    ..Default::default()
+                })
+                .collect();
+            self.inputs = inputs.unwrap_or_default();
+        }
+        let imported = names
+            .iter()
+            .map(|s| s.to_lowercase())
+            .collect::<HashSet<_>>();
+        let mut rows = self.rows.clone();
+        for row in &mut rows {
+            row.already_imported = imported.contains(&row.alias.to_lowercase());
+        }
+        Ok(rows)
+    }
+}
+
 fn parse_ssh_config_file(path: &Path) -> Result<Vec<SshHostBlock>> {
+    parse_with_inputs(path, &mut None)
+}
+fn parse_with_inputs(path: &Path, inputs: &mut Option<ListingInputs>) -> Result<Vec<SshHostBlock>> {
     // Includes are parsed in place because an included Host block changes the
     // active context for the lines that follow it, just as textual inclusion does.
     let mut blocks = vec![SshHostBlock::default()];
     let mut active_files = HashSet::new();
     let mut current_block = 0;
-    parse_ssh_config_file_into(path, &mut active_files, &mut blocks, &mut current_block)?;
+    parse_ssh_config_file_into(
+        path,
+        &mut active_files,
+        &mut blocks,
+        &mut current_block,
+        inputs,
+    )?;
     Ok(blocks)
 }
 
@@ -254,8 +337,22 @@ fn parse_ssh_config_file_into(
     active_files: &mut HashSet<PathBuf>,
     blocks: &mut Vec<SshHostBlock>,
     current_block: &mut usize,
+    inputs: &mut Option<ListingInputs>,
 ) -> Result<()> {
+    let original = path;
     let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    if let Some(stamps) = inputs.as_mut() {
+        if let Some((len, modified)) = fs::metadata(&path)
+            .ok()
+            .and_then(|m| Some((m.len(), m.modified().ok()?)))
+        {
+            stamps
+                .files
+                .push((original.to_owned(), path.clone(), len, modified));
+        } else {
+            *inputs = None;
+        }
+    }
     if !active_files.insert(path.clone()) {
         bail!(
             "recursive SSH config Include detected at {}",
@@ -297,8 +394,20 @@ fn parse_ssh_config_file_into(
         let key = keyword.to_ascii_lowercase();
         if key == "include" {
             for pattern in values {
-                for include_path in expand_include_path(base_dir, pattern) {
-                    parse_ssh_config_file_into(&include_path, active_files, blocks, current_block)?;
+                let paths = expand_include_path(base_dir, pattern);
+                if let Some(stamps) = inputs.as_mut() {
+                    stamps
+                        .includes
+                        .push((base_dir.to_owned(), pattern.clone(), paths.clone()));
+                }
+                for include_path in paths {
+                    parse_ssh_config_file_into(
+                        &include_path,
+                        active_files,
+                        blocks,
+                        current_block,
+                        inputs,
+                    )?;
                 }
             }
             continue;
@@ -486,7 +595,14 @@ fn resolve_ssh_config_alias_from_blocks(
 }
 
 fn resolve_ssh_config_host(alias: &str, blocks: &[SshHostBlock]) -> Result<SshConfigHost> {
-    let options = resolve_options(alias, blocks);
+    resolve_host(alias, &|name| resolve_options(name, blocks))
+}
+
+fn resolve_host(
+    alias: &str,
+    options_for: &dyn Fn(&str) -> SshHostOptions,
+) -> Result<SshConfigHost> {
+    let options = options_for(alias);
     let hostname = options
         .hostname
         .as_deref()
@@ -551,7 +667,7 @@ fn resolve_ssh_config_host(alias: &str, blocks: &[SshHostBlock]) -> Result<SshCo
     append_proxy_jump_chain(
         alias,
         &options,
-        blocks,
+        options_for,
         &mut active_aliases,
         &mut emitted_aliases,
         &mut proxy_chain,
@@ -708,7 +824,7 @@ pub(crate) fn parse_ssh_time_seconds(value: &str) -> Result<u32> {
 fn append_proxy_jump_chain(
     alias: &str,
     options: &SshHostOptions,
-    blocks: &[SshHostBlock],
+    options_for: &dyn Fn(&str) -> SshHostOptions,
     active_aliases: &mut HashSet<String>,
     emitted_aliases: &mut HashSet<String>,
     proxy_chain: &mut Vec<SshConfigProxyHop>,
@@ -736,11 +852,11 @@ fn append_proxy_jump_chain(
         if !active_aliases.insert(target_key.clone()) {
             bail!("recursive ProxyJump alias detected");
         }
-        let jump_options = resolve_options(&target.host, blocks);
+        let jump_options = options_for(&target.host);
         append_proxy_jump_chain(
             &target.host,
             &jump_options,
-            blocks,
+            options_for,
             active_aliases,
             emitted_aliases,
             proxy_chain,
@@ -846,12 +962,78 @@ fn resolved_proxy_jump_hop(
     })
 }
 
+// Literal-only blocks are indexed once for an entire listing, including its
+// recursive jump lookups. Mixed and negated patterns keep the full matcher.
+struct HostIndex<'a> {
+    blocks: &'a [SshHostBlock],
+    declared: HashSet<String>,
+    literals: HashMap<String, Vec<usize>>,
+    patterns: Vec<usize>,
+}
+impl<'a> HostIndex<'a> {
+    fn new(blocks: &'a [SshHostBlock]) -> Self {
+        let mut result = Self {
+            blocks,
+            declared: HashSet::new(),
+            literals: HashMap::new(),
+            patterns: Vec::new(),
+        };
+        for (i, block) in blocks.iter().enumerate() {
+            let complex = block.patterns.is_empty()
+                || block
+                    .patterns
+                    .iter()
+                    .any(|s| s.starts_with('!') || alias_contains_pattern(s));
+            if complex {
+                result.patterns.push(i);
+            }
+            for pattern in &block.patterns {
+                if pattern.starts_with('!') || alias_contains_pattern(pattern) {
+                    continue;
+                }
+                let key = pattern.to_ascii_lowercase();
+                result.declared.insert(key.clone());
+                if !complex {
+                    result.literals.entry(key).or_default().push(i);
+                }
+            }
+        }
+        result
+    }
+    fn options(&self, alias: &str) -> SshHostOptions {
+        let literal = self
+            .literals
+            .get(&alias.to_ascii_lowercase())
+            .into_iter()
+            .flatten()
+            .copied();
+        let mut ordered = self
+            .patterns
+            .iter()
+            .copied()
+            .filter(|&i| {
+                let patterns = &self.blocks[i].patterns;
+                patterns.is_empty() || host_patterns_match(patterns, alias)
+            })
+            .chain(literal)
+            .collect::<Vec<_>>();
+        ordered.sort_unstable();
+        ordered.dedup();
+        merged_options(ordered.into_iter().map(|i| &self.blocks[i]))
+    }
+}
 fn resolve_options(alias: &str, blocks: &[SshHostBlock]) -> SshHostOptions {
+    merged_options(
+        blocks.iter().filter(|block| {
+            block.patterns.is_empty() || host_patterns_match(&block.patterns, alias)
+        }),
+    )
+}
+
+fn merged_options<'a>(blocks: impl Iterator<Item = &'a SshHostBlock>) -> SshHostOptions {
     let mut resolved = SshHostOptions::default();
     for block in blocks {
-        if block.patterns.is_empty() || host_patterns_match(&block.patterns, alias) {
-            merge_first_options(&mut resolved, &block.options);
-        }
+        merge_first_options(&mut resolved, &block.options);
     }
     // OpenSSH list modifiers and patterns don't map to explicit OxideTerm
     // preferences. Keep their first-value precedence without importing them as names.
@@ -1750,6 +1932,22 @@ mod tests {
         assert_eq!(host.hostname.as_deref(), Some("prod.example.com"));
         assert_eq!(host.user.as_deref(), Some("deployer"));
         assert_eq!(host.port, Some(2201));
+
+        let mut listing = SshConfigListing::default();
+        let path = directory.join("config");
+        let rows = listing.load_path(&path, &HashSet::new()).unwrap();
+        assert_eq!(rows[0].port, Some(2201));
+        fs::write(
+            directory.join("included.conf"),
+            "Port 2202\nRemoteCommand private-input\n",
+        )
+        .unwrap();
+        let rows = listing
+            .load_path(&path, &HashSet::from(["PRODUCTION".into()]))
+            .unwrap();
+        assert_eq!(rows[0].port, Some(2202));
+        assert!(rows[0].already_imported);
+        assert!(rows[0].remote_command.is_none());
         let _ = fs::remove_dir_all(directory);
     }
 }

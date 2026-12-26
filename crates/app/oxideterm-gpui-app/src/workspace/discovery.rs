@@ -238,11 +238,6 @@ impl WorkspaceApp {
         let entries = self.discovery.visible_entries();
         let palette_rows_changed = self.command_palette.read(cx).is_open()
             && self.connections.session_manager.read(cx).discovery_entries != entries;
-        let selected = if palette_rows_changed {
-            self.selected_palette_item_id(cx)
-        } else {
-            None
-        };
         let mut groups = Vec::new();
         for source in self.settings_store.settings().discovery_sources.iter() {
             let Some(snapshot) = self.discovery.snapshot(&source.id) else {
@@ -298,9 +293,6 @@ impl WorkspaceApp {
                 .retain(|key| sources.iter().any(|source| key.first() == Some(&source.id)));
             s.update_discovery(entries, groups, cx);
         });
-        if let Some(id) = selected {
-            self.restore_palette_item(&id, cx);
-        }
         if palette_rows_changed {
             App::notify(cx, self.palette_surface.entity_id());
         }

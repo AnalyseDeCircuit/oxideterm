@@ -52,16 +52,16 @@ pub fn category_items(
     quick_commands: &[oxideterm_quick_commands::QuickCommand],
     choices: Vec<(Option<String>, String, LucideIcon)>,
 ) -> Vec<RankedItem> {
+    let mut counts = HashMap::new();
+    for command in quick_commands {
+        *counts.entry(command.category.as_str()).or_insert(0usize) += 1;
+    }
     choices
         .into_iter()
-        .enumerate()
-        .filter_map(|(index, (id, label, icon))| {
+        .filter_map(|(id, label, icon)| {
             let matched = command_palette_match(&label, &label, query)?;
             let count = match id.as_deref() {
-                Some(cat_id) => quick_commands
-                    .iter()
-                    .filter(|cmd| cmd.category == cat_id)
-                    .count(),
+                Some(cat_id) => counts.get(cat_id).copied().unwrap_or_default(),
                 None => quick_commands.len(),
             };
             let active = id.as_deref() == active_category;
@@ -69,7 +69,7 @@ pub fn category_items(
                 score: matched.score,
                 highlights: matched.highlights,
                 item: PaletteItem {
-                    id: format!("quick-bar-category-{index}"),
+                    id: format!("quick-bar-category:{id:?}"),
                     value: label.clone(),
                     label,
                     icon,
@@ -112,7 +112,7 @@ pub fn scope_items(
                 score: matched.score,
                 highlights: matched.highlights,
                 item: PaletteItem {
-                    id: format!("tab-scope-{index}"),
+                    id: format!("tab-scope:{scope:?}"),
                     label,
                     detail,
                     icon,

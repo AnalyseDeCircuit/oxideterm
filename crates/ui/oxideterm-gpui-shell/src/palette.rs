@@ -1,6 +1,8 @@
 //! Window-local command picker. Native providers retain their executable payloads.
 pub mod catalog;
+mod directory;
 pub mod model;
+pub use directory::{PaletteDirectory, PaletteResults, Source};
 mod session;
 mod state;
 use gpui::{
@@ -22,14 +24,21 @@ use oxideterm_theme::ThemeTokens;
 use oxideterm_workspace::CommandPaletteMode as PaletteMode;
 pub use session::*;
 pub use state::*;
-use std::{collections::HashSet, rc::Rc, sync::Arc};
+use std::rc::Rc;
 
 #[derive(Clone)]
 pub enum ShellPaletteRequest {
     Execute(String),
     Close,
     QueryChanged(String),
-    Select(usize),
+    Select(usize, String),
+}
+
+pub fn needs_results(stroke: &gpui::Keystroke) -> bool {
+    matches!(
+        stroke.key.as_str(),
+        "arrowdown" | "down" | "arrowup" | "up" | "pagedown" | "pageup" | "home" | "end"
+    ) || (stroke.key == "enter" && !stroke.modifiers.platform)
 }
 
 pub fn key_request<A, R: AsRef<[RankedItem<A>]>>(
@@ -75,7 +84,7 @@ pub fn key_request<A, R: AsRef<[RankedItem<A>]>>(
         }
         None => items.iter().position(|row| !row.item.disabled),
     };
-    index.map(Select)
+    index.map(|i| Select(i, items[i].item.id.clone()))
 }
 
 pub fn query_placeholder(i18n: &I18n, palette: &CommandPaletteView) -> String {
@@ -127,7 +136,7 @@ pub struct PaletteFrame<A> {
     pub i18n: I18n,
     pub mono_font: SharedString,
     pub palette: CommandPaletteView,
-    pub ranked_items: Vec<RankedItem<A>>,
+    pub ranked_items: Rc<PaletteResults<A>>,
     pub selected: Option<usize>,
     pub preview_selected: bool,
     pub titlebar_height: f32,
@@ -180,7 +189,6 @@ impl<A: Clone + 'static> Render for ShellPalette<A> {
             i18n,
             mono_font,
             request: self.request.clone(),
-            query: palette.raw_query.clone(),
             content: palette.content,
         })
         .panel(
@@ -200,7 +208,6 @@ struct PaletteStyle {
     i18n: I18n,
     mono_font: SharedString,
     request: PaletteDispatch,
-    query: String,
     content: PaletteContent,
 }
 fn icon_element(icon: LucideIcon, size: f32, color: Rgba) -> AnyElement {
@@ -225,7 +232,7 @@ impl PaletteStyle {
         self: Rc<Self>,
         window: &Window,
         palette: CommandPaletteView,
-        ranked_items: Vec<RankedItem<A>>,
+        ranked_items: Rc<PaletteResults<A>>,
         selected_index: Option<usize>,
         preview: Option<gpui::Stateful<gpui::Div>>,
         titlebar_height: f32,
@@ -251,11 +258,10 @@ impl PaletteStyle {
             compact,
         );
         let mode = palette.mode;
-        let rows = Arc::new(command_palette_virtual_rows(ranked_items));
-        let row_count = rows.len();
+        let row_count = ranked_items.rows.len();
         let rows_height =
             (row_count as f32 * COMMAND_PALETTE_VIRTUAL_ROW_HEIGHT).min(list_max_height);
-        let virtual_rows = rows;
+        let virtual_rows = ranked_items;
         let style = self.clone();
         let divider_color = rgba((self.tokens.ui.border << 8) | 0x59);
         let footer_bg = rgba((self.tokens.ui.bg_panel << 8) | 0x26);
@@ -321,9 +327,9 @@ impl PaletteStyle {
                                     move |range, _window, _cx| {
                                         range
                                             .map(|row_index| {
-                                                let row = virtual_rows[row_index].clone();
                                                 style.render_command_palette_virtual_row(
-                                                    row,
+                                                    virtual_rows.rows[row_index],
+                                                    &virtual_rows,
                                                     selected_index,
                                                 )
                                             })
@@ -480,6 +486,7 @@ impl PaletteStyle {
     fn render_command_palette_row<A>(
         &self,
         ranked: &RankedItem<A>,
+        detail_highlights: &[usize],
         index: usize,
         selected_index: Option<usize>,
     ) -> AnyElement {
@@ -523,7 +530,7 @@ impl PaletteStyle {
                     .text_color(rgb(self.tokens.ui.text_muted))
                     .child(self.render_highlighted_palette_text(
                         detail,
-                        &palette_detail_highlights(detail, &self.query),
+                        detail_highlights,
                         false,
                         disabled,
                         true,
@@ -574,8 +581,13 @@ impl PaletteStyle {
             .when(!disabled, |row| {
                 row.on_mouse_move({
                     let request = self.request.clone();
+                    let hover_id = id.clone();
                     move |_: &gpui::MouseMoveEvent, window, cx| {
-                        request(ShellPaletteRequest::Select(index), window, cx)
+                        request(
+                            ShellPaletteRequest::Select(index, hover_id.clone()),
+                            window,
+                            cx,
+                        )
                     }
                 })
                 .on_mouse_down(
@@ -647,7 +659,8 @@ impl PaletteStyle {
 
     fn render_command_palette_virtual_row<A>(
         &self,
-        row: CommandPaletteVirtualRow<A>,
+        row: CommandPaletteVirtualRow,
+        results: &PaletteResults<A>,
         selected_index: Option<usize>,
     ) -> AnyElement {
         match row {
@@ -655,9 +668,12 @@ impl PaletteStyle {
                 section,
                 show_separator,
             } => self.render_command_palette_section_heading(section, show_separator),
-            CommandPaletteVirtualRow::Item { ranked, item_index } => {
-                self.render_command_palette_row(&ranked, item_index, selected_index)
-            }
+            CommandPaletteVirtualRow::Item { item_index } => self.render_command_palette_row(
+                &results[item_index],
+                &results.details[item_index],
+                item_index,
+                selected_index,
+            ),
             CommandPaletteVirtualRow::Empty => div()
                 .w_full()
                 .h(px(COMMAND_PALETTE_VIRTUAL_ROW_HEIGHT))
@@ -691,11 +707,33 @@ impl PaletteStyle {
         disabled: bool,
         muted: bool,
     ) -> AnyElement {
-        let highlight_set = highlights.iter().copied().collect::<HashSet<_>>();
+        let label = div()
+            .min_w_0()
+            .truncate()
+            .text_size(px(if muted {
+                self.tokens.metrics.ui_text_xs
+            } else {
+                self.tokens.metrics.ui_text_sm
+            }))
+            .line_height(px(if muted { 16.0 } else { 20.0 }))
+            .text_color(rgb(if selected {
+                self.tokens.ui.text_heading
+            } else if muted || disabled {
+                self.tokens.ui.text_muted
+            } else {
+                self.tokens.ui.text
+            }));
+        if highlights.is_empty() {
+            return label.child(text.to_owned()).into_any_element();
+        }
+        let mut positions = highlights.iter().copied().peekable();
         let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
         // Search returns character indices; styled text uses UTF-8 byte ranges.
         for (index, (offset, ch)) in text.char_indices().enumerate() {
-            if highlight_set.contains(&index) {
+            if positions.peek().is_none() {
+                break;
+            }
+            if positions.next_if_eq(&index).is_some() {
                 let end = offset + ch.len_utf8();
                 if let Some(previous) = ranges.last_mut()
                     && previous.end == offset
@@ -718,23 +756,6 @@ impl PaletteStyle {
                 )
             }),
         );
-        div()
-            .min_w_0()
-            .truncate()
-            .text_size(px(if muted {
-                self.tokens.metrics.ui_text_xs
-            } else {
-                self.tokens.metrics.ui_text_sm
-            }))
-            .line_height(px(if muted { 16.0 } else { 20.0 }))
-            .text_color(rgb(if selected {
-                self.tokens.ui.text_heading
-            } else if muted || disabled {
-                self.tokens.ui.text_muted
-            } else {
-                self.tokens.ui.text
-            }))
-            .child(highlighted)
-            .into_any_element()
+        label.child(highlighted).into_any_element()
     }
 }

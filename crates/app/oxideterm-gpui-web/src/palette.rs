@@ -52,8 +52,19 @@ pub enum PaletteAction {
 
 type CommandSpec = catalog::CommandSpec<PaletteAction>;
 
+#[derive(Default)]
+pub struct WebProvider(std::cell::RefCell<PaletteDirectory<PaletteAction>>);
+impl PaletteProvider for WebProvider {
+    fn cancel_pending(&mut self) {}
+    fn clear_results(&mut self) {
+        self.0.get_mut().end_session();
+    }
+    fn invalidate_display(&mut self) {
+        *self.0.get_mut() = Default::default();
+    }
+}
 pub struct Palette {
-    pub model: Entity<PaletteModel<()>>,
+    pub model: Entity<PaletteModel<WebProvider>>,
     pub view: Entity<ShellPalette<PaletteAction>>,
     pub(crate) input: Entity<LineField>,
     commands: Vec<CommandSpec>,
@@ -62,7 +73,7 @@ pub struct Palette {
 
 impl Palette {
     pub fn new(demo: bool, w: &mut Window, cx: &mut Context<Workspace>) -> Self {
-        let model = cx.new(|_| PaletteModel::new(()));
+        let model = cx.new(|_| PaletteModel::new(WebProvider::default()));
         let input =
             cx.new(|cx| LineField::new(oxideterm_theme::default_tokens(), String::new(), true, cx));
         cx.subscribe_in(&input, w, |h, input, event, w, cx| {
@@ -343,7 +354,15 @@ impl Workspace {
         let needs_auth = !self.demo && launch.password.is_some();
         PaletteItem {
             id: "quick_connect".to_string(),
-            label: format!("{}: {target}", self.i18n.t("command_palette.quick_connect")),
+            label: format!(
+                "{}: {}",
+                self.i18n.t("command_palette.quick_connect"),
+                if self.privacy_mode {
+                    oxideterm_gpui_ui::mask_endpoint(&target)
+                } else {
+                    target.clone()
+                }
+            ),
             section: PaletteSection::QuickConnect,
             icon: LucideIcon::Zap,
             detail: needs_auth.then(|| self.i18n.t("command_palette.gateway_auth_unavailable")),
@@ -366,11 +385,10 @@ impl Workspace {
         });
         choices
             .into_iter()
-            .enumerate()
-            .filter_map(|(index, (key, label, icon))| {
+            .filter_map(|(key, label, icon)| {
                 rank_palette_item(
                     PaletteItem {
-                        id: format!("quick-bar-category-{index}"),
+                        id: format!("quick-bar-category:{key:?}"),
                         value: label.clone(),
                         label,
                         detail: None,
@@ -399,174 +417,253 @@ impl Workspace {
         });
         self.changed(cx);
     }
-    fn ranked(&self, cx: &App) -> Vec<RankedItem<PaletteAction>> {
+    fn ranked(&self, cx: &App) -> Rc<PaletteResults<PaletteAction>> {
+        let results = self.palette_results(cx);
+        self.palette.model.read(cx).reconcile_selection(&results);
+        results
+    }
+
+    fn palette_results(&self, cx: &App) -> Rc<PaletteResults<PaletteAction>> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
         let model = self.palette.model.read(cx);
         let raw_query = model.query();
         if model.content() == PaletteContent::TabScopes {
-            return self.scope_choices(raw_query, cx);
+            return PaletteResults::new(self.scope_choices(raw_query, cx), raw_query);
         }
         if model.content() == PaletteContent::QuickBarCategories {
-            return self.quick_category_choices(raw_query, cx);
+            return PaletteResults::new(self.quick_category_choices(raw_query, cx), raw_query);
         }
-        let launch = oxideterm_ssh_launch::parse_quick_ssh_launch(raw_query.trim_start());
+        let launch = (model.mode() == oxideterm_workspace::CommandPaletteMode::All)
+            .then(|| oxideterm_ssh_launch::parse_quick_ssh_launch(raw_query.trim_start()))
+            .flatten();
         if let Some(launch) = launch.as_ref().filter(|l| l.password.is_some()) {
             // Credentials belong to the form, never the matcher, MRU, or an action payload.
-            return vec![RankedItem {
-                item: self.quick_connect_item(launch),
-                score: 4.0,
-                highlights: Vec::new(),
-            }];
+            return PaletteResults::new(
+                vec![RankedItem {
+                    item: self.quick_connect_item(launch),
+                    score: 4.0,
+                    highlights: Vec::new(),
+                }],
+                "",
+            );
         }
         let (mode, query) = parse_command_palette_query(raw_query);
         let active_tab_id = self.layout.active_tab_id();
 
-        let command_items: Vec<PaletteItem<PaletteAction>> = self
-            .palette
-            .commands
-            .iter()
-            .filter(|spec| match spec.action {
-                PaletteAction::Command(a) => self.action_available(a, cx),
-                PaletteAction::OpenDeviceFolder => crate::files::can_pick_directory(),
-                PaletteAction::ToggleFullscreen => web_sys::window()
-                    .and_then(|w| w.document())
-                    .is_some_and(|d| d.fullscreen_enabled()),
-                PaletteAction::DuplicateTerminal => self.demo && self.split_target().is_some(),
-                PaletteAction::AdjacentPane(_) | PaletteAction::ResetPanes => self
-                    .layout
-                    .active_tab()
-                    .and_then(|t| t.root_pane.as_ref())
-                    .is_some_and(|r| r.pane_count() > 1),
-                PaletteAction::ClosePane => self
-                    .layout
-                    .active_tab()
-                    .is_some_and(|t| t.active_pane_id.is_some()),
-                PaletteAction::SelectSidebar(SidebarSection::Connections) => self.demo,
-                _ => true,
-            })
-            .map(|spec| self.spec_to_item(spec, PaletteSection::Commands, cx))
-            .collect();
-
-        let session_items: Vec<PaletteItem<PaletteAction>> = self
-            .layout
-            .unfiltered_main_tabs()
-            .map(|(_, tab)| {
-                let is_ble_tab = tab.root_pane.as_ref().is_some_and(|root| {
-                    let mut ids = Vec::new();
-                    root.collect_session_ids(&mut ids);
-                    ids.iter()
-                        .any(|sid| self.sessions.get(sid).is_some_and(|s| s.is_ble()))
-                });
-                let detail = if is_ble_tab {
-                    self.i18n.t("modals.new_connection.transport_ble")
-                } else {
-                    self.i18n.t(tab_detail_key(&tab.kind))
-                };
-                PaletteItem {
-                    id: format!("session:{}", tab.id.0),
-                    label: self.display_title(&tab.title),
-                    section: PaletteSection::Sessions,
-                    icon: if is_ble_tab {
-                        LucideIcon::Bluetooth
-                    } else {
-                        tab_icon(&tab.kind)
-                    },
-                    detail: Some(detail),
-                    shortcut: None,
-                    count: None,
-                    active: active_tab_id == Some(tab.id),
-                    value: tab.title.clone(),
-                    action: PaletteAction::ActivateTab(tab.id),
-                    disabled: false,
-                }
-            })
-            .collect();
-
-        let connection_items: Vec<PaletteItem<PaletteAction>> = self
-            .catalog_data
-            .items
-            .iter()
-            .filter_map(|row| {
-                let (SessionManagerOpenTarget::Connection(id)
-                | SessionManagerOpenTarget::Ble(id)
-                | SessionManagerOpenTarget::StandaloneSftp(id)) = &row.target
-                else {
-                    return None;
-                };
-                let is_ble = crate::ble::is_ble_node(id);
-                let connected = self
-                    .sessions
-                    .values()
-                    .any(|s| &s.node == id && s.connected(self.ready));
-                let mut detail = row.subtitle.clone();
-                for tag in &row.tags {
-                    if !tag.is_empty() {
-                        detail.push(' ');
-                        detail.push_str(tag);
-                    }
-                }
-                Some(PaletteItem {
-                    id: format!("{}:{id}", if is_ble { "ble-profile" } else { "conn" }),
-                    label: if self.privacy_mode {
-                        oxideterm_gpui_ui::mask_display_name(&row.name, Some(&row.host))
-                    } else {
-                        row.name.clone()
-                    },
-                    section: PaletteSection::Connections,
-                    icon: if is_ble {
-                        LucideIcon::Bluetooth
-                    } else if matches!(row.target, SessionManagerOpenTarget::StandaloneSftp(_)) {
-                        LucideIcon::FolderSync
-                    } else {
-                        LucideIcon::Server
-                    },
-                    detail: Some(if self.privacy_mode {
-                        oxideterm_gpui_ui::mask_endpoint(&detail)
-                    } else {
-                        detail.clone()
-                    }),
-                    shortcut: None,
-                    count: None,
-                    active: connected,
-                    value: format!("{} {detail} {}", row.name, row.host),
-                    action: PaletteAction::Connect(id.clone()),
-                    disabled: false,
+        let mut directory = model.provider.0.borrow_mut();
+        let locale = self.i18n.locale();
+        let settings = self.settings.read(cx).settings(cx);
+        if Source::Commands.includes(mode) {
+            let available = self
+                .palette
+                .commands
+                .iter()
+                .filter(|spec| match spec.action {
+                    PaletteAction::Command(a) => self.action_available(a, cx),
+                    PaletteAction::OpenDeviceFolder => crate::files::can_pick_directory(),
+                    PaletteAction::ToggleFullscreen => web_sys::window()
+                        .and_then(|w| w.document())
+                        .is_some_and(|d| d.fullscreen_enabled()),
+                    PaletteAction::DuplicateTerminal => self.demo && self.split_target().is_some(),
+                    PaletteAction::AdjacentPane(_) | PaletteAction::ResetPanes => self
+                        .layout
+                        .active_tab()
+                        .and_then(|t| t.root_pane.as_ref())
+                        .is_some_and(|r| r.pane_count() > 1),
+                    PaletteAction::ClosePane => self
+                        .layout
+                        .active_tab()
+                        .is_some_and(|t| t.active_pane_id.is_some()),
+                    PaletteAction::SelectSidebar(SidebarSection::Connections) => self.demo,
+                    _ => true,
                 })
-            })
-            .collect();
-
-        let quick_command_items = self.quick_command_palette_items(mode, cx);
-        let help_items: Vec<PaletteItem<PaletteAction>> = self
-            .palette
-            .help
-            .iter()
-            .map(|spec| self.spec_to_item(spec, PaletteSection::Help, cx))
-            .collect();
-
-        let mru = &self.settings.read(cx).settings(cx).command_palette_mru;
-        rank_commands(
+                .collect::<Vec<_>>();
+            let mut key = DefaultHasher::new();
+            locale.hash(&mut key);
+            for pair in &settings.keybindings.overrides {
+                pair.hash(&mut key);
+            }
+            for spec in &available {
+                spec.id.hash(&mut key);
+            }
+            directory.update(Source::Commands, key.finish(), true, || {
+                available
+                    .into_iter()
+                    .map(|spec| self.spec_to_item(spec, PaletteSection::Commands, cx))
+                    .collect()
+            });
+            directory.update(Source::Help, key.finish(), true, || {
+                self.palette
+                    .help
+                    .iter()
+                    .map(|spec| self.spec_to_item(spec, PaletteSection::Help, cx))
+                    .collect()
+            });
+        }
+        if Source::Sessions.includes(mode) {
+            let mut key = DefaultHasher::new();
+            (locale, self.privacy_mode, active_tab_id).hash(&mut key);
+            let mut ids = Vec::new();
+            let tabs = self
+                .layout
+                .unfiltered_main_tabs()
+                .map(|(_, tab)| {
+                    ids.clear();
+                    if let Some(root) = &tab.root_pane {
+                        root.collect_session_ids(&mut ids);
+                    }
+                    let ble = ids
+                        .iter()
+                        .any(|sid| self.sessions.get(sid).is_some_and(|s| s.is_ble()));
+                    (tab.id, &tab.title, std::mem::discriminant(&tab.kind), ble).hash(&mut key);
+                    (tab, ble)
+                })
+                .collect::<Vec<_>>();
+            directory.update(Source::Sessions, key.finish(), true, || {
+                tabs.into_iter()
+                    .map(|(tab, is_ble_tab)| {
+                        let detail = if is_ble_tab {
+                            self.i18n.t("modals.new_connection.transport_ble")
+                        } else {
+                            self.i18n.t(tab_detail_key(&tab.kind))
+                        };
+                        PaletteItem {
+                            id: format!("session:{}", tab.id.0),
+                            label: self.display_title(&tab.title),
+                            section: PaletteSection::Sessions,
+                            icon: if is_ble_tab {
+                                LucideIcon::Bluetooth
+                            } else {
+                                tab_icon(&tab.kind)
+                            },
+                            detail: Some(detail),
+                            shortcut: None,
+                            count: None,
+                            active: active_tab_id == Some(tab.id),
+                            value: tab.title.clone(),
+                            action: PaletteAction::ActivateTab(tab.id),
+                            disabled: false,
+                        }
+                    })
+                    .collect()
+            });
+        }
+        if Source::Saved.includes(mode) {
+            let mut key = DefaultHasher::new();
+            self.privacy_mode.hash(&mut key);
+            for row in &self.catalog_data.items {
+                if let SessionManagerOpenTarget::Connection(id)
+                | SessionManagerOpenTarget::Ble(id)
+                | SessionManagerOpenTarget::StandaloneSftp(id) = &row.target
+                {
+                    (
+                        std::mem::discriminant(&row.target),
+                        id,
+                        &row.name,
+                        &row.host,
+                        &row.subtitle,
+                        &row.tags,
+                    )
+                        .hash(&mut key);
+                }
+            }
+            let connected_nodes = self
+                .sessions
+                .values()
+                .filter(|s| s.connected(self.ready))
+                .map(|s| s.node.as_str())
+                .collect::<std::collections::BTreeSet<_>>();
+            connected_nodes.hash(&mut key);
+            directory.update(Source::Saved, key.finish(), true, || {
+                self.catalog_data
+                    .items
+                    .iter()
+                    .filter_map(|row| {
+                        let (SessionManagerOpenTarget::Connection(id)
+                        | SessionManagerOpenTarget::Ble(id)
+                        | SessionManagerOpenTarget::StandaloneSftp(id)) = &row.target
+                        else {
+                            return None;
+                        };
+                        let is_ble = crate::ble::is_ble_node(id);
+                        let connected = connected_nodes.contains(id.as_str());
+                        let mut detail = row.subtitle.clone();
+                        for tag in &row.tags {
+                            if !tag.is_empty() {
+                                detail.push(' ');
+                                detail.push_str(tag);
+                            }
+                        }
+                        Some(PaletteItem {
+                            id: format!("{}:{id}", if is_ble { "ble-profile" } else { "conn" }),
+                            label: if self.privacy_mode {
+                                oxideterm_gpui_ui::mask_display_name(&row.name, Some(&row.host))
+                            } else {
+                                row.name.clone()
+                            },
+                            section: PaletteSection::Connections,
+                            icon: if is_ble {
+                                LucideIcon::Bluetooth
+                            } else if matches!(
+                                row.target,
+                                SessionManagerOpenTarget::StandaloneSftp(_)
+                            ) {
+                                LucideIcon::FolderSync
+                            } else {
+                                LucideIcon::Server
+                            },
+                            detail: Some(if self.privacy_mode {
+                                oxideterm_gpui_ui::mask_endpoint(&detail)
+                            } else {
+                                detail.clone()
+                            }),
+                            shortcut: None,
+                            count: None,
+                            active: connected,
+                            value: format!("{} {detail} {}", row.name, row.host),
+                            action: PaletteAction::Connect(id.clone()),
+                            disabled: false,
+                        })
+                    })
+                    .collect()
+            });
+        }
+        if Source::Quick.includes(mode) {
+            let target = self.active_session().and_then(|id| self.target_context(id));
+            let mut key = DefaultHasher::new();
+            (
+                self.tools.quick.store.palette_revision(target.as_ref()),
+                locale,
+                target.is_none() && mode == oxideterm_workspace::CommandPaletteMode::QuickCommands,
+            )
+                .hash(&mut key);
+            directory.update(Source::Quick, key.finish(), true, || {
+                self.quick_command_palette_items(mode, target)
+            });
+        }
+        directory.rank(
             mode,
             &query,
-            launch.as_ref().map(|l| self.quick_connect_item(l)),
-            mru,
-            command_items,
-            quick_command_items,
-            session_items,
-            connection_items,
-            Vec::new(),
-            help_items,
+            model.query_revision(),
+            &settings.command_palette_mru,
+            || launch.as_ref().map(|l| self.quick_connect_item(l)),
         )
     }
 
     fn quick_command_palette_items(
         &self,
         mode: oxideterm_workspace::CommandPaletteMode,
-        cx: &App,
+        target: Option<oxideterm_quick_commands::QuickCommandTargetContext>,
     ) -> Vec<PaletteItem<PaletteAction>> {
-        let target = self.active_session().and_then(|id| self.target_context(id));
         if target.is_none() && mode != oxideterm_workspace::CommandPaletteMode::QuickCommands {
             return Vec::new();
         }
         let store = &self.tools.quick.store;
+        let categories = store
+            .categories
+            .iter()
+            .map(|c| (c.id.as_str(), c.name.as_str()))
+            .collect::<std::collections::HashMap<_, _>>();
         let text_only_badge = self.i18n.t("terminal.quick_commands.text_only_badge");
         store
             .commands
@@ -577,11 +674,9 @@ impl Workspace {
                 })
             })
             .map(|command| {
-                let category_name = store
-                    .categories
-                    .iter()
-                    .find(|category| category.id == command.category)
-                    .map(|category| category.name.as_str())
+                let category_name = categories
+                    .get(command.category.as_str())
+                    .copied()
                     .unwrap_or_default();
                 let detail = command
                     .command
@@ -594,7 +689,6 @@ impl Workspace {
                     command.description.as_deref().unwrap_or_default(),
                     detail
                 );
-                let _ = cx;
                 PaletteItem {
                     id: format!("quick_command:{}", command.id),
                     label: command.name.clone(),
@@ -622,12 +716,12 @@ impl Workspace {
             return false;
         }
         let m = self.palette.model.read(cx);
-        if let Some(r) = key_request(k, m.query(), m.selected_index(), || self.ranked(cx)) {
-            let reveal = matches!(r, ShellPaletteRequest::Select(_));
+        let items = self.ranked(cx);
+        if let Some(r) = key_request(k, m.query(), m.selected_index(), || &items[..]) {
+            let reveal = matches!(r, ShellPaletteRequest::Select(..));
             self.palette_request(r, w, cx);
             if reveal {
                 // Only keyboard navigation scrolls the list; pointer hover keeps the viewport still.
-                let items = self.ranked(cx);
                 self.palette
                     .model
                     .update(cx, |m, _| m.reveal_selection(&items));
@@ -825,12 +919,20 @@ impl Workspace {
                 }
                 if let Some(action) = self
                     .ranked(cx)
-                    .into_iter()
+                    .iter()
                     .find(|i| i.item.id == id && !i.item.disabled)
-                    .map(|i| i.item.action)
+                    .map(|i| i.item.action.clone())
                 {
                     if !matches!(action, PaletteAction::QuickConnect) {
-                        if self.palette.model.read(cx).content() == PaletteContent::Commands {
+                        if self.palette.model.read(cx).content() == PaletteContent::Commands
+                            && self
+                                .settings
+                                .read(cx)
+                                .settings(cx)
+                                .command_palette_mru
+                                .first()
+                                != Some(&id)
+                        {
                             self.settings.update(cx, |s, cx| {
                                 s.edit_preferences(cx, |p| p.record_command_palette_use(&id));
                             });
@@ -855,9 +957,9 @@ impl Workspace {
                 });
                 self.changed(cx);
             }
-            ShellPaletteRequest::Select(i) => {
+            ShellPaletteRequest::Select(i, id) => {
                 self.palette.model.update(cx, |m, cx| {
-                    m.set_selected_index(Some(i), cx);
+                    m.select_item(i, id, cx);
                 });
             }
             ShellPaletteRequest::QueryChanged(q) => self.palette.model.update(cx, |m, cx| {

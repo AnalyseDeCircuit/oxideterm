@@ -444,6 +444,8 @@ pub struct SessionManagerState {
     pub ssh_config_hosts: Vec<SshConfigHost>,
     #[cfg(not(target_family = "wasm"))]
     pub discovery_entries: Vec<oxideterm_discovery::CatalogEntry>,
+    #[cfg(not(target_family = "wasm"))]
+    pub discovery_revision: u64,
     pub discovery_groups: Vec<DiscoveryCatalogGroup>,
     pub expanded_discovery: HashSet<Vec<String>>,
     pub main_grid_list_state: ListState,
@@ -560,6 +562,8 @@ impl Default for SessionManagerState {
             ssh_config_hosts: Vec::new(),
             #[cfg(not(target_family = "wasm"))]
             discovery_entries: Vec::new(),
+            #[cfg(not(target_family = "wasm"))]
+            discovery_revision: 0,
             discovery_groups: Vec::new(),
             expanded_discovery: HashSet::new(),
             #[cfg(not(target_family = "wasm"))]
@@ -886,6 +890,7 @@ impl SessionManagerState {
                 self.focused_discovery = None;
             }
             self.directory.get_mut().take();
+            self.discovery_revision = self.discovery_revision.wrapping_add(1);
             self.discovery_entries = entries;
             self.discovery_groups = groups;
             cx.notify();

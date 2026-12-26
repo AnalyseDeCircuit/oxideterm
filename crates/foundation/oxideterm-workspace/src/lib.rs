@@ -7,7 +7,8 @@ pub mod forwarding;
 pub mod session_retention;
 
 pub use command_palette::{
-    CommandPaletteMatch, CommandPaletteMode, command_palette_match, parse_command_palette_query,
+    CommandPaletteMatch, CommandPaletteMode, PaletteSearchQuery, PaletteSearchText,
+    command_palette_match, parse_command_palette_query,
 };
 
 pub const MAX_PANES_PER_TAB: usize = 16;

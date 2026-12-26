@@ -139,6 +139,41 @@ pub struct QuickCommandsState {
     pub last_persist_error: Option<String>,
 }
 
+impl QuickCommandsState {
+    // Exclude drafts, focused fields and terminal selection; none participate in availability.
+    pub fn palette_revision(&self, target: Option<&QuickCommandTargetContext>) -> u64 {
+        let mut h = DefaultHasher::new();
+        for c in &self.categories {
+            (&c.id, &c.name, c.icon).hash(&mut h);
+        }
+        for c in &self.commands {
+            (
+                &c.id,
+                &c.name,
+                &c.category,
+                &c.description,
+                &c.command,
+                c.send_enter,
+                &c.availability,
+            )
+                .hash(&mut h);
+        }
+        target
+            .map(|t| {
+                (
+                    &t.target_id,
+                    &t.label,
+                    t.protocol,
+                    t.values.host.as_deref(),
+                    t.values.username.as_deref(),
+                    t.values.connection.as_deref(),
+                )
+            })
+            .hash(&mut h);
+        h.finish()
+    }
+}
+
 /// Owns the quick-command store and its complete terminal-surface lifecycle.
 pub struct TerminalQuickCommandsState {
     pub store: QuickCommandsState,

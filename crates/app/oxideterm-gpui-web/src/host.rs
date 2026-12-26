@@ -705,6 +705,9 @@ impl Workspace {
     pub(crate) fn toggle_privacy_mode(&mut self, cx: &mut Context<Self>) {
         self.privacy_mode = !self.privacy_mode;
         oxideterm_gpui_ui::set_privacy_mode(self.privacy_mode);
+        self.palette
+            .model
+            .update(cx, |m, cx| m.invalidate_display(cx));
         self.strip.update(cx, |strip, cx| {
             strip.state.exiting_tabs.clear();
             cx.notify();

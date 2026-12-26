@@ -1006,9 +1006,20 @@ impl PersistedSettings {
     pub fn record_command_palette_use(&mut self, command_id: &str) {
         const MAX_COMMAND_PALETTE_MRU_ENTRIES: usize = 20;
 
+        if self
+            .command_palette_mru
+            .first()
+            .is_some_and(|id| id == command_id)
+            && self.command_palette_mru.len() <= MAX_COMMAND_PALETTE_MRU_ENTRIES
+            && !self.command_palette_mru[1..]
+                .iter()
+                .any(|id| id == command_id)
+        {
+            return;
+        }
         self.command_palette_mru
             .retain(|candidate| candidate != command_id);
-        self.command_palette_mru.insert(0, command_id.to_string());
+        self.command_palette_mru.insert(0, command_id.to_owned());
         self.command_palette_mru
             .truncate(MAX_COMMAND_PALETTE_MRU_ENTRIES);
     }

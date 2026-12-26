@@ -1470,6 +1470,7 @@ impl WorkspaceApp {
             workspace.mosh_plugin_sessions.set_available(false);
             workspace.et_plugin_sessions.set_available(false);
             workspace.flush_main_window_state(cx);
+            workspace.flush_palette_mru(cx);
             workspace.shutdown_terminal_trigger_runtime();
             // Shutdown ordering is security-sensitive: late broker callbacks
             // fail before user-decision waiters and owner projections disappear.
