@@ -22,15 +22,36 @@ pub fn copy_recursively_with_progress(
     target: &Path,
     progress: &mut impl FnMut(&Path, Option<u64>),
 ) -> std::io::Result<()> {
+    copy_entry(source, target, true, progress)
+}
+
+fn copy_entry(
+    source: &Path,
+    target: &Path,
+    is_root: bool,
+    progress: &mut impl FnMut(&Path, Option<u64>),
+) -> std::io::Result<()> {
     let metadata = std::fs::symlink_metadata(source).inspect_err(|_| progress(source, None))?;
     if metadata.is_dir() {
+        // Creating a destination inside the source would feed it back into read_dir.
+        if is_root
+            && super::paths::directory_contains_target(source, target)
+                .inspect_err(|_| progress(source, None))?
+        {
+            progress(source, None);
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "fileManager.destinationInsideSource",
+            ));
+        }
         std::fs::create_dir_all(target).inspect_err(|_| progress(source, None))?;
         let entries = std::fs::read_dir(source).inspect_err(|_| progress(source, None))?;
         for entry in entries {
             let entry = entry.inspect_err(|_| progress(source, None))?;
-            copy_recursively_with_progress(
+            copy_entry(
                 &entry.path(),
                 &target.join(entry.file_name()),
+                false,
                 progress,
             )?;
         }
@@ -77,6 +98,37 @@ mod tests {
         assert!(completed.contains(&(Path::new("nested/data.txt").to_path_buf(), Some(7))));
         assert!(completed.contains(&(Path::new("nested").to_path_buf(), Some(0))));
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recursive_copy_rejects_its_own_tree_before_writing() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        std::fs::create_dir_all(source.join("nested")).unwrap();
+        std::fs::create_dir(root.path().join("sibling")).unwrap();
+        let file = source.join("original.txt");
+        std::fs::write(&file, b"original").unwrap();
+
+        for target in [
+            source.clone(),
+            source.join("copy"),
+            source.join("nested/new/copy"),
+            root.path().join("sibling/../source/copy"),
+        ] {
+            let mut events = Vec::new();
+            let error = copy_recursively_with_progress(&source, &target, &mut |path, bytes| {
+                events.push((path.to_path_buf(), bytes));
+            })
+            .unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput, "{target:?}");
+            assert_eq!(events, vec![(source.clone(), None)]);
+        }
+        let unresolved = root.path().join("missing/../source/copy");
+        assert!(copy_recursively(&source, &unresolved).is_err());
+        assert!(!root.path().join("missing").exists());
+        assert_eq!(std::fs::read(file).unwrap(), b"original");
+        assert!(!source.join("copy").exists());
+        assert!(!source.join("nested/new").exists());
     }
 
     #[test]

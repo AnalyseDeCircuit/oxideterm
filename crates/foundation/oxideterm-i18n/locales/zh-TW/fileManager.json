@@ -104,6 +104,7 @@
     "copy": "複製",
     "cut": "剪下",
     "paste": "貼上",
+    "destinationInsideSource": "請選擇來源資料夾及其子資料夾以外的位置。",
     "compress": "壓縮為 ZIP",
     "archiveInvalid": "ZIP 檔案無效，或含有不支援的項目。",
     "archiveLimit": "範例檔案區的 ZIP 操作最多支援 10,000 個項目、64 MiB。",

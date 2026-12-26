@@ -104,6 +104,7 @@
     "copy": "복사",
     "cut": "잘라내기",
     "paste": "붙여넣기",
+    "destinationInsideSource": "원본 폴더와 그 하위 폴더 밖의 위치를 선택하세요.",
     "compress": "ZIP으로 압축",
     "archiveInvalid": "ZIP 파일이 유효하지 않거나 지원하지 않는 항목이 포함되어 있습니다.",
     "archiveLimit": "데모에서는 ZIP 파일을 최대 10,000개 항목, 64 MiB까지 처리할 수 있습니다.",

@@ -104,6 +104,7 @@
     "copy": "Kopieren",
     "cut": "Ausschneiden",
     "paste": "Einfügen",
+    "destinationInsideSource": "Wählen Sie ein Ziel außerhalb des Quellordners und seiner Unterordner.",
     "compress": "Als ZIP komprimieren",
     "archiveInvalid": "Das ZIP-Archiv ist ungültig oder enthält nicht unterstützte Einträge.",
     "archiveLimit": "ZIP-Archive in der Demo sind auf 10.000 Einträge und 64 MiB begrenzt.",

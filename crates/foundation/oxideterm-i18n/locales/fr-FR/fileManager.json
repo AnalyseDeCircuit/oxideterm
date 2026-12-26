@@ -104,6 +104,7 @@
     "copy": "Copier",
     "cut": "Couper",
     "paste": "Coller",
+    "destinationInsideSource": "Choisissez une destination en dehors du dossier source et de ses sous-dossiers.",
     "compress": "Compresser en ZIP",
     "archiveInvalid": "L’archive ZIP est invalide ou contient des entrées non prises en charge.",
     "archiveLimit": "Dans la démo, les archives ZIP sont limitées à 10 000 entrées et à 64 Mio.",

@@ -104,6 +104,7 @@
     "copy": "Sao chép",
     "cut": "Cắt",
     "paste": "Dán",
+    "destinationInsideSource": "Hãy chọn vị trí bên ngoài thư mục nguồn và các thư mục con của nó.",
     "compress": "Nén thành ZIP",
     "archiveInvalid": "Tệp ZIP không hợp lệ hoặc chứa mục không được hỗ trợ.",
     "archiveLimit": "Bản demo hỗ trợ tệp ZIP có tối đa 10.000 mục và 64 MiB.",

@@ -259,14 +259,30 @@ pub fn unique_copy_path_with(path: &Path, exists: impl Fn(&Path) -> bool) -> Pat
 
 #[cfg(not(target_family = "wasm"))]
 pub fn would_move_directory_into_itself(source: &Path, target: &Path) -> bool {
-    let Ok(source) = source.canonicalize() else {
-        return false;
-    };
-    let target = target
-        .parent()
-        .and_then(|parent| parent.canonicalize().ok())
-        .unwrap_or_else(|| target.to_path_buf());
-    target.starts_with(source)
+    // A rename may still be valid for a dangling symlink. The copy fallback
+    // must resolve the paths successfully before creating any directories.
+    directory_contains_target(source, target).unwrap_or(false)
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(super) fn directory_contains_target(source: &Path, target: &Path) -> std::io::Result<bool> {
+    let source = source.canonicalize()?;
+    let absolute = std::path::absolute(target)?;
+    let mut ancestor = absolute.as_path();
+    loop {
+        match ancestor.canonicalize() {
+            Ok(resolved) => return Ok(resolved.starts_with(&source)),
+            // Only strip missing names. Skipping an unresolved ".." could
+            // make create_dir_all walk back into the source tree.
+            Err(error)
+                if error.kind() == std::io::ErrorKind::NotFound
+                    && ancestor.file_name().is_some() =>
+            {
+                ancestor = ancestor.parent().ok_or(error)?;
+            }
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 #[cfg(test)]
