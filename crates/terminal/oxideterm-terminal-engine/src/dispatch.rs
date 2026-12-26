@@ -135,6 +135,14 @@ impl TerminalEngine {
         self.parser.sync_bytes_count()
     }
 
+    pub fn sync_buffer_capacity(&self) -> usize {
+        self.parser.sync_buffer_capacity()
+    }
+
+    pub fn release_idle_sync_buffer(&mut self) {
+        self.parser.release_idle_sync_buffer();
+    }
+
     pub fn end_stream(&mut self) {
         self.clipboard_deadline = None;
         self.ingress.end_stream();

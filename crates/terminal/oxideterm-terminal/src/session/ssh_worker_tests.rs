@@ -659,6 +659,23 @@ fn ssh_control_boundary_preserves_recording_encoding_resize_and_clear_order() {
 }
 
 #[test]
+fn ssh_idle_releases_conversion_scratch_without_losing_a_split_gbk_character() {
+    let mut fixture = Fixture::new();
+    fixture.terminal.set_encoding(TerminalEncoding::Gbk);
+    fixture.barrier();
+    let mut burst = vec![b'x'; 16 * 1024];
+    burst.push(0xd6);
+    fixture.send(&burst);
+    let scratch = || fixture.terminal.shared.core.lock().parser_state.scratch_capacity();
+    wait_until(|| scratch() >= 16 * 1024);
+    fixture.barrier();
+    wait_until(|| scratch() == 0);
+    fixture.send(&[0xd0, b'!']);
+    wait_until(|| fixture.terminal.buffer_text().contains('!'));
+    assert!(fixture.terminal.buffer_text().trim_end().ends_with("中!"));
+}
+
+#[test]
 fn ssh_stalled_ui_bounds_events_and_close_unblocks_the_producer() {
     let mut fixture = Fixture::new();
     fixture.terminal.set_background_output(true);

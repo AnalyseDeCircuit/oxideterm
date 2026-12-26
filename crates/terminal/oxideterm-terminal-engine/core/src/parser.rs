@@ -83,6 +83,14 @@ impl TerminalParser {
         self.ansi.sync_bytes_count()
     }
 
+    pub fn sync_buffer_capacity(&self) -> usize {
+        self.ansi.sync_buffer_capacity()
+    }
+
+    pub fn release_idle_sync_buffer(&mut self) {
+        self.ansi.release_idle_sync_buffer();
+    }
+
     pub fn stop_sync<T: EventListener>(&mut self, term: &mut Term<T>) -> bool {
         let before = term.saved_history_clears;
         self.ansi.stop_sync(term);

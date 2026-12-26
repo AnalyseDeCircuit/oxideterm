@@ -439,9 +439,13 @@ fn sync_bursts_buffer() {
     parser.advance(&mut handler, b"\x1b[?2026h");
     parser.advance(&mut handler, &vec![b'a'; SYNC_BUFFER_RETAIN_CAPACITY * 4]);
     assert!(parser.state.sync_state.buffer.capacity() >= SYNC_BUFFER_RETAIN_CAPACITY * 4);
+    parser.release_idle_sync_buffer();
+    assert_eq!(parser.sync_bytes_count(), SYNC_BUFFER_RETAIN_CAPACITY * 4);
     parser.advance(&mut handler, b"\x1b[?2026l");
     assert_eq!(parser.state.sync_state.timeout.is_sync, 0);
     assert!(parser.state.sync_state.buffer.capacity() <= SYNC_BUFFER_RETAIN_CAPACITY);
+    parser.release_idle_sync_buffer();
+    assert_eq!(parser.sync_buffer_capacity(), 0);
 
     // Repeat test twice to ensure internal state is reset properly.
     for _ in 0..2 {

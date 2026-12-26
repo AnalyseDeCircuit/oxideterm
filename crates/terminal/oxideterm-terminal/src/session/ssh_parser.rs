@@ -1345,6 +1345,18 @@ impl SshParser {
         self.graphics.clear();
     }
 
+    pub(super) fn scratch_capacity(&self) -> usize {
+        self.output_decoder.scratch_capacity()
+            + self.shell_integration.capture_capacity()
+            + self.engine.sync_buffer_capacity()
+    }
+
+    pub(super) fn release_idle_scratch(&mut self) {
+        self.output_decoder.release_idle_scratch();
+        self.shell_integration.release_idle_capture();
+        self.engine.release_idle_sync_buffer();
+    }
+
     /// Best-effort non-blocking estimate of outer grid, graphics, and tmux pane memory.
     pub(super) fn try_memory_bytes_into(
         &self,
@@ -1356,6 +1368,7 @@ impl SshParser {
             .try_memory_bytes_into(seen_image_buffers)?;
         Some(
             grid_bytes
+                .saturating_add(self.scratch_capacity())
                 .saturating_add(self.graphics.memory_bytes_into(seen_image_buffers))
                 .saturating_add(tmux_bytes),
         )

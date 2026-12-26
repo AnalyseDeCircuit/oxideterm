@@ -146,6 +146,16 @@ impl TerminalOutputDecoder {
         let (_result, _read, _replaced) = decoder.decode_to_string(bytes, &mut output, false);
         Cow::Owned(output.into_bytes())
     }
+    pub fn scratch_capacity(&self) -> usize {
+        self.scratch.capacity()
+    }
+
+    /// A decoder can still own an incomplete character between network bursts.
+    pub fn release_idle_scratch(&mut self) {
+        debug_assert!(self.scratch.is_empty());
+        self.scratch = String::new();
+    }
+
     /// Reclaim the conversion buffer after all consumers of the segment have returned.
     pub fn recycle(&mut self, bytes: Cow<'_, [u8]>) {
         if let Cow::Owned(mut bytes) = bytes {

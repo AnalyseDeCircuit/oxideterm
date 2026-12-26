@@ -115,6 +115,17 @@ impl<T: Timeout> Processor<T> {
         self.state.sync_state.buffer.len()
     }
 
+    pub(crate) fn sync_buffer_capacity(&self) -> usize {
+        self.state.sync_state.buffer.capacity()
+    }
+
+    pub(crate) fn release_idle_sync_buffer(&mut self) {
+        let sync = &mut self.state.sync_state;
+        if sync.buffer.is_empty() && !sync.timeout.pending_timeout() {
+            sync.buffer = Vec::new();
+        }
+    }
+
     /// Process a new byte during a synchronized update.
     ///
     /// Returns the number of bytes processed.

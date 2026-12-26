@@ -215,6 +215,15 @@ pub(crate) struct TerminalShellIntegration {
 }
 
 impl TerminalShellIntegration {
+    pub(crate) fn capture_capacity(&self) -> usize {
+        self.capture_buffer.capacity()
+    }
+
+    pub(crate) fn release_idle_capture(&mut self) {
+        debug_assert!(self.capture_buffer.is_empty());
+        self.capture_buffer = Vec::new();
+    }
+
     pub(crate) fn recycle_capture(&mut self, bytes: Vec<u8>) {
         // Only the cleared scratch allocation is returned by the live recorder.
         if bytes.is_empty() && bytes.capacity() <= 64 * 1024 {
