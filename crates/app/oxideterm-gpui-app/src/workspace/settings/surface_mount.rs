@@ -5,9 +5,9 @@ use oxideterm_gpui_settings_view::{
     knowledge_page::KnowledgeSection,
     mcp_page::McpSettingsFrame,
     surface::{
-        KnowledgePageData, McpTargetLabel, SettingsDocumentText, SettingsPageAction,
-        SettingsPageWindowAction, SettingsSurfaceBindings, SettingsSurfaceHost,
-        SettingsSurfaceRequest, TriggerPageRuntime,
+        KnowledgePageData, McpTargetLabel, PreparedSettingsPage, SettingsDocumentText,
+        SettingsLayoutData, SettingsPageAction, SettingsPageWindowAction, SettingsSurfaceBindings,
+        SettingsSurfaceHost, SettingsSurfaceRequest, TriggerPageRuntime,
     },
 };
 
@@ -132,10 +132,15 @@ impl SettingsSurfaceHost for WorkspaceApp {
     fn footer_focus(&self) -> Option<ConfirmDialogAction> {
         self.standard_confirm_focus()
     }
-    fn layout(&self, cx: &App) -> (SettingsDynamicSectionCounts, Vec<u64>, Rgba) {
+    fn layout(
+        &self,
+        data: &mut SettingsLayoutData,
+        cx: &App,
+    ) -> (SettingsDynamicSectionCounts, Vec<u64>, Rgba) {
+        let counts = self.settings_counts_for_layout(data, cx);
         (
-            self.settings_dynamic_section_counts(cx),
-            self.settings_section_list_signatures(cx),
+            counts,
+            self.settings_section_list_signatures(counts, data, cx),
             self.workspace_chrome_divider(),
         )
     }
@@ -154,9 +159,6 @@ impl SettingsSurfaceHost for WorkspaceApp {
     fn focused_input(&self) -> Option<(SettingsInput, &str)> {
         self.focused_settings_input
             .map(|input| (input, self.settings_input_draft.as_str()))
-    }
-    fn keybindings(&self, cx: &App) -> Vec<crate::keybindings::ActionDefinition> {
-        self.keybinding_definitions(cx)
     }
     fn app_lock(&self) -> (bool, bool, Option<String>) {
         self.settings_app_lock_state()
@@ -218,13 +220,22 @@ impl SettingsSurfaceHost for WorkspaceApp {
             }),
         }
     }
-    fn public_mcp(&self, owner: gpui::WeakEntity<Self>) -> (McpSettingsFrame<'_>, McpTargetLabel) {
+    fn public_mcp(
+        &self,
+        owner: gpui::WeakEntity<Self>,
+        prepared: Option<PreparedSettingsPage>,
+    ) -> (McpSettingsFrame<'_>, McpTargetLabel) {
+        let (clients, approvals) = match prepared {
+            Some(PreparedSettingsPage::Mcp(clients, approvals)) => (clients, approvals),
+            // The independent client editor only needs the latest clients.
+            _ => (self.public_mcp.clients().into(), Rc::default()),
+        };
         (
             oxideterm_gpui_settings_view::mcp_page::McpSettingsFrame {
                 endpoint: self.public_mcp.endpoint_url(),
                 startup_error: self.public_mcp.startup_error(),
-                clients: self.public_mcp.clients(),
-                approvals: self.public_mcp.approvals(),
+                clients,
+                approvals,
                 port_draft: self.public_mcp.port_draft(),
                 credential_ready: self.public_mcp.revealed_credential().is_some(),
             },
@@ -260,15 +271,20 @@ impl SettingsSurfaceHost for WorkspaceApp {
             cx,
         )
     }
+    #[cfg(target_os = "windows")]
+    fn prepare_local_shells(&mut self, cx: &mut Context<Self>) {
+        self.ensure_wsl_shells(cx);
+    }
     fn prepare_portable(&mut self, cx: &mut Context<Self>) {
         self.ensure_portable_settings_snapshot(cx);
     }
     fn prepare_knowledge(
         &mut self,
+        data: &SettingsLayoutData,
         section: SettingsSectionId,
         cx: &mut Context<Self>,
     ) -> KnowledgeSection {
-        self.prepare_knowledge_settings(section, cx)
+        self.prepare_knowledge_settings(section, &data.collections, cx)
     }
     fn active_theme_preview(&self, cx: &App) -> Option<String> {
         self.settings_views

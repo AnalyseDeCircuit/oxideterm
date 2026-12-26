@@ -1,5 +1,5 @@
 use gpui::{AnyElement, App, IntoElement, div};
-use oxideterm_ai::{RagCollectionResponse, RagPaginatedDocuments, RagStatsResponse, RagStore};
+use oxideterm_ai::{RagCollectionResponse, RagPaginatedDocuments, RagStatsResponse};
 use oxideterm_settings_model::SettingsSectionId;
 
 use super::KnowledgeSettingsPage;
@@ -7,12 +7,12 @@ use super::KnowledgeSettingsPage;
 pub enum KnowledgeSection {
     Empty,
     Error(String),
-    Collections(Vec<RagCollectionResponse>, Option<String>),
+    Collections(std::rc::Rc<[RagCollectionResponse]>, Option<String>),
     Embedding,
     Documents {
         collection: RagCollectionResponse,
         page: usize,
-        documents: RagPaginatedDocuments,
+        documents: std::rc::Rc<RagPaginatedDocuments>,
         stats: Option<RagStatsResponse>,
     },
 }
@@ -29,13 +29,13 @@ pub fn selected_collection<'a>(
 impl KnowledgeSection {
     pub fn load(
         section: SettingsSectionId,
-        store: &RagStore,
+        collections: &std::rc::Rc<[RagCollectionResponse]>,
         selected: Option<&str>,
         error: Option<&str>,
         document_page: impl FnOnce(
             &str,
         ) -> (
-            Result<(usize, RagPaginatedDocuments), String>,
+            Result<(usize, std::rc::Rc<RagPaginatedDocuments>), String>,
             Option<RagStatsResponse>,
         ),
     ) -> Self {
@@ -45,16 +45,12 @@ impl KnowledgeSection {
             }
             SettingsSectionId::KnowledgeEmbeddingConfig => Self::Embedding,
             SettingsSectionId::KnowledgeCollections => {
-                let collections =
-                    oxideterm_ai::rag_list_collections(store, None).unwrap_or_default();
-                let selected = selected_collection(&collections, selected)
+                let selected = selected_collection(collections, selected)
                     .map(|collection| collection.id.clone());
-                Self::Collections(collections, selected)
+                Self::Collections(collections.clone(), selected)
             }
             SettingsSectionId::KnowledgeDocuments => {
-                let collections =
-                    oxideterm_ai::rag_list_collections(store, None).unwrap_or_default();
-                let Some(collection) = selected_collection(&collections, selected) else {
+                let Some(collection) = selected_collection(collections, selected) else {
                     return Self::Empty;
                 };
                 let (page, stats) = document_page(&collection.id);

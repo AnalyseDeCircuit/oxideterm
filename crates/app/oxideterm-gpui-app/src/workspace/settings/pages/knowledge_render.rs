@@ -5,12 +5,14 @@ impl WorkspaceApp {
     pub(in crate::workspace::settings) fn prepare_knowledge_settings(
         &mut self,
         section: SettingsSectionId,
+        collections: &Rc<[oxideterm_ai::RagCollectionResponse]>,
         cx: &mut Context<Self>,
     ) -> KnowledgeSection {
         if section == SettingsSectionId::KnowledgeEmbeddingConfig {
             self.ensure_ai_provider_key_statuses(cx);
         }
-        self.knowledge_settings(cx).prepare(section, cx)
+        self.knowledge_settings(cx)
+            .prepare(section, collections, cx)
     }
     pub(in crate::workspace::settings) fn knowledge_settings_page_data<'a>(
         &'a self,

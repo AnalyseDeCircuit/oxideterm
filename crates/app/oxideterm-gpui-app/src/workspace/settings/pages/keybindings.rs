@@ -9,17 +9,22 @@ impl WorkspaceApp {
         cx: &App,
     ) -> Vec<crate::keybindings::ActionDefinition> {
         let mut definitions = crate::keybindings::ACTION_DEFINITIONS.to_vec();
-        for entry in &self
+        let entries = &self
             .plugin_entity
             .read(cx)
             .registry()
             .contributions()
-            .runtime_keybindings
-        {
+            .runtime_keybindings;
+        if entries.is_empty() {
+            return definitions;
+        }
+        let mut ids = definitions
+            .iter()
+            .map(|action| action.id.clone())
+            .collect::<std::collections::HashSet<_>>();
+        for entry in entries {
             if let Some(definition) = crate::keybindings::plugin_action_definition(entry)
-                && !definitions
-                    .iter()
-                    .any(|existing| existing.id == definition.id)
+                && ids.insert(definition.id.clone())
             {
                 definitions.push(definition);
             }

@@ -20,15 +20,19 @@ pub struct KnowledgeSettings<'a> {
     pub open_path: fn(&Path) -> bool,
 }
 impl KnowledgeSettings<'_> {
-    pub fn prepare(&self, section: SettingsSectionId, cx: &mut App) -> KnowledgeSection {
+    pub fn prepare(
+        &self,
+        section: SettingsSectionId,
+        collections: &std::rc::Rc<[oxideterm_ai::RagCollectionResponse]>,
+        cx: &mut App,
+    ) -> KnowledgeSection {
         let ai = &self.page;
         let model = ai.read(cx);
-        let store = model.rag_store();
         let selected = model.knowledge_selected_collection_id().map(str::to_owned);
         let error = model.knowledge_error().map(str::to_owned);
         KnowledgeSection::load(
             section,
-            &store,
+            collections,
             selected.as_deref(),
             error.as_deref(),
             |collection| {

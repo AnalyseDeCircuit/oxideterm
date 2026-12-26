@@ -167,7 +167,7 @@ impl SettingsViews {
                     return gpui::div().into_any_element();
                 };
                 let section = oxideterm_settings_model::SettingsSectionId::AppearanceBackground;
-                let prepared = prepare(section, cx);
+                let prepared = prepare(section, &Default::default(), cx);
                 page(section, prepared, cx)
                     .map(|frame| frame.render(&state, section, cx))
                     .unwrap_or_else(|| gpui::div().into_any_element())

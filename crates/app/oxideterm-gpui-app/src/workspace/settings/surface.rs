@@ -1,5 +1,6 @@
 use super::*;
 use oxideterm_gpui_settings_view::desktop_edits::Destination;
+use oxideterm_gpui_settings_view::surface::SettingsLayoutData;
 
 impl WorkspaceApp {
     pub(in crate::workspace) fn open_settings_destination(
@@ -116,39 +117,44 @@ impl WorkspaceApp {
 
     pub(in crate::workspace) fn sync_settings_section_list_state(&self, cx: &App) {
         let state = self.settings_workspace.read(cx);
+        let mut data = SettingsLayoutData::default();
+        let counts = self.settings_counts_for_layout(&mut data, cx);
         state.section_list.sync(
             state.route_snapshot().active_tab,
-            self.settings_dynamic_section_counts(cx),
-            &self.settings_section_list_signatures(cx),
+            counts,
+            &self.settings_section_list_signatures(counts, &mut data, cx),
         );
     }
 
-    pub(in crate::workspace) fn settings_section_list_signatures(&self, cx: &App) -> Vec<u64> {
+    pub(in crate::workspace) fn settings_section_list_signatures(
+        &self,
+        counts: SettingsDynamicSectionCounts,
+        data: &mut SettingsLayoutData,
+        cx: &App,
+    ) -> Vec<u64> {
         let state = self.settings_workspace.read(cx);
         let settings = self.settings_store.settings();
-        let tab = state.route_snapshot().active_tab;
-        let (clients, approvals) = if tab == SettingsTab::Ai {
-            (self.public_mcp.clients(), self.public_mcp.approvals())
-        } else {
-            (Vec::new(), Vec::new())
-        };
+        let route = state.route_snapshot();
+        if route.active_tab == SettingsTab::Ai
+            && route.ai_page == oxideterm_settings_model::AiSettingsPage::Mcp
+        {
+            data.clients = self.public_mcp.clients().into();
+            data.approvals = self.public_mcp.approvals().into();
+        }
         oxideterm_gpui_settings_view::surface::SettingsSectionLayout {
             state,
             settings,
             connections: &self.connection_store,
             app_lock_configured: self.app_lock.configured,
             shell_count: self.local_shells.len(),
-            mcp_clients: &clients,
-            mcp_approvals: &approvals,
+            mcp_clients: &data.clients,
+            mcp_approvals: &data.approvals,
             mcp_credential_ready: self.public_mcp.revealed_credential().is_some(),
             mcp_startup_error: self.public_mcp.startup_error().is_some(),
         }
-        .signatures(
-            self.settings_dynamic_section_counts(cx),
-            |tab, section, hasher| {
-                self.hash_runtime_settings_layout(tab, section, hasher, cx);
-            },
-        )
+        .signatures(counts, |tab, section, hasher| {
+            self.hash_runtime_settings_layout(tab, section, hasher, cx);
+        })
     }
 
     fn hash_runtime_settings_layout(
@@ -176,9 +182,16 @@ impl WorkspaceApp {
                 ai.knowledge_stats_cache_key().hash(hasher);
                 ai.knowledge_embedding_config_expanded().hash(hasher);
                 ai.knowledge_error().is_some().hash(hasher);
-                ai.knowledge_import_progress().hash(hasher);
-                ai.knowledge_embedding_progress().hash(hasher);
-                ai.knowledge_reindex_progress().hash(hasher);
+                // Counters repaint in place. Only a change in label width can reflow the toolbar.
+                for progress in [
+                    ai.knowledge_import_progress(),
+                    ai.knowledge_embedding_progress(),
+                    ai.knowledge_reindex_progress(),
+                ] {
+                    progress
+                        .map(|(current, total)| (current.max(1).ilog10(), total))
+                        .hash(hasher);
+                }
             }
             SettingsTab::Keybindings => {
                 for entry in &self
@@ -201,39 +214,45 @@ impl WorkspaceApp {
         &self,
         cx: &App,
     ) -> SettingsDynamicSectionCounts {
+        self.settings_counts_for_layout(&mut SettingsLayoutData::default(), cx)
+    }
+
+    pub(super) fn settings_counts_for_layout(
+        &self,
+        data: &mut SettingsLayoutData,
+        cx: &App,
+    ) -> SettingsDynamicSectionCounts {
         let route = self.settings_workspace.read(cx).route_snapshot();
-        let knowledge_has_selected_collection = if route.active_tab == SettingsTab::Knowledge {
-            self.knowledge_has_selected_collection(cx)
-        } else {
-            false
-        };
+        if route.active_tab == SettingsTab::Knowledge {
+            data.collections = self.settings_collections(cx);
+        }
         SettingsDynamicSectionCounts {
             connections_page: route.connections_page,
             terminal_page: route.terminal_page,
             ai_page: route.ai_page,
             visible_keybinding_scope_count: self.visible_keybinding_scope_count(cx),
             knowledge_has_error: self.knowledge_page(cx).read(cx).knowledge_error().is_some(),
-            knowledge_has_selected_collection,
+            knowledge_has_selected_collection: !data.collections.is_empty(),
         }
     }
 
     pub(in crate::workspace) fn visible_keybinding_scope_count(&self, cx: &App) -> usize {
         oxideterm_gpui_settings_view::keybinding_page::visible_scope_count(
-            &self.keybinding_definitions(cx),
+            || self.keybinding_definitions(cx),
             self.settings_workspace.read(cx),
             |definition| self.keybinding_label(definition),
         )
     }
 
     pub(in crate::workspace) fn knowledge_has_selected_collection(&self, cx: &App) -> bool {
-        let rag_store = self.ai.state.read(cx).rag_store();
-        let collections = oxideterm_ai::rag_list_collections(&rag_store, None).unwrap_or_default();
+        !self.settings_collections(cx).is_empty()
+    }
+
+    fn settings_collections(&self, cx: &App) -> std::rc::Rc<[oxideterm_ai::RagCollectionResponse]> {
         self.knowledge_page(cx)
             .read(cx)
-            .knowledge_selected_collection_id()
-            .filter(|id| collections.iter().any(|collection| collection.id == *id))
-            .or_else(|| collections.first().map(|collection| collection.id.as_str()))
-            .is_some()
+            .settings_collections()
+            .unwrap_or_default()
     }
 
     pub(in crate::workspace) fn clear_settings_select_anchors(&mut self) {

@@ -40,7 +40,11 @@ pub trait SettingsSurfaceHost: Sized + 'static {
     fn controls(&self, owner: Entity<Self>, cx: &App) -> SettingsControls<'_>;
     fn document_text(&self, owner: Entity<Self>, cx: &App) -> SettingsDocumentText;
     fn scroll_handle(&self, key: &str) -> ScrollHandle;
-    fn layout(&self, cx: &App) -> (SettingsDynamicSectionCounts, Vec<u64>, Rgba);
+    fn layout(
+        &self,
+        data: &mut super::SettingsLayoutData,
+        cx: &App,
+    ) -> (SettingsDynamicSectionCounts, Vec<u64>, Rgba);
     fn footer_focus(&self) -> Option<ConfirmDialogAction>;
     fn connections(&self) -> &ConnectionStore;
     fn settings_path(&self) -> &Path;
@@ -52,13 +56,16 @@ pub trait SettingsSurfaceHost: Sized + 'static {
     }
     fn local_shells(&self) -> Vec<oxideterm_terminal::ShellInfo>;
     fn focused_input(&self) -> Option<(SettingsInput, &str)>;
-    fn keybindings(&self, cx: &App) -> Vec<crate::keybindings::ActionDefinition>;
     fn app_lock(&self) -> (bool, bool, Option<String>);
     fn appearance(&self, cx: &App) -> AppearancePageData;
     fn background_is_bundled(&self) -> Rc<dyn Fn(&Path) -> bool>;
     fn remote_shell(&self, cx: &App) -> (Option<String>, RemoteShellIntegrationCardSnapshot);
     fn triggers<'a>(&'a self, owner: WeakEntity<Self>) -> TriggerPageRuntime<'a>;
-    fn public_mcp(&self, owner: WeakEntity<Self>) -> (McpSettingsFrame<'_>, McpTargetLabel);
+    fn public_mcp(
+        &self,
+        owner: WeakEntity<Self>,
+        prepared: Option<PreparedSettingsPage>,
+    ) -> (McpSettingsFrame<'_>, McpTargetLabel);
     fn knowledge<'a>(&'a self, owner: WeakEntity<Self>, cx: &'a App) -> KnowledgePageData<'a>;
     fn knowledge_available(&self, cx: &App) -> bool;
     fn remote_agent_installed(&self, _cx: &App) -> bool {
@@ -66,9 +73,12 @@ pub trait SettingsSurfaceHost: Sized + 'static {
     }
     fn terminal_font(&self, cx: &App) -> crate::components::TerminalPreviewFont;
 
+    #[cfg(target_os = "windows")]
+    fn prepare_local_shells(&mut self, cx: &mut Context<Self>);
     fn prepare_portable(&mut self, cx: &mut Context<Self>);
     fn prepare_knowledge(
         &mut self,
+        data: &super::SettingsLayoutData,
         section: SettingsSectionId,
         cx: &mut Context<Self>,
     ) -> KnowledgeSection;
@@ -99,11 +109,11 @@ impl SettingsSurfaceBindings {
             }};
         }
         Self {
-            frame: bind!(|weak, cx| {
+            frame: bind!(|weak, data, cx| {
                 let entity = weak.upgrade()?;
                 let host = entity.read(cx);
                 let controls = host.controls(entity, cx);
-                let (counts, signatures, divider) = host.layout(cx);
+                let (counts, signatures, divider) = host.layout(data, cx);
                 Some(SettingsSurfaceFrame {
                     tokens: *controls.tokens,
                     i18n: controls.i18n.clone(),
@@ -121,9 +131,18 @@ impl SettingsSurfaceBindings {
             page: bind!(|weak, section, prepared, cx| {
                 SettingsPageFrame::from_host(weak.upgrade()?, section, prepared, cx)
             }),
-            prepare_page: bind!(|weak, section, cx| {
+            prepare_page: bind!(|weak, section, data, cx| {
                 use SettingsSectionId::*;
                 match section {
+                    NetworkPublicMcp => Some(PreparedSettingsPage::Mcp(
+                        data.clients.clone(),
+                        data.approvals.clone(),
+                    )),
+                    #[cfg(target_os = "windows")]
+                    TerminalLocalShell | TerminalLocalShellProfile => {
+                        let _ = weak.update(cx, |host, cx| host.prepare_local_shells(cx));
+                        None
+                    }
                     PortableRuntime => {
                         let _ = weak.update(cx, |host, cx| host.prepare_portable(cx));
                         None
@@ -132,7 +151,7 @@ impl SettingsSurfaceBindings {
                     | KnowledgeCollections
                     | KnowledgeDocuments
                     | KnowledgeEmbeddingConfig => weak
-                        .update(cx, |host, cx| host.prepare_knowledge(section, cx))
+                        .update(cx, |host, cx| host.prepare_knowledge(data, section, cx))
                         .ok()
                         .map(PreparedSettingsPage::Knowledge),
                     AppearanceTheme | AppearanceBackground => {
@@ -255,15 +274,14 @@ impl<'a> SettingsPageFrame<'a> {
                 focused_input: host.focused_input(),
                 credential_count: host
                     .connections()
-                    .list_privilege_credentials(
+                    .privilege_credential_count(
                         oxideterm_connections::LOCAL_SHELL_PRIVILEGE_CONNECTION_ID,
                     )
-                    .map(|items| items.len())
                     .unwrap_or_default(),
             },
             PortableRuntime => SettingsPageData::Portable(host.settings_path()),
             KeybindingsToolbar | KeybindingsScope(_) => {
-                SettingsPageData::Keybindings(host.keybindings(cx))
+                SettingsPageData::Keybindings(state.shortcuts.catalog.borrow().clone())
             }
             KnowledgeError
             | KnowledgeCollections
@@ -286,7 +304,7 @@ impl<'a> SettingsPageFrame<'a> {
             }
             TerminalAwarenessTriggers => SettingsPageData::Triggers(host.triggers(weak.clone())),
             NetworkPublicMcp => {
-                let (frame, label) = host.public_mcp(weak.clone());
+                let (frame, label) = host.public_mcp(weak.clone(), prepared);
                 SettingsPageData::Mcp(frame, label)
             }
             ConnectionsDefaults

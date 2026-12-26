@@ -101,6 +101,8 @@ pub struct KeybindingResetConfirmSnapshot {
 }
 
 pub struct KeybindingState {
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) catalog: std::cell::RefCell<std::rc::Rc<[super::ActionDefinition]>>,
     pub(super) sections: std::cell::RefCell<Vec<(super::ActionScope, Vec<usize>)>>,
     keybinding_scope_filter: SettingsKeybindingScopeFilter,
     pub(crate) keybinding_search_query: String,
@@ -115,6 +117,8 @@ impl Default for KeybindingState {
     fn default() -> Self {
         Self {
             keybinding_scope_filter: SettingsKeybindingScopeFilter::All,
+            #[cfg(not(target_family = "wasm"))]
+            catalog: Default::default(),
             sections: Default::default(),
             keybinding_search_query: String::new(),
             keybinding_recording_action_id: None,

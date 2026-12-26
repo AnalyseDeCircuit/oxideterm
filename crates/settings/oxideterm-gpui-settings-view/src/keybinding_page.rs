@@ -222,14 +222,18 @@ const KEYBINDING_KBD_BORDER_ALPHA: u32 = 0x80; // Tauri border-theme-border/50.
 
 #[cfg(not(target_family = "wasm"))]
 pub fn visible_scope_count(
-    catalog: &[ActionDefinition],
+    catalog: impl FnOnce() -> Vec<ActionDefinition>,
     keybinding_state: &crate::entity::SettingsWorkspaceEntity,
     label: impl Fn(&ActionDefinition) -> String,
 ) -> usize {
     if keybinding_state.route_snapshot().active_tab != crate::SettingsTab::Keybindings {
         return 0;
     }
-    scope_count(catalog, &keybinding_state.shortcuts, label)
+    // Virtual rows must read the same action ordering that produced their indices.
+    let catalog = catalog();
+    let count = scope_count(&catalog, &keybinding_state.shortcuts, label);
+    keybinding_state.shortcuts.catalog.replace(catalog.into());
+    count
 }
 
 pub(crate) fn scope_count(

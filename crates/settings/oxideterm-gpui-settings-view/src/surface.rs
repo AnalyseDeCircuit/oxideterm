@@ -61,10 +61,19 @@ pub struct SettingsSurfaceFrame {
     pub groups: Vec<Vec<SettingsTab>>,
 }
 
+/// A snapshot lives only for the section callbacks of one desktop layout.
+#[cfg(not(target_family = "wasm"))]
+#[derive(Default)]
+pub struct SettingsLayoutData {
+    pub collections: Rc<[oxideterm_ai::RagCollectionResponse]>,
+    pub clients: Rc<[oxideterm_public_mcp::ClientProjection]>,
+    pub approvals: Rc<[oxideterm_public_mcp::ApprovalProjection]>,
+}
+
 /// The application supplies data and window operations; the surface owns page layout.
 #[cfg(not(target_family = "wasm"))]
 pub struct SettingsSurfaceBindings {
-    pub frame: Rc<dyn Fn(&App) -> Option<SettingsSurfaceFrame>>,
+    pub frame: Rc<dyn Fn(&mut SettingsLayoutData, &App) -> Option<SettingsSurfaceFrame>>,
     pub page: Rc<
         dyn for<'a> Fn(
             SettingsSectionId,
@@ -72,7 +81,9 @@ pub struct SettingsSurfaceBindings {
             &'a App,
         ) -> Option<SettingsPageFrame<'a>>,
     >,
-    pub prepare_page: Rc<dyn Fn(SettingsSectionId, &mut App) -> Option<PreparedSettingsPage>>,
+    pub prepare_page: Rc<
+        dyn Fn(SettingsSectionId, &SettingsLayoutData, &mut App) -> Option<PreparedSettingsPage>,
+    >,
     pub scrolled: Rc<dyn Fn(&mut App)>,
     pub keybinding_note: Rc<dyn Fn(String, u32, &mut App) -> Option<AnyElement>>,
     pub dispatch: Rc<dyn Fn(SettingsSurfaceRequest, &mut Window, &mut App)>,
@@ -413,7 +424,8 @@ fn page_switcher<T: SettingsRouteOwner, Page: Copy + Eq + 'static>(
 #[cfg(not(target_family = "wasm"))]
 impl Render for SettingsSurfaceView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(frame) = (self.bindings.frame)(cx) else {
+        let mut data = SettingsLayoutData::default();
+        let Some(frame) = (self.bindings.frame)(&mut data, cx) else {
             return div().into_any_element();
         };
         let settings = self.settings.read(cx);
@@ -438,7 +450,11 @@ impl Render for SettingsSurfaceView {
                     .iter()
                     .filter(|result| {
                         result.section != SettingsSectionId::KnowledgeDocuments
-                            || (self.bindings.knowledge_available)(cx)
+                            || if tab == SettingsTab::Knowledge {
+                                !data.collections.is_empty()
+                            } else {
+                                (self.bindings.knowledge_available)(cx)
+                            }
                     })
                     .collect(),
             })
@@ -486,7 +502,7 @@ impl Render for SettingsSurfaceView {
                     return switcher;
                 }
 
-                let prepared = prepare_page(id, cx);
+                let prepared = prepare_page(id, &data, cx);
                 if let Some(page) = page(id, prepared, cx) {
                     page.render(&settings_owner, id, cx)
                 } else {
@@ -639,7 +655,7 @@ fn page_header(
                 .w_full()
                 .min_w(px(0.0))
                 .text_size(px(size))
-                .font_weight(gpui::FontWeight::MEDIUM)
+                .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgb(tokens.ui.text_heading))
                 .line_height(px(size + 6.0))
                 .child(frame.i18n.t(tab.title_key())),
@@ -682,7 +698,7 @@ fn page_header(
                 div()
                     .h(px(1.0))
                     .w_full()
-                    .bg(rgba((tokens.ui.border << 8) | 0x66)),
+                    .bg(rgba((tokens.ui.border << 8) | 0x3d)),
             )
         })
         .into_any_element()
@@ -704,9 +720,9 @@ mod tests {
             SettingsSurfaceView::new(
                 settings.clone(),
                 SettingsSurfaceBindings {
-                    frame: Rc::new(|_| None),
+                    frame: Rc::new(|_, _| None),
                     page: Rc::new(|_, _, _| None),
-                    prepare_page: Rc::new(|_, _| None),
+                    prepare_page: Rc::new(|_, _, _| None),
                     scrolled: Rc::new(|_| {}),
                     keybinding_note: Rc::new(|_, _, _| None),
                     dispatch: Rc::new(|_, _, _| {}),
@@ -768,7 +784,7 @@ mod tests {
             SettingsSurfaceView::new(
                 settings.clone(),
                 SettingsSurfaceBindings {
-                    frame: Rc::new(move |cx| {
+                    frame: Rc::new(move |_, cx| {
                         let route = state.read(cx).route_snapshot();
                         let counts = SettingsDynamicSectionCounts {
                             connections_page: route.connections_page,
@@ -795,7 +811,7 @@ mod tests {
                         })
                     }),
                     page: Rc::new(|_, _, _| None),
-                    prepare_page: Rc::new(|_, _| None),
+                    prepare_page: Rc::new(|_, _, _| None),
                     scrolled: Rc::new(|_| {}),
                     keybinding_note: Rc::new(|_, _, _| None),
                     dispatch: Rc::new(|request, _, _| {

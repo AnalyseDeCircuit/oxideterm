@@ -24,6 +24,10 @@ impl WorkspaceApp {
             let _ = workspace.update(cx, |workspace, cx| {
                 if workspace.local_shells != discovered {
                     workspace.local_shells = discovered;
+                    workspace
+                        .settings_views
+                        .surface
+                        .update(cx, |_, cx| cx.notify());
                     cx.notify();
                 }
             });

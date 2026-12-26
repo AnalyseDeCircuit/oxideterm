@@ -29,6 +29,13 @@ impl SettingsSectionLayout<'_> {
         mut extend: impl FnMut(SettingsTab, Option<SettingsSectionId>, &mut DefaultHasher),
     ) -> Vec<u64> {
         let tab = self.state.route_snapshot().active_tab;
+        let privilege_count = (tab == SettingsTab::Privilege).then(|| {
+            self.connections
+                .connections()
+                .iter()
+                .map(|connection| connection.privilege_credentials.len())
+                .sum::<usize>()
+        });
         (0..settings_section_list_item_count(tab, counts))
             .map(|index| {
                 let section = index
@@ -45,7 +52,7 @@ impl SettingsSectionLayout<'_> {
                     self.shell_count,
                     &mut hasher,
                 );
-                self.hash_page(tab, index, section, &mut hasher);
+                self.hash_page(tab, index, section, privilege_count, &mut hasher);
                 extend(tab, section, &mut hasher);
                 hasher.finish()
             })
@@ -57,6 +64,7 @@ impl SettingsSectionLayout<'_> {
         tab: SettingsTab,
         index: usize,
         section: Option<SettingsSectionId>,
+        privilege_count: Option<usize>,
         hasher: &mut DefaultHasher,
     ) {
         let state = self.state;
@@ -126,7 +134,7 @@ impl SettingsSectionLayout<'_> {
                         .hash(hasher);
                 }
                 store.connections().len().hash(hasher);
-                store.managed_ssh_keys().len().hash(hasher);
+                store.managed_ssh_key_count().hash(hasher);
                 state.managed_key_status().is_some().hash(hasher);
                 if section == Some(SettingsSectionId::ConnectionsImporters) {
                     // Importer state only changes the importer card. Invalidating
@@ -136,23 +144,16 @@ impl SettingsSectionLayout<'_> {
             }
             SettingsTab::Privilege => {
                 store
-                    .list_privilege_credentials(SSH_COMMON_PRIVILEGE_SCOPE_ID)
-                    .map(|credentials| credentials.len())
+                    .privilege_credential_count(SSH_COMMON_PRIVILEGE_SCOPE_ID)
                     .unwrap_or(0)
                     .hash(hasher);
                 store.totp_credentials().len().hash(hasher);
                 state.totp_draft.is_some().hash(hasher);
                 state.totp_error.is_some().hash(hasher);
                 store.connections().len().hash(hasher);
+                privilege_count.hash(hasher);
                 store
-                    .connections()
-                    .iter()
-                    .map(|connection| connection.privilege_credentials.len())
-                    .sum::<usize>()
-                    .hash(hasher);
-                store
-                    .list_privilege_credentials(LOCAL_SHELL_PRIVILEGE_CONNECTION_ID)
-                    .map(|credentials| credentials.len())
+                    .privilege_credential_count(LOCAL_SHELL_PRIVILEGE_CONNECTION_ID)
                     .unwrap_or(0)
                     .hash(hasher);
                 state.privilege_layout_flags().hash(hasher);

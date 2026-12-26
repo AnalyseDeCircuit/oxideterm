@@ -30,6 +30,10 @@ use crate::{
 };
 
 pub enum PreparedSettingsPage {
+    Mcp(
+        Rc<[oxideterm_public_mcp::ClientProjection]>,
+        Rc<[oxideterm_public_mcp::ApprovalProjection]>,
+    ),
     Knowledge(crate::knowledge_page::KnowledgeSection),
     ThemePreview(AnyElement),
     Background {
@@ -98,7 +102,7 @@ pub enum SettingsPageData<'a> {
     RemoteShell(Option<String>, RemoteShellIntegrationCardSnapshot),
     Triggers(TriggerPageRuntime<'a>),
     Highlight,
-    Keybindings(Vec<crate::keybindings::ActionDefinition>),
+    Keybindings(Rc<[crate::keybindings::ActionDefinition]>),
     Knowledge(
         crate::knowledge_page::KnowledgeSection,
         KnowledgePageData<'a>,

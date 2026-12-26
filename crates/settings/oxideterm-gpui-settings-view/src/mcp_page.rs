@@ -239,8 +239,8 @@ pub enum McpSettingsRequest {
 pub struct McpSettingsFrame<'a> {
     pub endpoint: Option<&'a str>,
     pub startup_error: Option<&'a str>,
-    pub clients: Vec<ClientProjection>,
-    pub approvals: Vec<ApprovalProjection>,
+    pub clients: Rc<[ClientProjection]>,
+    pub approvals: Rc<[ApprovalProjection]>,
     pub port_draft: &'a str,
     pub credential_ready: bool,
 }
@@ -736,7 +736,7 @@ impl McpSettingsPage<'_> {
             );
         } else {
             let mut client_rows = Vec::with_capacity(clients.len());
-            for client in clients {
+            for client in clients.iter() {
                 let client_ref_for_edit = client.client_ref.as_str().to_string();
                 let status_key = if client.enabled {
                     "settings_view.network.client_enabled"

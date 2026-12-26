@@ -190,7 +190,7 @@ impl KnowledgeSettingsPage<'_> {
     pub fn knowledge_documents_card(
         &self,
         collection: &oxideterm_ai::RagCollectionResponse,
-        documents: oxideterm_ai::RagPaginatedDocuments,
+        documents: std::rc::Rc<oxideterm_ai::RagPaginatedDocuments>,
         page_index: usize,
         stats: Option<oxideterm_ai::RagStatsResponse>,
         include_document_rows: bool,
@@ -202,7 +202,7 @@ impl KnowledgeSettingsPage<'_> {
         let total = documents.total;
         let page_size = self.frame.page_size;
         let page_count = total.div_ceil(page_size).max(1);
-        let documents = documents.documents;
+        let documents = &documents.documents;
         let create_document_collection_id = collection.id.clone();
         let import_progress = self.frame.import_progress;
         let embedding_progress = self.frame.embedding_progress;
@@ -416,7 +416,7 @@ impl KnowledgeSettingsPage<'_> {
 
     pub fn knowledge_document_row(
         &self,
-        document: oxideterm_ai::RagDocumentResponse,
+        document: &oxideterm_ai::RagDocumentResponse,
         open_in_workspace: bool,
         cx: &App,
     ) -> AnyElement {
@@ -487,7 +487,7 @@ impl KnowledgeSettingsPage<'_> {
             .controls
             .document_row(
                 &document.format,
-                document.title,
+                document.title.clone(),
                 metadata,
                 open_in_workspace,
                 options,
