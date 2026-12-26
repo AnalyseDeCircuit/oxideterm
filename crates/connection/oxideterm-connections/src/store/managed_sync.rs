@@ -54,7 +54,7 @@ impl ConnectionStore {
         Vec<crate::oxide_file::EncryptedPortableSecret>,
     )> {
         let mut staged = self.clone();
-        staged.data = ConnectionStoreData::default();
+        staged.data = StoreSnapshot::default();
         staged.data.connections = records;
         staged.data.ssh_login_credentials = ssh_login_credentials;
         let selection = CredentialSyncSelection {

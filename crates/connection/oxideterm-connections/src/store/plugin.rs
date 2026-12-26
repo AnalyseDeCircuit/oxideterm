@@ -60,15 +60,12 @@ impl ConnectionStore {
         mut profile: PluginConnectionProfile,
     ) -> Result<()> {
         profile.validate()?;
-        let old = self
-            .data
-            .plugin_profiles
-            .iter()
-            .find(|p| p.id == profile.id);
+        let data = &mut *self.data;
+        let old = data.plugin_profiles.iter().find(|p| p.id == profile.id);
         profile.preserve_local_credentials(old);
         if let Some(old) = old {
             profile.created_at = old.created_at;
-            self.data.pending_keychain_cleanup.extend(
+            data.pending_keychain_cleanup.extend(
                 old.credential_refs
                     .values()
                     .flatten()
@@ -201,8 +198,7 @@ impl ConnectionStore {
         let previous = self.data.clone();
         let previous_credentials =
             self.stored_credential_targets(&CredentialOwner::PluginConnection(profile.id.clone()));
-        if let Some(old) = self
-            .data
+        if let Some(old) = previous
             .plugin_profiles
             .iter()
             .find(|old| old.id == profile.id)
@@ -231,9 +227,9 @@ impl ConnectionStore {
             self.ensure_group(group.clone())?;
         }
         self.data.plugin_profiles.push(profile);
-        self.data.plugin_tombstones.retain(|entry| {
-            !self
-                .data
+        let data = &mut *self.data;
+        data.plugin_tombstones.retain(|entry| {
+            !data
                 .plugin_profiles
                 .iter()
                 .any(|profile| profile.id == entry.id)

@@ -85,16 +85,18 @@ static STORES: LazyLock<Mutex<HashMap<PathBuf, Weak<Gate>>>> = LazyLock::new(Def
 #[derive(Debug)]
 pub(super) struct StoreRevision {
     pub(super) gate: Arc<Gate>,
-    generation: AtomicU64,
-    catalog: AtomicU64,
+    pub(super) last_host: std::sync::atomic::AtomicUsize,
+    generation: Arc<AtomicU64>,
+    catalog: Arc<AtomicU64>,
 }
 
 impl Clone for StoreRevision {
     fn clone(&self) -> Self {
         Self {
             gate: self.gate.clone(),
-            generation: self.observed().into(),
-            catalog: self.catalog.load(Ordering::Relaxed).into(),
+            last_host: Default::default(),
+            generation: Arc::new(self.observed().into()),
+            catalog: Arc::new(self.catalog.load(Ordering::Relaxed).into()),
         }
     }
 }
@@ -118,8 +120,9 @@ impl StoreRevision {
         });
         Self {
             gate,
-            generation: 0.into(),
-            catalog: 0.into(),
+            last_host: Default::default(),
+            generation: Arc::default(),
+            catalog: Arc::default(),
         }
     }
 
@@ -137,6 +140,54 @@ impl StoreRevision {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         self.catalog
             .store(NEXT.fetch_add(1, Ordering::Relaxed), Ordering::Relaxed);
+    }
+}
+
+/// A later ordinary save supersedes the queued snapshot. The per-file gate
+/// still rejects edits by another window; only the owning store advances.
+#[derive(Default)]
+pub struct UsageWriter {
+    pending: Mutex<Option<UsageWrite>>,
+    serial: Mutex<()>,
+}
+struct UsageWrite {
+    snapshot: ConnectionStore,
+    catalog: Arc<AtomicU64>,
+    generation: Arc<AtomicU64>,
+    revision: u64,
+}
+impl UsageWriter {
+    pub(super) fn enqueue(&self, store: &ConnectionStore) {
+        store.revision.invalidate_catalog();
+        self.pending.lock().replace(UsageWrite {
+            snapshot: store.clone(),
+            catalog: store.revision.catalog.clone(),
+            generation: store.revision.generation.clone(),
+            revision: store.catalog_revision(),
+        });
+    }
+    pub fn flush(&self) -> Result<()> {
+        let _serial = self.serial.lock();
+        let Some(write) = self.pending.lock().take() else {
+            return Ok(());
+        };
+        let gate = write.snapshot.revision.gate.clone();
+        let _guard = gate.lock();
+        if write.catalog.load(Ordering::Relaxed) != write.revision {
+            return Ok(());
+        }
+        write
+            .snapshot
+            .revision
+            .observe(write.generation.load(Ordering::Relaxed));
+        if let Err(error) = write.snapshot.save() {
+            self.pending.lock().get_or_insert(write);
+            return Err(error);
+        }
+        write
+            .generation
+            .store(write.snapshot.revision.observed(), Ordering::Relaxed);
+        Ok(())
     }
 }
 

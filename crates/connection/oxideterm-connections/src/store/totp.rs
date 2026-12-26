@@ -760,10 +760,10 @@ impl ConnectionStore {
             }
         }
         let mut changed = 0;
+        let data = &mut *self.data;
         for mut credential in credentials {
             credential.secret_reference.clear();
-            if let Some(existing) = self
-                .data
+            if let Some(existing) = data
                 .totp_credentials
                 .iter_mut()
                 .find(|p| p.id == credential.id)
@@ -774,13 +774,12 @@ impl ConnectionStore {
                 if existing.secret_revision == credential.secret_revision {
                     credential.secret_reference = existing.secret_reference.clone();
                 } else if !existing.secret_reference.is_empty() {
-                    self.data
-                        .pending_keychain_cleanup
+                    data.pending_keychain_cleanup
                         .push(existing.secret_reference.clone());
                 }
                 *existing = credential;
             } else {
-                self.data.totp_credentials.push(credential);
+                data.totp_credentials.push(credential);
             }
             changed += 1;
         }

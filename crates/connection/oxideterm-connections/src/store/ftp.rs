@@ -315,9 +315,9 @@ impl ConnectionStore {
                 self.data.ftp_tombstones.push(tombstone);
             }
         }
-        self.data.ftp_profiles.retain(|p| {
-            !self
-                .data
+        let data = &mut *self.data;
+        data.ftp_profiles.retain(|p| {
+            !data
                 .ftp_tombstones
                 .iter()
                 .any(|t| t.id == p.id && t.deleted_at >= p.updated_at)

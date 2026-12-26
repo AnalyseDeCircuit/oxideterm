@@ -33,7 +33,7 @@ fn audit_configuration_snapshot<T>(
 #[derive(Serialize, Deserialize)]
 pub struct ConnectionStoreCheckpoint {
     store_path: PathBuf,
-    original_data: ConnectionStoreData,
+    original_data: StoreSnapshot,
     original_storage_format: ConnectionStoreStorageFormat,
     original_file: SavedConnectionsStoreFileCheckpoint,
 }
@@ -730,9 +730,9 @@ impl ConnectionStore {
             }
         }
         let record_count = self.data.serial_profiles.len();
-        self.data.serial_profiles.retain(|profile| {
-            !self
-                .data
+        let data = &mut *self.data;
+        data.serial_profiles.retain(|profile| {
+            !data
                 .serial_tombstones
                 .iter()
                 .any(|t| t.id == profile.id && t.deleted_at >= profile.updated_at)
@@ -803,9 +803,9 @@ impl ConnectionStore {
             }
         }
         let record_count = self.data.container_profiles.len();
-        self.data.container_profiles.retain(|profile| {
-            !self
-                .data
+        let data = &mut *self.data;
+        data.container_profiles.retain(|profile| {
+            !data
                 .container_tombstones
                 .iter()
                 .any(|t| t.id == profile.id && t.deleted_at >= profile.updated_at)
@@ -874,9 +874,9 @@ impl ConnectionStore {
             }
         }
         let record_count = self.data.ble_profiles.len();
-        self.data.ble_profiles.retain(|profile| {
-            !self
-                .data
+        let data = &mut *self.data;
+        data.ble_profiles.retain(|profile| {
+            !data
                 .ble_tombstones
                 .iter()
                 .any(|t| t.id == profile.id && t.deleted_at >= profile.updated_at)
@@ -943,9 +943,9 @@ impl ConnectionStore {
             }
         }
         let record_count = self.data.telnet_profiles.len();
-        self.data.telnet_profiles.retain(|profile| {
-            !self
-                .data
+        let data = &mut *self.data;
+        data.telnet_profiles.retain(|profile| {
+            !data
                 .telnet_tombstones
                 .iter()
                 .any(|t| t.id == profile.id && t.deleted_at >= profile.updated_at)
@@ -1017,9 +1017,9 @@ impl ConnectionStore {
             }
         }
         let record_count = self.data.remote_desktop_profiles.len();
-        self.data.remote_desktop_profiles.retain(|profile| {
-            !self
-                .data
+        let data = &mut *self.data;
+        data.remote_desktop_profiles.retain(|profile| {
+            !data
                 .remote_desktop_tombstones
                 .iter()
                 .any(|t| t.id == profile.id && t.deleted_at >= profile.updated_at)
@@ -1139,12 +1139,9 @@ impl ConnectionStore {
             }
         }
         let record_count = self.data.mosh_profiles.len();
-        self.data.mosh_profiles.retain(|profile| {
-            !profile_deleted_by(
-                &profile.id,
-                profile.updated_at,
-                self.data.mosh_tombstones.iter(),
-            )
+        let data = &mut *self.data;
+        data.mosh_profiles.retain(|profile| {
+            !profile_deleted_by(&profile.id, profile.updated_at, data.mosh_tombstones.iter())
         });
         changed |= self.data.mosh_profiles.len() != record_count;
         for mut profile in snapshot.records {
@@ -1213,9 +1210,9 @@ impl ConnectionStore {
             }
         }
         let record_count = self.data.et_profiles.len();
-        self.data.et_profiles.retain(|profile| {
-            !self
-                .data
+        let data = &mut *self.data;
+        data.et_profiles.retain(|profile| {
+            !data
                 .et_tombstones
                 .iter()
                 .any(|t| t.id == profile.id && t.deleted_at >= profile.updated_at)
@@ -1325,11 +1322,12 @@ impl ConnectionStore {
             }
         }
         let record_count = self.data.standalone_sftp_profiles.len();
-        self.data.standalone_sftp_profiles.retain(|profile| {
+        let data = &mut *self.data;
+        data.standalone_sftp_profiles.retain(|profile| {
             !profile_deleted_by(
                 &profile.id,
                 profile.updated_at,
-                self.data.standalone_sftp_tombstones.iter(),
+                data.standalone_sftp_tombstones.iter(),
             )
         });
         changed |= self.data.standalone_sftp_profiles.len() != record_count;

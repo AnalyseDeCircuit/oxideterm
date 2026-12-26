@@ -1,3 +1,20 @@
+#[derive(Default)]
+struct LaunchCredentials<'a> {
+    logins: HashSet<&'a str>,
+    totps: HashSet<&'a str>,
+}
+
+impl<'a> LaunchCredentials<'a> {
+    fn add_route(&mut self, auth: &'a SavedAuth, totp: Option<&'a str>, hops: &'a [SavedProxyHop]) {
+        self.logins.extend(auth.shared_credential_id());
+        self.totps.extend(totp);
+        for hop in hops {
+            self.logins.extend(hop.auth.shared_credential_id());
+            self.totps.extend(hop.totp_credential_id.as_deref());
+        }
+    }
+}
+
 impl ConnectionStore {
     pub fn load(path: impl Into<PathBuf>) -> Result<Self> {
         let path = path.into();
@@ -27,8 +44,7 @@ impl ConnectionStore {
     ) -> Result<(SecretString, Option<String>)> {
         let store = Self::read_store(path.to_owned(), Some(id))?;
         let private_key = store.resolve_managed_ssh_key_private_key(id)?;
-        let certificate = store
-            .data
+        let certificate = std::sync::Arc::unwrap_or_clone(store.data.0)
             .managed_ssh_keys
             .into_iter()
             .find(|key| key.id == id)
@@ -101,7 +117,7 @@ impl ConnectionStore {
         let mut store = Self {
             revision,
             path,
-            data: loaded.data,
+            data: StoreSnapshot(loaded.data.into()),
             storage_format: loaded.format,
             keychain: ConnectionKeychain::default(),
             managed_keychain: ConnectionKeychain::with_service(MANAGED_SSH_KEYCHAIN_SERVICE),
@@ -210,7 +226,119 @@ impl ConnectionStore {
     }
 
     pub fn get(&self, id: &str) -> Option<&SavedConnection> {
-        self.data.connections.iter().find(|conn| conn.id == id)
+        // The same profile supplies several independent policies when mounting a pane.
+        // Recheck the identity so edits and reorderings cannot invalidate this hint.
+        let last = &self.revision.last_host;
+        use std::sync::atomic::Ordering::Relaxed;
+        if let Some(host) = self
+            .data
+            .connections
+            .get(last.load(Relaxed))
+            .filter(|c| c.id == id)
+        {
+            return Some(host);
+        }
+        let (index, host) = self
+            .data
+            .connections
+            .iter()
+            .enumerate()
+            .find(|(_, c)| c.id == id)?;
+        last.store(index, Relaxed);
+        Some(host)
+    }
+
+    /// A background launch may read its own profile and credential dependencies, never
+    /// publish this partial catalog. In particular don't clone every host on a double click.
+    pub fn launch_reader(
+        &self,
+        profile: LaunchProfile<'_>,
+    ) -> impl std::ops::Deref<Target = Self> + Send + use<> {
+        let source = &self.data;
+        let mut data = ConnectionStoreData {
+            global_proxy_credential_revision: source.global_proxy_credential_revision.clone(),
+            global_proxy_credential_cleared: source.global_proxy_credential_cleared,
+            synced_global_proxy_reference: source.synced_global_proxy_reference.clone(),
+            ..Default::default()
+        };
+        let mut needed = LaunchCredentials::default();
+        match profile {
+            LaunchProfile::Ssh(id) => {
+                if let Some(target) = self.get(id) {
+                    let jump = target
+                        .options
+                        .jump_host
+                        .as_deref()
+                        .filter(|_| target.proxy_chain.is_empty())
+                        .filter(|key| *key != id)
+                        .and_then(|key| self.get(key));
+                    for saved in std::iter::once(target).chain(jump) {
+                        needed.add_route(
+                            &saved.auth,
+                            saved.options.totp_credential_id.as_deref(),
+                            &saved.proxy_chain,
+                        );
+                        data.connections.push(saved.clone());
+                        if let Some(generation) = source.ssh_identity_generations.get(&saved.id) {
+                            data.ssh_identity_generations
+                                .insert(saved.id.clone(), *generation);
+                        }
+                    }
+                }
+            }
+            LaunchProfile::Mosh(id) => {
+                if let Some(p) = self.get_mosh_profile(id) {
+                    needed.add_route(&p.auth, None, &p.proxy_chain);
+                    data.mosh_profiles.push(p.clone());
+                }
+            }
+            LaunchProfile::Et(id) => {
+                if let Some(p) = self.get_et_profile(id) {
+                    needed.add_route(&p.auth, None, &p.proxy_chain);
+                    if let Some(jump) = &p.jumphost {
+                        needed.logins.extend(jump.auth.shared_credential_id());
+                    }
+                    data.et_profiles.push(p.clone());
+                }
+            }
+            LaunchProfile::Sftp(id) => {
+                if let Some(p) = self.get_standalone_sftp_profile(id) {
+                    needed.add_route(&p.auth, None, &p.proxy_chain);
+                    if let Some(second) = &p.secondary_endpoint {
+                        needed.add_route(&second.auth, None, &second.proxy_chain);
+                    }
+                    data.standalone_sftp_profiles.push(p.clone());
+                }
+            }
+            LaunchProfile::Desktop(id) => data
+                .remote_desktop_profiles
+                .extend(self.get_remote_desktop_profile(id).cloned()),
+        }
+        for record in &source.ssh_login_credentials {
+            if needed.logins.is_empty() {
+                break;
+            }
+            if needed.logins.remove(record.id.as_str()) {
+                data.ssh_login_credentials.push(record.clone());
+            }
+        }
+        for record in &source.totp_credentials {
+            if needed.totps.is_empty() {
+                break;
+            }
+            if needed.totps.remove(record.id.as_str()) {
+                data.totp_credentials.push(record.clone());
+            }
+        }
+        Box::new(Self {
+            data: StoreSnapshot(data.into()),
+            revision: self.revision.clone(),
+            path: self.path.clone(),
+            storage_format: self.storage_format,
+            keychain: self.keychain.clone(),
+            managed_keychain: self.managed_keychain.clone(),
+            privilege_keychain: self.privilege_keychain.clone(),
+        })
     }
 
     pub fn save(&self) -> Result<()> {
@@ -1509,6 +1637,58 @@ impl ConnectionStore {
     }
 
     pub fn mark_used_batch<'a>(&mut self, ids: impl IntoIterator<Item = &'a str>) -> Result<bool> {
+        self.mark_used_batch_with(ids, Self::save)
+    }
+
+    pub fn queue_usage<'a>(
+        &mut self,
+        ids: impl IntoIterator<Item = &'a str>,
+        profiles: &HashSet<(UsageKind, String)>,
+        writer: &UsageWriter,
+    ) -> Result<bool> {
+        let mut changed = false;
+        let now = Utc::now();
+        let mut by_kind: HashMap<UsageKind, HashSet<&str>> = HashMap::new();
+        for (kind, id) in profiles {
+            by_kind.entry(*kind).or_default().insert(id);
+        }
+        // Local and plugin usage is device-only and must not advance sync revisions.
+        macro_rules! touch {
+            ($kind:ident, $field:ident $(, $stamp:ident)?) => {
+                if let Some(ids) = by_kind.get(&UsageKind::$kind) {
+                    for p in &mut self.data.$field {
+                        if ids.contains(p.id.as_str()) {
+                            p.last_used_at = Some(now);
+                            $(p.$stamp = now;)?
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+        touch!(Local, local_terminal_profiles);
+        touch!(Plugin, plugin_profiles);
+        touch!(Serial, serial_profiles, updated_at);
+        touch!(Telnet, telnet_profiles, updated_at);
+        touch!(Mosh, mosh_profiles, updated_at);
+        touch!(Et, et_profiles, updated_at);
+        touch!(Ble, ble_profiles, updated_at);
+        touch!(Container, container_profiles, updated_at);
+        touch!(Sftp, standalone_sftp_profiles, updated_at);
+        touch!(Ftp, ftp_profiles, updated_at);
+        touch!(Desktop, remote_desktop_profiles, updated_at);
+        let ssh = self.mark_used_batch_with(ids, |_| Ok(()))?;
+        if changed || ssh {
+            writer.enqueue(self);
+        }
+        Ok(changed || ssh)
+    }
+
+    fn mark_used_batch_with<'a>(
+        &mut self,
+        ids: impl IntoIterator<Item = &'a str>,
+        save: impl FnOnce(&Self) -> Result<()>,
+    ) -> Result<bool> {
         let mut touched = Vec::new();
         let mut recent = None;
         let ids = ids.into_iter().collect::<Vec<_>>();
@@ -1531,8 +1711,8 @@ impl ConnectionStore {
             let Some(index) = index else {
                 continue;
             };
-            let conn = &mut self.data.connections[index];
             recent.get_or_insert_with(|| self.data.recent.clone());
+            let conn = &mut self.data.connections[index];
             touched.push((index, conn.last_used_at, conn.updated_at));
             conn.touch();
             self.data.recent.retain(|recent_id| recent_id != id);
@@ -1542,7 +1722,7 @@ impl ConnectionStore {
         let Some(recent) = recent else {
             return Ok(false);
         };
-        if let Err(error) = self.save() {
+        if let Err(error) = save(self) {
             self.data.recent = recent;
             // The same profile can be opened more than once in a single delivery.
             for (index, last_used, updated) in touched.into_iter().rev() {
@@ -5607,14 +5787,14 @@ impl ConnectionStore {
         self.data.local_terminal_tombstones =
             active_connection_tombstones(&self.data.local_terminal_tombstones);
         if !self.data.recent.is_empty() {
-            let ids = self
-                .data
+            let data = &mut *self.data;
+            let ids = data
                 .connections
                 .iter()
                 .map(|conn| conn.id.as_str())
                 .collect::<HashSet<_>>();
-            self.data.recent.retain(|id| ids.contains(id.as_str()));
-            self.data.recent.dedup();
+            data.recent.retain(|id| ids.contains(id.as_str()));
+            data.recent.dedup();
         }
         self.data
             .groups

@@ -367,6 +367,93 @@ mod tests {
     }
 
     #[test]
+    fn ssh_launch_reader_keeps_only_the_effective_route_credentials() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ConnectionStore::load(dir.path().join("connections.json")).unwrap();
+        let shared = |id: &str| SavedAuth::Shared {
+            credential_id: id.into(),
+        };
+        for id in ["unused", "target", "gateway", "embedded"] {
+            store.data.ssh_login_credentials.push(SshLoginCredential {
+                id: id.into(),
+                name: id.into(),
+                revision: format!("{id}-v1"),
+                auth: SavedAuth::Agent,
+                identity_agent: None,
+                expects_secret: false,
+            });
+            store
+                .data
+                .totp_credentials
+                .push(crate::totp::TotpCredential {
+                    id: id.into(),
+                    name: id.into(),
+                    parameters: Default::default(),
+                    prompt_pattern: "OTP".into(),
+                    prevent_reuse: true,
+                    enabled: true,
+                    updated_at: Utc::now(),
+                    secret_revision: format!("{id}-v1"),
+                    secret_reference: format!("totp:{id}"),
+                });
+        }
+        for id in ["target", "gateway"] {
+            let mut profile = request(id, shared(id));
+            profile.totp_credential_id = Some(id.into());
+            store.upsert(profile).unwrap();
+        }
+        let target = store
+            .data
+            .connections
+            .iter_mut()
+            .find(|c| c.id == "target")
+            .unwrap();
+        target.options.jump_host = Some("gateway".into());
+        target.auth = SavedAuth::KerberosPreferred {
+            fallback: Box::new(shared("target")),
+            server_identity: None,
+            delegate_credentials: false,
+        };
+        let check = |store: &ConnectionStore, via: &str| {
+            let reader = store.launch_reader(LaunchProfile::Ssh("target"));
+            assert_eq!(
+                reader
+                    .ssh_login_credentials()
+                    .iter()
+                    .map(|c| c.id.as_str())
+                    .collect::<Vec<_>>(),
+                ["target", via]
+            );
+            assert_eq!(
+                reader
+                    .totp_credentials()
+                    .iter()
+                    .map(|c| c.id.as_str())
+                    .collect::<Vec<_>>(),
+                ["target", via]
+            );
+            assert_eq!(
+                reader.saved_ssh_identity("target").unwrap(),
+                store.saved_ssh_identity("target").unwrap()
+            );
+        };
+        check(&store, "gateway");
+        let target = store
+            .data
+            .connections
+            .iter_mut()
+            .find(|c| c.id == "target")
+            .unwrap();
+        let hop: SavedProxyHop = serde_json::from_value(serde_json::json!({
+            "host": "proxy.example", "username": "relay", "auth": shared("embedded"),
+            "totp_credential_id": "embedded"
+        }))
+        .unwrap();
+        target.proxy_chain = vec![hop.clone(), hop];
+        check(&store, "embedded");
+    }
+
+    #[test]
     fn saved_ssh_identity_rejects_stale_edits_after_a_gateway_change() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("connections.json");
@@ -1504,6 +1591,47 @@ mod tests {
             assert_eq!(profile.last_used_at, original.last_used_at);
             assert_eq!(profile.updated_at, original.updated_at);
         }
+
+        let writer = UsageWriter::default();
+        let original_identity = store
+            .terminal_open_identity(store.get("a").unwrap(), ())
+            .unwrap();
+        store.queue_usage(["a"], &HashSet::new(), &writer).unwrap();
+        // Handing off a write must share the catalog, not copy all hosts and credentials.
+        assert_eq!(std::sync::Arc::strong_count(&store.data.0), 2);
+        assert_eq!(
+            store.terminal_open_identity(store.get("a").unwrap(), ()),
+            Some(original_identity)
+        );
+        inject_atomic_replace_failure();
+        assert!(writer.flush().is_err());
+        assert_eq!(
+            ConnectionStore::load_read_only(store.path())
+                .unwrap()
+                .data
+                .recent,
+            ["b", "a"]
+        );
+        writer.flush().unwrap();
+        assert_eq!(
+            ConnectionStore::load_read_only(store.path())
+                .unwrap()
+                .data
+                .recent,
+            ["a", "b"]
+        );
+        store.queue_usage(["b"], &HashSet::new(), &writer).unwrap();
+        store.create_group("later edit".into()).unwrap();
+        writer.flush().unwrap();
+        let persisted = ConnectionStore::load_read_only(store.path()).unwrap();
+        assert_eq!(persisted.groups(), ["later edit"]);
+        assert_eq!(persisted.data.recent, ["b", "a"]);
+        let mut edited = store.get("a").unwrap().clone();
+        edited.port = 2222;
+        assert_ne!(
+            store.terminal_open_identity(&edited, ()),
+            Some(original_identity)
+        );
     }
 
     #[test]
@@ -3680,7 +3808,7 @@ mod tests {
         let original_file = fs::read(&path).unwrap();
         let checkpoint = store.create_checkpoint().unwrap();
 
-        store.data = ConnectionStoreData::default();
+        store.data = StoreSnapshot::default();
         store.data.groups.push("replacement".to_string());
         store.save().unwrap();
         store.restore_checkpoint(&checkpoint).unwrap();

@@ -63,7 +63,6 @@ pub use ssh_config_sync::{
     SshConfigSyncOutcome, SshConfigSyncService, sync_ssh_config_path_into_store,
 };
 pub use ssh_keys::{SshKeyInfo, list_available_ssh_keys};
-pub use store::SshToolPreferences;
 pub use store::{
     ApplySavedConnectionsSyncOutcome, ApplySavedConnectionsSyncSnapshotResult, AuthType,
     BLE_ATT_MTU_MAX, BLE_ATT_MTU_MIN, BleProfile, BleProfilesSyncSnapshot,
@@ -106,6 +105,7 @@ pub use store::{
     validate_group_name,
 };
 pub use store::{SSH_COMMON_PRIVILEGE_SCOPE_ID, TotpBinding, TotpResolver};
+pub use store::{LaunchProfile, SshToolPreferences, UsageKind, UsageWriter};
 pub use store::{
     SaveEtProfileRequest, SavedEtJumphost, SavedEtProfile, SavedEtProfileRuntimeSecrets,
     SavedEtTunnel, SavedEtTunnelEndpoint,

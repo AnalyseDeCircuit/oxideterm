@@ -75,6 +75,50 @@ impl ConnectionStoreData {
 }
 
 impl ConnectionStore {
+    /// A usage touch is not a change in transport or credential policy.
+    pub fn ftp_open_identity(
+        &self,
+        id: &str,
+        global_proxy: impl serde::Serialize,
+    ) -> Option<SavedSshIdentity> {
+        let p = self.get_ftp_profile(id)?;
+        SavedSshIdentity::from_fields(&(
+            &p.id,
+            p.created_at,
+            &p.host,
+            p.port,
+            &p.username,
+            p.security,
+            p.passive_mode,
+            p.connect_timeout_seconds,
+            &p.upstream_proxy,
+            &p.password_keychain_id,
+            &self.data.global_proxy_credential_revision,
+            global_proxy,
+        ))
+    }
+
+    pub fn terminal_open_identity(
+        &self,
+        connection: &SavedConnection,
+        global_policy: impl serde::Serialize,
+    ) -> Option<SavedSshIdentity> {
+        let route = self.ssh_identity(connection, true)?;
+        let options = &connection.options;
+        SavedSshIdentity::from_fields(&(
+            route.0,
+            options.effective_ssh_algorithms(),
+            options.legacy_ssh_compatibility,
+            options.ssh_channel_strategy,
+            options.agent_forwarding,
+            &options.agent_forwarding_socket,
+            &options.x11_forwarding,
+            &options.pre_connect_command,
+            &self.data.global_proxy_credential_revision,
+            global_policy,
+        ))
+    }
+
     pub fn saved_ssh_identity(&self, id: &str) -> Option<SavedSshIdentity> {
         self.ssh_identity(self.get(id)?, true)
     }

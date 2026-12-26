@@ -43,6 +43,30 @@ mod vault_targets;
 pub use saved_identity::SavedSshIdentity;
 mod totp;
 mod write_coordination;
+pub use write_coordination::UsageWriter;
+
+pub enum LaunchProfile<'a> {
+    Ssh(&'a str),
+    Mosh(&'a str),
+    Et(&'a str),
+    Sftp(&'a str),
+    Desktop(&'a str),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum UsageKind {
+    Local,
+    Serial,
+    Telnet,
+    Mosh,
+    Et,
+    Ble,
+    Container,
+    Sftp,
+    Ftp,
+    Desktop,
+    Plugin,
+}
 pub use credential_sync::{
     CLEARED_PROFILE_CREDENTIAL_KIND, CredentialOwner, CredentialSlot, CredentialSyncSelection,
     CredentialTarget, PROFILE_CREDENTIAL_KIND, PreparedProfileCredentials,

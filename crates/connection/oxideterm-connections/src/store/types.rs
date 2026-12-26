@@ -3548,11 +3548,31 @@ impl SavedConnectionsConflictStrategy {
     }
 }
 
+// A queued usage write holds a stable catalog. Only a concurrent edit needs
+// a separate copy, and the on-disk schema remains ConnectionStoreData.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+struct StoreSnapshot(std::sync::Arc<ConnectionStoreData>);
+
+impl std::ops::Deref for StoreSnapshot {
+    type Target = ConnectionStoreData;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for StoreSnapshot {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ConnectionStore {
     revision: write_coordination::StoreRevision,
     path: PathBuf,
-    data: ConnectionStoreData,
+    data: StoreSnapshot,
     storage_format: ConnectionStoreStorageFormat,
     keychain: ConnectionKeychain,
     managed_keychain: ConnectionKeychain,
