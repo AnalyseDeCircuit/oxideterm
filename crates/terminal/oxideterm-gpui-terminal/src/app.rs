@@ -2555,33 +2555,33 @@ impl TerminalPane {
         if self.input_tracker.untracked {
             return false;
         }
-        if self.ssh_client_side_history_fallback_active() {
-            let terminal = self.terminal.lock();
-            if command.chars().any(char::is_control)
-                || !self.history_input_available(terminal.mode())
-                || !ssh_history_input_echoed(&terminal.snapshot(), &self.input_tracker.value)
-            {
-                return false;
-            }
-        }
         let state = self.input_tracker.state();
-        if self.input_tracker.recovered_from_screen {
-            // A shell redraw can lag newer input. Never edit or execute against a stale line.
-            let (snapshot, mode) = {
-                let terminal = self.terminal.lock();
-                (terminal.snapshot(), terminal.mode())
-            };
-            if !self.history_input_available(mode) {
-                return false;
+        let fallback = self.ssh_client_side_history_fallback_active();
+        let mode = {
+            let terminal = self.terminal.lock();
+            let mode = terminal.mode();
+            if fallback || self.input_tracker.recovered_from_screen {
+                if !self.history_input_available(mode)
+                    || (fallback && command.chars().any(char::is_control))
+                {
+                    return false;
+                }
+                let snapshot = terminal.snapshot();
+                if fallback && !ssh_history_input_echoed(&snapshot, &self.input_tracker.value) {
+                    return false;
+                }
+                if self.input_tracker.recovered_from_screen {
+                    let confirmed = self
+                        .autosuggest_input_start
+                        .and_then(|start| interactions::terminal_prompt_input(&snapshot, start));
+                    if confirmed.as_deref().map(|text| text.as_str()) != Some(state.value.as_str())
+                    {
+                        return false;
+                    }
+                }
             }
-            let confirmed = self
-                .autosuggest_input_start
-                .and_then(|start| interactions::terminal_prompt_input(&snapshot, start));
-            if confirmed.as_deref().map(|text| text.as_str()) != Some(state.value.as_str()) {
-                return false;
-            }
-        }
-        let mode = self.terminal.lock().mode();
+            mode
+        };
         let Some(bytes) =
             interactions::terminal_autosuggest_edit_bytes(&state, command, append_enter, mode)
         else {
@@ -5777,24 +5777,32 @@ impl TerminalPane {
     }
 
     fn send_protocol_bytes(&mut self, bytes: &[u8], cx: &mut Context<Self>) -> bool {
-        self.send_terminal_bytes(bytes, false, cx)
+        self.send_terminal_bytes(bytes, false, None, cx).is_some()
     }
 
     fn send_terminal_bytes(
         &mut self,
         bytes: &[u8],
         user_input: bool,
+        text: Option<&str>,
         cx: &mut Context<Self>,
-    ) -> bool {
-        if !self.terminal_accepts_input() {
-            return false;
-        }
-
-        let result = {
+    ) -> Option<TermMode> {
+        let mode = {
             let mut terminal = self.terminal.lock();
+            if !self.terminal_accepts_input_with_interactive_state(terminal.is_interactive()) {
+                return None;
+            }
+            let mode = terminal.mode();
             // Apply an explicit transport newline policy once, never to mouse
             // reports, negotiated key envelopes, or binary serial input.
-            if user_input
+            if let Some(text) = text
+                && matches!(
+                    terminal.kind(),
+                    TerminalSessionKind::SshPty | TerminalSessionKind::LocalPty
+                )
+            {
+                terminal.write_text(text)
+            } else if user_input
                 && (terminal.kind() == TerminalSessionKind::Telnet
                     || (matches!(bytes, b"\r" | b"\r\n")
                         && terminal
@@ -5805,17 +5813,23 @@ impl TerminalPane {
             } else {
                 terminal.write_protocol_bytes(bytes)
             }
+            .ok()?;
+            mode
         };
-        if result.is_ok() {
-            if let Some(recorder) = self.recorder.as_mut().filter(|r| r.captures_input()) {
-                recorder.record_input(&String::from_utf8_lossy(bytes));
-            }
-            self.last_terminal_input = Instant::now();
-            self.reset_cursor_blink(cx);
-            cx.notify();
-            return true;
+
+        if let Some(recorder) = self.recorder.as_mut().filter(|r| r.captures_input()) {
+            recorder.record_input(&String::from_utf8_lossy(bytes));
         }
-        false
+        self.last_terminal_input = Instant::now();
+        let refresh = !self.cursor_visible && self.cursor_layer.is_none()
+            || self.preferences.show_performance_overlay
+            || self.preferences.autosuggest_enabled
+            || self.snapshot.display_offset != 0;
+        self.reset_cursor_blink(cx);
+        if refresh {
+            cx.notify();
+        }
+        Some(mode)
     }
 
     pub(crate) fn send_user_protocol_bytes(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
@@ -5855,12 +5869,12 @@ impl TerminalPane {
         } else {
             &bytes
         };
-        if self.send_terminal_bytes(wire_bytes, true, cx) {
+        if let Some(mode) = self.send_terminal_bytes(wire_bytes, true, None, cx) {
             if unchanged && let Some((key, _)) = encoded_key {
                 // Only delivered Win32 presses own a future release, including repeats.
                 self.win32_pressed_keys.insert(key.to_owned());
             }
-            self.observe_user_input("protocol", &bytes, cx);
+            self.observe_user_input("protocol", &bytes, mode, cx);
             self.restore_live_output_after_user_input();
             return true;
         }
@@ -5967,19 +5981,25 @@ impl TerminalPane {
         }
     }
 
-    fn observe_user_input(&mut self, source: &'static str, bytes: &[u8], cx: &mut Context<Self>) {
+    fn observe_user_input(
+        &mut self,
+        source: &'static str,
+        bytes: &[u8],
+        mode: TermMode,
+        cx: &mut Context<Self>,
+    ) {
         // Any interactive input after arming a drop upload invalidates the pending
         // handshake so unrelated commands cannot consume stale dropped files.
         self.invalidate_drop_fallback_state();
         // Only activity crosses into background rendering; input contents stay pane-owned.
         cx.emit(TerminalPaneEvent::InputActivity);
         let now = Instant::now();
-        if self.observe_privilege_input(source, bytes, now, cx)
+        if self.observe_privilege_in_mode(source, bytes, now, mode, cx)
             == PrivilegeInputObservation::SecretEntry
         {
             return;
         }
-        let Some(command) = self.observe_autosuggest_input_bytes(bytes, cx) else {
+        let Some(command) = self.observe_autosuggest_in_mode(bytes, mode) else {
             return;
         };
         self.observe_current_directory_submitted_command(&command, cx);
@@ -6014,7 +6034,18 @@ impl TerminalPane {
         now: Instant,
         cx: &mut Context<Self>,
     ) -> PrivilegeInputObservation {
-        if !privilege_prompt_input_tracking_available(self.terminal.lock().mode()) {
+        let mode = self.terminal.lock().mode();
+        self.observe_privilege_in_mode(source, bytes, now, mode, cx)
+    }
+    fn observe_privilege_in_mode(
+        &mut self,
+        source: &'static str,
+        bytes: &[u8],
+        now: Instant,
+        mode: TermMode,
+        cx: &mut Context<Self>,
+    ) -> PrivilegeInputObservation {
+        if !privilege_prompt_input_tracking_available(mode) {
             return PrivilegeInputObservation::Normal;
         }
         let previous_state_generation = self.privilege_prompt_tracker.state_generation();
@@ -6044,7 +6075,15 @@ impl TerminalPane {
         bytes: &[u8],
         _cx: &mut Context<Self>,
     ) -> Option<Zeroizing<String>> {
-        if !self.history_input_available(self.terminal.lock().mode()) {
+        let mode = self.terminal.lock().mode();
+        self.observe_autosuggest_in_mode(bytes, mode)
+    }
+    fn observe_autosuggest_in_mode(
+        &mut self,
+        bytes: &[u8],
+        mode: TermMode,
+    ) -> Option<Zeroizing<String>> {
+        if !self.history_input_available(mode) {
             self.reset_history_input();
             self.autosuggest_prompt_active = false;
             return None;
@@ -6125,7 +6164,9 @@ impl TerminalPane {
     }
 
     fn commit_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        self.marked_text = None;
+        if self.marked_text.take().is_some() {
+            cx.notify();
+        }
         if let Some(prompt) = self.tmux_prompt.as_mut() {
             prompt
                 .value
@@ -6148,8 +6189,11 @@ impl TerminalPane {
         };
         let mode = self.terminal.lock().mode();
         self.delete_free_type_selection_if_active(mode, cx);
-        if self.send_terminal_bytes(&bytes, true, cx) {
-            self.observe_user_input("text", &bytes, cx);
+        // Plugin substitutions are already wire bytes; only unchanged committed
+        // text is encoded according to the receiving terminal's character set.
+        let original = (&*bytes == text.as_bytes()).then_some(text);
+        if let Some(mode) = self.send_terminal_bytes(&bytes, true, original, cx) {
+            self.observe_user_input("text", &bytes, mode, cx);
             self.restore_live_output_after_user_input();
             return true;
         }
@@ -9169,7 +9213,8 @@ mod tests {
             );
             let prompt = pane.drop_fallback_prompt.clone().unwrap();
             pane.resolve_drop_fallback_prompt(&prompt, true, cx);
-            pane.observe_user_input("text", b"ls\r", cx);
+            let mode = pane.terminal.lock().mode();
+            pane.observe_user_input("text", b"ls\r", mode, cx);
             assert!(pane.pending_drop_upload.is_none());
 
             pane.request_in_band_drop_upload(

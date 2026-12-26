@@ -576,7 +576,7 @@ impl LocalPtySession {
 
     pub fn write_text(&mut self, text: &str) -> Result<()> {
         let encoded = self.input_encoder.encode_text(text);
-        self.write_input(encoded.as_ref())
+        self.write_transport_bytes(encoded, true)
     }
 
     pub fn set_encoding(&mut self, encoding: TerminalEncoding) {

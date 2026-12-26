@@ -1,4 +1,5 @@
 use super::*;
+use zeroize::Zeroizing;
 
 // This state sequences in-band protocols and display parsing. It holds only
 // the terminal channel writer; the session retains the SSH consumer lease.
@@ -632,6 +633,11 @@ impl SshParser {
         let Some(consumer) = self.trzsz_consumer.as_mut() else {
             return false;
         };
+        // An idle transfer filter forwards UTF-8 verbatim. Let the terminal
+        // encoder handle ordinary text; only a live transfer owns cancellation.
+        if !consumer.is_transferring() {
+            return false;
+        }
         let events = consumer.process_terminal_input(text);
         self.handle_trzsz_consumer_events(events);
         true
@@ -1003,6 +1009,43 @@ impl SshParser {
             }),
         });
         Ok(receipt)
+    }
+
+    // Transfer the queued allocation into the transport on the ordinary path.
+    // In-band protocols still own their transformations and cancellation checks.
+    pub(super) fn write_queued_bytes(
+        &mut self,
+        mut bytes: Zeroizing<Vec<u8>>,
+        protocol: bool,
+    ) -> Result<()> {
+        if self.shell_channel_active() {
+            return Ok(());
+        }
+        if self.tmux_display.is_active() {
+            return if protocol {
+                self.write_protocol_bytes(&bytes)
+            } else {
+                self.write_input(&bytes)
+            };
+        }
+        if self.transport_running && !bytes.is_empty() {
+            self.send_command(SshTransportCommand::Data(std::mem::take(&mut *bytes)))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn write_queued_text(&mut self, mut text: Zeroizing<String>) -> Result<()> {
+        if self.shell_channel_active() {
+            return Ok(());
+        }
+        if !self.tmux_display.is_active() && self.route_trzsz_text_input(&text) {
+            return Ok(());
+        }
+        let bytes = match self.input_encoder.encode_text(&text) {
+            std::borrow::Cow::Owned(encoded) => encoded,
+            std::borrow::Cow::Borrowed(_) => std::mem::take(&mut *text).into_bytes(),
+        };
+        self.write_queued_bytes(Zeroizing::new(bytes), false)
     }
 
     pub(super) fn write_input(&mut self, bytes: &[u8]) -> Result<()> {

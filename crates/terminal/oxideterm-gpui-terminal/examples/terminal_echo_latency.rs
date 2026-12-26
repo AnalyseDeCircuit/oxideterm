@@ -5,7 +5,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext, Entity, Window};
-use oxideterm_gpui_terminal::{TerminalPane, TerminalUiPreferences};
+use oxideterm_gpui_terminal::{TerminalBroadcastInputKind, TerminalPane, TerminalUiPreferences};
 use oxideterm_terminal::{LocalCommand, LocalPtyConfig};
 use zeroize::Zeroizing;
 
@@ -58,6 +58,7 @@ struct Probe {
     id: usize,
     samples: Vec<u128>,
     load: bool,
+    progress: std::rc::Rc<std::cell::Cell<usize>>,
 }
 
 impl Probe {
@@ -95,12 +96,15 @@ impl Probe {
                 return;
             }
             self.id += 1;
+            self.progress.set(self.id);
             let input = self.id.to_string();
             self.sent = Instant::now();
-            if !self
-                .pane
-                .update(cx, |pane, cx| pane.send_command_line(&input, cx))
-            {
+            if !self.pane.update(cx, |pane, cx| {
+                // Exercise the pane's committed text and protocol paths separately,
+                // rather than the command sender's preassembled line shortcut.
+                pane.send_broadcast_input(TerminalBroadcastInputKind::Text, input.as_bytes(), cx)
+                    && pane.send_broadcast_input(TerminalBroadcastInputKind::Protocol, b"\r", cx)
+            }) {
                 eprintln!("probe input rejected; incomplete run");
                 cx.quit();
                 return;
@@ -127,6 +131,7 @@ fn main() -> io::Result<()> {
         ..Default::default()
     };
     gpui_platform::application().run(move |cx| {
+        cx.activate(true);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let opening = cx.open_window(Default::default(), move |window, cx| {
             let pane = cx.new(|cx| {
@@ -138,7 +143,26 @@ fn main() -> io::Result<()> {
                 )
                 .expect("private echo PTY")
             });
+            window.activate_window();
+            // A missing display callback must fail the run even if frame() never fires.
+            let progress = std::rc::Rc::new(std::cell::Cell::new(0));
+            let watchdog = progress.clone();
+            cx.spawn(async move |cx| {
+                loop {
+                    let current = watchdog.get();
+                    gpui::Timer::after(TIMEOUT).await;
+                    if current == watchdog.get() {
+                        eprintln!(
+                            "no rendered acknowledgement at sample {current}; incomplete run"
+                        );
+                        cx.update(|cx| cx.quit());
+                        break;
+                    }
+                }
+            })
+            .detach();
             let probe = Probe {
+                progress,
                 pane: pane.clone(),
                 sent: Instant::now(),
                 id: 0,

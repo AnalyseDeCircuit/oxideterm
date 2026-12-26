@@ -139,7 +139,10 @@ impl TerminalPane {
         });
         // Write the fixed receiver command directly to this pane's PTY without
         // broadcasting to sibling panes or recording a synthetic shell command.
-        if !self.send_terminal_bytes(prompt.protocol.command_bytes(), true, cx) {
+        if self
+            .send_terminal_bytes(prompt.protocol.command_bytes(), true, None, cx)
+            .is_none()
+        {
             self.pending_drop_upload = None;
             let message = self
                 .preferences

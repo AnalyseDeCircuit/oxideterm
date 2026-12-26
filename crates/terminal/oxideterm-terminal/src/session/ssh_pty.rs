@@ -447,7 +447,7 @@ impl SshPtyCore {
         }
     }
 
-    fn cancel_login(&mut self) {
+    pub(super) fn cancel_login(&mut self) {
         if self.config.login_actions.take().is_some() {
             self.post_connect_input_sent = true;
         }

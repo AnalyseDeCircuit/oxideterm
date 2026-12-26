@@ -1065,7 +1065,10 @@ impl TerminalSessionBackend for SshPtySession {
     fn write_input(&mut self, bytes: &[u8]) -> Result<()> {
         let bytes = Zeroizing::new(bytes.to_vec());
         let cost = bytes.len();
-        self.enqueue_input(cost, Order::Key, move |core| core.write_input(&bytes))
+        self.enqueue_input(cost, Order::Key, move |core| {
+            core.cancel_login();
+            core.parser_state.write_queued_bytes(bytes, false)
+        })
     }
 
     fn queue_device_reply(
@@ -1103,7 +1106,10 @@ impl TerminalSessionBackend for SshPtySession {
         } else {
             Order::ModeDependent
         };
-        self.enqueue_input(cost, order, move |core| core.write_protocol_bytes(&bytes))
+        self.enqueue_input(cost, order, move |core| {
+            core.cancel_login();
+            core.parser_state.write_queued_bytes(bytes, true)
+        })
     }
 
     fn write_observed_input(
@@ -1176,7 +1182,10 @@ impl TerminalSessionBackend for SshPtySession {
     fn write_text(&mut self, text: &str) -> Result<()> {
         let text = Zeroizing::new(text.to_string());
         let cost = text.len();
-        self.enqueue_input(cost, Order::Key, move |core| core.write_text(&text))
+        self.enqueue_input(cost, Order::Key, move |core| {
+            core.cancel_login();
+            core.parser_state.write_queued_text(text)
+        })
     }
 
     fn paste_text(&mut self, text: &str) -> Result<()> {

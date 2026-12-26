@@ -1694,6 +1694,29 @@ fn ssh_single_large_input_is_delivered_without_truncation() {
     }
     assert_eq!(received, input.as_bytes());
     assert!(fixture.terminal.is_interactive());
+    fixture.terminal.set_encoding(TerminalEncoding::Gbk);
+    fixture.barrier();
+    fixture.terminal.write_text("中").unwrap();
+    assert_eq!(
+        fixture
+            .input
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .0,
+        [0xd6, 0xd0]
+    );
+    fixture
+        .terminal
+        .write_protocol_bytes("中".as_bytes())
+        .unwrap();
+    assert_eq!(
+        fixture
+            .input
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .0,
+        [0xe4, 0xb8, 0xad]
+    );
 }
 
 #[test]
