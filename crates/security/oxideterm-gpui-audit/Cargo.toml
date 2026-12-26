@@ -7,6 +7,7 @@ edition.workspace = true
 license.workspace = true
 version = "0.1.0"
 [dependencies]
+async-channel.workspace = true
 chrono.workspace = true
 gpui.workspace = true
 oxideterm-audit.workspace = true

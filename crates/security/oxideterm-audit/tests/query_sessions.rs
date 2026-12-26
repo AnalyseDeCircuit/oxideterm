@@ -314,6 +314,58 @@ fn sessions_count_logical_operations_across_results_and_transports() {
             .collect::<Vec<_>>(),
         ["session-two"]
     );
+
+    let all = AuditSessionQuery {
+        limit: 10,
+        ..Default::default()
+    };
+    let page = store.list_sessions(&all).unwrap();
+    assert_eq!(
+        page.sessions
+            .iter()
+            .map(|s| (s.session_id.as_str(), s.operation_count))
+            .collect::<Vec<_>>(),
+        [("session-two", 1), ("session-one", 2)]
+    );
+    let mut other = AuditStore::open(&path, &Keys).unwrap();
+    other
+        .append(&event(
+            "child",
+            AuditCategory::File,
+            "session-one",
+            "child-id",
+            AuditPhase::Result,
+            15,
+            "transport-one",
+            Some("command-one"),
+        ))
+        .unwrap();
+    let page = store.list_sessions(&all).unwrap();
+    assert_eq!(
+        (
+            page.sessions[0].session_id.as_str(),
+            page.sessions[0].file_count
+        ),
+        ("session-one", 2)
+    );
+    let related = store
+        .query(&AuditQuery {
+            parent_id: Some("command-one".into()),
+            limit: 10,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(related.records[0].details.title.as_str(), "child");
+    other.clear_before(15).unwrap();
+    let remaining = store.list_sessions(&all).unwrap();
+    assert_eq!(
+        remaining
+            .sessions
+            .iter()
+            .map(|s| (s.session_id.as_str(), s.operation_count, s.started_at_ms))
+            .collect::<Vec<_>>(),
+        [("session-one", 1, 15)]
+    );
 }
 
 #[test]

@@ -106,7 +106,6 @@ impl AuditStore {
                     .map_or(before, |existing| existing.min(before)),
             );
         }
-        query.limit = 100;
         let mut count = 0;
         match format {
             AuditExportFormat::Json => output.write_all(b"["),
@@ -115,83 +114,72 @@ impl AuditStore {
             ),
         }
         .map_err(|_| AuditError::Storage)?;
-        loop {
-            if check_limit(true) {
+        self.visit_events(&query, &|| check_limit(false), |_, mut record| {
+            if check_limit(false) {
                 return Err(interrupted());
             }
-            let page = self
-                .query_until_cancelled(&query, &|| check_limit(false))
-                .map_err(|error| {
-                    if error == AuditError::Closed {
-                        interrupted()
-                    } else {
-                        error
+            // Export repeats redaction at the plaintext boundary, including
+            // records created by collectors that only supplied metadata.
+            record.details.title = redact(&record.details.title);
+            record.details.target = record.details.target.as_ref().map(|s| redact(s));
+            record.details.detail = if details {
+                record.details.detail.as_ref().map(|s| redact(s))
+            } else {
+                None
+            };
+            match format {
+                AuditExportFormat::Json => {
+                    if count > 0 {
+                        output.write_all(b",\n").map_err(|_| AuditError::Storage)?;
                     }
-                })?;
-            for mut record in page.records {
-                if check_limit(false) {
-                    return Err(interrupted());
+                    serde_json::to_writer(&mut output, &record).map_err(|_| AuditError::Storage)?;
                 }
-                // Export repeats redaction at the plaintext boundary, including
-                // records created by collectors that only supplied metadata.
-                record.details.title = redact(&record.details.title);
-                record.details.target = record.details.target.as_ref().map(|s| redact(s));
-                record.details.detail = if details {
-                    record.details.detail.as_ref().map(|s| redact(s))
-                } else {
-                    None
-                };
-                match format {
-                    AuditExportFormat::Json => {
-                        if count > 0 {
-                            output.write_all(b",\n").map_err(|_| AuditError::Storage)?;
+                AuditExportFormat::Csv => {
+                    let operation = record.details.operation.as_ref();
+                    let outcome = operation
+                        .map(|op| format!("{:?}", op.outcome).to_lowercase())
+                        .unwrap_or_default();
+                    let time = record.occurred_at_ms.to_string();
+                    let fields = [
+                        time.as_str(),
+                        record.category.key(),
+                        record.severity.key(),
+                        record.details.title.as_str(),
+                        record.details.source.as_str(),
+                        record.details.actor.as_str(),
+                        record
+                            .details
+                            .target
+                            .as_ref()
+                            .map(|s| s.as_str())
+                            .unwrap_or(""),
+                        &outcome,
+                        record
+                            .details
+                            .detail
+                            .as_ref()
+                            .map(|s| s.as_str())
+                            .unwrap_or(""),
+                    ];
+                    for (index, field) in fields.into_iter().enumerate() {
+                        if index > 0 {
+                            output.write_all(b",").map_err(|_| AuditError::Storage)?;
                         }
-                        serde_json::to_writer(&mut output, &record)
-                            .map_err(|_| AuditError::Storage)?;
+                        write_csv_field(&mut output, field)?;
                     }
-                    AuditExportFormat::Csv => {
-                        let operation = record.details.operation.as_ref();
-                        let outcome = operation
-                            .map(|op| format!("{:?}", op.outcome).to_lowercase())
-                            .unwrap_or_default();
-                        let time = record.occurred_at_ms.to_string();
-                        let fields = [
-                            time.as_str(),
-                            record.category.key(),
-                            record.severity.key(),
-                            record.details.title.as_str(),
-                            record.details.source.as_str(),
-                            record.details.actor.as_str(),
-                            record
-                                .details
-                                .target
-                                .as_ref()
-                                .map(|s| s.as_str())
-                                .unwrap_or(""),
-                            &outcome,
-                            record
-                                .details
-                                .detail
-                                .as_ref()
-                                .map(|s| s.as_str())
-                                .unwrap_or(""),
-                        ];
-                        for (index, field) in fields.into_iter().enumerate() {
-                            if index > 0 {
-                                output.write_all(b",").map_err(|_| AuditError::Storage)?;
-                            }
-                            write_csv_field(&mut output, field)?;
-                        }
-                        output.write_all(b"\r\n").map_err(|_| AuditError::Storage)?;
-                    }
+                    output.write_all(b"\r\n").map_err(|_| AuditError::Storage)?;
                 }
-                count += 1;
             }
-            match page.next_cursor {
-                Some(cursor) => query.before_sequence = Some(cursor),
-                None => break,
+            count += 1;
+            Ok(true)
+        })
+        .map_err(|err| {
+            if err == AuditError::Closed {
+                interrupted()
+            } else {
+                err
             }
-        }
+        })?;
         if check_limit(true) {
             return Err(interrupted());
         }
@@ -217,12 +205,15 @@ fn write_csv_field(output: &mut impl Write, value: &str) -> Result<(), AuditErro
     {
         output.write_all(b"'").map_err(|_| AuditError::Storage)?;
     }
-    for byte in value.bytes() {
-        if byte == b'"' {
-            output.write_all(b"\"").map_err(|_| AuditError::Storage)?;
-        }
-        output.write_all(&[byte]).map_err(|_| AuditError::Storage)?;
+    let mut rest = value.as_bytes();
+    while let Some(index) = rest.iter().position(|&byte| byte == b'"') {
+        output
+            .write_all(&rest[..=index])
+            .map_err(|_| AuditError::Storage)?;
+        output.write_all(b"\"").map_err(|_| AuditError::Storage)?;
+        rest = &rest[index + 1..];
     }
+    output.write_all(rest).map_err(|_| AuditError::Storage)?;
     output.write_all(b"\"").map_err(|_| AuditError::Storage)
 }
 

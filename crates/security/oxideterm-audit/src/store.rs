@@ -6,12 +6,13 @@ use crate::{
 
 mod operations;
 mod recordings;
+mod retention;
 pub(crate) use recordings::PRUNE_BATCH_CHUNKS;
 pub use recordings::{DurableRecordingFiles, RecordingFiles};
 mod sessions;
 use chacha20poly1305::{
     XChaCha20Poly1305, XNonce,
-    aead::{Aead, KeyInit, Payload},
+    aead::{Aead, AeadInPlace, KeyInit, Payload},
 };
 use rand::{RngCore, rngs::OsRng};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -27,6 +28,7 @@ pub(crate) const MAX_RECORD_BYTES: usize = 64 * 1024;
 
 pub struct AuditStore {
     db: Connection,
+    session_cache: std::cell::RefCell<sessions::SessionCache>,
     cipher: XChaCha20Poly1305,
     key_id: String,
     index_key: Zeroizing<Vec<u8>>,
@@ -95,6 +97,7 @@ impl AuditStore {
             PRAGMA user_version=1;",
         )
         .map_err(|_| AuditError::Storage)?;
+        retention::install(&tx)?;
         let metadata: Option<(String, Vec<u8>)> = tx
             .query_row("SELECT key_id,key_check FROM audit_meta", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))
@@ -170,6 +173,7 @@ impl AuditStore {
         }
         Ok(Self {
             db,
+            session_cache: Default::default(),
             cipher,
             key_id,
             index_key,
@@ -188,6 +192,7 @@ impl AuditStore {
             .map_err(|_| AuditError::Storage)?;
         Ok(Self {
             db,
+            session_cache: Default::default(),
             cipher: self.cipher.clone(),
             key_id: self.key_id.clone(),
             index_key: self.index_key.clone(),
@@ -208,6 +213,7 @@ impl AuditStore {
             .map_err(|_| AuditError::Storage)?;
         Ok(Self {
             db,
+            session_cache: Default::default(),
             cipher: self.cipher.clone(),
             key_id: self.key_id.clone(),
             index_key: self.index_key.clone(),
@@ -243,7 +249,7 @@ impl AuditStore {
 
     /// Returns false when collection is disabled; this is not a lost event.
     pub fn append(&mut self, record: &AuditRecord) -> Result<bool, AuditError> {
-        self.append_record(record, false, None)
+        self.append_record(record, None, None)
     }
 
     pub(crate) fn append_pending_batch(
@@ -256,6 +262,10 @@ impl AuditStore {
                 Ok(transaction) => transaction,
                 Err(_) => return vec![Err(AuditError::Storage); records.len()],
             };
+        let enabled = match read_policy(&transaction) {
+            Ok(policy) => policy.enabled,
+            Err(error) => return vec![Err(error); records.len()],
+        };
         let mut results = Vec::with_capacity(records.len());
         for pending in records {
             if !pending.start
@@ -273,7 +283,7 @@ impl AuditStore {
                 Err(_) => return vec![Err(AuditError::Storage); records.len()],
             };
             let result = self
-                .append_record(&pending.record, false, None)
+                .append_record(&pending.record, Some(enabled), None)
                 .and_then(|written| {
                     if written {
                         return Ok(true);
@@ -316,10 +326,9 @@ impl AuditStore {
     fn append_record(
         &self,
         record: &AuditRecord,
-        maintenance: bool,
+        enabled: Option<bool>,
         expected_pending: Option<i64>,
     ) -> Result<bool, AuditError> {
-        let mut record = record.clone();
         let session_key = record
             .details
             .operation
@@ -339,14 +348,17 @@ impl AuditStore {
             .transpose()
             .map_err(|_| AuditError::Storage)?;
         let tx = &self.db;
-        if !maintenance
-            && !read_policy(&tx)?.enabled
-            && record.category != crate::AuditCategory::Audit
+        if record.category != crate::AuditCategory::Audit
+            && !match enabled {
+                Some(enabled) => enabled,
+                None => read_policy(tx)?.enabled,
+            }
         {
             return Ok(false);
         }
         let mut pending = false;
-        if let Some(operation) = &mut record.details.operation {
+        let mut record = std::borrow::Cow::Borrowed(record);
+        if let Some(operation) = &record.details.operation {
             let previous: Option<(String, i64, bool)> = tx.prepare_cached(
                 "SELECT instance_id,event_sequence,pending FROM audit_operation_heads WHERE operation_id=?",
             ).map_err(|_| AuditError::Storage)?.query_row(
@@ -378,34 +390,46 @@ impl AuditStore {
                 && operation.capture == Some(AuditCapture::Complete)
                 && previous.as_ref().is_none_or(|(_, _, pending)| !pending)
             {
-                operation.capture = Some(AuditCapture::Partial);
+                if let Some(operation) = record.to_mut().details.operation.as_mut() {
+                    operation.capture = Some(AuditCapture::Partial);
+                }
             }
         }
-        let clear = Zeroizing::new(serde_json::to_vec(&record).map_err(|_| AuditError::Integrity)?);
-        if clear.len() > MAX_RECORD_BYTES {
-            return Err(AuditError::TooLarge);
-        }
+        // Keep the established nonce || ciphertext || tag layout. The same
+        // zeroizing allocation holds serialized data and the sealed payload.
         let mut nonce = [0u8; 24];
         OsRng
             .try_fill_bytes(&mut nonce)
             .map_err(|_| AuditError::Storage)?;
-        let encrypted = self
+        let mut payload = Zeroizing::new(Vec::with_capacity(
+            record.queued_bytes().min(MAX_RECORD_BYTES) + 40,
+        ));
+        payload.extend_from_slice(&nonce);
+        serde_json::to_writer(&mut *payload, record.as_ref()).map_err(|_| AuditError::Integrity)?;
+        if payload.len() - nonce.len() > MAX_RECORD_BYTES {
+            return Err(AuditError::TooLarge);
+        }
+        let tag = self
             .cipher
-            .encrypt(
+            .encrypt_in_place_detached(
                 XNonce::from_slice(&nonce),
-                Payload {
-                    msg: &clear,
-                    aad: &aad,
-                },
+                &aad,
+                &mut payload[nonce.len()..],
             )
             .map_err(|_| AuditError::Integrity)?;
-        let mut payload = nonce.to_vec();
-        payload.extend(encrypted);
-        tx.prepare_cached("INSERT INTO audit_events(event_id,occurred_at,category,severity,payload,session_key,operation_id,transport_id) VALUES (?,?,?,?,?,?,?,?)").map_err(|_| AuditError::Storage)?.execute(
-            params![record.id, record.occurred_at_ms, record.category.key(), record.severity.key(), payload,
+        payload.extend_from_slice(&tag);
+        let parent_key = record
+            .details
+            .operation
+            .as_ref()
+            .and_then(|op| op.parent_id.as_deref())
+            .map(|id| self.parent_key(id))
+            .unwrap_or_default();
+        tx.prepare_cached("INSERT INTO audit_events(event_id,occurred_at,category,severity,payload,session_key,operation_id,transport_id,parent_key) VALUES (?,?,?,?,?,?,?,?,?)").map_err(|_| AuditError::Storage)?.execute(
+            params![record.id, record.occurred_at_ms, record.category.key(), record.severity.key(), payload.as_slice(),
                 session_key,
                 record.details.operation.as_ref().map(|op| op.id.as_str()),
-                record.details.operation.as_ref().and_then(|op| op.transport_id.as_deref())])
+                record.details.operation.as_ref().and_then(|op| op.transport_id.as_deref()),parent_key])
             .map_err(|_| AuditError::Storage)?;
         if let Some(operation) = &record.details.operation {
             tx.prepare_cached("INSERT INTO audit_operation_heads(operation_id,instance_id,event_sequence,pending) VALUES (?,?,?,?)
@@ -431,81 +455,109 @@ impl AuditStore {
             return Err(AuditError::Closed);
         }
         let limit = query.limit.clamp(1, 200);
+        let mut records = Vec::with_capacity(limit);
+        let mut cursor = None;
+        let mut next_cursor = None;
+        self.visit_events(query, cancelled, |sequence, record| {
+            if records.len() == limit {
+                next_cursor = cursor;
+                return Ok(false);
+            }
+            records.push(record);
+            cursor = Some(sequence);
+            Ok(true)
+        })?;
+        Ok(AuditPage {
+            records,
+            next_cursor,
+        })
+    }
+
+    pub(crate) fn visit_events(
+        &self,
+        query: &AuditQuery,
+        cancelled: &impl Fn() -> bool,
+        mut visit: impl FnMut(i64, AuditRecord) -> Result<bool, AuditError>,
+    ) -> Result<(), AuditError> {
+        // Only fixed predicates are interpolated. Optional ORs prevent SQLite from seeking
+        // to the cursor. Keep the latest-operation fence independent of the page cursor.
+        let mut sql = String::from(
+            "SELECT sequence,event_id,occurred_at,category,severity,payload FROM audit_events WHERE 1",
+        );
+        let mut values = Vec::<rusqlite::types::Value>::new();
+        let mut bind = |predicate: &str, value: rusqlite::types::Value| {
+            sql.push_str(" AND ");
+            sql.push_str(predicate);
+            values.push(value);
+        };
+        if let Some(category) = query.category {
+            bind("category=?", category.key().to_owned().into());
+        }
+        if let Some(severity) = query.severity {
+            bind("severity=?", severity.key().to_owned().into());
+        }
+        if let Some(time) = query.after_ms {
+            bind("occurred_at>=?", time.into());
+        }
+        if let Some(time) = query.until_ms {
+            bind("occurred_at<=?", time.into());
+        }
+        if let Some(cursor) = query
+            .before_sequence
+            .into_iter()
+            .chain(query.sequence_ceiling)
+            .min()
+        {
+            bind("sequence<?", cursor.into());
+        }
+        if let Some(id) = &query.session_id {
+            bind("session_key=?", self.session_key(id).into());
+        }
+        if let Some(id) = &query.parent_id {
+            bind(
+                "(parent_key=? OR parent_key IS NULL)",
+                self.parent_key(id).into(),
+            );
+        }
+        if let Some(id) = &query.operation_id {
+            bind("(operation_id=?", id.clone().into());
+            sql.push_str(" OR parent_key=? OR parent_key IS NULL)");
+            values.push(self.parent_key(id).into());
+        }
+        if query.latest_only {
+            sql.push_str(" AND (operation_id IS NULL OR NOT EXISTS (SELECT 1 FROM audit_events newer WHERE newer.operation_id=audit_events.operation_id AND newer.sequence>audit_events.sequence");
+            if let Some(ceiling) = query.sequence_ceiling {
+                sql.push_str(" AND newer.sequence<?");
+                values.push(ceiling.into());
+            }
+            sql.push_str("))");
+        }
+        sql.push_str(" ORDER BY sequence DESC");
         let mut stmt = self
             .db
-            .prepare(
-                "SELECT sequence,event_id,occurred_at,category,severity,payload FROM audit_events
-            WHERE (?1 IS NULL OR category=?1) AND (?2 IS NULL OR severity=?2)
-              AND (?3 IS NULL OR sequence<?3) AND (?4 IS NULL OR occurred_at>=?4)
-              AND (?5 IS NULL OR occurred_at<=?5)
-              AND (?7 IS NULL OR sequence<?7)
-              AND (?6 = 0 OR operation_id IS NULL OR NOT EXISTS (
-                  SELECT 1 FROM audit_events newer WHERE newer.operation_id=audit_events.operation_id
-                  AND newer.sequence>audit_events.sequence AND (?7 IS NULL OR newer.sequence<?7)))
-            ORDER BY sequence DESC",
-            )
+            .prepare_cached(&sql)
             .map_err(|_| AuditError::Storage)?;
         let mut rows = stmt
-            .query(params![
-                query.category.map(|c| c.key()),
-                query.severity.map(|s| s.key()),
-                query.before_sequence,
-                query.after_ms,
-                query.until_ms,
-                query.latest_only,
-                query.sequence_ceiling
-            ])
+            .query(rusqlite::params_from_iter(values))
             .map_err(|_| AuditError::Storage)?;
-        let mut records = Vec::new();
-        let mut cursor = None;
+        let search = query
+            .search
+            .as_ref()
+            .map(|value| Zeroizing::new(value.to_lowercase()));
         while let Some(row) = rows.next().map_err(|_| AuditError::Storage)? {
             if cancelled() {
                 return Err(AuditError::Closed);
             }
             let sequence: i64 = row.get(0).map_err(|_| AuditError::Storage)?;
             let record = self.decode_event(row)?;
-            if !matches_query(&record, query) {
+            if !matches_query(&record, query, search.as_deref().map(String::as_str)) {
                 continue;
             }
-            if records.len() == limit {
-                return Ok(AuditPage {
-                    records,
-                    next_cursor: cursor,
-                });
+            if !visit(sequence, record)? {
+                break;
             }
-            records.push(record);
-            cursor = Some(sequence);
         }
-        Ok(AuditPage {
-            records,
-            next_cursor: None,
-        })
-    }
-
-    /// Retention is explicit to callers so the UI can report removed records.
-    pub fn prune(&mut self, now_ms: i64) -> Result<usize, AuditError> {
-        let policy = self.policy()?;
-        let tx = self.db.transaction().map_err(|_| AuditError::Storage)?;
-        let mut removed = tx
-            .execute(
-                "DELETE FROM audit_events WHERE occurred_at < ? AND sequence NOT IN (SELECT event_sequence FROM audit_operation_heads WHERE pending=1)",
-                [now_ms.saturating_sub(i64::from(policy.retention_days) * 86_400_000)],
-            )
-            .map_err(|_| AuditError::Storage)?;
-        let total: i64 = tx
-            .query_row(
-                "SELECT coalesce(sum(length(payload)),0) FROM audit_events",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(|_| AuditError::Storage)?;
-        if total > policy.max_bytes as i64 {
-            removed += tx.execute("DELETE FROM audit_events WHERE sequence IN (
-                SELECT sequence FROM (SELECT sequence,sum(length(payload)) OVER (ORDER BY sequence DESC) AS retained FROM audit_events)
-                WHERE retained > ? AND sequence NOT IN (SELECT event_sequence FROM audit_operation_heads WHERE pending=1))", [policy.max_bytes as i64]).map_err(|_| AuditError::Storage)?;
-        }
-        tx.commit().map_err(|_| AuditError::Storage)?;
-        Ok(removed)
+        Ok(())
     }
 
     pub(crate) fn release_idle_pages(&self) -> Result<(), AuditError> {
@@ -573,7 +625,11 @@ impl AuditStore {
         let occurred_at: i64 = row.get(2).map_err(|_| AuditError::Storage)?;
         let category: String = row.get(3).map_err(|_| AuditError::Storage)?;
         let severity: String = row.get(4).map_err(|_| AuditError::Storage)?;
-        let payload: Vec<u8> = row.get(5).map_err(|_| AuditError::Storage)?;
+        let payload = row
+            .get_ref(5)
+            .map_err(|_| AuditError::Storage)?
+            .as_blob()
+            .map_err(|_| AuditError::Integrity)?;
         if payload.len() < 40 {
             return Err(AuditError::Integrity);
         }
@@ -605,6 +661,55 @@ impl AuditStore {
         format!("audit-v1:{}:{id}:{time}:{category}:{severity}", self.key_id).into_bytes()
     }
 
+    // Existing rows remain queryable via the NULL branch until the writer has
+    // filled their derived index. Never decrypt the whole history at startup.
+    pub(crate) fn index_parent_batch(&mut self) -> Result<bool, AuditError> {
+        const BATCH: usize = 64;
+        let mut keys = Vec::new();
+        {
+            let mut stmt=self.db.prepare_cached("SELECT sequence,event_id,occurred_at,category,severity,payload FROM audit_events WHERE parent_key IS NULL ORDER BY sequence DESC LIMIT ?").map_err(|_| AuditError::Storage)?;
+            let mut rows = stmt.query([BATCH]).map_err(|_| AuditError::Storage)?;
+            while let Some(row) = rows.next().map_err(|_| AuditError::Storage)? {
+                let seq: i64 = row.get(0).map_err(|_| AuditError::Storage)?;
+                let record = self.decode_event(row)?;
+                let key = record
+                    .details
+                    .operation
+                    .as_ref()
+                    .and_then(|op| op.parent_id.as_deref())
+                    .map(|id| self.parent_key(id))
+                    .unwrap_or_default();
+                keys.push((seq, key));
+            }
+        }
+        if keys.is_empty() {
+            return Ok(false);
+        }
+        let tx = self.db.transaction().map_err(|_| AuditError::Storage)?;
+        {
+            let mut update = tx
+                .prepare_cached(
+                    "UPDATE audit_events SET parent_key=? WHERE sequence=? AND parent_key IS NULL",
+                )
+                .map_err(|_| AuditError::Storage)?;
+            for (seq, key) in &keys {
+                update
+                    .execute(params![key, seq])
+                    .map_err(|_| AuditError::Storage)?;
+            }
+        }
+        tx.commit().map_err(|_| AuditError::Storage)?;
+        Ok(keys.len() == BATCH)
+    }
+
+    fn parent_key(&self, id: &str) -> String {
+        let mut digest = Sha256::new();
+        digest.update(&self.index_key);
+        digest.update(b"oxideterm-audit-parent-v1\0");
+        digest.update(id.as_bytes());
+        format!("{:x}", digest.finalize())
+    }
+
     fn session_key(&self, id: &str) -> String {
         // A keyed digest keeps caller-provided session identities out of SQLite indexes and WAL.
         let mut digest = Sha256::new();
@@ -615,7 +720,7 @@ impl AuditStore {
     }
 }
 
-fn matches_query(record: &AuditRecord, query: &AuditQuery) -> bool {
+fn matches_query(record: &AuditRecord, query: &AuditQuery, search: Option<&str>) -> bool {
     let operation = record.details.operation.as_ref();
     if query.operation_id.as_ref().is_some_and(|id| {
         operation.is_none_or(|op| &op.id != id && op.parent_id.as_ref() != Some(id))
@@ -651,8 +756,7 @@ fn matches_query(record: &AuditRecord, query: &AuditQuery) -> bool {
     {
         return false;
     }
-    query.search.as_ref().is_none_or(|search| {
-        let search = Zeroizing::new(search.to_lowercase());
+    search.is_none_or(|search| {
         [
             &record.details.title,
             &record.details.actor,
@@ -662,7 +766,13 @@ fn matches_query(record: &AuditRecord, query: &AuditQuery) -> bool {
         .into_iter()
         .chain(record.details.target.iter())
         .chain(record.details.detail.iter())
-        .any(|value| Zeroizing::new(value.to_lowercase()).contains(search.as_str()))
+        .any(|value| {
+            if value.is_ascii() && !value.bytes().any(|b| b.is_ascii_uppercase()) {
+                value.contains(search)
+            } else {
+                Zeroizing::new(value.to_lowercase()).contains(search)
+            }
+        })
     })
 }
 

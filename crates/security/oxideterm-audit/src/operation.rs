@@ -130,14 +130,14 @@ impl AuditContext {
         action: &str,
         detail: Option<&str>,
     ) -> AuditOperation {
-        let mut record = self.event_record(category, action, detail);
+        let mut record = Arc::new(self.event_record(category, action, detail));
         // Queue failures update the same health state observed by the application.
         let (suppressed, result) = self.client.record_start(record.clone());
         if result == Err(crate::AuditError::TooLarge) {
             return AuditOperation { state: None };
         }
         if result.is_err() {
-            if let Some(operation) = &mut record.details.operation {
+            if let Some(operation) = &mut Arc::make_mut(&mut record).details.operation {
                 operation.capture = Some(AuditCapture::Partial);
             }
         }
@@ -224,7 +224,7 @@ impl AuditContext {
 /// Retained by the actual executor, including across UI teardown. Dropping an
 /// unfinished future ends observation; it cannot prove a remote effect stopped.
 pub struct AuditOperation {
-    state: Option<(AuditClient, AuditRecord, Instant, Arc<AtomicBool>)>,
+    state: Option<(AuditClient, Arc<AuditRecord>, Instant, Arc<AtomicBool>)>,
 }
 
 impl AuditOperation {
@@ -256,7 +256,7 @@ impl AuditOperation {
 
     pub fn summary(&mut self, detail: &str) {
         if let Some((_, record, _, _)) = &mut self.state {
-            record.details.detail = Some(redact(detail));
+            Arc::make_mut(record).details.detail = Some(redact(detail));
         }
     }
 
@@ -265,18 +265,16 @@ impl AuditOperation {
         let Some((client, record, _, suppressed)) = &mut self.state else {
             return;
         };
-        let Some(operation) = &mut record.details.operation else {
+        let event = Arc::make_mut(record);
+        let Some(operation) = &mut event.details.operation else {
             return;
         };
         operation.authorization = decision;
         operation.authorization_ref = policy_ref.map(str::to_owned);
-        let mut event = record.clone();
+        operation.phase = Some(AuditPhase::Authorization);
         event.id = uuid::Uuid::new_v4().to_string();
         event.occurred_at_ms = crate::model::now_ms();
-        if let Some(operation) = &mut event.details.operation {
-            operation.phase = Some(AuditPhase::Authorization);
-        }
-        let _ = client.record_result(event, suppressed.clone());
+        let _ = client.record_result(record.clone(), suppressed.clone());
     }
 
     pub fn id(&self) -> Option<&str> {
@@ -331,7 +329,10 @@ impl AuditOperation {
         let Some((client, mut record, started, suppressed)) = self.state.take() else {
             return;
         };
-        record.finish_operation(started, outcome, evidence, exit_code, bytes);
+        if suppressed.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
+        Arc::make_mut(&mut record).finish_operation(started, outcome, evidence, exit_code, bytes);
         let _ = client.record_result(record, suppressed);
     }
 }
@@ -377,7 +378,7 @@ impl AuditRecord {
 impl Drop for AuditOperation {
     fn drop(&mut self) {
         if let Some((_, record, _, _)) = &mut self.state {
-            if let Some(operation) = &mut record.details.operation {
+            if let Some(operation) = &mut Arc::make_mut(record).details.operation {
                 operation.capture = Some(AuditCapture::Interrupted);
             }
         }

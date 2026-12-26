@@ -37,7 +37,8 @@ impl HealthState {
         self.merge(gap);
     }
 
-    pub(super) fn captured(&mut self) {
+    pub(super) fn captured(&mut self, category: AuditCategory) {
+        self.status.category_revision[category as usize] += 1;
         self.status.revision += 1;
         if self.pending.is_none() {
             self.status.error = None;
@@ -95,7 +96,7 @@ pub(super) fn flush_gap(
     let result = store.append(&record);
     let mut health = health.lock().unwrap_or_else(|e| e.into_inner());
     match result {
-        Ok(true) => health.captured(),
+        Ok(true) => health.captured(AuditCategory::Audit),
         Ok(false) => health.merge(gap),
         Err(error) => {
             // Retrying the summary must not recursively count itself as another lost event.

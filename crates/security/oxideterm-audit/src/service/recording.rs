@@ -53,7 +53,7 @@ struct SinkState {
     budget: Arc<RecordingBudget>,
     output_queued: Arc<AtomicUsize>,
     queued: AtomicUsize,
-    waiting: AtomicBool,
+    runtime: Weak<RecordingRuntime>,
     wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     generation: Arc<AtomicU64>,
     closed: AtomicBool,
@@ -106,6 +106,7 @@ pub(super) struct RecordingRuntime {
     accepting: Arc<AtomicBool>,
     generation: Arc<AtomicU64>,
     sinks: Arc<Mutex<HashMap<u64, Arc<SinkState>>>>,
+    waiters: Mutex<HashMap<u64, Weak<SinkState>>>,
     active_segments: Arc<AtomicUsize>,
     next_id: Arc<AtomicU64>,
     budget: Arc<RecordingBudget>,
@@ -118,16 +119,14 @@ pub(super) struct RecordingRuntime {
 
 impl RecordingRuntime {
     pub fn wake_waiters(&self) {
-        let callbacks = self
-            .sinks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-            .filter(|sink| sink.waiting.load(Ordering::Acquire))
-            .filter_map(|sink| sink.wake.lock().unwrap_or_else(|e| e.into_inner()).clone())
-            .collect::<Vec<_>>();
-        for callback in callbacks {
-            callback();
+        // Retry is edge-triggered. A short retry registers again; never call
+        // producers while holding the waiter lock or the sink registry.
+        let waiting = std::mem::take(&mut *self.waiters.lock().unwrap_or_else(|e| e.into_inner()));
+        for sink in waiting.into_values().filter_map(|weak| weak.upgrade()) {
+            let callback = sink.wake.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if let Some(callback) = callback {
+                callback();
+            }
         }
     }
 
@@ -141,6 +140,7 @@ impl RecordingRuntime {
                 accepting: Arc::new(AtomicBool::new(true)),
                 generation: Arc::new(AtomicU64::new(0)),
                 sinks: Arc::new(Mutex::new(HashMap::new())),
+                waiters: Default::default(),
                 active_segments: Arc::new(AtomicUsize::new(0)),
                 next_id: Arc::new(AtomicU64::new(1)),
                 budget: Arc::new(RecordingBudget::default()),
@@ -344,7 +344,7 @@ impl AuditClient {
             budget: self.recording.budget.clone(),
             output_queued: self.recording.output_queued.clone(),
             queued: AtomicUsize::new(0),
-            waiting: AtomicBool::new(false),
+            runtime: Arc::downgrade(&self.recording),
             wake: Mutex::new(None),
             generation: self.recording.generation.clone(),
             closed: AtomicBool::new(false),
@@ -407,6 +407,20 @@ impl RecordingSink {
         self.state.generation.load(Ordering::Acquire)
     }
 
+    fn wait_for_capacity(&self) {
+        if let Some(runtime) = self.state.runtime.upgrade() {
+            runtime
+                .waiters
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(self.state.id, Arc::downgrade(&self.state));
+            // A concurrent close or policy change may have already signalled.
+            if !self.is_enabled() {
+                runtime.wake_waiters();
+            }
+        }
+    }
+
     pub fn set_wake_callback(&self, callback: Arc<dyn Fn() + Send + Sync>) {
         *self.state.wake.lock().unwrap_or_else(|e| e.into_inner()) = Some(callback);
     }
@@ -417,7 +431,6 @@ impl RecordingSink {
         if !self.is_enabled() {
             return Err(AuditError::Closed);
         }
-        self.state.waiting.store(true, Ordering::Release);
         self.state.in_flight.fetch_add(1, Ordering::AcqRel);
         let mut processed = 0;
         if let Ok(mut pending) = self.state.gate.try_lock() {
@@ -454,8 +467,8 @@ impl RecordingSink {
             }
         }
         self.state.in_flight.fetch_sub(1, Ordering::AcqRel);
-        if processed == bytes.len() {
-            self.state.waiting.store(false, Ordering::Release);
+        if processed < bytes.len() {
+            self.wait_for_capacity();
         }
         Ok(processed)
     }
@@ -473,10 +486,17 @@ impl RecordingSink {
 
     /// Preserves resize ordering without dropping it when the recording queue is full.
     pub fn try_resize(&self, columns: u16, rows: u16) -> Result<bool, AuditError> {
+        let accepted = self.enqueue_resize(columns, rows)?;
+        if !accepted {
+            self.wait_for_capacity();
+        }
+        Ok(accepted)
+    }
+
+    fn enqueue_resize(&self, columns: u16, rows: u16) -> Result<bool, AuditError> {
         if !self.is_enabled() {
             return Err(AuditError::Closed);
         }
-        self.state.waiting.store(true, Ordering::Release);
         let Ok(mut pending) = self.state.gate.try_lock() else {
             return Ok(false);
         };
@@ -489,7 +509,6 @@ impl RecordingSink {
         let grid = (u32::from(columns) << 16) | u32::from(rows);
         if !self.state.ever_output.load(Ordering::Acquire) {
             self.state.grid.store(grid, Ordering::Release);
-            self.state.waiting.store(false, Ordering::Release);
             return Ok(true);
         }
         let Some(reservation) = self
@@ -519,7 +538,6 @@ impl RecordingSink {
             return Err(AuditError::Closed);
         }
         self.state.grid.store(grid, Ordering::Release);
-        self.state.waiting.store(false, Ordering::Release);
         Ok(true)
     }
 
@@ -827,7 +845,7 @@ impl Recorder {
                 .get(&id)
                 .cloned()
         };
-        let Some(_sink) = sink else {
+        let Some(sink) = sink else {
             return;
         };
         for frame in frames {
@@ -847,8 +865,10 @@ impl Recorder {
             let before = segment.bytes;
             segment.push(frame);
             self.buffered += segment.bytes - before;
-            if segment.frames.len() >= 1000 || self.buffered >= GLOBAL_BUFFER_BYTES {
+            if self.buffered >= GLOBAL_BUFFER_BYTES {
                 self.flush_all(store);
+            } else if segment.frames.len() >= 1000 {
+                self.flush_one(store, &sink);
             }
         }
         self.sync_segment_count();
@@ -880,34 +900,35 @@ impl Recorder {
                 }
             }
         }
+        let sinks = self.sink_snapshot();
         if self.runtime.enabled.load(Ordering::Acquire) {
-            let _ = self.drain_pending(store, false);
-            self.drain_gaps(store);
-            if self.segments.values().any(|segment| {
-                !segment.frames.is_empty() && segment.last_flush.elapsed() >= FLUSH_INTERVAL
-            }) {
-                self.flush_all(store);
-            }
+            self.drain_pending(store, false, &sinks);
+            self.drain_gaps(store, &sinks);
         }
         {
-            let closed = {
-                let registry = self.runtime.sinks.lock().unwrap_or_else(|e| e.into_inner());
-                registry
-                    .iter()
-                    .filter_map(|(&id, sink)| {
-                        (sink.closed.load(Ordering::Acquire)
-                            && sink.queued.load(Ordering::Acquire) == 0
-                            && sink.in_flight.load(Ordering::Acquire) == 0
-                            && sink.gate.try_lock().is_ok_and(|pending| pending.bytes == 0))
-                        .then(|| (id, sink.clone()))
-                    })
-                    .collect::<Vec<_>>()
-            };
-            for (id, sink) in closed {
+            for sink in sinks {
+                let id = sink.id;
+                if !sink.closed.load(Ordering::Acquire)
+                    || sink.queued.load(Ordering::Acquire) != 0
+                    || sink.in_flight.load(Ordering::Acquire) != 0
+                    || !sink.gate.try_lock().is_ok_and(|p| p.bytes == 0)
+                {
+                    if self.segments.get(&id).is_some_and(|s| {
+                        !s.frames.is_empty() && s.last_flush.elapsed() >= FLUSH_INTERVAL
+                    }) {
+                        self.flush_one(store, &sink);
+                    }
+                    continue;
+                }
                 if let Some(mut segment) = self.segments.remove(&id) {
                     self.flush_segment(store, &sink, &mut segment);
                     if let (Ok(store), Some(recording_id)) = (store.as_mut(), segment.recording_id)
                     {
+                        self.health
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .status
+                            .recording_revision += 1;
                         let _ = store.finish_recording(
                             &recording_id,
                             sink.now_ms(),
@@ -927,8 +948,9 @@ impl Recorder {
     }
 
     pub fn shutdown(&mut self, store: &mut Result<AuditStore, AuditError>) {
-        let _ = self.drain_pending(store, true);
-        self.drain_gaps(store);
+        let sinks = self.sink_snapshot();
+        self.drain_pending(store, true, &sinks);
+        self.drain_gaps(store, &sinks);
         self.flush_all(store);
         for (&sink_id, segment) in self.segments.iter_mut() {
             if let (Ok(store), Some(id)) = (store.as_mut(), segment.recording_id.take()) {
@@ -985,32 +1007,31 @@ impl Recorder {
     }
 
     pub fn flush_before_policy_change(&mut self, store: &mut Result<AuditStore, AuditError>) {
-        let _ = self.drain_pending(store, true);
-        self.drain_gaps(store);
+        let sinks = self.sink_snapshot();
+        self.drain_pending(store, true, &sinks);
+        self.drain_gaps(store, &sinks);
         self.flush_all(store);
+    }
+
+    fn sink_snapshot(&self) -> Vec<Arc<SinkState>> {
+        self.runtime
+            .sinks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .cloned()
+            .collect()
     }
 
     fn drain_pending(
         &mut self,
         store: &mut Result<AuditStore, AuditError>,
         blocking: bool,
-    ) -> bool {
-        let sinks = self
-            .runtime
-            .sinks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-            .cloned()
-            .collect::<Vec<_>>();
-        let mut all_drained = true;
+        sinks: &[Arc<SinkState>],
+    ) {
         for sink in sinks {
             if sink.queued.load(Ordering::Acquire) > 0 {
-                all_drained = false;
                 continue;
-            }
-            if sink.in_flight.load(Ordering::Acquire) > 0 {
-                all_drained = false;
             }
             let message = if blocking {
                 let mut pending = sink.gate.lock().unwrap_or_else(|error| error.into_inner());
@@ -1018,26 +1039,15 @@ impl Recorder {
             } else if let Ok(mut pending) = sink.gate.try_lock() {
                 sink.take_pending(&mut pending)
             } else {
-                all_drained = false;
                 None
             };
             if let Some(message) = message {
                 self.handle(message, store);
             }
         }
-        all_drained
     }
 
-    fn drain_gaps(&mut self, store: &mut Result<AuditStore, AuditError>) {
-        let sinks = {
-            self.runtime
-                .sinks
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .values()
-                .cloned()
-                .collect::<Vec<_>>()
-        };
+    fn drain_gaps(&mut self, store: &mut Result<AuditStore, AuditError>, sinks: &[Arc<SinkState>]) {
         for sink in sinks {
             if sink.queued.load(Ordering::Acquire) > 0 || sink.in_flight.load(Ordering::Acquire) > 0
             {
@@ -1066,12 +1076,19 @@ impl Recorder {
                         self.buffered += segment.bytes - before;
                     }
                 }
-                self.buffered += take_gap(&sink, segment, sink.now_ms());
+                self.buffered += take_gap(sink, segment, sink.now_ms());
                 self.sync_segment_count();
                 if self.buffered >= GLOBAL_BUFFER_BYTES {
                     self.flush_all(store);
                 }
             }
+        }
+    }
+
+    fn flush_one(&mut self, store: &mut Result<AuditStore, AuditError>, sink: &SinkState) {
+        if let Some(mut segment) = self.segments.remove(&sink.id) {
+            self.flush_segment(store, sink, &mut segment);
+            self.segments.insert(sink.id, segment);
         }
     }
 
@@ -1087,10 +1104,7 @@ impl Recorder {
                     .cloned()
             };
             if let Some(sink) = sink {
-                if let Some(mut segment) = self.segments.remove(&id) {
-                    self.flush_segment(store, &sink, &mut segment);
-                    self.segments.insert(id, segment);
-                }
+                self.flush_one(store, &sink);
             }
         }
     }
@@ -1117,7 +1131,14 @@ impl Recorder {
                 segment.frames[0].occurred_at_ms,
                 &sink.details,
             ) {
-                Ok(id) => segment.recording_id = id,
+                Ok(id) => {
+                    segment.recording_id = id;
+                    self.health
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .status
+                        .recording_revision += 1;
+                }
                 Err(error) => {
                     self.health
                         .lock()

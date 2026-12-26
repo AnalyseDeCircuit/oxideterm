@@ -210,6 +210,6 @@ impl AuditStore {
         record.id = uuid::Uuid::new_v4().to_string();
         record.occurred_at_ms = crate::model::now_ms();
         record.severity = AuditSeverity::Warning;
-        self.append_record(&record, true, Some(sequence))
+        self.append_record(&record, Some(true), Some(sequence))
     }
 }

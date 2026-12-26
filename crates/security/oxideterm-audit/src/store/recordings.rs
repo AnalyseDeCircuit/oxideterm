@@ -348,19 +348,19 @@ impl AuditStore {
         let sql = if session_key.is_some() {
             "SELECT r.id,r.instance_id,r.started_at,r.ended_at,r.state,r.details,
             EXISTS(SELECT 1 FROM audit_recording_chunks c WHERE c.recording_id=r.id AND c.state<>0),r.state_tag,r.session_key
-            FROM audit_recordings r WHERE r.session_key=?1 AND (r.started_at<?2 OR (r.started_at=?3 AND r.id<?4))
-            ORDER BY r.started_at DESC,r.id DESC LIMIT ?5"
+            FROM audit_recordings r WHERE r.session_key=?1 AND ((r.started_at,r.id)<(?2,?3))
+            ORDER BY r.started_at DESC,r.id DESC LIMIT ?4"
         } else {
             "SELECT r.id,r.instance_id,r.started_at,r.ended_at,r.state,r.details,
             EXISTS(SELECT 1 FROM audit_recording_chunks c WHERE c.recording_id=r.id AND c.state<>0),r.state_tag,r.session_key
-            FROM audit_recordings r WHERE r.started_at<?1 OR (r.started_at=?2 AND r.id<?3)
-            ORDER BY r.started_at DESC,r.id DESC LIMIT ?4"
+            FROM audit_recordings r WHERE (r.started_at,r.id)<(?1,?2)
+            ORDER BY r.started_at DESC,r.id DESC LIMIT ?3"
         };
         let mut statement = self.db.prepare(sql).map_err(|_| AuditError::Storage)?;
         let cursor_id = if id.is_empty() { "~" } else { &id };
         let mut rows = match &session_key {
-            Some(key) => statement.query(params![key, time, time, cursor_id, limit as i64 + 1]),
-            None => statement.query(params![time, time, cursor_id, limit as i64 + 1]),
+            Some(key) => statement.query(params![key, time, cursor_id, limit as i64 + 1]),
+            None => statement.query(params![time, cursor_id, limit as i64 + 1]),
         }
         .map_err(|_| AuditError::Storage)?;
         let mut recordings = Vec::new();
@@ -428,11 +428,9 @@ impl AuditStore {
         let cutoff = now_ms.saturating_sub(i64::from(policy.output_retention_days) * 86_400_000);
         let total: i64 = self
             .db
-            .query_row(
-                "SELECT coalesce(sum(bytes),0) FROM audit_recording_chunks WHERE state=0",
-                [],
-                |r| r.get(0),
-            )
+            .query_row("SELECT chunks FROM audit_totals WHERE id=1", [], |r| {
+                r.get(0)
+            })
             .map_err(|_| AuditError::Storage)?;
         let mut candidates: Vec<(String, i64, i64, i64)> = Vec::with_capacity(PRUNE_BATCH_CHUNKS);
         for (sql, parameter) in [

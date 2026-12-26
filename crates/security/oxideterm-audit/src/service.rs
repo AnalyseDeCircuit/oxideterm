@@ -32,6 +32,10 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 pub struct AuditHealth {
     pub ready: bool,
     pub revision: u64,
+    pub category_revision: [u64; crate::AuditCategory::ALL.len()],
+    pub maintenance_revision: u64,
+    pub session_revision: u64,
+    pub recording_revision: u64,
     pub error: Option<AuditError>,
     pub unrecorded: u64,
     pub expired: u64,
@@ -105,7 +109,7 @@ impl AuditClient {
 
     pub fn record(&self, record: AuditRecord) -> Result<(), AuditError> {
         self.enqueue(PendingRecord {
-            record,
+            record: Arc::new(record),
             suppressed: None,
             start: false,
         })
@@ -113,7 +117,7 @@ impl AuditClient {
 
     pub(crate) fn record_start(
         &self,
-        record: AuditRecord,
+        record: Arc<AuditRecord>,
     ) -> (Arc<AtomicBool>, Result<(), AuditError>) {
         let suppressed = Arc::new(AtomicBool::new(false));
         let result = self.enqueue(PendingRecord {
@@ -131,7 +135,7 @@ impl AuditClient {
 
     pub(crate) fn record_result(
         &self,
-        record: AuditRecord,
+        record: Arc<AuditRecord>,
         suppressed: Arc<AtomicBool>,
     ) -> Result<(), AuditError> {
         if suppressed.load(Ordering::Acquire) {
@@ -474,6 +478,10 @@ fn run(
         }
     }
     let mut reader = None;
+    // Exports own an independent read connection and cannot stall playback or the event list.
+    let mut exporter = None;
+    let mut last_recovery = None;
+    let mut last_recording_recovery = None;
     let mut pending_receiver = Some(recording_receiver);
     let mut start_recorder = |store: &AuditStore| {
         let writer = store.recording_writer(&path)?;
@@ -496,10 +504,32 @@ fn run(
     let mut retry_after = Instant::now() + Duration::from_secs(1);
     let mut retry_delay = Duration::from_secs(1);
     let mut next_request = None;
-    while let Some(request) = next_request
-        .take()
-        .or_else(|| receiver.recv_blocking().ok())
-    {
+    let mut indexing = store.is_ok();
+    loop {
+        let request =
+            if let Some(request) = next_request.take().or_else(|| receiver.try_recv().ok()) {
+                request
+            } else if indexing
+                && !receiver.is_closed()
+                && let Ok(store) = &mut store
+            {
+                match store.index_parent_batch() {
+                    Ok(more) => indexing = more,
+                    Err(error) => {
+                        health
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .status
+                            .error = Some(error);
+                        indexing = false;
+                    }
+                }
+                continue;
+            } else if let Ok(request) = receiver.recv_blocking() {
+                request
+            } else {
+                break;
+            };
         if stop_at
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -519,6 +549,9 @@ fn run(
                 || Instant::now() >= retry_after)
         {
             store = AuditStore::open_owned(&path, &keys, &instance_id);
+            indexing = store.is_ok();
+            last_recovery = None;
+            last_recording_recovery = None;
             if let Ok(store) = &mut store {
                 store.recording_files = files.clone();
             }
@@ -554,10 +587,11 @@ fn run(
         match *request {
             Request::RecordingSinkOpened => {}
             Request::RecordingList(session_id, before, limit, sender) => {
-                let recovery = store
-                    .as_mut()
-                    .map_err(|error| *error)
-                    .and_then(|store| store.recover_abandoned_recordings(&path));
+                let recovery = store.as_mut().map_err(|error| *error).and_then(|store| {
+                    recover_if_due(&mut last_recording_recovery, || {
+                        store.recover_abandoned_recordings(&path)
+                    })
+                });
                 match recovery {
                     Ok(_) => dispatch_read(
                         &mut store,
@@ -598,21 +632,33 @@ fn run(
                     Ok(store) => store.append_pending_batch(&batch),
                     Err(error) => vec![Err(*error); batch.len()],
                 };
+                let written = results.iter().filter(|r| matches!(r, Ok(true))).count();
                 {
                     let mut status = health.lock().unwrap_or_else(|e| e.into_inner());
-                    for result in results {
+                    for (pending, result) in batch.iter().zip(results) {
                         match result {
                             Err(error) => status.missed(error, 1),
-                            Ok(true) => status.captured(),
+                            Ok(true) => {
+                                status.captured(pending.record.category);
+                                if pending
+                                    .record
+                                    .details
+                                    .operation
+                                    .as_ref()
+                                    .is_some_and(|op| op.session_id.is_some())
+                                {
+                                    status.status.session_revision += 1;
+                                }
+                            }
                             Ok(false) => {}
                         }
                     }
                 }
                 let previous = writes / 128;
-                writes = writes.wrapping_add(batch.len() as u32);
+                writes = writes.wrapping_add(written as u32);
                 if writes / 128 != previous {
                     if let Ok(store) = &mut store {
-                        let result = store.prune(crate::model::now_ms());
+                        let result = store.prune_batch(crate::model::now_ms());
                         let mut status = health.lock().unwrap_or_else(|e| e.into_inner());
                         match result {
                             Ok(count) => status.status.expired += count as u64,
@@ -654,6 +700,11 @@ fn run(
                 let mut result = store.as_mut().map_err(|e| *e).and_then(|store| {
                     store.set_policy(policy)?;
                     saved = true;
+                    health
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .status
+                        .maintenance_revision += 1;
                     let removed = store.prune(crate::model::now_ms())?;
                     health
                         .lock()
@@ -705,6 +756,11 @@ fn run(
                     .map_err(|e| *e)
                     .and_then(|store| store.clear_before_except(before, &operation.record.id));
                 if let Ok(count) = result {
+                    health
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .status
+                        .maintenance_revision += 1;
                     operation.summary(&format!("before_ms={before}, removed={count}"));
                 }
                 operation.finish(
@@ -735,7 +791,7 @@ fn run(
                         );
                         dispatch_read(
                             &mut store,
-                            &mut reader,
+                            &mut exporter,
                             &path,
                             &health,
                             ReadRequest::Export(
@@ -756,15 +812,18 @@ fn run(
             }
             Request::Query(query, sender) => {
                 let result = match &mut store {
-                    Ok(store) => store.recover_abandoned(&path).map(|count| {
-                        if count > 0 {
-                            health
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .status
-                                .revision += count as u64;
-                        }
-                    }),
+                    Ok(store) => {
+                        recover_if_due(&mut last_recovery, || store.recover_abandoned(&path)).map(
+                            |count| {
+                                if count > 0 {
+                                    let mut state =
+                                        health.lock().unwrap_or_else(|e| e.into_inner());
+                                    state.status.revision += count as u64;
+                                    state.status.maintenance_revision += 1;
+                                }
+                            },
+                        )
+                    }
                     Err(error) => Err(*error),
                 };
                 match result {
@@ -782,15 +841,18 @@ fn run(
             }
             Request::Sessions(query, sender) => {
                 let result = match &mut store {
-                    Ok(store) => store.recover_abandoned(&path).map(|count| {
-                        if count > 0 {
-                            health
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .status
-                                .revision += count as u64;
-                        }
-                    }),
+                    Ok(store) => {
+                        recover_if_due(&mut last_recovery, || store.recover_abandoned(&path)).map(
+                            |count| {
+                                if count > 0 {
+                                    let mut state =
+                                        health.lock().unwrap_or_else(|e| e.into_inner());
+                                    state.status.revision += count as u64;
+                                    state.status.maintenance_revision += 1;
+                                }
+                            },
+                        )
+                    }
                     Err(error) => Err(*error),
                 };
                 match result {
@@ -808,6 +870,7 @@ fn run(
             }
         }
     }
+    drop(exporter);
     drop(reader);
     drop(recorder);
     flush_gap(&mut store, &health, &context);
@@ -829,6 +892,18 @@ fn run(
             }
         }
     }
+}
+
+fn recover_if_due(
+    last: &mut Option<Instant>,
+    recover: impl FnOnce() -> Result<usize, AuditError>,
+) -> Result<usize, AuditError> {
+    if last.is_some_and(|at| at.elapsed() < Duration::from_secs(5)) {
+        return Ok(0);
+    }
+    let count = recover()?;
+    *last = Some(Instant::now());
+    Ok(count)
 }
 
 fn discard_at_shutdown(request: Request) -> u64 {
@@ -891,8 +966,9 @@ fn dispatch_read(
             .as_ref()
             .map_err(|error| *error)
             .and_then(|store| store.reader(path))
-            .and_then(AuditReader::start)
-        {
+            .and_then(|store| {
+                AuditReader::start(store, matches!(&request, ReadRequest::Export(..)))
+            }) {
             Ok(worker) => *reader = Some(worker),
             Err(error) => {
                 fail_read(store, health, request, error);

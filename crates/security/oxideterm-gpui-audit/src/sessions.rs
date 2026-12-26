@@ -13,7 +13,7 @@ use super::{AuditFilter, AuditPage, AuditView, audit_time};
 #[derive(Default)]
 pub(super) struct AuditSessions {
     items: Arc<Vec<Arc<AuditSessionSummary>>>,
-    cursors: Vec<Option<(i64, String)>>,
+    pub(super) cursors: Vec<Option<(i64, String)>>,
     next_cursor: Option<(i64, String)>,
 }
 
@@ -31,6 +31,7 @@ impl AuditView {
             until_ms: self.audit.query.until_ms,
             limit: 100,
         };
+        self.audit.requested_health = Some(client.health());
         self.audit.generation += 1;
         let generation = self.audit.generation;
         self.audit.loading = true;

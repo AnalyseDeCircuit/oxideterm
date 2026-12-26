@@ -87,7 +87,7 @@ impl ManagementOperation {
         let mut health = health.lock().unwrap_or_else(|e| e.into_inner());
         match result {
             Ok(true) => {
-                health.captured();
+                health.captured(self.record.category);
                 true
             }
             Ok(false) => false,

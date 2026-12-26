@@ -47,6 +47,13 @@ pub fn redact(value: &str) -> Zeroizing<String> {
     safe
 }
 
+/// Consume an untrusted message before it reaches notice history, logs or plugins.
+pub fn redact_owned(value: String) -> String {
+    let original = Zeroizing::new(value);
+    let mut safe = redact(&original);
+    std::mem::take(&mut *safe)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -25,14 +25,15 @@ use super::{AUDIT_ROW_HEIGHT, AuditPage, AuditView, audit_time};
 #[derive(Default)]
 pub(super) struct AuditRecordings {
     items: Arc<Vec<Arc<RecordingSummary>>>,
-    cursors: Vec<Option<(i64, String)>>,
+    pub(super) cursors: Vec<Option<(i64, String)>>,
     next_cursor: Option<(i64, String)>,
     session_id: Option<String>,
-    player: Option<AuditPlayer>,
+    pub(super) player: Option<AuditPlayer>,
     playback_task: Option<gpui::Task<()>>,
 }
 
-struct AuditPlayer {
+pub(super) struct AuditPlayer {
+    resume: async_channel::Sender<()>,
     recording: Arc<RecordingSummary>,
     pane: Entity<TerminalPane>,
     pending: VecDeque<StoredRecordingFrame>,
@@ -184,6 +185,7 @@ impl AuditView {
         };
         let before = self.audit.recordings.cursors.last().cloned().flatten();
         let session_id = self.audit.recordings.session_id.clone();
+        self.audit.requested_health = Some(client.health());
         self.audit.generation += 1;
         let generation = self.audit.generation;
         self.audit.loading = true;
@@ -258,7 +260,9 @@ impl AuditView {
             "audit_content_view",
             Some(&recording.id),
         );
+        let (resume, wake) = async_channel::bounded(1);
         self.audit.recordings.player = Some(AuditPlayer {
+            resume,
             ended_at_ms: recording.ended_at_ms,
             gaps: recording.has_expired_content
                 || matches!(
@@ -283,9 +287,9 @@ impl AuditView {
         self.audit.recordings.playback_task = Some(cx.spawn(async move |weak, cx| {
             loop {
                 Timer::after(Duration::from_millis(16)).await;
-                let Ok(request) = weak.update(cx, |this, cx| {
+                let Ok((request, idle)) = weak.update(cx, |this, cx| {
                     let Some(player) = this.audit.recordings.player.as_mut() else {
-                        return None;
+                        return (None, true);
                     };
                     let was_playing = player.playing;
                     let was_seeking = player.seek_to_ms.is_some();
@@ -354,10 +358,18 @@ impl AuditView {
                     if was_playing || was_seeking || request.is_some() {
                         cx.notify();
                     }
-                    request
+                    (
+                        request,
+                        !player.playing
+                            && player.seek_to_ms.is_none()
+                            && player.view_operation.is_none(),
+                    )
                 }) else {
                     break;
                 };
+                if idle && wake.recv().await.is_err() {
+                    break;
+                }
                 if let Some((id, cursor, generation)) = request {
                     let result = client
                         .read_recording_page(id.clone(), cursor, None, 4)
@@ -408,6 +420,7 @@ impl AuditView {
                                 this.audit.error = Some(error);
                                 player.playing = false;
                                 player.eof = true;
+                                player.seek_to_ms = None;
                                 player.gaps = true;
                             }
                         }
@@ -421,16 +434,23 @@ impl AuditView {
 
     fn seek_audit_recording(&mut self, target_ms: i64, cx: &mut Context<Self>) {
         if let Some(player) = &mut self.audit.recordings.player {
-            player
-                .pane
-                .update(cx, |pane, cx| pane.reset_recording_playback(80, 24, cx));
-            player.generation += 1;
-            player.pending.clear();
-            player.cursor = None;
-            player.eof = false;
-            player.buffering = true;
-            player.position_ms = 0;
-            player.seek_to_ms = Some(target_ms.max(0));
+            let target = target_ms.max(0);
+            // Preserve parser/grid state and already decoded frames on forward seeks.
+            // A restart or backward seek must reconstruct terminal state from the beginning.
+            if target == 0 || target < player.seek_to_ms.unwrap_or(player.position_ms) {
+                player
+                    .pane
+                    .update(cx, |pane, cx| pane.reset_recording_playback(80, 24, cx));
+                player.generation += 1;
+                player.pending.clear();
+                player.cursor = None;
+                player.eof = false;
+                player.position_ms = 0;
+            }
+            player.buffering = player.pending.is_empty() && !player.eof;
+            player.poll_after = Instant::now();
+            player.seek_to_ms = Some(target);
+            let _ = player.resume.try_send(());
             player.last_tick = Instant::now();
         }
         cx.notify();
@@ -469,6 +489,9 @@ impl AuditView {
                     |this, _, _, cx| {
                         if let Some(p) = &mut this.audit.recordings.player {
                             p.playing = !p.playing;
+                            if p.playing {
+                                let _ = p.resume.try_send(());
+                            }
                             p.last_tick = Instant::now();
                         }
                         cx.notify();

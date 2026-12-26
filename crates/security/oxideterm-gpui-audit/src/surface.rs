@@ -115,11 +115,11 @@ enum AuditConfirmDialog {
 
 pub struct AuditState {
     client: Option<AuditClient>,
-    records: Arc<Vec<AuditRecord>>,
+    records: Arc<Vec<Arc<AuditRecord>>>,
     recordings: AuditRecordings,
     view: AuditPage,
     sessions: AuditSessions,
-    selected: Option<AuditRecord>,
+    selected: Option<Arc<AuditRecord>>,
     query: AuditQuery,
     cursors: Vec<Option<i64>>,
     next_cursor: Option<i64>,
@@ -139,6 +139,7 @@ pub struct AuditState {
     generation: u64,
     observer: Option<gpui::Task<()>>,
     last_health: Option<AuditHealth>,
+    requested_health: Option<AuditHealth>,
     scroll: UniformListScrollHandle,
     // Cancel page tasks and pending view operations before stopping collection.
     _registration: Option<oxideterm_audit::AuditRegistration>,
@@ -193,6 +194,7 @@ impl AuditState {
             generation: 0,
             observer: None,
             last_health: None,
+            requested_health: None,
             scroll: UniformListScrollHandle::new(),
         }
     }
@@ -356,22 +358,55 @@ impl AuditView {
                             return;
                         };
                         let health = client.health();
-                        if this.audit.last_health == Some(health) {
-                            return;
-                        }
                         let previous = this.audit.last_health.replace(health);
                         if health.error.is_some()
                             && previous.is_none_or(|last| last.error != health.error)
                         {
                             this.dispatch(AuditWindowRequest::StorageUnavailable, cx);
                         }
-                        if (this.bindings.is_showing)(cx)
-                            && this.audit.cursors.len() == 1
+                        // Compare against the version at query start, not the last timer
+                        // tick: writes that arrived during a slow read still need delivery.
+                        let dirty = this.audit.requested_health.is_none_or(|old| {
+                            old.ready != health.ready
+                                || old.expired != health.expired
+                                || old.maintenance_revision != health.maintenance_revision
+                                || match this.audit.view {
+                                    AuditPage::Events => this.audit.query.category.map_or(
+                                        old.revision != health.revision,
+                                        |c| {
+                                            old.category_revision[c as usize]
+                                                != health.category_revision[c as usize]
+                                        },
+                                    ),
+                                    AuditPage::Sessions => {
+                                        old.session_revision != health.session_revision
+                                    }
+                                    AuditPage::Recordings => {
+                                        old.recording_revision != health.recording_revision
+                                    }
+                                }
+                        });
+                        let first_page = match this.audit.view {
+                            AuditPage::Events => this.audit.cursors.len() == 1,
+                            AuditPage::Sessions => this.audit.sessions.cursors.len() == 1,
+                            AuditPage::Recordings => {
+                                this.audit.recordings.cursors.len() == 1
+                                    && this.audit.recordings.player.is_none()
+                            }
+                        };
+                        if dirty
+                            && first_page
                             && !this.audit.loading
+                            && (this.bindings.is_showing)(cx)
                         {
                             this.refresh_audit(false, cx);
+                        } else if previous.is_none_or(|old| {
+                            old.error != health.error
+                                || old.unrecorded != health.unrecorded
+                                || old.ready != health.ready
+                        }) {
+                            cx.notify();
                         }
-                        cx.notify();
                     })
                     .is_err()
                 {
@@ -396,6 +431,7 @@ impl AuditView {
         let Some(client) = self.audit.client.clone() else {
             return;
         };
+        self.audit.requested_health = Some(client.health());
         self.audit.generation += 1;
         let generation = self.audit.generation;
         let mut query = self.audit.query.clone();
@@ -418,7 +454,8 @@ impl AuditView {
                 }
                 match result {
                     Ok(page) => {
-                        this.audit.records = Arc::new(page.records);
+                        this.audit.records =
+                            Arc::new(page.records.into_iter().map(Arc::new).collect());
                         this.audit.next_cursor = page.next_cursor;
                         if reset {
                             this.audit.scroll = UniformListScrollHandle::new();

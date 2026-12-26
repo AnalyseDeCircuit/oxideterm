@@ -7,6 +7,10 @@ edition.workspace = true
 license.workspace = true
 version = "0.1.0"
 [dependencies]
+regex.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
 async-channel.workspace = true
 base64.workspace = true
 fs2.workspace = true
@@ -15,7 +19,6 @@ oxideterm-atomic-file.workspace = true
 oxideterm-portable-runtime.workspace = true
 oxideterm-secret-store.workspace = true
 rand.workspace = true
-regex.workspace = true
 whoami.workspace = true
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde.workspace = true
@@ -24,7 +27,6 @@ sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 uuid.workspace = true
-zeroize.workspace = true
 
 [dev-dependencies]
 futures.workspace = true

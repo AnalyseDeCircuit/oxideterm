@@ -187,6 +187,7 @@ pub struct AuditSessionQuery {
     pub limit: usize,
 }
 
+#[derive(Clone)]
 pub struct AuditSessionSummary {
     pub session_id: String,
     pub started_at_ms: i64,
@@ -490,7 +491,7 @@ impl AuditCapture {
 
 /// FIFO capture state travels with each queued event, including disabled starts.
 pub(crate) struct PendingRecord {
-    pub record: AuditRecord,
+    pub record: std::sync::Arc<AuditRecord>,
     pub suppressed: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub start: bool,
 }

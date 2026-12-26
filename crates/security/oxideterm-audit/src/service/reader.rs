@@ -74,16 +74,30 @@ pub(super) struct AuditReader {
 }
 
 impl AuditReader {
-    pub(super) fn start(store: AuditStore) -> Result<Self, AuditError> {
+    pub(super) fn start(store: AuditStore, export: bool) -> Result<Self, AuditError> {
         let (sender, receiver) = async_channel::bounded::<ReadRequest>(READ_QUEUE_CAPACITY);
         let stopping = Arc::new(AtomicBool::new(false));
         let stop = stopping.clone();
         let worker = std::thread::Builder::new()
-            .name("audit-reader".into())
+            .name(
+                if export {
+                    "audit-export"
+                } else {
+                    "audit-reader"
+                }
+                .into(),
+            )
             .spawn(move || {
                 while let Ok(request) = receiver.recv_blocking() {
                     if stop.load(Ordering::Acquire) {
                         request.fail(AuditError::Closed);
+                        continue;
+                    }
+                    if match &request {
+                        ReadRequest::RecordingList(_, _, _, sender) => sender.is_closed(),
+                        ReadRequest::RecordingPage(_, _, _, _, sender) => sender.is_closed(),
+                        _ => false,
+                    } {
                         continue;
                     }
                     match request {
@@ -168,7 +182,13 @@ fn export_file(
     let temporary = path.with_file_name(format!(".oxideterm-audit-{}.tmp", uuid::Uuid::new_v4()));
     let mut file = options.open(&temporary).map_err(|_| AuditError::Storage)?;
     let result = store
-        .export_until_cancelled(query, format, details, &mut file, cancelled)
+        .export_until_cancelled(
+            query,
+            format,
+            details,
+            std::io::BufWriter::new(&mut file),
+            cancelled,
+        )
         .and_then(|count| {
             file.sync_all()
                 .map(|_| count)
