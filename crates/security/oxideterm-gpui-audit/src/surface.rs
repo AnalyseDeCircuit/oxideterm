@@ -776,7 +776,7 @@ impl AuditView {
                                     .w_full()
                                     .max_h(px(220.0))
                                     .rounded(px(if modern {
-                                        self.tokens.radii.md.max(10.0)
+                                        self.tokens.radii.md.max(8.0)
                                     } else {
                                         self.tokens.radii.md
                                     }))

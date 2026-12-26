@@ -389,7 +389,7 @@ pub fn dialog_content(tokens: &ThemeTokens) -> Div {
     let theme = tokens.ui;
     let modern = tokens.is_modern_shell();
     let radius = if modern {
-        tokens.radii.lg.max(16.0)
+        tokens.radii.lg.max(12.0)
     } else {
         tokens.radii.lg
     };
@@ -428,7 +428,7 @@ pub fn dialog_header(tokens: &ThemeTokens) -> Div {
     let theme = tokens.ui;
     let modern = tokens.is_modern_shell();
     let radius = if modern {
-        tokens.radii.lg.max(16.0)
+        tokens.radii.lg.max(12.0)
     } else {
         tokens.radii.lg
     };
@@ -483,6 +483,12 @@ pub fn modal_footer(tokens: &ThemeTokens) -> Div {
 
 pub fn dialog_footer(tokens: &ThemeTokens) -> Div {
     let theme = tokens.ui;
+    let modern = tokens.is_modern_shell();
+    let radius = if modern {
+        tokens.radii.lg.max(12.0)
+    } else {
+        tokens.radii.lg
+    };
     div()
         .h(px(tokens.metrics.modal_footer_height))
         .px(px(tokens.metrics.modal_footer_padding_x))
@@ -492,9 +498,13 @@ pub fn dialog_footer(tokens: &ThemeTokens) -> Div {
         .justify_end()
         .gap_2()
         .border_t_1()
-        .border_color(rgba((theme.border << 8) | 0x80))
+        .border_color(if modern {
+            crate::surface::hairline_divider_color(tokens, false)
+        } else {
+            rgba((theme.border << 8) | 0x80)
+        })
         // Mirrors browser clipping for the footer background at the bottom
         // edge of shared DialogContent surfaces.
-        .rounded_b(px(rounded_shell_child_radius(tokens.radii.lg)))
+        .rounded_b(px(rounded_shell_child_radius(radius)))
         .bg(rgba((theme.bg_panel << 8) | 0x26))
 }

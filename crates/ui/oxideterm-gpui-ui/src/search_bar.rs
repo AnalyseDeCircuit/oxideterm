@@ -21,7 +21,7 @@ pub fn search_panel(tokens: &ThemeTokens) -> Div {
         .flex_col()
         .overflow_hidden()
         .rounded(px(if modern {
-            tokens.radii.lg.max(14.0)
+            tokens.radii.lg.max(10.0)
         } else {
             tokens.radii.lg
         }))

@@ -401,7 +401,7 @@ fn text_input_with_content_align_and_viewport(
         .flex()
         .items_center()
         .rounded(px(if modern {
-            tokens.radii.md.max(10.0)
+            tokens.radii.md.max(8.0)
         } else {
             tokens.radii.md
         }))
@@ -411,9 +411,6 @@ fn text_input_with_content_align_and_viewport(
             rgba((theme.accent << 8) | 0xff)
         } else {
             unfocused_border
-        })
-        .when(modern, |input| {
-            input.shadow(crate::surface::modern_input_shadow(tokens, view.focused))
         })
         .text_size(px(tokens.metrics.ui_text_sm))
         .text_color(if visually_empty {

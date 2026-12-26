@@ -109,7 +109,7 @@ pub fn activity_button(
         .mb(px(tokens.metrics.activity_icon_gap))
         .when(tokens.is_modern_shell() && active, |icon_el| {
             icon_el
-                .rounded(px(12.0))
+                .rounded(px(8.0))
                 .shadow(oxideterm_gpui_ui::surface::modern_pill_shadow(tokens))
         })
         .when(badge_count > 0, |icon_el| {

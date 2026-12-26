@@ -570,7 +570,7 @@ pub fn action_chip(
         match options.radius {
             ButtonRadius::None => 0.0,
             ButtonRadius::Sm => tokens.radii.sm.max(6.0),
-            ButtonRadius::Md => tokens.radii.md.max(8.0),
+            ButtonRadius::Md => tokens.radii.md.max(7.0),
         }
     } else {
         button_radius_px(tokens, options.radius)
@@ -592,9 +592,6 @@ pub fn action_chip(
         .border_1()
         .border_color(border)
         .bg(background)
-        .when(modern && options.active && !options.disabled, |chip| {
-            chip.shadow(crate::surface::modern_pill_shadow(tokens))
-        })
         .flex()
         .items_center()
         .justify_center()
@@ -995,8 +992,8 @@ fn button_base(tokens: &ThemeTokens, options: ButtonOptions, has_background: boo
     let radius = if modern {
         match options.radius {
             ButtonRadius::None => 0.0,
-            ButtonRadius::Sm => tokens.radii.sm.max(8.0),
-            ButtonRadius::Md => tokens.radii.md.max(10.0),
+            ButtonRadius::Sm => tokens.radii.sm.max(6.0),
+            ButtonRadius::Md => tokens.radii.md.max(8.0),
         }
     } else {
         button_radius_px(tokens, options.radius)

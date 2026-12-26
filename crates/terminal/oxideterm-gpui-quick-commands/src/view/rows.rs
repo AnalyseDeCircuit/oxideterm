@@ -515,7 +515,7 @@ impl QuickCommandsView {
                     rows = rows.child(
                         div()
                             .rounded(px(if self.tokens.is_modern_shell() {
-                                self.tokens.radii.md.max(10.0)
+                                self.tokens.radii.md.max(8.0)
                             } else {
                                 self.tokens.radii.md
                             }))
@@ -1037,7 +1037,7 @@ impl QuickCommandsView {
         };
         div()
             .rounded(px(if modern {
-                self.tokens.radii.md.max(10.0)
+                self.tokens.radii.md.max(8.0)
             } else {
                 self.tokens.radii.md
             }))

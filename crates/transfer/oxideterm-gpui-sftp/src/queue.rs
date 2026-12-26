@@ -1045,16 +1045,11 @@ impl<R: Clone + Hash + Eq + 'static> SftpQueueView<R> {
                 sftp_bg(theme.bg, has_background)
             })
             .when(modern, |el| {
-                el.rounded(px(self.frame.tokens.radii.lg.max(14.0)))
+                el.rounded(px(self.frame.tokens.radii.lg.max(10.0)))
                     .overflow_hidden()
                     .clip_rounded()
                     .border_1()
                     .border_color(oxideterm_gpui_ui::control_border_color(&self.frame.tokens))
-                    .when(!has_background, |el| {
-                        el.shadow(oxideterm_gpui_ui::surface::modern_pill_shadow(
-                            &self.frame.tokens,
-                        ))
-                    })
             })
             .when(!modern, |el| {
                 el.border_t_1()

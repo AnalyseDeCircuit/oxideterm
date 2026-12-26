@@ -637,7 +637,7 @@ impl SftpBrowserView {
 
         let modern = self.tokens.is_modern_shell();
         let pane_radius = if modern {
-            self.tokens.radii.lg.max(14.0)
+            self.tokens.radii.lg.max(10.0)
         } else {
             self.tokens.radii.sm
         };
@@ -673,9 +673,6 @@ impl SftpBrowserView {
                 rgb(theme.bg_card)
             } else {
                 rgb(theme.bg)
-            })
-            .when(modern && !has_background, |el| {
-                el.shadow(oxideterm_gpui_ui::surface::modern_pill_shadow(&self.tokens))
             });
         pane_box
             .drag_over::<gpui::ExternalPaths>(move |style, _paths, _window, _cx| {

@@ -200,7 +200,7 @@ impl AcpPage<'_> {
                 32.0
             }))
             .rounded(px(if modern {
-                self.tokens.radii.md.max(10.0)
+                self.tokens.radii.md.max(8.0)
             } else {
                 self.tokens.radii.md
             }))

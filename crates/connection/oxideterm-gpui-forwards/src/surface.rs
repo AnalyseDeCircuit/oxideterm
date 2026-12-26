@@ -487,7 +487,7 @@ impl ForwardsView {
             .child({
                 let modern = self.tokens.is_modern_shell();
                 let card_radius = if modern {
-                    self.tokens.radii.lg.max(14.0)
+                    self.tokens.radii.lg.max(10.0)
                 } else {
                     self.tokens.radii.lg
                 };
@@ -504,8 +504,8 @@ impl ForwardsView {
                         forwards_theme_border(theme.border, has_background)
                     })
                     .bg(forwards_theme_card_bg(theme.bg_card, has_background));
-                let card = if modern && !has_background {
-                    card.shadow(oxideterm_gpui_ui::surface::modern_pill_shadow(&self.tokens))
+                let card = if modern {
+                    card
                 } else {
                     forwards_theme_card_surface(card, theme.bg_card)
                 };

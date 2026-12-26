@@ -86,7 +86,7 @@ impl CatalogView {
 
     fn session_manager_card_surface(&self, radius: f32, has_background: bool) -> Div {
         let modern = self.tokens.is_modern_shell();
-        let card_radius = if modern { radius.max(14.0) } else { radius };
+        let card_radius = if modern { radius.max(10.0) } else { radius };
         let surface = oxideterm_gpui_ui::semantic_surface(
             &self.tokens,
             oxideterm_gpui_ui::SurfaceOptions::new(oxideterm_gpui_ui::SurfaceKind::Inspector)
@@ -99,10 +99,8 @@ impl CatalogView {
         } else {
             self.workspace_chrome_divider()
         });
-        if has_background {
+        if has_background || modern {
             surface
-        } else if modern {
-            surface.shadow(oxideterm_gpui_ui::surface::modern_pill_shadow(&self.tokens))
         } else {
             oxideterm_gpui_ui::theme_card_surface_shadow(surface, &self.tokens)
         }

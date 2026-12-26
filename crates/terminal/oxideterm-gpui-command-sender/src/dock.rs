@@ -54,7 +54,7 @@ pub fn compact_submit_button(
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(10.0))
+        .rounded(px(6.0))
         .cursor_pointer()
         .bg(rgb(bg_hex))
         .opacity(if emphasized || running { 1.0 } else { 0.88 })
@@ -409,14 +409,14 @@ pub fn compact_sender(
         let capsule_border =
             rgba((theme.border_strong << 8) | if theme.is_light() { 0x99 } else { 0x80 });
         let capsule_radius =
-            (oxideterm_gpui_ui::surface::modern_workspace_sheet_radius(tokens) - 6.0).max(14.0);
+            (oxideterm_gpui_ui::surface::modern_workspace_sheet_radius(tokens) - 4.0).max(8.0);
         div()
             .relative()
             .flex_none()
             .h(px(TERMINAL_SENDER_MODERN_COMPACT_HEIGHT))
             .px(px(TERMINAL_SENDER_MODERN_HORIZONTAL_PADDING))
             .pt(px(4.0))
-            .pb(px(8.0))
+            .pb(px(6.0))
             .flex()
             .items_center()
             .bg(background)

@@ -534,7 +534,7 @@ impl ConnectionFormView {
                 .absolute()
                 .inset_0()
                 .rounded(px(if modern {
-                    self.tokens.radii.md.max(10.0)
+                    self.tokens.radii.md.max(8.0)
                 } else {
                     self.tokens.radii.md
                 }))
@@ -764,7 +764,7 @@ impl ConnectionFormView {
     ) -> AnyElement {
         let theme = self.tokens.ui;
         let shell_radius = if self.tokens.is_modern_shell() {
-            self.tokens.radii.lg.max(16.0)
+            self.tokens.radii.lg.max(12.0)
         } else {
             self.tokens.radii.lg
         };
@@ -882,7 +882,7 @@ impl ConnectionFormView {
             .max_h(px(popover_max_height))
             .overflow_hidden()
             .rounded(px(if modern {
-                self.tokens.radii.lg.max(14.0)
+                self.tokens.radii.lg.max(10.0)
             } else {
                 self.tokens.radii.lg
             }))

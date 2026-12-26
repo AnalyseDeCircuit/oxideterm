@@ -2295,7 +2295,7 @@ impl ConnectionFormView {
             .flex_col()
             .gap(px(8.0))
             .rounded(px(if modern {
-                self.tokens.radii.lg.max(14.0)
+                self.tokens.radii.lg.max(10.0)
             } else {
                 self.tokens.radii.md
             }))
@@ -2309,9 +2309,6 @@ impl ConnectionFormView {
                 rgb(theme.bg_card)
             } else {
                 rgba((theme.bg_card << 8) | 0x66)
-            })
-            .when(modern, |card| {
-                card.shadow(oxideterm_gpui_ui::modern_pill_shadow(&self.tokens))
             })
             .p(px(12.0))
             .child(

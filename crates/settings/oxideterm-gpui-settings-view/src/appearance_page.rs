@@ -354,7 +354,10 @@ impl CoreAppearancePage<'_> {
         oxideterm_gpui_ui::tabs::tabs_list(&self.tokens)
             .children(
                 [
-                    (UiStyle::Classic, "settings_view.appearance.ui_style_classic"),
+                    (
+                        UiStyle::Classic,
+                        "settings_view.appearance.ui_style_classic",
+                    ),
                     (UiStyle::Modern, "settings_view.appearance.ui_style_modern"),
                 ]
                 .into_iter()

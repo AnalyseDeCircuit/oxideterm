@@ -73,7 +73,7 @@ impl SettingsComponents<'_> {
             .w_full()
             .min_w(px(0.0))
             .rounded(px(if modern {
-                self.tokens.radii.lg.max(14.0)
+                self.tokens.radii.lg.max(10.0)
             } else {
                 self.tokens.radii.lg.max(10.0)
             }))
@@ -88,9 +88,6 @@ impl SettingsComponents<'_> {
             .flex()
             .flex_col()
             .gap(px(self.tokens.metrics.settings_card_gap))
-            .when(modern && !self.has_background, |card| {
-                card.shadow(oxideterm_gpui_ui::surface::modern_pill_shadow(self.tokens))
-            })
             .children(children);
         self.settings_card_surface(card, self.tokens.ui.bg_card)
             .into_any_element()

@@ -141,7 +141,7 @@ pub fn ai_model_selector_dropdown(
             .w(px(MODEL_SELECTOR_DROPDOWN_WIDTH))
             .overflow_hidden()
             .rounded(px(if modern {
-                tokens.radii.lg.max(14.0)
+                tokens.radii.lg.max(10.0)
             } else {
                 tokens.radii.lg
             }))
@@ -518,7 +518,7 @@ pub fn ai_model_selector_footer(
 ) -> Div {
     let modern = tokens.is_modern_shell();
     let outer_radius = if modern {
-        tokens.radii.lg.max(14.0)
+        tokens.radii.lg.max(10.0)
     } else {
         tokens.radii.lg
     };
@@ -569,7 +569,7 @@ pub fn ai_model_selector_footer_primary(
 ) -> Div {
     let modern = tokens.is_modern_shell();
     let outer_radius = if modern {
-        tokens.radii.lg.max(14.0)
+        tokens.radii.lg.max(10.0)
     } else {
         tokens.radii.lg
     };

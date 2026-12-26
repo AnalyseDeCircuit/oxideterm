@@ -257,7 +257,7 @@ pub fn confirm_dialog_with_focus_motion(
     let visible = phase == crate::motion::ExitPhase::Visible;
     let modern = tokens.is_modern_shell();
     let dialog_radius = if modern {
-        tokens.radii.lg.max(16.0)
+        tokens.radii.lg.max(12.0)
     } else {
         tokens.radii.lg
     };

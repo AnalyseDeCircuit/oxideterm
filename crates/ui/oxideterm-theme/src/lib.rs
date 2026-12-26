@@ -478,7 +478,7 @@ impl UiMetrics {
             ui_font_hud_padding_x: 20.0,
             ui_font_hud_padding_y: 12.0,
             settings_content_padding: 32.0,
-            settings_content_max_width: 1440.0,
+            settings_content_max_width: 1280.0,
             settings_content_wide_max_width: 1280.0,
             // Wide enough for longer European category names (e.g. German/Italian) without truncation.
             settings_nav_width: 228.0,
@@ -757,20 +757,20 @@ impl ThemeTokens {
     pub fn apply_shell_style(&mut self, style: UiShellStyle) {
         self.shell_style = style;
         if style.is_modern() {
-            // Unify the top titlebar and floating-pill tab bar into one 40px row
-            // and re-center macOS traffic lights vertically within it.
-            let unified_height = (self.metrics.tabbar_height + 6.0).max(40.0);
-            self.metrics.tabbar_height = unified_height;
+            // Keep the original tab bar height (34px) when unifying the top
+            // titlebar and floating-pill tab bar into one row, and center
+            // macOS traffic lights vertically within it.
+            let unified_height = self.metrics.tabbar_height;
             self.metrics.titlebar_height = unified_height;
             self.metrics.traffic_light_y =
                 ((unified_height - self.metrics.traffic_light_diameter) / 2.0).round();
-            // Lift Modern control radii to a softer 4 / 6 / 8 / 12 ladder unless the
+            // Lift Modern control radii to a crisp 4 / 6 / 8 / 10 ladder unless the
             // user explicitly selected sharp 0px corners.
             if self.radii.md > 0.0 {
                 self.radii.xs = self.radii.xs.max(4.0);
                 self.radii.sm = self.radii.sm.max(6.0);
                 self.radii.md = self.radii.md.max(8.0);
-                self.radii.lg = self.radii.lg.max(12.0);
+                self.radii.lg = self.radii.lg.max(10.0);
             }
             // Carve an unmistakable surface step between the matte outer chrome
             // (`bg_panel` / `shell_bg`) and the elevated rounded workspace sheet

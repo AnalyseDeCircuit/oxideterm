@@ -43,7 +43,7 @@ pub fn ai_tool_condensed_toggle(
         .items_center()
         .gap(px(tokens.spacing.one + tokens.spacing.one / 2.0))
         .rounded(px(if modern {
-            tokens.radii.md.max(10.0)
+            tokens.radii.md.max(8.0)
         } else {
             tokens.radii.md
         }))
@@ -81,7 +81,7 @@ pub fn ai_tool_item(tokens: &ThemeTokens, call: &AiToolCallView) -> Div {
         .min_w_0()
         .overflow_hidden()
         .rounded(px(if modern {
-            tokens.radii.lg.max(12.0)
+            tokens.radii.lg.max(10.0)
         } else {
             tokens.radii.sm
         }))
@@ -91,9 +91,6 @@ pub fn ai_tool_item(tokens: &ThemeTokens, call: &AiToolCallView) -> Div {
             item.border_1()
                 .border_color(tone_border(tokens, pending_tone, 0x66))
                 .bg(tone_bg(tokens, pending_tone, AI_TOOL_BG_ALPHA))
-                .when(modern, |item| {
-                    item.shadow(crate::surface::modern_pill_shadow(tokens))
-                })
         })
 }
 

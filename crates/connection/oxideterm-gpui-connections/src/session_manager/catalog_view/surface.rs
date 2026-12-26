@@ -221,7 +221,12 @@ impl CatalogView {
                     .flex()
                     .items_center()
                     .gap(px(8.0))
-                    .child(div().w(px(1.0)).h(px(14.0)).bg(self.workspace_chrome_divider()))
+                    .child(
+                        div()
+                            .w(px(1.0))
+                            .h(px(14.0))
+                            .bg(self.workspace_chrome_divider()),
+                    )
                     .child(self.render_session_manager_sort_trigger(
                         has_background,
                         show_secondary_labels,
@@ -234,7 +239,12 @@ impl CatalogView {
                     .flex()
                     .items_center()
                     .gap(px(8.0))
-                    .child(div().w(px(1.0)).h(px(14.0)).bg(self.workspace_chrome_divider()))
+                    .child(
+                        div()
+                            .w(px(1.0))
+                            .h(px(14.0))
+                            .bg(self.workspace_chrome_divider()),
+                    )
                     .child(self.render_session_manager_view_mode_trigger(
                         has_background,
                         show_secondary_labels,
@@ -247,7 +257,12 @@ impl CatalogView {
                     .flex()
                     .items_center()
                     .gap(px(8.0))
-                    .child(div().w(px(1.0)).h(px(14.0)).bg(self.workspace_chrome_divider()))
+                    .child(
+                        div()
+                            .w(px(1.0))
+                            .h(px(14.0))
+                            .bg(self.workspace_chrome_divider()),
+                    )
                     .child(self.render_toolbar_button(
                         LucideIcon::ListChecks,
                         if multi_select_active {

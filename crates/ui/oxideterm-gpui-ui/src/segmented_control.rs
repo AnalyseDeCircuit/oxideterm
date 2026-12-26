@@ -103,12 +103,12 @@ pub fn segmented_control(
     let id = id.into();
     let modern = tokens.is_modern_shell();
     let sunken_pill_radius = if modern {
-        tokens.radii.sm.max(7.0)
+        tokens.radii.sm.max(6.0)
     } else {
         tokens.radii.sm
     };
     let compact_pill_radius = if modern {
-        tokens.radii.md.max(10.0)
+        tokens.radii.md.max(8.0)
     } else {
         tokens.radii.md
     };
@@ -200,7 +200,7 @@ pub fn segmented_control(
         SegmentedControlLayout::Fill => div()
             .w_full()
             .rounded(px(if modern {
-                tokens.radii.lg.max(14.0)
+                tokens.radii.lg.max(10.0)
             } else {
                 tokens.radii.lg
             }))
@@ -215,11 +215,7 @@ pub fn segmented_control(
                 options.has_background_image,
                 theme_glass_card_background_alpha(tokens),
             ))
-            .shadow(if modern {
-                crate::surface::modern_pill_shadow(tokens)
-            } else {
-                theme_card_shadow(tokens)
-            })
+            .when(!modern, |card| card.shadow(theme_card_shadow(tokens)))
             .p(px(8.0))
             .child(inner),
         SegmentedControlLayout::Compact { width } | SegmentedControlLayout::Underline { width } => {

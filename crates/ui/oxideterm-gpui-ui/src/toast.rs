@@ -198,7 +198,7 @@ pub fn toast(tokens: &ThemeTokens, view: ToastView) -> AnyElement {
         .gap(px(metrics.gap))
         .overflow_hidden()
         .rounded(px(if modern {
-            tokens.radii.lg.max(14.0)
+            tokens.radii.lg.max(10.0)
         } else {
             tokens.radii.lg
         }))

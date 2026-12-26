@@ -684,7 +684,7 @@ impl QuickCommandsView {
             rows = rows.child(
                 div()
                     .rounded(px(if modern {
-                        self.tokens.radii.md.max(10.0)
+                        self.tokens.radii.md.max(8.0)
                     } else {
                         self.tokens.radii.md
                     }))
@@ -930,7 +930,7 @@ impl QuickCommandsView {
             .flex_none()
             .p(px(QUICK_COMMAND_TEXTAREA_VERTICAL_PADDING))
             .rounded(px(if modern {
-                self.tokens.radii.md.max(10.0)
+                self.tokens.radii.md.max(8.0)
             } else {
                 self.tokens.radii.md
             }))
@@ -946,15 +946,6 @@ impl QuickCommandsView {
                 oxideterm_gpui_ui::control_field_fill_color(&self.tokens)
             } else {
                 rgba((self.tokens.ui.bg << 8) | 0x80)
-            })
-            .when(modern && focused, |box_el| {
-                box_el.shadow(vec![gpui::BoxShadow {
-                    color: rgba((self.tokens.ui.accent << 8) | 0x33).into(),
-                    offset: gpui::point(px(0.0), px(0.0)),
-                    blur_radius: px(0.0),
-                    spread_radius: px(2.5),
-                    inset: false,
-                }])
             })
             .overflow_hidden()
             .capture_any_mouse_down(cx.listener(move |this, _, window, cx| {

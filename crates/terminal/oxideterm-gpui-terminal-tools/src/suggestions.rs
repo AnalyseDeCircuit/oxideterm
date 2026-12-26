@@ -68,7 +68,7 @@ impl SuggestionMenu<'_> {
         .max_w(relative(0.96))
         .overflow_hidden()
         .rounded(px(if modern {
-            self.tokens.radii.lg.max(14.0)
+            self.tokens.radii.lg.max(10.0)
         } else {
             self.tokens.radii.lg
         }))

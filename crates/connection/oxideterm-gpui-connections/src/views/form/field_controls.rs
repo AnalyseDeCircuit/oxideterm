@@ -3865,9 +3865,6 @@ impl ConnectionFormView {
             } else {
                 rgb(theme.bg_panel)
             })
-            .when(modern, |card| {
-                card.shadow(oxideterm_gpui_ui::modern_pill_shadow(&self.tokens))
-            })
             .p(px(self.tokens.spacing.three))
             .flex()
             .flex_col()

@@ -27,9 +27,9 @@ pub(crate) struct MenuChromeSpec {
 pub(crate) fn menu_chrome_spec(tokens: &ThemeTokens) -> MenuChromeSpec {
     if tokens.is_modern_shell() {
         return MenuChromeSpec {
-            // 14px outer shell minus 6px container padding yields an exact 8px concentric item radius.
-            surface_radius: tokens.radii.lg.max(14.0),
-            item_radius: tokens.radii.md.max(8.0),
+            // 10px outer shell minus 4px container padding yields an exact 6px concentric item radius.
+            surface_radius: tokens.radii.lg.max(10.0),
+            item_radius: tokens.radii.sm.max(6.0),
         };
     }
     MenuChromeSpec {

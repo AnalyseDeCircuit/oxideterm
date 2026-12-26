@@ -531,7 +531,7 @@ impl ConnectionFormView {
                         .flex()
                         .flex_col()
                         .rounded(px(if self.tokens.is_modern_shell() {
-                            self.tokens.radii.lg.max(12.0)
+                            self.tokens.radii.lg.max(10.0)
                         } else {
                             self.tokens.radii.sm
                         }))

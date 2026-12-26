@@ -265,7 +265,7 @@ impl PaletteStyle {
         let style = self.clone();
         let modern = self.tokens.is_modern_shell();
         let shell_radius = if modern {
-            self.tokens.radii.lg.max(16.0)
+            self.tokens.radii.lg.max(12.0)
         } else {
             self.tokens.radii.lg
         };
@@ -589,7 +589,7 @@ impl PaletteStyle {
             .h_full()
             .px(px(if modern { 10.0 } else { 8.0 }))
             .rounded(px(if modern {
-                self.tokens.radii.md.max(10.0)
+                self.tokens.radii.md.max(8.0)
             } else {
                 self.tokens.radii.sm
             }))

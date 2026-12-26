@@ -99,7 +99,7 @@ pub(crate) fn grouped_surface(
         .w_full()
         .min_w(px(0.0))
         .rounded(px(if modern {
-            tokens.radii.lg.max(14.0)
+            tokens.radii.lg.max(10.0)
         } else {
             tokens.radii.lg
         }))
@@ -114,12 +114,8 @@ pub(crate) fn grouped_surface(
         .overflow_hidden()
         .flex()
         .flex_col();
-    if !has_background {
-        card = if modern {
-            card.shadow(oxideterm_gpui_ui::modern_pill_shadow(tokens))
-        } else {
-            oxideterm_gpui_ui::theme_card_surface_shadow(card, tokens)
-        };
+    if !has_background && !modern {
+        card = oxideterm_gpui_ui::theme_card_surface_shadow(card, tokens);
     }
     for (index, row) in rows.into_iter().enumerate() {
         if index > 0 {

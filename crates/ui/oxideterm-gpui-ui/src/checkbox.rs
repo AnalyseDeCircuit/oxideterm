@@ -156,12 +156,8 @@ pub fn checkbox_with_state(
                 .when(options.focused, |box_el| {
                     box_el.shadow(checkbox_focus_ring(tokens))
                 })
-                .when(!options.focused && modern, |box_el| {
-                    box_el.shadow(if selected {
-                        crate::surface::modern_primary_button_shadow(tokens)
-                    } else {
-                        crate::surface::modern_input_shadow(tokens, false)
-                    })
+                .when(!options.focused && modern && selected, |box_el| {
+                    box_el.shadow(crate::surface::modern_primary_button_shadow(tokens))
                 })
                 .child(mark),
         );

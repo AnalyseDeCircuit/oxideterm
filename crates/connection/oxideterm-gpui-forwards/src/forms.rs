@@ -38,7 +38,7 @@ impl ForwardsView {
         let form = div()
             .relative()
             .rounded(px(if modern {
-                self.tokens.radii.lg.max(14.0)
+                self.tokens.radii.lg.max(10.0)
             } else {
                 self.tokens.radii.xs
             }))
@@ -53,9 +53,6 @@ impl ForwardsView {
                 rgb(theme.bg_card)
             } else {
                 forwards_theme_with_alpha(theme.bg_panel, FORWARDS_TW_ALPHA_30)
-            })
-            .when(modern && !has_background, |form| {
-                form.shadow(oxideterm_gpui_ui::modern_pill_shadow(&self.tokens))
             })
             .p_4()
             .flex()
@@ -211,7 +208,7 @@ impl ForwardsView {
                     ))
                     .overflow_hidden()
                     .rounded(px(if modern {
-                        self.tokens.radii.lg.max(16.0)
+                        self.tokens.radii.lg.max(12.0)
                     } else {
                         self.tokens.radii.lg
                     }))

@@ -139,10 +139,10 @@ impl Render for WorkspaceShell {
         let solid_chrome = env.chrome_background.a >= 0.99;
         let sheet_radius = oxideterm_gpui_ui::surface::modern_workspace_sheet_radius(&env.tokens);
         let title_row = slots.title_row.filter(|_| !env.zen_mode);
-        let top_gutter = if title_row.is_some() { 2.0 } else { 10.0 };
-        let bottom_gutter = 10.0;
-        let left_gutter = 10.0;
-        let right_gutter = 10.0;
+        let top_gutter = if title_row.is_some() { 2.0 } else { 6.0 };
+        let bottom_gutter = 6.0;
+        let left_gutter = 6.0;
+        let right_gutter = 6.0;
         let sheet_bg = gpui::rgb(env.tokens.ui.bg);
         let sheet_border = {
             // Blend smoothly across luminance instead of snapping at `is_light()` so
@@ -152,8 +152,8 @@ impl Render for WorkspaceShell {
             let b = (env.tokens.ui.bg & 0xff) as f32 / 255.0;
             let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
             let light_t = ((luma - 0.18) / (0.65 - 0.18)).clamp(0.0, 1.0);
-            let light_rgba = gpui::rgba((env.tokens.ui.border_strong << 8) | 0xd9);
-            let dark_rgba = gpui::rgba(0xffffff26);
+            let light_rgba = gpui::rgba((env.tokens.ui.border_strong << 8) | 0xb3);
+            let dark_rgba = gpui::rgba(0xffffff1c);
             gpui::Rgba {
                 r: dark_rgba.r + (light_rgba.r - dark_rgba.r) * light_t,
                 g: dark_rgba.g + (light_rgba.g - dark_rgba.g) * light_t,

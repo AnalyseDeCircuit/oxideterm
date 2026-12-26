@@ -357,7 +357,7 @@ impl<T: SettingsRouteOwner> Sidebar<'_, T> {
                 .absolute()
                 .inset_0()
                 .rounded(px(if modern {
-                    frame.tokens.radii.md.max(10.0)
+                    frame.tokens.radii.md.max(8.0)
                 } else {
                     frame.tokens.radii.md
                 }))

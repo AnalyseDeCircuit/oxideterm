@@ -191,112 +191,37 @@ pub fn modern_popover_border_color(tokens: &ThemeTokens) -> Rgba {
     }
 }
 
-/// Subtle tactile elevation for Modern raised controls (select triggers and
-/// elevated control buttons): crisp top specular rim plus a whisper contact shadow.
+/// Whisper contact elevation for Modern raised controls (select triggers and
+/// elevated control buttons) without hard inset highlight artifacts.
 pub fn modern_control_shadow(tokens: &ThemeTokens) -> Vec<BoxShadow> {
-    if tokens.ui.is_light() {
-        vec![
-            BoxShadow {
-                color: rgba(0xffffffe0).into(),
-                offset: point(px(0.0), px(1.0)),
-                blur_radius: px(0.0),
-                spread_radius: px(0.0),
-                inset: true,
-            },
-            BoxShadow {
-                color: rgba(0x00000010).into(),
-                offset: point(px(0.0), px(1.0)),
-                blur_radius: px(2.0),
-                spread_radius: px(0.0),
-                inset: false,
-            },
-            BoxShadow {
-                color: rgba(0x0000000a).into(),
-                offset: point(px(0.0), px(0.5)),
-                blur_radius: px(0.5),
-                spread_radius: px(0.0),
-                inset: false,
-            },
-        ]
-    } else {
-        vec![
-            BoxShadow {
-                color: rgba(0xffffff16).into(),
-                offset: point(px(0.0), px(1.0)),
-                blur_radius: px(0.0),
-                spread_radius: px(0.0),
-                inset: true,
-            },
-            BoxShadow {
-                color: rgba(0x00000038).into(),
-                offset: point(px(0.0), px(1.0)),
-                blur_radius: px(3.0),
-                spread_radius: px(0.0),
-                inset: false,
-            },
-        ]
-    }
-}
-
-/// Top specular highlight + soft lift for Modern primary/destructive CTA buttons.
-pub fn modern_primary_button_shadow(tokens: &ThemeTokens) -> Vec<BoxShadow> {
-    vec![
-        BoxShadow {
-            color: rgba(if tokens.ui.is_light() {
-                0xffffff38
-            } else {
-                0xffffff24
-            })
-            .into(),
-            offset: point(px(0.0), px(1.0)),
-            blur_radius: px(0.0),
-            spread_radius: px(0.0),
-            inset: true,
-        },
-        BoxShadow {
-            color: rgba(if tokens.ui.is_light() {
-                0x0000001c
-            } else {
-                0x00000048
-            })
-            .into(),
-            offset: point(px(0.0), px(1.5)),
-            blur_radius: px(4.0),
-            spread_radius: px(0.0),
-            inset: false,
-        },
-    ]
-}
-
-/// Recessed field shadow for Modern text inputs and segmented control tracks,
-/// plus a gentle accent focus halo when the field is actively focused.
-pub fn modern_input_shadow(tokens: &ThemeTokens, focused: bool) -> Vec<BoxShadow> {
-    let mut shadows = vec![BoxShadow {
+    vec![BoxShadow {
         color: rgba(if tokens.ui.is_light() {
-            0x0000000d
+            0x0000000a
         } else {
-            0x00000038
+            0x00000022
         })
         .into(),
         offset: point(px(0.0), px(1.0)),
         blur_radius: px(2.0),
         spread_radius: px(0.0),
-        inset: true,
-    }];
-    if focused {
-        shadows.push(BoxShadow {
-            color: color_with_alpha(
-                tokens.ui.accent,
-                if tokens.ui.is_light() { 0x33 } else { 0x45 },
-            )
-            .into(),
-            offset: point(px(0.0), px(0.0)),
-            blur_radius: px(0.0),
-            spread_radius: px(2.5),
-            inset: false,
-        });
-    }
-    shadows
+        inset: false,
+    }]
+}
+
+/// Subtle grounded lift for Modern primary/destructive CTA buttons.
+pub fn modern_primary_button_shadow(tokens: &ThemeTokens) -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: rgba(if tokens.ui.is_light() {
+            0x00000014
+        } else {
+            0x0000002c
+        })
+        .into(),
+        offset: point(px(0.0), px(1.0)),
+        blur_radius: px(3.0),
+        spread_radius: px(0.0),
+        inset: false,
+    }]
 }
 
 /// Soft ink-tinted fill for routine controls (select triggers, secondary/field
@@ -501,6 +426,8 @@ pub fn semantic_surface(tokens: &ThemeTokens, options: SurfaceOptions) -> Div {
 
     // Semantic surfaces keep old Tauri shadows available, but the caller now
     // chooses by native surface kind instead of by migration history.
+    // Flat in-plane cards rely on surface stepping and hairline borders rather
+    // than drop shadows (matching Open Vetta / MyPlayerGO).
     match options.kind {
         SurfaceKind::ElevatedPopover | SurfaceKind::TerminalOverlay => {
             let overlay = material_surface(tokens, surface, MaterialRole::Popover);
@@ -511,9 +438,6 @@ pub fn semantic_surface(tokens: &ThemeTokens, options: SurfaceOptions) -> Div {
             };
             theme_overlay_surface_shadow(overlay, tokens)
         }
-        SurfaceKind::Inspector if modern && !options.has_background_image => {
-            surface.shadow(modern_pill_shadow(tokens))
-        }
         _ => surface,
     }
 }
@@ -523,7 +447,7 @@ pub fn surface_chrome(tokens: &ThemeTokens, options: SurfaceOptions) -> SurfaceC
     let elevation = theme_elevation_spec(tokens);
     let modern = tokens.is_modern_shell();
     let card_radius = if modern {
-        tokens.radii.lg.max(14.0)
+        tokens.radii.lg.max(10.0)
     } else {
         tokens.radii.lg
     };
@@ -730,66 +654,97 @@ pub fn theme_card_shadow(tokens: &ThemeTokens) -> Vec<BoxShadow> {
     )
 }
 
-/// Generous corner radius for the Modern inset workspace sheet so its outer
-/// silhouette pairs concentrically with floating tab pills and command capsules.
-pub const MODERN_WORKSPACE_SHEET_RADIUS: f32 = 20.0;
+/// Crisp corner radius for the Modern inset workspace sheet (aligned with
+/// MyPlayerGO / Open Vetta) so corners stay refined without biting into dense
+/// terminal, SFTP, or IDE edge content.
+pub const MODERN_WORKSPACE_SHEET_RADIUS: f32 = 12.0;
 
 pub fn modern_workspace_sheet_radius(tokens: &ThemeTokens) -> f32 {
-    (tokens.radii.lg + 10.0).max(MODERN_WORKSPACE_SHEET_RADIUS)
-}
-
-/// Soft multi-stop float shadow for the Modern workspace sheet so the central
-/// canvas clearly lifts off the matte outer chrome in both light and dark themes.
-pub fn modern_sheet_shadow(tokens: &ThemeTokens) -> Vec<BoxShadow> {
-    let light = tokens.ui.is_light();
-    let mut shadows = if light {
-        shadows_with_alpha(0x1f, 0x18, 4.0, 20.0, 6.0)
+    if tokens.radii.md <= 0.0 {
+        0.0
     } else {
-        shadows_with_alpha(0x66, 0x45, 6.0, 26.0, 8.0)
-    };
-    if !light {
-        shadows.push(BoxShadow {
-            color: rgba(0xffffff24).into(),
-            offset: point(px(0.0), px(1.0)),
-            blur_radius: px(0.0),
-            spread_radius: px(0.0),
-            inset: true,
-        });
+        tokens.radii.lg.max(MODERN_WORKSPACE_SHEET_RADIUS)
     }
-    shadows
 }
 
-/// Crisp tactile elevation shadow for Modern active pills (tabs, rail icons,
-/// active session rows, and the compact command capsule).
+/// Tight, airy elevation for the Modern workspace sheet whose blur footprint
+/// fits cleanly inside the outer gutter without getting clipped by `overflow_hidden`.
+pub fn modern_sheet_shadow(tokens: &ThemeTokens) -> Vec<BoxShadow> {
+    if tokens.ui.is_light() {
+        shadows_with_alpha(0x0d, 0x09, 2.0, 5.0, 2.0)
+    } else {
+        shadows_with_alpha(0x28, 0x18, 2.0, 5.0, 2.0)
+    }
+}
+
+/// Tight micro-elevation shadow for Modern active pills (tabs, rail icons,
+/// active sidebar rows, and segmented thumbs) that stays within compact paddings.
 pub fn modern_pill_shadow(tokens: &ThemeTokens) -> Vec<BoxShadow> {
     if tokens.ui.is_light() {
-        shadows_with_alpha(0x16, 0x0e, 2.0, 8.0, 2.0)
+        vec![
+            BoxShadow {
+                color: rgba(0x0000000f).into(),
+                offset: point(px(0.0), px(0.5)),
+                blur_radius: px(1.5),
+                spread_radius: px(0.0),
+                inset: false,
+            },
+            BoxShadow {
+                color: rgba(0x00000008).into(),
+                offset: point(px(0.0), px(1.0)),
+                blur_radius: px(3.0),
+                spread_radius: px(0.0),
+                inset: false,
+            },
+        ]
     } else {
-        shadows_with_alpha(0x40, 0x26, 3.0, 10.0, 2.0)
+        vec![
+            BoxShadow {
+                color: rgba(0x00000024).into(),
+                offset: point(px(0.0), px(0.5)),
+                blur_radius: px(1.5),
+                spread_radius: px(0.0),
+                inset: false,
+            },
+            BoxShadow {
+                color: rgba(0x00000014).into(),
+                offset: point(px(0.0), px(1.0)),
+                blur_radius: px(3.0),
+                spread_radius: px(0.0),
+                inset: false,
+            },
+        ]
     }
 }
 
 pub fn theme_overlay_shadow(tokens: &ThemeTokens) -> Vec<BoxShadow> {
     let elevation = theme_elevation_spec(tokens);
     let light = tokens.ui.is_light();
-    // Floating surfaces combine a crisp top-edge specular rim (`inset`) with
-    // soft two-stop elevation shadows so popovers, menus, and dialogs read as
-    // crafted glass layers above cards in every palette.
-    let mut shadows = shadows_with_alpha(
-        elevation.overlay_near_shadow_alpha,
-        elevation.overlay_far_shadow_alpha,
-        5.0,
-        18.0,
-        4.0,
-    );
-    shadows.push(BoxShadow {
-        color: rgba(if light { 0xffffffcc } else { 0xffffff1c }).into(),
-        offset: point(px(0.0), px(1.0)),
-        blur_radius: px(0.0),
-        spread_radius: px(0.0),
-        inset: true,
-    });
-    shadows
+    // Clean, airy two-stop floating shadow without hard 0px-blur inset bars.
+    let (near_alpha, far_alpha) = if light {
+        (0x0e, 0x12)
+    } else {
+        (
+            elevation.overlay_near_shadow_alpha.min(0x38),
+            elevation.overlay_far_shadow_alpha.min(0x2a),
+        )
+    };
+    vec![
+        BoxShadow {
+            color: rgba(near_alpha).into(),
+            offset: point(px(0.0), px(2.0)),
+            blur_radius: px(6.0),
+            spread_radius: px(0.0),
+            inset: false,
+        },
+        BoxShadow {
+            color: rgba(far_alpha).into(),
+            offset: point(px(0.0), px(8.0)),
+            blur_radius: px(20.0),
+            spread_radius: px(0.0),
+            inset: false,
+        },
+    ]
 }
 
 /// Overlay shadow calibrated from a surface background RGB hex when full

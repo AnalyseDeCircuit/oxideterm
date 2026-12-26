@@ -74,7 +74,7 @@ impl gpui::Render for QuickCommandCategoryDrag {
                 .max_w(px(220.0))
                 .truncate()
                 .rounded(px(if modern {
-                    tokens.radii.md.max(10.0)
+                    tokens.radii.md.max(8.0)
                 } else {
                     tokens.radii.md
                 }))

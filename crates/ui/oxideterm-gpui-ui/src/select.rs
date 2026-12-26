@@ -702,7 +702,7 @@ pub fn select_inline_trigger_chrome(
         .h(px(tokens.metrics.ui_control_height))
         .min_w(px(0.0))
         .rounded(px(if modern {
-            tokens.radii.md.max(10.0)
+            tokens.radii.md.max(8.0)
         } else {
             tokens.radii.md
         }))
@@ -747,13 +747,13 @@ pub fn select_inline_menu(tokens: &ThemeTokens) -> Div {
         div()
             .w_full()
             .rounded(px(if modern {
-                tokens.radii.lg.max(14.0)
+                tokens.radii.lg.max(10.0)
             } else {
                 tokens.radii.md
             }))
             .when(modern, |menu| {
                 menu.clip_rounded()
-                    .p(px(6.0))
+                    .p(px(4.0))
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
@@ -799,7 +799,7 @@ pub fn select_inline_option_row(tokens: &ThemeTokens, selected: bool, highlighte
             tokens.metrics.ui_control_height
         }))
         .px(px(tokens.metrics.ui_control_padding_x))
-        .when(modern, |row| row.rounded(px(tokens.radii.md.max(8.0))))
+        .when(modern, |row| row.rounded(px(tokens.radii.sm.max(6.0))))
         .flex()
         .items_center()
         .justify_between()
@@ -881,7 +881,7 @@ fn select_trigger_chrome(
         .justify_between()
         .overflow_hidden()
         .rounded(px(if modern {
-            tokens.radii.md.max(10.0)
+            tokens.radii.md.max(8.0)
         } else {
             tokens.radii.md
         }))
@@ -976,7 +976,7 @@ pub fn select_popup_with_max_height(
     use crate::scroll::ScrollableElement;
     let modern = tokens.is_modern_shell();
     let padding = if modern {
-        tokens.metrics.ui_menu_padding.max(6.0)
+        tokens.metrics.ui_menu_padding.max(4.0)
     } else {
         tokens.metrics.ui_menu_padding
     };

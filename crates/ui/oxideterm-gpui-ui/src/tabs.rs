@@ -18,7 +18,7 @@ pub fn tabs_list(tokens: &ThemeTokens) -> Div {
         .gap(px(2.0))
         .p(px(if modern { 3.0 } else { 2.0 }))
         .rounded(px(if modern {
-            tokens.radii.md.max(10.0)
+            tokens.radii.md.max(8.0)
         } else {
             tokens.radii.md
         }))
@@ -29,9 +29,6 @@ pub fn tabs_list(tokens: &ThemeTokens) -> Div {
             crate::surface::control_border_color(tokens)
         })
         .bg(crate::surface::control_soft_fill_color(tokens))
-        .when(modern, |track| {
-            track.shadow(crate::surface::modern_input_shadow(tokens, false))
-        })
         .text_color(rgb(tokens.ui.text_muted))
 }
 
@@ -44,7 +41,7 @@ pub fn tabs_trigger(tokens: &ThemeTokens, label: String, selected: bool) -> Div 
     let modern = tokens.is_modern_shell();
     let focus_ring = crate::button::tauri_focus_visible_ring(tokens);
     let pill_radius = if modern {
-        tokens.radii.sm.max(7.0)
+        tokens.radii.sm.max(6.0)
     } else {
         tokens.radii.sm
     };

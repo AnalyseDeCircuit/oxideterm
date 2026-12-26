@@ -298,15 +298,16 @@ impl PaneTree<'_> {
         let zoomed = self.zoomed == Some(pane);
         let is_active = self.active == Some(pane);
         let header_group = SharedString::from(format!("pane-header-group-{}", pane.0));
-        let mut actions_row = div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(2.))
-            .when(!is_active, |row| {
-                row.opacity(0.0)
-                    .group_hover(header_group.clone(), |style| style.opacity(1.0))
-            });
+        let mut actions_row =
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .when(!is_active, |row| {
+                    row.opacity(0.0)
+                        .group_hover(header_group.clone(), |style| style.opacity(1.0))
+                });
         if terminal {
             actions_row = actions_row.child(action(
                 if zoomed {
@@ -381,7 +382,9 @@ impl PaneTree<'_> {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .when(is_active, |label| label.font_weight(gpui::FontWeight::MEDIUM))
+                    .when(is_active, |label| {
+                        label.font_weight(gpui::FontWeight::MEDIUM)
+                    })
                     .cursor(CursorStyle::OpenHand)
                     .on_drag(
                         DraggedPane {

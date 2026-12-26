@@ -19,7 +19,7 @@ pub fn font_size_hud(tokens: &ThemeTokens, size: f32) -> Div {
         .child(
             div()
                 .rounded(px(if modern {
-                    tokens.radii.lg.max(14.0)
+                    tokens.radii.lg.max(10.0)
                 } else {
                     tokens.radii.sm
                 }))

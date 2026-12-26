@@ -641,7 +641,7 @@ impl NotificationFrame {
             .mb_2()
             .p(px(if modern { 10.0 } else { 8.0 }))
             .rounded(px(if modern {
-                self.tokens.radii.lg.max(12.0)
+                self.tokens.radii.lg.max(10.0)
             } else {
                 self.tokens.radii.md
             }))
@@ -651,9 +651,6 @@ impl NotificationFrame {
                 oxideterm_gpui_ui::control_border_color(&self.tokens)
             } else {
                 rgb(theme.border)
-            })
-            .when(modern && status_unread && !self.has_background, |row| {
-                row.shadow(oxideterm_gpui_ui::modern_pill_shadow(&self.tokens))
             })
             .child(
                 div()

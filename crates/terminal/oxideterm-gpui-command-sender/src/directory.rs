@@ -439,7 +439,7 @@ pub fn directory_message(tokens: &ThemeTokens, icon: AnyElement, message: String
     div()
         .min_h(px(72.0))
         .rounded(px(if modern {
-            tokens.radii.md.max(10.0)
+            tokens.radii.md.max(8.0)
         } else {
             tokens.radii.md
         }))

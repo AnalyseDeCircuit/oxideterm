@@ -35,7 +35,6 @@ pub fn radio_group_item(tokens: &ThemeTokens, checked: bool, disabled: bool) -> 
         })
         .when(modern && !checked, |item| {
             item.bg(crate::surface::control_field_fill_color(tokens))
-                .shadow(crate::surface::modern_input_shadow(tokens, false))
         })
         .when(modern && checked, |item| {
             item.bg(rgb(tokens.ui.accent))

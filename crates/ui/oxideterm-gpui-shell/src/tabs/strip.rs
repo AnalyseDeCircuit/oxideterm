@@ -613,12 +613,12 @@ impl Render for MeasuredTabStrip {
             let a11y_select = self.dispatch.clone();
             let tab_group = gpui::SharedString::from(format!("workspace-tab-group-{}", tab_id.0));
             let next_tab_active = next_is_active[item_index];
-            // Stay concentric with the 20px sheet corner when inside the sheet,
-            // or use a sleek 10px pill when merged into the unified titlebar.
+            // Stay concentric with the 12px sheet corner when inside the sheet,
+            // and keep a crisp 8px pill when merged into the unified titlebar.
             let modern_pill_radius = if in_titlebar {
-                10.0
+                8.0
             } else {
-                (sheet_radius - 6.0).max(12.0)
+                (sheet_radius - 4.0).max(8.0)
             };
             let modern_pill_bg = if theme.is_light() {
                 rgb(theme.bg_card)
@@ -885,7 +885,7 @@ impl Render for MeasuredTabStrip {
                     .h_full()
                     .flex_none()
                     .relative()
-                    .when(modern, |slot| slot.py(px(5.0)).px(px(3.0)))
+                    .when(modern, |slot| slot.py(px(4.0)).px(px(3.0)))
                     .when(
                         insertion_slot == Some(current_visible_index) || after_last,
                         |slot| {
@@ -897,8 +897,8 @@ impl Render for MeasuredTabStrip {
                                         |line| line.right_0(),
                                         |line| line.left_0(),
                                     )
-                                    .top(px(if modern { 5.0 } else { 0.0 }))
-                                    .bottom(px(if modern { 5.0 } else { 0.0 }))
+                                    .top(px(if modern { 4.0 } else { 0.0 }))
+                                    .bottom(px(if modern { 4.0 } else { 0.0 }))
                                     .w(px(2.0))
                                     .when(modern, |line| line.rounded_full())
                                     .bg(rgb(theme.accent)),
