@@ -26,6 +26,7 @@ const TELNET_URI_LOGIN_TIMEOUT: std::time::Duration = std::time::Duration::from_
 const TELNET_URI_PROMPT_TAIL_LIMIT: usize = 256;
 
 pub struct TelnetSession {
+    resume: Arc<tokio::sync::Notify>,
     shutdown_token: tokio_util::sync::CancellationToken,
     audit: Option<oxideterm_audit::AuditContext>,
     recording_sink: Option<oxideterm_audit::RecordingSink>,
@@ -352,9 +353,11 @@ impl TelnetSession {
         let login =
             login.map(|credentials| (credentials, Arc::new(std::sync::atomic::AtomicU64::new(0))));
         let login_input_count = login.as_ref().map(|(_, count)| count.clone());
+        let resume = Arc::new(tokio::sync::Notify::new());
         let shutdown_token = tokio_util::sync::CancellationToken::new();
         let worker = if let Some(runtime) = ssh_worker::standalone_runtime() {
             let worker_config = config.clone();
+            let network = resume.clone();
             let stop = shutdown_token.clone();
             let budget = input_budget.clone();
             Some(runtime.spawn(async move {
@@ -363,7 +366,7 @@ impl TelnetSession {
                     _ = stop.cancelled() => {},
                     _ = run_telnet_worker(
                         worker_config, login, upstream_proxy, encoding, resize, command_rx,
-                        sizes, budget, stop.clone(), worker_tx,
+                        network, sizes, budget, stop.clone(), worker_tx,
                     ) => {},
                 }
             }))
@@ -375,6 +378,7 @@ impl TelnetSession {
         };
 
         Self {
+            resume,
             shutdown_token,
             audit,
             recording_sink,
@@ -1018,6 +1022,12 @@ impl TerminalSessionBackend for TelnetSession {
         self.write_input(&bytes)
     }
 
+    fn network_resumed(&mut self) {
+        if self.connected {
+            self.resume.notify_one();
+        }
+    }
+
     fn telnet_line_endings(&self) -> Option<TelnetLineEndings> {
         Some(self.config.line_endings)
     }
@@ -1544,6 +1554,7 @@ async fn run_telnet_worker(
     encoding: TerminalEncoding,
     initial_resize: TerminalResize,
     mut command_rx: tokio::sync::mpsc::Receiver<TelnetCommand>,
+    network: Arc<tokio::sync::Notify>,
     mut sizes: tokio::sync::watch::Receiver<(u16, u16)>,
     input_budget: Arc<InputBudget>,
     shutdown_token: tokio_util::sync::CancellationToken,
@@ -1579,6 +1590,10 @@ async fn run_telnet_worker(
         }
     };
 
+    // Probe only after a network transition. Never inject Telnet input or
+    // keep a periodic heartbeat on an otherwise idle connection.
+    let probe_allowed = matches!(socket2::SockRef::from(&stream).keepalive(), Ok(false));
+    let mut probe_until = None;
     let _ = worker_tx.send_control(TelnetWorkerEvent::Connected);
     let (mut reader, mut writer) = stream.into_split();
     let mut codec = TelnetCodec::with_terminal_type(
@@ -1604,8 +1619,10 @@ async fn run_telnet_worker(
     let mut login_line = None;
     let mut pending: Option<TelnetWrite> = None;
     let mut offset = 0;
+    let mut stalled = None;
     let end = loop {
         if pending.is_none() {
+            stalled = None;
             pending = reply_batch
                 .take()
                 .map(TelnetWrite::Protocol)
@@ -1618,7 +1635,29 @@ async fn run_telnet_worker(
             && reply_batch.is_none()
             && login_line.is_none()
             && !matches!(pending, Some(TelnetWrite::Login(_)));
+        if pending.is_some() && stalled.is_none() {
+            stalled = Some(tokio::time::Instant::now() + Duration::from_secs(60));
+        }
         tokio::select! {
+            _ = async { tokio::time::sleep_until(stalled.unwrap()).await }, if stalled.is_some() => break TelnetWorkerEvent::Closed,
+            _ = network.notified(), if probe_allowed && probe_until.is_none() => {
+                let socket = socket2::SockRef::from(reader.as_ref());
+                let probe = socket2::TcpKeepalive::new()
+                    .with_time(Duration::from_secs(5))
+                    .with_interval(Duration::from_secs(5));
+                if let Err(e) = socket.set_tcp_keepalive(&probe) {
+                    tracing::debug!(kind = ?e.kind(), "Telnet TCP probe unavailable");
+                    let _ = socket.set_keepalive(false);
+                } else {
+                    probe_until = Some(tokio::time::Instant::now() + Duration::from_secs(60));
+                }
+            }
+            _ = async { tokio::time::sleep_until(probe_until.unwrap()).await }, if probe_until.is_some() => {
+                if let Err(e) = socket2::SockRef::from(reader.as_ref()).set_keepalive(false) {
+                    tracing::debug!(kind = ?e.kind(), "Telnet TCP probe cleanup failed");
+                }
+                probe_until = None;
+            }
             _ = shutdown_token.cancelled() => return,
             _ = &mut timeout, if login.is_some() => {
                 login = None;
@@ -1744,7 +1783,10 @@ async fn run_telnet_worker(
                         pending = None;
                         continue;
                     }
-                    Ok(Some(n)) => offset += n,
+                    Ok(Some(n)) => {
+                        offset += n;
+                        stalled = None;
+                    }
                 }
                 let current = pending.as_mut().unwrap();
                 if offset == current.bytes().len() {

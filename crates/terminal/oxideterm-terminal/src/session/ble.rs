@@ -2307,7 +2307,11 @@ async fn run_ble_worker(
                 _ = link_check.tick() => {
                     // `Err` means the platform cannot answer the query; only a
                     // definite `false` proves the peer is gone.
-                    if matches!(peripheral.is_connected().await, Ok(false)) {
+                    let connected = tokio::select! {
+                        _ = close_token.cancelled() => break,
+                        result = tokio::time::timeout(BLE_LINK_CHECK_INTERVAL, peripheral.is_connected()) => result,
+                    };
+                    if matches!(connected, Ok(Ok(false))) {
                         let _ = worker_tx.send_control(BleWorkerEvent::Closed);
                         break;
                     }

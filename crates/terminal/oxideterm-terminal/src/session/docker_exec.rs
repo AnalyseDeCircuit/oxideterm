@@ -1025,15 +1025,20 @@ async fn run_docker_exec_worker(
                 command = command_rx.recv() => {
                     match command {
                         Some(DockerExecCommand::Data(bytes)) => {
-                            if transport.write_input(&bytes).await.is_err() {
+                            if !matches!(
+                                tokio::time::timeout(std::time::Duration::from_secs(60), transport.write_input(&bytes)).await,
+                                Ok(Ok(_))
+                            ) {
                                 let _ = worker_tx.send_control(DockerExecWorkerEvent::Closed);
                                 break;
                             }
                         }
                         Some(DockerExecCommand::Resize { cols, rows }) => {
-                            // A late resize on a closing session is a no-op; the
-                            // transport tolerates it so shutdown never blocks.
-                            let _ = transport.resize(cols, rows).await;
+                            // Dropping a partial transport request makes the stream unsafe to reuse.
+                            if tokio::time::timeout(std::time::Duration::from_secs(15), transport.resize(cols, rows)).await.is_err() {
+                                let _ = worker_tx.send_control(DockerExecWorkerEvent::Closed);
+                                break;
+                            }
                         }
                         None => break,
                     }

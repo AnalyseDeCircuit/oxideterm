@@ -736,6 +736,10 @@ impl TerminalSession {
             )
     }
 
+    pub fn network_resumed(&mut self) {
+        self.backend.network_resumed();
+    }
+
     pub fn mosh_connection_status(&self) -> Option<MoshConnectionStatus> {
         self.backend.mosh_connection_status()
     }

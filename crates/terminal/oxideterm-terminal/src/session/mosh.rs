@@ -27,6 +27,7 @@ pub struct MoshTerminalSession {
     pending_events: Vec<TerminalEvent>,
     resize: TerminalResize,
     lifecycle: TerminalLifecycle,
+    resume: Arc<tokio::sync::Notify>,
     command_tx: tokio::sync::mpsc::Sender<MoshTerminalCommand>,
     shutdown_tx: Option<tokio::sync::oneshot::Sender<()>>,
     startup_cancellation: Option<oxideterm_mosh::MoshSessionCancellation>,
@@ -143,7 +144,9 @@ impl MoshTerminalSession {
         };
         let lease = config.plugin_sessions.acquire();
         let startup_cancellation = lease.as_ref().ok().map(|lease| lease.cancellation());
+        let resume = Arc::new(tokio::sync::Notify::new());
         config.task_runtime.spawn(run_mosh_terminal_worker(
+            resume.clone(),
             config.executable,
             lease,
             config.bootstrap,
@@ -167,6 +170,7 @@ impl MoshTerminalSession {
             pending_events: Vec::new(),
             resize,
             lifecycle: TerminalLifecycle::Running,
+            resume,
             command_tx,
             shutdown_tx: Some(shutdown_tx),
             startup_cancellation,
@@ -314,6 +318,10 @@ impl MoshTerminalSession {
                     report.mark_changed();
                 }
                 MoshTerminalWorkerEvent::ConnectionState(status) => {
+                    if matches!(status, MoshConnectionStatus::Interrupted) {
+                        self.predictor.set_round_trip_milliseconds(None);
+                        self.reconcile_prediction();
+                    }
                     self.connection_status = status;
                     self.pending_events.push(TerminalEvent::Wakeup);
                     report.mark_changed();
@@ -770,8 +778,20 @@ impl TerminalSessionBackend for MoshTerminalSession {
         self.trigger_stream = rules.map(oxideterm_terminal_triggers::TerminalTriggerStream::new);
     }
 
+    fn network_resumed(&mut self) {
+        if self.lifecycle.is_running() && self.connected {
+            self.predictor.set_round_trip_milliseconds(None);
+            self.reconcile_prediction();
+            self.resume.notify_one();
+        }
+    }
+
     fn mosh_connection_status(&self) -> Option<MoshConnectionStatus> {
-        Some(self.connection_status)
+        Some(if self.lifecycle.is_running() {
+            self.connection_status
+        } else {
+            MoshConnectionStatus::Interrupted
+        })
     }
 
     fn mode(&self) -> TermMode {
@@ -1058,6 +1078,7 @@ impl TerminalSessionBackend for MoshTerminalSession {
 }
 
 async fn run_mosh_terminal_worker(
+    resume: Arc<tokio::sync::Notify>,
     executable: std::path::PathBuf,
     lease: Result<oxideterm_mosh::MoshSessionLease, oxideterm_mosh::MoshSessionStartError>,
     mut bootstrap: oxideterm_mosh::MoshBootstrapConfig,
@@ -1116,6 +1137,12 @@ async fn run_mosh_terminal_worker(
 
         loop {
             tokio::select! {
+                _ = resume.notified(), if accepting_commands => {
+                    if client.network_resumed().await.is_err() {
+                        accepting_commands = false;
+                        command_rx.close();
+                    }
+                }
                 command = command_rx.recv(), if accepting_commands => {
                     let result = match command {
                         Some(MoshTerminalCommand::Data { prediction_id, mut bytes }) =>

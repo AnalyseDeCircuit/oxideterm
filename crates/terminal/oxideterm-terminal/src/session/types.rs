@@ -354,6 +354,7 @@ pub trait TerminalSessionBackend: Send {
     fn set_telnet_line_endings(&mut self, _options: TelnetLineEndings) -> Result<()> {
         bail!("Telnet line endings are only supported by Telnet sessions")
     }
+    fn network_resumed(&mut self) {}
     fn mosh_connection_status(&self) -> Option<MoshConnectionStatus> {
         None
     }

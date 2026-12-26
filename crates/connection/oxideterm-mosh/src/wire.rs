@@ -45,14 +45,22 @@ pub enum Request {
         columns: u16,
         rows: u16,
     },
+    NetworkResume,
     Shutdown,
 }
 
 #[derive(Serialize, Deserialize)]
 pub enum Event {
-    Ready { version: u32 },
+    Ready {
+        version: u32,
+        #[serde(default)]
+        network_resume: bool,
+    },
     Output(Zeroizing<Vec<u8>>),
-    RemoteResize { columns: u16, rows: u16 },
+    RemoteResize {
+        columns: u16,
+        rows: u16,
+    },
     ConnectionStateChanged(ConnectionState),
     RoundTripEstimate(u16),
     PredictionAcknowledged(u64),

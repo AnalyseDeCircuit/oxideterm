@@ -258,6 +258,7 @@ mod tests {
         let (_size_tx, sizes) = tokio::sync::watch::channel((80, 24));
         let budget = InputBudget::new(crate::activity::terminal_activity_channel().0);
         let (worker_tx, events) = crate::backpressure::byte_bounded_channel(1024);
+        let network = Arc::new(tokio::sync::Notify::new());
         let worker = run_telnet_worker(
             TelnetSessionConfig {
                 pre_connect_command: None,
@@ -281,6 +282,7 @@ mod tests {
             TerminalEncoding::Utf8,
             TerminalResize::new(80, 24, 0, 0),
             command_rx,
+            network.clone(),
             sizes,
             budget.clone(),
             tokio_util::sync::CancellationToken::new(),
@@ -309,6 +311,9 @@ mod tests {
             let mut reply = [0; 3];
             stream.read_exact(&mut reply).await.unwrap();
             assert_eq!(reply, [255, 253, 1]);
+            // A route change must not replay authentication or inject Telnet data.
+            network.notify_one();
+            tokio::task::yield_now().await;
             commands
                 .send(TelnetCommand::Data(budget.copy(&[b'X', 255]).unwrap()))
                 .await

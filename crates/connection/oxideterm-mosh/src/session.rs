@@ -148,10 +148,20 @@ impl Drop for Registration {
 }
 
 pub struct MoshSessionClient {
+    network_resume: bool,
     command_tx: mpsc::Sender<Request>,
     event_rx: mpsc::Receiver<QueuedEvent>,
 }
 impl MoshSessionClient {
+    pub async fn network_resumed(&self) -> Result<(), MoshSessionCommandError> {
+        if self.network_resume {
+            self.command_tx
+                .send(Request::NetworkResume)
+                .await
+                .map_err(|_| MoshSessionCommandError::Closed)?;
+        }
+        Ok(())
+    }
     pub async fn send_input_for_prediction(
         &self,
         prediction_id: u64,
@@ -293,14 +303,15 @@ pub async fn start_mosh_session(
         match wire::read_frame::<_, Event>(&mut stdout).await? {
             Event::Ready {
                 version: wire::PROTOCOL_VERSION,
-            } => Ok(()),
+                network_resume,
+            } => Ok(network_resume),
             _ => Err(std::io::Error::other("Mosh plugin handshake failed")),
         }
     };
     let result = tokio::select! {
         _ = registry_cancel.changed() => Err(MoshSessionStartError::Unavailable),
         result = tokio::time::timeout(Duration::from_secs(10), handshake) => match result {
-            Ok(Ok(())) => Ok(()),
+            Ok(Ok(supported)) => Ok(supported),
             Ok(Err(error)) => {
                 tracing::warn!(
                     pid = child_pid,
@@ -321,11 +332,14 @@ pub async fn start_mosh_session(
         },
     };
     drop(start);
-    if let Err(error) = result {
-        let _ = child.kill().await;
-        let _ = child.wait().await;
-        return Err(error);
-    }
+    let network_resume = match result {
+        Ok(v) => v,
+        Err(error) => {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            return Err(error);
+        }
+    };
     tracing::info!(
         pid = child_pid,
         remote_port,
@@ -367,6 +381,7 @@ pub async fn start_mosh_session(
     });
     Ok((
         MoshSessionClient {
+            network_resume,
             command_tx: command_tx.clone(),
             event_rx,
         },
