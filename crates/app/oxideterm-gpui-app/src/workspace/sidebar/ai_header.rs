@@ -27,7 +27,7 @@ impl WorkspaceApp {
                         tokens: app.tokens,
                         i18n: app.i18n.clone(),
                         background: app
-                            .context_sidebar_content_background(app.tokens.ui.shell_bg()),
+                            .context_sidebar_content_background(app.context_sidebar_base_color()),
                         font: tauri_ui_font_family(
                             &app.settings_store.settings().appearance.ui_font_family,
                         ),

@@ -41,6 +41,18 @@ impl WorkspaceApp {
             .into_any_element()
     }
 
+    pub(in crate::workspace) fn context_sidebar_base_color(&self) -> u32 {
+        if oxideterm_gpui_shell::modern_context_panel_in_sheet(
+            &self.tokens,
+            self.settings_store.settings().sidebar_ui.zen_mode,
+            self.rails.right.floating(),
+        ) {
+            self.tokens.ui.bg
+        } else {
+            self.tokens.ui.shell_bg()
+        }
+    }
+
     pub(in crate::workspace) fn render_context_right_sidebar_region(
         &mut self,
         cx: &mut Context<Self>,
@@ -80,15 +92,7 @@ impl WorkspaceApp {
             ContextSidebarPanel::Assistant => self.ai.transcript.clone().into_any_element(),
             ContextSidebarPanel::HostTools => self.host_tools_panel.clone().into_any_element(),
         };
-        let base_color = if oxideterm_gpui_shell::modern_context_panel_in_sheet(
-            &self.tokens,
-            self.settings_store.settings().sidebar_ui.zen_mode,
-            self.rails.right.floating(),
-        ) {
-            theme.bg
-        } else {
-            theme.shell_bg()
-        };
+        let base_color = self.context_sidebar_base_color();
         let region = context_panel::panel(
             &self.tokens,
             self.sidebar_placement_menu_target(cx),

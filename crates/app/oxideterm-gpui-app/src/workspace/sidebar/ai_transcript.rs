@@ -94,7 +94,7 @@ impl WorkspaceApp {
                     font: tauri_ui_font_family(&settings.appearance.ui_font_family),
                     mono_font: settings_mono_font_family(settings),
                     panel_background: app
-                        .context_sidebar_content_background(app.tokens.ui.shell_bg()),
+                        .context_sidebar_content_background(app.context_sidebar_base_color()),
                     divider: app.workspace_chrome_divider(),
                     scrollbar_right_inset: if settings.sidebar_ui.swap_sidebars {
                         oxideterm_gpui_ui::separator::SIDEBAR_RESIZE_HOTZONE_WIDTH

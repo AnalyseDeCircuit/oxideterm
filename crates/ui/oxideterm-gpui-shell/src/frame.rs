@@ -156,24 +156,35 @@ impl Render for WorkspaceShell {
         let sheet_right_drawer = (use_sheet && !env.swap_sidebars && !right.floating)
             .then(|| right.drawer.take())
             .flatten();
-        let internal_seam = oxideterm_gpui_ui::hairline_divider_color(&env.tokens, !solid_chrome);
         let sheet_bg = gpui::rgb(env.tokens.ui.bg);
-        let sheet_border = {
+        let (sheet_border, internal_seam) = {
             // Blend smoothly across luminance instead of snapping at `is_light()` so
-            // light/dark appearance crossfades animate the sheet rim without a jump.
+            // light/dark appearance crossfades animate the sheet rim and internal
+            // split hairline without a jump.
             let r = ((env.tokens.ui.bg >> 16) & 0xff) as f32 / 255.0;
             let g = ((env.tokens.ui.bg >> 8) & 0xff) as f32 / 255.0;
             let b = (env.tokens.ui.bg & 0xff) as f32 / 255.0;
             let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
             let light_t = ((luma - 0.18) / (0.65 - 0.18)).clamp(0.0, 1.0);
-            let light_rgba = gpui::rgba((env.tokens.ui.border_strong << 8) | 0xb3);
-            let dark_rgba = gpui::rgba(0xffffff1c);
-            gpui::Rgba {
-                r: dark_rgba.r + (light_rgba.r - dark_rgba.r) * light_t,
-                g: dark_rgba.g + (light_rgba.g - dark_rgba.g) * light_t,
-                b: dark_rgba.b + (light_rgba.b - dark_rgba.b) * light_t,
-                a: dark_rgba.a + (light_rgba.a - dark_rgba.a) * light_t,
-            }
+            let mix = |dark: gpui::Rgba, light: gpui::Rgba| gpui::Rgba {
+                r: dark.r + (light.r - dark.r) * light_t,
+                g: dark.g + (light.g - dark.g) * light_t,
+                b: dark.b + (light.b - dark.b) * light_t,
+                a: dark.a + (light.a - dark.a) * light_t,
+            };
+            let border = mix(
+                gpui::rgba(0xffffff1c),
+                gpui::rgba((env.tokens.ui.border_strong << 8) | 0xb3),
+            );
+            // Keep the internal split hairline noticeably softer than the outer
+            // sheet rim while staying legible when both panes share `theme.bg`.
+            let seam = mix(
+                gpui::rgba(if solid_chrome { 0xffffff14 } else { 0xffffff0e }),
+                gpui::rgba(
+                    (env.tokens.ui.border_strong << 8) | if solid_chrome { 0x66 } else { 0x38 },
+                ),
+            );
+            (border, seam)
         };
         let main_content = div()
             .flex_1()

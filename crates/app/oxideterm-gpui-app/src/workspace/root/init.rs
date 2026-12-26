@@ -818,8 +818,9 @@ impl WorkspaceApp {
                     Some(AiBackgroundTaskFrame {
                         tokens: workspace.tokens,
                         i18n: workspace.i18n.clone(),
-                        background: workspace
-                            .context_sidebar_content_background(workspace.tokens.ui.shell_bg()),
+                        background: workspace.context_sidebar_content_background(
+                            workspace.context_sidebar_base_color(),
+                        ),
                     })
                 }),
                 initial,

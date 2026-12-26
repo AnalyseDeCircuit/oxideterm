@@ -580,14 +580,21 @@ impl Workspace {
 
     pub(super) fn right_drawer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = self.tokens;
+        let zen = self.settings.read(cx).settings(cx).sidebar_ui.zen_mode;
+        let in_sheet = oxideterm_gpui_shell::modern_context_panel_in_sheet(
+            &t,
+            zen,
+            self.rails.right.floating(),
+        );
         let (icon, key, content, toggle) = match self.rails.context_panel {
             ContextSidebarPanel::Assistant => {
                 let writable = self
                     .active_session()
                     .and_then(|id| self.sessions.get(&id))
                     .is_some_and(|s| s.writable(self.ready));
-                self.assistant
-                    .update(cx, |a, cx| a.panel(self.rails.right.width(), writable, cx));
+                self.assistant.update(cx, |a, cx| {
+                    a.panel(self.rails.right.width(), writable, in_sheet, cx)
+                });
                 (
                     LucideIcon::Sparkles,
                     "sidebar.panels.ai",
@@ -619,16 +626,7 @@ impl Workspace {
             glyph(icon, t.metrics.tab_icon_size, t.ui.text_secondary),
             self.i18n.t(key).into_any_element(),
         );
-        let zen = self.settings.read(cx).settings(cx).sidebar_ui.zen_mode;
-        let base_color = if oxideterm_gpui_shell::modern_context_panel_in_sheet(
-            &t,
-            zen,
-            self.rails.right.floating(),
-        ) {
-            t.ui.bg
-        } else {
-            t.ui.shell_bg()
-        };
+        let base_color = if in_sheet { t.ui.bg } else { t.ui.shell_bg() };
         Some(oxideterm_gpui_shell::context_panel::panel(
             &t,
             div().flex_none(),

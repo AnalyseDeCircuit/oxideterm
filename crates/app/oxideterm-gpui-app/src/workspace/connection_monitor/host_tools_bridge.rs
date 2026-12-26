@@ -278,7 +278,7 @@ impl HostToolsPanelWindow for HostToolsWindow {
                 selectable_text: app.host_tools_text_for_entity(owner, cx),
                 sidebar_width: app.rails.right.width(),
             },
-            background: app.context_sidebar_content_background(app.tokens.ui.shell_bg()),
+            background: app.context_sidebar_content_background(app.context_sidebar_base_color()),
         })
     }
 

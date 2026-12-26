@@ -65,6 +65,7 @@ pub struct Assistant {
     focus: FocusHandle,
     env: Rc<RefCell<(ThemeTokens, I18n, SharedString)>>,
     has_wallpaper: Rc<std::cell::Cell<bool>>,
+    in_sheet: Rc<std::cell::Cell<bool>>,
     serial: u64,
     command_target: Rc<std::cell::Cell<bool>>,
     demo: bool,
@@ -86,6 +87,7 @@ impl Assistant {
     ) -> Self {
         let env = Rc::new(RefCell::new((t, i.clone(), ui_font)));
         let has_wallpaper = Rc::new(std::cell::Cell::new(false));
+        let in_sheet = Rc::new(std::cell::Cell::new(false));
         let command_target = Rc::new(std::cell::Cell::new(false));
         let can_insert_command = command_target.clone();
         let local = Rc::new(services::LocalOnly);
@@ -134,6 +136,7 @@ impl Assistant {
         let owner = cx.weak_entity();
         let style = env.clone();
         let header_wallpaper = has_wallpaper.clone();
+        let header_in_sheet = in_sheet.clone();
         let header = cx.new(|_| {
             AiChatHeaderView::new(
                 state.clone(),
@@ -141,6 +144,8 @@ impl Assistant {
                     let (t, i, ui_font) = &*style.borrow();
                     let bg = if header_wallpaper.get() {
                         rgba(0x00000000)
+                    } else if header_in_sheet.get() {
+                        rgb(t.ui.bg)
                     } else {
                         rgb(t.ui.shell_bg())
                     };
@@ -167,6 +172,7 @@ impl Assistant {
             cx.new(|cx| AiBackgroundTaskEntity::with_bridge(|_| Box::new(services::LocalOnly), cx));
         let style = env.clone();
         let bg_wallpaper = has_wallpaper.clone();
+        let bg_in_sheet = in_sheet.clone();
         let background = cx.new(|cx| {
             AiBackgroundTaskView::new(
                 state.clone(),
@@ -175,6 +181,8 @@ impl Assistant {
                     let (t, i, _) = &*style.borrow();
                     let bg = if bg_wallpaper.get() {
                         rgba(0x00000000)
+                    } else if bg_in_sheet.get() {
+                        rgb(t.ui.bg)
                     } else {
                         rgb(t.ui.shell_bg())
                     };
@@ -286,6 +294,7 @@ impl Assistant {
         let owner = cx.weak_entity();
         let style = env.clone();
         let sidebar_wallpaper = has_wallpaper.clone();
+        let transcript_in_sheet = in_sheet.clone();
         let composer_settings = settings.clone();
         let composer_state = state.clone();
         let rename_view = rename.clone();
@@ -333,6 +342,8 @@ impl Assistant {
                             mono_font: t.metrics.markdown_code_font_family.into(),
                             panel_background: if wallpaper_active {
                                 rgba(0x00000000)
+                            } else if transcript_in_sheet.get() {
+                                rgb(t.ui.bg)
                             } else {
                                 rgb(t.ui.shell_bg())
                             },
@@ -511,6 +522,7 @@ impl Assistant {
             focus,
             env,
             has_wallpaper,
+            in_sheet,
             serial: 0,
             command_target,
             demo,
@@ -534,10 +546,12 @@ impl Assistant {
         w.focus(&self.composer.focus_handle(cx), cx);
         App::notify(cx, self.composer.entity_id());
     }
-    pub fn panel(&self, width: f32, writable: bool, cx: &mut App) {
+    pub fn panel(&self, width: f32, writable: bool, in_sheet: bool, cx: &mut App) {
         self.composer.update(cx, |c, cx| c.set_width(width, cx));
         self.message.update(cx, |c, cx| c.set_width(width, cx));
-        if self.command_target.replace(writable) != writable {
+        let changed = self.command_target.replace(writable) != writable
+            || self.in_sheet.replace(in_sheet) != in_sheet;
+        if changed {
             App::notify(cx, self.sidebar.entity_id());
         }
     }
