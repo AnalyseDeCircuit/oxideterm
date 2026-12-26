@@ -172,35 +172,31 @@ fn prepare_appearance<H: SettingsSurfaceHost>(
     use crate::appearance_page::AppearancePreview;
     let host = owner.read(cx);
     let state = host.settings_state().clone();
-    let hovered = host.active_theme_preview(cx);
     let controls = host.controls(owner, cx);
-    let (tokens, i18n, settings, open_select) = (
-        *controls.tokens,
-        controls.i18n.clone(),
-        controls.settings.clone(),
-        controls.open_select,
-    );
-    let preview = AppearancePreview {
-        tokens,
-        i18n: &i18n,
-        state: &state,
-        open_settings_select: open_select,
-        hovered_theme: hovered.as_deref(),
-    };
     if section == SettingsSectionId::AppearanceTheme {
+        let hovered = host.active_theme_preview(cx);
+        let preview = AppearancePreview {
+            tokens: *controls.tokens,
+            i18n: controls.i18n,
+            state: &state,
+            open_settings_select: controls.open_select,
+            hovered_theme: hovered.as_deref(),
+        };
         let player = state.read(cx).theme_background_preview.clone();
-        return Some(PreparedSettingsPage::ThemePreview(
-            preview.render(&settings, player, true, cx),
-        ));
+        let (element, preferences) = preview.prepare(controls.settings, player.clone(), true, cx);
+        player.update(cx, |preview, cx| preview.set_preferences(preferences, cx));
+        return Some(PreparedSettingsPage::ThemePreview(element));
     }
-    let resolved = state.read(cx).background_settings_for_controls(&settings);
+    let resolved = state
+        .read(cx)
+        .background_settings_for_controls(controls.settings);
     let animated = state.update(cx, |state, cx| {
-        state.background_media_is_animated(resolved.terminal.background_image.as_deref(), cx)
+        state.background_media_is_animated(resolved.image.as_deref(), cx)
     });
     // Keep a single live Appearance preview inside the Theme section so the
     // Background card stays compact and avoids repeating the same preview.
     Some(PreparedSettingsPage::Background {
-        settings: Box::new(resolved),
+        style: Box::new(resolved),
         preview: None,
         animated,
     })

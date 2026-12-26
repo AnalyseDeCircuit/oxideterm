@@ -33,7 +33,7 @@ pub enum PreparedSettingsPage {
     Knowledge(crate::knowledge_page::KnowledgeSection),
     ThemePreview(AnyElement),
     Background {
-        settings: Box<oxideterm_settings::PersistedSettings>,
+        style: Box<oxideterm_settings::BackgroundStyle>,
         preview: Option<AnyElement>,
         animated: bool,
     },
@@ -381,7 +381,7 @@ impl SettingsPageFrame<'_> {
                 );
                 match prepared {
                     Some(PreparedSettingsPage::Background {
-                        settings,
+                        style,
                         preview,
                         animated,
                     }) => BackgroundPage {
@@ -397,7 +397,7 @@ impl SettingsPageFrame<'_> {
                             action(SettingsPageAction::EditBackground(edit), cx)
                         }),
                     }
-                    .render(&settings, cx),
+                    .render(&style, cx),
                     Some(PreparedSettingsPage::ThemePreview(preview)) => {
                         appearance.section(section, appearance.settings, Some(preview), cx)
                     }

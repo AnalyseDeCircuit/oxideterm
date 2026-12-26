@@ -396,8 +396,8 @@ pub fn persisted_settings_input_value(
     Some(value)
 }
 
-pub fn apply_persisted_settings_input_draft(
-    settings: &mut PersistedSettings,
+pub fn apply_background_input_draft(
+    style: &mut oxideterm_settings::BackgroundStyle,
     input: SettingsInput,
     draft: &str,
 ) -> SettingsInputDraftApply {
@@ -414,20 +414,13 @@ pub fn apply_persisted_settings_input_draft(
                 };
                 Some(color)
             };
-            let effect = settings
-                .terminal
-                .background_effect
-                .get_or_insert_with(Default::default);
+            let effect = style.effect.get_or_insert_with(Default::default);
             if let Some(color) = color {
                 let colors = effect.colors.get_or_insert([0x6fa8dc, 0x75c9bb]);
                 colors[index] = color;
             } else {
                 effect.colors = None;
             }
-            SettingsInputDraftApply::Applied
-        }
-        SettingsInput::TerminalCustomFontFamily => {
-            settings.terminal.custom_font_family = draft.trim().to_string();
             SettingsInputDraftApply::Applied
         }
         SettingsInput::BackgroundMaxWidth
@@ -451,19 +444,35 @@ pub fn apply_persisted_settings_input_draft(
                 Some(value)
             };
             match input {
-                SettingsInput::BackgroundMaxWidth => settings.terminal.background_max_width = value,
-                SettingsInput::BackgroundMaxHeight => {
-                    settings.terminal.background_max_height = value
-                }
+                SettingsInput::BackgroundMaxWidth => style.max_width = value,
+                SettingsInput::BackgroundMaxHeight => style.max_height = value,
                 SettingsInput::BackgroundEffectMaxFps => {
-                    settings
-                        .terminal
-                        .background_effect
-                        .get_or_insert_with(Default::default)
-                        .max_fps = value;
+                    style.effect.get_or_insert_with(Default::default).max_fps = value;
                 }
-                _ => settings.terminal.background_max_fps = value,
+                _ => style.max_fps = value,
             }
+            SettingsInputDraftApply::Applied
+        }
+        _ => SettingsInputDraftApply::Unhandled,
+    }
+}
+
+pub fn apply_persisted_settings_input_draft(
+    settings: &mut PersistedSettings,
+    input: SettingsInput,
+    draft: &str,
+) -> SettingsInputDraftApply {
+    match input {
+        input if input.is_background() => {
+            let mut style = settings.terminal.background_style();
+            let result = apply_background_input_draft(&mut style, input, draft);
+            if matches!(result, SettingsInputDraftApply::Applied) {
+                settings.terminal.apply_background_style(style);
+            }
+            result
+        }
+        SettingsInput::TerminalCustomFontFamily => {
+            settings.terminal.custom_font_family = draft.trim().to_string();
             SettingsInputDraftApply::Applied
         }
         SettingsInput::TerminalCjkFontFamily => {

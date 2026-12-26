@@ -10,9 +10,7 @@ use oxideterm_gpui_ui::{
     select::SelectAnchorId,
     switch::switch,
 };
-use oxideterm_settings::{
-    BackgroundAlignment, BackgroundScope, BackgroundStyle, PersistedSettings,
-};
+use oxideterm_settings::{BackgroundAlignment, BackgroundScope, BackgroundStyle};
 use oxideterm_theme::ThemeTokens;
 use std::{
     ops::Deref,
@@ -92,10 +90,9 @@ impl BackgroundPage<'_> {
             cx.stop_propagation();
         }
     }
-    pub fn render(mut self, settings: &PersistedSettings, cx: &App) -> AnyElement {
-        let terminal = &settings.terminal;
-        let has_image = terminal.background_image.is_some();
-        let has_background = has_image || terminal.background_effect.is_some();
+    pub fn render(mut self, style: &BackgroundStyle, cx: &App) -> AnyElement {
+        let has_image = style.image.is_some();
+        let has_background = has_image || style.effect.is_some();
         let animated_media = self.animated_media;
         let core = self.appearance.core();
         let mut primary_rows = Vec::new();
@@ -105,7 +102,7 @@ impl BackgroundPage<'_> {
                     .state
                     .read(cx)
                     .background_blur_preview(self.appearance.edit_scheme)
-                    .unwrap_or(terminal.background_blur);
+                    .unwrap_or(style.blur);
                 primary_rows.push(self.appearance_row(
                     "settings_view.terminal.bg_blur",
                     "",
@@ -120,8 +117,8 @@ impl BackgroundPage<'_> {
                     ),
                 ));
             }
-            let surface_opacity = terminal
-                .background_surface_opacity
+            let surface_opacity = style
+                .surface_opacity
                 .unwrap_or(self.tokens.metrics.sidebar_vibrancy_alpha);
             primary_rows.extend([
                 self.appearance_row(
@@ -145,52 +142,49 @@ impl BackgroundPage<'_> {
                         SelectAnchorId::SettingsBackgroundReadability,
                         0.0,
                         100.0,
-                        terminal.background_readability * 100.0,
+                        style.readability * 100.0,
                         "%",
                         cx,
                     ),
                 ),
             ]);
         }
-        let enabled = terminal.background_enabled;
+        let enabled = style.enabled;
         let mut rows = core.background_rows(
-            settings,
+            enabled,
+            style.opacity,
             BackgroundControls {
                 preview: self.preview.take(),
-                gallery: self.appearance_background_image_slot(settings, cx),
+                gallery: self.appearance_background_image_slot(style, cx),
                 error: None,
                 has_background,
                 has_image,
                 image_controls: primary_rows,
-                scope: has_background.then(|| {
-                    self.appearance_background_scope_control(terminal.background_scope, cx)
+                scope: has_background
+                    .then(|| self.appearance_background_scope_control(style.scope, cx)),
+                tabs: (has_background && style.scope == BackgroundScope::Content).then(|| {
+                    core.background_tabs(
+                        &style.enabled_tabs,
+                        |_| true,
+                        |button, key, _| {
+                            let key = key.to_string();
+                            button
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    self.edit(move |style| {
+                                        if let Some(index) =
+                                            style.enabled_tabs.iter().position(|tab| tab == &key)
+                                        {
+                                            style.enabled_tabs.remove(index);
+                                        } else {
+                                            style.enabled_tabs.push(key.clone());
+                                        }
+                                    }),
+                                )
+                                .into_any_element()
+                        },
+                    )
                 }),
-                tabs: (has_background && terminal.background_scope == BackgroundScope::Content)
-                    .then(|| {
-                        core.background_tabs(
-                            settings,
-                            |_| true,
-                            |button, key, _| {
-                                let key = key.to_string();
-                                button
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        self.edit(move |style| {
-                                            if let Some(index) = style
-                                                .enabled_tabs
-                                                .iter()
-                                                .position(|tab| tab == &key)
-                                            {
-                                                style.enabled_tabs.remove(index);
-                                            } else {
-                                                style.enabled_tabs.push(key.clone());
-                                            }
-                                        }),
-                                    )
-                                    .into_any_element()
-                            },
-                        )
-                    }),
             },
             self.edit(move |style| style.enabled = !enabled),
             cx,
@@ -206,7 +200,7 @@ impl BackgroundPage<'_> {
             rows.push(self.appearance_collapsible_subsection_header(
                 "appearance-bg-layout-toggle",
                 "settings_view.terminal.bg_layout_and_performance",
-                Some(background_fit_label(terminal.background_fit, &self.i18n)),
+                Some(background_fit_label(style.fit, &self.i18n)),
                 layout_expanded,
                 {
                     let state = self.state.downgrade();
@@ -227,31 +221,31 @@ impl BackgroundPage<'_> {
                         "",
                         self.appearance_select_control(
                             SettingsSelect::AppearanceBackgroundFit,
-                            background_fit_label(terminal.background_fit, &self.i18n),
+                            background_fit_label(style.fit, &self.i18n),
                             self.tokens.metrics.settings_appearance_fit_select_width,
                             cx,
                         ),
                     ),
-                    self.appearance_background_alignment_control(terminal.background_alignment, cx),
+                    self.appearance_background_alignment_control(style.alignment, cx),
                 ];
                 for (input, key, hint, value) in [
                     (
                         SettingsInput::BackgroundMaxWidth,
                         "bg_max_width",
                         "bg_dimensions_hint",
-                        terminal.background_max_width,
+                        style.max_width,
                     ),
                     (
                         SettingsInput::BackgroundMaxHeight,
                         "bg_max_height",
                         "bg_dimensions_hint",
-                        terminal.background_max_height,
+                        style.max_height,
                     ),
                     (
                         SettingsInput::BackgroundMaxFps,
                         "bg_max_fps",
                         "bg_media_fps_hint",
-                        terminal.background_max_fps,
+                        style.max_fps,
                     ),
                 ]
                 .into_iter()
@@ -306,10 +300,7 @@ impl BackgroundPage<'_> {
                 "settings_view.terminal.bg_source_caustics",
             ),
         ];
-        let active_effect_kind = terminal
-            .background_effect
-            .as_ref()
-            .map(|effect| effect.kind);
+        let active_effect_kind = style.effect.as_ref().map(|effect| effect.kind);
         let active_effect_key = BACKGROUND_EFFECT_OPTIONS
             .iter()
             .find(|(kind, _)| *kind == active_effect_kind)
@@ -319,7 +310,7 @@ impl BackgroundPage<'_> {
             .state
             .read(cx)
             .background_effects_expanded
-            .unwrap_or(terminal.background_effect.is_some());
+            .unwrap_or(style.effect.is_some());
         rows.push(self.appearance_collapsible_subsection_header(
             "appearance-bg-effects-toggle",
             "settings_view.terminal.bg_effects",
@@ -361,13 +352,13 @@ impl BackgroundPage<'_> {
                     }))
                     .into_any_element(),
             );
-            if let Some(effect) = &terminal.background_effect {
+            if let Some(effect) = &style.effect {
                 rows.extend(self.appearance_background_effect_rows(effect, cx));
             }
         }
         if has_background {
             rows.push(self.card_separator());
-            rows.extend(self.appearance_background_interaction_rows(settings, animated_media, cx));
+            rows.extend(self.appearance_background_interaction_rows(style, animated_media, cx));
         }
         core.background_card(rows)
     }
@@ -583,14 +574,11 @@ impl BackgroundPage<'_> {
 
     fn appearance_background_interaction_rows(
         &self,
-        settings: &PersistedSettings,
+        style: &BackgroundStyle,
         animated: bool,
         cx: &App,
     ) -> Vec<AnyElement> {
-        let terminal = &settings.terminal;
-        let has_active_interaction = terminal.background_parallax
-            || terminal.background_camera.is_some()
-            || terminal.background_day_cycle;
+        let has_active_interaction = style.parallax || style.camera.is_some() || style.day_cycle;
         let expanded = self
             .state
             .read(cx)
@@ -622,9 +610,9 @@ impl BackgroundPage<'_> {
             (
                 1,
                 "bg_parallax",
-                terminal.background_parallax,
-                (terminal.background_image.is_some() && !animated)
-                    || terminal.background_effect.as_ref().is_some_and(|effect| {
+                style.parallax,
+                (style.image.is_some() && !animated)
+                    || style.effect.as_ref().is_some_and(|effect| {
                         matches!(
                             effect.kind,
                             oxideterm_settings::GeneratedBackgroundKind::Particles
@@ -635,22 +623,22 @@ impl BackgroundPage<'_> {
             (
                 3,
                 "bg_camera",
-                terminal.background_camera.is_some(),
-                terminal.background_image.is_some() && !animated,
+                style.camera.is_some(),
+                style.image.is_some() && !animated,
             ),
             (
                 0,
                 "bg_pause_input",
-                terminal.background_pause_on_input,
+                style.pause_on_input,
                 animated
-                    || terminal.background_parallax
-                    || terminal.background_camera.is_some()
-                    || terminal
-                        .background_effect
+                    || style.parallax
+                    || style.camera.is_some()
+                    || style
+                        .effect
                         .as_ref()
                         .is_some_and(|effect| effect.has_motion()),
             ),
-            (2, "bg_day_cycle", terminal.background_day_cycle, true),
+            (2, "bg_day_cycle", style.day_cycle, true),
         ] {
             if !visible {
                 continue;
@@ -673,7 +661,7 @@ impl BackgroundPage<'_> {
                 ),
             );
             if index == 3
-                && let Some(camera) = terminal.background_camera
+                && let Some(camera) = style.camera
             {
                 use oxideterm_settings::BackgroundCameraMotion;
                 rows.push(
@@ -780,11 +768,7 @@ impl BackgroundPage<'_> {
                 .into_any_element(),
         )
     }
-    fn appearance_background_image_slot(
-        &self,
-        settings: &PersistedSettings,
-        cx: &App,
-    ) -> AnyElement {
+    fn appearance_background_image_slot(&self, style: &BackgroundStyle, cx: &App) -> AnyElement {
         let entity = self.state.read(cx);
         let background_images = entity.background_images_snapshot();
         let image_count = background_images.len();
@@ -835,11 +819,11 @@ impl BackgroundPage<'_> {
             &self.tokens,
             title,
             actions,
-            self.background_image_slot_content(settings, cx),
+            self.background_image_slot_content(style, cx),
         )
     }
 
-    fn background_image_slot_content(&self, settings: &PersistedSettings, cx: &App) -> AnyElement {
+    fn background_image_slot_content(&self, style: &BackgroundStyle, cx: &App) -> AnyElement {
         let entity = self.state.read(cx);
         let background_images = entity.background_images_snapshot();
         if background_images.is_empty() {
@@ -864,7 +848,7 @@ impl BackgroundPage<'_> {
             BackgroundGalleryFilter::All
         };
 
-        let current = settings.terminal.background_image.as_deref();
+        let current = style.image.as_deref();
         let visible_paths: Vec<&str> = if is_expanded {
             background_images
                 .iter()

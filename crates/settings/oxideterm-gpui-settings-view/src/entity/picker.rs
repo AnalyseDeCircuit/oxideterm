@@ -268,10 +268,7 @@ impl SettingsWorkspaceEntity {
     ) {
         use crate::background_page::BackgroundGalleryEdit::*;
         let path = settings_path.to_owned();
-        let current = self
-            .background_settings_for_controls(settings)
-            .terminal
-            .background_image;
+        let current = self.background_settings_for_controls(settings).image;
         let scheme = self.editing_scheme();
         match operation {
             Pick => {

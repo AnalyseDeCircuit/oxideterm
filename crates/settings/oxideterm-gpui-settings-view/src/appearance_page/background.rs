@@ -40,7 +40,8 @@ pub(crate) struct BackgroundControls {
 impl CoreAppearancePage<'_> {
     pub(crate) fn background_rows(
         &self,
-        settings: &PersistedSettings,
+        enabled: bool,
+        opacity: f64,
         controls: BackgroundControls,
         toggle: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
         cx: &App,
@@ -55,7 +56,6 @@ impl CoreAppearancePage<'_> {
             scope,
             tabs,
         } = controls;
-        let terminal = &settings.terminal;
         let mut rows = Vec::new();
         if self.desktop {
             rows.push(self.appearance_scheme_control("background-scheme", false, cx));
@@ -64,7 +64,6 @@ impl CoreAppearancePage<'_> {
             rows.push(preview);
         }
         if has_background {
-            let enabled = terminal.background_enabled;
             rows.push(
                 self.appearance_row(
                     "settings_view.terminal.bg_enabled",
@@ -91,7 +90,7 @@ impl CoreAppearancePage<'_> {
                         SelectAnchorId::SettingsAppearanceBackgroundOpacitySlider,
                         (MIN_TERMINAL_BACKGROUND_OPACITY * SETTINGS_PERCENT_SCALE) as f32,
                         (MAX_TERMINAL_BACKGROUND_OPACITY * SETTINGS_PERCENT_SCALE) as f32,
-                        (terminal.background_opacity * SETTINGS_PERCENT_SCALE).round() as f32,
+                        (opacity * SETTINGS_PERCENT_SCALE).round() as f32,
                         "%",
                         cx,
                     ),
@@ -201,7 +200,7 @@ impl CoreAppearancePage<'_> {
 
     pub(crate) fn background_tabs(
         &self,
-        settings: &PersistedSettings,
+        enabled_tabs: &[String],
         supports: fn(&str) -> bool,
         bind: impl Fn(Div, &'static str, &'static str) -> AnyElement,
     ) -> AnyElement {
@@ -210,11 +209,7 @@ impl CoreAppearancePage<'_> {
             if !supports(key) {
                 continue;
             }
-            let enabled = settings
-                .terminal
-                .background_enabled_tabs
-                .iter()
-                .any(|tab| tab == key);
+            let enabled = enabled_tabs.iter().any(|tab| tab == key);
             pills.push(bind(
                 self.background_tab_pill(
                     label_key,

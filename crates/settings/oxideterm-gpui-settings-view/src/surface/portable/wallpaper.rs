@@ -160,28 +160,33 @@ pub(super) fn card(
         )
     });
     let tabs = (has_image && terminal.background_scope == BackgroundScope::Content).then(|| {
-        page.background_tabs(&state.settings, sources.supports_tab, |pill, key, label| {
-            let owner = owner.downgrade();
-            pill.id((gpui::ElementId::from("browser-wallpaper-tab"), key))
-                .role(gpui::Role::Button)
-                .aria_label(state.i18n.t(label))
-                .on_click(move |_, _, cx| {
-                    let _ = owner.update(cx, |s, cx| {
-                        let tabs = &mut s.settings.terminal.background_enabled_tabs;
-                        if let Some(i) = tabs.iter().position(|t| t == key) {
-                            tabs.remove(i);
-                        } else {
-                            tabs.push(key.to_owned());
-                        }
-                        s.changed(cx);
-                    });
-                })
-                .into_any_element()
-        })
+        page.background_tabs(
+            &terminal.background_enabled_tabs,
+            sources.supports_tab,
+            |pill, key, label| {
+                let owner = owner.downgrade();
+                pill.id((gpui::ElementId::from("browser-wallpaper-tab"), key))
+                    .role(gpui::Role::Button)
+                    .aria_label(state.i18n.t(label))
+                    .on_click(move |_, _, cx| {
+                        let _ = owner.update(cx, |s, cx| {
+                            let tabs = &mut s.settings.terminal.background_enabled_tabs;
+                            if let Some(i) = tabs.iter().position(|t| t == key) {
+                                tabs.remove(i);
+                            } else {
+                                tabs.push(key.to_owned());
+                            }
+                            s.changed(cx);
+                        });
+                    })
+                    .into_any_element()
+            },
+        )
     });
     let toggle = owner.downgrade();
     let rows = page.background_rows(
-        &state.settings,
+        terminal.background_enabled,
+        terminal.background_opacity,
         BackgroundControls {
             preview: None,
             gallery,

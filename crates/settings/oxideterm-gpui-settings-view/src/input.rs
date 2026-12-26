@@ -117,7 +117,7 @@ impl SettingsWorkspaceEntity {
     pub fn background_settings_for_controls(
         &self,
         persisted: &PersistedSettings,
-    ) -> PersistedSettings {
+    ) -> BackgroundStyle {
         draft::background_settings_for_controls(
             persisted,
             self.theme_editor(),

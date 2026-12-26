@@ -23,13 +23,13 @@ pub struct AppearancePreview<'a> {
 }
 
 impl AppearancePreview<'_> {
-    pub fn render(
+    pub(crate) fn prepare(
         &self,
         settings: &PersistedSettings,
         preview: Entity<BackgroundPreview>,
         show_hint: bool,
-        cx: &mut App,
-    ) -> AnyElement {
+        cx: &App,
+    ) -> (AnyElement, Option<BackgroundPreferences>) {
         let preview_target = self
             .open_settings_select
             .and_then(SettingsSelect::theme_target);
@@ -77,8 +77,7 @@ impl AppearancePreview<'_> {
             None
         };
         let has_background = background.is_some();
-        preview.update(cx, |preview, cx| preview.set_preferences(background, cx));
-        div()
+        let element = div()
             .id(("appearance-preview", preview.entity_id()))
             .flex()
             .flex_col()
@@ -113,7 +112,8 @@ impl AppearancePreview<'_> {
                         .child(self.i18n.t("settings_view.appearance.theme_preview_hint")),
                 )
             })
-            .into_any_element()
+            .into_any_element();
+        (element, background)
     }
 
     pub fn render_editor(
@@ -154,6 +154,33 @@ impl AppearancePreview<'_> {
 
     fn daylight_controls(&self, preview: Entity<BackgroundPreview>, cx: &App) -> AnyElement {
         let selected = preview.read(cx).preview_hour();
+        let switcher = oxideterm_gpui_ui::tabs::tabs_list(&self.tokens).children(
+            [
+                (None, "bg_auto"),
+                (Some(6.0), "bg_morning"),
+                (Some(12.0), "bg_afternoon"),
+                (Some(18.0), "bg_evening"),
+                (Some(0.0), "bg_night"),
+            ]
+            .into_iter()
+            .map(|(hour, key)| {
+                let preview = preview.clone();
+                let settings = self.state.downgrade();
+                oxideterm_gpui_ui::tabs::tabs_trigger(
+                    &self.tokens,
+                    self.i18n.t(&format!("settings_view.terminal.{key}")),
+                    selected == hour,
+                )
+                .px(px(10.0))
+                .py(px(3.0))
+                .text_size(px(self.tokens.metrics.ui_text_xs))
+                .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
+                    preview.update(cx, |preview, cx| preview.set_preview_hour(hour, cx));
+                    let _ = settings.update(cx, |_, cx| cx.notify());
+                    cx.stop_propagation();
+                })
+            }),
+        );
         div()
             .flex()
             .flex_wrap()
@@ -165,33 +192,7 @@ impl AppearancePreview<'_> {
                     .text_color(rgb(self.tokens.ui.text_muted))
                     .child(self.i18n.t("settings_view.terminal.bg_time_preview")),
             )
-            .children(
-                [
-                    (None, "bg_auto"),
-                    (Some(6.0), "bg_morning"),
-                    (Some(12.0), "bg_afternoon"),
-                    (Some(18.0), "bg_evening"),
-                    (Some(0.0), "bg_night"),
-                ]
-                .into_iter()
-                .map(|(hour, key)| {
-                    let preview = preview.clone();
-                    crate::background_page::appearance_option_pill(
-                        &self.tokens,
-                        self.i18n.t(&format!("settings_view.terminal.{key}")),
-                        selected == hour,
-                        {
-                            let settings = self.state.downgrade();
-                            move |_, _, cx| {
-                                preview
-                                    .update(cx, |preview, cx| preview.set_preview_hour(hour, cx));
-                                let _ = settings.update(cx, |_, cx| cx.notify());
-                                cx.stop_propagation();
-                            }
-                        },
-                    )
-                }),
-            )
+            .child(switcher)
             .into_any_element()
     }
 }
