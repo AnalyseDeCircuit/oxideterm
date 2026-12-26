@@ -9482,11 +9482,13 @@ name = "oxideterm-terminal-semantic"
 version = "0.1.0"
 dependencies = [
  "criterion 0.5.1",
+ "oxideterm-editor-core",
  "oxideterm-editor-syntax",
  "regex",
  "roxmltree 0.20.0",
  "serde",
  "serde_json",
+ "zeroize",
 ]
 
 [[package]]

@@ -912,6 +912,15 @@ impl<H: 'static> TerminalElement<H> {
                 layout
             } else {
                 // Classification is only needed when the visible layout cannot be reused.
+                let active = semantic_role == Some(SemanticLineRole::Command)
+                    && (logical_line
+                        .context
+                        .as_ref()
+                        .is_some_and(|c| c.active_input)
+                        || self.snapshot.lines[logical_line.range.clone()]
+                            .iter()
+                            .any(|row| row.active_input));
+                let mut syntax = active.then(|| std::mem::take(&mut cache.command_syntax));
                 let spans = logical_line.context.as_deref()
                     .filter(|_| self.semantic_coloring)
                     .map(|context| {
@@ -919,20 +928,34 @@ impl<H: 'static> TerminalElement<H> {
                         cache.semantic_spans_for(
                             (context.signature, role, self.semantic_classification_signature),
                             || {
+                                if let Some(parser) = syntax.as_mut() {
+                                    return oxideterm_terminal_semantic::classify_with_session(
+                                        &context.text, role, self.semantic_scheme(), self.semantic_shell, parser
+                                    );
+                                }
                                 oxideterm_terminal_semantic::classify_line_with_compiled_scheme_and_shell(
                                     &context.text, role, self.semantic_scheme(), self.semantic_shell,
                                 )
                             },
                         )
                     });
-                cache.get_or_insert_highlight_with(key, self.performance_metrics_enabled, || {
-                    self.highlight_layout_for_rows_with_spans(
-                        logical_line,
-                        logical_line.range.start,
-                        semantic_role,
-                        spans.as_deref().map(Vec::as_slice),
-                    )
-                })
+                let result = cache.get_or_insert_highlight_with(
+                    key,
+                    self.performance_metrics_enabled,
+                    || {
+                        self.highlight_layout_for_rows_with_spans(
+                            logical_line,
+                            logical_line.range.start,
+                            semantic_role,
+                            spans.as_deref().map(Vec::as_slice),
+                            syntax.as_mut(),
+                        )
+                    },
+                );
+                if let Some(parser) = syntax {
+                    cache.command_syntax = parser;
+                }
+                result
             };
             append_relative_highlight_layout(
                 logical_line.range.start,
@@ -957,6 +980,7 @@ impl<H: 'static> TerminalElement<H> {
                 0,
                 roles.get(&logical_line.range).copied(),
                 None,
+                None,
             );
             layout.backgrounds.append(&mut line_layout.backgrounds);
             layout.underlines.append(&mut line_layout.underlines);
@@ -979,6 +1003,7 @@ impl<H: 'static> TerminalElement<H> {
         origin: usize,
         role: Option<SemanticLineRole>,
         spans: Option<&[oxideterm_terminal_semantic::SemanticSpan]>,
+        syntax: Option<&mut oxideterm_terminal_semantic::CommandSyntax>,
     ) -> TerminalHighlightLayout {
         let (ui_error, ui_warning) = self.highlight_ui_colors();
         let transient = self
@@ -1017,6 +1042,21 @@ impl<H: 'static> TerminalElement<H> {
                 .map_or(self.theme.tokens.terminal, |transition| {
                     transition.target_terminal
                 });
+            let fallback = if spans.is_none()
+                && let Some(parser) = syntax
+                && let Some(visible) = visible.as_ref()
+            {
+                Some(oxideterm_terminal_semantic::classify_with_session(
+                    &visible.text,
+                    SemanticLineRole::Command,
+                    self.semantic_scheme(),
+                    self.semantic_shell,
+                    parser,
+                ))
+            } else {
+                None
+            };
+            let spans = spans.or(fallback.as_deref());
             append_terminal_semantics_with_palette(
                 &self.snapshot,
                 role.unwrap_or(SemanticLineRole::Unknown),

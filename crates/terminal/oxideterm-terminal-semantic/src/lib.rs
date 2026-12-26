@@ -31,8 +31,8 @@ mod types;
 mod tests;
 
 pub use classifier::{
-    classify_line, classify_line_with_compiled_scheme,
-    classify_line_with_compiled_scheme_and_shell, classify_line_with_scheme,
+    CommandSyntax, classify_line, classify_line_with_compiled_scheme,
+    classify_line_with_compiled_scheme_and_shell, classify_line_with_scheme, classify_with_session,
     semantic_line_emphasis, semantic_output_role_for_command,
 };
 pub use document::{

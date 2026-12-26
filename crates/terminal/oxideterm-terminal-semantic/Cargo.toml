@@ -9,9 +9,11 @@ version = "0.1.0"
 [features]
 default = []
 bench = []
-shell-syntax = ["dep:oxideterm-editor-syntax"]
+shell-syntax = ["dep:oxideterm-editor-syntax","dep:oxideterm-editor-core","dep:zeroize"]
 
 [dependencies]
+oxideterm-editor-core = { workspace = true, optional = true }
+zeroize = { workspace = true, optional = true }
 oxideterm-editor-syntax = { workspace = true, optional = true }
 regex.workspace = true
 roxmltree = "0.20"

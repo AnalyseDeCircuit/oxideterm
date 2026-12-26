@@ -57,6 +57,12 @@ fn default_rule_enabled() -> bool {
 }
 
 pub fn validate_scheme_document(document: &SemanticSchemeDocument) -> Result<(), String> {
+    validated_patterns(document).map(drop)
+}
+pub(crate) fn validated_patterns(
+    document: &SemanticSchemeDocument,
+) -> Result<std::collections::HashMap<&str, Regex>, String> {
+    let mut patterns = std::collections::HashMap::new();
     if document.version != SEMANTIC_SCHEME_FORMAT_VERSION {
         return Err(format!(
             "Unsupported semantic scheme version: {}",
@@ -83,8 +89,13 @@ pub fn validate_scheme_document(document: &SemanticSchemeDocument) -> Result<(),
         if rule.pattern.is_empty() || rule.pattern.chars().count() > MAX_SEMANTIC_PATTERN_LENGTH {
             return Err(format!("Invalid pattern length for rule: {}", rule.id));
         }
-        let regex = Regex::new(&rule.pattern)
-            .map_err(|error| format!("Invalid regex for rule {}: {error}", rule.id))?;
+        let regex = match patterns.entry(rule.pattern.as_str()) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => entry.insert(
+                Regex::new(&rule.pattern)
+                    .map_err(|error| format!("Invalid regex for rule {}: {error}", rule.id))?,
+            ),
+        };
         if regex.is_match("") {
             return Err(format!("Rule {} may not match empty text", rule.id));
         }
@@ -98,7 +109,7 @@ pub fn validate_scheme_document(document: &SemanticSchemeDocument) -> Result<(),
             return Err(format!("Invalid semantic color: {color}"));
         }
     }
-    Ok(())
+    Ok(patterns)
 }
 
 pub fn import_scheme_document(json: &str) -> Result<SemanticSchemeDocument, String> {

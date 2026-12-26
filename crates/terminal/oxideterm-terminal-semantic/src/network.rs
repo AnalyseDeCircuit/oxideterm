@@ -24,16 +24,12 @@ pub(crate) fn line_candidates(
         SemanticLineRole::IpOutput => {
             push_interface_heading(text, &allows_class, &mut candidates);
             push_keywords_and_states(text, role, &allows_class, &mut candidates);
-            push_addresses(text, &allows_class, &mut candidates);
         }
         SemanticLineRole::SocketOutput => {
             push_keywords_and_states(text, role, &allows_class, &mut candidates);
-            push_addresses(text, &allows_class, &mut candidates);
         }
         SemanticLineRole::PingOutput => {
             push_keywords_and_states(text, role, &allows_class, &mut candidates);
-            push_addresses(text, &allows_class, &mut candidates);
-            push_ping_assignments(text, &allows_class, &mut candidates);
             push_packet_loss(text, &allows_class, &mut candidates);
         }
         _ => {}
@@ -86,17 +82,28 @@ fn push_keywords_and_states(
     candidates: &mut Vec<Candidate>,
 ) {
     let mut previous_keyword = None;
-    let socket_state_column = if ranges(text).next().is_some_and(|range| {
-        matches!(
-            &text[range],
-            "tcp" | "udp" | "u_str" | "u_dgr" | "raw" | "nl"
-        )
-    }) {
-        1
-    } else {
-        0
-    };
+    let mut socket_state_column = 0;
     for (column, range) in ranges(text).enumerate() {
+        if column == 0
+            && matches!(
+                &text[range.clone()],
+                "tcp" | "udp" | "u_str" | "u_dgr" | "raw" | "nl"
+            )
+        {
+            socket_state_column = 1;
+        }
+        if allows_class(SemanticClass::Address)
+            && let Some(addr) = network_address_range(text, range.clone())
+        {
+            candidates.push(Candidate::new(
+                addr,
+                SemanticClass::Address,
+                NETWORK_FIELD_PRIORITY,
+            ));
+        }
+        if role == SemanticLineRole::PingOutput {
+            push_ping_assignment(text, range.clone(), allows_class, candidates);
+        }
         let Some(token) = text_at(text, &range) else {
             continue;
         };
@@ -142,62 +149,41 @@ fn push_keywords_and_states(
     }
 }
 
-fn push_addresses(
+fn push_ping_assignment(
     text: &str,
+    range: Range<usize>,
     allows_class: &impl Fn(SemanticClass) -> bool,
     candidates: &mut Vec<Candidate>,
 ) {
-    if !allows_class(SemanticClass::Address) {
+    let Some(token) = text_at(text, &range) else {
+        return;
+    };
+    let Some((key, value)) = token.split_once('=') else {
+        return;
+    };
+    if !matches!(key, "icmp_seq" | "ttl" | "time") {
         return;
     }
-    for range in ranges(text) {
-        let Some(address) = network_address_range(text, range) else {
-            continue;
-        };
+    if allows_class(SemanticClass::Variable) {
         candidates.push(Candidate::new(
-            address,
-            SemanticClass::Address,
+            range.start..range.start + key.len(),
+            SemanticClass::Variable,
             NETWORK_FIELD_PRIORITY,
         ));
     }
-}
-
-fn push_ping_assignments(
-    text: &str,
-    allows_class: &impl Fn(SemanticClass) -> bool,
-    candidates: &mut Vec<Candidate>,
-) {
-    for range in ranges(text) {
-        let Some(token) = text_at(text, &range) else {
-            continue;
-        };
-        let Some((key, value)) = token.split_once('=') else {
-            continue;
-        };
-        if !matches!(key, "icmp_seq" | "ttl" | "time") {
-            continue;
-        }
-        if allows_class(SemanticClass::Variable) {
-            candidates.push(Candidate::new(
-                range.start..range.start + key.len(),
-                SemanticClass::Variable,
-                NETWORK_FIELD_PRIORITY,
-            ));
-        }
-        let value = value.trim_end_matches([',', ':']);
-        if !value.is_empty()
-            && value
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || byte == b'.')
-            && allows_class(SemanticClass::Number)
-        {
-            let value_start = range.start + key.len() + 1;
-            candidates.push(Candidate::new(
-                value_start..value_start + value.len(),
-                SemanticClass::Number,
-                NETWORK_FIELD_PRIORITY,
-            ));
-        }
+    let value = value.trim_end_matches([',', ':']);
+    if !value.is_empty()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'.')
+        && allows_class(SemanticClass::Number)
+    {
+        let value_start = range.start + key.len() + 1;
+        candidates.push(Candidate::new(
+            value_start..value_start + value.len(),
+            SemanticClass::Number,
+            NETWORK_FIELD_PRIORITY,
+        ));
     }
 }
 

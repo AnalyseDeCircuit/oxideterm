@@ -24,21 +24,34 @@ pub(crate) fn line_candidates(
         return Vec::new();
     }
     let mut candidates = Vec::new();
-    let bytes = text.as_bytes();
-    let has_colon = bytes.contains(&b':');
-    let has_equals = bytes.contains(&b'=');
-
-    if text.contains("HTTP/") || has_equals || has_colon {
+    let mut colon = false;
+    let mut quotes = false;
+    let mut http = false;
+    let mut status = false;
+    for (i, &byte) in text.as_bytes().iter().enumerate() {
+        match byte {
+            b':' => colon = true,
+            b'"' => quotes = true,
+            b'H' if !http => http = text.as_bytes()[i..].starts_with(b"HTTP/"),
+            b's' if !status => status = text.as_bytes()[i..].starts_with(b"status"),
+            _ => {}
+        }
+    }
+    if http {
         push_http_candidates(text, &allows_class, &mut candidates);
     }
-    if has_colon {
-        push_json_key_candidates(text, &allows_class, &mut candidates);
+    if status {
+        push_http_kv_status_candidates(text, &allows_class, &mut candidates);
+    }
+    if colon {
+        if quotes {
+            push_json_key_candidates(text, &allows_class, &mut candidates);
+        }
         if matches!(role, SemanticLineRole::Output | SemanticLineRole::Unknown) {
             push_yaml_key_candidates(text, &allows_class, &mut candidates);
         }
     }
-    // Python frame lines (`File "...", line 42, in fn`) have no colon, so check before gating on `:`.
-    if has_colon || text.contains("File \"") {
+    if colon || (quotes && text.trim_start().starts_with("File \"")) {
         push_stack_trace_candidates(text, &allows_class, &mut candidates);
     }
     candidates
@@ -84,9 +97,6 @@ fn push_http_candidates(
             candidates.push(Candidate::new(status_range, status_class, HTTP_PRIORITY));
         }
     }
-
-    // Structured log fields such as `status=502` or `status_code=404`.
-    push_http_kv_status_candidates(text, allows_class, candidates);
 }
 
 fn scan_http_version_end(text: &str, http_start: usize) -> usize {
@@ -148,39 +158,36 @@ fn push_http_kv_status_candidates(
     candidates: &mut Vec<Candidate>,
 ) {
     let bytes = text.as_bytes();
-    for key in ["status_code", "http_status", "status"] {
-        let mut search_from = 0;
-        while let Some(rel) = text[search_from..].find(key) {
-            let start = search_from + rel;
-            let after_key = start + key.len();
-            search_from = after_key;
-            if start > 0 && is_ident_byte(bytes[start - 1]) {
-                continue;
-            }
-            if after_key >= bytes.len() {
-                continue;
-            }
-            let sep = bytes[after_key];
-            if sep != b'=' && sep != b':' {
-                continue;
-            }
-            // For `"status": 200`, require opening quote before key so prose like `status: 200` still works.
-            let mut val_start = after_key + 1;
-            if sep == b':' && start > 0 && bytes[start - 1] == b'"' {
-                continue;
-            }
-            while val_start < bytes.len() && bytes[val_start] == b' ' {
-                val_start += 1;
-            }
-            if let Some((status_range, status_class)) = parse_http_status_token(text, val_start)
-                && allows_class(status_class)
-            {
-                candidates.push(Candidate::new(
-                    status_range,
-                    status_class,
-                    HTTP_KV_STATUS_PRIORITY,
-                ));
-            }
+    for (pos, _) in text.match_indices("status") {
+        let start = if text[..pos].ends_with("http_") {
+            pos - 5
+        } else {
+            pos
+        };
+        if start > 0 && is_ident_byte(bytes[start - 1]) {
+            continue;
+        }
+        let after_key = pos
+            + if text[pos..].starts_with("status_code") {
+                11
+            } else {
+                6
+            };
+        if !matches!(bytes.get(after_key), Some(b'=' | b':')) {
+            continue;
+        }
+        let mut val_start = after_key + 1;
+        while bytes.get(val_start).is_some_and(u8::is_ascii_whitespace) {
+            val_start += 1;
+        }
+        if let Some((status_range, status_class)) = parse_http_status_token(text, val_start)
+            && allows_class(status_class)
+        {
+            candidates.push(Candidate::new(
+                status_range,
+                status_class,
+                HTTP_KV_STATUS_PRIORITY,
+            ));
         }
     }
 }
@@ -223,9 +230,6 @@ fn push_json_key_candidates(
     candidates: &mut Vec<Candidate>,
 ) {
     let bytes = text.as_bytes();
-    if !bytes.contains(&b'"') {
-        return;
-    }
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] != b'"' {
@@ -258,7 +262,7 @@ fn push_json_key_candidates(
         i = quote_end;
 
         let mut colon = quote_end;
-        while colon < bytes.len() && bytes[colon] == b' ' {
+        while colon < bytes.len() && bytes[colon].is_ascii_whitespace() {
             colon += 1;
         }
         if colon >= bytes.len() || bytes[colon] != b':' {
@@ -267,6 +271,20 @@ fn push_json_key_candidates(
         let key_len = quote_end - quote_start;
         if key_len <= 2 || !has_json_key_prefix(bytes, quote_start) {
             continue;
+        }
+        if matches!(
+            &text[quote_start + 1..quote_end - 1],
+            "status" | "status_code" | "http_status"
+        ) {
+            let mut value = colon + 1;
+            while bytes.get(value).is_some_and(u8::is_ascii_whitespace) {
+                value += 1;
+            }
+            if let Some((range, class)) = parse_http_status_token(text, value)
+                && allows_class(class)
+            {
+                candidates.push(Candidate::new(range, class, HTTP_KV_STATUS_PRIORITY));
+            }
         }
         if allows_class(SemanticClass::Variable) {
             candidates.push(Candidate::new(
@@ -778,6 +796,11 @@ mod tests {
         let err = "upstream failed method=DELETE status=502 latency=120ms";
         let err_spans = spans_of(err);
         assert!(err_spans.contains(&("502", SemanticClass::Error)));
+        let json = spans_of(r#"{"status": 500,"status_code":404,"http_status": 200,"other":503}"#);
+        assert!(json.contains(&("500", SemanticClass::Error)));
+        assert!(json.contains(&("404", SemanticClass::Warning)));
+        assert!(json.contains(&("200", SemanticClass::Success)));
+        assert!(!json.contains(&("503", SemanticClass::Error)));
     }
 
     #[test]

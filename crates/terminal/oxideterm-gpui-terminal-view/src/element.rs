@@ -629,6 +629,7 @@ pub struct TerminalLayoutCache {
         (u64, SemanticLineRole, u64),
         Arc<Vec<oxideterm_terminal_semantic::SemanticSpan>>,
     >,
+    command_syntax: oxideterm_terminal_semantic::CommandSyntax,
     semantic_span_count: usize,
     highlights: RecentCache<TerminalLogicalHighlightCacheKey, Arc<TerminalHighlightLayout>>,
     links: RecentCache<TerminalLogicalLinkCacheKey, Arc<Vec<TerminalLinkRange>>>,
@@ -653,6 +654,7 @@ impl Default for TerminalLayoutCache {
             semantic_roles: RecentCache::new(TERMINAL_ROW_LAYOUT_CACHE_CAPACITY),
             semantic_marks: None,
             semantic_spans: RecentCache::new(TERMINAL_HIGHLIGHT_CACHE_CAPACITY),
+            command_syntax: Default::default(),
             semantic_span_count: 0,
             highlights: RecentCache::new(TERMINAL_HIGHLIGHT_CACHE_CAPACITY),
             links: RecentCache::new(TERMINAL_LINK_CACHE_CAPACITY),
@@ -853,6 +855,7 @@ impl TerminalLayoutCache {
         self.semantic_marks = None;
         self.highlights.clear();
         self.semantic_spans.clear();
+        self.command_syntax = Default::default();
         self.semantic_span_count = 0;
         self.links.clear();
         self.pointer = None;

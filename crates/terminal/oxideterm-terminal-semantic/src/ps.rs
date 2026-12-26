@@ -34,13 +34,19 @@ pub(crate) fn line_candidates(
     role: SemanticLineRole,
     allows_class: impl Fn(SemanticClass) -> bool,
 ) -> Vec<Candidate> {
-    let tokens = token_ranges(text);
     let (number_columns, tty_column, state_column, start_column, time_column, command_column) =
         match role {
             SemanticLineRole::PsAuxOutput => (&[1, 2, 3, 4, 5][..], 6, Some(7), 8, 9, 10),
             SemanticLineRole::PsFullOutput => (&[1, 2, 3][..], 5, None, 4, 6, 7),
             _ => return Vec::new(),
         };
+    let tokens = crate::tokens::ranges(text)
+        .take(command_column + 1)
+        .map(|range| TokenRange {
+            start: range.start,
+            end: range.end,
+        })
+        .collect::<Vec<_>>();
     if tokens.len() <= command_column || is_header_line(text, &tokens) {
         return Vec::new();
     }
@@ -94,27 +100,6 @@ pub(crate) fn line_candidates(
 struct TokenRange {
     start: usize,
     end: usize,
-}
-
-fn token_ranges(text: &str) -> Vec<TokenRange> {
-    let mut tokens = Vec::new();
-    let mut start = None;
-    for (index, ch) in text.char_indices() {
-        if ch.is_whitespace() {
-            if let Some(start) = start.take() {
-                tokens.push(TokenRange { start, end: index });
-            }
-        } else {
-            start.get_or_insert(index);
-        }
-    }
-    if let Some(start) = start {
-        tokens.push(TokenRange {
-            start,
-            end: text.len(),
-        });
-    }
-    tokens
 }
 
 fn is_header_line(text: &str, tokens: &[TokenRange]) -> bool {

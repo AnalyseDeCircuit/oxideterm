@@ -305,11 +305,36 @@ pub fn classify_line_with_compiled_scheme(
     )
 }
 
+#[derive(Default)]
+pub struct CommandSyntax {
+    #[cfg(feature = "shell-syntax")]
+    pub(crate) session: Option<(
+        zeroize::Zeroizing<String>,
+        oxideterm_editor_syntax::SyntaxSession,
+    )>,
+}
+
 pub fn classify_line_with_compiled_scheme_and_shell(
     text: &str,
     role: SemanticLineRole,
     semantic_scheme: &CompiledSemanticScheme,
     shell: SemanticShellDialect,
+) -> Vec<SemanticSpan> {
+    classify_with_session(
+        text,
+        role,
+        semantic_scheme,
+        shell,
+        &mut CommandSyntax::default(),
+    )
+}
+
+pub fn classify_with_session(
+    text: &str,
+    role: SemanticLineRole,
+    semantic_scheme: &CompiledSemanticScheme,
+    shell: SemanticShellDialect,
+    session: &mut CommandSyntax,
 ) -> Vec<SemanticSpan> {
     let mut candidates = scheme::candidates_for_compiled(text, role, semantic_scheme);
     let structural = structural_candidates(text);
@@ -356,9 +381,9 @@ pub fn classify_line_with_compiled_scheme_and_shell(
         ) || semantic_scheme.contains_rule_class(class)
     }));
     #[cfg(feature = "shell-syntax")]
-    candidates.extend(syntax::shell_syntax_candidates(text, role, shell));
+    candidates.extend(syntax::shell_syntax_candidates(text, role, shell, session));
     #[cfg(not(feature = "shell-syntax"))]
-    let _ = shell;
+    let _ = (shell, session);
     accept_candidates_with_structural_variants(&mut candidates, structural)
 }
 
@@ -410,7 +435,15 @@ fn structural_candidates(text: &str) -> Vec<scheme::Candidate> {
 
         if matching_closing_bracket(ch).is_some() {
             let depth = u8::try_from(stack.len()).unwrap_or(u8::MAX);
-            stack.push((ch, index, depth));
+            // Reserve opening brackets in source order. Empty ranges left by
+            // unmatched brackets are discarded before priority arbitration.
+            stack.push((ch, candidates.len(), depth));
+            candidates.push(scheme::Candidate::new_with_style_variant(
+                index..index,
+                SemanticClass::Operator,
+                BRACKET_PAIR_PRIORITY,
+                depth,
+            ));
             previous = Some(ch);
             continue;
         }
@@ -428,12 +461,7 @@ fn structural_candidates(text: &str) -> Vec<scheme::Candidate> {
             previous = Some(ch);
             continue;
         }
-        candidates.push(scheme::Candidate::new_with_style_variant(
-            opening_index..opening_index + opening.len_utf8(),
-            crate::SemanticClass::Operator,
-            BRACKET_PAIR_PRIORITY,
-            depth,
-        ));
+        candidates[opening_index].span.range.end += opening.len_utf8();
         candidates.push(scheme::Candidate::new_with_style_variant(
             index..index + ch.len_utf8(),
             crate::SemanticClass::Operator,
@@ -446,6 +474,7 @@ fn structural_candidates(text: &str) -> Vec<scheme::Candidate> {
         push_standalone_operator(text, start..text.len(), &mut candidates);
     }
 
+    candidates.retain(|c| !c.span.range.is_empty());
     candidates
 }
 
@@ -538,12 +567,16 @@ fn accept_candidates_with_structural_variants(
     candidates: &mut Vec<scheme::Candidate>,
     structural: Vec<scheme::Candidate>,
 ) -> Vec<SemanticSpan> {
-    let mut bracket_spans = structural
+    if structural.iter().all(|c| c.span.style_variant.is_none()) {
+        candidates.extend(structural);
+        return accept_candidates(candidates);
+    }
+    let bracket_spans = structural
         .iter()
         .filter(|candidate| candidate.span.style_variant.is_some())
         .map(|candidate| candidate.span.clone())
         .collect::<Vec<_>>();
-    bracket_spans.sort_by_key(|span| span.range.start);
+    // Brackets still compete by priority but already carry their final style.
     candidates.extend(structural);
     let accepted = accept_candidates(candidates);
     overlay_structural_variants(accepted, bracket_spans)

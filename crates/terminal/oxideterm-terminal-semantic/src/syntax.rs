@@ -9,6 +9,7 @@ pub(crate) fn shell_syntax_candidates(
     text: &str,
     role: SemanticLineRole,
     dialect: SemanticShellDialect,
+    cache: &mut crate::CommandSyntax,
 ) -> Vec<Candidate> {
     // Shell grammar scopes apply only to submitted or active command lines;
     // terminal output keeps using deterministic semantic rules.
@@ -21,10 +22,46 @@ pub(crate) fn shell_syntax_candidates(
         return Vec::new();
     }
     let language = language_for(dialect, source);
-    let Ok(session) = SyntaxSession::parse(language, source) else {
-        return Vec::new();
-    };
-
+    use oxideterm_editor_core::{BufferOffset, TextRange};
+    use oxideterm_editor_syntax::SyntaxEdit;
+    use zeroize::Zeroizing;
+    if let Some((before, session)) = cache.session.as_mut() {
+        if session.language_id() != language {
+            cache.session = None;
+        } else if before.as_str() != source {
+            let prefix = source.floor_char_boundary(
+                before
+                    .bytes()
+                    .zip(source.bytes())
+                    .take_while(|(a, b)| a == b)
+                    .count(),
+            );
+            let suffix = before[prefix..]
+                .chars()
+                .rev()
+                .zip(source[prefix..].chars().rev())
+                .take_while(|(a, b)| a == b)
+                .map(|(a, _)| a.len_utf8())
+                .sum::<usize>();
+            let edit = SyntaxEdit::replace(
+                before,
+                TextRange::new(BufferOffset(prefix), BufferOffset(before.len() - suffix)),
+                &source[prefix..source.len() - suffix],
+            );
+            if session.apply_edit(source, edit).is_ok() {
+                *before = Zeroizing::new(source.to_owned());
+            } else {
+                cache.session = None;
+            }
+        }
+    }
+    if cache.session.is_none() {
+        let Ok(session) = SyntaxSession::parse(language, source) else {
+            return Vec::new();
+        };
+        cache.session = Some((Zeroizing::new(source.to_owned()), session));
+    }
+    let (_, session) = cache.session.as_ref().expect("parsed command");
     session
         .highlight_spans(source)
         .into_iter()
@@ -115,15 +152,21 @@ mod tests {
     use super::*;
 
     fn matched(text: &str, dialect: SemanticShellDialect) -> Vec<(&str, SemanticClass)> {
-        shell_syntax_candidates(text, SemanticLineRole::Command, dialect)
-            .into_iter()
-            .map(|candidate| (&text[candidate.span.range], candidate.span.class))
-            .collect()
+        shell_syntax_candidates(
+            text,
+            SemanticLineRole::Command,
+            dialect,
+            &mut Default::default(),
+        )
+        .into_iter()
+        .map(|candidate| (&text[candidate.span.range], candidate.span.class))
+        .collect()
     }
 
     #[test]
     fn bash_parser_preserves_prompt_boundaries_and_shell_token_classes() {
         use SemanticClass::{Command, Keyword, Operator, String};
+        let mut cache = crate::CommandSyntax::default();
         for (text, expected) in [
             (
                 "user@host:~$ if [ -f \"$HOME/app.log\" ]; then echo ok; fi",
@@ -143,7 +186,15 @@ mod tests {
                 &[("echo", Command), ("\"price $ 5\"", String)][..],
             ),
         ] {
-            let matches = matched(text, SemanticShellDialect::Bash);
+            let matches: Vec<_> = shell_syntax_candidates(
+                text,
+                SemanticLineRole::Command,
+                SemanticShellDialect::Bash,
+                &mut cache,
+            )
+            .into_iter()
+            .map(|c| (&text[c.span.range], c.span.class))
+            .collect();
             for token in expected {
                 assert!(
                     matches.contains(token),

@@ -15,7 +15,7 @@ use regex::{Regex, RegexSet};
 use crate::{
     SEMANTIC_SCHEME_FORMAT_VERSION, SemanticClass, SemanticLineRole, SemanticRuleContext,
     SemanticRuleDefinition, SemanticScheme, SemanticSchemeDocument, SemanticSpan,
-    validate_scheme_document,
+    document::validated_patterns,
 };
 
 // Match the standard hexadecimal IPv6 forms, including compressed addresses,
@@ -530,7 +530,7 @@ pub fn built_in_scheme_document(scheme: SemanticScheme) -> SemanticSchemeDocumen
 pub fn compile_scheme_document(
     document: &SemanticSchemeDocument,
 ) -> Result<CompiledSemanticScheme, String> {
-    validate_scheme_document(document)?;
+    let mut compiled_patterns = validated_patterns(document)?;
     let enabled_rules: Vec<&SemanticRuleDefinition> =
         document.rules.iter().filter(|rule| rule.enabled).collect();
     let mut pattern_ids = HashMap::new();
@@ -539,8 +539,9 @@ pub fn compile_scheme_document(
     for rule in &enabled_rules {
         rule_classes_mask |= 1u32 << (rule.class as u8);
         if let Entry::Vacant(entry) = pattern_ids.entry(rule.pattern.as_str()) {
-            let compiled = Regex::new(&rule.pattern)
-                .map_err(|error| format!("Invalid regex for rule '{}': {error}", rule.id))?;
+            let compiled = compiled_patterns
+                .remove(rule.pattern.as_str())
+                .expect("validated pattern");
             entry.insert(patterns.len());
             patterns.push(compiled);
         }
