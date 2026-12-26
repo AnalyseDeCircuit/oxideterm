@@ -804,8 +804,9 @@ fn reconnect_restores_mcp_restart_but_not_a_rule_deleted_after_capture() {
 #[test]
 fn forwarding_usage_tracks_listeners_across_shared_nodes_and_final_delete() {
     let ssh = SshConnectionRegistry::default();
+    let (events, changes) = std::sync::mpsc::channel();
     let service = ForwardingRuntimeService::test_fixture_with_registries(
-        ForwardingRegistry::new(),
+        ForwardingRegistry::new_with_event_sender(events),
         ssh.clone(),
     );
     let node = NodeId::new("a");
@@ -845,6 +846,16 @@ fn forwarding_usage_tracks_listeners_across_shared_nodes_and_final_delete() {
             .unwrap();
         let collision = ForwardRule::dynamic("127.0.0.1", running.bind_port);
         assert!(second.create_forward(collision).await.is_err());
+        let page = service.snapshot_for_node(&node);
+        assert_eq!(
+            page.stats_by_forward_id.get(&running.id),
+            Some(&crate::ForwardStats::default())
+        );
+        assert!(
+            !changes
+                .try_iter()
+                .any(|event| matches!(event, crate::ForwardEvent::StatsUpdated { .. }))
+        );
         assert_eq!(
             service.registry.active_forward_counts_by_connection(),
             HashMap::from([(connection.to_owned(), 2)])

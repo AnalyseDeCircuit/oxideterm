@@ -17,8 +17,8 @@ pub use model::{
     ForwardInput, ForwardsInputKey, ForwardsPageState, PortDetectionViewState, PortScanBlock,
 };
 pub use request::{
-    ForwardingQuickAction, ForwardingRuntimeOperation, ForwardingRuntimeSnapshot, ForwardsFrame,
-    ForwardsImeFrame, ForwardsRequest, ForwardsViewBindings,
+    ForwardingQuickAction, ForwardingRuntimeOperation, ForwardingRuntimeSnapshot,
+    ForwardingViewSnapshot, ForwardsFrame, ForwardsImeFrame, ForwardsRequest, ForwardsViewBindings,
 };
 pub use sampling::{FORWARDS_PORT_SCAN_INTERVAL, ForwardsSampler, ForwardsSamplingDue};
 pub use view::ForwardsViews;
@@ -51,7 +51,7 @@ use oxideterm_gpui_ui::{
 use oxideterm_i18n::I18n;
 use oxideterm_workspace::TabId;
 use std::{
-    collections::{HashMap, hash_map::DefaultHasher},
+    collections::hash_map::DefaultHasher,
     hash::{Hash, Hasher},
     time::Duration,
 };

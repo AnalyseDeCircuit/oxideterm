@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::{
-    ForwardingRuntimeOperation, ForwardingRuntimeSnapshot, ForwardsPageState, ForwardsSampler,
+    ForwardingRuntimeOperation, ForwardingViewSnapshot, ForwardsPageState, ForwardsSampler,
     ForwardsSamplingDue, ForwardsViewBindings, ForwardsViews, PortDetectionViewState,
 };
 use gpui::{App, Context};
@@ -17,7 +17,7 @@ use oxideterm_ssh::{NodeId, PhaseResult};
 use oxideterm_ssh::{NodeRouter, SshConnectionRegistry};
 use oxideterm_workspace::{TabId, delivery};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -68,6 +68,13 @@ pub enum ForwardingWorkspaceEvent {
     SamplingDue,
 }
 
+#[derive(Default)]
+struct RuleVersion {
+    manager: std::sync::Weak<ForwardingManager>,
+    runtime: Option<u64>,
+    saved: Option<u64>,
+}
+
 /// Delivers runtime results and associates each presentation with its native tab.
 pub struct ForwardingWorkspaceEntity {
     pages: HashMap<TabId, ForwardingPage>,
@@ -80,9 +87,10 @@ pub struct ForwardingWorkspaceEntity {
     worker_rx: std::sync::mpsc::Receiver<ForwardingWorkerResult>,
     runtime_event_rx: std::sync::mpsc::Receiver<ForwardEvent>,
     runtime_service: ForwardingRuntimeService,
-    runtime_snapshots: HashMap<NodeId, ForwardingRuntimeSnapshot>,
+    runtime_snapshots: HashMap<NodeId, ForwardingViewSnapshot>,
+    rule_versions: HashMap<NodeId, RuleVersion>,
     delivery_intents: VecDeque<ForwardingDeliveryIntent>,
-    pub port_detection_by_node: HashMap<NodeId, PortDetectionViewState>,
+    port_detection_by_node: HashMap<NodeId, Arc<PortDetectionViewState>>,
     port_profiler_nodes: std::collections::HashSet<NodeId>,
 }
 
@@ -202,6 +210,7 @@ impl ForwardingWorkspaceEntity {
             runtime_event_rx,
             runtime_service,
             runtime_snapshots: HashMap::new(),
+            rule_versions: HashMap::new(),
             delivery_intents: VecDeque::new(),
             port_detection_by_node: HashMap::new(),
             port_profiler_nodes: std::collections::HashSet::new(),
@@ -280,7 +289,18 @@ impl ForwardingWorkspaceEntity {
     }
 
     pub fn refresh_runtime_snapshot(&mut self, node_id: &NodeId, cx: &mut App) -> bool {
-        let snapshot = self.runtime_service.snapshot_for_node(node_id);
+        let manager = self.runtime_service.manager_for_node(node_id);
+        let version = RuleVersion {
+            manager: manager.as_ref().map(Arc::downgrade).unwrap_or_default(),
+            runtime: manager.as_ref().map(|manager| manager.rules_revision()),
+            saved: self
+                .runtime_service
+                .registry()
+                .saved_store()
+                .map(|store| store.revision()),
+        };
+        let snapshot = self.runtime_service.snapshot_for_node(node_id).into();
+        self.rule_versions.insert(node_id.clone(), version);
         if self.runtime_snapshots.get(node_id) == Some(&snapshot) {
             return false;
         }
@@ -289,7 +309,45 @@ impl ForwardingWorkspaceEntity {
         true
     }
 
-    pub fn runtime_snapshot(&self, node_id: &NodeId) -> ForwardingRuntimeSnapshot {
+    pub fn refresh_stats(&mut self, node_id: &NodeId, cx: &mut App) {
+        let manager = self.runtime_service.manager_for_node(node_id);
+        let saved = self
+            .runtime_service
+            .registry()
+            .saved_store()
+            .map(|store| store.revision());
+        if !self.rule_versions.get(node_id).is_some_and(|version| {
+            version.saved == saved
+                && match &manager {
+                    Some(manager) => {
+                        version.manager.ptr_eq(&Arc::downgrade(manager))
+                            && version.runtime == Some(manager.rules_revision())
+                    }
+                    None => version.runtime.is_none(),
+                }
+        }) {
+            self.refresh_runtime_snapshot(node_id, cx);
+            return;
+        }
+        let (Some(manager), Some(snapshot)) = (manager, self.runtime_snapshots.get_mut(node_id))
+        else {
+            return;
+        };
+        let changes = snapshot
+            .stats_by_forward_id
+            .iter()
+            .filter_map(|(id, old)| {
+                let stats = manager.read_stats(id).ok()?;
+                (&stats != old).then(|| (id.clone(), stats))
+            })
+            .collect::<Vec<_>>();
+        if !changes.is_empty() {
+            Arc::make_mut(&mut snapshot.stats_by_forward_id).extend(changes);
+            self.notify_node(node_id, cx);
+        }
+    }
+
+    pub fn runtime_snapshot(&self, node_id: &NodeId) -> ForwardingViewSnapshot {
         self.runtime_snapshots
             .get(node_id)
             .cloned()
@@ -332,6 +390,7 @@ impl ForwardingWorkspaceEntity {
             && !self.tab_nodes.values().any(|mapped| mapped == node_id)
         {
             self.runtime_snapshots.remove(node_id);
+            self.rule_versions.remove(node_id);
             self.untrack_port_profiler(node_id, cx);
         }
         if removed.is_some() && self.tab_nodes.is_empty() {
@@ -353,7 +412,7 @@ impl ForwardingWorkspaceEntity {
         if changed {
             for state in self.port_detection_by_node.values_mut() {
                 if !state.port_scan_pending {
-                    state.last_port_scan_started = None;
+                    Arc::make_mut(state).last_port_scan_started = None;
                 }
             }
         }
@@ -382,7 +441,7 @@ impl ForwardingWorkspaceEntity {
         std::mem::take(&mut self.delivery_intents)
     }
 
-    pub fn port_detection_state(&self, node_id: &NodeId) -> Option<PortDetectionViewState> {
+    pub fn port_detection_state(&self, node_id: &NodeId) -> Option<Arc<PortDetectionViewState>> {
         self.port_detection_by_node.get(node_id).cloned()
     }
 
@@ -407,14 +466,12 @@ impl ForwardingWorkspaceEntity {
     }
 
     pub fn mark_port_scan_not_ready(&mut self, node_id: NodeId) {
-        self.port_detection_by_node
-            .entry(node_id)
-            .or_default()
-            .port_scan_pending = false;
+        Arc::make_mut(self.port_detection_by_node.entry(node_id).or_default()).port_scan_pending =
+            false;
     }
 
     pub fn mark_port_scan_started(&mut self, node_id: NodeId) {
-        let state = self.port_detection_by_node.entry(node_id).or_default();
+        let state = Arc::make_mut(self.port_detection_by_node.entry(node_id).or_default());
         state.port_scan_pending = true;
         state.port_scan_failed = false;
         state.last_port_scan_started = Some(Instant::now());
@@ -436,7 +493,7 @@ impl ForwardingWorkspaceEntity {
             && !state.port_scan_pending
         {
             // A newly visible mount should restart sampling immediately.
-            state.last_port_scan_started = None;
+            Arc::make_mut(state).last_port_scan_started = None;
         }
     }
 
@@ -444,7 +501,9 @@ impl ForwardingWorkspaceEntity {
         self.runtime_service
             .ignore_detected_port_for_node(node_id, port);
         if let Some(state) = self.port_detection_by_node.get_mut(node_id) {
-            state.new_ports.retain(|detected| detected.port != port);
+            Arc::make_mut(state)
+                .new_ports
+                .retain(|detected| detected.port != port);
         }
         self.notify_node(node_id, cx);
     }
@@ -480,6 +539,7 @@ impl ForwardingWorkspaceEntity {
     }
 
     fn drain_deliveries(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut dirty = HashSet::new();
         let worker_drain =
             delivery::drain_channel(&self.worker_rx, delivery::USER_ACTION_DELIVERY_BUDGET);
         for result in worker_drain.items {
@@ -491,7 +551,7 @@ impl ForwardingWorkspaceEntity {
                     result,
                 } => {
                     if let Some(node_id) = self.node_for_tab(tab_id) {
-                        self.refresh_runtime_snapshot(&node_id, cx);
+                        dirty.insert(node_id);
                     }
                     self.delivery_intents
                         .push_back(ForwardingDeliveryIntent::Operation {
@@ -511,6 +571,7 @@ impl ForwardingWorkspaceEntity {
                             .port_detection_by_node
                             .entry(node_id.clone())
                             .or_default();
+                        let state = Arc::make_mut(state);
                         if connection_id.is_none()
                             || self.runtime_service.connection_id_for_node(&node_id)
                                 == connection_id
@@ -521,7 +582,6 @@ impl ForwardingWorkspaceEntity {
                             state.port_scan_pending = false;
                         }
                         self.notify_node(&node_id, cx);
-                        self.refresh_runtime_snapshot(&node_id, cx);
                     }
                     if let Some(connection_id) = connection_id {
                         self.delivery_intents
@@ -559,14 +619,14 @@ impl ForwardingWorkspaceEntity {
                 } => {
                     if let Some(node_id) = ForwardingRuntimeService::node_id_for_session(session_id)
                         && let Some(snapshot) = self.runtime_snapshots.get_mut(&node_id)
+                        && snapshot.stats_by_forward_id.get(forward_id) != Some(stats)
                         && snapshot.rules.iter().any(|rule| {
                             rule.id == *forward_id && rule.status == ForwardStatus::Active
                         })
                     {
                         // A stats read emits this event. Apply its payload directly so
                         // delivery cannot refresh stats and recursively emit another event.
-                        snapshot
-                            .stats_by_forward_id
+                        Arc::make_mut(&mut snapshot.stats_by_forward_id)
                             .insert(forward_id.clone(), stats.clone());
                         self.notify_node(&node_id, cx);
                     }
@@ -575,8 +635,9 @@ impl ForwardingWorkspaceEntity {
                 ForwardEvent::StatusChanged { session_id, .. }
                 | ForwardEvent::SessionSuspended { session_id, .. } => {
                     if let Some(node_id) = ForwardingRuntimeService::node_id_for_session(session_id)
+                        && self.runtime_snapshots.contains_key(&node_id)
                     {
-                        self.refresh_runtime_snapshot(&node_id, cx);
+                        dirty.insert(node_id);
                     }
                 }
                 ForwardEvent::PortDetected {
@@ -589,18 +650,18 @@ impl ForwardingWorkspaceEntity {
                         if self.runtime_service.connection_id_for_node(node).as_deref()
                             == Some(connection_id)
                         {
-                            self.port_detection_by_node
-                                .entry(node.clone())
-                                .or_default()
-                                .apply_snapshot(
-                                    Some(connection_id.clone()),
-                                    PortDetectionSnapshot {
-                                        new_ports: new_ports.clone(),
-                                        closed_ports: closed_ports.clone(),
-                                        all_ports: all_ports.clone(),
-                                        has_scanned: true,
-                                    },
-                                );
+                            Arc::make_mut(
+                                self.port_detection_by_node.entry(node.clone()).or_default(),
+                            )
+                            .apply_snapshot(
+                                Some(connection_id.clone()),
+                                PortDetectionSnapshot {
+                                    new_ports: new_ports.clone(),
+                                    closed_ports: closed_ports.clone(),
+                                    all_ports: all_ports.clone(),
+                                    has_scanned: true,
+                                },
+                            );
                             self.notify_node(node, cx);
                         }
                     }
@@ -609,6 +670,9 @@ impl ForwardingWorkspaceEntity {
             }
             self.delivery_intents
                 .push_back(ForwardingDeliveryIntent::Runtime(event));
+        }
+        for node in dirty {
+            self.refresh_runtime_snapshot(&node, cx);
         }
         if !self.delivery_intents.is_empty() {
             cx.emit(ForwardingWorkspaceEvent::DeliveryReady);
@@ -623,8 +687,8 @@ impl ForwardingWorkspaceEntity {
     pub fn ai_snapshot_for_node(&self, node_id: &NodeId) -> serde_json::Value {
         let snapshot = self.runtime_snapshot(node_id);
         serde_json::json!({
-            "rules": snapshot.rules,
-            "statsByForwardId": snapshot.stats_by_forward_id,
+            "rules": snapshot.rules.as_ref(),
+            "statsByForwardId": snapshot.stats_by_forward_id.as_ref(),
         })
     }
 }
@@ -760,11 +824,13 @@ mod tests {
         entity.update(cx, |entity, cx| {
             entity.map_tab_to_node(tab_id, node_id.clone(), cx);
             assert!(entity.set_sampling_visible(true, cx));
-            entity
-                .port_detection_by_node
-                .entry(node_id.clone())
-                .or_default()
-                .last_port_scan_started = Some(Instant::now());
+            Arc::make_mut(
+                entity
+                    .port_detection_by_node
+                    .entry(node_id.clone())
+                    .or_default(),
+            )
+            .last_port_scan_started = Some(Instant::now());
             assert!(entity.stats_due(cx));
             assert!(!entity.stats_due(cx));
         });
@@ -866,12 +932,13 @@ mod tests {
         entity.update(cx, |entity, _cx| {
             entity.runtime_snapshots.insert(
                 node_id.clone(),
-                ForwardingRuntimeSnapshot {
-                    rules: vec![rule],
+                ForwardingViewSnapshot {
+                    rules: Arc::new(vec![rule]),
                     ..Default::default()
                 },
             );
         });
+        let previous_frame = cx.read(|cx| entity.read(cx).runtime_snapshot(&node_id));
         let stats = ForwardStats {
             connection_count: 2,
             active_connections: 1,
@@ -899,6 +966,8 @@ mod tests {
                 .expect("cached forwarding snapshot");
             assert_eq!(snapshot.rules.len(), 1);
             assert_eq!(snapshot.stats_by_forward_id.get(&forward_id), Some(&stats));
+            assert!(Arc::ptr_eq(&previous_frame.rules, &snapshot.rules));
+            assert!(!previous_frame.stats_by_forward_id.contains_key(&forward_id));
         });
         let intents = entity.update(cx, |entity, _cx| entity.take_delivery_intents());
         assert!(intents.is_empty());

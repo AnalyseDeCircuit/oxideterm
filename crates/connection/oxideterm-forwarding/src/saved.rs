@@ -191,6 +191,8 @@ pub struct SavedForwardCheckpoint {
 #[derive(Debug)]
 pub struct SavedForwardStore {
     path: PathBuf,
+    writer: Mutex<()>,
+    revision: std::sync::atomic::AtomicU64,
     data: Mutex<SavedForwardData>,
 }
 
@@ -239,6 +241,8 @@ impl SavedForwardStore {
         };
         Ok(Self {
             path,
+            writer: Mutex::new(()),
+            revision: Default::default(),
             data: Mutex::new(data),
         })
     }
@@ -247,16 +251,20 @@ impl SavedForwardStore {
         &self.path
     }
 
+    pub fn revision(&self) -> u64 {
+        self.revision.load(std::sync::atomic::Ordering::Acquire)
+    }
+
     /// Captures all forwards, tombstones, and whether the backing file exists.
     pub fn checkpoint(&self) -> Result<SavedForwardCheckpoint, SavedForwardError> {
-        let data = self.lock_data();
+        let _writer = self.lock_writer();
         let file_state = match fs::read(&self.path) {
             Ok(bytes) => SavedForwardFileState::Present(bytes),
             Err(error) if error.kind() == io::ErrorKind::NotFound => SavedForwardFileState::Missing,
             Err(error) => return Err(error.into()),
         };
         Ok(SavedForwardCheckpoint {
-            data: data.clone(),
+            data: self.lock_data().clone(),
             file_state,
         })
     }
@@ -266,9 +274,10 @@ impl SavedForwardStore {
         &self,
         checkpoint: &SavedForwardCheckpoint,
     ) -> Result<(), SavedForwardError> {
-        let mut data = self.lock_data();
+        let _writer = self.lock_writer();
         self.persist_checkpoint(checkpoint)?;
-        *data = checkpoint.data.clone();
+        let restored = checkpoint.data.clone();
+        self.install(restored);
         Ok(())
     }
 
@@ -447,11 +456,17 @@ impl SavedForwardStore {
     ) -> Result<(), SavedForwardError> {
         self.commit_update_if(|data| {
             let mut changed = false;
-            for (id, group) in groups {
-                let saved = data
-                    .forwards
-                    .iter_mut()
-                    .find(|saved| &saved.id == id)
+            let mut positions = HashMap::new();
+            for (index, forward) in data.forwards.iter().enumerate() {
+                positions.entry(forward.id.as_str()).or_insert(index);
+            }
+            let indices = groups
+                .iter()
+                .map(|(id, _)| positions.get(id.as_str()).copied())
+                .collect::<Vec<_>>();
+            for ((id, group), index) in groups.iter().zip(indices) {
+                let saved = index
+                    .map(|index| &mut data.forwards[index])
                     .ok_or_else(|| SavedForwardError::NotFound(id.clone()))?;
                 let profile = saved
                     .tunnel
@@ -482,8 +497,23 @@ impl SavedForwardStore {
         self.sorted_forwards(|_| true)
     }
 
+    pub fn load_saved_tunnels(&self) -> Vec<PersistedForward> {
+        self.sorted_forwards(|forward| {
+            forward.owner_connection_id.is_some() && forward.tunnel.is_some()
+        })
+    }
+
     pub fn load_syncable_forwards(&self) -> Vec<PersistedForward> {
         self.sorted_forwards(|forward| forward.owner_connection_id.is_some())
+    }
+
+    pub(crate) fn saved_owners(&self, ids: &HashSet<&str>) -> HashMap<String, String> {
+        self.lock_data()
+            .forwards
+            .iter()
+            .filter(|row| ids.contains(row.id.as_str()))
+            .filter_map(|row| Some((row.id.clone(), row.owner_connection_id.clone()?)))
+            .collect()
     }
 
     pub fn load_sync_state(
@@ -497,6 +527,7 @@ impl SavedForwardStore {
             .cloned()
             .collect();
         let mut tombstones = active_tombstones(&data.tombstones);
+        drop(data);
         forwards.sort_by_key(|forward| forward.created_at);
         tombstones.sort_by_key(|tombstone| tombstone.deleted_at);
         (forwards, tombstones)
@@ -507,19 +538,29 @@ impl SavedForwardStore {
         owner_connection_id: &str,
         session_id: &str,
     ) -> Result<usize, SavedForwardError> {
-        self.commit_update(|data| {
-            let mut count = 0;
-            for forward in &mut data.forwards {
-                if forward.owner_connection_id.as_deref() == Some(owner_connection_id)
-                    && forward.session_id != session_id
-                {
-                    forward.session_id = session_id.to_string();
-                    forward.mark_updated();
-                    count += 1;
-                }
-            }
-            Ok(count)
-        })
+        let _writer = self.lock_writer();
+        let needs_binding = |row: &PersistedForward| {
+            row.owner_connection_id.as_deref() == Some(owner_connection_id)
+                && row.session_id != session_id
+        };
+        let current = self.lock_data();
+        if !current.forwards.iter().any(needs_binding) {
+            return Ok(0);
+        }
+        let mut candidate = current.clone();
+        drop(current);
+        let mut count = 0;
+        for row in candidate
+            .forwards
+            .iter_mut()
+            .filter(|row| needs_binding(row))
+        {
+            session_id.clone_into(&mut row.session_id);
+            row.mark_updated();
+            count += 1;
+        }
+        self.publish(candidate)?;
+        Ok(count)
     }
 
     pub fn delete_owned_forwards(
@@ -755,8 +796,15 @@ impl SavedForwardStore {
             .filter(|forward| predicate(forward))
             .cloned()
             .collect();
+        drop(data);
         forwards.sort_by_key(|forward| forward.created_at);
         forwards
+    }
+
+    fn lock_writer(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.writer
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
     }
 
     fn lock_data(&self) -> std::sync::MutexGuard<'_, SavedForwardData> {
@@ -776,16 +824,28 @@ impl SavedForwardStore {
         &self,
         update: impl FnOnce(&mut SavedForwardData) -> Result<(T, bool), SavedForwardError>,
     ) -> Result<T, SavedForwardError> {
-        let mut current = self.lock_data();
-        let mut candidate = current.clone();
+        let _writer = self.lock_writer();
+        let mut candidate = self.lock_data().clone();
         let (result, should_persist) = update(&mut candidate)?;
         if should_persist {
-            candidate.tombstones = active_tombstones(&candidate.tombstones);
-            self.persist_data(&candidate)?;
-            // Memory becomes visible only after the durable file replacement succeeds.
-            *current = candidate;
+            self.publish(candidate)?;
         }
         Ok(result)
+    }
+
+    // Writers serialize the entire transaction; readers keep seeing the last durable version.
+    fn publish(&self, mut candidate: SavedForwardData) -> Result<(), SavedForwardError> {
+        candidate.tombstones = active_tombstones(&candidate.tombstones);
+        self.persist_data(&candidate)?;
+        self.install(candidate);
+        Ok(())
+    }
+
+    fn install(&self, candidate: SavedForwardData) {
+        let old = std::mem::replace(&mut *self.lock_data(), candidate);
+        self.revision
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
+        drop(old);
     }
 
     fn persist_data(&self, data: &SavedForwardData) -> Result<(), SavedForwardError> {
@@ -1255,6 +1315,12 @@ mod tests {
         let original_file = fs::read(&path).unwrap();
 
         inject_atomic_replace_failure();
+        assert_eq!(
+            store
+                .bind_owned_forwards_to_session("connection-1", "session-1")
+                .unwrap(),
+            0
+        );
         let error = store.update_auto_start("forward-1", true).unwrap_err();
 
         assert!(matches!(error, SavedForwardError::Io(_)));

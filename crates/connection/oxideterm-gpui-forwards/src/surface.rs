@@ -12,10 +12,10 @@ use super::{
     FORWARDS_SECTION_LIST_ESTIMATED_HEIGHT, FORWARDS_SECTION_LIST_OVERSCAN,
     FORWARDS_TABLE_HEADER_H, FORWARDS_TABLE_ROW_H, FORWARDS_TABLE_ROW_LIST_OVERSCAN,
     FORWARDS_TW_ALPHA_30, ForwardRule, ForwardStats, ForwardStatus, ForwardType,
-    ForwardingQuickAction, ForwardingRuntimeOperation, ForwardsView, Hash, HashMap, Hasher,
-    LucideIcon, MouseButton, NodeId, TabId, TauriVirtualListSpec, ToolbarButtonOptions,
-    UiButtonVariant, div, px, rgb, rounded_shell_child_radius,
-    sync_tauri_variable_list_state_by_signatures, tauri_virtual_list,
+    ForwardingQuickAction, ForwardingRuntimeOperation, ForwardsView, Hash, Hasher, LucideIcon,
+    MouseButton, NodeId, TabId, TauriVirtualListSpec, ToolbarButtonOptions, UiButtonVariant, div,
+    px, rgb, rounded_shell_child_radius, sync_tauri_variable_list_state_by_signatures,
+    tauri_virtual_list,
 };
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -182,7 +182,7 @@ impl ForwardsView {
                 }
                 let snapshot = &self.frame().runtime;
                 snapshot.rules.len().hash(&mut hasher);
-                for rule in &snapshot.rules {
+                for rule in snapshot.rules.iter() {
                     rule.id.hash(&mut hasher);
                     format!("{:?}", rule.status).hash(&mut hasher);
                 }
@@ -258,7 +258,7 @@ impl ForwardsView {
             ForwardsSection::PortDetection => self.render_port_detection_banner(
                 node_id,
                 tab_id,
-                self.frame().ports.new_ports.clone(),
+                &self.frame().ports.new_ports,
                 has_background,
                 cx,
             ),
@@ -269,15 +269,7 @@ impl ForwardsView {
             ForwardsSection::Separator => self.render_forwards_separator(has_background),
             ForwardsSection::Table => {
                 let snapshot = self.frame().runtime.clone();
-                self.render_forwards_table(
-                    node_id,
-                    tab_id,
-                    snapshot.rules,
-                    snapshot.stats_by_forward_id,
-                    snapshot.names,
-                    has_background,
-                    cx,
-                )
+                self.render_forwards_table(node_id, tab_id, snapshot, has_background, cx)
             }
             ForwardsSection::CreateForm => {
                 self.render_forward_create_form(node_id, tab_id, has_background, cx)
@@ -291,8 +283,8 @@ impl ForwardsView {
                 .map(|error| self.render_forwards_error(error))
                 .unwrap_or_else(|| div().into_any_element()),
             ForwardsSection::RemotePorts => {
-                let forwards = self.frame().runtime.clone().rules;
-                self.render_remote_ports_section(node_id, tab_id, &forwards, has_background, cx)
+                let forwards = &self.frame().runtime.rules;
+                self.render_remote_ports_section(node_id, tab_id, forwards, has_background, cx)
             }
         }
     }
@@ -417,23 +409,18 @@ impl ForwardsView {
         &self,
         node_id: NodeId,
         tab_id: TabId,
-        forwards: Vec<ForwardRule>,
-        stats_by_forward_id: HashMap<String, ForwardStats>,
-        names: HashMap<String, String>,
+        snapshot: crate::ForwardingViewSnapshot,
         has_background: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
-        let forward_count = forwards.len();
+        let forward_count = snapshot.rules.len();
         let show_new_form = self.state.read(cx).view.show_new_form;
-        self.sync_forwards_table_row_list_state(&forwards, cx);
+        self.sync_forwards_table_row_list_state(&snapshot.rules, cx);
         let table_row_state = self.state.read(cx).table_row_list_state.clone();
         let table_row_spec = self.forwards_table_row_list_spec();
         let workspace = cx.entity();
         let row_node_id = node_id;
-        let row_stats_by_forward_id = stats_by_forward_id;
-
-        let row_forwards = forwards.clone();
         let row_has_background = has_background;
         div()
             .flex()
@@ -510,7 +497,7 @@ impl ForwardsView {
                     theme.bg_card,
                 )
                 .child(self.render_forward_table_header(has_background))
-                .when(forwards.is_empty(), |table| {
+                .when(forward_count == 0, |table| {
                     table.child(
                         div()
                             .h(px(120.0))
@@ -534,7 +521,7 @@ impl ForwardsView {
                             ),
                     )
                 })
-                .when(!row_forwards.is_empty(), |table| {
+                .when(forward_count != 0, |table| {
                     table.child(
                         div()
                             .h(px(forward_count as f32 * FORWARDS_TABLE_ROW_H))
@@ -542,16 +529,16 @@ impl ForwardsView {
                                 table_row_state,
                                 table_row_spec,
                                 move |index, _window, cx| {
-                                    let Some(rule) = row_forwards.get(index).cloned() else {
+                                    let Some(rule) = snapshot.rules.get(index).cloned() else {
                                         return div().into_any_element();
                                     };
                                     let node_id = row_node_id.clone();
-                                    let stats = row_stats_by_forward_id.get(&rule.id).cloned();
+                                    let stats = snapshot.stats_by_forward_id.get(&rule.id).cloned();
                                     workspace.update(cx, |this, cx| {
                                         this.render_forward_row(
                                             node_id,
                                             tab_id,
-                                            names.get(&rule.id).cloned(),
+                                            snapshot.names.get(&rule.id).cloned(),
                                             rule,
                                             stats,
                                             index + 1 == forward_count,

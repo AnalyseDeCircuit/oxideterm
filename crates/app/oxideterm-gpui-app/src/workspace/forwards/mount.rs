@@ -147,7 +147,8 @@ impl WorkspaceApp {
             Some(reason) => PortDetectionViewState {
                 scan_unavailable: Some(reason),
                 ..Default::default()
-            },
+            }
+            .into(),
             None => forwarding
                 .port_detection_state(&node_id)
                 .unwrap_or_default(),

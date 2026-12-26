@@ -464,9 +464,15 @@ impl ForwardingRegistry {
         }
     }
 
+    fn manager_handles(&self) -> Vec<Arc<ForwardingManager>> {
+        self.manager_entries()
+            .map(|entry| entry.value().clone())
+            .collect()
+    }
+
     pub fn active_forward_counts_by_connection(&self) -> HashMap<String, usize> {
         let mut counts = HashMap::new();
-        for manager in self.manager_entries() {
+        for manager in self.manager_handles() {
             let active = manager.active_forward_count();
             if active > 0 {
                 let handle = manager.ssh_connection_handle();
@@ -480,12 +486,12 @@ impl ForwardingRegistry {
         &self,
     ) -> HashMap<String, Vec<ForwardRuleSnapshot>> {
         let mut by_connection: HashMap<String, Vec<ForwardRuleSnapshot>> = HashMap::new();
-        for manager in self.manager_entries() {
-            let snapshots = manager.list_forward_snapshots();
-            if snapshots.is_empty() {
+        for manager in self.manager_handles() {
+            let snapshots = manager.unsorted_snapshots();
+            let Some(first) = snapshots.first() else {
                 continue;
-            }
-            let connection_id = manager.ssh_connection_handle().connection_id().to_owned();
+            };
+            let connection_id = first.connection_id.clone();
             by_connection
                 .entry(connection_id)
                 .or_default()

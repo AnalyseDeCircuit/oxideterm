@@ -229,11 +229,8 @@ impl ForwardingRuntimeService {
                             .map(String::as_str),
                     )
                     .await;
-                let mut live_keys = manager
-                    .list_forwards()
-                    .into_iter()
-                    .map(|rule| forward_restore_key_for_rule(&rule))
-                    .collect::<HashSet<_>>();
+                let mut revision = None;
+                let mut live_keys = HashSet::new();
                 for snapshot_rule in entry.rules {
                     if service.restore_block(&snapshot_rule.id).is_some() {
                         continue;
@@ -255,8 +252,15 @@ impl ForwardingRuntimeService {
                         continue;
                     }
                     let key = forward_restore_key_for_snapshot_rule(&snapshot_rule);
-                    for live_rule in manager.list_forwards() {
-                        live_keys.insert(forward_restore_key_for_rule(&live_rule));
+                    let current = manager.rules_revision();
+                    if revision != Some(current) {
+                        revision = Some(current);
+                        live_keys.extend(
+                            manager
+                                .unsorted_forwards()
+                                .iter()
+                                .map(forward_restore_key_for_rule),
+                        );
                     }
                     if live_keys.contains(&key) {
                         continue;
@@ -298,6 +302,9 @@ impl ForwardingRuntimeService {
                                 }
                             }
                             live_keys.insert(forward_restore_key_for_rule(&created));
+                            // One status change belongs to this create. Any concurrent edit
+                            // advances the revision further and requires a fresh lookup.
+                            revision = Some(current.wrapping_add(1));
                             if let Some(lease_id) = remote_desktop_lease_id {
                                 if !service.restore_remote_desktop_tunnel_binding(
                                     &lease_id,
@@ -523,10 +530,12 @@ impl ForwardingRuntimeService {
         owner_connection_id: Option<String>,
         restart_degraded_profiler: bool,
     ) -> (Option<String>, Result<PortDetectionSnapshot, String>) {
-        let (_manager, lease) = match self
-            .manager_for_node_async(&node_id, owner_connection_id.as_deref())
-            .await
-        {
+        // A second view of the same saved owner must not keep rebinding its
+        // persisted rules while both views poll an existing manager.
+        let owner = owner_connection_id
+            .as_deref()
+            .filter(|_| self.manager_for_node(&node_id).is_none());
+        let (_manager, lease) = match self.manager_for_node_async(&node_id, owner).await {
             Ok(value) => value,
             Err(error) => return (None, Err(error)),
         };
@@ -618,10 +627,12 @@ impl ForwardingRuntimeService {
 
         // Managers are node-owned. Reacquiring through NodeRouter before every
         // action prevents terminal-pane lifetime from selecting the transport.
-        if let Some(owner_connection_id) = owner_connection_id {
-            let _ = self.registry.saved_store().map(|store| {
-                store.bind_owned_forwards_to_session(owner_connection_id, &session_id)
-            });
+        if let Some(owner_connection_id) = owner_connection_id
+            && let Some(store) = self.registry.saved_store()
+        {
+            store
+                .bind_owned_forwards_to_session(owner_connection_id, &session_id)
+                .map_err(|error| error.to_string())?;
         }
         if manager_existed || !self.allows_user_forwards(node_id) {
             return Ok((manager, lease));

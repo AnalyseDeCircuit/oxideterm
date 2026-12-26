@@ -41,8 +41,9 @@ fn open(
                             ..ForwardRule::local("localhost", 8081, "localhost", 8080)
                         }],
                         ..Default::default()
-                    },
-                    ports: PortDetectionViewState::default(),
+                    }
+                    .into(),
+                    ports: PortDetectionViewState::default().into(),
                     tokens: oxideterm_theme::default_tokens(),
                     i18n: I18n::new(Locale::En),
                     has_background: false,

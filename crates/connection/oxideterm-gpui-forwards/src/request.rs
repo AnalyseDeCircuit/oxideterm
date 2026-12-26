@@ -5,7 +5,7 @@ use oxideterm_gpui_ui::text_input::{TextInputAnchor, TextInputAnchorId, TextInpu
 use oxideterm_i18n::I18n;
 use oxideterm_theme::ThemeTokens;
 use oxideterm_workspace::TabId;
-use std::{ops::Range, rc::Rc};
+use std::{collections::HashMap, ops::Range, rc::Rc, sync::Arc};
 
 pub use oxideterm_workspace::forwarding::ForwardingQuickAction;
 pub type ForwardingRuntimeOperation =
@@ -13,13 +13,32 @@ pub type ForwardingRuntimeOperation =
 pub type ForwardingRuntimeSnapshot =
     oxideterm_workspace::forwarding::ForwardingRuntimeSnapshot<ForwardRule, ForwardStats>;
 
+// A rendered frame can outlive the next stats tick. Updating counters must
+// not copy the rules and tunnel names still held by that frame.
+#[derive(Clone, Default, PartialEq)]
+pub struct ForwardingViewSnapshot {
+    pub rules: Arc<Vec<ForwardRule>>,
+    pub names: Arc<HashMap<String, String>>,
+    pub stats_by_forward_id: Arc<HashMap<String, ForwardStats>>,
+}
+
+impl From<ForwardingRuntimeSnapshot> for ForwardingViewSnapshot {
+    fn from(snapshot: ForwardingRuntimeSnapshot) -> Self {
+        Self {
+            rules: Arc::new(snapshot.rules),
+            names: Arc::new(snapshot.names),
+            stats_by_forward_id: Arc::new(snapshot.stats_by_forward_id),
+        }
+    }
+}
+
 pub struct ForwardsFrame {
     pub tab_id: TabId,
     pub node_id: NodeId,
     pub node_ready: bool,
     pub can_save: bool,
-    pub runtime: ForwardingRuntimeSnapshot,
-    pub ports: PortDetectionViewState,
+    pub runtime: ForwardingViewSnapshot,
+    pub ports: Arc<PortDetectionViewState>,
     pub tokens: ThemeTokens,
     pub i18n: I18n,
     pub has_background: bool,

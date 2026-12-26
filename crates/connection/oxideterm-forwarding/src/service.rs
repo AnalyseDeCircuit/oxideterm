@@ -541,14 +541,7 @@ impl ForwardingRuntimeService {
     }
 
     fn single_channel_node(&self, node_id: &NodeId) -> bool {
-        self.node_router
-            .node_runtime_snapshot(node_id)
-            .is_some_and(|snapshot| {
-                snapshot
-                    .config
-                    .ssh_channel_strategy
-                    .requires_dedicated_consumers()
-            })
+        self.node_router.requires_dedicated_consumers(node_id)
     }
 
     fn forwarding_disabled_error(&self, node_id: &NodeId) -> String {
@@ -931,7 +924,7 @@ impl ForwardingRuntimeService {
     ) -> Result<ForwardStats, String> {
         self.manager_for_node(node_id)
             .ok_or_else(|| "The forward manager is unavailable".to_owned())?
-            .get_stats(forward_id)
+            .read_stats(forward_id)
             .map_err(|error| error.to_string())
     }
 
@@ -1077,23 +1070,25 @@ impl ForwardingRuntimeService {
         let manager = self.manager_for_node(node_id);
         let hidden_forward_ids = self.remote_desktop_tunnel_forward_ids();
         let mut names = HashMap::new();
-        let mut rules: Vec<_> = self
+        let mut rules: HashMap<_, _> = self
             .saved_records_for_node(node_id)
             .into_iter()
             .map(|saved| {
                 if let Some(profile) = saved.tunnel {
                     names.insert(saved.rule.id.clone(), profile.name);
                 }
-                saved.rule
+                (saved.rule.id.clone(), saved.rule)
             })
             .collect();
         // Runtime state wins, but a stopped saved rule does not need a live SSH manager.
-        for rule in manager.iter().flat_map(|manager| manager.list_forwards()) {
-            rules.retain(|saved| saved.id != rule.id);
-            rules.push(rule);
+        for rule in manager
+            .iter()
+            .flat_map(|manager| manager.unsorted_forwards())
+        {
+            rules.insert(rule.id.clone(), rule);
         }
         let mut rules = rules
-            .into_iter()
+            .into_values()
             .filter(|rule| {
                 !hidden_forward_ids.contains(&rule.id)
                     && Self::remote_desktop_tunnel_lease_id(rule).is_none()
@@ -1106,7 +1101,7 @@ impl ForwardingRuntimeService {
             .filter_map(|rule| {
                 manager
                     .as_ref()?
-                    .get_stats(&rule.id)
+                    .read_stats(&rule.id)
                     .ok()
                     .map(|stats| (rule.id.clone(), stats))
             })

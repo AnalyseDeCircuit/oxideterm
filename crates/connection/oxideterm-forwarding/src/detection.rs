@@ -100,10 +100,10 @@ impl PortDetectionTracker {
         &mut self,
         ports: Vec<DetectedPort>,
     ) -> Option<PortDetectionSnapshot> {
-        let first = !self.has_scanned;
-        let snapshot = self.apply_scan(ports);
-        (first || !snapshot.new_ports.is_empty() || !snapshot.closed_ports.is_empty())
-            .then_some(snapshot)
+        if self.has_scanned && self.detected_ports == ports {
+            return None;
+        }
+        Some(self.apply_scan(ports))
     }
 
     pub fn apply_scan(&mut self, ports: Vec<DetectedPort>) -> PortDetectionSnapshot {
@@ -121,20 +121,10 @@ impl PortDetectionTracker {
             };
         }
 
-        let new_port_numbers: HashSet<u16> = current_ports
-            .difference(&self.previous_ports)
-            .copied()
-            .collect();
-        let closed_port_numbers: HashSet<u16> = self
-            .previous_ports
-            .difference(&current_ports)
-            .copied()
-            .collect();
-
         let new_ports = ports
             .iter()
             .filter(|port| {
-                new_port_numbers.contains(&port.port)
+                !self.previous_ports.contains(&port.port)
                     && port.port != 22
                     && !self.ignored_ports.contains(&port.port)
             })
@@ -142,8 +132,7 @@ impl PortDetectionTracker {
             .collect();
         let closed_ports = self
             .previous_ports
-            .iter()
-            .filter(|port| closed_port_numbers.contains(port))
+            .difference(&current_ports)
             .map(|port| DetectedPort {
                 port: *port,
                 bind_addr: String::new(),
@@ -506,6 +495,12 @@ abc\tweb\t0.0.0.0:3000->3000/tcp, :::3000->3000/tcp
         assert_eq!(baseline.all_ports[0].port, 80);
         assert_eq!(tracker.snapshot(), baseline);
         assert!(tracker.apply_scan_event(baseline.all_ports).is_none());
+
+        let mut changed = tracker.snapshot().all_ports;
+        changed[0].pid = Some(7);
+        let update = tracker.apply_scan_event(changed).unwrap();
+        assert_eq!(update.all_ports[0].pid, Some(7));
+        assert!(update.new_ports.is_empty() && update.closed_ports.is_empty());
 
         let next = tracker
             .apply_scan_event(vec![

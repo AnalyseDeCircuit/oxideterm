@@ -4,6 +4,7 @@
 use std::{
     collections::HashMap,
     net::TcpListener as StdTcpListener,
+    sync::atomic::{AtomicU64, Ordering},
     sync::mpsc::Sender,
     sync::{Arc, Mutex, Weak},
     time::Duration,
@@ -31,6 +32,7 @@ pub struct ForwardingManager {
     remote_forwards: DashMap<String, RemoteForward>,
     dynamic_forwards: DashMap<String, DynamicForward>,
     stopped_forwards: DashMap<String, ForwardRule>,
+    rules_revision: AtomicU64,
     closing_rules: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     suspension: tokio::sync::Mutex<()>,
     port_detection: Mutex<PortDetectionTracker>,
@@ -136,6 +138,7 @@ impl ForwardingManager {
             remote_forwards: DashMap::new(),
             dynamic_forwards: DashMap::new(),
             stopped_forwards: DashMap::new(),
+            rules_revision: AtomicU64::new(0),
             closing_rules: Mutex::default(),
             suspension: tokio::sync::Mutex::default(),
             port_detection: Mutex::new(PortDetectionTracker::default()),
@@ -508,7 +511,9 @@ impl ForwardingManager {
             }
             self.stopped_forwards
                 .remove(rule_id)
-                .map(|_| ())
+                .map(|_| {
+                    self.rules_revision.fetch_add(1, Ordering::Release);
+                })
                 .ok_or_else(|| ForwardingError::NotFound(rule_id.to_string()))
         }
         .await;
@@ -577,19 +582,39 @@ impl ForwardingManager {
         self.local_forwards.len() + self.remote_forwards.len() + self.dynamic_forwards.len()
     }
 
+    pub fn rules_revision(&self) -> u64 {
+        self.rules_revision.load(Ordering::Acquire)
+    }
+
     pub fn list_forwards(&self) -> Vec<ForwardRule> {
+        let mut rules = self.unsorted_forwards();
+        rules.sort_by(|left, right| left.id.cmp(&right.id));
+        rules
+    }
+
+    pub(crate) fn unsorted_forwards(&self) -> Vec<ForwardRule> {
         let mut rules = Vec::new();
         rules.extend(self.local_forwards.iter().map(|entry| entry.rule()));
         rules.extend(self.remote_forwards.iter().map(|entry| entry.rule()));
         rules.extend(self.dynamic_forwards.iter().map(|entry| entry.rule()));
         rules.extend(self.stopped_forwards.iter().map(|entry| entry.clone()));
-        rules.sort_by(|left, right| left.id.cmp(&right.id));
         rules
     }
 
     /// Collects active and stopped forwards together with live byte/connection counters
     /// without triggering event delivery side effects.
     pub fn list_forward_snapshots(&self) -> Vec<ForwardRuleSnapshot> {
+        let mut snapshots = self.unsorted_snapshots();
+        snapshots.sort_by(|left, right| {
+            left.rule
+                .bind_port
+                .cmp(&right.rule.bind_port)
+                .then_with(|| left.rule.id.cmp(&right.rule.id))
+        });
+        snapshots
+    }
+
+    pub(crate) fn unsorted_snapshots(&self) -> Vec<ForwardRuleSnapshot> {
         let connection_id = self.ssh_connection_handle().connection_id().to_owned();
         let mut snapshots = Vec::new();
         snapshots.extend(self.local_forwards.iter().map(|entry| ForwardRuleSnapshot {
@@ -628,35 +653,27 @@ impl ForwardingManager {
                     stats: ForwardStats::default(),
                 }),
         );
-        snapshots.sort_by(|left, right| {
-            left.rule
-                .bind_port
-                .cmp(&right.rule.bind_port)
-                .then_with(|| left.rule.id.cmp(&right.rule.id))
-        });
         snapshots
     }
 
     pub fn get_stats(&self, rule_id: &str) -> Result<ForwardStats, ForwardingError> {
+        let stats = self.read_stats(rule_id)?;
+        self.emit_stats_updated(rule_id, stats.clone());
+        Ok(stats)
+    }
+
+    pub fn read_stats(&self, rule_id: &str) -> Result<ForwardStats, ForwardingError> {
         if let Some(forward) = self.local_forwards.get(rule_id) {
-            let stats = forward.stats();
-            self.emit_stats_updated(rule_id, stats.clone());
-            return Ok(stats);
+            return Ok(forward.stats());
         }
         if let Some(forward) = self.dynamic_forwards.get(rule_id) {
-            let stats = forward.stats();
-            self.emit_stats_updated(rule_id, stats.clone());
-            return Ok(stats);
+            return Ok(forward.stats());
         }
         if let Some(forward) = self.remote_forwards.get(rule_id) {
-            let stats = forward.stats();
-            self.emit_stats_updated(rule_id, stats.clone());
-            return Ok(stats);
+            return Ok(forward.stats());
         }
         if self.stopped_forwards.contains_key(rule_id) {
-            let stats = ForwardStats::default();
-            self.emit_stats_updated(rule_id, stats.clone());
-            return Ok(stats);
+            return Ok(ForwardStats::default());
         }
         Err(ForwardingError::NotFound(rule_id.to_string()))
     }
@@ -815,6 +832,7 @@ impl ForwardingManager {
             })
             .collect();
 
+        self.rules_revision.fetch_add(1, Ordering::Release);
         ForwardingStopBatch {
             local_forwards,
             dynamic_forwards,
@@ -1060,6 +1078,7 @@ impl ForwardingManager {
     }
 
     fn emit_status_changed(&self, forward_id: &str, status: ForwardStatus, error: Option<String>) {
+        self.rules_revision.fetch_add(1, Ordering::Release);
         self.emit(ForwardEvent::StatusChanged {
             forward_id: forward_id.to_string(),
             session_id: self.session_id.clone(),

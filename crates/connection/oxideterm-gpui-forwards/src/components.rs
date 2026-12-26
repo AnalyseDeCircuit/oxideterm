@@ -271,7 +271,7 @@ impl ForwardsView {
         &self,
         node_id: NodeId,
         tab_id: TabId,
-        new_ports: Vec<DetectedPort>,
+        new_ports: &[DetectedPort],
         has_background: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -279,7 +279,7 @@ impl ForwardsView {
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .children(new_ports.into_iter().map(|port| {
+            .children(new_ports.iter().map(|port| {
                 let dismiss_port = port.port;
                 let forward_port = port.clone();
                 let forward_node_id = node_id.clone();

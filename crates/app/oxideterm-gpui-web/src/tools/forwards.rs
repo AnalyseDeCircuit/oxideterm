@@ -13,7 +13,7 @@ struct Page {
 #[derive(Default)]
 pub(crate) struct DraftForwards {
     pages: HashMap<TabId, Page>,
-    rules: HashMap<String, ForwardingRuntimeSnapshot>,
+    rules: HashMap<String, ForwardingViewSnapshot>,
 }
 
 impl DraftForwards {
@@ -148,6 +148,7 @@ impl Workspace {
             .entry(page.node.clone())
             .or_default()
             .rules;
+        let rules = std::sync::Arc::make_mut(rules);
         let result = match req {
             ForwardsRequest::Create {
                 mut rule,
