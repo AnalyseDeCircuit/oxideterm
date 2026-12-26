@@ -130,6 +130,8 @@ struct Appearance {
     animation_speed: AnimationSpeed,
     app_icon: AppIconVariant,
     zen_mode_keep_tabbar: bool,
+    #[serde(default)]
+    dim_inactive_panes: bool,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -282,6 +284,7 @@ impl BrowserPreferences {
                 animation_speed: settings.appearance.animation_speed,
                 app_icon: settings.appearance.app_icon,
                 zen_mode_keep_tabbar: settings.appearance.zen_mode_keep_tabbar,
+                dim_inactive_panes: settings.appearance.dim_inactive_panes,
             },
             wallpaper: WallpaperSettings::capture(&settings.terminal),
             terminal: Terminal {
@@ -360,6 +363,7 @@ impl BrowserPreferences {
         settings.appearance.animation_speed = self.appearance.animation_speed;
         settings.appearance.app_icon = self.appearance.app_icon;
         settings.appearance.zen_mode_keep_tabbar = self.appearance.zen_mode_keep_tabbar;
+        settings.appearance.dim_inactive_panes = self.appearance.dim_inactive_panes;
         if let Some(wallpaper) = &self.wallpaper {
             settings.terminal.background_image = Some(wallpaper.image.key());
             settings.terminal.background_scope = wallpaper.scope;

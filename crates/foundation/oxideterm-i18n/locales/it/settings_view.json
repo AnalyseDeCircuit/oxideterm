@@ -1096,6 +1096,8 @@
       "ui_font_size": "Dimensione font interfaccia",
       "ui_font_size_hint": "Regola la dimensione del testo in tutta l'interfaccia dell'applicazione",
       "zen_mode_keep_tabbar": "Mantieni la barra delle schede in modalità Zen",
+      "dim_inactive_panes": "Attenua i riquadri divisi inattivi",
+      "dim_inactive_panes_hint": "Attenua leggermente i riquadri non focalizzati per mettere in risalto quello attivo",
       "use_system_titlebar": "Usa barra del titolo di sistema",
       "use_system_titlebar_hint": "Solo su Linux. Lascia che l'ambiente desktop disegni la barra del titolo e i pulsanti nativi; torna alla barra integrata se il compositore non supporta le decorazioni lato server.",
       "show_window_titlebar": "Mostra barra del titolo della finestra",

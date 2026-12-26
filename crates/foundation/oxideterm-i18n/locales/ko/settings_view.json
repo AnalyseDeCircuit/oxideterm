@@ -1096,6 +1096,8 @@
       "ui_font_size": "UI 글꼴 크기",
       "ui_font_size_hint": "애플리케이션 인터페이스 전체의 글자 크기를 조정합니다",
       "zen_mode_keep_tabbar": "Zen 모드에서 탭 표시줄 유지",
+      "dim_inactive_panes": "비활성 분할 창 흐리게 표시",
+      "dim_inactive_panes_hint": "포커스되지 않은 분할 창을 살짝 어둡게 하여 활성 창을 돋보이게 합니다",
       "use_system_titlebar": "시스템 기본 제목 표시줄 사용",
       "use_system_titlebar_hint": "Linux 전용. 데스크톱 환경이 기본 제목 표시줄과 창 버튼을 그리도록 합니다. 컴포지터가 서버 측 창 장식을 지원하지 않으면 내장 제목 표시줄로 자동 대체됩니다.",
       "show_window_titlebar": "창 제목 표시줄 표시",

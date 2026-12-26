@@ -1482,6 +1482,7 @@ impl WorkspaceApp {
             active: self.tab_by_id(tab, cx).and_then(|t| t.active_pane_id),
             zoomed: self.tab_host.read(cx).zoomed_pane(tab),
             drag: self.split_drag.clone(),
+            dim_inactive_panes: self.settings_store.settings().appearance.dim_inactive_panes,
             tokens: self.tokens,
             i18n: &i18n,
             header_background: self.workspace_chrome_background(self.tokens.ui.bg),

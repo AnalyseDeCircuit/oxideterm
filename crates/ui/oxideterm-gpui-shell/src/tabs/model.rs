@@ -107,6 +107,62 @@ impl TabHistory {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum TabColor {
+    Red,
+    Amber,
+    Green,
+    Blue,
+    Purple,
+    Cyan,
+}
+
+impl TabColor {
+    pub const ALL: [Self; 6] = [
+        Self::Red,
+        Self::Amber,
+        Self::Green,
+        Self::Blue,
+        Self::Purple,
+        Self::Cyan,
+    ];
+
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::Red => "tabbar.tab_color_red",
+            Self::Amber => "tabbar.tab_color_amber",
+            Self::Green => "tabbar.tab_color_green",
+            Self::Blue => "tabbar.tab_color_blue",
+            Self::Purple => "tabbar.tab_color_purple",
+            Self::Cyan => "tabbar.tab_color_cyan",
+        }
+    }
+
+    pub fn rgb_hex(self, tokens: &oxideterm_theme::ThemeTokens) -> u32 {
+        let ui = tokens.ui;
+        match self {
+            Self::Red => ui.error,
+            Self::Amber => ui.warning,
+            Self::Green => ui.success,
+            Self::Blue => ui.info,
+            Self::Purple => {
+                if ui.is_light() {
+                    0x9333ea
+                } else {
+                    0xa855f7
+                }
+            }
+            Self::Cyan => {
+                if ui.is_light() {
+                    0x0891b2
+                } else {
+                    0x22d3ee
+                }
+            }
+        }
+    }
+}
+
 /// One canonical collection across windows and embedded pages. The affinity key
 /// and the optional detached mount payload belong to the host.
 pub struct TabLayout<A = (), M = ()> {
@@ -118,6 +174,7 @@ pub struct TabLayout<A = (), M = ()> {
     // Utility descriptors retain their IDs while only their container appears in the tab strip.
     embedded_pages: HashMap<TabId, TabId>,
     zoomed_panes: HashMap<TabId, PaneId>,
+    tab_colors: HashMap<TabId, TabColor>,
     right_tabs: HashSet<TabId>,
     selected: [Option<TabId>; 2],
     active_tab_id: Option<TabId>,
@@ -138,6 +195,7 @@ impl<A: Eq + Hash + Clone, M> Default for TabLayout<A, M> {
             tabs: Vec::new(),
             embedded_pages: HashMap::new(),
             zoomed_panes: HashMap::new(),
+            tab_colors: HashMap::new(),
             right_tabs: HashSet::new(),
             selected: [None; 2],
             active_tab_id: None,
@@ -469,6 +527,7 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
         let right = self.right_tabs.remove(&tab.id);
         self.tabs_with_unread_terminal_output.remove(&tab.id);
         self.tabs_with_bell_highlight.remove(&tab.id);
+        self.tab_colors.remove(&tab.id);
         let mount = self.forget_mount(tab.id);
         let next_active_tab_id = self.select_after_departure(tab.id, index, right);
         Some(RemovedTab {
@@ -925,6 +984,29 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
         true
     }
 
+    pub fn tab_color(&self, tab: TabId) -> Option<TabColor> {
+        self.tab_colors.get(&tab).copied()
+    }
+
+    pub fn set_tab_color(&mut self, tab: TabId, color: Option<TabColor>) -> bool {
+        if self.tab_by_id(tab).is_none() {
+            return false;
+        }
+        let previous = self.tab_colors.get(&tab).copied();
+        if previous == color {
+            return false;
+        }
+        match color {
+            Some(color) => {
+                self.tab_colors.insert(tab, color);
+            }
+            None => {
+                self.tab_colors.remove(&tab);
+            }
+        }
+        true
+    }
+
     pub fn zoomed_pane(&self, tab: TabId) -> Option<PaneId> {
         self.zoomed_panes.get(&tab).copied().filter(|pane| {
             self.tab_by_id(tab)
@@ -940,7 +1022,7 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
         else {
             return false;
         };
-        if root.pane_count() < 2 || root.session_id_for_pane(pane_id).is_none() {
+        if root.pane_count() < 2 || !root.contains_pane(pane_id) {
             return false;
         }
         if self.zoomed_pane(tab_id) == Some(pane_id) {
@@ -1342,5 +1424,45 @@ mod tests {
         assert!(layout.is_detached(id));
         layout.return_mount_at(id, false, 0).unwrap();
         assert_eq!(strip(&layout, false), [id, TabId(3)]);
+    }
+
+    #[test]
+    fn page_pane_zoom_and_tab_color_lifecycle_follow_tab_ownership() {
+        let mut layout = groups(&[false, false]);
+        let page_tab = TabId(9);
+        layout.insert_and_select_main_tab(Tab {
+            id: page_tab,
+            kind: TabKind::Settings,
+            title: "Settings".into(),
+            title_source: TabTitleSource::Static,
+            root_pane: None,
+            active_pane_id: None,
+        });
+        let (workspace, _) = layout
+            .combine_pages(page_tab, TabId(1), SplitDirection::Horizontal)
+            .unwrap();
+        let page_pane = workspace
+            .root_pane
+            .as_ref()
+            .unwrap()
+            .page_pane(page_tab)
+            .unwrap();
+        assert!(layout.toggle_pane_zoom(workspace.id, page_pane));
+        assert_eq!(layout.zoomed_pane(workspace.id), Some(page_pane));
+        assert!(layout.toggle_pane_zoom(workspace.id, page_pane));
+        assert_eq!(layout.zoomed_pane(workspace.id), None);
+
+        assert!(layout.set_tab_color(TabId(2), Some(TabColor::Red)));
+        assert!(!layout.set_tab_color(TabId(2), Some(TabColor::Red)));
+        assert!(layout.move_to_other_group(TabId(2)));
+        assert_eq!(layout.tab_color(TabId(2)), Some(TabColor::Red));
+        let index = layout
+            .tabs()
+            .iter()
+            .position(|tab| tab.id == TabId(2))
+            .unwrap();
+        layout.remove_tab_at(index).unwrap();
+        assert_eq!(layout.tab_color(TabId(2)), None);
+        assert!(!layout.set_tab_color(TabId(2), Some(TabColor::Green)));
     }
 }

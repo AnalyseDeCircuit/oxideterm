@@ -1,4 +1,4 @@
-use super::tab_is_renamable;
+use super::{TabColor, tab_is_renamable};
 use gpui::{prelude::*, *};
 use oxideterm_gpui_ui::{context_menu::*, modal::TAURI_POPOVER_LAYER_PRIORITY};
 use oxideterm_i18n::I18n;
@@ -10,6 +10,7 @@ use std::rc::Rc;
 pub enum Command {
     Rename,
     Edit,
+    SetColor(Option<TabColor>),
     DuplicateTerminal,
     NewTerminalInGroup,
     MoveGroup,
@@ -33,6 +34,7 @@ pub enum Command {
 
 pub struct Options {
     pub kind: TabKind,
+    pub color: Option<TabColor>,
     pub actions: Vec<Command>,
     pub terminals: Vec<(TerminalSessionId, bool)>,
     pub active_merge: Option<TabId>,
@@ -42,6 +44,7 @@ pub struct Options {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SubmenuKind {
+    Color,
     Session,
     Layout,
     Merge(SplitDirection),
@@ -65,6 +68,7 @@ struct Row {
 struct SubmenuItem {
     label: String,
     icon: Option<&'static str>,
+    swatch: Option<TabColor>,
     command: Command,
     separator: bool,
     active: bool,
@@ -90,6 +94,7 @@ impl Options {
     fn debug_selector_for_choice(choice: Choice) -> Option<&'static str> {
         match choice {
             Choice::Run(cmd) => Self::debug_selector_for_command(cmd),
+            Choice::Submenu(SubmenuKind::Color) => Some("tab-context-menu-color"),
             Choice::Submenu(SubmenuKind::Session) => Some("tab-context-menu-session"),
             Choice::Submenu(SubmenuKind::Layout) => Some("tab-context-menu-layout"),
             Choice::Submenu(SubmenuKind::Merge(SplitDirection::Horizontal)) => {
@@ -122,10 +127,34 @@ impl Options {
         items.push(SubmenuItem {
             label,
             icon: Some(icon),
+            swatch: None,
             command,
             separator,
             active,
         });
+    }
+
+    fn color_items(&self, i: &I18n) -> Vec<SubmenuItem> {
+        let mut items = Vec::with_capacity(TabColor::ALL.len() + 1);
+        items.push(SubmenuItem {
+            label: i.t("tabbar.tab_color_none"),
+            icon: Some("lucide/circle.svg"),
+            swatch: None,
+            command: Command::SetColor(None),
+            separator: false,
+            active: self.color.is_none(),
+        });
+        for (index, color) in TabColor::ALL.into_iter().enumerate() {
+            items.push(SubmenuItem {
+                label: i.t(color.label_key()),
+                icon: None,
+                swatch: Some(color),
+                command: Command::SetColor(Some(color)),
+                separator: index == 0,
+                active: self.color == Some(color),
+            });
+        }
+        items
     }
 
     fn session_items(&self, i: &I18n) -> Vec<SubmenuItem> {
@@ -318,6 +347,7 @@ impl Options {
 
     fn submenu_items(&self, kind: SubmenuKind, tab: TabId, i: &I18n) -> Vec<SubmenuItem> {
         match kind {
+            SubmenuKind::Color => self.color_items(i),
             SubmenuKind::Session => self.session_items(i),
             SubmenuKind::Layout => self.layout_items(i),
             SubmenuKind::Merge(dir) => self
@@ -326,6 +356,7 @@ impl Options {
                 .map(|(target, title)| SubmenuItem {
                     label: title.clone(),
                     icon: None,
+                    swatch: None,
                     command: Command::Merge(*target, dir),
                     separator: false,
                     active: false,
@@ -364,6 +395,15 @@ impl Options {
                 Choice::Run(Edit),
                 false,
                 false,
+            );
+        }
+        if !matches!(self.kind, TabKind::Onboarding) {
+            row(
+                i.t("tabbar.tab_color"),
+                "lucide/circle.svg",
+                Choice::Submenu(SubmenuKind::Color),
+                false,
+                self.color.is_some(),
             );
         }
 
@@ -811,7 +851,9 @@ impl Render for TabMenu {
         );
         if let Some((kind, offset)) = submenu {
             let sub_items = opts.submenu_items(kind, self.tab, &i);
-            let has_icons = sub_items.iter().any(|item| item.icon.is_some());
+            let has_icons = sub_items
+                .iter()
+                .any(|item| item.icon.is_some() || item.swatch.is_some());
             let width2 = oxideterm_gpui_ui::estimate_menu_width(
                 &t,
                 if has_icons { 196. } else { 168. },
@@ -835,7 +877,33 @@ impl Render for TabMenu {
                     let owner = cx.weak_entity();
                     let command = item.command;
                     let danger = Options::is_danger(command);
-                    let row = if let Some(icon) = item.icon {
+                    let row = if let Some(swatch) = item.swatch {
+                        let hex = swatch.rgb_hex(&t);
+                        context_menu_item_row(&t, ContextMenuItemKind::Plain, false, false)
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .size(px(14.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        div()
+                                            .size(px(9.0))
+                                            .rounded_full()
+                                            .bg(rgb(hex))
+                                            .border_1()
+                                            .border_color(rgba((hex << 8) | 0x99)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(item.label.clone()),
+                            )
+                    } else if let Some(icon) = item.icon {
                         context_menu_item_with_icon(&t, icon, item.label.clone(), danger, false)
                     } else {
                         context_menu_item(

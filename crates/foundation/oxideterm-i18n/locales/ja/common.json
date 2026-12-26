@@ -1504,7 +1504,15 @@
     "child_process_warning": "このターミナルには実行中の子プロセスがあります。それでも閉じますか？",
     "session_submenu": "ホストとセッション",
     "layout_submenu": "分割とウィンドウ",
-    "close_more_submenu": "その他を閉じる"
+    "close_more_submenu": "その他を閉じる",
+    "tab_color": "タブの色",
+    "tab_color_none": "デフォルト",
+    "tab_color_red": "赤 · 本番",
+    "tab_color_amber": "琥珀 · ステージング",
+    "tab_color_green": "緑 · テスト",
+    "tab_color_blue": "青 · 開発",
+    "tab_color_purple": "紫",
+    "tab_color_cyan": "シアン"
   },
   "remote_desktop": {
     "rdp_preview_title": "RDP プレビュー",

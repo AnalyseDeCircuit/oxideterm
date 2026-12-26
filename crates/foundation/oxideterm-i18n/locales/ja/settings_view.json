@@ -1096,6 +1096,8 @@
       "ui_font_size": "UIフォントサイズ",
       "ui_font_size_hint": "アプリケーション全体の文字サイズを調整します",
       "zen_mode_keep_tabbar": "Zen モードでもタブバーを表示",
+      "dim_inactive_panes": "非アクティブな分割ペインを暗くする",
+      "dim_inactive_panes_hint": "フォーカスされていない分割ペインをわずかに暗くし、作業中のペインを際立たせます",
       "use_system_titlebar": "システムのタイトルバーを使用",
       "use_system_titlebar_hint": "Linux のみ。デスクトップ環境がネイティブのタイトルバーとウィンドウボタンを描画します。コンポジターがサーバーサイド装飾に非対応の場合は内蔵タイトルバーにフォールバックします。",
       "show_window_titlebar": "ウィンドウタイトルバーを表示",

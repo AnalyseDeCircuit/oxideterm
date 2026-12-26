@@ -1504,7 +1504,15 @@
     "child_process_warning": "此終端機有正在執行的子行程序。確定要關閉嗎？",
     "session_submenu": "主機與工作階段",
     "layout_submenu": "視窗與分割",
-    "close_more_submenu": "關閉更多"
+    "close_more_submenu": "關閉更多",
+    "tab_color": "分頁顏色",
+    "tab_color_none": "預設",
+    "tab_color_red": "紅色 · 正式",
+    "tab_color_amber": "橙色 · 預發",
+    "tab_color_green": "綠色 · 測試",
+    "tab_color_blue": "藍色 · 開發",
+    "tab_color_purple": "紫色",
+    "tab_color_cyan": "青色"
   },
   "remote_desktop": {
     "rdp_preview_title": "RDP 預覽",

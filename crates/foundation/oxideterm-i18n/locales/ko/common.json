@@ -1504,7 +1504,15 @@
     "child_process_warning": "이 터미널에 실행 중인 자식 프로세스가 있습니다. 그래도 닫으시겠습니까?",
     "session_submenu": "호스트 및 세션",
     "layout_submenu": "분할 및 창",
-    "close_more_submenu": "더 닫기"
+    "close_more_submenu": "더 닫기",
+    "tab_color": "탭 색상",
+    "tab_color_none": "기본값",
+    "tab_color_red": "빨강 · 운영",
+    "tab_color_amber": "주황 · 스테이징",
+    "tab_color_green": "초록 · 테스트",
+    "tab_color_blue": "파랑 · 개발",
+    "tab_color_purple": "보라",
+    "tab_color_cyan": "청록"
   },
   "remote_desktop": {
     "rdp_preview_title": "RDP 미리보기",

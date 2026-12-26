@@ -124,6 +124,9 @@ impl SettingsWorkspaceEntity {
             ZenModeKeepTabbar(enabled) => AppearanceEffect::Edit(Box::new(move |s| {
                 s.appearance.zen_mode_keep_tabbar = enabled
             })),
+            DimInactivePanes(enabled) => {
+                AppearanceEffect::Edit(Box::new(move |s| s.appearance.dim_inactive_panes = enabled))
+            }
         }
     }
 }

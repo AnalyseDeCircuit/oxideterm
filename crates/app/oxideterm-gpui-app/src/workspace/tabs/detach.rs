@@ -1468,6 +1468,7 @@ impl WorkspaceApp {
         let active_tab = self.active_tab_id(cx);
         Some(TabMenuOptions {
             kind: tab.kind.clone(),
+            color: self.tab_host.read(cx).tab_color(id),
             actions,
             terminals,
             active_merge: active_tab.filter(|to| self.can_combine_tabs(id, *to, cx)),
@@ -1507,6 +1508,10 @@ impl WorkspaceApp {
             }
             Rename => {
                 self.begin_tab_rename(id, w, cx);
+            }
+            SetColor(color) => {
+                self.tab_host
+                    .update(cx, |host, _| host.set_tab_color(id, color));
             }
             Edit => {
                 if let Some(target) = self.editable_saved_target_for_tab(id, cx) {

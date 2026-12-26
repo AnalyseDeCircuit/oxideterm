@@ -1504,7 +1504,15 @@
     "child_process_warning": "Questo terminale ha processi figlio in esecuzione. Chiudere comunque?",
     "session_submenu": "Host e sessione",
     "layout_submenu": "Divisione e finestra",
-    "close_more_submenu": "Chiudi altro"
+    "close_more_submenu": "Chiudi altro",
+    "tab_color": "Colore scheda",
+    "tab_color_none": "Predefinito",
+    "tab_color_red": "Rosso · Produzione",
+    "tab_color_amber": "Ambra · Staging",
+    "tab_color_green": "Verde · Test",
+    "tab_color_blue": "Blu · Sviluppo",
+    "tab_color_purple": "Viola",
+    "tab_color_cyan": "Ciano"
   },
   "remote_desktop": {
     "rdp_preview_title": "Anteprima RDP",

@@ -1136,6 +1136,7 @@ impl Workspace {
             self.session_list.menu = None;
         }
         let tabbar_visible = !zen || settings.appearance.zen_mode_keep_tabbar;
+        let dim_inactive_panes = settings.appearance.dim_inactive_panes;
         let catalog_sidebar =
             self.rails.section == SidebarSection::Connections && self.rails.left.mounted();
         if self.demo
@@ -1203,6 +1204,7 @@ impl Workspace {
                     active: tab.active_pane_id,
                     zoomed: self.layout.zoomed_pane(tab.id),
                     drag: self.drag.clone(),
+                    dim_inactive_panes,
                     supports_detach: false,
                     drop_regions: Some(self.tab_drop.regions.clone()),
                     tokens: t,
@@ -1884,6 +1886,7 @@ impl Workspace {
                                 .size(px(t.metrics.tab_icon_size))
                                 .into_any_element(),
                             status: None,
+                            env_color: None,
                             bell: false,
                             unread: false,
                             closeable: false,
@@ -1935,6 +1938,7 @@ impl Workspace {
                             .size(px(t.metrics.tab_icon_size))
                             .into_any_element(),
                         status: None,
+                        env_color: self.layout.tab_color(tab.id),
                         bell: bells.contains(&tab.id),
                         unread: unread.contains(&tab.id),
                         closeable: !self.onboarding_locked(),

@@ -5,5 +5,5 @@ pub mod rename;
 pub mod scope;
 pub mod strip;
 pub use model::{
-    GroupClose, RemovedTab, TabContent, TabLayout, TabMountId, TabScope, tab_is_renamable,
+    GroupClose, RemovedTab, TabColor, TabContent, TabLayout, TabMountId, TabScope, tab_is_renamable,
 };

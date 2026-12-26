@@ -125,12 +125,53 @@ pub struct PaneTree<'a> {
     pub active: Option<PaneId>,
     pub zoomed: Option<PaneId>,
     pub drag: Option<SplitDrag>,
+    pub dim_inactive_panes: bool,
     pub supports_detach: bool,
     pub drop_regions: Option<Rc<RefCell<Vec<SplitDropRegion>>>>,
     pub tokens: ThemeTokens,
     pub i18n: &'a I18n,
     pub header_background: Rgba,
     pub divider: Rgba,
+}
+
+pub fn split_ratio_badge(tokens: &ThemeTokens, first_pct: f32, second_pct: f32) -> gpui::Div {
+    let first = first_pct.round().clamp(1.0, 99.0) as i32;
+    let second = second_pct.round().clamp(1.0, 99.0) as i32;
+    let theme = tokens.ui;
+    let modern = tokens.is_modern_shell();
+    div()
+        .flex_none()
+        .px(px(7.0))
+        .py(px(2.0))
+        .when_else(
+            modern,
+            |pill| pill.rounded_full(),
+            |pill| pill.rounded(px(tokens.radii.sm)),
+        )
+        .border_1()
+        .border_color(if modern {
+            oxideterm_gpui_ui::modern_popover_border_color(tokens)
+        } else {
+            rgb(theme.border_strong)
+        })
+        .bg(rgb(theme.bg_elevated))
+        .shadow(oxideterm_gpui_ui::theme_overlay_shadow(tokens))
+        .whitespace_nowrap()
+        .text_size(px(11.0))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .font_features(oxideterm_gpui_ui::tabular_nums_features())
+        .text_color(rgb(theme.text_heading))
+        .child(format!("{first}% · {second}%"))
+}
+
+pub fn inactive_pane_dim_scrim(tokens: &ThemeTokens) -> gpui::Div {
+    // Paint a non-occluding scrim over unfocused split panes so clicking
+    // anywhere inside immediately transfers focus without blocking input.
+    div().absolute().inset_0().bg(rgba(if tokens.ui.is_light() {
+        0x0000000d
+    } else {
+        0x00000022
+    }))
 }
 
 impl PaneTree<'_> {
@@ -143,19 +184,16 @@ impl PaneTree<'_> {
     ) -> AnyElement {
         let split = root.pane_count() > 1;
         if split
-            && let Some((pane, session)) = self.zoomed.and_then(|pane| {
+            && let Some((pane, content)) = self.zoomed.and_then(|pane| {
                 root.session_id_for_pane(pane)
-                    .map(|session| (pane, session))
+                    .map(|session| (pane, PaneContent::Terminal(session)))
+                    .or_else(|| {
+                        root.page_id_for_pane(pane)
+                            .map(|page| (pane, PaneContent::Page(page)))
+                    })
             })
         {
-            return self.leaf(
-                pane,
-                PaneContent::Terminal(session),
-                split,
-                host,
-                window,
-                cx,
-            );
+            return self.leaf(pane, content, split, host, window, cx);
         }
         self.render_node(root, split, host, window, cx)
     }
@@ -187,6 +225,10 @@ impl PaneTree<'_> {
             }
             host.pane_request(ShellPaneRequest::Focus(tab, pane, content), window, cx);
         });
+        let dim_inactive = split
+            && self.dim_inactive_panes
+            && self.zoomed.is_none()
+            && self.active.is_some_and(|active| active != pane);
         let header = split.then(|| self.header(pane, content, mount.title, cx));
         let frame = div()
             .id((id, pane.0))
@@ -200,7 +242,16 @@ impl PaneTree<'_> {
                 .flex_col()
                 .capture_any_mouse_down(focus)
                 .children(header)
-                .child(div().flex_1().min_h_0().relative().child(mount.body))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .relative()
+                        .child(mount.body)
+                        .when(dim_inactive, |body| {
+                            body.child(inactive_pane_dim_scrim(&self.tokens))
+                        }),
+                )
         } else {
             let top = mount.toolbar.as_ref().map_or(0., |(_, height)| *height)
                 + if split { 28. } else { 0. };
@@ -241,7 +292,10 @@ impl PaneTree<'_> {
                         .left_0()
                         .right_0()
                         .bottom_0()
-                        .child(mount.body),
+                        .child(mount.body)
+                        .when(dim_inactive, |body| {
+                            body.child(inactive_pane_dim_scrim(&self.tokens))
+                        }),
                 )
         }
         .on_drop(cx.listener(move |host, drag: &DraggedPane, window, cx| {
@@ -268,48 +322,56 @@ impl PaneTree<'_> {
     ) -> AnyElement {
         let tab = self.tab;
         let tokens = self.tokens;
-        let terminal = matches!(content, PaneContent::Terminal(_));
-        let action = |icon: LucideIcon, key: &'static str, request: ShellPaneRequest| {
-            let label = self.i18n.t(key);
-            icon_button(
-                &tokens,
-                svg()
-                    .path(icon.path())
-                    .size(px(13.))
-                    .text_color(rgb(tokens.ui.text_muted))
-                    .into_any_element(),
-                IconButtonOptions::opaque_toolbar(22., ButtonRadius::Md),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |host, _, window, cx| {
-                    host.pane_request(request.clone(), window, cx);
-                    cx.stop_propagation()
-                }),
-            )
-            .id(key)
-            .flex_none()
-            .role(gpui::Role::Button)
-            .aria_label(label.clone())
-            .tooltip(move |_, cx| {
-                oxideterm_gpui_ui::tooltip::tooltip_view(tokens, label.clone(), None, cx)
-            })
-        };
+        let action =
+            |icon: LucideIcon, key: &'static str, accent: bool, request: ShellPaneRequest| {
+                let label = self.i18n.t(key);
+                let mut options = IconButtonOptions::opaque_toolbar(22., ButtonRadius::Md);
+                if accent {
+                    options.has_background = true;
+                    options.background = Some(rgba((tokens.ui.accent << 8) | 0x22));
+                }
+                icon_button(
+                    &tokens,
+                    svg()
+                        .path(icon.path())
+                        .size(px(13.))
+                        .text_color(rgb(if accent {
+                            tokens.ui.accent
+                        } else {
+                            tokens.ui.text_muted
+                        }))
+                        .into_any_element(),
+                    options,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |host, _, window, cx| {
+                        host.pane_request(request.clone(), window, cx);
+                        cx.stop_propagation()
+                    }),
+                )
+                .id(key)
+                .active(|style| style.opacity(0.76))
+                .flex_none()
+                .role(gpui::Role::Button)
+                .aria_label(label.clone())
+                .tooltip(move |_, cx| {
+                    oxideterm_gpui_ui::tooltip::tooltip_view(tokens, label.clone(), None, cx)
+                })
+            };
         let zoomed = self.zoomed == Some(pane);
         let is_active = self.active == Some(pane);
         let header_group = SharedString::from(format!("pane-header-group-{}", pane.0));
-        let mut actions_row =
-            div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(px(2.))
-                .when(!is_active, |row| {
-                    row.opacity(0.0)
-                        .group_hover(header_group.clone(), |style| style.opacity(1.0))
-                });
-        if terminal {
-            actions_row = actions_row.child(action(
+        let actions_row = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .when(!is_active && !zoomed, |row| {
+                row.opacity(0.0)
+                    .group_hover(header_group.clone(), |style| style.opacity(1.0))
+            })
+            .child(action(
                 if zoomed {
                     LucideIcon::Layers
                 } else {
@@ -320,25 +382,27 @@ impl PaneTree<'_> {
                 } else {
                     "tabbar.zoom_pane"
                 },
+                zoomed,
                 ShellPaneRequest::ToggleZoom(tab, pane),
-            ));
-        }
-        actions_row = actions_row
+            ))
             .child(action(
                 LucideIcon::AppWindow,
                 "tabbar.move_pane_to_tab",
+                false,
                 ShellPaneRequest::MoveOut(tab, pane, content, false),
             ))
             .when(self.supports_detach, |row| {
                 row.child(action(
                     LucideIcon::ExternalLink,
                     "tabbar.move_pane_to_window",
+                    false,
                     ShellPaneRequest::MoveOut(tab, pane, content, true),
                 ))
             })
             .child(action(
                 LucideIcon::X,
                 "command_palette.cmd_close_pane",
+                false,
                 ShellPaneRequest::ClosePane(tab, pane, content),
             ));
 
@@ -397,17 +461,15 @@ impl PaneTree<'_> {
                     )
                     .child(title),
             )
-            .when(terminal, |row| {
-                row.on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |host, event: &MouseDownEvent, window, cx| {
-                        if event.click_count == 2 {
-                            host.pane_request(ShellPaneRequest::ToggleZoom(tab, pane), window, cx);
-                            cx.stop_propagation()
-                        }
-                    }),
-                )
-            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |host, event: &MouseDownEvent, window, cx| {
+                    if event.click_count == 2 {
+                        host.pane_request(ShellPaneRequest::ToggleZoom(tab, pane), window, cx);
+                        cx.stop_propagation()
+                    }
+                }),
+            )
             .child(actions_row)
             .into_any_element()
     }
@@ -552,9 +614,18 @@ impl PaneTree<'_> {
                                         .h(px(highlighted_line_width)),
                                 }
                             });
+                        let ratio_badge = active_drag.then(|| {
+                            let first = sizes.get(index).copied().unwrap_or(50.0);
+                            let second = sizes.get(index + 1).copied().unwrap_or(50.0);
+                            gpui::deferred(split_ratio_badge(&self.tokens, first, second))
+                                .with_priority(10)
+                        });
                         let mut handle = div()
                             .flex_none()
                             .relative()
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .group(handle_group)
                             .bg(handle_bg)
                             .hover({
@@ -585,7 +656,8 @@ impl PaneTree<'_> {
                                     host.pane_request(request, window, cx);
                                 }),
                             )
-                            .child(line);
+                            .child(line)
+                            .children(ratio_badge);
                         handle = match direction {
                             SplitDirection::Horizontal => handle
                                 .w(px(self.tokens.metrics.split_handle_size))

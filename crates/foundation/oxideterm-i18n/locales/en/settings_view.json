@@ -1096,6 +1096,8 @@
       "ui_font_size": "UI Font Size",
       "ui_font_size_hint": "Adjust text size throughout the application interface",
       "zen_mode_keep_tabbar": "Keep the tab bar in Zen Mode",
+      "dim_inactive_panes": "Dim inactive split panes",
+      "dim_inactive_panes_hint": "Subtly dim unfocused split panes so the active pane stands out",
       "use_system_titlebar": "Use system titlebar",
       "use_system_titlebar_hint": "Linux only. Let the desktop environment draw the native titlebar and window buttons; falls back to the built-in titlebar if the compositor does not support server-side decorations.",
       "show_window_titlebar": "Show window titlebar",

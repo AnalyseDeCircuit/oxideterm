@@ -456,6 +456,9 @@ impl PageState {
             AppearanceAction::ZenModeKeepTabbar(keep) => {
                 self.settings.appearance.zen_mode_keep_tabbar = keep
             }
+            AppearanceAction::DimInactivePanes(dim) => {
+                self.settings.appearance.dim_inactive_panes = dim
+            }
             AppearanceAction::New(target) | AppearanceAction::Edit(target) => {
                 let scheme = self.edit_scheme(dark);
                 let base = scheme.map_or_else(

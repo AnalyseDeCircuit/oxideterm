@@ -111,6 +111,7 @@ impl Workspace {
         let active = self.layout.active_tab_id();
         Some(Options {
             kind: t.kind.clone(),
+            color: self.layout.tab_color(id),
             actions,
             terminals,
             active_merge: active.filter(|to| self.layout.can_combine_pages(id, *to)),
@@ -135,6 +136,9 @@ impl Workspace {
         use Command::*;
         match cmd {
             Rename => self.begin_tab_rename(id, w, cx),
+            SetColor(color) => {
+                self.layout.set_tab_color(id, color);
+            }
             Edit => {
                 if let Some(node) = self.menu_endpoint(id, cx) {
                     self.form(Some(&node), None, w, cx);

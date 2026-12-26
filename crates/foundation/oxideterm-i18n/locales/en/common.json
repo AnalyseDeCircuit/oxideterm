@@ -1504,7 +1504,15 @@
     "child_process_warning": "This terminal has running child processes. Close anyway?",
     "session_submenu": "Host & session",
     "layout_submenu": "Split & window",
-    "close_more_submenu": "Close more"
+    "close_more_submenu": "Close more",
+    "tab_color": "Tab Color",
+    "tab_color_none": "Default",
+    "tab_color_red": "Red · Production",
+    "tab_color_amber": "Amber · Staging",
+    "tab_color_green": "Green · Testing",
+    "tab_color_blue": "Blue · Development",
+    "tab_color_purple": "Purple",
+    "tab_color_cyan": "Cyan"
   },
   "remote_desktop": {
     "rdp_preview_title": "RDP Preview",

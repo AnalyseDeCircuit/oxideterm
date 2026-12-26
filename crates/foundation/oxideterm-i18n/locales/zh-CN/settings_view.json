@@ -1096,6 +1096,8 @@
       "ui_font_size": "界面字号",
       "ui_font_size_hint": "调整整个应用界面的文字大小",
       "zen_mode_keep_tabbar": "在禅模式中保留标签栏",
+      "dim_inactive_panes": "弱化非活动分屏",
+      "dim_inactive_panes_hint": "轻微暗化未聚焦的分屏，让当前活动面板更醒目",
       "use_system_titlebar": "使用系统原生标题栏",
       "use_system_titlebar_hint": "仅限 Linux。由桌面环境绘制原生标题栏与窗口按钮；若合成器不支持服务端装饰，则自动回退为内置标题栏。",
       "show_window_titlebar": "显示窗口标题栏",

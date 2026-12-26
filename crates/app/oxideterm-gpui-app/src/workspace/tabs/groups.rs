@@ -122,6 +122,7 @@ impl WorkspaceApp {
             .group_selection(!right)
             .and_then(|id| host.tab_by_id(id))
             .cloned();
+        let dim_inactive_groups = self.settings_store.settings().appearance.dim_inactive_panes;
         let other_body = if let Some(tab) = other {
             let id = tab.id;
             let body =
@@ -129,10 +130,16 @@ impl WorkspaceApp {
             let body = self.wrap_split_drop_region(id, None, body, window);
             div()
                 .size_full()
+                .relative()
                 .capture_any_mouse_down(cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                     this.set_active_tab(id, window, cx);
                 }))
                 .child(body)
+                .when(dim_inactive_groups, |panel| {
+                    panel.child(oxideterm_gpui_shell::panes::inactive_pane_dim_scrim(
+                        &self.tokens,
+                    ))
+                })
                 .into_any_element()
         } else {
             div()
@@ -176,23 +183,36 @@ impl WorkspaceApp {
         let handle = self.tokens.metrics.split_handle_size;
         let width = Rc::new(Cell::new(1.0_f32));
         let extent = width.clone();
-        let line_color = self.workspace_chrome_divider();
+        let dragging_groups = self.group_resize.is_some();
+        let line_color = if dragging_groups {
+            rgb(self.tokens.ui.accent)
+        } else {
+            self.workspace_chrome_divider()
+        };
+        let line_width = if dragging_groups { 2.0 } else { 1.0 };
         let hover_line_color = rgba((self.tokens.ui.accent << 8) | 0xcc);
         let divider = div()
             .group("main-tab-group-divider")
             .relative()
+            .flex()
+            .items_center()
+            .justify_center()
             .w(px(handle))
             .h_full()
             .flex_none()
             .cursor(CursorStyle::ResizeColumn)
-            .bg(rgba(0x00000000))
+            .bg(if dragging_groups {
+                rgba((self.tokens.ui.accent << 8) | 0x1a)
+            } else {
+                rgba(0x00000000)
+            })
             .child(
                 div()
                     .absolute()
                     .top_0()
                     .bottom_0()
-                    .left(px((handle - 1.0) / 2.0))
-                    .w(px(1.0))
+                    .left(px((handle - line_width) / 2.0))
+                    .w(px(line_width))
                     .bg(line_color)
                     .group_hover("main-tab-group-divider", move |style| {
                         style
@@ -201,6 +221,16 @@ impl WorkspaceApp {
                             .bg(hover_line_color)
                     }),
             )
+            .when(dragging_groups, |divider| {
+                divider.child(
+                    gpui::deferred(oxideterm_gpui_shell::panes::split_ratio_badge(
+                        &self.tokens,
+                        percent,
+                        100.0 - percent,
+                    ))
+                    .with_priority(10),
+                )
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {

@@ -1,4 +1,4 @@
-use super::geometry::*;
+use super::{TabColor, geometry::*};
 use gpui::{
     AnimationExt, AnyElement, App, Context, CursorStyle, MouseButton, MouseDownEvent,
     MouseMoveEvent, Pixels, Point, Rgba, ScrollEvent, Window, div, prelude::*, px, rgb, rgba, svg,
@@ -30,6 +30,7 @@ pub struct TabVisual {
     pub tooltip: Option<String>,
     pub icon: AnyElement,
     pub status: Option<AnyElement>,
+    pub env_color: Option<TabColor>,
     pub bell: bool,
     pub unread: bool,
     pub closeable: bool,
@@ -429,6 +430,7 @@ impl Render for MeasuredTabStrip {
             rgb(theme.bg_panel)
         };
         let bar = div()
+            .when(in_titlebar, |bar| bar.w_full())
             .ml(px(frame.leading_margin))
             .h(px(tokens.metrics.tabbar_height))
             .flex()
@@ -644,6 +646,7 @@ impl Render for MeasuredTabStrip {
                         .shadow(oxideterm_gpui_ui::surface::modern_pill_shadow(&tokens)),
                 )
             });
+            let modern_pill_height = (tokens.metrics.tabbar_height - 8.0).max(24.0);
             let tab_element = oxideterm_gpui_ui::tab_a11y(
                 div().id(("workspace-tab", tab_id.0)),
                 tab_text.clone(),
@@ -657,7 +660,11 @@ impl Render for MeasuredTabStrip {
             })
             .debug_selector(move || format!("workspace-tab-{}", tab_id.0))
             .w_full()
-            .h_full()
+            .when_else(
+                modern,
+                |tab| tab.h(px(modern_pill_height)),
+                |tab| tab.h_full(),
+            )
             .px(px(if modern {
                 tokens.metrics.tab_padding_x.max(10.0)
             } else {
@@ -769,22 +776,38 @@ impl Render for MeasuredTabStrip {
                     title_leave(ShellTabRequest::HideTitle(tab_id), window, cx)
                 }
             })
-            .when(show_reconnect_progress || (!modern && active), |tab| {
-                tab.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left(px(if modern { tokens.radii.sm } else { 0.0 }))
-                        .right(px(if modern { tokens.radii.sm } else { 0.0 }))
-                        .h(px(tokens.metrics.tab_active_accent_height))
-                        .when(modern, |bar| bar.rounded_full())
-                        .bg(rgb(if show_reconnect_progress {
-                            theme.warning
+            .when(
+                show_reconnect_progress || (!modern && active) || visual.env_color.is_some(),
+                |tab| {
+                    let env_hex = visual.env_color.map(|color| color.rgb_hex(&tokens));
+                    let bar_color = if show_reconnect_progress {
+                        rgb(theme.warning)
+                    } else if let Some(hex) = env_hex {
+                        rgba((hex << 8) | if active { 0xff } else { 0x99 })
+                    } else {
+                        rgb(theme.accent)
+                    };
+                    let inset = if modern {
+                        if env_hex.is_some() && !show_reconnect_progress {
+                            8.0
                         } else {
-                            theme.accent
-                        })),
-                )
-            })
+                            tokens.radii.sm
+                        }
+                    } else {
+                        0.0
+                    };
+                    tab.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left(px(inset))
+                            .right(px(inset))
+                            .h(px(tokens.metrics.tab_active_accent_height))
+                            .when(modern, |bar| bar.rounded_full())
+                            .bg(bar_color),
+                    )
+                },
+            )
             .when_some(
                 visual.progress.filter(|_| !show_reconnect_progress),
                 |tab, (percent, color)| {
@@ -807,6 +830,10 @@ impl Render for MeasuredTabStrip {
                     }
                 },
             )
+            .when_some(visual.env_color, |tab, env_color| {
+                let hex = env_color.rgb_hex(&tokens);
+                tab.child(div().flex_none().size(px(6.0)).rounded_full().bg(rgb(hex)))
+            })
             .child(div().relative().flex_none().child(visual.icon))
             .child(
                 div()
@@ -816,6 +843,7 @@ impl Render for MeasuredTabStrip {
                     .flex_1()
                     .whitespace_nowrap()
                     .text_size(px(tokens.metrics.tab_font_size))
+                    .line_height(px((tokens.metrics.tab_font_size + 4.0).round()))
                     .when(active, |title| {
                         title.font_weight(if modern {
                             gpui::FontWeight::SEMIBOLD
@@ -876,7 +904,7 @@ impl Render for MeasuredTabStrip {
                 )
             });
             // Keep the measured slot width exact for pointer hit-testing and
-            // drag reorder math while modern mode visually insets each pill.
+            // drag reorder math while flexing modern pills to dead-center vertically.
             scroll_viewport = scroll_viewport.child(oxideterm_gpui_ui::motion::slide_fade_in_x(
                 &tokens,
                 ("workspace-tab-open", tab_id.0),
@@ -885,7 +913,9 @@ impl Render for MeasuredTabStrip {
                     .h_full()
                     .flex_none()
                     .relative()
-                    .when(modern, |slot| slot.py(px(4.0)).px(px(3.0)))
+                    .flex()
+                    .items_center()
+                    .when(modern, |slot| slot.px(px(3.0)))
                     .when(
                         insertion_slot == Some(current_visible_index) || after_last,
                         |slot| {
@@ -938,10 +968,7 @@ fn return_placeholder(
     let modern = tokens.is_modern_shell();
     let placeholder = div()
         .w_full()
-        .when(modern, |el| el.h_full())
-        .when(!modern, |el| {
-            el.h(px((tokens.metrics.tabbar_height - 8.0).max(24.0)))
-        })
+        .h(px((tokens.metrics.tabbar_height - 8.0).max(24.0)))
         .px(px(if modern {
             tokens.metrics.tab_padding_x.max(8.0)
         } else {
@@ -980,7 +1007,7 @@ fn return_placeholder(
         .w(px(tab_width))
         .h_full()
         .flex_none()
-        .when(modern, |slot| slot.py(px(4.0)).px(px(2.0)))
+        .when(modern, |slot| slot.px(px(2.0)))
         .flex()
         .items_center()
         .child(placeholder)
@@ -1004,7 +1031,11 @@ fn exit_visual(
         } else {
             exiting.width
         }))
-        .h_full()
+        .when_else(
+            modern,
+            |tab| tab.h(px((tokens.metrics.tabbar_height - 8.0).max(24.0))),
+            |tab| tab.h_full(),
+        )
         .flex_none()
         .relative()
         .px(px(if modern {
@@ -1068,7 +1099,9 @@ fn exit_visual(
         .h_full()
         .w(px(width))
         .flex_none()
-        .when(modern, |slot| slot.py(px(4.0)).px(px(2.0)))
+        .flex()
+        .items_center()
+        .when(modern, |slot| slot.px(px(2.0)))
         .overflow_hidden()
         .opacity(visibility)
         .child(tab.opacity(content_opacity))

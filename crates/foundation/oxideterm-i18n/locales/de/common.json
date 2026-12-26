@@ -1504,7 +1504,15 @@
     "child_process_warning": "Dieses Terminal hat laufende Kindprozesse. Trotzdem schließen?",
     "session_submenu": "Host & Sitzung",
     "layout_submenu": "Teilen & Fenster",
-    "close_more_submenu": "Weitere schließen"
+    "close_more_submenu": "Weitere schließen",
+    "tab_color": "Tab-Farbe",
+    "tab_color_none": "Standard",
+    "tab_color_red": "Rot · Produktion",
+    "tab_color_amber": "Bernstein · Staging",
+    "tab_color_green": "Grün · Test",
+    "tab_color_blue": "Blau · Entwicklung",
+    "tab_color_purple": "Violett",
+    "tab_color_cyan": "Cyan"
   },
   "remote_desktop": {
     "rdp_preview_title": "RDP-Vorschau",

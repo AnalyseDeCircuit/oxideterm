@@ -584,6 +584,8 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
                 "settings_view.appearance.ui_font",
                 "settings_view.appearance.ui_font_size",
                 "settings_view.appearance.zen_mode_keep_tabbar",
+                "settings_view.appearance.dim_inactive_panes",
+                "settings_view.appearance.dim_inactive_panes_hint",
             ],
         ),
         settings_search_entry(

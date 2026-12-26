@@ -1504,7 +1504,15 @@
     "child_process_warning": "Terminal này có các tiến trình con đang chạy. Vẫn đóng?",
     "session_submenu": "Máy chủ & phiên",
     "layout_submenu": "Chia khung & cửa sổ",
-    "close_more_submenu": "Đóng thêm"
+    "close_more_submenu": "Đóng thêm",
+    "tab_color": "Màu thẻ",
+    "tab_color_none": "Mặc định",
+    "tab_color_red": "Đỏ · Production",
+    "tab_color_amber": "Cam · Staging",
+    "tab_color_green": "Xanh lá · Kiểm thử",
+    "tab_color_blue": "Xanh dương · Phát triển",
+    "tab_color_purple": "Tím",
+    "tab_color_cyan": "Lục lam"
   },
   "remote_desktop": {
     "rdp_preview_title": "Xem trước RDP",

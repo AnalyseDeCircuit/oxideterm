@@ -42,6 +42,7 @@ pub enum AppearanceAction {
     SystemTitlebar(bool),
     Titlebar(bool),
     ZenModeKeepTabbar(bool),
+    DimInactivePanes(bool),
 }
 
 pub struct CoreAppearancePage<'a> {
@@ -468,6 +469,7 @@ impl CoreAppearancePage<'_> {
 
     pub fn appearance_layout_card(&self, settings: &PersistedSettings, cx: &App) -> AnyElement {
         let keep_tabbar = settings.appearance.zen_mode_keep_tabbar;
+        let dim_inactive_panes = settings.appearance.dim_inactive_panes;
         let rows = vec![
             self.appearance_row(
                 "settings_view.appearance.ui_style",
@@ -525,6 +527,16 @@ impl CoreAppearancePage<'_> {
                     .on_mouse_down(
                         MouseButton::Left,
                         self.press(AppearanceAction::ZenModeKeepTabbar(!keep_tabbar)),
+                    )
+                    .into_any_element(),
+            ),
+            self.appearance_row(
+                "settings_view.appearance.dim_inactive_panes",
+                "settings_view.appearance.dim_inactive_panes_hint",
+                switch(self.tokens, "dim-inactive-panes", "", dim_inactive_panes)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        self.press(AppearanceAction::DimInactivePanes(!dim_inactive_panes)),
                     )
                     .into_any_element(),
             ),
