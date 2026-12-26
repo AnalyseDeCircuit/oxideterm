@@ -1143,7 +1143,9 @@ jobs:
     name: Generate updater manifest
     needs: release
     runs-on: ubuntu-latest
-    if: inputs.upload_release
+    # Use always() with explicit needs result checks so skipped upstream
+    # reuse_run_id jobs do not transitively skip post-release jobs.
+    if: always() && inputs.upload_release && needs.release.result == 'success'
     permissions:
       contents: write
     steps:
@@ -1360,7 +1362,12 @@ jobs:
       - release
       - publish-updater
     runs-on: ubuntu-latest
-    if: needs.release.outputs.prerelease == 'true' && (startsWith(needs.release.outputs.tag, 'gpui-v') || contains(needs.release.outputs.version, 'gpui-preview') || contains(needs.release.outputs.version, 'native-preview') || contains(needs.release.outputs.version, 'rustnative-preview'))
+    if: >-
+      always() &&
+      needs.release.result == 'success' &&
+      needs.publish-updater.result == 'success' &&
+      needs.release.outputs.prerelease == 'true' &&
+      (startsWith(needs.release.outputs.tag, 'gpui-v') || contains(needs.release.outputs.version, 'gpui-preview') || contains(needs.release.outputs.version, 'native-preview') || contains(needs.release.outputs.version, 'rustnative-preview'))
     permissions:
       contents: write
     steps:
@@ -1441,7 +1448,11 @@ jobs:
       - release
       - publish-updater
     runs-on: ubuntu-latest
-    if: inputs.upload_release
+    if: >-
+      always() &&
+      inputs.upload_release &&
+      needs.release.result == 'success' &&
+      needs.publish-updater.result == 'success'
     permissions:
       contents: write
     steps:
@@ -1474,7 +1485,12 @@ jobs:
       - publish-updater
       - cleanup-sigs
     runs-on: ubuntu-latest
-    if: inputs.upload_release
+    if: >-
+      always() &&
+      inputs.upload_release &&
+      needs.release.result == 'success' &&
+      needs.publish-updater.result == 'success' &&
+      needs.cleanup-sigs.result == 'success'
     permissions:
       contents: read
     steps:

@@ -1045,10 +1045,12 @@ def macos_notary_request(action: str, target: str, options: list[str]) -> dict:
 
 
 def wait_for_macos_notarization(path: Path, submission_id: str, options: list[str]) -> None:
+    print(f"Waiting for macOS notarization of {path.name} ({submission_id}).", flush=True)
     try:
         status = macos_notary_request("wait", submission_id, options)["status"]
         if status != "Accepted":
             raise RuntimeError(f"macOS notarization for {path.name} ended with status {status}")
+        print(f"macOS notarization accepted for {path.name} ({submission_id}).", flush=True)
     except (RuntimeError, OSError, ValueError, KeyError):
         try:
             macos_notary_request("log", submission_id, options)
@@ -1068,6 +1070,7 @@ def notarize_macos_distribution(
         for path in (disk_image, portable_zip):
             print(f"Submitting {path.name} for macOS notarization.", flush=True)
             submission_id = macos_notary_request("submit", str(path), options)["id"]
+            print(f"Submitted {path.name} for macOS notarization ({submission_id}).", flush=True)
             submissions.append((path, submission_id))
         for path, submission_id in submissions:
             wait_for_macos_notarization(path, submission_id, options)
