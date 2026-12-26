@@ -13,24 +13,37 @@ pub(in crate::workspace) use oxideterm_gpui_connections::saved_auth::{
 };
 
 impl WorkspaceApp {
-    pub(in crate::workspace) fn mark_saved_connection_used_for_node(
+    pub(in crate::workspace) fn mark_saved_connections_used(
         &mut self,
-        node_id: &NodeId,
-        connection_id: &str,
+        opened: &[(NodeId, String)],
     ) {
-        let refresh_consent = self
-            .ssh_nodes
-            .get(node_id)
-            .and_then(|node| node.pending_auth_save_target.as_ref())
-            .zip(self.connection_store.get(connection_id))
-            .is_some_and(|(target, connection)| target.is_current(connection));
-        if matches!(self.connection_store.mark_used(connection_id), Ok(true))
-            && refresh_consent
-            && let Some(connection) = self.connection_store.get(connection_id)
-            && let Some(node) = self.ssh_nodes.get_mut(node_id)
-        {
-            // Recency touches change updated_at; preserve consent only after checking the previous record.
-            node.pending_auth_save_target = Some(SavedAuthSaveTarget::new(connection));
+        if opened.is_empty() {
+            return;
+        }
+        // Only carry existing consent across our own timestamp changes.
+        let refresh = opened
+            .iter()
+            .filter(|(node_id, id)| {
+                self.ssh_nodes
+                    .get(node_id)
+                    .and_then(|node| node.pending_auth_save_target.as_ref())
+                    .zip(self.connection_store.get(id))
+                    .is_some_and(|(target, connection)| target.is_current(connection))
+            })
+            .collect::<Vec<_>>();
+        if !matches!(
+            self.connection_store
+                .mark_used_batch(opened.iter().map(|(_, id)| id.as_str())),
+            Ok(true)
+        ) {
+            return;
+        }
+        for (node_id, id) in refresh {
+            if let Some(connection) = self.connection_store.get(id)
+                && let Some(node) = self.ssh_nodes.get_mut(node_id)
+            {
+                node.pending_auth_save_target = Some(SavedAuthSaveTarget::new(connection));
+            }
         }
     }
 

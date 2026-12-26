@@ -311,7 +311,7 @@ fn encrypt_connection_store_data(
 ) -> Result<EncryptedConfigEnvelope> {
     // The serialized connection payload may contain secret-bearing auth state
     // before encryption; keep the buffer zeroized after the AEAD call returns.
-    let plaintext = zeroize::Zeroizing::new(
+    let mut payload = zeroize::Zeroizing::new(
         rmp_serde::to_vec_named(data).context("failed to encode connections payload")?,
     );
     let mut nonce = [0u8; CONFIG_ENCRYPTION_NONCE_LEN];
@@ -320,12 +320,16 @@ fn encrypt_connection_store_data(
 
     let cipher = chacha20poly1305::ChaCha20Poly1305::new_from_slice(key)
         .context("failed to initialize connections cipher")?;
-    let ciphertext = chacha20poly1305::aead::Aead::encrypt(
+    // Append the authentication tag only after encryption, so Vec growth cannot
+    // leave a second allocation containing the serialized plaintext.
+    let tag = chacha20poly1305::aead::AeadInPlace::encrypt_in_place_detached(
         &cipher,
         chacha20poly1305::Nonce::from_slice(&nonce),
-        plaintext.as_ref(),
+        b"",
+        payload.as_mut_slice(),
     )
     .map_err(|_| anyhow::anyhow!("failed to encrypt connections"))?;
+    payload.extend_from_slice(&tag);
 
     use base64::Engine as _;
     Ok(EncryptedConfigEnvelope {
@@ -333,7 +337,7 @@ fn encrypt_connection_store_data(
         version: ENCRYPTED_CONFIG_VERSION,
         algorithm: ENCRYPTED_CONFIG_ALGORITHM.to_string(),
         nonce: base64::engine::general_purpose::STANDARD.encode(nonce),
-        ciphertext: base64::engine::general_purpose::STANDARD.encode(ciphertext),
+        ciphertext: base64::engine::general_purpose::STANDARD.encode(payload.as_slice()),
     })
 }
 
@@ -341,6 +345,14 @@ fn decrypt_connection_store_data(
     envelope: EncryptedConfigEnvelope,
     key: &[u8; CONFIG_ENCRYPTION_KEY_LEN],
 ) -> Result<ConnectionStoreData> {
+    let plaintext = decrypt_connection_store_payload(envelope, key)?;
+    rmp_serde::from_slice(&plaintext).context("failed to decode connections payload")
+}
+
+fn decrypt_connection_store_payload(
+    envelope: EncryptedConfigEnvelope,
+    key: &[u8; CONFIG_ENCRYPTION_KEY_LEN],
+) -> Result<zeroize::Zeroizing<Vec<u8>>> {
     if envelope.format != ENCRYPTED_CONFIG_FORMAT {
         bail!("invalid encrypted connections format");
     }
@@ -370,18 +382,15 @@ fn decrypt_connection_store_data(
 
     let cipher = chacha20poly1305::ChaCha20Poly1305::new_from_slice(key)
         .context("failed to initialize connections cipher")?;
-    // Decrypted MessagePack is only held long enough for serde to rebuild the
-    // saved connection model, then the temporary byte buffer is wiped.
-    let plaintext = zeroize::Zeroizing::new(
-        chacha20poly1305::aead::Aead::decrypt(
-            &cipher,
-            chacha20poly1305::Nonce::from_slice(&nonce),
-            ciphertext.as_ref(),
-        )
-        .map_err(|_| anyhow::anyhow!("failed to decrypt connections"))?,
-    );
-
-    rmp_serde::from_slice(&plaintext).context("failed to decode connections payload")
+    let mut payload = zeroize::Zeroizing::new(ciphertext);
+    chacha20poly1305::aead::AeadInPlace::decrypt_in_place(
+        &cipher,
+        chacha20poly1305::Nonce::from_slice(&nonce),
+        b"",
+        &mut *payload,
+    )
+    .map_err(|_| anyhow::anyhow!("failed to decrypt connections"))?;
+    Ok(payload)
 }
 
 fn load_config_encryption_key() -> Result<Option<ConfigEncryptionKey>> {

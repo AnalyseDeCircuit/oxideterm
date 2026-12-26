@@ -1487,6 +1487,26 @@ mod tests {
     }
 
     #[test]
+    fn recent_batch_preserves_open_order_and_rolls_back_failed_repeated_touches() {
+        let mut store = load_empty_store("recent-batch");
+        for id in ["a", "b"] {
+            store.upsert(request(id, SavedAuth::Agent)).unwrap();
+        }
+        store.mark_used_batch(["b", "missing", "a", "b"]).unwrap();
+        let saved = ConnectionStore::load_read_only(store.path()).unwrap();
+        assert_eq!(saved.data.recent, ["b", "a"]);
+        inject_atomic_replace_failure();
+        assert!(store.mark_used_batch(["b", "a", "a"]).is_err());
+        assert_eq!(store.data.recent, ["b", "a"]);
+        for id in ["a", "b"] {
+            let profile = store.get(id).unwrap();
+            let original = saved.get(id).unwrap();
+            assert_eq!(profile.last_used_at, original.last_used_at);
+            assert_eq!(profile.updated_at, original.updated_at);
+        }
+    }
+
+    #[test]
     fn duplicate_store_notifications_allow_group_edits_but_stale_windows_cannot_overwrite() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("connections.json");
@@ -5037,6 +5057,21 @@ mod tests {
             .resolve_managed_ssh_key_private_key(&info.id)
             .expect("fallback secret file should restore the managed key");
         assert_eq!(restored, private_key.as_str());
+
+        store.storage_format = ConnectionStoreStorageFormat::Encrypted;
+        store.save().unwrap();
+        let (resolved, _) =
+            ConnectionStore::resolve_current_managed_key(store.path(), &info.id).unwrap();
+        assert_eq!(resolved, private_key.as_str());
+        // Replacing the catalog must revoke authorization even while the encrypted
+        // secret file and the original window are still present.
+        fs::write(store.path(), b"{}").unwrap();
+        assert_eq!(
+            ConnectionStore::resolve_current_managed_key(store.path(), &info.id)
+                .unwrap_err()
+                .to_string(),
+            "Managed SSH key not found"
+        );
     }
 
     #[test]

@@ -2311,8 +2311,8 @@ impl WorkspaceApp {
             if let Some(request) = save_after_open {
                 self.save_connection_after_terminal_open(request, cx);
             }
-            if let Some(connection_id) = mark_used_connection_id.as_deref() {
-                self.mark_saved_connection_used_for_node(&node_id, connection_id);
+            if let Some(connection_id) = mark_used_connection_id {
+                self.mark_saved_connections_used(&[(node_id, connection_id)]);
             }
             return Ok(());
         }
@@ -2414,6 +2414,7 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> bool {
         let mut opened = false;
+        let mut used = Vec::new();
         for request in requests {
             if let Some(session_id) = request.reconnect_session_id {
                 if !self.ensure_ssh_terminal_session_running(&request.node_id, session_id, cx) {
@@ -2447,13 +2448,16 @@ impl WorkspaceApp {
                 continue;
             }
             if let Some(save_request) = request.save_after_open {
+                self.mark_saved_connections_used(&used);
+                used.clear();
                 self.save_connection_after_terminal_open(save_request, cx);
             }
-            if let Some(connection_id) = request.mark_used_connection_id.as_deref() {
-                self.mark_saved_connection_used_for_node(&request.node_id, connection_id);
+            if let Some(connection_id) = request.mark_used_connection_id {
+                used.push((request.node_id, connection_id));
             }
             opened = true;
         }
+        self.mark_saved_connections_used(&used);
         opened
     }
 
