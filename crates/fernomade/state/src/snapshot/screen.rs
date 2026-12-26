@@ -671,6 +671,12 @@ impl Screen {
             // width() can only return 0, 1, or 2
             .unwrap();
 
+        if width > size.cols {
+            // A one-column viewport cannot hold a wide pair.
+            self.text('\u{fffd}');
+            return;
+        }
+
         // it doesn't make any sense to wrap if the last column in a row
         // didn't already have contents. don't try to handle the case where a
         // character wraps because there was only one column left in the

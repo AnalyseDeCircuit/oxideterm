@@ -74,6 +74,11 @@ pub struct InstructionBatch {
 
 impl InstructionBatch {
     #[must_use]
+    pub fn encoded_bytes_len(&self) -> usize {
+        self.encoded_len()
+    }
+
+    #[must_use]
     pub fn encode_bytes(&self) -> Vec<u8> {
         self.encode_to_vec()
     }
@@ -149,6 +154,25 @@ pub fn encode_compressed_update(update: &StateUpdate) -> Result<Vec<u8>, Message
 /// Returns an error for invalid zlib, oversized output, malformed known fields,
 /// malformed Protobuf, or an unsupported protocol value.
 pub fn decode_compressed_update(compressed: &[u8]) -> Result<StateUpdate, MessageError> {
+    let update = decode_envelope(compressed)?;
+    validate_instruction_batch(&update.delta)?;
+    Ok(update)
+}
+
+/// Decode a complete update and its ordered instructions, validating each layer once.
+///
+/// # Errors
+///
+/// Returns the same framing and field errors as `decode_compressed_update`.
+pub fn decode_update_with_instructions(
+    compressed: &[u8],
+) -> Result<(StateUpdate, InstructionBatch), MessageError> {
+    let update = decode_envelope(compressed)?;
+    let batch = update.decode_instructions()?;
+    Ok((update, batch))
+}
+
+fn decode_envelope(compressed: &[u8]) -> Result<StateUpdate, MessageError> {
     let mut decoder = ZlibDecoder::new(compressed);
     let mut encoded = Vec::new();
     decoder
@@ -177,81 +201,58 @@ pub fn decode_compressed_update(compressed: &[u8]) -> Result<StateUpdate, Messag
     if update.protocol_version != PROTOCOL_VERSION {
         return Err(MessageError::UnsupportedProtocolVersion);
     }
-    validate_instruction_batch(&update.delta)?;
     Ok(update)
 }
 
 fn validate_instruction_batch(encoded: &[u8]) -> Result<(), MessageError> {
-    for instruction in length_delimited_values(encoded, &[(1, 2)])? {
-        validate_fields(instruction, &[(2, 2), (3, 2), (7, 2), (9, 2)])?;
-        for (field, value) in length_delimited_fields(instruction)? {
-            match field {
-                2 => validate_fields(value, &[(4, 2)])?,
-                3 => validate_fields(value, &[(5, 0), (6, 0)])?,
-                7 => validate_fields(value, &[(8, 0)])?,
-                9 => validate_fields(value, &[(10, 0), (11, 2)])?,
-                _ => {}
-            }
-        }
-    }
-    Ok(())
+    visit_fields(encoded, &[(1, 2)], |_, instruction| {
+        visit_fields(
+            instruction,
+            &[(2, 2), (3, 2), (7, 2), (9, 2)],
+            |field, value| match field {
+                2 => validate_fields(value, &[(4, 2)]),
+                3 => validate_fields(value, &[(5, 0), (6, 0)]),
+                7 => validate_fields(value, &[(8, 0)]),
+                9 => validate_fields(value, &[(10, 0), (11, 2)]),
+                _ => Ok(()),
+            },
+        )
+    })
 }
 
 fn validate_fields(encoded: &[u8], allowed: &[(u64, u8)]) -> Result<(), MessageError> {
-    let mut remaining = encoded;
-    while !remaining.is_empty() {
-        let (key, key_bytes) = decode_varint(remaining)?;
-        remaining = &remaining[key_bytes..];
-        let field = key >> 3;
-        let wire_type = u8::try_from(key & 7).expect("wire type fits u8");
-        if let Some((_, expected_wire_type)) = allowed.iter().find(|(known, _)| *known == field) {
-            if wire_type != *expected_wire_type {
-                return Err(MessageError::UnsupportedWireType);
-            }
-        }
-        remaining = skip_value(remaining, wire_type)?;
-    }
-    Ok(())
+    visit_fields(encoded, allowed, |_, _| Ok(()))
 }
 
-fn length_delimited_values<'a>(
-    encoded: &'a [u8],
+fn visit_fields(
+    mut encoded: &[u8],
     allowed: &[(u64, u8)],
-) -> Result<Vec<&'a [u8]>, MessageError> {
-    validate_fields(encoded, allowed)?;
-    Ok(length_delimited_fields(encoded)?
-        .into_iter()
-        .filter(|(field, _)| allowed.contains(&(*field, 2)))
-        .map(|(_, value)| value)
-        .collect())
-}
-
-fn length_delimited_fields(mut encoded: &[u8]) -> Result<Vec<(u64, &[u8])>, MessageError> {
-    let mut values = Vec::new();
+    mut visit: impl FnMut(u64, &[u8]) -> Result<(), MessageError>,
+) -> Result<(), MessageError> {
     while !encoded.is_empty() {
         let (key, key_bytes) = decode_varint(encoded)?;
         encoded = &encoded[key_bytes..];
         let field = key >> 3;
-        let wire_type = u8::try_from(key & 7).expect("wire type fits u8");
-        match wire_type {
-            0 => encoded = skip_value(encoded, wire_type)?,
-            1 => encoded = skip_value(encoded, wire_type)?,
-            2 => {
-                let (length, length_bytes) = decode_varint(encoded)?;
-                encoded = &encoded[length_bytes..];
+        let wire_type = (key & 7) as u8;
+        if let Some((_, expected)) = allowed.iter().find(|(known, _)| *known == field) {
+            if wire_type != *expected {
+                return Err(MessageError::UnsupportedWireType);
+            }
+            if wire_type == 2 {
+                let (length, bytes) = decode_varint(encoded)?;
                 let length =
                     usize::try_from(length).map_err(|_| MessageError::MalformedProtobuf)?;
-                let (value, remainder) = encoded
+                let (value, rest) = encoded[bytes..]
                     .split_at_checked(length)
                     .ok_or(MessageError::MalformedProtobuf)?;
-                values.push((field, value));
-                encoded = remainder;
+                visit(field, value)?;
+                encoded = rest;
+                continue;
             }
-            5 => encoded = skip_value(encoded, wire_type)?,
-            _ => return Err(MessageError::UnsupportedWireType),
         }
+        encoded = skip_value(encoded, wire_type)?;
     }
-    Ok(values)
+    Ok(())
 }
 
 fn skip_value(encoded: &[u8], wire_type: u8) -> Result<&[u8], MessageError> {

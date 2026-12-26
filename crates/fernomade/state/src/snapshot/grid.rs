@@ -38,10 +38,8 @@ impl Grid {
 
     pub fn allocate_rows(&mut self) {
         if self.rows.is_empty() {
-            self.rows.extend(
-                std::iter::repeat_with(|| super::row::Row::new(self.size.cols))
-                    .take(usize::from(self.size.rows)),
-            );
+            self.rows
+                .resize(usize::from(self.size.rows), self.new_row());
         }
     }
 
@@ -66,21 +64,21 @@ impl Grid {
     }
 
     pub fn set_size(&mut self, size: Size) {
-        if size.cols != self.size.cols {
-            for row in &mut self.rows {
-                row.wrap(false);
-            }
-        }
-
         if self.scroll_bottom == self.size.rows - 1 {
             self.scroll_bottom = size.rows - 1;
         }
 
         self.size = size;
-        for row in &mut self.rows {
-            row.resize(size.cols, super::Cell::new());
+        if !self.rows.is_empty() {
+            let rows = usize::from(size.rows);
+            self.rows.truncate(rows);
+            for row in &mut self.rows {
+                row.resize(size.cols, super::Cell::new());
+            }
+            if self.rows.len() < rows {
+                self.rows.resize(rows, self.new_row());
+            }
         }
-        self.rows.resize(usize::from(size.rows), self.new_row());
 
         if self.scroll_bottom >= size.rows {
             self.scroll_bottom = size.rows - 1;
@@ -461,37 +459,13 @@ impl Grid {
     }
 
     pub fn insert_cells(&mut self, count: u16) {
-        let size = self.size;
-        let pos = self.pos;
-        let wide = pos.col < size.cols
-            && self
-                .drawing_cell(pos)
-                // we assume self.pos.row is always valid, and we know we are
-                // not off the end of a row because we just checked pos.col <
-                // size.cols
-                .unwrap()
-                .is_wide_continuation();
-        let row = self.current_row_mut();
-        for _ in 0..count {
-            if wide {
-                row.get_mut(pos.col).unwrap().set_wide_continuation(false);
-            }
-            row.insert(pos.col, super::Cell::new());
-            if wide {
-                row.get_mut(pos.col).unwrap().set_wide_continuation(true);
-            }
-        }
-        row.truncate(size.cols);
+        let col = self.pos.col;
+        self.current_row_mut().shift(col, count, true);
     }
 
     pub fn delete_cells(&mut self, count: u16) {
-        let size = self.size;
-        let pos = self.pos;
-        let row = self.current_row_mut();
-        for _ in 0..(count.min(size.cols - pos.col)) {
-            row.remove(pos.col);
-        }
-        row.resize(size.cols, super::Cell::new());
+        let col = self.pos.col;
+        self.current_row_mut().shift(col, count, false);
     }
 
     pub fn erase_cells(&mut self, count: u16, attrs: super::attrs::Attrs) {
@@ -504,46 +478,52 @@ impl Grid {
     }
 
     pub fn insert_lines(&mut self, count: u16) {
-        for _ in 0..count {
-            self.rows.remove(usize::from(self.scroll_bottom));
-            self.rows.insert(usize::from(self.pos.row), self.new_row());
-            // self.scroll_bottom is maintained to always be a valid row
-            self.rows[usize::from(self.scroll_bottom)].wrap(false);
+        if self.in_scroll_region() {
+            self.shift_lines(self.pos.row, count, true);
         }
     }
 
     pub fn delete_lines(&mut self, count: u16) {
-        for _ in 0..(count.min(self.size.rows - self.pos.row)) {
-            self.rows
-                .insert(usize::from(self.scroll_bottom) + 1, self.new_row());
-            self.rows.remove(usize::from(self.pos.row));
+        if self.in_scroll_region() {
+            self.shift_lines(self.pos.row, count, false);
         }
     }
 
     pub fn scroll_up(&mut self, count: u16) {
-        for _ in 0..(count.min(self.size.rows - self.scroll_top)) {
-            self.rows
-                .insert(usize::from(self.scroll_bottom) + 1, self.new_row());
-            let removed = self.rows.remove(usize::from(self.scroll_top));
-            if self.scrollback_len > 0 && !self.scroll_region_active() {
-                self.scrollback.push_back(removed);
-                while self.scrollback.len() > self.scrollback_len {
-                    self.scrollback.pop_front();
-                }
-                if self.scrollback_offset > 0 {
-                    self.scrollback_offset = self.scrollback.len().min(self.scrollback_offset + 1);
-                }
+        if count == 0 {
+            return;
+        }
+        if self.scrollback_len > 0 && !self.scroll_region_active() {
+            let n = usize::from(count.min(self.size.rows));
+            self.scrollback.extend(self.rows[..n].iter().cloned());
+            self.scrollback
+                .drain(..self.scrollback.len().saturating_sub(self.scrollback_len));
+            if self.scrollback_offset > 0 {
+                self.scrollback_offset = self.scrollback.len().min(self.scrollback_offset + n);
             }
         }
+        self.shift_lines(self.scroll_top, count, false);
     }
 
     pub fn scroll_down(&mut self, count: u16) {
-        for _ in 0..count {
-            self.rows.remove(usize::from(self.scroll_bottom));
-            self.rows
-                .insert(usize::from(self.scroll_top), self.new_row());
-            // self.scroll_bottom is maintained to always be a valid row
-            self.rows[usize::from(self.scroll_bottom)].wrap(false);
+        self.shift_lines(self.scroll_top, count, true);
+    }
+
+    fn shift_lines(&mut self, top: u16, count: u16, down: bool) {
+        if count == 0 {
+            return;
+        }
+        let blank = self.new_row();
+        let rows = &mut self.rows[usize::from(top)..=usize::from(self.scroll_bottom)];
+        let n = usize::from(count).min(rows.len());
+        if down {
+            rows.rotate_right(n);
+            rows[..n].fill(blank);
+            rows.last_mut().unwrap().wrap(false);
+        } else {
+            rows.rotate_left(n);
+            let end = rows.len() - n;
+            rows[end..].fill(blank);
         }
     }
 
@@ -627,7 +607,7 @@ impl Grid {
 
     pub fn col_tab(&mut self) {
         self.pos.col -= self.pos.col % 8;
-        self.pos.col += 8;
+        self.pos.col = self.pos.col.saturating_add(8);
         self.col_clamp();
     }
 
@@ -641,7 +621,10 @@ impl Grid {
             let mut prev_pos = self.pos;
             self.pos.col = 0;
             let scrolled = self.row_inc_scroll(1);
-            prev_pos.row -= scrolled;
+            let Some(row) = prev_pos.row.checked_sub(scrolled) else {
+                return;
+            };
+            prev_pos.row = row;
             let new_pos = self.pos;
             self.drawing_row_mut(prev_pos.row)
                 // we assume self.pos.row is always valid, and so prev_pos.row

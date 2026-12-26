@@ -8,3 +8,6 @@ edition.workspace = true
 authors = ["AnalyseDeCircuit <yjmsoleilune@icloud.com>"]
 license = "Apache-2.0"
 publish = false
+
+[dependencies]
+unicode-width.workspace = true

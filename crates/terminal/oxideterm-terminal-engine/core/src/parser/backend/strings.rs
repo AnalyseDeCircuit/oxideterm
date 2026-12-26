@@ -14,7 +14,7 @@ const RETAIN_LIMIT: usize = 64 * 1024;
 const METADATA_LIMIT: usize = 1024 * 1024;
 pub(in crate::parser) const CLIPBOARD_LIMIT: usize = 128 * 1024 * 1024;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Osc {
     raw: Zeroizing<Vec<u8>>,
     ends: ArrayVec<usize, FIELD_LIMIT>,

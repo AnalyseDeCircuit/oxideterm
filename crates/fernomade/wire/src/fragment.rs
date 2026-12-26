@@ -44,6 +44,19 @@ impl Fragment {
     /// Returns an error when the plaintext is shorter than the prefix or its
     /// body exceeds the largest size emitted by the supported peers.
     pub fn parse(plaintext: &[u8]) -> Result<Self, FragmentError> {
+        let (header, body) = Self::parse_ref(plaintext)?;
+        Ok(Self {
+            header,
+            body: body.to_vec(),
+        })
+    }
+
+    /// Borrow an authenticated body until it actually needs reassembly.
+    ///
+    /// # Errors
+    ///
+    /// Rejects truncated headers and oversized bodies.
+    pub fn parse_ref(plaintext: &[u8]) -> Result<(FragmentHeader, &[u8]), FragmentError> {
         let header_bytes = plaintext
             .get(..FRAGMENT_HEADER_BYTES)
             .ok_or(FragmentError::HeaderTooShort)?;
@@ -59,11 +72,11 @@ impl Fragment {
             index: fragment_word & FRAGMENT_INDEX_MASK,
             is_final: fragment_word & FINAL_FRAGMENT_BIT != 0,
         };
-        let body = plaintext[FRAGMENT_HEADER_BYTES..].to_vec();
+        let body = &plaintext[FRAGMENT_HEADER_BYTES..];
         if body.len() > MAX_RECEIVED_FRAGMENT_BODY_BYTES {
             return Err(FragmentError::BodyTooLarge);
         }
-        Ok(Self { header, body })
+        Ok((header, body))
     }
 
     /// Splits a compressed state message using the observed 1214-byte boundary.
@@ -153,6 +166,12 @@ impl FragmentAccumulator {
         }
     }
 
+    /// Payload and fragment counts charged against the session's reassembly budget.
+    #[must_use]
+    pub fn usage(&self) -> (usize, usize) {
+        (self.total_bytes, self.fragments.len())
+    }
+
     /// Adds one authenticated fragment and returns a complete message once ready.
     ///
     /// # Errors
@@ -179,30 +198,29 @@ impl FragmentAccumulator {
             }
             if self
                 .fragments
-                .keys()
-                .any(|index| *index > fragment.header.index)
+                .last_key_value()
+                .is_some_and(|(index, _)| *index > fragment.header.index)
             {
                 return Err(FragmentError::IndexAfterFinal);
             }
-            self.final_index = Some(fragment.header.index);
         }
-
-        if let Some(existing) = self.fragments.get(&fragment.header.index) {
-            return if existing == &fragment.body {
-                self.try_complete()
-            } else {
-                Err(FragmentError::ConflictingDuplicate)
-            };
+        let index = fragment.header.index;
+        if let Some(existing) = self.fragments.get(&index) {
+            if existing != &fragment.body {
+                return Err(FragmentError::ConflictingDuplicate);
+            }
+        } else {
+            let total = self
+                .total_bytes
+                .checked_add(fragment.body.len())
+                .filter(|&size| size <= self.maximum_message_bytes)
+                .ok_or(FragmentError::MessageTooLarge)?;
+            self.fragments.insert(index, fragment.body);
+            self.total_bytes = total;
         }
-
-        self.total_bytes = self
-            .total_bytes
-            .checked_add(fragment.body.len())
-            .ok_or(FragmentError::MessageTooLarge)?;
-        if self.total_bytes > self.maximum_message_bytes {
-            return Err(FragmentError::MessageTooLarge);
+        if fragment.header.is_final {
+            self.final_index = Some(index);
         }
-        self.fragments.insert(fragment.header.index, fragment.body);
         self.try_complete()
     }
 
@@ -215,11 +233,8 @@ impl FragmentAccumulator {
         }
 
         let mut message = Vec::with_capacity(self.total_bytes);
-        for index in 0..=final_index {
-            let body = self
-                .fragments
-                .get(&index)
-                .ok_or(FragmentError::MissingFragment)?;
+        // Unique keys bounded by final_index plus the count prove contiguity.
+        for body in self.fragments.values() {
             message.extend_from_slice(body);
         }
         Ok(Some(message))
@@ -352,6 +367,24 @@ mod tests {
             accumulator.push(conflicting),
             Err(FragmentError::ConflictingDuplicate)
         );
+
+        // A rejected final fragment must not fix the final index or consume budget.
+        let mut parts = FragmentAccumulator::new(3, 5);
+        let mut first = Fragment::split(b"ab", 1, 2, 3).unwrap().remove(0);
+        first.header.is_final = false;
+        assert_eq!(parts.push(first.clone()), Ok(None));
+        let mut bad = first.clone();
+        bad.header.is_final = true;
+        bad.body = b"xx".to_vec();
+        assert_eq!(
+            parts.push(bad.clone()),
+            Err(FragmentError::ConflictingDuplicate)
+        );
+        bad.header.index = 1;
+        bad.body = b"cdef".to_vec();
+        assert_eq!(parts.push(bad.clone()), Err(FragmentError::MessageTooLarge));
+        bad.body = b"cde".to_vec();
+        assert_eq!(parts.push(bad), Ok(Some(b"abcde".to_vec())));
     }
 
     fn decode_hex(value: &str) -> Vec<u8> {

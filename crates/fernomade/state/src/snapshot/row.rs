@@ -3,17 +3,18 @@
 // See ../../UPSTREAM.md for the pinned source, changes and license.
 
 use super::term::BufWrite as _;
+use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub struct Row {
-    cells: Vec<super::Cell>,
+    cells: Arc<Vec<super::Cell>>,
     wrapped: bool,
 }
 
 impl Row {
     pub fn new(cols: u16) -> Self {
         Self {
-            cells: vec![super::Cell::new(); usize::from(cols)],
+            cells: Arc::new(vec![super::Cell::new(); usize::from(cols)]),
             wrapped: false,
         }
     }
@@ -27,8 +28,12 @@ impl Row {
     }
 
     pub fn clear(&mut self, attrs: super::attrs::Attrs) {
-        for cell in &mut self.cells {
-            cell.clear(attrs);
+        let mut blank = super::Cell::new();
+        blank.clear(attrs);
+        if let Some(cells) = Arc::get_mut(&mut self.cells) {
+            cells.fill(blank);
+        } else {
+            self.cells = Arc::new(vec![blank; self.cells.len()]);
         }
         self.wrapped = false;
     }
@@ -42,40 +47,54 @@ impl Row {
     }
 
     pub fn get_mut(&mut self, col: u16) -> Option<&mut super::Cell> {
-        self.cells.get_mut(usize::from(col))
+        Arc::make_mut(&mut self.cells).get_mut(usize::from(col))
     }
 
-    pub fn insert(&mut self, i: u16, cell: super::Cell) {
-        self.cells.insert(usize::from(i), cell);
-        self.wrapped = false;
+    // A boundary may cut a wide pair. Never move just its continuation.
+    fn split_at(&mut self, col: u16) {
+        if self.get(col).is_some_and(super::Cell::is_wide_continuation) {
+            self.clear_wide(col);
+            let cell = self.get_mut(col).unwrap();
+            cell.clear(*cell.attrs());
+        }
     }
 
-    pub fn remove(&mut self, i: u16) {
-        self.clear_wide(i);
-        self.cells.remove(usize::from(i));
+    pub fn shift(&mut self, col: u16, count: u16, right: bool) {
+        let cols = self.cols();
+        let count = count.min(cols.saturating_sub(col));
+        if count == 0 {
+            return;
+        }
+        self.split_at(col);
+        self.split_at(if right { cols - count } else { col + count });
+        let cells = &mut Arc::make_mut(&mut self.cells)[usize::from(col)..];
+        let n = usize::from(count);
+        if right {
+            cells.rotate_right(n);
+            cells[..n].fill(super::Cell::new());
+        } else {
+            cells.rotate_left(n);
+            let end = cells.len() - n;
+            cells[end..].fill(super::Cell::new());
+        }
         self.wrapped = false;
     }
 
     pub fn erase(&mut self, i: u16, attrs: super::attrs::Attrs) {
         let wide = self.cells[usize::from(i)].is_wide();
         self.clear_wide(i);
-        self.cells[usize::from(i)].clear(attrs);
+        Arc::make_mut(&mut self.cells)[usize::from(i)].clear(attrs);
         if i == self.cols() - if wide { 2 } else { 1 } {
             self.wrapped = false;
         }
     }
 
-    pub fn truncate(&mut self, len: u16) {
-        self.cells.truncate(usize::from(len));
-        self.wrapped = false;
-        let last_cell = &mut self.cells[usize::from(len) - 1];
-        if last_cell.is_wide() {
-            last_cell.clear(*last_cell.attrs());
-        }
-    }
-
     pub fn resize(&mut self, len: u16, cell: super::Cell) {
-        self.cells.resize(usize::from(len), cell);
+        if self.cols() == len {
+            return;
+        }
+        self.split_at(len);
+        Arc::make_mut(&mut self.cells).resize(usize::from(len), cell);
         self.wrapped = false;
     }
 
@@ -90,9 +109,9 @@ impl Row {
     pub fn clear_wide(&mut self, col: u16) {
         let cell = &self.cells[usize::from(col)];
         let other = if cell.is_wide() {
-            &mut self.cells[usize::from(col + 1)]
+            &mut Arc::make_mut(&mut self.cells)[usize::from(col + 1)]
         } else if cell.is_wide_continuation() {
-            &mut self.cells[usize::from(col - 1)]
+            &mut Arc::make_mut(&mut self.cells)[usize::from(col - 1)]
         } else {
             return;
         };

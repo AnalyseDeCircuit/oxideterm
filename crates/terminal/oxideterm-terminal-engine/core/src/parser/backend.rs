@@ -40,7 +40,7 @@ enum Phase {
 }
 
 /// Incremental scanner for a single transport stream, independent of its screen model.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ByteParser {
     state: State,
     params: ParamBuffer,

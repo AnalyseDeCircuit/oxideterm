@@ -3,19 +3,20 @@
 //! Deterministic host-facing session runtime without socket or terminal access.
 
 use fernomade_crypto::SessionKey;
-use fernomade_session::{ClientProtocol, ReceivedState, SessionError};
+use fernomade_session::{ClientProtocol, DecodedState, SessionError};
 use fernomade_wire::{
     ByteRun, Instruction, InstructionBatch, MessageError, SESSION_CONTROL_CAPABILITY,
     SESSION_CREATE_REQUEST, SESSION_CREATED, SESSION_LIST_REQUEST, SESSION_LIST_RESPONSE,
     SESSION_SWITCH_REQUEST, SESSION_SWITCHED, SessionControl, ViewportSize,
 };
-use std::collections::VecDeque;
 use std::fmt;
 
 const INITIAL_RETRANSMIT_MILLISECONDS: u64 = 1_000;
 const MINIMUM_RETRANSMIT_MILLISECONDS: u64 = 250;
 const MAXIMUM_RETRANSMIT_MILLISECONDS: u64 = 10_000;
 const SERVER_UNRESPONSIVE_MILLISECONDS: u64 = 30_000;
+// Empty input and resize instructions must also consume a finite slot.
+const MAXIMUM_QUEUED_INSTRUCTIONS: usize = 8192;
 const MAXIMUM_QUEUED_INPUT_BYTES: usize = 1024 * 1024;
 const SHUTDOWN_RETRY_LIMIT: u8 = 16;
 const SHUTDOWN_TIMEOUT_MILLISECONDS: u64 = 10_000;
@@ -260,7 +261,7 @@ impl fmt::Debug for RawRemoteUpdate {
 /// Owns synchronization, timers, and bounded local input pending transport.
 pub struct SessionRuntime {
     protocol: ClientProtocol,
-    queued_instructions: VecDeque<Instruction>,
+    queued_instructions: Vec<Instruction>,
     queued_input_bytes: usize,
     last_send: Option<MonotonicTime>,
     last_receive: MonotonicTime,
@@ -305,7 +306,7 @@ impl SessionRuntime {
     pub fn new(key: SessionKey, now: MonotonicTime) -> Self {
         Self {
             protocol: ClientProtocol::new(key),
-            queued_instructions: VecDeque::new(),
+            queued_instructions: Vec::new(),
             queued_input_bytes: 0,
             last_send: None,
             last_receive: now,
@@ -331,13 +332,9 @@ impl SessionRuntime {
     /// Returns an error if the session is paused, cancelled, shutting down, or
     /// the input queue would exceed its fixed memory bound.
     pub fn queue_terminal_event(&mut self, event: TerminalInputEvent) -> Result<(), RuntimeError> {
-        self.ensure_accepting_input()?;
         match event {
             TerminalInputEvent::Bytes(bytes) => self.queue_input(bytes),
-            TerminalInputEvent::Resize { columns, rows } => {
-                self.queue_resize(columns, rows);
-                Ok(())
-            }
+            TerminalInputEvent::Resize { columns, rows } => self.queue_resize(columns, rows),
         }
     }
 
@@ -349,38 +346,48 @@ impl SessionRuntime {
     /// input would exceed the bound.
     pub fn queue_input(&mut self, bytes: Vec<u8>) -> Result<(), RuntimeError> {
         self.ensure_accepting_input()?;
+        self.enqueue(Instruction {
+            bytes: Some(ByteRun { value: bytes }),
+            ..Instruction::default()
+        })
+    }
+
+    fn enqueue(&mut self, instruction: Instruction) -> Result<(), RuntimeError> {
+        let payload = instruction.bytes.as_ref().map_or(0, |b| b.value.len())
+            + instruction
+                .session_control
+                .as_ref()
+                .map_or(0, |c| c.payload.len());
         let new_size = self
             .queued_input_bytes
-            .checked_add(bytes.len())
+            .checked_add(payload)
             .ok_or(RuntimeError::InputQueueFull)?;
-        if new_size > MAXIMUM_QUEUED_INPUT_BYTES {
+        if new_size > MAXIMUM_QUEUED_INPUT_BYTES
+            || self.queued_instructions.len() >= MAXIMUM_QUEUED_INSTRUCTIONS
+        {
             return Err(RuntimeError::InputQueueFull);
         }
         self.queued_input_bytes = new_size;
-        self.queued_instructions.push_back(Instruction {
-            bytes: Some(ByteRun { value: bytes }),
-            viewport: None,
-            marker: None,
-            session_control: None,
-        });
+        self.queued_instructions.push(instruction);
         Ok(())
     }
 
-    pub fn queue_resize(&mut self, columns: u16, rows: u16) {
-        if self.lifecycle != SessionLifecycle::Running || self.shutdown != ShutdownState::Open {
-            return;
-        }
+    /// Queue a viewport change in order with input.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when input is suspended or the queue is full.
+    pub fn queue_resize(&mut self, columns: u16, rows: u16) -> Result<(), RuntimeError> {
+        self.ensure_accepting_input()?;
+        self.enqueue(Instruction {
+            viewport: Some(ViewportSize {
+                columns: u64::from(columns),
+                rows: u64::from(rows),
+            }),
+            ..Instruction::default()
+        })?;
         self.protocol.set_initial_remote_viewport(columns, rows);
-        let viewport = ViewportSize {
-            columns: u64::from(columns),
-            rows: u64::from(rows),
-        };
-        self.queued_instructions.push_back(Instruction {
-            bytes: None,
-            viewport: Some(viewport),
-            marker: None,
-            session_control: None,
-        });
+        Ok(())
     }
 
     /// Sets capability bytes advertised on subsequent protocol updates.
@@ -415,21 +422,10 @@ impl SessionRuntime {
         if !self.has_negotiated_capability(SESSION_CONTROL_CAPABILITY) {
             return Err(RuntimeError::CapabilityNotNegotiated);
         }
-        let new_size = self
-            .queued_input_bytes
-            .checked_add(payload.len())
-            .ok_or(RuntimeError::InputQueueFull)?;
-        if new_size > MAXIMUM_QUEUED_INPUT_BYTES {
-            return Err(RuntimeError::InputQueueFull);
-        }
-        self.queued_input_bytes = new_size;
-        self.queued_instructions.push_back(Instruction {
-            bytes: None,
-            viewport: None,
-            marker: None,
+        self.enqueue(Instruction {
             session_control: Some(SessionControl { kind, payload }),
-        });
-        Ok(())
+            ..Instruction::default()
+        })
     }
 
     /// Queues a negotiated mosh-go session-list request.
@@ -609,7 +605,7 @@ impl SessionRuntime {
         packet: &[u8],
         now: MonotonicTime,
     ) -> Result<Vec<SessionAction>, RuntimeError> {
-        Ok(self.receive_datagram_inner(packet, now)?.actions)
+        Ok(self.receive_datagram_inner(packet, now, false)?.actions)
     }
 
     /// Accepts a datagram and returns its raw SSP diff without terminal actions.
@@ -628,7 +624,7 @@ impl SessionRuntime {
         packet: &[u8],
         now: MonotonicTime,
     ) -> Result<Option<RawRemoteUpdate>, RuntimeError> {
-        Ok(self.receive_datagram_inner(packet, now)?.raw_update)
+        Ok(self.receive_datagram_inner(packet, now, true)?.raw_update)
     }
 
     /// Processes a raw datagram with mosh-go's best-effort receive semantics.
@@ -648,59 +644,65 @@ impl SessionRuntime {
         &mut self,
         packet: &[u8],
         now: MonotonicTime,
+        raw: bool,
     ) -> Result<ProcessedDatagram, RuntimeError> {
         self.ensure_running()?;
-        let previous_capabilities = self.protocol.remote_capabilities().to_vec();
         let receipt = self
             .protocol
-            .ingest_packet(packet)
+            .ingest_decoded(packet, now.milliseconds())
             .map_err(RuntimeError::Session)?;
         self.last_receive = now;
         let mut actions = Vec::new();
-        if self.protocol.remote_capabilities() != previous_capabilities {
+        if !raw && receipt.capabilities_changed {
             actions.push(SessionAction::CapabilitiesChanged(
                 self.protocol.remote_capabilities().to_vec(),
             ));
         }
         if self.connection_state != ConnectionState::Connected {
             self.connection_state = ConnectionState::Connected;
-            actions.push(SessionAction::ConnectionStateChanged(
-                ConnectionState::Connected,
-            ));
-            actions.push(SessionAction::Diagnostic(
-                DiagnosticEvent::ConnectionStateChanged {
-                    state: ConnectionState::Connected,
-                },
-            ));
+            if !raw {
+                actions.push(SessionAction::ConnectionStateChanged(
+                    ConnectionState::Connected,
+                ));
+                actions.push(SessionAction::Diagnostic(
+                    DiagnosticEvent::ConnectionStateChanged {
+                        state: ConnectionState::Connected,
+                    },
+                ));
+            }
         }
         if is_round_trip_sample(receipt.echoed_timestamp) {
             let elapsed = timestamp(now).wrapping_sub(receipt.echoed_timestamp);
-            if elapsed <= 30_000 {
-                actions.extend(self.record_round_trip_sample(elapsed));
+            if elapsed <= 30_000 && self.record_round_trip_sample(elapsed) && !raw {
+                actions.push(SessionAction::RoundTripEstimate(elapsed));
+                actions.push(SessionAction::Diagnostic(
+                    DiagnosticEvent::RoundTripUpdated {
+                        milliseconds: elapsed,
+                    },
+                ));
             }
         }
-        let raw_update = receipt
-            .state
-            .map(|state| self.apply_received_state(state, &mut actions))
-            .transpose()?;
+        let raw_update = receipt.state.and_then(|state| {
+            self.apply_received_state(
+                receipt.packet_counter,
+                state,
+                (!raw).then_some(&mut actions),
+            )
+        });
         Ok(ProcessedDatagram {
             actions,
-            raw_update: raw_update.flatten(),
+            raw_update,
         })
     }
 
     fn apply_received_state(
         &mut self,
-        state: ReceivedState,
-        actions: &mut Vec<SessionAction>,
-    ) -> Result<Option<RawRemoteUpdate>, RuntimeError> {
-        let ReceivedState {
-            packet_counter,
-            advances_remote_state,
-            raw_delta,
-            update,
-            ..
-        } = state;
+        packet_counter: u64,
+        state: DecodedState,
+        actions: Option<&mut Vec<SessionAction>>,
+    ) -> Option<RawRemoteUpdate> {
+        let DecodedState { update, delivery } = state;
+        let advances_remote_state = delivery.is_some();
         self.acknowledgement_due |= advances_remote_state;
         self.received_server_state = true;
         if update.target_state == u64::MAX {
@@ -709,6 +711,17 @@ impl SessionRuntime {
                 self.shutdown = ShutdownState::PeerRequested;
             }
         }
+        let Some(actions) = actions else {
+            return (advances_remote_state && !update.delta.is_empty()).then_some(
+                RawRemoteUpdate {
+                    old_num: update.base_state,
+                    new_num: update.target_state,
+                    ack_num: update.acknowledged_state,
+                    throwaway_num: update.discard_before,
+                    diff: update.delta,
+                },
+            );
+        };
         actions.push(SessionAction::Diagnostic(
             DiagnosticEvent::InboundUpdateAccepted {
                 packet_counter,
@@ -716,59 +729,41 @@ impl SessionRuntime {
                 target_state: update.target_state,
                 acknowledged_state: update.acknowledged_state,
                 discard_before: update.discard_before,
-                delta_bytes: usize_as_u64(update.delta.len()),
+                delta_bytes: usize_as_u64(
+                    delivery
+                        .as_ref()
+                        .map_or(update.delta.len(), InstructionBatch::encoded_bytes_len),
+                ),
                 advances_remote_state,
             },
         ));
-        let raw_update = if advances_remote_state && !raw_delta.is_empty() {
-            Some(RawRemoteUpdate {
-                old_num: update.base_state,
-                new_num: update.target_state,
-                ack_num: update.acknowledged_state,
-                throwaway_num: update.discard_before,
-                diff: raw_delta,
-            })
-        } else {
-            None
-        };
-        if !advances_remote_state {
-            return Ok(raw_update);
-        }
+        let instructions = delivery?;
         actions.push(SessionAction::RemoteStateAdvanced(update.target_state));
-        let instructions = update
-            .decode_instructions()
-            .map_err(RuntimeError::Message)?;
-        actions.extend(
-            instructions
-                .instructions
-                .into_iter()
-                .flat_map(|instruction| {
-                    let mut actions = Vec::with_capacity(2);
-                    if let Some(bytes) = instruction.bytes {
-                        actions.push(SessionAction::WriteTerminal(bytes.value));
-                    }
-                    if let Some(viewport) = instruction.viewport {
-                        let dimensions = (
-                            u16::try_from(viewport.columns),
-                            u16::try_from(viewport.rows),
-                        );
-                        if let (Ok(columns), Ok(rows)) = dimensions {
-                            actions.push(SessionAction::ResizeTerminal { columns, rows });
-                        }
-                    }
-                    if let Some(marker) = instruction.marker {
-                        actions.push(SessionAction::AcknowledgePrediction(marker.value));
-                    }
-                    if let Some(control) = instruction.session_control {
-                        actions.push(SessionAction::RemoteSessionControl {
-                            kind: control.kind,
-                            payload: control.payload,
-                        });
-                    }
-                    actions
-                }),
-        );
-        Ok(raw_update)
+        actions.reserve(instructions.instructions.len());
+        for instruction in instructions.instructions {
+            if let Some(bytes) = instruction.bytes {
+                actions.push(SessionAction::WriteTerminal(bytes.value));
+            }
+            if let Some(viewport) = instruction.viewport {
+                let dimensions = (
+                    u16::try_from(viewport.columns),
+                    u16::try_from(viewport.rows),
+                );
+                if let (Ok(columns), Ok(rows)) = dimensions {
+                    actions.push(SessionAction::ResizeTerminal { columns, rows });
+                }
+            }
+            if let Some(marker) = instruction.marker {
+                actions.push(SessionAction::AcknowledgePrediction(marker.value));
+            }
+            if let Some(control) = instruction.session_control {
+                actions.push(SessionAction::RemoteSessionControl {
+                    kind: control.kind,
+                    payload: control.payload,
+                });
+            }
+        }
+        None
     }
 
     /// Processes a datagram with mosh-go's best-effort receive semantics.
@@ -797,6 +792,7 @@ impl SessionRuntime {
             return Ok(Vec::new());
         }
         let mut actions = Vec::new();
+        self.protocol.expire_assemblies(now.milliseconds());
         if self.association == AssociationState::Due {
             let packets = self
                 .protocol
@@ -899,28 +895,29 @@ impl SessionRuntime {
         };
         let input_bytes = self.queued_input_bytes;
         let instructions = InstructionBatch {
-            instructions: self.queued_instructions.drain(..).collect(),
+            instructions: std::mem::take(&mut self.queued_instructions),
         };
         let instruction_count = instructions.instructions.len();
-        self.queued_input_bytes = 0;
-        self.acknowledgement_due = false;
         let packets = if self.peer_shutdown_acknowledgement_due
             && self.protocol.local_shutdown_acknowledged()
         {
-            self.protocol
-                .build_shutdown_ack(timestamp(now))
-                .map_err(RuntimeError::Session)?
+            self.protocol.build_shutdown_ack(timestamp(now))
         } else if matches!(self.shutdown, ShutdownState::LocalRequested { .. })
             && !self.protocol.local_shutdown_sent()
         {
-            self.protocol
-                .build_shutdown(timestamp(now), &instructions)
-                .map_err(RuntimeError::Session)?
+            self.protocol.build_shutdown(timestamp(now), &instructions)
         } else {
-            self.protocol
-                .build_update(timestamp(now), &instructions)
-                .map_err(RuntimeError::Session)?
+            self.protocol.build_update(timestamp(now), &instructions)
         };
+        let packets = match packets {
+            Ok(packets) => packets,
+            Err(error) => {
+                self.queued_instructions = instructions.instructions;
+                return Err(RuntimeError::Session(error));
+            }
+        };
+        self.queued_input_bytes = 0;
+        self.acknowledgement_due = false;
         self.last_send = Some(now);
         let diagnostic =
             fresh_update_diagnostic(state_id, &packets, instruction_count, input_bytes);
@@ -1076,16 +1073,9 @@ impl SessionRuntime {
             );
     }
 
-    fn record_round_trip_sample(&mut self, milliseconds: u16) -> Vec<SessionAction> {
+    fn record_round_trip_sample(&mut self, milliseconds: u16) -> bool {
         self.update_retransmit_timeout(u64::from(milliseconds));
-        if self.round_trip_milliseconds == Some(milliseconds) {
-            return Vec::new();
-        }
-        self.round_trip_milliseconds = Some(milliseconds);
-        vec![
-            SessionAction::RoundTripEstimate(milliseconds),
-            SessionAction::Diagnostic(DiagnosticEvent::RoundTripUpdated { milliseconds }),
-        ]
+        self.round_trip_milliseconds.replace(milliseconds) != Some(milliseconds)
     }
 
     fn ensure_running(&self) -> Result<(), RuntimeError> {
@@ -1253,7 +1243,7 @@ mod tests {
     fn immediate_acknowledgement_and_retransmission_are_deterministic() {
         let mut runtime = SessionRuntime::new(key(), time(0));
         assert!(!runtime.has_received_server_state());
-        runtime.queue_resize(80, 24);
+        runtime.queue_resize(80, 24).unwrap();
         let first = runtime.poll(time(0)).expect("initial poll must send");
         assert_eq!(non_diagnostic_actions(first).len(), 2);
         assert!(
@@ -1297,6 +1287,17 @@ mod tests {
             runtime.queue_input(vec![0; 1024 * 1024 + 1]),
             Err(RuntimeError::InputQueueFull)
         ));
+        for _ in 0..super::MAXIMUM_QUEUED_INSTRUCTIONS {
+            runtime.queue_input(Vec::new()).unwrap();
+        }
+        assert!(matches!(
+            runtime.queue_resize(132, 43),
+            Err(RuntimeError::InputQueueFull)
+        ));
+        assert!(matches!(
+            runtime.queue_input(Vec::new()),
+            Err(RuntimeError::InputQueueFull)
+        ));
         assert!(!runtime.is_server_responsive(time(30_010)));
         assert!(runtime.poll(time(30_010)).is_ok());
     }
@@ -1304,9 +1305,9 @@ mod tests {
     #[test]
     fn rapid_resize_preserves_each_mosh_go_dimension_change() {
         let mut runtime = SessionRuntime::new(key(), time(0));
-        runtime.queue_resize(80, 24);
-        runtime.queue_resize(100, 30);
-        runtime.queue_resize(132, 43);
+        runtime.queue_resize(80, 24).unwrap();
+        runtime.queue_resize(100, 30).unwrap();
+        runtime.queue_resize(132, 43).unwrap();
         let actions = runtime.poll(time(0)).expect("resize must send");
         let mut server_channel = SecureChannel::new(PeerRole::Server, key());
         let instructions = decode_sent_update(&actions, &mut server_channel)
@@ -1344,12 +1345,12 @@ mod tests {
         runtime
             .queue_input(b"a".to_vec())
             .expect("input must queue");
-        runtime.queue_resize(80, 24);
-        runtime.queue_resize(100, 30);
+        runtime.queue_resize(80, 24).unwrap();
+        runtime.queue_resize(100, 30).unwrap();
         runtime
             .queue_input(b"b".to_vec())
             .expect("input must queue");
-        runtime.queue_resize(132, 43);
+        runtime.queue_resize(132, 43).unwrap();
 
         let actions = runtime.poll(time(0)).expect("queued state must send");
         let mut server_channel = SecureChannel::new(PeerRole::Server, key());
@@ -1937,7 +1938,7 @@ mod tests {
     #[test]
     fn resume_prevents_sleep_interval_from_becoming_server_timeout() {
         let mut runtime = SessionRuntime::new(key(), time(0));
-        runtime.queue_resize(80, 24);
+        runtime.queue_resize(80, 24).unwrap();
         assert_eq!(
             non_diagnostic_actions(runtime.poll(time(0)).expect("initial state must send")).len(),
             2
@@ -2224,7 +2225,10 @@ mod tests {
             runtime.receive_datagram(&[], time(1)),
             Err(RuntimeError::SessionCancelled)
         ));
-        runtime.queue_resize(132, 43);
+        assert!(matches!(
+            runtime.queue_resize(132, 43),
+            Err(RuntimeError::SessionCancelled)
+        ));
         assert!(runtime.queued_instructions.is_empty());
         assert!(runtime.notify_udp_rebound().is_empty());
     }

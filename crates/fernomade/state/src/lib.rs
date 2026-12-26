@@ -7,7 +7,7 @@ use fernomade_wire::{
 };
 use oxideterm_terminal_engine_core::parser::ByteParser;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 mod snapshot;
 pub use snapshot::{Cell, Color, MouseProtocolEncoding, MouseProtocolMode, Screen};
@@ -17,7 +17,10 @@ pub const MAX_RETAINED_HOST_BYTES: usize = 16 * 1024 * 1024;
 /// Maximum parser-affecting operations retained by one logical terminal history.
 pub const MAX_RETAINED_OPERATIONS: usize = 65_536;
 
-/// A terminal-state operation retained so parser state can be reconstructed exactly.
+// Bound both buffers before allocating rows, independently of the wire integer width.
+const MAX_VIEWPORT_CELLS: u64 = 1 << 20;
+
+/// Operations retained for incremental delivery between SSP states.
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum StateOperation {
     HostBytes(Vec<u8>),
@@ -30,9 +33,20 @@ struct HistoryNode {
     operation: StateOperation,
 }
 
+impl Drop for HistoryNode {
+    fn drop(&mut self) {
+        // A full history can exceed the thread stack when the last branch retires.
+        let mut parent = self.parent.take();
+        while let Some(mut node) = parent.and_then(Arc::into_inner) {
+            parent = node.parent.take();
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 struct StateHistory {
     tail: Option<Arc<HistoryNode>>,
+    checkpoint: Option<Weak<HistoryNode>>,
     operation_count: usize,
     retained_bytes: usize,
 }
@@ -40,26 +54,78 @@ struct StateHistory {
 impl StateHistory {
     fn push(&mut self, operation: StateOperation) {
         self.tail = Some(Arc::new(HistoryNode {
-            parent: self.tail.clone(),
+            parent: self.tail.take(),
             operation,
         }));
         self.operation_count += 1;
     }
 
-    fn operations(&self) -> Vec<&StateOperation> {
-        let mut operations = Vec::with_capacity(self.operation_count);
-        let mut current = self.tail.as_deref();
-        while let Some(node) = current {
-            operations.push(&node.operation);
-            current = node.parent.as_deref();
+    fn same_checkpoint(&self, other: &Self) -> bool {
+        match (&self.checkpoint, &other.checkpoint) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.ptr_eq(b),
+            _ => false,
         }
-        operations.reverse();
-        operations
     }
 
-    fn canonical_operations(&self) -> Vec<StateOperation> {
+    // Stop at the first shared node. Rebuilding from an older SSP base may
+    // split the same byte run differently, so normalize only the two tails.
+    fn divergent_tails(&self, base: &Self) -> (Vec<StateOperation>, Vec<StateOperation>, bool) {
+        let mut left = self.tail.as_deref();
+        let mut right = base.tail.as_deref();
+        let mut target = Vec::new();
+        let mut delivered = Vec::new();
+        let common_checkpoint = self.same_checkpoint(base);
+        if !common_checkpoint {
+            // Compaction does not keep the old chain alive. An older delivered
+            // branch can still own the exact node that became our checkpoint.
+            if let Some(checkpoint) = &self.checkpoint {
+                while let Some(node) = right {
+                    if std::ptr::eq(node, checkpoint.as_ptr()) {
+                        break;
+                    }
+                    delivered.push(&node.operation);
+                    right = node.parent.as_deref();
+                }
+            }
+            let matched = self.checkpoint.is_some() && right.is_some();
+            while let Some(node) = left {
+                target.push(&node.operation);
+                left = node.parent.as_deref();
+            }
+            if !matched {
+                while let Some(node) = right {
+                    delivered.push(&node.operation);
+                    right = node.parent.as_deref();
+                }
+            }
+            return (Self::canonical(target), Self::canonical(delivered), matched);
+        }
+
+        let mut a = self.operation_count;
+        let mut b = base.operation_count;
+        while a != 0 || b != 0 {
+            if a == b && left.zip(right).is_some_and(|(l, r)| std::ptr::eq(l, r)) {
+                break;
+            }
+            if a >= b
+                && let Some(node) = left
+            {
+                target.push(&node.operation);
+                left = node.parent.as_deref();
+                a -= 1;
+            } else if let Some(node) = right {
+                delivered.push(&node.operation);
+                right = node.parent.as_deref();
+                b -= 1;
+            }
+        }
+        (Self::canonical(target), Self::canonical(delivered), true)
+    }
+
+    fn canonical(operations: Vec<&StateOperation>) -> Vec<StateOperation> {
         let mut canonical = Vec::new();
-        for operation in self.operations() {
+        for operation in operations.into_iter().rev() {
             match (canonical.last_mut(), operation) {
                 (Some(StateOperation::HostBytes(previous)), StateOperation::HostBytes(bytes)) => {
                     previous.extend_from_slice(bytes);
@@ -72,9 +138,8 @@ impl StateHistory {
 }
 
 /// A cloneable logical terminal state, including incomplete parser input.
+#[derive(Clone)]
 pub struct RemoteTerminalState {
-    initial_columns: u16,
-    initial_rows: u16,
     parser: ByteParser,
     screen: Screen,
     history: StateHistory,
@@ -87,12 +152,10 @@ impl RemoteTerminalState {
     ///
     /// # Errors
     ///
-    /// Returns [`StateError::InvalidViewport`] for zero dimensions.
+    /// Returns [`StateError::InvalidViewport`] for empty or oversized grids.
     pub fn new(columns: u16, rows: u16) -> Result<Self, StateError> {
         validate_viewport(u64::from(columns), u64::from(rows))?;
         Ok(Self {
-            initial_columns: columns,
-            initial_rows: rows,
             parser: ByteParser::default(),
             screen: Screen::empty(rows, columns),
             history: StateHistory::default(),
@@ -131,11 +194,21 @@ impl RemoteTerminalState {
             echo_ack = Some(marker.value);
         }
 
-        if self.validate_history_growth(batch).is_err() {
-            let (history, initial_columns, initial_rows) = self.compacted_history(batch)?;
-            self.history = history;
-            self.initial_columns = initial_columns;
-            self.initial_rows = initial_rows;
+        let (bytes, operations) = history_growth(batch, self.viewport)?;
+        if validate_history_size(
+            self.history.retained_bytes,
+            self.history.operation_count,
+            bytes,
+            operations,
+        )
+        .is_err()
+        {
+            validate_history_size(0, 0, bytes, operations)?;
+            // The live parser and both grids are the checkpoint, including partial controls.
+            self.history = StateHistory {
+                checkpoint: self.history.tail.as_ref().map(Arc::downgrade),
+                ..StateHistory::default()
+            };
         }
 
         for instruction in &batch.instructions {
@@ -152,6 +225,7 @@ impl RemoteTerminalState {
                 self.echo_ack = Some(marker.value);
             }
             if let Some(session_control) = &instruction.session_control {
+                self.history.retained_bytes += session_control.payload.len();
                 self.history
                     .push(StateOperation::SessionControl(session_control.clone()));
             }
@@ -177,7 +251,7 @@ impl RemoteTerminalState {
         self.echo_ack
     }
 
-    /// Returns the number of `HostBytes` retained for exact parser replay.
+    /// Returns the number of host and control payload bytes retained for incremental delivery.
     #[must_use]
     pub const fn retained_bytes(&self) -> usize {
         self.history.retained_bytes
@@ -203,24 +277,33 @@ impl RemoteTerminalState {
     /// Returns [`StateError::DivergedHistory`] when histories diverge outside
     /// the conservative screen-diff boundary described above.
     pub fn diff_from(&self, delivered: &Self) -> Result<StateDiff, StateError> {
-        let target_operations = self.history.canonical_operations();
-        let delivered_operations = delivered.history.canonical_operations();
-        let mut instructions = match history_suffix_start(&target_operations, &delivered_operations)
-        {
-            Ok((suffix_start, first_byte_offset)) => target_operations[suffix_start..]
-                .iter()
+        let (target_operations, delivered_operations, comparable) =
+            self.history.divergent_tails(&delivered.history);
+        let prefix = if comparable {
+            history_suffix_start(&target_operations, &delivered_operations)
+        } else {
+            Err(StateError::DivergedHistory)
+        };
+        let mut instructions = match prefix {
+            Ok((suffix_start, first_byte_offset)) => target_operations
+                .into_iter()
+                .skip(suffix_start)
                 .enumerate()
                 .filter_map(|(index, operation)| match operation {
                     StateOperation::HostBytes(value) => {
                         let offset = if index == 0 { first_byte_offset } else { 0 };
-                        let value = value[offset..].to_vec();
+                        let value = if offset == 0 {
+                            value
+                        } else {
+                            value[offset..].to_vec()
+                        };
                         (!value.is_empty()).then_some(host_bytes_instruction(value))
                     }
                     StateOperation::Resize { columns, rows } => {
-                        Some(viewport_instruction(*columns, *rows))
+                        Some(viewport_instruction(columns, rows))
                     }
                     StateOperation::SessionControl(control) => {
-                        Some(session_control_instruction(control.clone()))
+                        Some(session_control_instruction(control))
                     }
                 })
                 .collect::<Vec<_>>(),
@@ -228,7 +311,7 @@ impl RemoteTerminalState {
                 if self.viewport == delivered.viewport
                     && self.parser.at_boundary()
                     && delivered.parser.at_boundary()
-                    && !has_divergent_resize(&target_operations, &delivered_operations) =>
+                    && !has_divergent_control(&target_operations, &delivered_operations) =>
             {
                 let value = self.screen().state_diff(delivered.screen());
                 (!value.is_empty())
@@ -276,52 +359,6 @@ impl RemoteTerminalState {
         };
         self.history.push(StateOperation::Resize { columns, rows });
     }
-
-    fn validate_history_growth(&self, batch: &InstructionBatch) -> Result<(), StateError> {
-        let (additional_bytes, additional_operations) = history_growth(batch, self.viewport)?;
-        validate_history_size(
-            self.history.retained_bytes,
-            self.history.operation_count,
-            additional_bytes,
-            additional_operations,
-        )
-    }
-
-    fn compacted_history(
-        &self,
-        batch: &InstructionBatch,
-    ) -> Result<(StateHistory, u16, u16), StateError> {
-        if !self.parser.at_boundary() {
-            return Err(StateError::HistoryLimitExceeded);
-        }
-        let snapshot = self.screen().state_formatted();
-        let (additional_bytes, additional_operations) = history_growth(batch, self.viewport)?;
-        let snapshot_operations = usize::from(!snapshot.is_empty());
-        validate_history_size(
-            snapshot.len(),
-            snapshot_operations,
-            additional_bytes,
-            additional_operations,
-        )?;
-        let tail = (!snapshot.is_empty()).then(|| {
-            Arc::new(HistoryNode {
-                parent: None,
-                operation: StateOperation::HostBytes(snapshot.clone()),
-            })
-        });
-        let columns =
-            u16::try_from(self.viewport.columns).map_err(|_| StateError::InvalidViewport)?;
-        let rows = u16::try_from(self.viewport.rows).map_err(|_| StateError::InvalidViewport)?;
-        Ok((
-            StateHistory {
-                tail,
-                operation_count: snapshot_operations,
-                retained_bytes: snapshot.len(),
-            },
-            columns,
-            rows,
-        ))
-    }
 }
 
 fn history_growth(
@@ -344,7 +381,12 @@ fn history_growth(
                 viewport = next_viewport;
             }
         }
-        additional_operations += usize::from(instruction.session_control.is_some());
+        if let Some(control) = &instruction.session_control {
+            additional_bytes = additional_bytes
+                .checked_add(control.payload.len())
+                .ok_or(StateError::HistoryLimitExceeded)?;
+            additional_operations += 1;
+        }
     }
     Ok((additional_bytes, additional_operations))
 }
@@ -397,28 +439,6 @@ fn session_control_instruction(session_control: SessionControl) -> Instruction {
     }
 }
 
-impl Clone for RemoteTerminalState {
-    fn clone(&self) -> Self {
-        let mut cloned = Self::new(self.initial_columns, self.initial_rows)
-            .expect("an existing state always has a valid initial viewport");
-        for operation in self.history.operations() {
-            match operation {
-                StateOperation::HostBytes(bytes) => {
-                    cloned.parser.advance(&mut cloned.screen, bytes)
-                }
-                StateOperation::Resize { columns, rows } => {
-                    cloned.screen.set_size(*rows, *columns);
-                }
-                StateOperation::SessionControl(_) => {}
-            }
-        }
-        cloned.history = self.history.clone();
-        cloned.viewport = self.viewport;
-        cloned.echo_ack = self.echo_ack;
-        cloned
-    }
-}
-
 /// Effects required to advance a host from one delivered state to another.
 #[derive(Clone, PartialEq)]
 pub struct StateDiff {
@@ -466,7 +486,11 @@ pub enum StateError {
 }
 
 fn validate_viewport(columns: u64, rows: u64) -> Result<(), StateError> {
-    if columns == 0 || rows == 0 || u16::try_from(columns).is_err() || u16::try_from(rows).is_err()
+    if columns == 0
+        || rows == 0
+        || u16::try_from(columns).is_err()
+        || u16::try_from(rows).is_err()
+        || columns * rows > MAX_VIEWPORT_CELLS
     {
         return Err(StateError::InvalidViewport);
     }
@@ -500,8 +524,8 @@ fn history_suffix_start(
     Ok((delivered.len(), 0))
 }
 
-fn has_divergent_resize(target: &[StateOperation], delivered: &[StateOperation]) -> bool {
-    // A screen delta cannot replay a resize. A partial common byte run
+fn has_divergent_control(target: &[StateOperation], delivered: &[StateOperation]) -> bool {
+    // A screen delta cannot replay resizes or session controls. A partial common byte run
     // contains no resize, so the first unequal operation is enough.
     let common = target
         .iter()
@@ -511,7 +535,7 @@ fn has_divergent_resize(target: &[StateOperation], delivered: &[StateOperation])
     target[common..]
         .iter()
         .chain(&delivered[common..])
-        .any(|op| matches!(op, StateOperation::Resize { .. }))
+        .any(|op| !matches!(op, StateOperation::HostBytes(_)))
 }
 
 #[cfg(test)]
@@ -769,6 +793,54 @@ mod tests {
         assert_eq!(cloned.operation_count(), 2);
         assert_eq!(original.screen().contents(), "shared");
         assert_eq!(cloned.screen().contents(), "shared branch");
+    }
+
+    #[test]
+    fn narrow_grids_and_large_region_edits_stay_inside_the_viewport() {
+        assert!(matches!(
+            RemoteTerminalState::new(u16::MAX, u16::MAX),
+            Err(StateError::InvalidViewport)
+        ));
+        let mut one = RemoteTerminalState::new(1, 1).unwrap();
+        one.apply(&bytes_batch("a界".as_bytes())).unwrap();
+        assert_eq!(one.screen().cell(0, 0).unwrap().contents(), "�");
+
+        let mut model = RemoteTerminalState::new(4, 4).unwrap();
+        model
+            .apply(&bytes_batch(
+                b"head\r\n2222\r\n3333\r\ntail\x1b[2;3r\x1b[2;1H\x1b[65535M",
+            ))
+            .unwrap();
+        assert_eq!(model.screen().contents(), "head\n\n\ntail");
+        model
+            .apply(&bytes_batch("a界b\x1b[2;3H\x1b[P".as_bytes()))
+            .unwrap();
+        assert_eq!(model.screen().cell(1, 2).unwrap().contents(), "b");
+        assert!(!model.screen().cell(1, 1).unwrap().is_wide());
+        model.apply(&bytes_batch(b"\x1b[4;1H\x1b[65535L")).unwrap();
+        assert_eq!(model.screen().cell(3, 0).unwrap().contents(), "t");
+    }
+
+    #[test]
+    fn checkpoint_preserves_pending_control_and_primary_screen() {
+        let mut model = state();
+        model.apply(&bytes_batch(b"primary\x1b[?1049h")).unwrap();
+        let cr = bytes_batch(b"\r");
+        for _ in 2..super::MAX_RETAINED_OPERATIONS {
+            model.apply(&cr).unwrap();
+        }
+        model.apply(&bytes_batch(b"\x1b[?")).unwrap();
+        let before = model.clone();
+        model.apply(&bytes_batch(b"1h")).unwrap();
+        assert!(model.screen().application_cursor());
+        assert_eq!(
+            host_bytes(model.diff_from(&before).unwrap().instructions()),
+            b"1h"
+        );
+        let mut clone = model.clone();
+        clone.apply(&bytes_batch(b"\x1b[?1049l")).unwrap();
+        assert_eq!(clone.screen().contents(), "primary");
+        assert!(model.screen().alternate_screen());
     }
 
     #[test]

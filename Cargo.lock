@@ -3210,6 +3210,9 @@ dependencies = [
 [[package]]
 name = "fernomade-predict"
 version = "0.0.0"
+dependencies = [
+ "unicode-width",
+]
 
 [[package]]
 name = "fernomade-runtime"
@@ -3227,6 +3230,7 @@ dependencies = [
  "fernomade-crypto",
  "fernomade-state",
  "fernomade-wire",
+ "zeroize",
 ]
 
 [[package]]

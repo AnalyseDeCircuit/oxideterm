@@ -13,3 +13,4 @@ publish = false
 fernomade-crypto = { version = "=0.0.0", path = "../crypto" }
 fernomade-state = { version = "=0.0.0", path = "../state" }
 fernomade-wire = { version = "=0.0.0", path = "../wire" }
+zeroize.workspace = true

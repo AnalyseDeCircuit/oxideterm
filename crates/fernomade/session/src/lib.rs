@@ -5,10 +5,24 @@
 use fernomade_crypto::{OpenError, PeerRole, SealError, SecureChannel, SessionKey};
 use fernomade_state::{RemoteTerminalState, StateError};
 use fernomade_wire::{
-    Fragment, FragmentAccumulator, FragmentError, Instruction, InstructionBatch, MessageError,
-    StateUpdate, decode_compressed_update, encode_compressed_update,
+    Fragment, FragmentAccumulator, FragmentError, FragmentHeader, InstructionBatch, MessageError,
+    StateUpdate, decode_update_with_instructions, encode_compressed_update,
 };
 use std::collections::{BTreeMap, VecDeque};
+
+use std::sync::Arc;
+use zeroize::{Zeroize, Zeroizing};
+
+const MAX_BUFFERED_BYTES: usize = 2 * MAXIMUM_REASSEMBLED_BYTES;
+const MAX_BUFFERED_FRAGMENTS: usize = 65_536;
+const ASSEMBLY_IDLE_MS: u64 = 30_000;
+const ASSEMBLY_PACKET_GAP: u64 = 1024;
+
+struct Assembly {
+    parts: FragmentAccumulator,
+    last_progress: u64,
+    last_counter: u64,
+}
 
 const NO_ECHO_TIMESTAMP: u16 = u16::MAX;
 const MAXIMUM_REASSEMBLED_BYTES: usize = 16 * 1024 * 1024;
@@ -29,11 +43,12 @@ pub struct ClientProtocol {
     last_remote_base_state: u64,
     last_remote_target_state: u64,
     latest_peer_timestamp: Option<u16>,
-    assemblies: BTreeMap<u64, FragmentAccumulator>,
-    local_instructions: Vec<Instruction>,
+    assemblies: BTreeMap<u64, Assembly>,
+    local_instructions: Zeroizing<Vec<u8>>,
+    retransmission: Option<Zeroizing<Vec<u8>>>,
     sent_states: VecDeque<SentState>,
-    received_states: BTreeMap<u64, RemoteTerminalState>,
-    delivered_remote_state: RemoteTerminalState,
+    received_states: BTreeMap<u64, Arc<RemoteTerminalState>>,
+    delivered_remote_state: Arc<RemoteTerminalState>,
     remote_throwaway_floor: u64,
     local_capabilities: Vec<u8>,
     remote_capabilities: Vec<u8>,
@@ -47,6 +62,7 @@ impl ClientProtocol {
         let initial_remote_state =
             RemoteTerminalState::new(DEFAULT_REMOTE_COLUMNS, DEFAULT_REMOTE_ROWS)
                 .expect("the default remote viewport is valid");
+        let initial_remote_state = Arc::new(initial_remote_state);
         Self {
             secure_channel: SecureChannel::new(PeerRole::Client, key),
             next_local_state: 1,
@@ -55,10 +71,11 @@ impl ClientProtocol {
             last_remote_target_state: 0,
             latest_peer_timestamp: None,
             assemblies: BTreeMap::new(),
-            local_instructions: Vec::new(),
+            local_instructions: Zeroizing::new(Vec::new()),
+            retransmission: None,
             sent_states: VecDeque::from([SentState {
                 state_id: 0,
-                instruction_end: 0,
+                delta_end: 0,
             }]),
             received_states: BTreeMap::from([(0, initial_remote_state.clone())]),
             delivered_remote_state: initial_remote_state,
@@ -113,7 +130,10 @@ impl ClientProtocol {
 
     /// Sets extension capability bytes advertised on subsequent updates.
     pub fn set_local_capabilities(&mut self, capabilities: Vec<u8>) {
-        self.local_capabilities = capabilities;
+        if self.local_capabilities != capabilities {
+            self.local_capabilities = capabilities;
+            self.retransmission = None;
+        }
     }
 
     /// Returns the latest non-empty capability advertisement from the peer.
@@ -215,16 +235,20 @@ impl ClientProtocol {
             .front()
             .ok_or(SessionError::StateHistoryUnavailable)?
             .state_id;
-        let instruction_end = self
-            .local_instructions
-            .len()
-            .checked_add(instructions.instructions.len())
-            .ok_or(SessionError::StateExhausted)?;
         let mut update = StateUpdate::new(base_state, target_state, self.latest_remote_state);
         update.discard_before = discard_before;
         update.delta = instructions.encode_bytes();
+        let delta_end = self
+            .local_instructions
+            .len()
+            .checked_add(update.delta.len())
+            .ok_or(SessionError::StateExhausted)?;
         update.capabilities.clone_from(&self.local_capabilities);
-        let compressed = encode_compressed_update(&update).map_err(SessionError::Message)?;
+        let compressed = encode_compressed_update(&update)
+            .map(Zeroizing::new)
+            .map_err(SessionError::Message);
+        let delta = Zeroizing::new(std::mem::take(&mut update.delta));
+        let compressed = compressed?;
         let packets = seal_fragments(
             &mut self.secure_channel,
             &compressed,
@@ -232,11 +256,13 @@ impl ClientProtocol {
             self.latest_peer_timestamp,
             target_state,
         )?;
-        self.local_instructions
-            .extend(instructions.instructions.iter().cloned());
+        // Repeated protobuf fields concatenate in wire order. Track byte offsets,
+        // not a second owned copy of every pending instruction.
+        self.local_instructions.extend_from_slice(&delta);
+        self.retransmission = (base_state == discard_before).then_some(compressed);
         self.sent_states.push_back(SentState {
             state_id: target_state,
-            instruction_end,
+            delta_end,
         });
         self.limit_sent_states();
         Ok(packets)
@@ -264,23 +290,26 @@ impl ClientProtocol {
             .sent_states
             .back()
             .ok_or(SessionError::StateHistoryUnavailable)?;
-        let instructions = InstructionBatch {
-            instructions: self.local_instructions
-                [confirmed.instruction_end..latest.instruction_end]
-                .to_vec(),
-        };
-        let mut update = StateUpdate::new(
-            confirmed.state_id,
-            latest.state_id,
-            self.latest_remote_state,
-        );
-        update.discard_before = confirmed.state_id;
-        update.delta = instructions.encode_bytes();
-        update.capabilities.clone_from(&self.local_capabilities);
-        let compressed = encode_compressed_update(&update).map_err(SessionError::Message)?;
+        if self.retransmission.is_none() {
+            let mut update = StateUpdate::new(
+                confirmed.state_id,
+                latest.state_id,
+                self.latest_remote_state,
+            );
+            update.discard_before = confirmed.state_id;
+            update.capabilities.clone_from(&self.local_capabilities);
+            update.delta = std::mem::take(&mut *self.local_instructions);
+            let compressed = encode_compressed_update(&update);
+            *self.local_instructions = update.delta;
+            self.retransmission = Some(Zeroizing::new(compressed.map_err(SessionError::Message)?));
+        }
+        // Only the compressed update is reusable. Each transmission needs a
+        // fresh timestamp, echo and authenticated packet counter.
         seal_fragments(
             &mut self.secure_channel,
-            &compressed,
+            self.retransmission
+                .as_deref()
+                .ok_or(SessionError::NoPendingUpdate)?,
             sent_timestamp,
             self.latest_peer_timestamp,
             latest.state_id,
@@ -305,6 +334,44 @@ impl ClientProtocol {
     /// Returns an error for failed authentication, replay, framing, bounded
     /// reassembly failures or invalid messages.
     pub fn ingest_packet(&mut self, packet: &[u8]) -> Result<PacketReceipt, SessionError> {
+        let receipt = self.ingest_decoded(packet, 0)?;
+        Ok(PacketReceipt {
+            packet_counter: receipt.packet_counter,
+            sent_timestamp: receipt.sent_timestamp,
+            echoed_timestamp: receipt.echoed_timestamp,
+            state: receipt.state.map(
+                |DecodedState {
+                     mut update,
+                     delivery,
+                 }| {
+                    let advances_remote_state = delivery.is_some();
+                    let raw_delta = match delivery {
+                        Some(batch) => std::mem::replace(&mut update.delta, batch.encode_bytes()),
+                        None => update.delta.clone(),
+                    };
+                    ReceivedState {
+                        packet_counter: receipt.packet_counter,
+                        sent_timestamp: receipt.sent_timestamp,
+                        echoed_timestamp: receipt.echoed_timestamp,
+                        advances_remote_state,
+                        raw_delta,
+                        update,
+                    }
+                },
+            ),
+        })
+    }
+
+    /// Receive a datagram without serializing the terminal diff a second time.
+    ///
+    /// # Errors
+    ///
+    /// Enforces the same authentication, replay and state checks as `ingest_packet`.
+    pub fn ingest_decoded(
+        &mut self,
+        packet: &[u8],
+        now: u64,
+    ) -> Result<DecodedPacket, SessionError> {
         let authenticated = self
             .secure_channel
             .open(packet)
@@ -319,55 +386,109 @@ impl ClientProtocol {
         let sent_timestamp = u16::from_be_bytes([timestamp_header[0], timestamp_header[1]]);
         let echoed_timestamp = u16::from_be_bytes([timestamp_header[2], timestamp_header[3]]);
         self.latest_peer_timestamp = Some(sent_timestamp);
-        if authenticated.plaintext.len() < MINIMUM_FRAGMENT_PLAINTEXT_BYTES {
-            return Ok(PacketReceipt {
-                packet_counter: authenticated.counter,
-                sent_timestamp,
-                echoed_timestamp,
-                state: None,
-            });
-        }
-        let fragment = Fragment::parse(&authenticated.plaintext).map_err(SessionError::Fragment)?;
-        let header = fragment.header;
-        if !self.assemblies.contains_key(&header.state_id)
-            && self.assemblies.len() >= MAXIMUM_ACTIVE_ASSEMBLIES
-        {
-            return Err(SessionError::TooManyActiveAssemblies);
-        }
-        let assembly = self.assemblies.entry(header.state_id).or_insert_with(|| {
-            FragmentAccumulator::new(header.state_id, MAXIMUM_REASSEMBLED_BYTES)
-        });
-        let Some(compressed) = assembly.push(fragment).map_err(SessionError::Fragment)? else {
-            return Ok(PacketReceipt {
-                packet_counter: authenticated.counter,
-                sent_timestamp,
-                echoed_timestamp,
-                state: None,
-            });
-        };
-        self.assemblies.remove(&header.state_id);
-        let update = decode_compressed_update(&compressed).map_err(SessionError::Message)?;
-        let remote_capabilities = update.capabilities.clone();
-        self.process_acknowledgement(update.acknowledged_state);
-        let (advances_remote_state, delivered_update, raw_delta) =
-            self.accept_remote_update(update)?;
-        if !remote_capabilities.is_empty() {
-            self.remote_capabilities = remote_capabilities;
-        }
-        let state = ReceivedState {
-            packet_counter: authenticated.counter,
-            sent_timestamp: header.sent_timestamp,
-            echoed_timestamp: header.echoed_timestamp,
-            advances_remote_state,
-            raw_delta,
-            update: delivered_update,
-        };
-        Ok(PacketReceipt {
+        let mut receipt = DecodedPacket {
             packet_counter: authenticated.counter,
             sent_timestamp,
             echoed_timestamp,
-            state: Some(state),
-        })
+            capabilities_changed: false,
+            state: None,
+        };
+        self.expire_assemblies(now);
+        if authenticated.plaintext.len() < MINIMUM_FRAGMENT_PLAINTEXT_BYTES {
+            return Ok(receipt);
+        }
+        let (header, body) =
+            Fragment::parse_ref(&authenticated.plaintext).map_err(SessionError::Fragment)?;
+        let assembled;
+        let compressed = if header.index == 0
+            && header.is_final
+            && !self.assemblies.contains_key(&header.state_id)
+        {
+            body
+        } else {
+            let Some(bytes) = self.assemble(header, body, now)? else {
+                return Ok(receipt);
+            };
+            assembled = bytes;
+            &assembled[..]
+        };
+        let (update, instructions) =
+            decode_update_with_instructions(compressed).map_err(SessionError::Message)?;
+        self.process_acknowledgement(update.acknowledged_state);
+        let delivery = self.accept_remote_update(&update, &instructions)?;
+        if !update.capabilities.is_empty() && self.remote_capabilities != update.capabilities {
+            self.remote_capabilities.clone_from(&update.capabilities);
+            receipt.capabilities_changed = true;
+        }
+        receipt.state = Some(DecodedState { update, delivery });
+        Ok(receipt)
+    }
+
+    /// Retire stalled groups on the host's existing monotonic clock. Callers
+    /// without a clock still age fragments by authenticated packet progress.
+    pub fn expire_assemblies(&mut self, now: u64) {
+        let counter = self.replay_window.highest.unwrap_or_default();
+        self.assemblies.retain(|_, a| {
+            now.saturating_sub(a.last_progress) < ASSEMBLY_IDLE_MS
+                && counter.saturating_sub(a.last_counter) < ASSEMBLY_PACKET_GAP
+        });
+    }
+
+    fn assemble(
+        &mut self,
+        header: FragmentHeader,
+        body: &[u8],
+        now: u64,
+    ) -> Result<Option<Vec<u8>>, SessionError> {
+        let counter = self.replay_window.highest.unwrap_or_default();
+        let id = header.state_id;
+        let assembly = self.assemblies.entry(id).or_insert_with(|| Assembly {
+            parts: FragmentAccumulator::new(id, MAXIMUM_REASSEMBLED_BYTES),
+            last_progress: now,
+            last_counter: counter,
+        });
+        let before = assembly.parts.usage();
+        let completed = assembly
+            .parts
+            .push(Fragment {
+                header,
+                body: body.to_vec(),
+            })
+            .map_err(SessionError::Fragment)?;
+        if completed.is_some() {
+            self.assemblies.remove(&id);
+            return Ok(completed);
+        }
+        if assembly.parts.usage() == before {
+            return Ok(None);
+        }
+        assembly.last_progress = now;
+        assembly.last_counter = counter;
+        // Count empty fragments too. Never charge a duplicate or evict the group
+        // currently making progress; a single legal message always fits.
+        let (mut bytes, mut parts) = self
+            .assemblies
+            .values()
+            .map(|a| a.parts.usage())
+            .fold((0, 0), |(b, n), (size, count)| (b + size, n + count));
+        while self.assemblies.len() > MAXIMUM_ACTIVE_ASSEMBLIES
+            || bytes > MAX_BUFFERED_BYTES
+            || parts > MAX_BUFFERED_FRAGMENTS
+        {
+            let oldest = self
+                .assemblies
+                .iter()
+                .filter(|(key, _)| **key != id)
+                .min_by_key(|(_, a)| (a.last_counter, a.last_progress))
+                .map(|(&key, _)| key)
+                .ok_or(SessionError::TooManyActiveAssemblies)?;
+            if let Some(removed) = self.assemblies.remove(&oldest) {
+                let (size, count) = removed.parts.usage();
+                bytes -= size;
+                parts -= count;
+            }
+        }
+        Ok(None)
     }
 
     #[must_use]
@@ -404,9 +525,14 @@ impl ClientProtocol {
         if self.latest_remote_state != 0 || self.received_states.len() != 1 {
             return;
         }
+        let current = self.delivered_remote_state.viewport();
+        if current.columns == u64::from(columns.max(1)) && current.rows == u64::from(rows.max(1)) {
+            return;
+        }
         let Ok(initial_state) = RemoteTerminalState::new(columns.max(1), rows.max(1)) else {
             return;
         };
+        let initial_state = Arc::new(initial_state);
         self.received_states.insert(0, initial_state.clone());
         self.delivered_remote_state = initial_state;
     }
@@ -443,19 +569,27 @@ impl ClientProtocol {
         else {
             return;
         };
+        if acknowledged_index == 0 {
+            return;
+        }
+        self.retransmission = None;
         self.sent_states.drain(..acknowledged_index);
 
-        let confirmed_instruction_end = self
+        let confirmed_delta_end = self
             .sent_states
             .front()
             .expect("an exact acknowledgement leaves its state in history")
-            .instruction_end;
-        if confirmed_instruction_end == 0 {
+            .delta_end;
+        if confirmed_delta_end == 0 {
             return;
         }
-        self.local_instructions.drain(..confirmed_instruction_end);
+        let remaining = self.local_instructions.len() - confirmed_delta_end;
+        self.local_instructions
+            .copy_within(confirmed_delta_end.., 0);
+        self.local_instructions[remaining..].zeroize();
+        self.local_instructions.truncate(remaining);
         for state in &mut self.sent_states {
-            state.instruction_end -= confirmed_instruction_end;
+            state.delta_end -= confirmed_delta_end;
         }
     }
 
@@ -470,54 +604,59 @@ impl ClientProtocol {
 
     fn accept_remote_update(
         &mut self,
-        update: StateUpdate,
-    ) -> Result<(bool, StateUpdate, Vec<u8>), SessionError> {
-        let raw_delta = update.delta.clone();
+        update: &StateUpdate,
+        instructions: &InstructionBatch,
+    ) -> Result<Option<InstructionBatch>, SessionError> {
         if self.received_states.contains_key(&update.target_state) {
-            return Ok((false, update, raw_delta));
+            return Ok(None);
         }
         if update.discard_before > update.base_state || update.target_state <= update.base_state {
             return Err(SessionError::InvalidStateTransition);
         }
-        let Some(mut target_state) = self.received_states.get(&update.base_state).cloned() else {
-            return Ok((false, update, raw_delta));
+        let Some(base) = self.received_states.get(&update.base_state) else {
+            return Ok(None);
         };
-        let instructions = update
-            .decode_instructions()
-            .map_err(SessionError::Message)?;
+        let mut target_state = base.as_ref().clone();
         target_state
-            .apply(&instructions)
+            .apply(instructions)
             .map_err(SessionError::State)?;
 
         let throwaway_floor = self.remote_throwaway_floor.max(update.discard_before);
-        self.received_states
-            .retain(|state_id, _| *state_id >= throwaway_floor);
-        self.remote_throwaway_floor = throwaway_floor;
+        if throwaway_floor > self.remote_throwaway_floor {
+            while self
+                .received_states
+                .first_key_value()
+                .is_some_and(|(&id, _)| id < throwaway_floor)
+            {
+                self.received_states.pop_first();
+            }
+            self.remote_throwaway_floor = throwaway_floor;
+        }
         if self.received_states.len() >= MAXIMUM_RECEIVED_STATES {
             return Err(SessionError::TooManyRemoteStates);
         }
+        let target_state = Arc::new(target_state);
         self.received_states
-            .insert(update.target_state, target_state.clone());
+            .insert(update.target_state, Arc::clone(&target_state));
         self.last_remote_base_state = update.base_state;
         self.last_remote_target_state = update.target_state;
 
         if update.target_state <= self.latest_remote_state {
-            return Ok((false, update, raw_delta));
+            return Ok(None);
         }
         let Ok(diff) = target_state.diff_from(&self.delivered_remote_state) else {
-            return Ok((false, update, raw_delta));
+            return Ok(None);
         };
-        let mut delivered_update = update;
-        delivered_update.delta = diff.into_instructions().encode_bytes();
-        self.latest_remote_state = delivered_update.target_state;
+        self.latest_remote_state = update.target_state;
+        self.retransmission = None;
         self.delivered_remote_state = target_state;
-        Ok((true, delivered_update, raw_delta))
+        Ok(Some(diff.into_instructions()))
     }
 }
 
 struct SentState {
     state_id: u64,
-    instruction_end: usize,
+    delta_end: usize,
 }
 
 /// Content-free SSP state numbers observed by the client protocol.
@@ -589,6 +728,22 @@ fn seal_fragments(
                 .map_err(SessionError::Seal)
         })
         .collect()
+}
+
+/// Authenticated receipt for hosts that consume decoded effects directly.
+pub struct DecodedPacket {
+    pub packet_counter: u64,
+    pub sent_timestamp: u16,
+    pub echoed_timestamp: u16,
+    pub capabilities_changed: bool,
+    pub state: Option<DecodedState>,
+}
+
+pub struct DecodedState {
+    /// Original SSP envelope, including the unmodified wire delta.
+    pub update: StateUpdate,
+    /// Only advancing states have terminal effects, possibly an empty batch.
+    pub delivery: Option<InstructionBatch>,
 }
 
 /// Metadata observed from every authenticated server packet.
@@ -1017,6 +1172,27 @@ mod tests {
             .expect("shutdown acknowledgement must authenticate");
         assert!(client.local_shutdown_acknowledged());
         assert!(!client.has_pending_update());
+    }
+
+    #[test]
+    fn stalled_fragments_expire_without_blocking_a_new_generation() {
+        let mut client = ClientProtocol::new(key());
+        let mut server = SecureChannel::new(PeerRole::Server, key());
+        let mut stale = Fragment::split(b"old", 1, 2, 7).unwrap().remove(0);
+        stale.header.is_final = false;
+        for now in [0, super::ASSEMBLY_IDLE_MS - 1] {
+            let packet = server.seal_next(&stale.encode()).unwrap();
+            assert!(client.ingest_decoded(&packet, now).unwrap().state.is_none());
+        }
+        let packet = server_update_packet(&mut server, &remote_update(0, 1, 0, b"fresh"), 7);
+        let receipt = client
+            .ingest_decoded(&packet, super::ASSEMBLY_IDLE_MS)
+            .unwrap();
+        let delivery = receipt.state.unwrap().delivery.unwrap();
+        assert_eq!(
+            delivery.instructions[0].bytes.as_ref().unwrap().value,
+            b"fresh"
+        );
     }
 
     #[test]

@@ -4,6 +4,7 @@
 
 use std::collections::VecDeque;
 use std::fmt;
+use unicode_width::UnicodeWidthChar;
 
 const UNDERLINE_RENDITION: &[u8] = b"\x1b[4m";
 const NO_UNDERLINE_RENDITION: &[u8] = b"\x1b[24m";
@@ -82,15 +83,9 @@ pub struct PredictionMetrics {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct PredictionEntry {
-    frame_id: u64,
-    _action: PredictionAction,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct PredictedCell {
     frame_id: u64,
-    acknowledged: bool,
+    width: usize,
 }
 
 /// Authoritative terminal coordinates and rendition captured before a local
@@ -126,14 +121,14 @@ pub enum PredictionReconciliation {
     Redraw,
 }
 
-/// Tracks bounded tentative single-column edits. Authoritative terminal or
+/// Tracks bounded tentative cell edits. Authoritative terminal or
 /// protocol state is never stored here.
 pub struct PredictionOverlay {
     display: PredictionDisplay,
     overwrite: bool,
     round_trip_milliseconds: Option<u16>,
-    pending: VecDeque<PredictionEntry>,
-    predicted_ascii: Vec<PredictedCell>,
+    pending: VecDeque<u64>,
+    predicted_cells: Vec<PredictedCell>,
     cursor_offset: usize,
     highest_frame_id: Option<u64>,
     displayed_cells: usize,
@@ -159,7 +154,7 @@ impl PredictionOverlay {
             overwrite,
             round_trip_milliseconds: None,
             pending: VecDeque::new(),
-            predicted_ascii: Vec::new(),
+            predicted_cells: Vec::new(),
             cursor_offset: 0,
             highest_frame_id: None,
             displayed_cells: 0,
@@ -235,6 +230,26 @@ impl PredictionOverlay {
         )
     }
 
+    /// Hosts can skip cursor capture entirely for disabled or blocked predictions.
+    #[must_use]
+    pub fn display_enabled(&self) -> bool {
+        !self.reconciliation_required
+            && match self.display {
+                PredictionDisplay::Adaptive => self
+                    .round_trip_milliseconds
+                    .is_some_and(|milliseconds| milliseconds >= ADAPTIVE_DISPLAY_MILLISECONDS),
+                PredictionDisplay::Always => true,
+                PredictionDisplay::Never => false,
+            }
+    }
+
+    /// The next expiry is a deadline, not a polling interval.
+    #[must_use]
+    pub fn expiry_milliseconds(&self) -> Option<u64> {
+        self.oldest_prediction_milliseconds
+            .map(|t| t.saturating_add(STALE_PREDICTION_MILLISECONDS))
+    }
+
     fn offer_for_frame_with_context_inner(
         &mut self,
         frame_id: u64,
@@ -242,6 +257,49 @@ impl PredictionOverlay {
         context: Option<&PredictionContext>,
         offered_at_milliseconds: Option<u64>,
     ) -> Option<Vec<u8>> {
+        let width = self.offer_edit(frame_id, action, context, offered_at_milliseconds)?;
+        match action {
+            PredictionAction::Left => Some(CURSOR_LEFT.repeat(width)),
+            PredictionAction::Right => Some(CURSOR_RIGHT.repeat(width)),
+            PredictionAction::Backspace => {
+                let mut output = CURSOR_LEFT.repeat(width);
+                for _ in 0..width {
+                    output.extend_from_slice(DELETE_CHARACTER);
+                }
+                Some(output)
+            }
+            PredictionAction::Barrier => None,
+            _ => {
+                let mut output =
+                    Vec::with_capacity(20 + context.map_or(0, |value| value.attributes.len()));
+                if !self.overwrite {
+                    for _ in 0..width {
+                        output.extend_from_slice(INSERT_CHARACTER);
+                    }
+                }
+                output.extend_from_slice(UNDERLINE_RENDITION);
+                match action {
+                    PredictionAction::PrintableAscii(byte) => output.push(byte),
+                    PredictionAction::PrintableUtf8(c) => {
+                        output.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes())
+                    }
+                    _ => unreachable!(),
+                }
+                output.extend_from_slice(context.map_or(NO_UNDERLINE_RENDITION, |c| &c.attributes));
+                Some(output)
+            }
+        }
+    }
+
+    /// Return the column count for hosts that draw edits without emitting ANSI.
+    #[must_use]
+    pub fn offer_edit(
+        &mut self,
+        frame_id: u64,
+        action: PredictionAction,
+        context: Option<&PredictionContext>,
+        offered_at_milliseconds: Option<u64>,
+    ) -> Option<usize> {
         self.metrics.offered = self.metrics.offered.saturating_add(1);
         if self
             .highest_frame_id
@@ -256,37 +314,29 @@ impl PredictionOverlay {
             return None;
         }
 
-        let display_enabled = match self.display {
-            PredictionDisplay::Adaptive => self
-                .round_trip_milliseconds
-                .is_some_and(|milliseconds| milliseconds >= ADAPTIVE_DISPLAY_MILLISECONDS),
-            PredictionDisplay::Always => true,
-            PredictionDisplay::Never => false,
-        };
-        if !display_enabled {
-            return None;
-        }
-
-        if self.reconciliation_required {
+        if !self.display_enabled() {
             return None;
         }
         if self.pending.len() >= MAXIMUM_PENDING_PREDICTIONS
-            || self.predicted_ascii.len() >= MAXIMUM_PENDING_PREDICTIONS
+            || self.predicted_cells.len() >= MAXIMUM_PENDING_PREDICTIONS
         {
             self.invalidate_span();
             return None;
         }
         let output = match action {
             PredictionAction::PrintableAscii(byte) if byte.is_ascii_graphic() || byte == b' ' => {
-                self.predict_printable(frame_id, &[byte], context)
+                self.predict_printable(frame_id, 1, context)
             }
             PredictionAction::PrintableUtf8(character) if !character.is_control() => {
-                let mut encoded = [0; 4];
-                self.predict_printable(
-                    frame_id,
-                    character.encode_utf8(&mut encoded).as_bytes(),
-                    context,
-                )
+                match character.width() {
+                    Some(width @ (1 | 2)) if !matches!(character, '\u{1f3fb}'..='\u{1f3ff}' | '\u{1f1e6}'..='\u{1f1ff}') => {
+                        self.predict_printable(frame_id, width, context)
+                    }
+                    _ => {
+                        self.invalidate_span();
+                        None
+                    }
+                }
             }
             PredictionAction::Backspace => self.predict_backspace(),
             PredictionAction::Left => self.predict_left(),
@@ -298,10 +348,7 @@ impl PredictionOverlay {
             PredictionAction::Barrier => None,
         };
         if output.is_some() {
-            self.pending.push_back(PredictionEntry {
-                frame_id,
-                _action: action,
-            });
+            self.pending.push_back(frame_id);
             if let Some(offered_at_milliseconds) = offered_at_milliseconds {
                 self.oldest_prediction_milliseconds
                     .get_or_insert(offered_at_milliseconds);
@@ -332,7 +379,9 @@ impl PredictionOverlay {
     /// caller renders authoritative output or processes a resize.
     #[must_use]
     pub fn reconcile(&mut self) -> bool {
-        !matches!(self.take_reconciliation(), PredictionReconciliation::None)
+        let active = self.overlay_active || self.reconciliation_required;
+        self.reset_span();
+        active
     }
 
     /// Removes prediction bookkeeping and returns the smallest safe terminal
@@ -349,23 +398,27 @@ impl PredictionOverlay {
         } else {
             self.local_reconciliation()
         };
+        self.reset_span();
+        local_reconciliation.map_or(
+            PredictionReconciliation::Redraw,
+            PredictionReconciliation::Local,
+        )
+    }
+
+    fn reset_span(&mut self) {
         let displayed_cells = std::mem::take(&mut self.displayed_cells);
         self.metrics.reconciled = self
             .metrics
             .reconciled
             .saturating_add(u64::try_from(displayed_cells).unwrap_or(u64::MAX));
         self.pending.clear();
-        self.predicted_ascii.clear();
+        self.predicted_cells.clear();
         self.cursor_offset = 0;
         self.overlay_active = false;
         self.reconciliation_required = false;
         self.rollback_cells = 0;
         self.oldest_prediction_milliseconds = None;
         self.line_context = None;
-        local_reconciliation.map_or(
-            PredictionReconciliation::Redraw,
-            PredictionReconciliation::Local,
-        )
     }
 
     /// Records the newest server `EchoAck` without treating it as terminal
@@ -386,14 +439,9 @@ impl PredictionOverlay {
         while self
             .pending
             .front()
-            .is_some_and(|entry| entry.frame_id <= acknowledgement)
+            .is_some_and(|entry| *entry <= acknowledgement)
         {
             self.pending.pop_front();
-        }
-        for cell in &mut self.predicted_ascii {
-            if cell.frame_id <= acknowledgement {
-                cell.acknowledged = true;
-            }
         }
     }
 
@@ -406,11 +454,15 @@ impl PredictionOverlay {
     /// when every remaining predicted cell has an explicit cumulative `EchoAck`.
     #[must_use]
     pub fn line_confidence(&self) -> Option<LineConfidence> {
-        if self.predicted_ascii.is_empty() {
+        if self.predicted_cells.is_empty() {
             return None;
         }
         Some(
-            if self.predicted_ascii.iter().all(|cell| cell.acknowledged) {
+            if self.predicted_cells.last().is_some_and(|cell| {
+                self.metrics
+                    .latest_acknowledgement
+                    .is_some_and(|ack| cell.frame_id <= ack)
+            }) {
                 LineConfidence::Acknowledged
             } else {
                 LineConfidence::Tentative
@@ -430,10 +482,10 @@ impl PredictionOverlay {
     fn predict_printable(
         &mut self,
         frame_id: u64,
-        bytes: &[u8],
+        width: usize,
         context: Option<&PredictionContext>,
-    ) -> Option<Vec<u8>> {
-        if self.cursor_offset != self.predicted_ascii.len() {
+    ) -> Option<usize> {
+        if self.cursor_offset != self.predicted_cells.len() {
             return None;
         }
         if let Some(context) = context {
@@ -441,85 +493,63 @@ impl PredictionOverlay {
             if anchor.row != context.row
                 || anchor.column != context.column
                 || anchor.columns != context.columns
-                || usize::from(anchor.column).saturating_add(self.cursor_offset)
-                    >= usize::from(anchor.columns.saturating_sub(1))
+                || usize::from(anchor.column) + self.rollback_cells + width
+                    >= usize::from(anchor.columns)
             {
                 self.invalidate_span();
                 return None;
             }
         }
-        self.predicted_ascii.push(PredictedCell {
-            frame_id,
-            acknowledged: false,
-        });
-        self.cursor_offset = self.cursor_offset.saturating_add(1);
-        self.displayed_cells = self.displayed_cells.saturating_add(1);
-        self.rollback_cells = self.rollback_cells.saturating_add(1);
+        self.predicted_cells.push(PredictedCell { frame_id, width });
+        self.cursor_offset += 1;
+        self.displayed_cells += width;
+        self.rollback_cells += width;
         self.overlay_active = true;
-
-        let mut output = Vec::with_capacity(17 + context.map_or(0, |value| value.attributes.len()));
-        if !self.overwrite {
-            output.extend_from_slice(INSERT_CHARACTER);
-        }
-        output.extend_from_slice(UNDERLINE_RENDITION);
-        output.extend_from_slice(bytes);
-        if let Some(context) = context {
-            output.extend_from_slice(&context.attributes);
-        } else {
-            output.extend_from_slice(NO_UNDERLINE_RENDITION);
-        }
-        Some(output)
+        Some(width)
     }
 
-    fn predict_backspace(&mut self) -> Option<Vec<u8>> {
-        if self.cursor_offset == 0 || self.cursor_offset != self.predicted_ascii.len() {
+    fn predict_backspace(&mut self) -> Option<usize> {
+        if self.cursor_offset != self.predicted_cells.len() {
             return None;
         }
-        if self.predicted_ascii.last().is_some_and(|cell| {
-            self.metrics
-                .latest_acknowledgement
-                .is_some_and(|acknowledgement| cell.frame_id <= acknowledgement)
-        }) {
+        let cell = self.predicted_cells.last()?;
+        if self
+            .metrics
+            .latest_acknowledgement
+            .is_some_and(|ack| cell.frame_id <= ack)
+        {
             return None;
         }
         if self.overwrite {
             self.invalidate_span();
             return None;
         }
-        self.predicted_ascii.pop();
+        let width = self.predicted_cells.pop()?.width;
         self.cursor_offset -= 1;
-        self.displayed_cells = self.displayed_cells.saturating_sub(1);
-        self.rollback_cells = self.rollback_cells.saturating_sub(1);
-        self.overlay_active = true;
-        let mut output = Vec::with_capacity(CURSOR_LEFT.len() + DELETE_CHARACTER.len());
-        output.extend_from_slice(CURSOR_LEFT);
-        output.extend_from_slice(DELETE_CHARACTER);
-        Some(output)
+        self.displayed_cells -= width;
+        self.rollback_cells -= width;
+        Some(width)
     }
 
-    fn predict_left(&mut self) -> Option<Vec<u8>> {
-        if self.cursor_offset == 0 {
-            return None;
-        }
-        self.cursor_offset -= 1;
-        self.overlay_active = true;
-        Some(CURSOR_LEFT.to_vec())
+    fn predict_left(&mut self) -> Option<usize> {
+        self.cursor_offset = self.cursor_offset.checked_sub(1)?;
+        Some(self.predicted_cells[self.cursor_offset].width)
     }
 
-    fn predict_right(&mut self) -> Option<Vec<u8>> {
-        if self.cursor_offset >= self.predicted_ascii.len() {
-            return None;
-        }
+    fn predict_right(&mut self) -> Option<usize> {
+        let width = self.predicted_cells.get(self.cursor_offset)?.width;
         self.cursor_offset += 1;
-        self.overlay_active = true;
-        Some(CURSOR_RIGHT.to_vec())
+        Some(width)
     }
 
     fn invalidate_span(&mut self) {
         self.pending.clear();
-        self.predicted_ascii.clear();
+        self.predicted_cells.clear();
         self.cursor_offset = 0;
-        self.oldest_prediction_milliseconds = None;
+        // An active span still needs its rollback extent and timeout after a barrier.
+        if !self.overlay_active {
+            self.line_context = None;
+        }
         self.reconciliation_required |= self.overlay_active;
     }
 
@@ -623,6 +653,12 @@ mod tests {
                 )
                 .is_some()
         );
+        let _ = overlay.offer_for_frame_with_context_at(
+            2,
+            PredictionAction::Barrier,
+            Some(&line),
+            1_200,
+        );
         assert!(!overlay.expire_stale(1_399));
 
         // A timed-out speculative span must be removed before further drawing.
@@ -709,6 +745,37 @@ mod tests {
     }
 
     #[test]
+    fn wide_prediction_moves_and_rolls_back_by_terminal_columns() {
+        let mut overlay = PredictionOverlay::new(super::PredictionDisplay::Always, false);
+        let line = context(2, 4, 8);
+        assert_eq!(
+            overlay.offer_for_frame_with_context(
+                1,
+                PredictionAction::PrintableUtf8('界'),
+                Some(&line)
+            ),
+            Some("\x1b[@\x1b[@\x1b[4m界\x1b[0;1m".as_bytes().to_vec())
+        );
+        assert_eq!(
+            overlay.offer_for_frame(2, PredictionAction::Left),
+            Some(b"\x1b[D\x1b[D".to_vec())
+        );
+        assert_eq!(
+            overlay.offer_for_frame(3, PredictionAction::Right),
+            Some(b"\x1b[C\x1b[C".to_vec())
+        );
+        assert!(
+            overlay
+                .offer_for_frame_with_context(4, PredictionAction::PrintableUtf8('文'), Some(&line))
+                .is_none()
+        );
+        assert_eq!(
+            overlay.take_reconciliation(),
+            PredictionReconciliation::Local(b"\x1b[3;5H\x1b[2P\x1b[3;5H\x1b[0;1m".to_vec())
+        );
+    }
+
+    #[test]
     fn barrier_preserves_the_local_rollback_extent() {
         let mut overlay = PredictionOverlay::new(super::PredictionDisplay::Always, false);
         let line = context(2, 4, 80);
@@ -765,7 +832,7 @@ mod tests {
             overlay.offer_for_frame(3, PredictionAction::Backspace),
             Some(b"\x1b[D\x1b[P".to_vec())
         );
-        assert_eq!(overlay.predicted_ascii.len(), 1);
+        assert_eq!(overlay.predicted_cells.len(), 1);
 
         overlay.acknowledge(3);
         assert!(
@@ -773,7 +840,7 @@ mod tests {
                 .offer_for_frame(4, PredictionAction::Backspace)
                 .is_none()
         );
-        assert_eq!(overlay.predicted_ascii.len(), 1);
+        assert_eq!(overlay.predicted_cells.len(), 1);
     }
 
     #[test]
@@ -812,7 +879,7 @@ mod tests {
                 .is_none()
         );
         assert!(overlay.pending.is_empty());
-        assert!(overlay.predicted_ascii.is_empty());
+        assert!(overlay.predicted_cells.is_empty());
         assert!(overlay.reconcile());
         assert!(!overlay.reconcile());
     }

@@ -596,6 +596,21 @@ impl<T> Term<T> {
         self.damage.reset(self.columns());
     }
 
+    /// Swap a temporary display row without invalidating scrollback revisions.
+    pub fn swap_preview_row(&mut self, line: Line, row: &mut crate::grid::Row<Cell>) {
+        assert!(line.0 >= 0 && (line.0 as usize) < self.screen_lines() && row.len() == self.columns());
+        self.grid.swap_visible_row(line, row);
+    }
+
+    /// A speculative row changed without writing to the authoritative grid.
+    pub fn damage_preview_row(&mut self, line: Line) {
+        if let Ok(row) = usize::try_from(line.0)
+            && row < self.screen_lines()
+        {
+            self.damage.damage_line(row, 0, self.columns() - 1);
+        }
+    }
+
     /// Forces the next damage query to report the full viewport, e.g. after palette changes.
     #[inline]
     pub fn mark_fully_damaged(&mut self) {

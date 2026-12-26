@@ -63,7 +63,7 @@ impl<'a> Iterator for ParamsIter<'a> {
 }
 
 /// Reused by the stream parser and by the speculative record cursor.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ParamBuffer {
     values: [u16; MAX_PARAMS],
     joins: u32,

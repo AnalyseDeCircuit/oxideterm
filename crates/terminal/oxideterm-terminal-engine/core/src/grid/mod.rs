@@ -691,6 +691,11 @@ impl<T: GridCell> IndexMut<Line> for Grid<T> {
 
 impl<T: GridCell> Grid<T> {
     #[inline]
+    pub(crate) fn swap_visible_row(&mut self, line: Line, row: &mut Row<T>) {
+        std::mem::swap(&mut self.raw[line], row);
+    }
+
+    #[inline]
     pub fn cell(&self, point: Point) -> T::View<'_> {
         self[point.line].cell(point.column)
     }

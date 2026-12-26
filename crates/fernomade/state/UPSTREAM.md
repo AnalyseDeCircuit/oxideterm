@@ -21,13 +21,12 @@ remains Apache-2.0.
   Unobserved OSC bodies are discarded without retaining clipboard or title
   data in the scanner.
 - [RemoteTerminalState](src/lib.rs) owns one Engine Core byte parser per
-  branch. A clone replays shared history, including unfinished input and
-  intervening viewport changes. An exact prefix still sends only its suffix.
-  A divergent delta requires equal dimensions, no divergent resize and both
-  scanners at a complete boundary. Compaction also requires a complete
-  boundary. These decisions read the active parser instead of reparsing
-  concatenated history. Echo acknowledgements and control ordering remain
-  owned by SSP.
+  branch. Clones preserve incomplete input directly and share unchanged
+  rows until mutation. Linked histories deliver only the new suffix; a
+  checkpoint retires old operations without serializing the live parser.
+  Screen diffs require equal dimensions, complete parser boundaries and no
+  divergent resize or session controls. Grid edits rotate bounded slices
+  and repair wide pairs at cut points, including one-column viewports.
 
 For the scanner's split UTF-8 correction and reference corpus, see the
 [parser contract](../../terminal/oxideterm-terminal-engine/PARSER_CONTRACT.md).
