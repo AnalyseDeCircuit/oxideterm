@@ -146,12 +146,17 @@ impl WorkspaceTitlebar {
         } else {
             0.0
         };
-        let actions_leading_inset =
-            if actions_on_left && left_controls_width == 0.0 && left_toggle.is_none() {
-                rail_edge_inset
-            } else {
-                0.0
-            };
+        let merged_tabs = self.center_tabs;
+        let actions_in_merged_left = merged_tabs.is_some() && actions_on_left;
+        let actions_leading_inset = if actions_on_left
+            && !actions_in_merged_left
+            && left_controls_width == 0.0
+            && left_toggle.is_none()
+        {
+            rail_edge_inset
+        } else {
+            0.0
+        };
         let actions_trailing_inset =
             if !actions_on_left && right_controls_width == 0.0 && right_toggle.is_none() {
                 rail_edge_inset
@@ -187,11 +192,16 @@ impl WorkspaceTitlebar {
             + right_toggle_width
             + if actions_on_left { 0.0 } else { actions_width };
         let side_min_width = left_min_width.max(right_min_width);
-        let merged_tabs = self.center_tabs;
         // Align the merged tab strip with the docked workbench left edge only
         // when the viewport has room for a full left navigation column + tabs.
         const MIN_ALIGNED_VIEWPORT_WIDTH: f32 = 960.0;
+        const MIN_ALIGNED_SCOPE_WIDTH: f32 = 72.0;
         let tab_inner_leading = tokens.metrics.tabbar_leading_offset.max(8.0);
+        let min_aligned_leading = if actions_in_merged_left {
+            left_controls_width + left_toggle_width + MIN_ALIGNED_SCOPE_WIDTH + actions_width + 16.0
+        } else {
+            0.0
+        };
         let aligned_leading_width = self
             .center_tabs_leading_align
             .filter(|&edge| {
@@ -199,9 +209,18 @@ impl WorkspaceTitlebar {
                     && viewport_width >= MIN_ALIGNED_VIEWPORT_WIDTH
                     && edge > tab_inner_leading
             })
-            .map(|edge| (edge - tab_inner_leading).max(0.0));
+            .map(|edge| (edge - tab_inner_leading).max(0.0))
+            .filter(|&leading_w| leading_w >= min_aligned_leading);
         let scope_available_width = if let Some(leading_w) = aligned_leading_width {
-            (leading_w - left_controls_width - left_toggle_width - 12.0).clamp(64.0, 260.0)
+            let reserved = left_controls_width
+                + left_toggle_width
+                + if actions_in_merged_left {
+                    actions_width + 12.0
+                } else {
+                    0.0
+                }
+                + 12.0;
+            (leading_w - reserved).clamp(64.0, 260.0)
         } else if merged_tabs.is_some() {
             (viewport_width * 0.22).clamp(110.0, 220.0)
         } else {
@@ -282,9 +301,22 @@ impl WorkspaceTitlebar {
                     row.pr(px(right_toggle_edge_inset))
                 })
         });
+        let (left_actions, right_actions) = if actions_on_left {
+            (Some(actions), None)
+        } else {
+            (None, Some(actions))
+        };
         if let Some(tabs) = merged_tabs {
             // Modern unified top bar: traffic lights / left caption + scope pill +
             // live tab strip + guaranteed drag handle + workspace actions in ONE row.
+            // On Windows / right-caption Linux (`actions_on_left`), tuck workspace
+            // actions into the left column above the sidebar so the right side stays
+            // clear for window controls and the tab strip gets the extra width.
+            let scope_leading_pad = if left_controls_width == 0.0 && left_toggle_width == 0.0 {
+                8.0
+            } else {
+                4.0
+            };
             let left_cluster = if let Some(leading_w) = aligned_leading_width {
                 // Match the docked left navigation column so the first tab pill
                 // starts flush with the rounded workbench sheet's left edge.
@@ -298,7 +330,7 @@ impl WorkspaceTitlebar {
                     .children(self.left_controls.map(|(_, controls)| controls))
                     .children(left_toggle_slot)
                     .when_some(trigger, |row, scope_el| {
-                        row.child(div().flex_none().pl(px(4.0)).child(scope_el))
+                        row.child(div().flex_none().pl(px(scope_leading_pad)).child(scope_el))
                     })
                     .child(
                         div()
@@ -308,7 +340,9 @@ impl WorkspaceTitlebar {
                             .flex()
                             .child(self.left_fill),
                     )
+                    .children(left_actions)
             } else {
+                let has_left_actions = left_actions.is_some();
                 div()
                     .flex_none()
                     .h_full()
@@ -317,7 +351,11 @@ impl WorkspaceTitlebar {
                     .children(self.left_controls.map(|(_, controls)| controls))
                     .children(left_toggle_slot)
                     .when_some(trigger, |row, scope_el| {
-                        row.child(div().flex_none().pl(px(4.0)).child(scope_el))
+                        row.child(div().flex_none().pl(px(scope_leading_pad)).child(scope_el))
+                            .when(!has_left_actions, |row| row.child(group_separator()))
+                    })
+                    .when_some(left_actions, |row, actions_el| {
+                        row.child(div().flex_none().pl(px(4.0)).child(actions_el))
                             .child(group_separator())
                     })
             };
@@ -359,17 +397,11 @@ impl WorkspaceTitlebar {
                         .flex()
                         .items_center()
                         .children(self.background_tasks.map(|(_, tasks)| tasks))
-                        .child(actions)
+                        .children(right_actions)
                         .children(right_toggle_slot)
                         .children(self.right_controls.map(|(_, controls)| controls)),
                 );
         }
-
-        let (left_actions, right_actions) = if actions_on_left {
-            (Some(actions), None)
-        } else {
-            (None, Some(actions))
-        };
 
         div()
             .w_full()

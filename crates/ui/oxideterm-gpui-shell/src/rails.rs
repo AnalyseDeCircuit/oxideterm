@@ -167,8 +167,10 @@ impl RailSide {
     }
 }
 
-/// Outer horizontal/bottom gutter around the Modern rounded workbench sheet.
-pub const MODERN_SHEET_GUTTER: f32 = 6.0;
+/// Outer gutter around the Modern workbench sheet. Kept at 0px so the sheet
+/// runs flush to the window's right and bottom edges as well as the docked
+/// navigation seam, leaving only the top corner beside navigation rounded.
+pub const MODERN_SHEET_GUTTER: f32 = 0.0;
 
 /// Whether the logical right context panel (AI / Host Tools) lives inside the
 /// Modern rounded workbench sheet alongside the main canvas.
@@ -1091,8 +1093,8 @@ pub fn sidebar_resize_hotzone_origin(seam: f32) -> f32 {
     seam - SIDEBAR_RESIZE_HOTZONE_WIDTH
 }
 
-/// Anchors docked Modern sidebar resize hotzones over the 6px workspace sheet
-/// gutter (`[seam - 2 .. seam + 7]`) instead of overlapping sidebar content.
+/// Centers docked Modern sidebar resize hotzones directly over the 1px seam
+/// between the navigation sidebar and the flush workbench sheet.
 pub fn modern_sidebar_resize_hotzone_origin(seam: f32) -> f32 {
     seam - MODERN_SIDEBAR_RESIZE_HOTZONE_INSET
 }

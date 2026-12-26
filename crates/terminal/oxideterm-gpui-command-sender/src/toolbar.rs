@@ -220,6 +220,7 @@ pub struct Toolbar<'a> {
 }
 impl Toolbar<'_> {
     fn chip(&self, max_width: f32, with_divider: bool, chip: AnyElement) -> AnyElement {
+        let show_divider = with_divider && !self.tokens.is_modern_shell();
         // Context chips should measure to their content, then shrink only when
         // the command bar is too narrow to keep action buttons visible.
         div()
@@ -230,7 +231,7 @@ impl Toolbar<'_> {
             .flex()
             .items_center()
             .gap(px(self.tokens.spacing.one))
-            .when(with_divider, |row| {
+            .when(show_divider, |row| {
                 row.child(div().w(px(1.0)).h(px(12.0)).flex_none().bg(self.divider))
             })
             .child(div().min_w(px(0.0)).overflow_hidden().child(chip))
@@ -283,6 +284,7 @@ impl Toolbar<'_> {
                 cx,
             )
         };
+        let modern = self.tokens.is_modern_shell();
         let divider = self.divider;
         let group_divider = move || {
             div()
@@ -296,7 +298,7 @@ impl Toolbar<'_> {
         let mut left = div()
             .flex()
             .items_center()
-            .gap(px(4.0))
+            .gap(px(if modern { 6.0 } else { 4.0 }))
             .flex_1()
             .min_w(px(0.0))
             .overflow_hidden()
@@ -368,7 +370,7 @@ impl Toolbar<'_> {
                             ToolbarAction::Split(SplitDirection::Vertical),
                         ))
                     })
-                    .when(has_actions, |row| row.child(group_divider()))
+                    .when(has_actions && !modern, |row| row.child(group_divider()))
             })
             .when(show_expand, |row| {
                 row.child(button(
@@ -461,13 +463,20 @@ impl Toolbar<'_> {
             );
         let actions = if let Some(append) = trailing {
             append(
-                actions.when(has_left_group || has_actions, |row| {
+                actions.when((has_left_group || has_actions) && !modern, |row| {
                     row.child(group_divider())
                 }),
                 cx,
             )
         } else {
             actions
+        };
+        let bar = if modern {
+            bar.px(px(crate::dock::TERMINAL_SENDER_MODERN_CONTENT_INSET))
+                .py(px(3.0))
+                .border_color(crate::dock::modern_dock_hairline(self.tokens, false))
+        } else {
+            bar
         };
         bar.on_mouse_down(
             MouseButton::Right,

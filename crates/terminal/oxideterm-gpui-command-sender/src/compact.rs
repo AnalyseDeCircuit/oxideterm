@@ -169,6 +169,7 @@ impl<H: CompactHost> Render for CompactView<H> {
         dock::compact_sender(
             &frame.tokens,
             frame.background,
+            sender.compact_focused(),
             frame.quick,
             frame.menu,
             input,

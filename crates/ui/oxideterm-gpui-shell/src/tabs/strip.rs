@@ -557,6 +557,8 @@ impl Render for MeasuredTabStrip {
                 let bg = if exiting.was_active {
                     if !modern || frame.translucent {
                         frame.active_background
+                    } else if in_titlebar {
+                        rgb(theme.bg)
                     } else if theme.is_light() {
                         rgb(theme.bg_card)
                     } else {
@@ -615,38 +617,38 @@ impl Render for MeasuredTabStrip {
             let a11y_select = self.dispatch.clone();
             let tab_group = gpui::SharedString::from(format!("workspace-tab-group-{}", tab_id.0));
             let next_tab_active = next_is_active[item_index];
-            // Stay concentric with the 12px sheet corner when inside the sheet,
-            // and keep a crisp 8px pill when merged into the unified titlebar.
-            let modern_pill_radius = if in_titlebar {
+            let modern_tab_radius = if in_titlebar {
                 8.0
             } else {
                 (sheet_radius - 4.0).max(8.0)
             };
-            let modern_pill_bg = if theme.is_light() {
+            let modern_tab_bg = if in_titlebar {
+                rgb(theme.bg)
+            } else if theme.is_light() {
                 rgb(theme.bg_card)
             } else {
                 rgb(theme.bg_elevated)
             };
-            let modern_pill_border = if show_reconnect_progress {
+            let modern_tab_border = if show_reconnect_progress {
                 rgb(theme.warning)
             } else {
                 rgba((theme.border_strong << 8) | if theme.is_light() { 0x99 } else { 0x80 })
             };
-            // Exempt modern active tab pills from enclosing TabSurface tint budgets
-            // so the elevated pill stays crisp even over wallpapers.
+            // Fill the full 34px strip height with top-rounded modern tabs that
+            // connect seamlessly down into the workbench sheet below.
             let modern_active_backdrop = (modern && active).then(|| {
                 oxideterm_gpui_ui::surface::opaque_control_surface(
                     div()
                         .absolute()
                         .inset_0()
-                        .rounded(px(modern_pill_radius))
-                        .border_1()
-                        .border_color(modern_pill_border)
-                        .bg(modern_pill_bg)
-                        .shadow(oxideterm_gpui_ui::surface::modern_pill_shadow(&tokens)),
+                        .rounded_t(px(modern_tab_radius))
+                        .border_t_1()
+                        .border_l_1()
+                        .border_r_1()
+                        .border_color(modern_tab_border)
+                        .bg(modern_tab_bg),
                 )
             });
-            let modern_pill_height = (tokens.metrics.tabbar_height - 8.0).max(24.0);
             let tab_element = oxideterm_gpui_ui::tab_a11y(
                 div().id(("workspace-tab", tab_id.0)),
                 tab_text.clone(),
@@ -660,11 +662,7 @@ impl Render for MeasuredTabStrip {
             })
             .debug_selector(move || format!("workspace-tab-{}", tab_id.0))
             .w_full()
-            .when_else(
-                modern,
-                |tab| tab.h(px(modern_pill_height)),
-                |tab| tab.h_full(),
-            )
+            .h_full()
             .px(px(if modern {
                 tokens.metrics.tab_padding_x.max(10.0)
             } else {
@@ -676,9 +674,12 @@ impl Render for MeasuredTabStrip {
             .items_center()
             .gap(px(tokens.metrics.tab_gap))
             .when(modern, |tab| {
-                tab.rounded(px(modern_pill_radius))
+                tab.rounded_t(px(modern_tab_radius))
                     .when(show_reconnect_progress && !active, |tab| {
-                        tab.border_1().border_color(rgb(theme.warning))
+                        tab.border_t_1()
+                            .border_l_1()
+                            .border_r_1()
+                            .border_color(rgb(theme.warning))
                     })
                     .when_some(modern_active_backdrop, |tab, backdrop| tab.child(backdrop))
             })
@@ -834,16 +835,29 @@ impl Render for MeasuredTabStrip {
                 let hex = env_color.rgb_hex(&tokens);
                 tab.child(div().flex_none().size(px(6.0)).rounded_full().bg(rgb(hex)))
             })
-            .child(div().relative().flex_none().child(visual.icon))
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(visual.icon),
+            )
             .child(
                 div()
                     .id(("workspace-tab-title", tab_id.0))
                     .debug_selector(move || format!("workspace-tab-title-{}", tab_id.0))
                     .relative()
                     .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .overflow_hidden()
                     .whitespace_nowrap()
                     .text_size(px(tokens.metrics.tab_font_size))
-                    .line_height(px((tokens.metrics.tab_font_size + 4.0).round()))
+                    .line_height(px((tokens.metrics.tab_font_size + 2.0).round()))
                     .when(active, |title| {
                         title.font_weight(if modern {
                             gpui::FontWeight::SEMIBOLD
@@ -903,19 +917,19 @@ impl Render for MeasuredTabStrip {
                         }),
                 )
             });
-            // Keep the measured slot width exact for pointer hit-testing and
-            // drag reorder math while flexing modern pills to dead-center vertically.
+            // Keep the measured slot dimensions explicit so animated wrappers
+            // preserve exact tabbar height and dead-center vertical alignment.
             scroll_viewport = scroll_viewport.child(oxideterm_gpui_ui::motion::slide_fade_in_x(
                 &tokens,
                 ("workspace-tab-open", tab_id.0),
                 div()
                     .w(px(tab_width))
-                    .h_full()
+                    .h(px(tokens.metrics.tabbar_height))
                     .flex_none()
                     .relative()
                     .flex()
                     .items_center()
-                    .when(modern, |slot| slot.px(px(3.0)))
+                    .when(modern, |slot| slot.px(px(2.0)))
                     .when(
                         insertion_slot == Some(current_visible_index) || after_last,
                         |slot| {
@@ -927,8 +941,8 @@ impl Render for MeasuredTabStrip {
                                         |line| line.right_0(),
                                         |line| line.left_0(),
                                     )
-                                    .top(px(if modern { 4.0 } else { 0.0 }))
-                                    .bottom(px(if modern { 4.0 } else { 0.0 }))
+                                    .top(px(if modern { 2.0 } else { 0.0 }))
+                                    .bottom(px(if modern { 2.0 } else { 0.0 }))
                                     .w(px(2.0))
                                     .when(modern, |line| line.rounded_full())
                                     .bg(rgb(theme.accent)),
@@ -968,21 +982,25 @@ fn return_placeholder(
     let modern = tokens.is_modern_shell();
     let placeholder = div()
         .w_full()
-        .h(px((tokens.metrics.tabbar_height - 8.0).max(24.0)))
+        .h_full()
         .px(px(if modern {
-            tokens.metrics.tab_padding_x.max(8.0)
+            tokens.metrics.tab_padding_x.max(10.0)
         } else {
             tokens.metrics.tab_padding_x
         }))
         .flex()
         .items_center()
         .gap(px(tokens.metrics.tab_gap))
-        .rounded(px(if modern {
-            tokens.radii.md
-        } else {
-            tokens.radii.sm
-        }))
-        .border_1()
+        .when_else(
+            modern,
+            |tab| {
+                tab.rounded_t(px(8.0))
+                    .border_t_1()
+                    .border_l_1()
+                    .border_r_1()
+            },
+            |tab| tab.rounded(px(tokens.radii.sm)).border_1(),
+        )
         .border_color(rgba((accent << 8) | 0x88))
         .bg(rgba((accent << 8) | 0x18))
         .text_color(rgba((theme.text << 8) | 0xcc))
@@ -1031,15 +1049,11 @@ fn exit_visual(
         } else {
             exiting.width
         }))
-        .when_else(
-            modern,
-            |tab| tab.h(px((tokens.metrics.tabbar_height - 8.0).max(24.0))),
-            |tab| tab.h_full(),
-        )
+        .h_full()
         .flex_none()
         .relative()
         .px(px(if modern {
-            tokens.metrics.tab_padding_x.max(8.0)
+            tokens.metrics.tab_padding_x.max(10.0)
         } else {
             tokens.metrics.tab_padding_x
         }))
@@ -1047,11 +1061,12 @@ fn exit_visual(
         .items_center()
         .gap(px(tokens.metrics.tab_gap))
         .when(modern, |tab| {
-            tab.rounded(px(tokens.radii.md))
-                .when(exiting.was_active, |tab| {
-                    tab.border_1()
-                        .border_color(oxideterm_gpui_ui::control_border_color(tokens))
-                })
+            tab.rounded_t(px(8.0)).when(exiting.was_active, |tab| {
+                tab.border_t_1()
+                    .border_l_1()
+                    .border_r_1()
+                    .border_color(oxideterm_gpui_ui::control_border_color(tokens))
+            })
         })
         .when(!modern, |tab| tab.border_r_1().border_color(divider))
         .bg(bg)

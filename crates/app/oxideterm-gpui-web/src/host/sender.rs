@@ -322,6 +322,7 @@ impl WebSender {
         mono_font: SharedString,
         font_size: f32,
         background: Rgba,
+        focused: bool,
         quick: Option<bool>,
         i18n: &I18n,
         cx: &mut Context<Self>,
@@ -381,6 +382,7 @@ impl WebSender {
         dock::compact_sender(
             tokens,
             background,
+            focused,
             quick,
             None,
             div()
@@ -401,7 +403,7 @@ impl WebSender {
 }
 
 impl Render for WebSender {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(host) = self.host.upgrade() else {
             return div().into_any_element();
         };
@@ -511,6 +513,7 @@ impl Render for WebSender {
                 mono_font,
                 font_size,
                 compact_bg,
+                self.compact.focus_handle(cx).is_focused(window),
                 quick.filter(|open| *open || buttons.shows(toolbar::BarButton::Quick)),
                 &i18n,
                 cx,

@@ -96,6 +96,7 @@ impl BarView {
         latency: Option<oxideterm_ssh::SshLatencySnapshot>,
         cx: &mut Context<BarEvents>,
     ) -> Option<AnyElement> {
+        let modern = self.tokens.is_modern_shell();
         let chip_style = ContextChipOptions::new();
         latency.map(|sample| {
             let (label, tone, detail) = ssh_latency_display(sample, &self.i18n);
@@ -104,7 +105,15 @@ impl BarView {
             div()
                 .id(tooltip_id)
                 .h(px(chip_style.height))
-                .px(px(2.0))
+                .px(px(if modern { 7.0 } else { 2.0 }))
+                .when(modern, |pill| {
+                    pill.rounded_full().bg(
+                        oxideterm_gpui_command_sender::dock::modern_context_chip_fill(
+                            &self.tokens,
+                            false,
+                        ),
+                    )
+                })
                 .flex_none()
                 .flex()
                 .items_center()
@@ -257,17 +266,30 @@ impl BarView {
             );
         }
 
+        let modern = self.tokens.is_modern_shell();
+        let chip_bg = if modern {
+            oxideterm_gpui_command_sender::dock::modern_context_chip_fill(&self.tokens, active)
+        } else {
+            rgba(0x00000000)
+        };
+        let chip_hover = if modern {
+            oxideterm_gpui_ui::control_soft_hover_color(&self.tokens)
+        } else {
+            rgba((theme.success << 8) | 0x26)
+        };
         select_anchor_probe(
             SelectAnchorId::TerminalGitBranchMenu,
             context_chip(
                 &self.tokens,
                 ContextChipOptions::new()
+                    .height(if modern { 22.0 } else { 20.0 })
+                    .padding_x(if modern { 8.0 } else { 6.0 })
                     .max_width(TERMINAL_COMMAND_CONTEXT_CHIP_MAX_WIDTH)
                     .radius(ButtonRadius::Sm)
                     .border_color(rgba(0x00000000))
-                    .background_color(rgba(0x00000000))
+                    .background_color(chip_bg)
                     .text_color(foreground)
-                    .hover_background_color(rgba((theme.success << 8) | 0x26)),
+                    .hover_background_color(chip_hover),
                 Some(Self::render_lucide_icon(
                     LucideIcon::GitFork,
                     12.0,
@@ -280,6 +302,7 @@ impl BarView {
                     .into_any_element(),
                 trailing,
             )
+            .when(modern, |chip| chip.rounded_full())
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _event, _window, cx| {
@@ -339,15 +362,23 @@ impl BarView {
             );
         }
 
+        let modern = self.tokens.is_modern_shell();
+        let chip_bg = if modern {
+            oxideterm_gpui_command_sender::dock::modern_context_chip_fill(&self.tokens, active)
+        } else {
+            rgba(0x00000000)
+        };
         select_anchor_probe(
             SelectAnchorId::TerminalProjectMenu,
             context_chip(
                 &self.tokens,
                 ContextChipOptions::new()
+                    .height(if modern { 22.0 } else { 20.0 })
+                    .padding_x(if modern { 8.0 } else { 6.0 })
                     .max_width(TERMINAL_COMMAND_PROJECT_CHIP_MAX_WIDTH)
                     .radius(ButtonRadius::Sm)
                     .border_color(rgba(0x00000000))
-                    .background_color(rgba(0x00000000))
+                    .background_color(chip_bg)
                     .text_color(foreground)
                     .hover_background_color(oxideterm_gpui_ui::control_soft_hover_color(
                         &self.tokens,
@@ -364,6 +395,7 @@ impl BarView {
                     .into_any_element(),
                 trailing,
             )
+            .when(modern, |chip| chip.rounded_full())
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _event, _window, cx| {

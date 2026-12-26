@@ -3,10 +3,9 @@ use oxideterm_theme::ThemeTokens;
 
 pub const SIDEBAR_RESIZE_DIVIDER_WIDTH: f32 = 1.0;
 pub const SIDEBAR_RESIZE_HOTZONE_WIDTH: f32 = 9.0;
-pub const MODERN_SIDEBAR_RESIZE_HOTZONE_INSET: f32 = 2.0;
+pub const MODERN_SIDEBAR_RESIZE_HOTZONE_INSET: f32 = SIDEBAR_RESIZE_HOTZONE_WIDTH * 0.5;
 pub const MODERN_SIDEBAR_RESIZE_PILL_WIDTH: f32 = 3.0;
 pub const MODERN_SIDEBAR_RESIZE_PILL_HEIGHT: f32 = 36.0;
-const MODERN_SIDEBAR_GUTTER_WIDTH: f32 = 6.0;
 
 pub fn sidebar_resize_hotzone_chrome(
     element_id: &'static str,
@@ -52,18 +51,16 @@ pub fn sidebar_resize_hotzone_chrome_with_idle(
         )
 }
 
-/// Resize hotzone for docked Modern sidebars: spans the 6px gutter between the
-/// sidebar and the rounded workspace sheet (`[seam - 2 .. seam + 7]`) and reveals
-/// a vertically centered 3x36px grab pill on hover or while actively dragging.
+/// Resize hotzone for docked Modern sidebars: centers a 9px hit strip directly
+/// over the 1px seam between the outer navigation chrome and the flush workbench
+/// sheet, revealing a centered 3x36px grab pill on hover or while dragging.
 pub fn modern_sidebar_resize_pill_hotzone(
     element_id: &'static str,
     hover_color: gpui::Rgba,
     active_color: gpui::Rgba,
     active: bool,
-    sidebar_on_left: bool,
+    _sidebar_on_left: bool,
 ) -> gpui::Stateful<Div> {
-    let pill_offset = MODERN_SIDEBAR_RESIZE_HOTZONE_INSET
-        + (MODERN_SIDEBAR_GUTTER_WIDTH - MODERN_SIDEBAR_RESIZE_PILL_WIDTH) * 0.5;
     div()
         .id(element_id)
         .group(element_id)
@@ -71,14 +68,13 @@ pub fn modern_sidebar_resize_pill_hotzone(
         .w(px(SIDEBAR_RESIZE_HOTZONE_WIDTH))
         .flex()
         .items_center()
+        .justify_center()
         .cursor_col_resize()
         .occlude()
         .bg(rgba(0x00000000))
         .child(
             div()
                 .flex_none()
-                .when(sidebar_on_left, |pill| pill.ml(px(pill_offset)))
-                .when(!sidebar_on_left, |pill| pill.ml_auto().mr(px(pill_offset)))
                 .w(px(MODERN_SIDEBAR_RESIZE_PILL_WIDTH))
                 .h(px(MODERN_SIDEBAR_RESIZE_PILL_HEIGHT))
                 .rounded_full()

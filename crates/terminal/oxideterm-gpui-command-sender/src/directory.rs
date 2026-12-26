@@ -53,15 +53,28 @@ pub fn directory_chip(
     } else {
         rgb(theme.text_muted)
     };
-    context_chip(
+    let modern = tokens.is_modern_shell();
+    let bg = if modern {
+        crate::dock::modern_context_chip_fill(tokens, active)
+    } else {
+        rgba(0x00000000)
+    };
+    let hover_bg = if modern {
+        oxideterm_gpui_ui::control_soft_hover_color(tokens)
+    } else {
+        rgb(theme.bg_hover)
+    };
+    let chip = context_chip(
         tokens,
         ContextChipOptions::new()
+            .height(if modern { 22.0 } else { 20.0 })
+            .padding_x(if modern { 8.0 } else { 6.0 })
             .max_width(TERMINAL_COMMAND_CONTEXT_CHIP_MAX_WIDTH)
             .radius(ButtonRadius::Sm)
             .border_color(rgba(0x00000000))
-            .background_color(rgba(0x00000000))
+            .background_color(bg)
             .text_color(foreground)
-            .hover_background_color(rgb(theme.bg_hover)),
+            .hover_background_color(hover_bg),
         Some(glyph(LucideIcon::Folder, 12.0, icon_color)),
         div()
             .min_w(px(0.0))
@@ -72,8 +85,9 @@ pub fn directory_chip(
             .child(path)
             .into_any_element(),
         Vec::new(),
-    )
-    .id("terminal-cwd-chip")
+    );
+    chip.when(modern, |chip| chip.rounded_full())
+        .id("terminal-cwd-chip")
 }
 
 pub fn picker_left(chip: Bounds<Pixels>, bar: Bounds<Pixels>) -> f32 {

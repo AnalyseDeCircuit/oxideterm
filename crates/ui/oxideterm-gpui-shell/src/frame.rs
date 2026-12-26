@@ -139,17 +139,10 @@ impl Render for WorkspaceShell {
         let solid_chrome = env.chrome_background.a >= 0.99;
         let sheet_radius = oxideterm_gpui_ui::surface::modern_workspace_sheet_radius(&env.tokens);
         let title_row = slots.title_row.filter(|_| !env.zen_mode);
-        let top_gutter = if title_row.is_some() {
-            0.0
-        } else {
-            crate::rails::MODERN_SHEET_GUTTER
-        };
-        let bottom_gutter = crate::rails::MODERN_SHEET_GUTTER;
-        let left_gutter = crate::rails::MODERN_SHEET_GUTTER;
-        let right_gutter = crate::rails::MODERN_SHEET_GUTTER;
+        let has_title_row = title_row.is_some();
         // In Modern mode, dock the context sidebar and its tool rail inside the
-        // rounded workbench sheet alongside the main canvas (separated by 1px
-        // internal hairlines), while navigation remains on the outer matte chrome.
+        // workbench sheet alongside the main canvas (separated by 1px internal
+        // hairlines), while navigation remains on the outer matte chrome.
         let sheet_left_rail = (use_sheet && env.swap_sidebars && !left.floating)
             .then(|| left_rail.take())
             .flatten();
@@ -162,6 +155,8 @@ impl Render for WorkspaceShell {
         let sheet_right_rail = (use_sheet && !env.swap_sidebars && !right.floating)
             .then(|| right_rail.take())
             .flatten();
+        let nav_on_left = !env.swap_sidebars && (left_rail.is_some() || left.drawer.is_some());
+        let nav_on_right = env.swap_sidebars && (right_rail.is_some() || right.drawer.is_some());
         let sheet_bg = gpui::rgb(env.tokens.ui.bg);
         let (sheet_border, internal_seam) = {
             // Blend smoothly across luminance instead of snapping at `is_light()` so
@@ -222,12 +217,23 @@ impl Render for WorkspaceShell {
                 .flex()
                 .flex_row()
                 .overflow_hidden()
-                .rounded(px(sheet_radius))
-                .clip_rounded()
+                // Run flush to the window's right and bottom edges; round only
+                // the inner corner where the workbench meets docked navigation.
+                .when(nav_on_left, |sheet| {
+                    sheet
+                        .rounded_tl(px(sheet_radius))
+                        .clip_rounded()
+                        .border_l_1()
+                })
+                .when(nav_on_right, |sheet| {
+                    sheet
+                        .rounded_tr(px(sheet_radius))
+                        .clip_rounded()
+                        .border_r_1()
+                })
+                .when(has_title_row, |sheet| sheet.border_t_1())
                 .when(solid_chrome, |sheet| sheet.bg(sheet_bg))
-                .border_1()
                 .border_color(sheet_border)
-                .shadow(oxideterm_gpui_ui::surface::modern_sheet_shadow(&env.tokens))
                 .when_some(chrome(sheet_left_rail), |sheet, rail| {
                     sheet.child(
                         div()
@@ -276,10 +282,6 @@ impl Render for WorkspaceShell {
                 .h_full()
                 .flex()
                 .flex_col()
-                .pt(px(top_gutter))
-                .pb(px(bottom_gutter))
-                .pl(px(left_gutter))
-                .pr(px(right_gutter))
                 .when(solid_chrome, |gutter| gutter.bg(env.chrome_background))
                 .child(sheet)
         } else {
