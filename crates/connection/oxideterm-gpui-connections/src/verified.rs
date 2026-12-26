@@ -124,7 +124,7 @@ impl ConnectionsViews {
                 auth_save_target,
                 open_sftp_on_connect,
             } => {
-                self.finish_verified_saved_form(cx);
+                self.finish_verified_saved_form(preflight_attempt_id.as_deref(), cx);
                 VerifiedLaunch::Saved {
                     preflight_attempt_id,
                     origin,
@@ -156,7 +156,7 @@ impl ConnectionsViews {
                     }
                     return None;
                 }
-                self.finish_verified_saved_form(cx);
+                self.finish_verified_saved_form(attempt.as_deref(), cx);
                 let origin = options.origin;
                 let launch = options.into_verified_terminal(config);
                 let (prompt, runtime) = (env.bootstrap)(cx);
@@ -210,7 +210,7 @@ impl ConnectionsViews {
                     });
                 };
                 let attempt = attempt.to_owned();
-                self.finish_verified_saved_form(cx);
+                self.finish_verified_saved_form(Some(&attempt), cx);
                 let origin = options.origin;
                 let launch = options.into_verified_terminal(config);
                 let (prompt, runtime) = (env.bootstrap)(cx);

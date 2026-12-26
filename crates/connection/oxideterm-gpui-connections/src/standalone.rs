@@ -258,6 +258,8 @@ pub struct StandaloneConnectionRegistry {
     records: Vec<StandaloneConnectionRecord>,
     surface_revision: u64,
     snapshot_path: Option<PathBuf>,
+    writer: std::sync::Arc<persistence::SnapshotWriter>,
+    write_runtime: Option<tokio::runtime::Handle>,
 }
 
 impl StandaloneConnectionLaunch {
@@ -1186,6 +1188,10 @@ impl StandaloneConnectionRegistry {
         else {
             return;
         };
+        let already_saved = matches!(
+            &record.launch,
+            StandaloneConnectionLaunch::SavedContainer { .. }
+        ) && record.title == title;
         match &mut record.launch {
             StandaloneConnectionLaunch::Container {
                 config: existing, ..
@@ -1196,7 +1202,9 @@ impl StandaloneConnectionRegistry {
             _ => {}
         }
         record.title = title.to_string();
-        self.persist();
+        if !already_saved {
+            self.persist();
+        }
     }
 
     /// Reopening a saved container profile revives its released row instead of
@@ -1301,8 +1309,13 @@ impl StandaloneConnectionRegistry {
 
     pub fn remove_closed_records(&mut self, ids: &HashSet<String>) {
         self.surface_revision = self.surface_revision.wrapping_add(1);
+        let before = self.records.len();
         self.records.retain(|record| !ids.contains(&record.id));
-        self.persist();
+        if self.records.len() != before {
+            // Expiration is a deletion boundary: a restart must not restore the old rows.
+            self.persist();
+            self.flush();
+        }
     }
 
     pub fn remove(&mut self, id: &str) -> Option<StandaloneConnectionRecord> {
@@ -1311,6 +1324,7 @@ impl StandaloneConnectionRegistry {
         self.surface_revision = self.surface_revision.wrapping_add(1);
         record.pending_ble = None;
         self.persist();
+        self.flush();
         Some(record)
     }
 
@@ -1327,6 +1341,15 @@ impl StandaloneConnectionRegistry {
         else {
             return;
         };
+        if matches!(&record.launch,
+            StandaloneConnectionLaunch::SavedMosh{profile_id:id}|
+            StandaloneConnectionLaunch::SavedEt{profile_id:id}|
+            StandaloneConnectionLaunch::SavedBle{profile_id:id,..}|
+            StandaloneConnectionLaunch::SavedSerial{profile_id:id,..}|
+            StandaloneConnectionLaunch::SavedTelnet{profile_id:id,..} if id==&profile_id
+        ) {
+            return;
+        }
         match record.kind {
             StandaloneConnectionKind::Container => {
                 // Container launches keep their own config; a saved profile

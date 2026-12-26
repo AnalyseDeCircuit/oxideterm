@@ -249,6 +249,7 @@ fn superseded_preflight_cannot_change_a_retry_or_open_a_host_key_prompt(cx: &mut
         };
         let old = start();
         let retry = start();
+        let draft = flow.form.draft_generation;
         flow.set_form_feedback(Some(true), Some("retry".into()), cx);
         let result = |intent, status| SshConnectionWorkerResult::Preflight {
             config: SshConfig::default(),
@@ -276,6 +277,36 @@ fn superseded_preflight_cannot_change_a_retry_or_open_a_host_key_prompt(cx: &mut
             flow.apply_ssh_worker_result(result(retry.clone(), HostKeyStatus::Verified), &i18n, cx),
             Some(Request::VerifiedSsh { intent, .. }) if intent == retry
         ));
+
+        // A completed SFTP transport for the previous editor must not adopt
+        // a tab or consume a different form's credentials.
+        let mut replacement = NewConnectionForm::default();
+        replacement.host = "next.example".into();
+        flow.replace_form(replacement, cx);
+        let registry = oxideterm_ssh::SshConnectionRegistry::default();
+        let consumer = oxideterm_ssh::ConnectionConsumer::Sftp("stale".into());
+        let stale = registry.acquire_dedicated(SshConfig::default(), consumer.clone());
+        let id = stale.connection_id().to_owned();
+        let delivery = flow.apply_ssh_worker_result(
+            SshConnectionWorkerResult::StandaloneSftpConnected {
+                owner: Arc::new(Some(draft)),
+                registry: registry.clone(),
+                endpoint_id: "old".into(),
+                saved_profile_id: None,
+                title: "Old".into(),
+                initial_remote_path: None,
+                consumer,
+                result: Ok(stale),
+            },
+            &i18n,
+            cx,
+        );
+        assert!(delivery.is_none());
+        assert_eq!(flow.form.form.as_ref().unwrap().host, "next.example");
+        assert!(
+            registry.get(&id).is_none(),
+            "stale SFTP consumer retained its dedicated connection"
+        );
     });
 }
 

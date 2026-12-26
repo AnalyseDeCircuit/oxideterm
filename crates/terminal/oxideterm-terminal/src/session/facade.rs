@@ -724,6 +724,18 @@ impl TerminalSession {
         self.backend.set_unicode_width_policy(policy);
     }
 
+    pub fn standalone_transport_ready(&self) -> bool {
+        self.backend.console_connected()
+            || matches!(
+                self.mosh_connection_status(),
+                Some(MoshConnectionStatus::Connected)
+            )
+            || matches!(
+                self.et_connection_status(),
+                Some(EtConnectionStatus::Connected)
+            )
+    }
+
     pub fn mosh_connection_status(&self) -> Option<MoshConnectionStatus> {
         self.backend.mosh_connection_status()
     }
@@ -1224,6 +1236,53 @@ impl TerminalSession {
 
     pub fn command_output_text(&self, mark: &TerminalCommandMark) -> String {
         self.backend.command_output_text(mark)
+    }
+
+    /// A remount can race a long parser turn. Keep geometry valid until the
+    /// scheduler retries; no damage is consumed by this temporary frame.
+    pub fn initial_frame(
+        &self,
+        palette: &TerminalPalette,
+        cols: usize,
+        rows: usize,
+    ) -> (TerminalSnapshot, bool) {
+        if let Some(snapshot) = self.backend.try_initial_snapshot() {
+            return (snapshot, false);
+        }
+        use oxideterm_terminal_emulator::convert::{blank_snapshot_row, default_terminal_cell};
+        let size = TerminalSize {
+            cols,
+            rows,
+            cell_width: 0,
+            cell_height: 0,
+        };
+        let blank = default_terminal_cell(palette, &Default::default());
+        let row = blank_snapshot_row(size, 0, 0, blank);
+        let lines = (0..rows)
+            .map(|i| {
+                let mut r = row.clone();
+                r.absolute_line = i as i64;
+                r
+            })
+            .collect();
+        (
+            TerminalSnapshot {
+                generation: 0,
+                cols,
+                rows,
+                cursor_col: 0,
+                cursor_row: 0,
+                mouse_cursor: None,
+                cursor_shape: oxideterm_terminal_emulator::TerminalCursorShape::Hidden,
+                display_offset: 0,
+                scrollback_lines: 0,
+                lines,
+                row_reuse: None,
+                logical_context: Vec::new(),
+                images: Vec::new(),
+            },
+            true,
+        )
     }
 
     pub fn snapshot(&self) -> TerminalSnapshot {

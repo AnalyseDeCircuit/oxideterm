@@ -247,6 +247,7 @@ impl ConnectionFlowEntity {
             FormSubmission::StandaloneSftp if action == NewConnectionSubmitAction::Connect => {
                 let path = self.form.form.as_ref()?.sftp_initial_remote_path.trim();
                 let intent = SshConnectionIntent::StandaloneSftp {
+                    owner: std::sync::Arc::new(Some(self.form.draft_generation)),
                     saved_profile_id: None,
                     initial_remote_path: (!path.is_empty()).then(|| path.to_owned()),
                     pair_launch_token: None,

@@ -331,6 +331,21 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         match event {
+            TerminalPaneEvent::StandaloneConnected => {
+                use oxideterm_connections::UsageKind;
+                use oxideterm_terminal_triggers::SavedConnectionKind;
+                let Some(saved) = self.terminal_saved_connection_refs.get(&session_id) else {
+                    return;
+                };
+                let kind = match saved.kind {
+                    SavedConnectionKind::Telnet => UsageKind::Telnet,
+                    SavedConnectionKind::Serial => UsageKind::Serial,
+                    SavedConnectionKind::Mosh => UsageKind::Mosh,
+                    SavedConnectionKind::Et => UsageKind::Et,
+                    _ => return,
+                };
+                self.record_profile_usage(kind, saved.id.clone(), cx);
+            }
             TerminalPaneEvent::LocalHistoryFile(file) => {
                 let Some(pane) = self.tab_host.read(cx).panes().get(&pane_id).cloned() else {
                     return;
@@ -1019,13 +1034,7 @@ impl WorkspaceApp {
                 }
                 TerminalSplitSource::Local
             }
-            oxideterm_terminal::TerminalSessionKind::SshPty => {
-                let node = self.active_ssh_terminal_node_id(cx)?;
-                if !self.node_is_ready_for_terminal(&node) {
-                    return None;
-                }
-                TerminalSplitSource::Ssh(node)
-            }
+            oxideterm_terminal::TerminalSessionKind::SshPty => TerminalSplitSource::Ssh(node?),
             oxideterm_terminal::TerminalSessionKind::SftpConsole => {
                 let session_id = self.session_id_for_pane(active_pane_id, cx)?;
                 let (remote_id, title, snapshot) = self.sftp_console_snapshot(session_id)?;
@@ -1087,82 +1096,76 @@ impl WorkspaceApp {
             return;
         }
 
-        let group_id = self.alloc_pane_id(cx);
-        let pane_id = self.alloc_pane_id(cx);
-        let session_id = self.alloc_session_id(cx);
-        let mut preferences =
-            self.prepare_terminal_preferences_for_tab_kind(&TabKind::LocalTerminal, cx);
-        let host = self.tab_host.read(cx);
-        let source_instance = host
-            .tab_by_id(target.tab_id)
-            .and_then(|tab| tab.root_pane.as_ref())
-            .and_then(|root| root.session_id_for_pane(target.active_pane_id))
-            .and_then(|session_id| host.local_sessions.get(&session_id))
-            .cloned();
-        let mut local_config = self.local_terminal_config();
-        if let Some(instance) = &source_instance {
-            local_config.shell = instance.shell.clone();
-            local_config.cwd = instance.cwd.clone();
-            local_config.remove_env = instance.remove_env.clone();
-        }
-        if let Some(pane) = self.tab_host.read(cx).panes().get(&target.active_pane_id) {
-            if let Some(snapshot) = terminal_cwd::terminal_cwd_snapshot_from_pane(
-                oxideterm_environment::CurrentDirectoryScope::Local,
-                pane.read(cx),
-            ) {
-                local_config.cwd = Some(std::path::PathBuf::from(snapshot.path()));
-            }
-        }
-        let instance = source_instance.unwrap_or_else(|| {
-            local_sessions::LocalTerminalInstance::new(
-                &local_config,
-                self.local_terminal_tab_title(),
-            )
-        });
-        let local_preference_overrides =
-            self.terminal_preference_overrides_for_local_shell(local_config.shell.as_ref());
-        local_preference_overrides.apply_to(&mut preferences);
-        let shared_session = match TerminalPane::local_shared_session(local_config, &preferences) {
-            Ok(session) => session,
-            Err(error) => {
-                self.connections.session_manager.update(cx, |manager, cx| {
-                    manager.set_status(Some(error.to_string()), cx)
-                });
-                return;
-            }
+        let Some(source_session) = self.session_id_for_pane(target.active_pane_id, cx) else {
+            return;
         };
-        let pane = cx.new(|cx| {
-            TerminalPane::from_shared_session(shared_session, preferences, window, cx)
-                .expect("failed to initialize split terminal view")
-                .with_preference_overrides(local_preference_overrides)
-        });
+        let (config, instance, live) =
+            self.duplicated_local_terminal_launch(target.active_pane_id, source_session, cx);
+        self.start_local_build(
+            config,
+            instance,
+            None,
+            Some(live),
+            None,
+            window,
+            cx,
+            move |ws,
+                  instance,
+                  shared_session,
+                  preferences,
+                  local_preference_overrides,
+                  window,
+                  cx| {
+                // A pane can close, move windows or acquire more siblings while the PTY starts.
+                if ws.active_tab_id(cx) != Some(target.tab_id)
+                    || ws.session_id_for_pane(target.active_pane_id, cx) != Some(source_session)
+                    || !ws
+                        .tab_by_id(target.tab_id, cx)
+                        .and_then(|tab| tab.root_pane.as_ref())
+                        .is_some_and(|root| {
+                            root.contains_pane(target.active_pane_id)
+                                && root.pane_count() < MAX_PANES_PER_TAB
+                        })
+                {
+                    return;
+                }
+                let group_id = ws.alloc_pane_id(cx);
+                let pane_id = ws.alloc_pane_id(cx);
+                let session_id = ws.alloc_session_id(cx);
+                let pane = cx.new(|cx| {
+                    TerminalPane::from_shared_session(shared_session, preferences, window, cx)
+                        .expect("failed to initialize split terminal view")
+                        .with_preference_overrides(local_preference_overrides)
+                });
 
-        if self.tab_host.update(cx, |tab_host, _| {
-            tab_host.split_pane(
-                target.tab_id,
-                target.active_pane_id,
-                group_id,
-                direction,
-                pane_id,
-                session_id,
-            )
-        }) {
-            self.tab_host.update(cx, |host, _| {
-                host.local_sessions.insert(session_id, instance);
-            });
-            self.register_terminal_pane(pane_id, session_id, pane.clone(), window, cx);
-            self.bind_terminal_location(target.tab_id, pane_id, session_id, cx);
-            self.mark_manual_terminal_split(target.active_pane_id, session_id, cx);
-            self.sync_sftp_sidebar_on_pane_selection(cx);
-            self.needs_active_pane_focus = true;
-            pane.update(cx, |pane, cx| pane.focus(window, cx));
-            cx.notify();
-        } else {
-            let _ = pane.update(cx, |pane, cx| {
-                pane.set_render_cache_visible(false, cx);
-                pane.shutdown();
-            });
-        }
+                if ws.tab_host.update(cx, |tab_host, _| {
+                    tab_host.split_pane(
+                        target.tab_id,
+                        target.active_pane_id,
+                        group_id,
+                        direction,
+                        pane_id,
+                        session_id,
+                    )
+                }) {
+                    ws.tab_host.update(cx, |host, _| {
+                        host.local_sessions.insert(session_id, instance);
+                    });
+                    ws.register_terminal_pane(pane_id, session_id, pane.clone(), window, cx);
+                    ws.bind_terminal_location(target.tab_id, pane_id, session_id, cx);
+                    ws.mark_manual_terminal_split(target.active_pane_id, session_id, cx);
+                    ws.sync_sftp_sidebar_on_pane_selection(cx);
+                    ws.needs_active_pane_focus = true;
+                    pane.update(cx, |pane, cx| pane.focus(window, cx));
+                    cx.notify();
+                } else {
+                    let _ = pane.update(cx, |pane, cx| {
+                        pane.set_render_cache_visible(false, cx);
+                        pane.shutdown();
+                    });
+                }
+            },
+        );
     }
 
     fn split_ssh_terminal_pane(
@@ -1192,7 +1195,6 @@ impl WorkspaceApp {
         if mounted {
             self.bind_terminal_location(target.tab_id, pane_id, session_id, cx);
             self.mark_manual_terminal_split(target.active_pane_id, session_id, cx);
-            self.persist_session_tree_snapshot();
             self.sync_sftp_sidebar_on_pane_selection(cx);
             self.needs_active_pane_focus = true;
             self.focus_active_pane(window, cx);

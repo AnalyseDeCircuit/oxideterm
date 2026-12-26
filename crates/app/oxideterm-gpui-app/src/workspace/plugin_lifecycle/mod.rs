@@ -548,35 +548,58 @@ impl WorkspaceApp {
         if panes.is_empty() {
             return;
         }
-        let contributions = self.plugin_entity.read(cx).registry().contributions();
-        let mut actions = Vec::new();
-        for menu in &contributions.runtime_context_menus {
-            if menu.target != "terminal" {
-                continue;
-            }
-            for item in &menu.items {
-                if !item.enabled {
-                    continue;
+        let registry = self.plugin_entity.read(cx).registry_snapshot();
+        let locale = self.i18n.locale();
+        // Registry writes use Arc::make_mut. A weak key invalidates on edits
+        // without retaining older manifests, menu schemas or plugin processes.
+        let key = Arc::downgrade(&registry);
+        let actions = self
+            .tab_host
+            .read(cx)
+            .plugin_actions
+            .as_ref()
+            .filter(|(old, lang, _)| old.ptr_eq(&key) && *lang == locale)
+            .map(|(_, _, actions)| actions.clone())
+            .unwrap_or_else(|| {
+                let contributions = registry.contributions();
+                let mut actions = Vec::new();
+                for menu in &contributions.runtime_context_menus {
+                    if menu.target != "terminal" {
+                        continue;
+                    }
+                    for item in &menu.items {
+                        if !item.enabled {
+                            continue;
+                        }
+                        let (Some(tab_id), Some(control_id)) = (&item.tab_id, &item.control_id)
+                        else {
+                            continue;
+                        };
+                        let Some(mut view) =
+                            contributions.runtime_tab_view(&menu.plugin_id, tab_id)
+                        else {
+                            continue;
+                        };
+                        view.schema.title = Some(item.label.clone());
+                        super::plugin_ui::localize_native_plugin_schema(
+                            &mut view.schema,
+                            self.i18n.locale(),
+                        );
+                        actions.push(oxideterm_gpui_terminal::TerminalPluginTextAction {
+                            plugin_id: menu.plugin_id.clone(),
+                            tab_id: tab_id.clone(),
+                            control_id: control_id.clone(),
+                            label: view.schema.title.unwrap_or_else(|| item.label.clone()),
+                        });
+                    }
                 }
-                let (Some(tab_id), Some(control_id)) = (&item.tab_id, &item.control_id) else {
-                    continue;
-                };
-                let Some(mut view) = contributions.runtime_tab_view(&menu.plugin_id, tab_id) else {
-                    continue;
-                };
-                view.schema.title = Some(item.label.clone());
-                super::plugin_ui::localize_native_plugin_schema(
-                    &mut view.schema,
-                    self.i18n.locale(),
-                );
-                actions.push(oxideterm_gpui_terminal::TerminalPluginTextAction {
-                    plugin_id: menu.plugin_id.clone(),
-                    tab_id: tab_id.clone(),
-                    control_id: control_id.clone(),
-                    label: view.schema.title.unwrap_or_else(|| item.label.clone()),
+
+                let actions: Arc<[_]> = actions.into();
+                self.tab_host.update(cx, |host, _| {
+                    host.plugin_actions = Some((key, locale, actions.clone()))
                 });
-            }
-        }
+                actions
+            });
         let interceptor = self.native_terminal_interceptor(cx);
         let processor = self.native_terminal_processor(cx);
         for pane in panes {

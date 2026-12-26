@@ -174,6 +174,9 @@ pub trait TerminalSessionBackend: Send {
     }
     fn title(&self) -> Option<String>;
     fn lifecycle(&self) -> TerminalLifecycle;
+    fn console_connected(&self) -> bool {
+        false
+    }
     fn is_interactive(&self) -> bool {
         self.lifecycle().is_running()
     }
@@ -488,6 +491,9 @@ pub trait TerminalSessionBackend: Send {
     }
     fn command_output_text(&self, _mark: &TerminalCommandMark) -> String {
         String::new()
+    }
+    fn try_initial_snapshot(&self) -> Option<TerminalSnapshot> {
+        Some(self.snapshot())
     }
     fn snapshot(&self) -> TerminalSnapshot;
     /// Takes a full snapshot and resets grid damage while still holding the

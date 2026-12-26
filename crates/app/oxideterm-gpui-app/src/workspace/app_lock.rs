@@ -215,8 +215,11 @@ impl WorkspaceApp {
         // Close admission immediately, before the worker can block on disk.
         self.set_app_lock_admission(true);
         // A shell launch started before locking must not take focus after unlock.
-        self.tab_host
-            .update(cx, |host, _| host.local_starts.clear());
+        self.tab_host.update(cx, |host, _| {
+            host.container_reopens.clear();
+            host.local_starts.clear();
+            host.saved_starts.clear();
+        });
         self.app_lock.unlock_exiting = false;
         self.app_lock.unlock_anim_started = None;
         self.app_lock.unlock_presence.reopen();

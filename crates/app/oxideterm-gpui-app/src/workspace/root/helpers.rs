@@ -1212,6 +1212,14 @@ impl WorkspaceApp {
             .is_none()
     }
 
+    pub(in crate::workspace) fn schedule_tree_write(&self) {
+        if self.enqueue_session_tree_snapshot() {
+            let writer = self.session_retention.tree_writer.clone();
+            self.forwarding_runtime
+                .spawn_blocking(move || writer.flush());
+        }
+    }
+
     pub(in crate::workspace) fn persist_session_tree_snapshot(&self) {
         self.enqueue_session_tree_snapshot();
         self.session_retention.tree_writer.flush();

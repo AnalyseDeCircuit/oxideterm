@@ -146,6 +146,7 @@ enum SuggestionPopup {
 // Copy; the workspace consumes it by value in one place.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TerminalPaneEvent {
+    StandaloneConnected,
     InputActivity,
     LocalHistoryFile(oxideterm_terminal::LocalShellHistoryFile),
     X11ForwardingStatus(oxideterm_ssh::X11ForwardingStatus),
@@ -594,6 +595,7 @@ pub struct TerminalPane {
     // Visual-only metadata keyed by stable snapshot line identity; never write this
     // into the PTY buffer, copied text, or search/indexed terminal content.
     row_timestamps: TerminalRowTimestampStore,
+    awaiting_transport: bool,
     visible_timestamps: Option<(u64, Arc<TerminalRowTimestampStore>)>,
     metrics: TerminalMetrics,
     metrics_dirty: bool,
@@ -1187,18 +1189,18 @@ impl TerminalPane {
     }
 
     pub fn prepare_local_session(
-        mut config: LocalPtyConfig,
         preferences: &TerminalUiPreferences,
         grid: Option<(usize, usize)>,
-    ) -> impl FnOnce() -> Result<SharedTerminalSession> + Send + 'static {
-        config.current_directory_shell_integration =
-            preferences.current_directory_awareness_enabled;
-        config.unicode_width_policy = preferences.unicode_width_policy;
+    ) -> impl FnOnce(LocalPtyConfig) -> Result<SharedTerminalSession> + Send + 'static {
+        let awareness = preferences.current_directory_awareness_enabled;
+        let width = preferences.unicode_width_policy;
         let graphics = graphics_options_from_preferences(preferences);
         let encoding = preferences.terminal_encoding;
         let scrollback = preferences.scrollback_lines;
         let (cols, rows) = grid.unwrap_or((DEFAULT_COLS, DEFAULT_ROWS));
-        move || {
+        move |mut config| {
+            config.current_directory_shell_integration = awareness;
+            config.unicode_width_policy = width;
             Ok(Arc::new(Mutex::new(
                 TerminalSession::local_with_previous_pty(
                     cols, rows, config, graphics, encoding, scrollback, None,
@@ -1250,7 +1252,7 @@ impl TerminalPane {
         cx: &mut Context<Self>,
     ) -> Result<Self> {
         let terminal = Self::ssh_shared_session(config, &preferences);
-        Self::from_session(terminal, preferences, window, cx)
+        Self::from_fresh_ssh(terminal, preferences, window, cx)
     }
 
     pub fn ssh_shared_session(
@@ -1453,14 +1455,33 @@ impl TerminalPane {
         Ok(pane)
     }
 
+    pub fn from_fresh_ssh(
+        terminal: SharedTerminalSession,
+        preferences: TerminalUiPreferences,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Self> {
+        Self::attach_session(terminal, preferences, true, window, cx)
+    }
+
     fn from_session(
         terminal: SharedTerminalSession,
+        preferences: TerminalUiPreferences,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Self> {
+        Self::attach_session(terminal, preferences, false, window, cx)
+    }
+
+    fn attach_session(
+        terminal: SharedTerminalSession,
         mut preferences: TerminalUiPreferences,
+        initialized: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Self> {
         let (
-            mut snapshot,
+            (mut snapshot, deferred),
             session_kind,
             cwd_integration_launch_state,
             render_mode,
@@ -1468,9 +1489,12 @@ impl TerminalPane {
             audit_context,
         ) = {
             let mut terminal = terminal.lock();
-            // The pane owns the visible theme; apply it before the first snapshot is taken.
-            terminal.set_palette(preferences.theme.palette());
-            terminal.set_unicode_width_policy(preferences.unicode_width_policy);
+            // Fresh SSH workers were seeded before scheduling. Reattached panes
+            // still own the current theme and Unicode policy.
+            if !initialized {
+                terminal.set_palette(preferences.theme.palette());
+                terminal.set_unicode_width_policy(preferences.unicode_width_policy);
+            }
             terminal.set_legacy_keys(oxideterm_gpui_terminal_view::input::legacy_keys(
                 preferences.backspace_sequence,
                 preferences.delete_sequence,
@@ -1479,7 +1503,7 @@ impl TerminalPane {
                 terminal.set_emulation_mode(preferences.emulation_mode);
             }
             (
-                terminal.snapshot().with_generation(1),
+                terminal.initial_frame(&preferences.theme.palette(), DEFAULT_COLS, DEFAULT_ROWS),
                 terminal.kind(),
                 terminal.cwd_integration_launch_state(),
                 terminal.mode(),
@@ -1487,6 +1511,7 @@ impl TerminalPane {
                 terminal.audit_context(),
             )
         };
+        snapshot.generation = 1;
         let mut next_snapshot_line_id = 1;
         assign_initial_snapshot_line_ids(&mut snapshot, &mut next_snapshot_line_id);
         let cwd_shell_integration_status = initial_cwd_shell_integration_status(
@@ -1702,7 +1727,7 @@ impl TerminalPane {
             render_mode,
             render_transport: Default::default(),
             render_retry: Default::default(),
-            snapshot_dirty: false,
+            snapshot_dirty: deferred,
             render_cache_visible: true,
             snapshot_deferred_since: None,
             snapshot_generation: 1,
@@ -1710,6 +1735,13 @@ impl TerminalPane {
             next_snapshot_line_id,
             terminal_timestamps_enabled: false,
             row_timestamps: TerminalRowTimestampStore::default(),
+            awaiting_transport: matches!(
+                session_kind,
+                TerminalSessionKind::Telnet
+                    | TerminalSessionKind::Serial
+                    | TerminalSessionKind::Mosh
+                    | TerminalSessionKind::Et
+            ),
             visible_timestamps: None,
             metrics,
             metrics_dirty: false,
@@ -4843,6 +4875,10 @@ impl TerminalPane {
                 && let Some(file) = terminal.take_local_history_file()
             {
                 cx.emit(TerminalPaneEvent::LocalHistoryFile(file));
+            }
+            if self.awaiting_transport && terminal.standalone_transport_ready() {
+                self.awaiting_transport = false;
+                cx.emit(TerminalPaneEvent::StandaloneConnected);
             }
             let (events, more) = terminal.take_frame_events(budget);
             let mode = terminal.maintenance_mode();

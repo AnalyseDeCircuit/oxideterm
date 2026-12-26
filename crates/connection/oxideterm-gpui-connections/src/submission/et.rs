@@ -31,14 +31,31 @@ pub fn prepare_saved_et_open(
     reconnect_id: Option<String>,
     i18n: &I18n,
 ) -> SavedEtOpen {
+    prepare_et_with_secrets(
+        store,
+        id,
+        attempt,
+        reconnect_id,
+        i18n,
+        store.load_et_profile_runtime_secrets(id),
+    )
+}
+
+pub(crate) fn prepare_et_with_secrets(
+    store: &ConnectionStore,
+    id: &str,
+    attempt: Option<String>,
+    reconnect_id: Option<String>,
+    i18n: &I18n,
+    load: anyhow::Result<oxideterm_connections::SavedEtProfileRuntimeSecrets>,
+) -> SavedEtOpen {
     let Some(profile) = store.get_et_profile(id) else {
         return SavedEtOpen::Missing;
     };
     let Ok(mut options) = et_options_from_profile(profile) else {
         return SavedEtOpen::Invalid(i18n.t("et.form.invalid_tunnel"));
     };
-    let Some((config, jumphost)) = store
-        .load_et_profile_runtime_secrets(id)
+    let Some((config, jumphost)) = load
         .ok()
         .and_then(|secrets| runtime_et_config_from_saved(store, profile, secrets, None))
     else {

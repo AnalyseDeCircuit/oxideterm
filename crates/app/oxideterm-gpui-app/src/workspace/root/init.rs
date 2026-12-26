@@ -175,7 +175,7 @@ impl WorkspaceApp {
             plugin_registry,
             local_shells,
             cloud_sync_store,
-            standalone_connections,
+            mut standalone_connections,
             session_tree,
             forwards,
             trigger_snapshot,
@@ -954,6 +954,7 @@ impl WorkspaceApp {
             )
         });
         let ai_runtime_context = oxideterm_gpui_ai::conversation::runtime::new_authority(cx);
+        standalone_connections.use_background_writer(forwarding_runtime.handle().clone());
         let plugin_task_runtime = forwarding_runtime.clone();
         oxideterm_gpui_editor::EditorLanguagePlugins::set_labels(
             i18n.t("plugin.language_missing"),

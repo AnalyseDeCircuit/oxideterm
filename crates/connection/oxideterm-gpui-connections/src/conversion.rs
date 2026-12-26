@@ -958,7 +958,7 @@ mod runtime_save_tests {
         use crate::submission::prepare_standalone_sftp_form;
         use gpui::AppContext;
         let (_file, mut store) =
-            standalone_login_store(&["left", "right", "left-jump", "right-jump"]);
+            standalone_login_store(&["left", "right", "left-jump", "right-jump", "unrelated"]);
         let mut form = NewConnectionForm::default();
         form.transport = NewConnectionTransport::StandaloneSftp;
         form.standalone_sftp_transfer_mode =
@@ -985,11 +985,48 @@ mod runtime_save_tests {
         let (profile, secrets) = store
             .upsert_standalone_sftp_profile_with_runtime_secrets(request)
             .unwrap();
+        let reader = store.launch_reader(oxideterm_connections::LaunchProfile::Sftp(&profile.id));
+        assert_eq!(
+            reader
+                .ssh_login_credentials()
+                .iter()
+                .map(|c| c.id.as_str())
+                .collect::<Vec<_>>(),
+            ["left", "right", "left-jump", "right-jump"]
+        );
         let entity = cx.new(crate::entity::ConnectionFlowEntity::new);
         entity.update(cx, |entity, _| {
+            use crate::submission::SavedSftpOpen;
+            let primary = profile.id.as_str();
+            let partial = entity
+                .prepare_saved_sftp_open(primary, &store, |id| id == primary, &Default::default())
+                .unwrap();
+            let Some(SavedSftpOpen::Load(ticket)) = partial else {
+                panic!("a missing secondary requires opening both endpoints")
+            };
+            assert!(
+                matches!(
+                    entity.prepare_saved_sftp_open(primary, &store, |_| false, &Default::default()),
+                    Ok(None)
+                ),
+                "the first attempt owns the pair"
+            );
+            drop(ticket);
+            let Some(SavedSftpOpen::Existing {
+                primary: (first, _),
+                secondary: Some((second, _)),
+                ..
+            }) = entity
+                .prepare_saved_sftp_open(primary, &store, |_| true, &Default::default())
+                .unwrap()
+            else {
+                panic!("both live endpoints must be reused together")
+            };
+            assert_eq!(first, primary);
+            assert_eq!(second, format!("{primary}:secondary"));
             let (left, intent) = entity
                 .prepare_standalone_sftp_launch(
-                    &store,
+                    &reader,
                     &Default::default(),
                     &profile,
                     secrets,

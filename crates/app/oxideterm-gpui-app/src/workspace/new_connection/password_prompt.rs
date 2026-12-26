@@ -13,13 +13,23 @@ pub(in crate::workspace) use oxideterm_gpui_connections::saved_auth::{
 };
 
 impl WorkspaceApp {
+    pub(in crate::workspace) fn record_profile_usage(
+        &mut self,
+        kind: oxideterm_connections::UsageKind,
+        id: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.session_retention.recent_profiles.insert((kind, id));
+        self.queue_ssh_open_writes(Vec::new(), false, cx);
+    }
+
     pub(in crate::workspace) fn queue_ssh_open_writes(
         &mut self,
         used: Vec<(NodeId, String)>,
         tree: bool,
         cx: &mut Context<Self>,
     ) {
-        if used.is_empty() && !tree {
+        if used.is_empty() && !tree && self.session_retention.recent_profiles.is_empty() {
             return;
         }
         let scheduled = self.tab_host.update(cx, |host, _| {
@@ -30,12 +40,38 @@ impl WorkspaceApp {
         if scheduled {
             return;
         }
-        // Use one fixed, bounded window for a burst of opens and closes. Structural
-        // edits remain durable immediately; shutdown drains the last usage batch.
+        // A fixed window bounds the delay even if new opens keep arriving.
         let task = cx.spawn(async move |weak, cx| {
             gpui::Timer::after(std::time::Duration::from_millis(120)).await;
             let _ = weak.update(cx, |workspace, cx| {
-                if workspace.drain_ssh_writes(cx) {
+                use oxideterm_connections::UsageKind;
+                let refresh_sync =
+                    workspace
+                        .session_retention
+                        .recent_profiles
+                        .iter()
+                        .any(|(kind, _)| {
+                            matches!(
+                                kind,
+                                UsageKind::Serial
+                                    | UsageKind::Desktop
+                                    | UsageKind::Container
+                                    | UsageKind::Ble
+                            )
+                        });
+                let tree = workspace.drain_ssh_writes(cx);
+                if refresh_sync {
+                    workspace.queue_cloud_sync_dirty_refresh(cx);
+                }
+                let usage = workspace.session_retention.usage_writer.clone();
+                cx.background_executor()
+                    .spawn(async move {
+                        if let Err(error) = usage.flush() {
+                            tracing::warn!(%error,"failed to persist connection usage");
+                        }
+                    })
+                    .detach();
+                if tree {
                     let writer = workspace.session_retention.tree_writer.clone();
                     cx.background_executor()
                         .spawn(async move { writer.flush() })
@@ -49,6 +85,10 @@ impl WorkspaceApp {
 
     pub(in crate::workspace) fn flush_ssh_open_writes(&mut self, cx: &mut gpui::App) {
         self.drain_ssh_writes(cx);
+        if let Err(error) = self.session_retention.usage_writer.flush() {
+            tracing::warn!(%error,"failed to flush connection usage");
+        }
+        self.standalone_connections.flush();
         self.session_retention.tree_writer.flush();
     }
 
@@ -68,7 +108,8 @@ impl WorkspaceApp {
         &mut self,
         opened: &[(NodeId, String)],
     ) {
-        if opened.is_empty() {
+        let profiles = std::mem::take(&mut self.session_retention.recent_profiles);
+        if opened.is_empty() && profiles.is_empty() {
             return;
         }
         // Only carry existing consent across our own timestamp changes.
@@ -86,8 +127,11 @@ impl WorkspaceApp {
             })
             .collect::<Vec<_>>();
         if !matches!(
-            self.connection_store
-                .mark_used_batch(opened.iter().map(|(_, id)| id.as_str())),
+            self.connection_store.queue_usage(
+                opened.iter().map(|(_, id)| id.as_str()),
+                &profiles,
+                &self.session_retention.usage_writer
+            ),
             Ok(true)
         ) {
             return;

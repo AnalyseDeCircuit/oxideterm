@@ -4,6 +4,9 @@ use oxideterm_workspace::session_retention::SessionRetention;
 
 #[derive(Default)]
 pub(super) struct RetentionRuntime {
+    pub(super) ftp_routes: HashMap<String, oxideterm_connections::SavedSshIdentity>,
+    pub(super) usage_writer: Arc<oxideterm_connections::UsageWriter>,
+    pub(super) recent_profiles: HashSet<(oxideterm_connections::UsageKind, String)>,
     pub(super) tree_writer: Arc<SessionTreeWriter>,
     duration: Option<Duration>,
     // Freshly materialized SSH nodes also start disconnected. Only a close or restore admits one.

@@ -1547,6 +1547,13 @@ impl TerminalSessionBackend for SshPtySession {
         self.shared.core.lock().buffer_text()
     }
 
+    fn try_initial_snapshot(&self) -> Option<TerminalSnapshot> {
+        self.shared
+            .core
+            .try_lock_until(Instant::now() + crate::backpressure::PARSER_TURN_BUDGET)
+            .map(|core| core.snapshot())
+    }
+
     fn snapshot(&self) -> TerminalSnapshot {
         self.shared.core.lock().snapshot()
     }

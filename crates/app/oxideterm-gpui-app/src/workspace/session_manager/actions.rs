@@ -176,6 +176,47 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Re-resolve names on every independent open: engines can replace containers
+        // under the same name. Concurrent clicks share the already running lookup.
+        use crate::workspace::standalone_connections::{
+            SavedContainerResolveError, StandaloneConnectionKind as Kind,
+            StandaloneConnectionLaunch as Launch, StandaloneConnectionSurface as Surface,
+            container_launch_config_from_profile, resolve_saved_container_launch,
+            saved_container_error_label,
+        };
+        use oxideterm_connections::UsageKind;
+        if self
+            .tab_host
+            .read(cx)
+            .container_reopens
+            .get(id)
+            .is_some_and(|task| !task.is_ready())
+        {
+            return;
+        }
+        let mut candidate = None;
+        for record in self.standalone_connections.records() {
+            if let Launch::SavedContainer {
+                profile_id, config, ..
+            } = &record.launch
+                && profile_id == id
+            {
+                if record.surface.is_none()
+                    && record.readiness == oxideterm_workspace::ActiveSessionReadiness::Connecting
+                {
+                    return;
+                }
+                if let Some(Surface::Terminal(session)) = record.surface
+                    && self
+                        .terminal_pane_for_session(session, cx)
+                        .is_some_and(|p| p.read(cx).lifecycle().is_running())
+                {
+                    candidate = Some((session, config.clone()));
+                    break;
+                }
+            }
+        }
+        let epoch = self.app_lock.lock_enter_gen;
         let Some(profile) = self.connection_store.get_container_profile(id).cloned() else {
             return;
         };
@@ -183,45 +224,78 @@ impl WorkspaceApp {
         let terminal_options = profile.terminal.clone();
         // Mirror the BLE revive: a released row for this profile is rebound to
         // the new attempt instead of stacking a second active-session row.
-        let attempt_id = self
-            .standalone_connections
-            .released_saved_container_record(id)
-            .and_then(|record_id| self.begin_standalone_reconnect(&record_id, cx))
-            .unwrap_or_else(|| {
-                self.standalone_connections.insert_pending(
-                    crate::workspace::standalone_connections::StandaloneConnectionKind::Container,
-                    title.clone(),
-                    crate::workspace::standalone_connections::StandaloneConnectionLaunch::SavedContainer {
-                        profile_id: id.to_owned(),
-                        config:
-                            crate::workspace::standalone_connections::container_launch_config_from_profile(
-                                &profile,
-                            ),
-                        terminal_options: terminal_options.clone(),
-                    },
-                )
-            });
+        let revision = profile.updated_at;
+        let attempt_id = candidate.is_none().then(|| {
+            self.standalone_connections
+                .released_saved_container_record(id)
+                .and_then(|record_id| self.begin_standalone_reconnect(&record_id, cx))
+                .unwrap_or_else(|| {
+                    self.standalone_connections.insert_pending(
+                        Kind::Container,
+                        title.clone(),
+                        Launch::SavedContainer {
+                            profile_id: id.to_owned(),
+                            config: container_launch_config_from_profile(&profile),
+                            terminal_options: terminal_options.clone(),
+                        },
+                    )
+                })
+        });
         let profile_id = id.to_owned();
         // bollard requires a Tokio context; the engine listing must run on the
         // workspace task runtime, not the GPUI background executor.
         let task_runtime = self.workspace_runtime.read(cx).task_runtime();
-        cx.spawn_in(window, async move |workspace, cx| {
+        let reopening = candidate.is_some();
+        let task = cx.spawn_in(window, async move |workspace, cx| {
             let resolved = task_runtime
-                .spawn(async move {
-                    crate::workspace::standalone_connections::resolve_saved_container_launch(
-                        profile,
-                    )
-                    .await
-                })
+                .spawn(async move { resolve_saved_container_launch(profile).await })
                 .await
                 .unwrap_or_else(|join_error| {
-                    Err(crate::workspace::standalone_connections::SavedContainerResolveError::Engine(
+                    Err(SavedContainerResolveError::Engine(
                         oxideterm_docker::ContainerError::Engine(join_error.to_string()),
                     ))
                 });
             let _ = workspace.update_in(cx, |this, window, cx| {
+                if !this.accepts_launch(epoch, cx)
+                    || this
+                        .connection_store
+                        .get_container_profile(&profile_id)
+                        .is_none_or(|p| p.updated_at != revision)
+                {
+                    if let Some(id) = attempt_id.as_deref() {
+                        this.standalone_connections.cancel_attempt(id);
+                    }
+                    return;
+                }
+                if attempt_id
+                    .as_ref()
+                    .is_some_and(|id| !this.standalone_connections.is_connecting_attempt(id))
+                {
+                    return;
+                }
                 match resolved {
                     Ok(config) => {
+                        if let Some((session, prior)) = candidate
+                            && prior.launch_identity() == config.launch_identity()
+                            && this
+                                .terminal_pane_for_session(session, cx)
+                                .is_some_and(|p| p.read(cx).lifecycle().is_running())
+                            && this.focus_terminal_session(session, window, cx)
+                        {
+                            this.record_profile_usage(UsageKind::Container, profile_id, cx);
+                            return;
+                        }
+                        let attempt_id = attempt_id.unwrap_or_else(|| {
+                            this.standalone_connections.insert_pending(
+                                Kind::Container,
+                                title.clone(),
+                                Launch::SavedContainer {
+                                    profile_id: profile_id.clone(),
+                                    config: config.clone(),
+                                    terminal_options: terminal_options.clone(),
+                                },
+                            )
+                        });
                         let opened = this.create_container_terminal_tab_for_connection(
                             config,
                             terminal_options,
@@ -230,23 +304,17 @@ impl WorkspaceApp {
                             window,
                             cx,
                         );
-                        if opened.is_ok() && matches!(
-                            this.connection_store.mark_container_profile_used(&profile_id),
-                            Ok(true)
-                        ) {
-                            this.queue_cloud_sync_dirty_refresh(cx);
+                        if opened.is_ok() {
+                            this.record_profile_usage(UsageKind::Container, profile_id, cx);
                         }
                     }
                     Err(error) => {
-                        this.standalone_connections.mark_attempt_error(&attempt_id);
+                        if let Some(id) = attempt_id.as_deref() {
+                            this.standalone_connections.mark_attempt_error(id);
+                        }
                         this.connections.session_manager.update(cx, |state, cx| {
                             state.set_status(
-                                Some(
-                                    crate::workspace::standalone_connections::saved_container_error_label(
-                                        error,
-                                        &this.i18n,
-                                    ),
-                                ),
+                                Some(saved_container_error_label(error, &this.i18n)),
                                 cx,
                             );
                         });
@@ -254,8 +322,15 @@ impl WorkspaceApp {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        });
+        if reopening {
+            self.tab_host.update(cx, |host, _| {
+                host.container_reopens.retain(|_, task| !task.is_ready());
+                host.container_reopens.insert(id.to_owned(), task);
+            });
+        } else {
+            task.detach();
+        }
     }
 
     fn open_saved_console_profile(
@@ -324,9 +399,6 @@ impl WorkspaceApp {
                     id.to_owned(),
                     cx,
                 );
-                if mark_catalog_console_used(&mut self.connection_store, kind, id) {
-                    self.queue_cloud_sync_dirty_refresh(cx);
-                }
             }
             Err(error) => {
                 self.connections.session_manager.update(cx, |state, cx| {
@@ -352,15 +424,54 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use oxideterm_gpui_connections::submission::{
-            SavedDesktopOpen, prepare_saved_desktop_open,
-        };
-        let plan = prepare_saved_desktop_open(
-            &self.connection_store,
-            self.settings_store.settings(),
-            id,
-            &self.i18n,
-        );
+        use oxideterm_gpui_connections::submission::prepare_saved_desktop_open;
+        let reader = self
+            .connection_store
+            .launch_reader(oxideterm_connections::LaunchProfile::Desktop(id));
+        let id = id.to_owned();
+        let epoch = self.app_lock.lock_enter_gen;
+        let settings = self.settings_store.snapshot();
+        let i18n = self.i18n.clone();
+        let load = cx.background_executor().spawn(async move {
+            let revision = reader.get_remote_desktop_profile(&id).map(|p| p.updated_at);
+            let plan = prepare_saved_desktop_open(&reader, &settings, &id, &i18n);
+            (id, revision, plan)
+        });
+        cx.spawn_in(window, async move |weak, cx| {
+            let (id, revision, plan) = load.await;
+            let _ = weak.update_in(cx, |this, window, cx| {
+                if !this.accepts_launch(epoch, cx)
+                    || this
+                        .connection_store
+                        .get_remote_desktop_profile(&id)
+                        .map(|p| p.updated_at)
+                        != revision
+                {
+                    if let Some(attempt) = runtime_connection_attempt_id.as_deref() {
+                        this.standalone_connections.cancel_attempt(attempt);
+                    }
+                    return;
+                }
+                if runtime_connection_attempt_id
+                    .as_ref()
+                    .is_some_and(|id| !this.standalone_connections.is_connecting_attempt(id))
+                {
+                    return;
+                }
+                this.finish_desktop_open(plan, runtime_connection_attempt_id, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn finish_desktop_open(
+        &mut self,
+        plan: Result<Option<oxideterm_gpui_connections::submission::SavedDesktopOpen>, String>,
+        runtime_connection_attempt_id: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use oxideterm_gpui_connections::submission::SavedDesktopOpen;
         match plan {
             Ok(Some(SavedDesktopOpen::Launch {
                 profile,
@@ -381,7 +492,15 @@ impl WorkspaceApp {
                     self.standalone_connections.mark_attempt_error(attempt);
                 }
                 match other {
-                    Ok(Some(SavedDesktopOpen::Prompt(form))) => {
+                    Ok(Some(SavedDesktopOpen::Prompt(saved))) => {
+                        use oxideterm_gpui_connections::form_state::form_from_remote_desktop_profile;
+                        let mut form = form_from_remote_desktop_profile(&saved, String::new());
+                        form.error = Some(
+                            self.i18n
+                                .t("modals.new_connection.remote_desktop_password_required"),
+                        );
+                        form.focused_field =
+                            oxideterm_gpui_connections::NewConnectionField::Password;
                         let reconnect_id =
                             runtime_connection_attempt_id
                                 .as_deref()
@@ -391,7 +510,7 @@ impl WorkspaceApp {
                                 });
                         self.open_new_connection_form(window, cx);
                         self.connections.flow.update(cx, |flow, cx| {
-                            flow.open_desktop_reconnect_form(*form, reconnect_id, cx)
+                            flow.open_desktop_reconnect_form(form, reconnect_id, cx)
                         });
                     }
                     Err(status) => {
@@ -401,11 +520,8 @@ impl WorkspaceApp {
                     }
                     _ => {}
                 }
-                return;
             }
         }
-        let _ = self.connection_store.mark_remote_desktop_profile_used(id);
-        self.queue_cloud_sync_dirty_refresh(cx);
     }
 
     pub(super) fn delete_selected_session_items(

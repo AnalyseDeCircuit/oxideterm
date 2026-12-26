@@ -6,6 +6,7 @@ use crate::workspace::{
     TerminalLaunchOrigin, TerminalSessionId, WorkspaceNotificationKind, WorkspaceNotificationScope,
     WorkspaceNotificationSeverity,
 };
+use oxideterm_connections::LaunchProfile;
 use oxideterm_gpui_connections::profiles::{SavedSshOpen, prepare_saved_ssh_open};
 use oxideterm_gpui_terminal::TerminalNoticeVariant;
 
@@ -143,12 +144,20 @@ impl WorkspaceApp {
                     };
                     open.options.runtime_connection_attempt_id = Some(attempt);
                 }
-                self.start_ssh_preflight(
-                    open.config,
-                    open.title,
-                    SshConnectionIntent::Mosh(open.options),
-                    cx,
+                let mut intent = SshConnectionIntent::Mosh(open.options);
+                self.standalone_connections.register_preflight(
+                    &open.config,
+                    &open.title,
+                    &mut intent,
                 );
+                if let SshConnectionIntent::Mosh(options) = &intent
+                    && let Some(id) = &options.runtime_connection_attempt_id
+                {
+                    self.connections
+                        .flow
+                        .update(cx, |flow, _| flow.own_transport_form(id));
+                }
+                self.dispatch_ssh_preflight(open.config, open.title, intent, cx);
                 cx.notify();
             }
             Some(Effect::Et(mut open, reconnect_id)) => {
@@ -158,12 +167,20 @@ impl WorkspaceApp {
                     };
                     open.options.runtime_connection_attempt_id = Some(attempt);
                 }
-                self.start_ssh_preflight(
-                    open.config,
-                    open.title,
-                    SshConnectionIntent::Et(open.options),
-                    cx,
+                let mut intent = SshConnectionIntent::Et(open.options);
+                self.standalone_connections.register_preflight(
+                    &open.config,
+                    &open.title,
+                    &mut intent,
                 );
+                if let SshConnectionIntent::Et(options) = &intent
+                    && let Some(id) = &options.runtime_connection_attempt_id
+                {
+                    self.connections
+                        .flow
+                        .update(cx, |flow, _| flow.own_transport_form(id));
+                }
+                self.dispatch_ssh_preflight(open.config, open.title, intent, cx);
                 cx.notify();
             }
             Some(Effect::Desktop(open)) => {
@@ -487,12 +504,7 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((plan, open_sftp_on_connect)) = prepare_saved_ssh_open(
-            &self.connection_store,
-            self.settings_store.settings(),
-            id,
-            open_sftp_on_connect_override,
-        ) else {
+        let Some(profile) = self.connection_store.get(id) else {
             // Saved rows can outlive an external store update. Report the
             // stale reference without exposing its identifier or connection data.
             tracing::warn!("Saved connection lookup failed before opening");
@@ -509,6 +521,107 @@ impl WorkspaceApp {
             cx.notify();
             return;
         };
+        let open_sftp = self.resolve_open_sftp_on_connect(Some(id), open_sftp_on_connect_override);
+        if self.join_saved_terminal_open(profile, open_sftp, cx) {
+            return;
+        }
+        let identity = oxideterm_session_adapter::terminal_open_identity(
+            &self.connection_store,
+            self.settings_store.settings(),
+            profile,
+        );
+        if let Some(node) = self.saved_ssh_nodes.get(id)
+            && identity.is_some()
+            && self.node_router.runtime_store().saved_open_identity(node) == identity
+            && self
+                .indexed_saved_ssh_node_for_connection(id, profile)
+                .as_ref()
+                == Some(node)
+            && self.node_is_ready_for_terminal(node)
+            && self
+                .node_router
+                .connection_id_for_node(node)
+                .and_then(|cid| self.ssh_registry.get(&cid))
+                .is_some_and(|h| h.has_open_transport())
+            && let Some((session, pane)) = self.saved_terminal_for_node(node, cx)
+            && pane.read(cx).lifecycle().is_running()
+        {
+            let node = node.clone();
+            if self.focus_terminal_session(session, window, cx) {
+                self.queue_ssh_open_writes(vec![(node.clone(), id.to_owned())], false, cx);
+                self.maybe_open_sftp_after_terminal_open(
+                    origin, &node, session, open_sftp, window, cx,
+                );
+                return;
+            }
+        }
+        if self.tab_host.update(cx, |host, _| {
+            if let Some((pending, sftp, task)) = host.saved_starts.get_mut(id)
+                && *pending == identity
+                && !task.is_ready()
+            {
+                *sftp |= open_sftp;
+                true
+            } else {
+                false
+            }
+        }) {
+            return;
+        }
+        let reader = self.connection_store.launch_reader(LaunchProfile::Ssh(id));
+        let settings = self.settings_store.snapshot();
+        let target = id.to_owned();
+        let prepare = cx
+            .background_executor()
+            .spawn(async move { prepare_saved_ssh_open(&reader, &settings, &target, false) });
+        let epoch = self.app_lock.lock_enter_gen;
+        let target = id.to_owned();
+        let task = cx.spawn_in(window, async move |weak, cx| {
+            let plan = prepare.await;
+            let _ = weak.update_in(cx, |this, window, cx| {
+                let Some((_, sftp, _)) = this
+                    .tab_host
+                    .update(cx, |host, _| host.saved_starts.remove(&target))
+                else {
+                    return;
+                };
+                if !this.accepts_launch(epoch, cx) {
+                    return;
+                }
+                let Some(current) = this.connection_store.get(&target) else {
+                    return;
+                };
+                if identity
+                    != oxideterm_session_adapter::terminal_open_identity(
+                        &this.connection_store,
+                        this.settings_store.settings(),
+                        current,
+                    )
+                {
+                    this.open_saved_connection_with_sftp(&target, sftp, origin, window, cx);
+                    return;
+                }
+                if let Some((plan, _)) = plan {
+                    this.open_prepared_ssh(&target, sftp, origin, plan, window, cx);
+                }
+            });
+        });
+        self.tab_host.update(cx, |host, _| {
+            host.saved_starts.retain(|_, (_, _, task)| !task.is_ready());
+            host.saved_starts
+                .insert(id.to_owned(), (identity, open_sftp, task));
+        });
+    }
+
+    fn open_prepared_ssh(
+        &mut self,
+        id: &str,
+        open_sftp_on_connect: bool,
+        origin: TerminalLaunchOrigin,
+        plan: SavedSshOpen,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match plan {
             SavedSshOpen::MissingLoginCredential => {
                 self.push_command_palette_toast(
@@ -541,7 +654,7 @@ impl WorkspaceApp {
                     window,
                     cx,
                 );
-                if open_sftp_on_connect_override && conn.options.ssh_tools.sftp {
+                if open_sftp_on_connect && conn.options.ssh_tools.sftp {
                     self.connections
                         .flow
                         .update(cx, |flow, cx| flow.enable_prompt_sftp(cx));
@@ -864,17 +977,70 @@ impl WorkspaceApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use oxideterm_gpui_connections::submission::SavedSftpOpen;
         let open = self.connections.flow.update(cx, |flow, _| {
             flow.prepare_saved_sftp_open(
                 id,
                 &self.connection_store,
-                self.settings_store.settings(),
-                |id| self.standalone_sftp_sessions.contains_key(id),
+                |id| {
+                    self.standalone_sftp_sessions
+                        .get(id)
+                        .is_some_and(|ep| ep.handle.has_open_transport())
+                },
                 &self.i18n,
             )
         });
+        self.apply_sftp_open(id, open, cx);
+    }
+
+    fn apply_sftp_open(
+        &mut self,
+        id: &str,
+        open: Result<Option<oxideterm_gpui_connections::submission::SavedSftpOpen>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        use oxideterm_gpui_connections::submission::SavedSftpOpen;
         match open {
+            Ok(Some(SavedSftpOpen::Load(ticket))) => {
+                let reader = self.connection_store.launch_reader(LaunchProfile::Sftp(id));
+                let id = id.to_owned();
+                let epoch = self.app_lock.lock_enter_gen;
+                let secrets = cx.background_executor().spawn(async move {
+                    let result = reader.load_standalone_sftp_profile_runtime_secrets(&id);
+                    (reader, id, result)
+                });
+                cx.spawn(async move |weak, cx| {
+                    let (reader, id, result) = secrets.await;
+                    let _ = weak.update(cx, |this, cx| {
+                        if !this.accepts_launch(epoch, cx)
+                            || reader
+                                .get_standalone_sftp_profile(&id)
+                                .map(|p| p.updated_at)
+                                != this
+                                    .connection_store
+                                    .get_standalone_sftp_profile(&id)
+                                    .map(|p| p.updated_at)
+                        {
+                            return;
+                        }
+                        let open = result
+                            .map_err(|error| error.to_string())
+                            .and_then(|secrets| {
+                                this.connections.flow.update(cx, |flow, _| {
+                                    flow.finish_saved_sftp_open(
+                                        &this.connection_store,
+                                        this.settings_store.settings(),
+                                        &id,
+                                        ticket,
+                                        secrets,
+                                        &this.i18n,
+                                    )
+                                })
+                            });
+                        this.apply_sftp_open(&id, open, cx)
+                    });
+                })
+                .detach();
+            }
             Ok(None) => {}
             Err(error) => self.set_connection_status(Some(error), cx),
             Ok(Some(SavedSftpOpen::Existing {
@@ -960,36 +1126,88 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match desktop_flow::saved_terminal(
-            transport,
-            &self.connection_store,
-            &mut self.standalone_connections,
-            id,
-            attempt,
-            &self.i18n,
-        ) {
-            ProfileOpen::Connect((config, title, mut intent)) => {
-                if let (Some(override_term), SshConnectionIntent::Et(options)) =
-                    (term_override, &mut intent)
-                {
-                    options.terminal.term_type = override_term;
+        let reader = self.connection_store.launch_reader(match &transport {
+            Transport::Mosh => LaunchProfile::Mosh(id),
+            Transport::Et => LaunchProfile::Et(id),
+        });
+        let key = id.to_owned();
+        let epoch = self.app_lock.lock_enter_gen;
+        let load = cx.background_executor().spawn(async move {
+            use desktop_flow::TransportSecrets;
+            let (updated, secrets) = match transport {
+                Transport::Mosh => (
+                    reader.get_mosh_profile(&key).map(|p| p.updated_at),
+                    TransportSecrets::Mosh(reader.load_mosh_profile_runtime_secrets(&key)),
+                ),
+                Transport::Et => (
+                    reader.get_et_profile(&key).map(|p| p.updated_at),
+                    TransportSecrets::Et(reader.load_et_profile_runtime_secrets(&key)),
+                ),
+            };
+            (key, updated, secrets)
+        });
+        cx.spawn_in(window, async move |weak, cx| {
+            let (key, updated, transport) = load.await;
+            let _ = weak.update_in(cx, |this, window, cx| {
+                let id = key.as_str();
+                let now = match &transport {
+                    desktop_flow::TransportSecrets::Mosh(_) => this
+                        .connection_store
+                        .get_mosh_profile(id)
+                        .map(|p| p.updated_at),
+                    desktop_flow::TransportSecrets::Et(_) => this
+                        .connection_store
+                        .get_et_profile(id)
+                        .map(|p| p.updated_at),
+                };
+                if !this.accepts_launch(epoch, cx) || updated != now {
+                    if let Some(id) = attempt.as_deref() {
+                        this.standalone_connections.cancel_attempt(id);
+                    }
+                    return;
                 }
-                self.set_connection_status(Some(self.i18n.t("ssh.form.checking_host_key")), cx);
-                self.start_ssh_preflight(config, title, intent, cx);
-                cx.notify();
-            }
-            ProfileOpen::Missing => {}
-            ProfileOpen::UnavailableCredential => {
-                self.report_saved_next_hop_error("settings_view.ssh_login.unavailable", cx)
-            }
-            ProfileOpen::Invalid(message) => self.set_connection_status(Some(message), cx),
-            ProfileOpen::Draft(draft) => {
-                self.open_new_connection_form(window, cx);
-                self.connections
-                    .flow
-                    .update(cx, |flow, cx| flow.replace_form(draft, cx));
-            }
-        }
+                if attempt
+                    .as_ref()
+                    .is_some_and(|id| !this.standalone_connections.is_connecting_attempt(id))
+                {
+                    return;
+                }
+                match desktop_flow::saved_terminal(
+                    transport,
+                    &this.connection_store,
+                    &mut this.standalone_connections,
+                    id,
+                    attempt,
+                    &this.i18n,
+                ) {
+                    ProfileOpen::Connect((config, title, mut intent)) => {
+                        if let (Some(override_term), SshConnectionIntent::Et(options)) =
+                            (term_override, &mut intent)
+                        {
+                            options.terminal.term_type = override_term;
+                        }
+                        this.set_connection_status(
+                            Some(this.i18n.t("ssh.form.checking_host_key")),
+                            cx,
+                        );
+                        this.start_ssh_preflight(config, title, intent, cx);
+                        cx.notify();
+                    }
+                    ProfileOpen::Missing => {}
+                    ProfileOpen::UnavailableCredential => {
+                        this.report_saved_next_hop_error("settings_view.ssh_login.unavailable", cx)
+                    }
+                    ProfileOpen::Invalid(message) => this.set_connection_status(Some(message), cx),
+                    ProfileOpen::Draft(draft) => {
+                        this.open_new_connection_form(window, cx);
+                        this.connections
+                            .flow
+                            .update(cx, |flow, cx| flow.replace_form(draft, cx));
+                    }
+                }
+            });
+        })
+        .detach();
     }
     pub(in crate::workspace) fn start_ssh_preflight(
         &mut self,

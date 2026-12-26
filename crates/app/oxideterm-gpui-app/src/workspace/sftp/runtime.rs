@@ -431,6 +431,20 @@ impl WorkspaceApp {
         self.set_main_window_active_tab(Some(tab_id), cx);
         self.active_surface = ActiveSurface::Terminal;
         self.active_ssh_node_id = Some(node_id.clone());
+        let same = {
+            let state = self.sftp_view().read(cx);
+            state.current_surface_id == Some(SftpSurfaceId::Tab(tab_id))
+                && state.current_remote_id.as_ref() == Some(&SftpRemoteId::Node(node_id.clone()))
+                && state.init_error.is_none()
+                && initial_remote_path
+                    .as_deref()
+                    .is_none_or(|p| p.trim().is_empty() || p == state.remote_path)
+        };
+        if same {
+            self.maybe_start_sftp_remote_load(cx);
+            cx.notify();
+            return;
+        }
         self.activate_sftp_view_for_node(tab_id, &node_id, cx);
         if let Some(path) = initial_remote_path.filter(|path| !path.trim().is_empty()) {
             // SFTP keeps its own remembered path, but an explicit open from an
@@ -500,6 +514,18 @@ impl WorkspaceApp {
         self.set_main_window_active_tab(Some(tab_id), cx);
         self.active_surface = ActiveSurface::Terminal;
         self.active_ssh_node_id = None;
+        let already_open = {
+            let state = self.sftp_view().read(cx);
+            state.current_surface_id == Some(surface)
+                && state.current_remote_id.is_some()
+                && state.init_error.is_none()
+                && state.pair_primary_remote_id.is_some() == binding.secondary_endpoint_id.is_some()
+        };
+        if already_open {
+            self.maybe_start_sftp_remote_load(cx);
+            cx.notify();
+            return;
+        }
         let pair = binding.secondary_endpoint_id.is_some();
         if let Some(path) = self.browser_routes().activate_standalone(
             self.sftp_view(),

@@ -179,6 +179,7 @@ impl WorkspaceApp {
         if let Some(command) = pre_connect_command {
             let window_handle = window.window_handle();
             let i18n = self.i18n.clone();
+            let epoch = self.app_lock.lock_enter_gen;
             let (gate, window_close) = self.spawn_window_pre_connect(command, window, cx);
             cx.spawn(async move |workspace, cx| {
                 let _window_close = window_close;
@@ -188,6 +189,9 @@ impl WorkspaceApp {
                 let failure = result.err();
                 let _ = cx.update_window(window_handle, move |_, window, cx| {
                     let _ = workspace.update(cx, |this, cx| {
+                        if !this.accepts_launch(epoch, cx) {
+                            return;
+                        }
                         if let Some(failure) = failure {
                             this.report_local_pre_connect_failure(failure, &i18n, cx);
                             return;
@@ -232,29 +236,38 @@ impl WorkspaceApp {
             }
             if let Some(config) = config {
                 let shell_id = config.shell.as_ref().map(|shell| shell.id.clone());
-                let (session_id, _) = self.create_local_terminal_tab_with_terminal_options(
+                let instance = LocalTerminalInstance::new(&config, title);
+                let profile_id = profile_id.clone();
+                self.start_local_build(
                     config,
-                    title,
+                    instance,
                     Some(terminal_options),
+                    None,
+                    None,
                     window,
                     cx,
-                )?;
-                self.mark_manual_terminal_created(session_id, cx);
-                if let Some(id) = profile_id.as_deref() {
-                    self.expanded_ssh_nodes.insert(local_profile_node_id(id));
-                }
-                self.bind_local_profile(session_id, profile_id.clone(), cx);
-                if let Some(shell_id) = shell_id {
-                    self.edit_settings(
-                        |settings| {
-                            let recent = &mut settings.local_terminal.recent_shell_ids;
-                            recent.retain(|id| id != &shell_id);
-                            recent.insert(0, shell_id);
-                            recent.truncate(5);
-                        },
-                        cx,
-                    );
-                }
+                    move |ws, instance, session, prefs, overrides, window, cx| {
+                        let (session_id, _) = ws.mount_local_session(
+                            instance, None, session, prefs, overrides, window, cx,
+                        );
+                        ws.mark_manual_terminal_created(session_id, cx);
+                        if let Some(id) = profile_id.as_deref() {
+                            ws.expanded_ssh_nodes.insert(local_profile_node_id(id));
+                        }
+                        ws.bind_local_profile(session_id, profile_id.clone(), cx);
+                        if let Some(shell_id) = shell_id {
+                            ws.edit_settings(
+                                |settings| {
+                                    let recent = &mut settings.local_terminal.recent_shell_ids;
+                                    recent.retain(|id| id != &shell_id);
+                                    recent.insert(0, shell_id);
+                                    recent.truncate(5);
+                                },
+                                cx,
+                            );
+                        }
+                    },
+                );
             }
             if let Some(id) = profile_id.as_deref() {
                 self.show_local_profile_session(id, cx);
@@ -273,14 +286,14 @@ impl WorkspaceApp {
         cx.notify();
     }
 
-    fn bind_local_profile(
+    pub(super) fn bind_local_profile(
         &mut self,
         session_id: TerminalSessionId,
         profile_id: Option<String>,
         cx: &mut Context<Self>,
     ) {
         if let Some(id) = &profile_id {
-            let _ = self.connection_store.mark_local_terminal_profile_used(id);
+            self.record_profile_usage(oxideterm_connections::UsageKind::Local, id.to_owned(), cx);
         }
         self.tab_host.update(cx, |host, _| {
             if let Some(instance) = host.local_sessions.get_mut(&session_id) {
@@ -352,6 +365,7 @@ impl WorkspaceApp {
         let window_handle = window.window_handle();
         let i18n = self.i18n.clone();
         let profile_id = id.to_string();
+        let epoch = self.app_lock.lock_enter_gen;
         let (gate, window_close) = self.spawn_window_pre_connect(command, window, cx);
         cx.spawn(async move |workspace, cx| {
             let _window_close = window_close;
@@ -361,6 +375,9 @@ impl WorkspaceApp {
             let failure = result.err();
             let _ = cx.update_window(window_handle, move |_, window, cx| {
                 let _ = workspace.update(cx, |this, cx| {
+                    if !this.accepts_launch(epoch, cx) {
+                        return;
+                    }
                     if let Some(failure) = failure {
                         this.report_local_pre_connect_failure(failure, &i18n, cx);
                         return;
@@ -432,49 +449,56 @@ impl WorkspaceApp {
         else {
             return;
         };
-        let result = self
-            .local_profile_config(
-                profile.shell_id.as_deref(),
-                profile.cwd.as_deref(),
-                Some(&profile.terminal),
-            )
-            .and_then(|config| {
-                self.create_local_terminal_tab_with_terminal_options(
-                    config,
-                    profile.name,
-                    Some(profile.terminal.clone()),
-                    window,
-                    cx,
-                )
-            });
-        match result {
-            Ok((session_id, _)) => {
-                self.mark_manual_terminal_created(session_id, cx);
-                self.bind_local_profile(session_id, Some(profile.id.clone()), cx);
-                self.show_local_profile_session(&profile.id, cx);
-                self.expanded_ssh_nodes
+        let config = match self.local_profile_config(
+            profile.shell_id.as_deref(),
+            profile.cwd.as_deref(),
+            Some(&profile.terminal),
+        ) {
+            Ok(config) => config,
+            Err(error) => return self.report_local_start_error(error, cx),
+        };
+        let instance = LocalTerminalInstance::new(&config, profile.name);
+        self.start_local_build(
+            config,
+            instance,
+            Some(profile.terminal),
+            None,
+            None,
+            window,
+            cx,
+            move |ws, instance, session, prefs, overrides, window, cx| {
+                let (session_id, _) =
+                    ws.mount_local_session(instance, None, session, prefs, overrides, window, cx);
+                ws.mark_manual_terminal_created(session_id, cx);
+                ws.bind_local_profile(session_id, Some(profile.id.clone()), cx);
+                ws.show_local_profile_session(&profile.id, cx);
+                ws.expanded_ssh_nodes
                     .insert(local_profile_node_id(&profile.id));
-                self.focus_terminal_session(session_id, window, cx);
-                self.dismiss_sidebar_overlay(cx);
-            }
-            Err(error) => {
-                let message = error.to_string();
-                self.connections.session_manager.update(cx, |manager, cx| {
-                    manager.set_status(Some(message.clone()), cx)
-                });
-                // Palette and sidebar launches may have no Session Manager surface.
-                self.push_workspace_notice(
-                    TerminalNotice {
-                        title: message,
-                        description: None,
-                        status_text: None,
-                        progress: None,
-                        variant: TerminalNoticeVariant::Error,
-                    },
-                    cx,
-                );
-            }
-        }
+                ws.dismiss_sidebar_overlay(cx);
+            },
+        );
+    }
+
+    pub(super) fn report_local_start_error(
+        &mut self,
+        error: anyhow::Error,
+        cx: &mut Context<Self>,
+    ) {
+        let message = error.to_string();
+        self.connections.session_manager.update(cx, |manager, cx| {
+            manager.set_status(Some(message.clone()), cx)
+        });
+        // Palette and sidebar launches may have no Session Manager surface.
+        self.push_workspace_notice(
+            TerminalNotice {
+                title: message,
+                description: None,
+                status_text: None,
+                progress: None,
+                variant: TerminalNoticeVariant::Error,
+            },
+            cx,
+        );
         cx.notify();
     }
 

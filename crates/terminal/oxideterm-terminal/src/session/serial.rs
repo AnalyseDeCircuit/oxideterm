@@ -692,6 +692,9 @@ impl Drop for SerialSession {
 }
 
 impl TerminalSessionBackend for SerialSession {
+    fn console_connected(&self) -> bool {
+        self.connected
+    }
     raw_stream_backend_methods!();
     fn kind(&self) -> TerminalSessionKind {
         TerminalSessionKind::Serial

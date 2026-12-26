@@ -424,7 +424,6 @@ impl WorkspaceApp {
                 self.start_ssh_preflight(config, title, SshConnectionIntent::Et(options), cx);
             }
             GroupConnectLaunch::Desktop { profile, password } => {
-                let profile_id = profile.id.clone();
                 let secret =
                     password.map(|secret| RemoteDesktopSecret::from(secret.into_zeroizing()));
                 if let Some(tab_id) = self.open_remote_desktop_connection_for_connection(
@@ -439,10 +438,6 @@ impl WorkspaceApp {
                         });
                     }
                 }
-                let _ = self
-                    .connection_store
-                    .mark_remote_desktop_profile_used(&profile_id);
-                self.queue_cloud_sync_dirty_refresh(cx);
             }
             GroupConnectLaunch::SftpExisting { id, title, path } => {
                 self.open_standalone_sftp_tab_surface(id, title, path, cx);

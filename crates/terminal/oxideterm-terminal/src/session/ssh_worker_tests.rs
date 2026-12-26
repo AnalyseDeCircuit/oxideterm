@@ -966,6 +966,10 @@ fn ssh_busy_snapshot_retries_after_the_final_output_without_another_packet() {
     entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
     let partial_wake = notified(Duration::from_millis(2));
     assert!(
+        fixture.terminal.try_initial_snapshot().is_none(),
+        "a remount must not wait for the blocked parser"
+    );
+    assert!(
         fixture
             .terminal
             .try_render_snapshot(&previous, true)

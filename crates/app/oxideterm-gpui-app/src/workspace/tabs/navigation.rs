@@ -415,9 +415,8 @@ impl WorkspaceApp {
         if let Some(origin) = self.node_router.runtime_store().discovery_origin(node_id) {
             origin.hand_off_open_request();
         }
-        if let Some(node) = self.ssh_nodes.get_mut(node_id)
-            && !node.terminal_ids.contains(&session_id)
-        {
+        // This registration only receives freshly allocated session IDs.
+        if let Some(node) = self.ssh_nodes.get_mut(node_id) {
             node.terminal_ids.push(session_id);
         }
         self.expanded_ssh_nodes.insert(node_id.clone());
@@ -499,6 +498,17 @@ impl WorkspaceApp {
         let Some(location) = self.tab_host.read(cx).terminal_location(session_id) else {
             return false;
         };
+        if self.active_content_tab_id(cx) == Some(location.tab_id)
+            && self.active_pane_id(cx) == Some(location.pane_id)
+            && !self
+                .tab_host
+                .read(cx)
+                .is_outside_main_window(location.tab_id)
+        {
+            self.focus_active_pane_inner(window, cx);
+            self.reveal_active_tab(window, cx);
+            return true;
+        }
         self.tab_host.update(cx, |host, _| {
             host.set_active_pane(Some(location.tab_id), location.pane_id);
         });
@@ -1351,6 +1361,7 @@ impl WorkspaceApp {
                     self.ssh_registry
                         .release(&runtime.connection_id, &runtime.consumer);
                 }
+                self.session_retention.ftp_routes.remove(&endpoint_id);
                 self.ftp_sessions.remove(&endpoint_id);
                 self.container_file_sessions.remove(&endpoint_id);
             }

@@ -215,7 +215,7 @@ impl WorkspaceApp {
             self.close_plugin_connection_resource(plugin, instance, cx);
         }
         if connected {
-            let _ = self.connection_store.mark_plugin_profile_used(&profile_id);
+            self.record_profile_usage(oxideterm_connections::UsageKind::Plugin, profile_id, cx);
         }
         cx.notify();
     }

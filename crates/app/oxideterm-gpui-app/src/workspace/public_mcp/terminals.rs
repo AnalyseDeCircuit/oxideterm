@@ -250,7 +250,6 @@ impl WorkspaceApp {
                                 profile_id.clone(),
                                 cx,
                             );
-                            let _ = app.connection_store.mark_serial_profile_used(&profile_id);
                             app.finish_public_mcp_terminal_open(
                                 request,
                                 TerminalRef::new(),
@@ -296,7 +295,6 @@ impl WorkspaceApp {
                             profile_id.clone(),
                             cx,
                         );
-                        let _ = self.connection_store.mark_telnet_profile_used(&profile_id);
                         self.finish_public_mcp_terminal_open(
                             request,
                             TerminalRef::new(),

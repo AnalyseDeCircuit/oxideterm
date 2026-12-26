@@ -13,6 +13,20 @@ pub(in crate::workspace) struct WorkspaceTabHostEntity {
     pub(super) standalone_surface_revision: u64,
     pub(super) closing_batch: bool,
     pub(super) synced_main_tabs: [Option<TabId>; 2],
+    pub(in crate::workspace) plugin_actions: Option<(
+        std::sync::Weak<plugin_host::NativePluginRegistry>,
+        oxideterm_i18n::Locale,
+        Arc<[oxideterm_gpui_terminal::TerminalPluginTextAction]>,
+    )>,
+    pub(in crate::workspace) saved_starts: HashMap<
+        String,
+        (
+            Option<oxideterm_connections::SavedSshIdentity>,
+            bool,
+            gpui::Task<()>,
+        ),
+    >,
+    pub(in crate::workspace) container_reopens: HashMap<String, gpui::Task<()>>,
     pub(in crate::workspace) local_starts: Vec<gpui::Task<()>>,
     pub(in crate::workspace) ssh_usage: Vec<(NodeId, String)>,
     pub(in crate::workspace) ssh_tree_dirty: bool,
@@ -165,6 +179,9 @@ impl WorkspaceTabHostEntity {
             standalone_surface_revision: 0,
             closing_batch: false,
             synced_main_tabs: [None; 2],
+            plugin_actions: None,
+            saved_starts: HashMap::new(),
+            container_reopens: HashMap::new(),
             local_starts: Vec::new(),
             ssh_usage: Vec::new(),
             ssh_tree_dirty: false,
@@ -491,33 +508,6 @@ impl WorkspaceTabHostEntity {
 
     pub(in crate::workspace) fn panes(&self) -> &HashMap<PaneId, Entity<TerminalPane>> {
         &self.panes
-    }
-
-    /// Finds the live terminal session whose container-exec launch identity
-    /// matches `config`, so reopening the same target can focus it instead of
-    /// stacking a duplicate tab and active-session row.
-    pub(in crate::workspace) fn container_session_id_matching(
-        &self,
-        config: &oxideterm_docker::ContainerConnectionConfig,
-        cx: &App,
-    ) -> Option<TerminalSessionId> {
-        self.terminal_locations
-            .iter()
-            .find_map(|(session_id, location)| {
-                let pane = self.panes.get(&location.pane_id)?;
-                // An exited shell must not absorb a reopen: the user expects a
-                // fresh terminal, mirroring the SSH reuse readiness gate.
-                if !pane.read(cx).lifecycle().is_running() {
-                    return None;
-                }
-                let matches = pane
-                    .read(cx)
-                    .shared_session()
-                    .lock()
-                    .container_connection()
-                    .is_some_and(|existing| existing.launch_identity() == config.launch_identity());
-                matches.then_some(*session_id)
-            })
     }
 
     pub(in crate::workspace) fn sync_terminal_render_caches(

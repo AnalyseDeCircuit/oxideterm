@@ -14,6 +14,22 @@ use crate::{
     launch::{NativeSshPromptHandler, SshConnectionIntent, SshConnectionWorkerResult},
 };
 
+async fn run_gate(
+    command: zeroize::Zeroizing<String>,
+    tx: &ActiveDeliverySender<SshConnectionWorkerResult>,
+    i18n: &oxideterm_i18n::I18n,
+) -> Result<(), String> {
+    let wake = tx.wake();
+    tokio::task::spawn_blocking(move || {
+        run_pre_connect_command_cancellable(command.as_str(), PRE_CONNECT_COMMAND_TIMEOUT, || {
+            wake.is_stopped()
+        })
+    })
+    .await
+    .map_err(|err| err.to_string())?
+    .map_err(|failure| pre_connect_failure_message(Some(i18n), failure))
+}
+
 pub fn preflight(
     runtime: tokio::runtime::Handle,
     mut config: SshConfig,
@@ -40,18 +56,15 @@ pub fn preflight(
         NativeSshPromptHandler::new(tx.clone())
             .for_discovery_open(worker_config.discovery_origin.as_ref()),
     );
-    runtime.clone().spawn_blocking(move || {
+    runtime.spawn(async move {
         let mut worker_config = worker_config;
         if let Some(command) = worker_config.pre_connect_command.as_deref().filter(|_| {
             !matches!(&intent, SshConnectionIntent::Et(_)) || !worker_config.pre_connect_completed
         }) {
-            let wake = tx.wake();
-            if let Err(failure) =
-                run_pre_connect_command_cancellable(command, PRE_CONNECT_COMMAND_TIMEOUT, || {
-                    wake.is_stopped()
-                })
+            if let Err(message) =
+                run_gate(zeroize::Zeroizing::new(command.to_owned()), &tx, &i18n).await
             {
-                if wake.is_stopped() {
+                if tx.wake().is_stopped() {
                     return;
                 }
                 let _ = tx.send(SshConnectionWorkerResult::Preflight {
@@ -62,9 +75,7 @@ pub fn preflight(
                     host,
                     port,
                     checked_hop: None,
-                    status: HostKeyStatus::Error {
-                        message: pre_connect_failure_message(Some(&i18n), failure),
-                    },
+                    status: HostKeyStatus::Error { message },
                 });
                 return;
             }
@@ -76,12 +87,11 @@ pub fn preflight(
             // Keep the original launch available for the endpoint-specific approval prompt.
             let mut route_config = worker_config.clone();
             route_config.upstream_proxy = upstream_proxy.clone();
-            runtime.block_on(
-                SshTransportClient::new(route_config)
-                    .with_prompt_handler(prompt_handler)
-                    .with_managed_key_resolver(managed_key_resolver)
-                    .preflight_route_host_key_step(),
-            )
+            SshTransportClient::new(route_config)
+                .with_prompt_handler(prompt_handler)
+                .with_managed_key_resolver(managed_key_resolver)
+                .preflight_route_host_key_step()
+                .await
         }
         // A direct ET endpoint accepted in the form is fingerprint-pinned for bootstrap.
         // Continue to its independent jumphost without re-prompting for the target.
@@ -95,20 +105,24 @@ pub fn preflight(
                 SshConnectionIntent::Connect(_)
                     | SshConnectionIntent::ConnectSaved { .. }
                     | SshConnectionIntent::ConnectTemporary
+                    | SshConnectionIntent::Mosh(_)
+                    | SshConnectionIntent::Et(_)
+                    | SshConnectionIntent::StandaloneSftp { .. }
+                    | SshConnectionIntent::StandaloneSftpSecondary { .. }
             )
         {
             (
                 host.clone(),
                 port,
                 None,
-                runtime.block_on(worker_config.preflight_direct_terminal()),
+                worker_config.preflight_direct_terminal().await,
             )
         } else {
             (
                 host.clone(),
                 port,
                 None,
-                runtime.block_on(check_host_key_with_route(
+                check_host_key_with_route(
                     &host,
                     port,
                     connect_timeout_seconds,
@@ -116,7 +130,8 @@ pub fn preflight(
                     worker_config.proxy_command.as_ref(),
                     worker_config.legacy_ssh_compatibility,
                     &worker_config.ssh_algorithms,
-                )),
+                )
+                .await,
             )
         };
         if matches!(status, HostKeyStatus::Verified)
@@ -128,7 +143,7 @@ pub fn preflight(
             checked_host = jump.ssh.host.clone();
             checked_port = jump.ssh.port;
             jump.checking_host_key = true;
-            status = runtime.block_on(check_host_key_with_route(
+            status = check_host_key_with_route(
                 &checked_host,
                 checked_port,
                 jump.ssh.timeout_secs,
@@ -136,7 +151,8 @@ pub fn preflight(
                 None,
                 jump.ssh.legacy_ssh_compatibility,
                 &jump.ssh.ssh_algorithms,
-            ));
+            )
+            .await;
             if matches!(status, HostKeyStatus::Verified) {
                 jump.checking_host_key = false;
             }
@@ -162,7 +178,7 @@ pub fn preflight_tree_step(
     tx: ActiveDeliverySender<SshConnectionWorkerResult>,
     i18n: oxideterm_i18n::I18n,
 ) {
-    let Some(snapshot) = router.node_runtime_snapshot(&step.node_id) else {
+    let Some(snapshot) = router.runtime_store().preflight_options(&step.node_id) else {
         let _ = tx.send(SshConnectionWorkerResult::SessionTreePreflight {
             context: preflight_context,
             status: HostKeyStatus::Error {
@@ -172,40 +188,29 @@ pub fn preflight_tree_step(
         return;
     };
     let parent_id = snapshot.parent_id;
-    let connect_timeout_seconds = snapshot.config.timeout_secs;
-    let legacy_compatibility = snapshot.config.legacy_ssh_compatibility;
-    let algorithms = snapshot.config.ssh_algorithms;
-    let proxy_command = snapshot.config.proxy_command;
-    let gate = snapshot
-        .config
-        .pre_connect_command
-        .filter(|_| parent_id.is_none() && !snapshot.config.pre_connect_completed)
-        .map(zeroize::Zeroizing::new);
+    let connect_timeout_seconds = snapshot.timeout;
+    let legacy_compatibility = snapshot.legacy;
+    let algorithms = snapshot.algorithms;
+    let proxy_command = snapshot.proxy;
+    let gate = snapshot.gate;
     // The worker may start after the UI has finished handing off the preceding hop.
     let parent_handoff = parent_id
         .as_ref()
         .and_then(|parent| router.connection_id_for_node(parent))
         .and_then(|id| router.lease_connection_handoff(&id));
-    runtime.clone().spawn_blocking(move || {
+    runtime.spawn(async move {
         let _parent_handoff = parent_handoff;
         // A restored root may depend on a local command to establish its route.
         if let Some(command) = gate {
-            let wake = tx.wake();
-            if let Err(failure) = run_pre_connect_command_cancellable(
-                command.as_str(),
-                PRE_CONNECT_COMMAND_TIMEOUT,
-                || wake.is_stopped(),
-            ) {
+            if let Err(message) = run_gate(command, &tx, &i18n).await {
                 let _ = tx.send(SshConnectionWorkerResult::SessionTreePreflight {
                     context: preflight_context,
-                    status: HostKeyStatus::Error {
-                        message: pre_connect_failure_message(Some(&i18n), failure),
-                    },
+                    status: HostKeyStatus::Error { message },
                 });
                 return;
             }
         }
-        let status = runtime.block_on(async {
+        let status = {
             match parent_id {
                 Some(parent_id) => {
                     let consumer = ConnectionConsumer::NodeRouter(format!(
@@ -254,7 +259,7 @@ pub fn preflight_tree_step(
                     .await
                 }
             }
-        });
+        };
         let _ = tx.send(SshConnectionWorkerResult::SessionTreePreflight {
             context: preflight_context,
             status,
@@ -301,6 +306,7 @@ async fn open_sftp_endpoint(
 }
 
 pub fn connect_standalone_sftp(
+    owner: Arc<Option<u64>>,
     config: SshConfig,
     endpoint_id: String,
     saved_profile_id: Option<String>,
@@ -321,6 +327,8 @@ pub fn connect_standalone_sftp(
             .map(|handle| handle.connection_id().to_owned());
         if tx
             .send(SshConnectionWorkerResult::StandaloneSftpConnected {
+                owner,
+                registry: registry.clone(),
                 endpoint_id,
                 saved_profile_id,
                 title,
@@ -338,6 +346,7 @@ pub fn connect_standalone_sftp(
 }
 
 pub fn connect_standalone_sftp_pair(
+    owner: Arc<Option<u64>>,
     primary: SshConfig,
     secondary: SshConfig,
     launch: crate::launch::PendingStandaloneSftpPairLaunch,
@@ -354,26 +363,29 @@ pub fn connect_standalone_sftp_pair(
         ConnectionConsumer::Sftp(format!("standalone-tab:{primary_endpoint_id}:secondary"));
     let prompt = Arc::new(NativeSshPromptHandler::new(tx.clone()));
     runtime.spawn(async move {
-        let result = async {
-            let first = open_sftp_endpoint(
+        // Both host keys have been approved. The shared prompt handler serializes interactions.
+        let (left, right) = tokio::join!(
+            open_sftp_endpoint(
                 primary,
                 &registry,
                 &primary_consumer,
                 prompt.clone(),
-                resolver.clone(),
-            )
-            .await?;
-            match open_sftp_endpoint(secondary, &registry, &secondary_consumer, prompt, resolver)
-                .await
-            {
-                Ok(second) => Ok((first, second)),
-                Err(error) => {
-                    registry.release(first.connection_id(), &primary_consumer);
-                    Err(error)
-                }
+                resolver.clone()
+            ),
+            open_sftp_endpoint(secondary, &registry, &secondary_consumer, prompt, resolver)
+        );
+        let result = match (left, right) {
+            (Ok(a), Ok(b)) => Ok((a, b)),
+            (Ok(a), Err(e)) => {
+                registry.release(a.connection_id(), &primary_consumer);
+                Err(e)
             }
-        }
-        .await;
+            (Err(e), Ok(b)) => {
+                registry.release(b.connection_id(), &secondary_consumer);
+                Err(e)
+            }
+            (Err(e), Err(_)) => Err(e),
+        };
         let ids = result.as_ref().ok().map(|(first, second)| {
             (
                 first.connection_id().to_owned(),
@@ -382,6 +394,8 @@ pub fn connect_standalone_sftp_pair(
         });
         if tx
             .send(SshConnectionWorkerResult::StandaloneSftpPairConnected {
+                owner,
+                registry: registry.clone(),
                 saved_profile_id: launch.saved_profile_id,
                 title: launch.title,
                 primary_endpoint_id,

@@ -836,6 +836,9 @@ impl Drop for TelnetSession {
 }
 
 impl TerminalSessionBackend for TelnetSession {
+    fn console_connected(&self) -> bool {
+        self.connected
+    }
     fn automatic_input_count(&self) -> u64 {
         self.login_input_count
             .as_ref()

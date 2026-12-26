@@ -4,6 +4,7 @@
 mod dispatch;
 mod et;
 pub use dispatch::*;
+pub(crate) use et::prepare_et_with_secrets;
 pub use et::{PreparedEtConnect, SavedEtOpen, prepare_saved_et_open};
 
 use gpui::Context;
@@ -65,6 +66,7 @@ pub struct SavedSshEdit {
 }
 
 pub enum SavedSftpOpen {
+    Load(std::sync::Arc<Option<u64>>),
     Existing {
         title: String,
         primary: (String, Option<String>),
@@ -78,7 +80,6 @@ impl ConnectionFlowEntity {
         &mut self,
         id: &str,
         store: &ConnectionStore,
-        settings: &PersistedSettings,
         existing: impl Fn(&str) -> bool,
         i18n: &I18n,
     ) -> Result<Option<SavedSftpOpen>, String> {
@@ -96,8 +97,11 @@ impl ConnectionFlowEntity {
         {
             return Err(i18n.t("settings_view.ssh_login.unavailable"));
         }
-        if existing(id) {
-            let secondary_id = format!("{id}:secondary");
+        let secondary_id = format!("{id}:secondary");
+        if existing(id)
+            && (profile.transfer_mode != StandaloneSftpTransferMode::RemoteRemote
+                || existing(&secondary_id))
+        {
             let secondary = (profile.transfer_mode == StandaloneSftpTransferMode::RemoteRemote
                 && existing(&secondary_id))
             .then(|| {
@@ -115,12 +119,42 @@ impl ConnectionFlowEntity {
                 secondary,
             }));
         }
-        let secrets = store
-            .load_standalone_sftp_profile_runtime_secrets(id)
-            .map_err(|error| error.to_string())?;
-        let (config, intent) = self
+        if self
+            .sftp_opens
+            .get(id)
+            .and_then(std::sync::Weak::upgrade)
+            .is_some()
+        {
+            return Ok(None);
+        }
+        let ticket = std::sync::Arc::new(None);
+        self.sftp_opens.retain(|_, weak| weak.strong_count() > 0);
+        self.sftp_opens
+            .insert(id.to_owned(), std::sync::Arc::downgrade(&ticket));
+        Ok(Some(SavedSftpOpen::Load(ticket)))
+    }
+
+    pub fn finish_saved_sftp_open(
+        &mut self,
+        store: &ConnectionStore,
+        settings: &PersistedSettings,
+        id: &str,
+        ticket: std::sync::Arc<Option<u64>>,
+        secrets: oxideterm_connections::SavedStandaloneSftpProfileRuntimeSecrets,
+        i18n: &I18n,
+    ) -> Result<Option<SavedSftpOpen>, String> {
+        if !self.accepts_sftp_open(&ticket, Some(id)) {
+            return Ok(None);
+        }
+        let Some(profile) = store.get_standalone_sftp_profile(id) else {
+            return Ok(None);
+        };
+        let (config, mut intent) = self
             .prepare_standalone_sftp_launch(store, settings, profile, secrets, None, None)
             .ok_or_else(|| i18n.t("sftp.standalone.missing_credentials"))?;
+        if let crate::launch::SshConnectionIntent::StandaloneSftp { owner, .. } = &mut intent {
+            *owner = ticket;
+        }
         Ok(Some(SavedSftpOpen::Preflight((
             config,
             profile.name.clone(),
@@ -1278,6 +1312,24 @@ pub fn prepare_saved_mosh_open(
     reconnect_id: Option<String>,
     i18n: &I18n,
 ) -> SavedMoshOpen {
+    prepare_mosh_with_secrets(
+        store,
+        id,
+        attempt,
+        reconnect_id,
+        i18n,
+        store.load_mosh_profile_runtime_secrets(id),
+    )
+}
+
+pub(crate) fn prepare_mosh_with_secrets(
+    store: &ConnectionStore,
+    id: &str,
+    attempt: Option<String>,
+    reconnect_id: Option<String>,
+    i18n: &I18n,
+    load: anyhow::Result<oxideterm_connections::SavedMoshProfileRuntimeSecrets>,
+) -> SavedMoshOpen {
     use crate::NewConnectionField as Field;
     let Some(profile) = store.get_mosh_profile(id) else {
         return SavedMoshOpen::Missing;
@@ -1288,7 +1340,6 @@ pub fn prepare_saved_mosh_open(
     {
         return SavedMoshOpen::UnavailableCredential;
     }
-    let load = store.load_mosh_profile_runtime_secrets(id);
     let load_failed = load.is_err();
     match load
         .ok()
@@ -2602,6 +2653,9 @@ impl crate::entity::ConnectionFlowEntity {
         Some((
             primary,
             crate::launch::SshConnectionIntent::StandaloneSftp {
+                owner: std::sync::Arc::new(
+                    self.form.form.as_ref().map(|_| self.form.draft_generation),
+                ),
                 saved_profile_id: Some(profile.id.clone()),
                 initial_remote_path: profile.initial_remote_path.clone(),
                 pair_launch_token,
@@ -2611,7 +2665,7 @@ impl crate::entity::ConnectionFlowEntity {
 }
 
 pub enum SavedDesktopOpen {
-    Prompt(Box<NewConnectionForm>),
+    Prompt(Box<RemoteDesktopProfile>),
     Launch {
         profile: RemoteDesktopConnectionProfile,
         password: Option<SecretString>,
@@ -2640,11 +2694,7 @@ pub fn prepare_saved_desktop_open(
     ) {
         if saved.protocol == RemoteDesktopProtocol::Rdp && password.is_none() {
             // Imported and synced profiles may lack device-local credentials.
-            let mut form =
-                crate::form_state::form_from_remote_desktop_profile(&saved, String::new());
-            form.error = Some(i18n.t("modals.new_connection.remote_desktop_password_required"));
-            form.focused_field = crate::NewConnectionField::Password;
-            return Ok(Some(SavedDesktopOpen::Prompt(Box::new(form))));
+            return Ok(Some(SavedDesktopOpen::Prompt(Box::new(saved))));
         }
         oxideterm_session_adapter::rdp_socks_proxy_from_saved_policy(
             store,

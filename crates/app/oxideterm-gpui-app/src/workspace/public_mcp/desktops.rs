@@ -215,7 +215,6 @@ impl WorkspaceApp {
             }
         };
         let title = profile.label.clone();
-        let saved_profile_id = profile.id.clone();
         let tab_id = self.open_remote_desktop_tab_with_tunnel(
             profile,
             provider,
@@ -251,10 +250,6 @@ impl WorkspaceApp {
             title,
             observing_frames,
         );
-        let _ = self
-            .connection_store
-            .mark_remote_desktop_profile_used(&saved_profile_id);
-        self.queue_cloud_sync_dirty_refresh(cx);
         match self.live_sessions().public_mcp_desktop_projection(
             &request.client_ref,
             &desktop_ref,

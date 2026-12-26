@@ -104,7 +104,17 @@ impl StandaloneConnectionRegistry {
             records,
             surface_revision: 0,
             snapshot_path: Some(path),
+            writer: Default::default(),
+            write_runtime: None,
         }
+    }
+
+    pub fn use_background_writer(&mut self, runtime: tokio::runtime::Handle) {
+        self.write_runtime = Some(runtime);
+    }
+
+    pub fn flush(&self) {
+        self.writer.flush();
     }
 
     pub fn persist(&self) {
@@ -125,9 +135,47 @@ impl StandaloneConnectionRegistry {
                 launch: LaunchSnapshot::from_record(record),
             })
             .collect::<Vec<_>>();
+        let schedule = self
+            .writer
+            .pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .replace((path.clone(), snapshots))
+            .is_none();
+        if let Some(runtime) = &self.write_runtime {
+            if schedule {
+                let writer = self.writer.clone();
+                runtime.spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+                    let _ = tokio::task::spawn_blocking(move || writer.flush()).await;
+                });
+            }
+        } else {
+            self.flush();
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct SnapshotWriter {
+    pending: std::sync::Mutex<Option<(PathBuf, Vec<SessionSnapshot>)>>,
+    serial: std::sync::Mutex<()>,
+}
+
+impl SnapshotWriter {
+    fn flush(&self) {
+        let _serial = self.serial.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((path, snapshots)) = self
+            .pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        else {
+            return;
+        };
         let result = serde_json::to_vec_pretty(&snapshots)
             .map_err(std::io::Error::other)
-            .and_then(|bytes| oxideterm_atomic_file::durable_write(path, &bytes));
+            .and_then(|bytes| oxideterm_atomic_file::durable_write(&path, &bytes));
         if let Err(error) = result {
             tracing::warn!(
                 path = %path.display(),
@@ -136,7 +184,9 @@ impl StandaloneConnectionRegistry {
             );
         }
     }
+}
 
+impl StandaloneConnectionRegistry {
     pub fn connection_id_for_attempt(&self, attempt: &str) -> Option<String> {
         self.records
             .iter()

@@ -42,6 +42,13 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<TabId> {
+        let epoch = self.app_lock.lock_enter_gen;
+        if connection_attempt_id
+            .as_ref()
+            .is_some_and(|id| !self.standalone_connections.is_connecting_attempt(id))
+        {
+            return None;
+        }
         let Some(provider) = self.remote_desktop_provider(profile.protocol, cx) else {
             if let Some(attempt) = connection_attempt_id.as_deref() {
                 self.standalone_connections.mark_attempt_error(attempt);
@@ -63,6 +70,12 @@ impl WorkspaceApp {
                 let failure = result.err();
                 let _ = cx.update_window(window_handle, move |_, window, cx| {
                     let _ = workspace.update(cx, |workspace, cx| {
+                        if !workspace.accepts_launch(epoch, cx) {
+                            if let Some(id) = connection_attempt_id.as_deref() {
+                                workspace.standalone_connections.cancel_attempt(id);
+                            }
+                            return;
+                        }
                         if let Some(failure) = failure {
                             let message = oxideterm_terminal::pre_connect_failure_message(
                                 Some(&i18n),
@@ -155,6 +168,12 @@ impl WorkspaceApp {
                     profile.transport_endpoint = Some(transport_endpoint);
                     let _ = cx.update_window(window_handle, move |_, window, cx| {
                         let _ = workspace.update(cx, |workspace, cx| {
+                            if !workspace.accepts_launch(epoch, cx) {
+                                if let Some(id) = connection_attempt_id.as_deref() {
+                                    workspace.standalone_connections.cancel_attempt(id);
+                                }
+                                return;
+                            }
                             if connection_attempt_id.as_deref().is_some_and(|attempt_id| {
                                 !workspace
                                     .standalone_connections
@@ -431,6 +450,10 @@ impl WorkspaceApp {
             )
         });
         let plugins = self.plugin_entity.downgrade();
+        let mut usage = self
+            .connection_store
+            .get_remote_desktop_profile(&profile.id)
+            .map(|p| p.id.clone());
         let session = RemoteDesktopSessionEntity::open(
             tab_id,
             profile,
@@ -467,11 +490,25 @@ impl WorkspaceApp {
         });
         Self::mount_remote_desktop_panel(&session, &self.remote_desktop, cx);
         let mut previous_status = session.read(cx).active_session_status();
-        let sidebar_observation = cx.observe(&session, move |_, session, cx| {
+        if previous_status == oxideterm_remote_desktop::RemoteDesktopSessionStatus::Connected
+            && let Some(id) = usage.take()
+        {
+            self.record_profile_usage(oxideterm_connections::UsageKind::Desktop, id, cx);
+        }
+        let sidebar_observation = cx.observe(&session, move |workspace, session, cx| {
             // Only liveness is shown outside the desktop tab.
             let status = session.read(cx).active_session_status();
             if status != previous_status {
                 previous_status = status;
+                if status == oxideterm_remote_desktop::RemoteDesktopSessionStatus::Connected
+                    && let Some(id) = usage.take()
+                {
+                    workspace.record_profile_usage(
+                        oxideterm_connections::UsageKind::Desktop,
+                        id,
+                        cx,
+                    );
+                }
                 cx.notify();
             }
         });

@@ -70,11 +70,13 @@ pub enum SshConnectionIntent {
     Mosh(MoshConnectionOptions),
     Et(EtConnectionOptions),
     StandaloneSftp {
+        owner: Arc<Option<u64>>,
         saved_profile_id: Option<String>,
         initial_remote_path: Option<String>,
         pair_launch_token: Option<String>,
     },
     StandaloneSftpSecondary {
+        owner: Arc<Option<u64>>,
         pair_launch_token: String,
     },
 }
@@ -105,6 +107,7 @@ impl SshConnectionIntent {
             }
             | Self::StandaloneSftpSecondary {
                 pair_launch_token: token,
+                ..
             } => Some(token),
             _ => None,
         }
@@ -326,6 +329,8 @@ pub enum SshConnectionWorkerResult {
         result: StdResult<(), String>,
     },
     StandaloneSftpConnected {
+        owner: Arc<Option<u64>>,
+        registry: oxideterm_ssh::SshConnectionRegistry,
         endpoint_id: String,
         saved_profile_id: Option<String>,
         title: String,
@@ -334,6 +339,8 @@ pub enum SshConnectionWorkerResult {
         result: StdResult<oxideterm_ssh::SshConnectionHandle, String>,
     },
     StandaloneSftpPairConnected {
+        owner: Arc<Option<u64>>,
+        registry: oxideterm_ssh::SshConnectionRegistry,
         saved_profile_id: String,
         title: String,
         primary_endpoint_id: String,
