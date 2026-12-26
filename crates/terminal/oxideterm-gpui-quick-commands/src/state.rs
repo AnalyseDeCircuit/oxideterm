@@ -1,3 +1,4 @@
+pub(crate) use crate::lists::CommandRow;
 pub(crate) use oxideterm_quick_commands::{
     QUICK_COMMANDS_SCHEMA_VERSION, QuickCommand, QuickCommandAvailability, QuickCommandCategory,
     QuickCommandCategoryDraft, QuickCommandConfirmationPolicy, QuickCommandIcon,
@@ -104,6 +105,7 @@ pub struct QuickCommandExecutionDraft {
     // Runtime substitutions may contain credentials, so dialog ownership is
     // also the zeroization boundary for every entered value.
     pub parameter_values: Vec<Zeroizing<String>>,
+    return_to_manager: bool,
 }
 
 #[derive(Clone)]
@@ -125,8 +127,8 @@ pub(crate) fn quick_command_icon_source_id(icon: QuickCommandIcon) -> &'static s
 #[derive(Clone)]
 pub struct QuickCommandsState {
     pub(crate) settings_path: PathBuf,
-    pub categories: Vec<QuickCommandCategory>,
-    pub commands: Vec<QuickCommand>,
+    pub(crate) data: Arc<QuickCommandsSnapshot>,
+    pub(crate) lists: RefCell<crate::lists::CommandLists>,
     pub active_category: String,
     pub query: String,
     pub focused_input: Option<QuickCommandInput>,
@@ -139,25 +141,41 @@ pub struct QuickCommandsState {
     pub last_persist_error: Option<String>,
 }
 
+// All mutations publish a replacement snapshot and invalidate derived lists together.
+impl std::ops::Deref for QuickCommandsState {
+    type Target = QuickCommandsSnapshot;
+    fn deref(&self) -> &Self::Target {
+        &self.data
+    }
+}
+
 impl QuickCommandsState {
     // Exclude drafts, focused fields and terminal selection; none participate in availability.
     pub fn palette_revision(&self, target: Option<&QuickCommandTargetContext>) -> u64 {
-        let mut h = DefaultHasher::new();
-        for c in &self.categories {
-            (&c.id, &c.name, c.icon).hash(&mut h);
-        }
-        for c in &self.commands {
-            (
-                &c.id,
-                &c.name,
-                &c.category,
-                &c.description,
-                &c.command,
-                c.send_enter,
-                &c.availability,
-            )
-                .hash(&mut h);
-        }
+        let mut h = self
+            .lists
+            .borrow()
+            .palette
+            .get_or_init(|| {
+                let mut h = DefaultHasher::new();
+                for c in &self.categories {
+                    (&c.id, &c.name, c.icon).hash(&mut h);
+                }
+                for c in &self.commands {
+                    (
+                        &c.id,
+                        &c.name,
+                        &c.category,
+                        &c.description,
+                        &c.command,
+                        c.send_enter,
+                        &c.availability,
+                    )
+                        .hash(&mut h);
+                }
+                h
+            })
+            .clone();
         target
             .map(|t| {
                 (
@@ -182,7 +200,7 @@ pub struct TerminalQuickCommandsState {
     pub(crate) manager_open: bool,
     pub(crate) pinned: bool,
     pub panel: QuickCommandsPanelState,
-    pub pending_execution: Option<QuickCommandExecutionDraft>,
+    pub pending_execution: Option<Arc<QuickCommandExecutionDraft>>,
     pub(crate) pending_category_delete: Option<QuickCommandCategoryDeletePrompt>,
     pub(crate) list_state: ListState,
     pub(crate) list_cache: RefCell<VirtualListSignatureCache>,
@@ -323,7 +341,7 @@ pub enum QuickCommandKeyDirection {
 }
 
 fn quick_command_highlighted_index(
-    visible_commands: &[QuickCommand],
+    visible_commands: &[CommandRow],
     highlighted_command: Option<&str>,
 ) -> Option<usize> {
     highlighted_command.and_then(|id| {
@@ -333,33 +351,7 @@ fn quick_command_highlighted_index(
     })
 }
 
-fn quick_command_keyboard_highlight(
-    visible_commands: &[QuickCommand],
-    highlighted_command: Option<&str>,
-    direction: QuickCommandKeyDirection,
-) -> Option<String> {
-    if visible_commands.is_empty() {
-        return None;
-    }
-    let current = quick_command_highlighted_index(visible_commands, highlighted_command);
-    let next = match direction {
-        QuickCommandKeyDirection::Next => current
-            .map(|index| (index + 1).min(visible_commands.len() - 1))
-            .unwrap_or(0),
-        QuickCommandKeyDirection::Previous => current
-            .map(|index| index.saturating_sub(1))
-            .unwrap_or(visible_commands.len() - 1),
-    };
-    Some(visible_commands[next].id.clone())
-}
-
-fn quick_command_highlight_at(visible_commands: &[QuickCommand], index: usize) -> Option<String> {
-    visible_commands
-        .get(index.min(visible_commands.len().saturating_sub(1)))
-        .map(|command| command.id.clone())
-}
-
-fn quick_command_row_signature(command: &QuickCommand) -> u64 {
+pub(crate) fn quick_command_row_signature(command: &QuickCommand) -> u64 {
     let mut hasher = DefaultHasher::new();
     // The command id is the row key; text fields and edit timestamps affect
     // visible row content, so include them when syncing GPUI ListState.
@@ -371,6 +363,7 @@ fn quick_command_row_signature(command: &QuickCommand) -> u64 {
     command.parameters.hash(&mut hasher);
     command.availability.hash(&mut hasher);
     command.confirmation.hash(&mut hasher);
+    command.send_enter.hash(&mut hasher);
     command.sort_order.hash(&mut hasher);
     command.updated_at.hash(&mut hasher);
     hasher.finish()
@@ -378,64 +371,24 @@ fn quick_command_row_signature(command: &QuickCommand) -> u64 {
 
 #[derive(Clone)]
 pub(crate) struct QuickCommandsRenderSnapshot {
-    pub(crate) categories: Vec<QuickCommandCategory>,
-    pub(crate) category_counts: HashMap<String, usize>,
+    pub(crate) data: Arc<QuickCommandsSnapshot>,
+    pub(crate) category_counts: Arc<HashMap<String, usize>>,
     pub(crate) active_category: String,
     pub(crate) query: String,
     pub(crate) focused_input: Option<QuickCommandInput>,
     pub(crate) highlighted_command: Option<String>,
     pub(crate) command_editor: Option<QuickCommandEditorDraft>,
     pub(crate) category_editor: Option<QuickCommandCategoryDraft>,
-    pub(crate) pending_execution: Option<QuickCommandExecutionDraft>,
+    pub(crate) pending_execution: Option<Arc<QuickCommandExecutionDraft>>,
     pub(crate) pending_category_delete: Option<QuickCommandCategoryDeletePrompt>,
     pub(crate) last_persist_error: Option<String>,
-    pub(crate) visible_commands: Arc<Vec<QuickCommand>>,
+    pub(crate) visible_commands: Arc<Vec<CommandRow>>,
     pub(crate) pinned: bool,
     pub(crate) managing: bool,
     pub(crate) list_state: gpui::ListState,
 }
 
 impl TerminalQuickCommandsState {
-    pub(crate) fn visible_commands_for_targets(
-        &self,
-        target: Option<&QuickCommandTargetContext>,
-    ) -> Vec<QuickCommand> {
-        self.store.visible_commands_for_targets(target)
-    }
-
-    pub fn quick_bar_snapshot(
-        &self,
-        target: Option<&QuickCommandTargetContext>,
-        category_id: Option<&str>,
-    ) -> (Vec<QuickCommandCategory>, Vec<QuickCommand>) {
-        // QuickBar is a read-only projection of the existing persisted store.
-        // Preserve category and command order instead of creating a second model.
-        let category_id =
-            category_id.filter(|id| self.store.categories.iter().any(|c| c.id == *id));
-        (
-            self.store.categories.clone(),
-            self.store
-                .commands
-                .iter()
-                .filter(|command| {
-                    category_id.is_none_or(|id| command.category == id)
-                        && target.map_or_else(
-                            || {
-                                command.availability.protocols.is_empty()
-                                    && command.availability.host_patterns.is_empty()
-                            },
-                            |target| {
-                                oxideterm_quick_commands::quick_command_available_for_target(
-                                    command, target,
-                                )
-                            },
-                        )
-                })
-                .cloned()
-                .collect(),
-        )
-    }
-
     pub fn is_open(&self) -> bool {
         self.open
     }
@@ -460,7 +413,7 @@ impl TerminalQuickCommandsState {
         self.open = false;
         self.panel.finish_resize();
         self.pinned = false;
-        self.pending_execution = None;
+        self.restore_manager();
         self.store.focused_input = None;
         self.store.highlighted_command = None;
         changed
@@ -481,8 +434,8 @@ impl TerminalQuickCommandsState {
     pub fn finish_execution(&mut self) {
         // Confirmation text may contain shell parameters, so dropping the
         // zeroizing owner is part of every completion path.
-        self.pending_execution = None;
-        self.open = self.pinned;
+        self.restore_manager();
+        self.open = self.pinned && !self.manager_open;
         self.store.focused_input = None;
         if !self.open {
             self.panel.finish_resize();
@@ -505,17 +458,38 @@ impl TerminalQuickCommandsState {
             .iter()
             .map(|parameter| Zeroizing::new(parameter.default_value.clone().unwrap_or_default()))
             .collect();
-        self.pending_execution = Some(QuickCommandExecutionDraft {
+        let return_to_manager = std::mem::take(&mut self.manager_open)
+            || self
+                .pending_execution
+                .as_ref()
+                .is_some_and(|run| run.return_to_manager);
+        self.pending_execution = Some(Arc::new(QuickCommandExecutionDraft {
             command,
             targets,
             parameter_values,
-        });
+            return_to_manager,
+        }));
         self.open = true;
     }
 
+    fn restore_manager(&mut self) {
+        if self
+            .pending_execution
+            .take()
+            .is_some_and(|run| run.return_to_manager)
+        {
+            self.manager_open = true;
+            self.open = false;
+        }
+    }
+
     pub(crate) fn cancel_execution(&mut self) -> bool {
+        if self.pending_execution.is_none() {
+            return false;
+        }
         self.store.focused_input = None;
-        self.pending_execution.take().is_some()
+        self.restore_manager();
+        true
     }
 
     pub(crate) fn prepare_insertion(&mut self, command: String, keep_open: bool) -> String {
@@ -605,13 +579,17 @@ impl TerminalQuickCommandsState {
         let Some(prompt) = self.pending_category_delete.take() else {
             return false;
         };
+        if !self.store.delete_category(&prompt.id) {
+            return false;
+        }
         self.store.highlighted_command = None;
-        self.store.delete_category(&prompt.id)
+        true
     }
 
     pub fn delete_command(&mut self, command_id: &str) {
-        self.store.delete_command(command_id);
-        self.store.highlighted_command = None;
+        if self.store.delete_command(command_id) {
+            self.store.highlighted_command = None;
+        }
     }
 
     pub(crate) fn set_highlighted_command(&mut self, command_id: String) -> bool {
@@ -737,7 +715,7 @@ impl TerminalQuickCommandsState {
                 .map(|parameter| &mut parameter.label),
             QuickCommandInput::ParameterDefault(index) => {
                 if let Some(execution) = self.pending_execution.as_mut() {
-                    execution
+                    Arc::make_mut(execution)
                         .parameter_values
                         .get_mut(index)
                         .map(|value| &mut **value)
@@ -808,63 +786,57 @@ impl TerminalQuickCommandsState {
         target: Option<&QuickCommandTargetContext>,
         direction: QuickCommandKeyDirection,
     ) {
-        let visible_commands = self.visible_commands_for_targets(target);
-        self.store.highlighted_command = quick_command_keyboard_highlight(
-            &visible_commands,
-            self.store.highlighted_command.as_deref(),
-            direction,
-        );
-        if let Some(index) = quick_command_highlighted_index(
-            &visible_commands,
-            self.store.highlighted_command.as_deref(),
-        ) {
+        let rows = self.visible_rows(target);
+        let current =
+            quick_command_highlighted_index(&rows, self.store.highlighted_command.as_deref());
+        let last = rows.len().saturating_sub(1);
+        let index = match direction {
+            QuickCommandKeyDirection::Next => current.map_or(0, |i| (i + 1).min(last)),
+            QuickCommandKeyDirection::Previous => current.map_or(last, |i| i.saturating_sub(1)),
+        };
+        self.highlight_at(&rows, index);
+    }
+
+    fn highlight_at(&mut self, rows: &[CommandRow], index: usize) {
+        self.store.highlighted_command = rows.get(index).map(|row| row.id.clone());
+        if self.store.highlighted_command.is_some() {
             self.list_state.scroll_to_reveal_item(index);
         }
     }
 
     pub fn highlight_edge(&mut self, target: Option<&QuickCommandTargetContext>, end: bool) {
-        let visible_commands = self.visible_commands_for_targets(target);
-        self.store.highlighted_command = if end {
-            visible_commands.last().map(|command| command.id.clone())
-        } else {
-            quick_command_highlight_at(&visible_commands, 0)
+        let rows = self.visible_rows(target);
+        self.highlight_at(&rows, if end { rows.len().saturating_sub(1) } else { 0 });
+    }
+
+    fn highlighted_row(&self, target: Option<&QuickCommandTargetContext>) -> Option<CommandRow> {
+        let rows = self.visible_rows(target);
+        let index = match self.store.highlighted_command.as_deref() {
+            Some(id) => quick_command_highlighted_index(&rows, Some(id))?,
+            None => 0,
         };
-        if let Some(index) = quick_command_highlighted_index(
-            &visible_commands,
-            self.store.highlighted_command.as_deref(),
-        ) {
-            self.list_state.scroll_to_reveal_item(index);
-        }
+        rows.get(index).cloned()
     }
 
     pub fn highlighted_command(
         &self,
         target: Option<&QuickCommandTargetContext>,
     ) -> Option<QuickCommand> {
-        let visible_commands = self.visible_commands_for_targets(target);
-        let selected_index = quick_command_highlighted_index(
-            &visible_commands,
-            self.store.highlighted_command.as_deref(),
-        )
-        .unwrap_or(0);
-        visible_commands.get(selected_index).cloned()
+        self.highlighted_row(target).map(|row| (*row).clone())
     }
 
     pub fn prepare_highlighted_insertion(
         &mut self,
         target: Option<&QuickCommandTargetContext>,
     ) -> Option<String> {
-        let visible_commands = self.visible_commands_for_targets(target);
-        let selected_index = quick_command_highlighted_index(
-            &visible_commands,
-            self.store.highlighted_command.as_deref(),
-        )
-        .unwrap_or(0);
-        let command = visible_commands.get(selected_index)?.command.clone();
+        let command = self.highlighted_row(target)?.command.clone();
         Some(self.prepare_insertion(command, self.pinned))
     }
 
     pub fn cycle_editor_focus(&mut self, input: QuickCommandInput, forward: bool) -> bool {
+        if self.pending_execution.is_some() {
+            return false;
+        }
         let mut fields = Vec::new();
         if self.store.category_editor.is_some() {
             fields.push(QuickCommandInput::CategoryName);
@@ -1104,7 +1076,7 @@ impl TerminalQuickCommandsState {
         if let Some(value_slot) = self
             .pending_execution
             .as_mut()
-            .and_then(|execution| execution.parameter_values.get_mut(index))
+            .and_then(|execution| Arc::make_mut(execution).parameter_values.get_mut(index))
         {
             *value_slot = Zeroizing::new(value);
         }
@@ -1160,23 +1132,7 @@ impl TerminalQuickCommandsState {
         true
     }
 
-    pub(crate) fn render_snapshot(
-        &self,
-        target: Option<&QuickCommandTargetContext>,
-    ) -> QuickCommandsRenderSnapshot {
-        let visible_commands = Arc::new(if self.manager_open {
-            self.store.visible_commands_for_management()
-        } else {
-            self.visible_commands_for_targets(target)
-        });
-        let mut category_counts = HashMap::new();
-        for command in &self.store.commands {
-            *category_counts.entry(command.category.clone()).or_insert(0) += 1;
-        }
-        let signatures = visible_commands
-            .iter()
-            .map(quick_command_row_signature)
-            .collect::<Vec<_>>();
+    pub(crate) fn sync_rows(&self, signatures: &[u64]) {
         // Separate list scope and row estimate between the compact launcher and
         // the 3-line management modal so switching modes or categories resets scroll cleanly.
         let (list_scope, estimated_height) = if self.manager_open {
@@ -1202,18 +1158,43 @@ impl TerminalQuickCommandsState {
             &self.list_state,
             &mut self.list_cache.borrow_mut(),
             &list_scope,
-            &signatures,
+            signatures,
             list_spec,
         );
+    }
+
+    pub(crate) fn render_snapshot(
+        &self,
+        target: Option<&QuickCommandTargetContext>,
+    ) -> QuickCommandsRenderSnapshot {
+        let executing = self.pending_execution.is_some();
+        let visible_commands = if executing {
+            Arc::default()
+        } else {
+            self.visible_rows(target)
+        };
+        let category_counts = if executing {
+            Arc::default()
+        } else {
+            self.store.lists.borrow_mut().counts(&self.store.data)
+        };
         QuickCommandsRenderSnapshot {
-            categories: self.store.categories.clone(),
+            data: self.store.data.clone(),
             category_counts,
             active_category: self.store.active_category.clone(),
             query: self.store.query.clone(),
             focused_input: self.store.focused_input,
             highlighted_command: self.store.highlighted_command.clone(),
-            command_editor: self.store.command_editor.clone(),
-            category_editor: self.store.category_editor.clone(),
+            command_editor: if executing {
+                None
+            } else {
+                self.store.command_editor.clone()
+            },
+            category_editor: if executing {
+                None
+            } else {
+                self.store.category_editor.clone()
+            },
             pending_execution: self.pending_execution.clone(),
             pending_category_delete: self.pending_category_delete.clone(),
             last_persist_error: self.store.last_persist_error.clone(),

@@ -9,46 +9,68 @@ use crate::state::{
 use oxideterm_quick_commands::{
     QuickCommandDraft, delete_quick_command, delete_quick_command_category,
     ensure_active_quick_command_category, new_quick_command_id, upsert_quick_command,
-    upsert_quick_command_category, visible_quick_commands, visible_quick_commands_for_management,
+    upsert_quick_command_category,
 };
 
 impl QuickCommandsState {
     pub fn load(settings_path: &Path) -> Self {
+        let (snapshot, last_persist_error) =
+            match oxideterm_quick_commands::load_snapshot(settings_path) {
+                Ok(snapshot) => (snapshot, None),
+                Err(error) => (
+                    QuickCommandsSnapshot {
+                        version: QUICK_COMMANDS_SCHEMA_VERSION,
+                        categories: default_quick_command_categories(),
+                        commands: default_quick_commands(),
+                        updated_at: now_ms(),
+                    },
+                    Some(error),
+                ),
+            };
         let mut state = Self {
             settings_path: settings_path.to_path_buf(),
-            categories: default_quick_command_categories(),
-            commands: default_quick_commands(),
+            data: snapshot.into(),
+            lists: Default::default(),
             active_category: "system".to_string(),
             query: String::new(),
             focused_input: None,
             highlighted_command: None,
             command_editor: None,
             category_editor: None,
-            last_persist_error: None,
+            last_persist_error,
         };
-
-        match oxideterm_quick_commands::load_snapshot(settings_path) {
-            Ok(snapshot) => {
-                state.categories = snapshot.categories;
-                state.commands = snapshot.commands;
-                state.ensure_active_category();
-            }
-            Err(error) => {
-                state.last_persist_error = Some(error);
-            }
-        }
+        state.ensure_active_category();
         state
     }
 
-    pub(super) fn visible_commands_for_targets(
-        &self,
-        target: Option<&oxideterm_quick_commands::QuickCommandTargetContext>,
-    ) -> Vec<QuickCommand> {
-        visible_quick_commands(&self.commands, &self.active_category, &self.query, target)
+    fn publish(&mut self, snapshot: QuickCommandsSnapshot) {
+        self.data = snapshot.into();
+        self.lists = Default::default();
+        self.ensure_active_category();
+        self.highlighted_command = self
+            .highlighted_command
+            .take()
+            .filter(|id| self.commands.iter().any(|command| command.id == *id));
+        self.last_persist_error = None;
     }
 
-    pub(super) fn visible_commands_for_management(&self) -> Vec<QuickCommand> {
-        visible_quick_commands_for_management(&self.commands, &self.active_category, &self.query)
+    pub fn set_demo_commands(&mut self, commands: Vec<QuickCommand>) {
+        let data = std::sync::Arc::make_mut(&mut self.data);
+        data.commands = commands;
+        self.lists = Default::default();
+    }
+
+    fn commit(&mut self, snapshot: QuickCommandsSnapshot) -> bool {
+        match oxideterm_quick_commands::store::save_candidate(&self.settings_path, snapshot) {
+            Ok(saved) => {
+                self.publish(saved);
+                true
+            }
+            Err(error) => {
+                self.last_persist_error = Some(error);
+                false
+            }
+        }
     }
 
     pub fn upsert_command(&mut self, draft: QuickCommandDraft) {
@@ -57,20 +79,12 @@ impl QuickCommandsState {
         if !upsert_quick_command(&mut commands, &self.categories, draft, updated_at) {
             return;
         }
-        // Plugin-originated candidates become visible only after full snapshot validation succeeds.
-        let snapshot = QuickCommandsSnapshot {
+        self.commit(QuickCommandsSnapshot {
             version: QUICK_COMMANDS_SCHEMA_VERSION,
             categories: self.categories.clone(),
-            commands: commands.clone(),
+            commands,
             updated_at,
-        };
-        match oxideterm_quick_commands::save_snapshot(&self.settings_path, &snapshot) {
-            Ok(()) => {
-                self.commands = commands;
-                self.last_persist_error = None;
-            }
-            Err(error) => self.last_persist_error = Some(error),
-        }
+        });
     }
 
     pub(crate) fn upsert_editor_command(&mut self, draft: QuickCommandEditorDraft) -> bool {
@@ -134,29 +148,22 @@ impl QuickCommandsState {
         } else {
             commands.push(command);
         }
-        let snapshot = QuickCommandsSnapshot {
+        self.commit(QuickCommandsSnapshot {
             version: QUICK_COMMANDS_SCHEMA_VERSION,
             categories: self.categories.clone(),
-            commands: commands.clone(),
+            commands,
             updated_at,
-        };
-        match oxideterm_quick_commands::save_snapshot(&self.settings_path, &snapshot) {
-            Ok(()) => {
-                self.commands = commands;
-                self.last_persist_error = None;
-                true
-            }
-            Err(error) => {
-                self.last_persist_error = Some(error);
-                false
-            }
-        }
+        })
     }
 
-    pub fn delete_command(&mut self, id: &str) {
-        if delete_quick_command(&mut self.commands, id) {
-            self.persist();
+    pub fn delete_command(&mut self, id: &str) -> bool {
+        if !self.commands.iter().any(|command| command.id == id) {
+            return false;
         }
+        let mut candidate = (*self.data).clone();
+        delete_quick_command(&mut candidate.commands, id);
+        candidate.updated_at = now_ms();
+        self.commit(candidate)
     }
 
     pub fn move_command(&mut self, id: &str, offset: isize) -> bool {
@@ -199,49 +206,38 @@ impl QuickCommandsState {
             commands[index].updated_at = updated_at;
         }
         commands.sort_by_key(|command| command.sort_order);
-        let snapshot = QuickCommandsSnapshot {
+        if !self.commit(QuickCommandsSnapshot {
             version: QUICK_COMMANDS_SCHEMA_VERSION,
             categories: self.categories.clone(),
-            commands: commands.clone(),
+            commands,
             updated_at,
-        };
-        match oxideterm_quick_commands::save_snapshot(&self.settings_path, &snapshot) {
-            Ok(()) => {
-                self.commands = commands;
-                if let Some(editor) = self.command_editor.as_mut()
-                    && let Some(editor_id) = editor.id.as_deref()
-                    && let Some(command) =
-                        self.commands.iter().find(|command| command.id == editor_id)
-                {
-                    editor.sort_order = command.sort_order;
-                }
-                self.last_persist_error = None;
-                true
-            }
-            Err(error) => {
-                self.last_persist_error = Some(error);
-                false
-            }
+        }) {
+            return false;
         }
+        if let Some(editor) = self.command_editor.as_mut()
+            && let Some(editor_id) = editor.id.as_deref()
+            && let Some(command) = self
+                .data
+                .commands
+                .iter()
+                .find(|command| command.id == editor_id)
+        {
+            editor.sort_order = command.sort_order;
+        }
+        true
     }
 
     pub(super) fn upsert_category(&mut self, draft: QuickCommandCategoryDraft) -> String {
         let mut categories = self.categories.clone();
         let active_category =
             upsert_quick_command_category(&mut categories, draft, &self.active_category);
-        let snapshot = QuickCommandsSnapshot {
+        if self.commit(QuickCommandsSnapshot {
             version: QUICK_COMMANDS_SCHEMA_VERSION,
             categories,
             commands: self.commands.clone(),
             updated_at: now_ms(),
-        };
-        match oxideterm_quick_commands::save_snapshot(&self.settings_path, &snapshot) {
-            Ok(()) => {
-                self.categories = snapshot.categories;
-                self.active_category = active_category;
-                self.last_persist_error = None;
-            }
-            Err(error) => self.last_persist_error = Some(error),
+        }) {
+            self.active_category = active_category;
         }
         self.active_category.clone()
     }
@@ -252,25 +248,12 @@ impl QuickCommandsState {
         if !delete_quick_command_category(&mut categories, &mut commands, id) {
             return false;
         }
-        let snapshot = QuickCommandsSnapshot {
+        self.commit(QuickCommandsSnapshot {
             version: QUICK_COMMANDS_SCHEMA_VERSION,
             categories,
             commands,
             updated_at: now_ms(),
-        };
-        match oxideterm_quick_commands::save_snapshot(&self.settings_path, &snapshot) {
-            Ok(()) => {
-                self.categories = snapshot.categories;
-                self.commands = snapshot.commands;
-                self.ensure_active_category();
-                self.last_persist_error = None;
-                true
-            }
-            Err(error) => {
-                self.last_persist_error = Some(error);
-                false
-            }
-        }
+        })
     }
 
     pub(super) fn move_category(&mut self, source_id: &str, target_id: &str) -> bool {
@@ -297,23 +280,12 @@ impl QuickCommandsState {
         for (index, category) in categories.iter_mut().enumerate() {
             category.sort_order = index as i64;
         }
-        let snapshot = QuickCommandsSnapshot {
+        self.commit(QuickCommandsSnapshot {
             version: QUICK_COMMANDS_SCHEMA_VERSION,
             categories,
             commands: self.commands.clone(),
             updated_at: now_ms(),
-        };
-        match oxideterm_quick_commands::save_snapshot(&self.settings_path, &snapshot) {
-            Ok(()) => {
-                self.categories = snapshot.categories;
-                self.last_persist_error = None;
-                true
-            }
-            Err(error) => {
-                self.last_persist_error = Some(error);
-                false
-            }
-        }
+        })
     }
 
     pub fn export_snapshot_json(&self) -> Result<String, String> {
@@ -325,50 +297,26 @@ impl QuickCommandsState {
         snapshot_json: &str,
         strategy: QuickCommandImportStrategy,
     ) -> QuickCommandImportResult {
-        let result = oxideterm_quick_commands::apply_snapshot_json(
+        let (result, saved) = oxideterm_quick_commands::store::import_snapshot(
             &self.settings_path,
             snapshot_json,
             strategy,
         );
-        if result.errors.is_empty() {
-            self.reload_from_store();
+        if let Some(snapshot) = saved {
+            self.publish(snapshot);
         }
         result
     }
 
     pub fn reload_from_store(&mut self) {
         match oxideterm_quick_commands::load_snapshot(&self.settings_path) {
-            Ok(snapshot) => {
-                self.categories = snapshot.categories;
-                self.commands = snapshot.commands;
-                self.ensure_active_category();
-                self.highlighted_command = self
-                    .highlighted_command
-                    .take()
-                    .filter(|id| self.commands.iter().any(|command| command.id == *id));
-                self.last_persist_error = None;
-            }
+            Ok(snapshot) => self.publish(snapshot),
             Err(error) => self.last_persist_error = Some(error),
         }
     }
 
-    fn snapshot(&self) -> QuickCommandsSnapshot {
-        QuickCommandsSnapshot {
-            version: QUICK_COMMANDS_SCHEMA_VERSION,
-            categories: self.categories.clone(),
-            commands: self.commands.clone(),
-            updated_at: now_ms(),
-        }
-    }
-
-    fn persist(&mut self) {
-        let snapshot = self.snapshot();
-        self.last_persist_error =
-            oxideterm_quick_commands::save_snapshot(&self.settings_path, &snapshot).err();
-    }
-
     fn ensure_active_category(&mut self) {
-        ensure_active_quick_command_category(&self.categories, &mut self.active_category);
+        ensure_active_quick_command_category(&self.data.categories, &mut self.active_category);
     }
 }
 
@@ -623,6 +571,9 @@ mod quick_command_tests {
         state.settings_path = directory.path().join("blocked/settings.json");
         assert!(!state.move_category("custom", "system"));
         assert!(!state.delete_category("docker"));
+        let removed = state.commands[0].id.clone();
+        assert!(!state.delete_command(&removed));
+        assert!(state.last_persist_error.is_some());
         assert_eq!(state.categories, categories);
         assert!(state.commands == commands);
         assert_eq!(state.active_category, "docker");

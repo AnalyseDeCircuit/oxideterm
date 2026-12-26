@@ -16,11 +16,11 @@ mod v1;
 
 pub use editing::{
     FALLBACK_QUICK_COMMAND_CATEGORY_ID, QuickCommandCategoryDraft, QuickCommandDraft,
-    delete_quick_command, delete_quick_command_category, ensure_active_quick_command_category,
-    match_quick_command_host_pattern, match_quick_command_host_patterns,
-    quick_command_available_for_target, quick_command_category_draft_can_save,
-    quick_command_draft_can_save, upsert_quick_command, upsert_quick_command_category,
-    visible_quick_commands, visible_quick_commands_for_management,
+    QuickCommandMatcher, delete_quick_command, delete_quick_command_category,
+    ensure_active_quick_command_category, match_quick_command_host_pattern,
+    match_quick_command_host_patterns, quick_command_available_for_target,
+    quick_command_category_draft_can_save, quick_command_draft_can_save, upsert_quick_command,
+    upsert_quick_command_category, visible_quick_commands, visible_quick_commands_for_management,
 };
 pub use model::{
     QUICK_COMMANDS_SCHEMA_VERSION, QuickCommand, QuickCommandAvailability, QuickCommandCategory,
@@ -39,8 +39,9 @@ pub use store::{
 pub use template::{
     MAX_QUICK_COMMAND_ARGUMENT_NAME_BYTES, MAX_QUICK_COMMAND_ARGUMENT_VALUE_BYTES,
     MAX_QUICK_COMMAND_ARGUMENTS, MAX_QUICK_COMMAND_EXPANDED_BYTES, PreparedQuickCommand,
-    PreparedQuickCommandTarget, QuickCommandContextValues, QuickCommandTargetContext,
-    QuickCommandTemplateError, prepare_quick_command, quick_command_can_run_non_interactively,
+    PreparedQuickCommandTarget, QuickCommandContextNeeds, QuickCommandContextValues,
+    QuickCommandTargetContext, QuickCommandTemplateError, prepare_quick_command,
+    prepare_quick_command_draft, quick_command_can_run_non_interactively,
     quick_command_has_runtime_substitutions, quick_command_target_match_fields,
     validate_quick_command_template,
 };

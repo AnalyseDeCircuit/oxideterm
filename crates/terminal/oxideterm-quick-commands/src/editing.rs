@@ -52,18 +52,11 @@ pub fn visible_quick_commands(
     target: Option<&QuickCommandTargetContext>,
 ) -> Vec<QuickCommand> {
     let normalized_query = query.trim().to_lowercase();
+    let matcher = QuickCommandMatcher::new(target);
     commands
         .iter()
         .filter(|command| command.category == active_category)
-        .filter(|command| {
-            target.map_or_else(
-                || {
-                    command.availability.protocols.is_empty()
-                        && command.availability.host_patterns.is_empty()
-                },
-                |target| quick_command_available_for_target(command, target),
-            )
-        })
+        .filter(|command| matcher.allows(command))
         .filter(|command| quick_command_matches_query(command, &normalized_query))
         .cloned()
         .collect()
@@ -288,34 +281,78 @@ pub fn match_quick_command_host_patterns(patterns: &[String], target_fields: &[S
             .any(|pattern| match_quick_command_host_pattern(Some(pattern.as_str()), target_fields))
 }
 
+/// Reuse identity fields within a filter pass. Selection and cwd are never involved.
+pub struct QuickCommandMatcher<'a> {
+    target: Option<&'a QuickCommandTargetContext>,
+    all: std::cell::OnceCell<Vec<zeroize::Zeroizing<String>>>,
+    host: std::cell::OnceCell<zeroize::Zeroizing<String>>,
+    connection: std::cell::OnceCell<zeroize::Zeroizing<String>>,
+}
+
+impl<'a> QuickCommandMatcher<'a> {
+    pub fn new(target: Option<&'a QuickCommandTargetContext>) -> Self {
+        Self {
+            target,
+            all: Default::default(),
+            host: Default::default(),
+            connection: Default::default(),
+        }
+    }
+
+    pub fn allows(&self, command: &QuickCommand) -> bool {
+        let availability = &command.availability;
+        let Some(target) = self.target else {
+            return availability.protocols.is_empty() && availability.host_patterns.is_empty();
+        };
+        if !availability.protocols.is_empty()
+            && !target
+                .protocol
+                .is_some_and(|p| availability.protocols.contains(&p))
+        {
+            return false;
+        }
+        if availability.host_patterns.is_empty() {
+            return true;
+        }
+        fn single<'b>(
+            slot: &'b std::cell::OnceCell<zeroize::Zeroizing<String>>,
+            value: &Option<zeroize::Zeroizing<String>>,
+        ) -> Option<&'b zeroize::Zeroizing<String>> {
+            value
+                .as_ref()
+                .map(|v| slot.get_or_init(|| zeroize::Zeroizing::new(v.to_lowercase())))
+        }
+        let fields: &[zeroize::Zeroizing<String>] = match availability.match_field {
+            QuickCommandMatchField::All => self.all.get_or_init(|| {
+                crate::quick_command_target_match_fields(target)
+                    .into_iter()
+                    .map(|s| zeroize::Zeroizing::new(s.to_lowercase()))
+                    .collect()
+            }),
+            QuickCommandMatchField::Host => {
+                single(&self.host, &target.values.host).map_or(&[], std::slice::from_ref)
+            }
+            QuickCommandMatchField::ConnectionName => {
+                single(&self.connection, &target.values.connection)
+                    .map_or(&[], std::slice::from_ref)
+            }
+        };
+        availability.host_patterns.iter().any(|pattern| {
+            let pattern = pattern.trim();
+            if pattern.is_empty() {
+                return true;
+            }
+            let pattern = pattern.to_lowercase();
+            fields.iter().any(|field| wildcard_match(&pattern, field))
+        })
+    }
+}
+
 pub fn quick_command_available_for_target(
     command: &QuickCommand,
     target: &QuickCommandTargetContext,
 ) -> bool {
-    let protocol_matches = command.availability.protocols.is_empty()
-        || target
-            .protocol
-            .is_some_and(|protocol| command.availability.protocols.contains(&protocol));
-    let target_fields = match command.availability.match_field {
-        QuickCommandMatchField::All => crate::quick_command_target_match_fields(target),
-        QuickCommandMatchField::Host => target
-            .values
-            .host
-            .as_deref()
-            .into_iter()
-            .map(|host| host.to_string())
-            .collect(),
-        QuickCommandMatchField::ConnectionName => target
-            .values
-            .connection
-            .as_deref()
-            .into_iter()
-            .map(|name| name.to_string())
-            .collect(),
-    };
-    let host_matches =
-        match_quick_command_host_patterns(&command.availability.host_patterns, &target_fields);
-    protocol_matches && host_matches
+    QuickCommandMatcher::new(Some(target)).allows(command)
 }
 
 fn next_command_sort_order(commands: &[QuickCommand]) -> i64 {
@@ -337,12 +374,11 @@ fn next_category_sort_order(categories: &[QuickCommandCategory]) -> i64 {
 }
 
 fn wildcard_match(pattern: &str, value: &str) -> bool {
-    let parts = pattern.split('*').collect::<Vec<_>>();
-    if parts.len() == 1 {
+    if !pattern.contains('*') {
         return pattern == value;
     }
     let mut cursor = 0;
-    for (index, part) in parts.iter().enumerate() {
+    for (index, part) in pattern.split('*').enumerate() {
         if part.is_empty() {
             continue;
         }
@@ -354,7 +390,7 @@ fn wildcard_match(pattern: &str, value: &str) -> bool {
         }
         cursor += found + part.len();
     }
-    pattern.ends_with('*') || parts.last().is_none_or(|last| value.ends_with(last))
+    value.ends_with(pattern.rsplit('*').next().unwrap_or_default())
 }
 
 fn trim_optional(value: &str) -> Option<String> {

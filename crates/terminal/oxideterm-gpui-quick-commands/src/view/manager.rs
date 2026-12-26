@@ -118,6 +118,7 @@ impl QuickCommandsView {
             .when_some(snapshot.pending_category_delete.as_ref(), |root, prompt| {
                 let defaults = default_quick_command_categories();
                 let destination = snapshot
+                    .data
                     .categories
                     .iter()
                     .chain(defaults.iter())
@@ -466,7 +467,7 @@ impl QuickCommandsView {
             );
 
         let mut category_list = div().flex().flex_col().gap(px(6.0));
-        for category in &snapshot.categories {
+        for category in &snapshot.data.categories {
             let category_id = category.id.clone();
             let active = category.id == snapshot.active_category;
             let count = snapshot

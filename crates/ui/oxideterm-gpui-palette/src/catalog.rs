@@ -264,14 +264,11 @@ impl Catalog<'_> {
             })
             .collect::<HashMap<_, _>>();
         let text_only_badge = self.i18n.t("terminal.quick_commands.text_only_badge");
+        let matcher = oxideterm_quick_commands::QuickCommandMatcher::new(target.as_ref());
         store
             .commands
             .iter()
-            .filter(|command| {
-                target.as_ref().is_none_or(|target| {
-                    oxideterm_quick_commands::quick_command_available_for_target(command, target)
-                })
-            })
+            .filter(|command| target.is_none() || matcher.allows(command))
             .map(|command| {
                 let (category_name, icon) = categories_by_id
                     .get(command.category.as_str())

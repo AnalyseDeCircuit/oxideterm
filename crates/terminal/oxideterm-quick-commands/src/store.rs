@@ -82,35 +82,42 @@ pub fn load_snapshot(settings_path: &Path) -> Result<QuickCommandsSnapshot, Stri
     load_snapshot_from_path(&path).map(|snapshot| snapshot.unwrap_or_else(default_snapshot))
 }
 
-#[cfg(all(target_family = "wasm", target_os = "unknown"))]
 pub fn save_snapshot(settings_path: &Path, snapshot: &QuickCommandsSnapshot) -> Result<(), String> {
-    save_snapshot_to_path(&quick_commands_path(settings_path), snapshot)
+    save_candidate(settings_path, snapshot.clone()).map(drop)
 }
 
-#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-pub fn save_snapshot(settings_path: &Path, snapshot: &QuickCommandsSnapshot) -> Result<(), String> {
+/// The UI publishes the exact normalized candidate only after atomic replacement.
+pub fn save_candidate(
+    settings_path: &Path,
+    snapshot: QuickCommandsSnapshot,
+) -> Result<QuickCommandsSnapshot, String> {
     let path = quick_commands_path(settings_path);
-    let previous = load_snapshot_from_path(&path).ok().flatten();
-    let mut audit = quick_command_audit("quick_command_configuration_save");
-    audit.summary(&quick_command_change_summary(previous.as_ref(), snapshot));
-    let result = save_snapshot_to_path(&path, snapshot);
-    audit.finish(
-        match &result {
-            Ok(_)
-                if previous
-                    .as_ref()
-                    .is_some_and(|previous| quick_commands_unchanged(previous, snapshot)) =>
-            {
-                oxideterm_audit::AuditOutcome::Unchanged
-            }
-            Ok(_) => oxideterm_audit::AuditOutcome::Succeeded,
-            Err(_) => oxideterm_audit::AuditOutcome::Failed,
-        },
-        oxideterm_audit::AuditEvidence::Protocol,
-        None,
-        None,
-    );
-    result
+    #[cfg(target_family = "wasm")]
+    {
+        save_snapshot_to_path(&path, snapshot)
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let mut audit = quick_command_audit("quick_command_configuration_save");
+        let mut unchanged = false;
+        let result = load_snapshot_from_path(&path).and_then(|previous| {
+            let (summary, same) = quick_command_changes(previous.as_ref(), &snapshot);
+            unchanged = same;
+            audit.summary(&summary);
+            save_snapshot_to_path(&path, snapshot)
+        });
+        audit.finish(
+            match &result {
+                Ok(_) if unchanged => oxideterm_audit::AuditOutcome::Unchanged,
+                Ok(_) => oxideterm_audit::AuditOutcome::Succeeded,
+                Err(_) => oxideterm_audit::AuditOutcome::Failed,
+            },
+            oxideterm_audit::AuditEvidence::Protocol,
+            None,
+            None,
+        );
+        result
+    }
 }
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
@@ -137,75 +144,78 @@ fn quick_command_audit(action: &str) -> oxideterm_audit::AuditOperation {
 }
 
 #[cfg(any(test, not(all(target_family = "wasm", target_os = "unknown"))))]
-fn quick_command_change_summary(
+fn quick_command_changes(
     previous: Option<&QuickCommandsSnapshot>,
     current: &QuickCommandsSnapshot,
-) -> String {
+) -> (String, bool) {
     let Some(previous) = previous else {
-        return format!(
-            "commands_created={},categories_created={}",
-            current.commands.len(),
-            current.categories.len()
+        return (
+            format!(
+                "commands_created={},categories_created={}",
+                current.commands.len(),
+                current.categories.len()
+            ),
+            false,
         );
     };
-    let created = current
-        .commands
-        .iter()
-        .filter(|command| !previous.commands.iter().any(|old| old.id == command.id))
-        .count();
-    let edited = current
-        .commands
-        .iter()
-        .filter(|command| {
-            previous
-                .commands
-                .iter()
-                .any(|old| old.id == command.id && !quick_command_definition_eq(old, command))
-        })
-        .count();
-    let deleted = previous
-        .commands
-        .iter()
-        .filter(|command| !current.commands.iter().any(|next| next.id == command.id))
-        .count();
-    let categories_created = current
-        .categories
-        .iter()
-        .filter(|category| !previous.categories.iter().any(|old| old.id == category.id))
-        .count();
-    let categories_edited = current
-        .categories
-        .iter()
-        .filter(|category| {
-            previous
-                .categories
-                .iter()
-                .any(|old| old.id == category.id && old != *category)
-        })
-        .count();
-    let categories_deleted = previous
-        .categories
-        .iter()
-        .filter(|category| !current.categories.iter().any(|next| next.id == category.id))
-        .count();
-    format!(
-        "commands_created={created},commands_edited={edited},commands_deleted={deleted},categories_created={categories_created},categories_edited={categories_edited},categories_deleted={categories_deleted}"
+    // Published snapshots can contain repeated IDs. Preserve the old "any"
+    // comparisons for those records rather than silently choosing a winner.
+    fn changes<T>(
+        before: &[T],
+        after: &[T],
+        id: impl Fn(&T) -> &str,
+        same: impl Fn(&T, &T) -> bool,
+    ) -> (usize, usize, usize, bool) {
+        let mut old = HashMap::<&str, Vec<&T>>::with_capacity(before.len());
+        for item in before {
+            old.entry(id(item)).or_default().push(item);
+        }
+        let mut seen = HashSet::with_capacity(after.len());
+        let (mut created, mut edited, mut unchanged) = (0, 0, before.len() == after.len());
+        for item in after {
+            let key = id(item);
+            seen.insert(key);
+            let Some(matches) = old.get(key) else {
+                created += 1;
+                unchanged = false;
+                continue;
+            };
+            let mut equal = false;
+            let mut different = false;
+            for other in matches {
+                if same(other, item) {
+                    equal = true;
+                } else {
+                    different = true;
+                }
+            }
+            edited += usize::from(different);
+            unchanged &= equal;
+        }
+        let deleted = before
+            .iter()
+            .filter(|item| !seen.contains(id(item)))
+            .count();
+        (created, edited, deleted, unchanged)
+    }
+    let (created, edited, deleted, same) = changes(
+        &previous.commands,
+        &current.commands,
+        |c| &c.id,
+        quick_command_definition_eq,
+    );
+    let (categories_created, categories_edited, categories_deleted, _) = changes(
+        &previous.categories,
+        &current.categories,
+        |c| &c.id,
+        PartialEq::eq,
+    );
+    (
+        format!(
+            "commands_created={created},commands_edited={edited},commands_deleted={deleted},categories_created={categories_created},categories_edited={categories_edited},categories_deleted={categories_deleted}"
+        ),
+        same && previous.categories == current.categories,
     )
-}
-
-#[cfg(any(test, not(all(target_family = "wasm", target_os = "unknown"))))]
-fn quick_commands_unchanged(
-    previous: &QuickCommandsSnapshot,
-    current: &QuickCommandsSnapshot,
-) -> bool {
-    previous.categories == current.categories
-        && previous.commands.len() == current.commands.len()
-        && current.commands.iter().all(|command| {
-            previous
-                .commands
-                .iter()
-                .any(|old| old.id == command.id && quick_command_definition_eq(old, command))
-        })
 }
 
 #[cfg(any(test, not(all(target_family = "wasm", target_os = "unknown"))))]
@@ -218,6 +228,7 @@ fn quick_command_definition_eq(left: &QuickCommand, right: &QuickCommand) -> boo
         && left.parameters == right.parameters
         && left.availability == right.availability
         && left.confirmation == right.confirmation
+        && left.send_enter == right.send_enter
         && left.sort_order == right.sort_order
 }
 
@@ -267,88 +278,67 @@ pub fn restore_checkpoint(
     }
 }
 
-#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub fn apply_snapshot_json(
     settings_path: &Path,
     snapshot_json: &str,
     strategy: QuickCommandImportStrategy,
 ) -> QuickCommandImportResult {
+    import_snapshot(settings_path, snapshot_json, strategy).0
+}
+
+/// Return the committed data to the UI without a second file read and parse.
+pub fn import_snapshot(
+    settings_path: &Path,
+    snapshot_json: &str,
+    strategy: QuickCommandImportStrategy,
+) -> (QuickCommandImportResult, Option<QuickCommandsSnapshot>) {
+    #[cfg(not(target_family = "wasm"))]
     let mut audit = quick_command_audit("quick_command_configuration_import");
-    let result = apply_snapshot_json_inner(settings_path, snapshot_json, strategy);
-    audit.summary(&format!(
-        "imported={},skipped={},errors={}",
-        result.imported,
-        result.skipped,
-        result.errors.len()
-    ));
-    audit.finish(
-        if !result.errors.is_empty() {
-            oxideterm_audit::AuditOutcome::Failed
-        } else if result.imported == 0 {
-            oxideterm_audit::AuditOutcome::Unchanged
-        } else {
-            oxideterm_audit::AuditOutcome::Succeeded
-        },
-        oxideterm_audit::AuditEvidence::Protocol,
-        None,
-        None,
-    );
-    result
-}
-
-#[cfg(all(target_family = "wasm", target_os = "unknown"))]
-pub fn apply_snapshot_json(
-    settings_path: &Path,
-    snapshot_json: &str,
-    strategy: QuickCommandImportStrategy,
-) -> QuickCommandImportResult {
-    apply_snapshot_json_inner(settings_path, snapshot_json, strategy)
-}
-
-fn apply_snapshot_json_inner(
-    settings_path: &Path,
-    snapshot_json: &str,
-    strategy: QuickCommandImportStrategy,
-) -> QuickCommandImportResult {
-    if snapshot_json.len() as u64 > MAX_QUICK_COMMANDS_FILE_BYTES {
-        return QuickCommandImportResult {
-            imported: 0,
-            skipped: 0,
-            errors: vec!["Quick Commands snapshot exceeds size limit".to_string()],
-        };
-    }
-    let incoming = decode_snapshot_json(snapshot_json)
-        .and_then(sanitize_snapshot)
-        .and_then(validate_imported_templates);
-    let Ok(incoming) = incoming else {
-        return QuickCommandImportResult {
-            imported: 0,
-            skipped: 0,
-            errors: vec![
-                incoming
-                    .err()
-                    .unwrap_or_else(|| "invalid snapshot".to_string()),
-            ],
-        };
+    let mut result = QuickCommandImportResult::default();
+    let saved = (|| -> Result<QuickCommandsSnapshot, String> {
+        if snapshot_json.len() as u64 > MAX_QUICK_COMMANDS_FILE_BYTES {
+            return Err("Quick Commands snapshot exceeds size limit".to_string());
+        }
+        let incoming = decode_snapshot_json(snapshot_json)
+            .and_then(sanitize_snapshot)
+            .and_then(validate_imported_templates)?;
+        let path = quick_commands_path(settings_path);
+        let current = load_snapshot_from_path(&path)?.unwrap_or_else(default_snapshot);
+        let merge = merge_snapshot(current, incoming, strategy);
+        result.skipped = merge.skipped;
+        let saved = save_snapshot_to_path(&path, merge.snapshot)?;
+        result.imported = merge.imported;
+        Ok(saved)
+    })();
+    let saved = match saved {
+        Ok(snapshot) => Some(snapshot),
+        Err(error) => {
+            result.errors.push(error);
+            None
+        }
     };
-    let path = quick_commands_path(settings_path);
-    let current = load_snapshot_from_path(&path)
-        .ok()
-        .flatten()
-        .unwrap_or_else(default_snapshot);
-    let merge = merge_snapshot(&current, incoming, strategy);
-    if let Err(error) = save_snapshot_to_path(&path, &merge.snapshot) {
-        return QuickCommandImportResult {
-            imported: 0,
-            skipped: merge.skipped,
-            errors: vec![error],
-        };
+    #[cfg(not(target_family = "wasm"))]
+    {
+        audit.summary(&format!(
+            "imported={},skipped={},errors={}",
+            result.imported,
+            result.skipped,
+            result.errors.len()
+        ));
+        audit.finish(
+            if !result.errors.is_empty() {
+                oxideterm_audit::AuditOutcome::Failed
+            } else if result.imported == 0 {
+                oxideterm_audit::AuditOutcome::Unchanged
+            } else {
+                oxideterm_audit::AuditOutcome::Succeeded
+            },
+            oxideterm_audit::AuditEvidence::Protocol,
+            None,
+            None,
+        );
     }
-    QuickCommandImportResult {
-        imported: merge.imported,
-        skipped: merge.skipped,
-        errors: Vec::new(),
-    }
+    (result, saved)
 }
 
 fn validate_imported_templates(
@@ -393,17 +383,18 @@ fn load_snapshot_from_path(path: &Path) -> Result<Option<QuickCommandsSnapshot>,
         fs::read_to_string(path)
             .map_err(|error| format!("failed to read Quick Commands file: {error}"))?
     };
-    if contents.trim().is_empty() {
-        return Ok(None);
-    }
+    // Only a missing file is an empty store. Truncated data must not be replaced by defaults.
     decode_snapshot_json(&contents)
         .map_err(|error| format!("failed to parse Quick Commands file: {error}"))
         .and_then(sanitize_snapshot)
         .map(Some)
 }
 
-fn save_snapshot_to_path(path: &Path, snapshot: &QuickCommandsSnapshot) -> Result<(), String> {
-    let snapshot = sanitize_snapshot(snapshot.clone())?;
+fn save_snapshot_to_path(
+    path: &Path,
+    snapshot: QuickCommandsSnapshot,
+) -> Result<QuickCommandsSnapshot, String> {
+    let snapshot = sanitize_snapshot(snapshot)?;
     #[cfg(not(target_family = "wasm"))]
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
@@ -417,7 +408,7 @@ fn save_snapshot_to_path(path: &Path, snapshot: &QuickCommandsSnapshot) -> Resul
     }
     atomic_write_file(path, &json)
         .map_err(|error| format!("failed to replace Quick Commands file: {error}"))?;
-    Ok(())
+    Ok(snapshot)
 }
 
 #[cfg(target_family = "wasm")]
@@ -498,84 +489,127 @@ struct MergeResult {
     skipped: usize,
 }
 
+// An ID match and a name match can identify different records. The first
+// position in the original vector wins, even after earlier imported edits.
+#[derive(Default)]
+struct ImportIndex {
+    ids: HashMap<String, Vec<usize>>,
+    names: HashMap<(String, String), std::collections::BTreeSet<usize>>,
+    reserved: HashMap<String, HashSet<String>>,
+}
+
+impl ImportIndex {
+    fn add(&mut self, index: usize, id: &str, group: &str, name: &str, rename: bool) {
+        self.ids.entry(id.to_owned()).or_default().push(index);
+        self.names
+            .entry((group.to_owned(), name.trim().to_ascii_lowercase()))
+            .or_default()
+            .insert(index);
+        if rename {
+            self.reserved
+                .entry(group.to_owned())
+                .or_default()
+                .insert(name.trim().to_lowercase());
+        }
+    }
+
+    fn find(&self, id: &str, group: &str, name: &str) -> Option<usize> {
+        let by_id = self.ids.get(id).and_then(|indices| indices.first());
+        let by_name = self
+            .names
+            .get(&(group.to_owned(), name.trim().to_ascii_lowercase()))
+            .and_then(|indices| indices.first());
+        by_id.into_iter().chain(by_name).min().copied()
+    }
+
+    fn change_name(&mut self, index: usize, old: (&str, &str), new: (&str, &str)) {
+        if old == new {
+            return;
+        }
+        if let Some(indices) = self
+            .names
+            .get_mut(&(old.0.to_owned(), old.1.trim().to_ascii_lowercase()))
+        {
+            indices.remove(&index);
+        }
+        self.names
+            .entry((new.0.to_owned(), new.1.trim().to_ascii_lowercase()))
+            .or_default()
+            .insert(index);
+    }
+}
+
 fn merge_snapshot(
-    current: &QuickCommandsSnapshot,
+    current: QuickCommandsSnapshot,
     incoming: QuickCommandsSnapshot,
     strategy: QuickCommandImportStrategy,
 ) -> MergeResult {
     let now = now_ms();
     let mut imported = 0;
     let mut skipped = 0;
-    let mut categories = current.categories.clone();
-    let mut commands = current.commands.clone();
+    let mut categories = current.categories;
+    let mut commands = current.commands;
     let mut category_remap = HashMap::new();
 
-    for incoming_category in incoming.categories {
-        let conflict = categories
-            .iter()
-            .find(|category| {
-                category.id == incoming_category.id
-                    || category
-                        .name
-                        .trim()
-                        .eq_ignore_ascii_case(incoming_category.name.trim())
-            })
-            .cloned();
-        match (conflict, strategy) {
-            (None, _) => {
-                category_remap.insert(incoming_category.id.clone(), incoming_category.id.clone());
-                categories.push(incoming_category);
-            }
-            (Some(conflict), QuickCommandImportStrategy::Rename)
-                if is_builtin_category_id(&incoming_category.id) =>
+    let rename = strategy == QuickCommandImportStrategy::Rename;
+    let mut groups = ImportIndex::default();
+    for (index, category) in categories.iter().enumerate() {
+        groups.add(index, &category.id, "", &category.name, rename);
+    }
+    let mut next_order = next_category_sort_order(&categories);
+    for mut category in incoming.categories {
+        let incoming_id = category.id.clone();
+        if let Some(index) = groups.find(&category.id, "", &category.name) {
+            let id = categories[index].id.clone();
+            if strategy == QuickCommandImportStrategy::Skip
+                || (rename && is_builtin_category_id(&category.id))
             {
-                // Built-in category ids are stable containers, not importable user records.
-                // Reusing the local container prevents .oxide round-trips from creating
-                // duplicate System/Network/Files groups when the global strategy is Rename.
-                category_remap.insert(incoming_category.id, conflict.id);
+                category_remap.insert(incoming_id, id);
                 skipped += 1;
+                continue;
             }
-            (Some(conflict), QuickCommandImportStrategy::Skip) => {
-                category_remap.insert(incoming_category.id, conflict.id);
-                skipped += 1;
-            }
-            (Some(_), QuickCommandImportStrategy::Rename) => {
-                let renamed = QuickCommandCategory {
-                    id: new_quick_category_id(),
-                    name: unique_category_name(
-                        &categories,
-                        &format!("{} (Imported)", incoming_category.name),
-                    ),
-                    icon: incoming_category.icon,
-                    icon_color: incoming_category.icon_color,
-                    sort_order: next_category_sort_order(&categories),
-                };
-                category_remap.insert(incoming_category.id, renamed.id.clone());
-                categories.push(renamed);
-                imported += 1;
-            }
-            (
-                Some(conflict),
-                QuickCommandImportStrategy::Replace | QuickCommandImportStrategy::Merge,
-            ) => {
-                category_remap.insert(incoming_category.id, conflict.id.clone());
-                for category in &mut categories {
-                    if category.id == conflict.id {
-                        category.name = incoming_category.name.clone();
-                        category.icon = incoming_category.icon;
-                        category.icon_color = incoming_category.icon_color.clone();
-                        category.sort_order = incoming_category.sort_order;
-                    }
+            if !rename {
+                let indices = groups.ids[&id].clone();
+                for index in indices {
+                    let old = &mut categories[index];
+                    groups.change_name(index, ("", &old.name), ("", &category.name));
+                    old.name.clone_from(&category.name);
+                    old.icon = category.icon;
+                    old.icon_color.clone_from(&category.icon_color);
+                    old.sort_order = category.sort_order;
                 }
+                category_remap.insert(incoming_id, id);
                 imported += 1;
+                continue;
             }
+            category.id = new_quick_category_id();
+            category.name = unique_name(
+                &format!("{} (Imported)", category.name),
+                &groups.reserved[""],
+            );
+            category.sort_order = next_order;
+            // New containers do not count as imported commands; renamed conflicts do.
+            imported += 1;
         }
+        // An initially empty catalog starts at the first incoming sort order.
+        next_order = if categories.is_empty() {
+            category.sort_order.saturating_add(1)
+        } else {
+            next_order.max(category.sort_order.saturating_add(1))
+        };
+        category_remap.insert(incoming_id, category.id.clone());
+        groups.add(categories.len(), &category.id, "", &category.name, rename);
+        categories.push(category);
     }
 
     let category_ids = categories
         .iter()
         .map(|category| category.id.clone())
         .collect::<HashSet<_>>();
+    let mut index = ImportIndex::default();
+    for (i, command) in commands.iter().enumerate() {
+        index.add(i, &command.id, &command.category, &command.name, rename);
+    }
     for mut incoming_command in incoming.commands {
         incoming_command.category = category_remap
             .get(&incoming_command.category)
@@ -584,62 +618,58 @@ fn merge_snapshot(
         if !category_ids.contains(&incoming_command.category) {
             incoming_command.category = "custom".to_string();
         }
-        let conflict = commands
-            .iter()
-            .find(|command| {
-                command.id == incoming_command.id
-                    || (command.category == incoming_command.category
-                        && command
-                            .name
-                            .trim()
-                            .eq_ignore_ascii_case(incoming_command.name.trim()))
-            })
-            .cloned();
-        match (conflict, strategy) {
-            (None, _) => {
-                commands.push(incoming_command);
-                imported += 1;
-            }
-            (Some(_), QuickCommandImportStrategy::Skip) => skipped += 1,
-            (Some(conflict), QuickCommandImportStrategy::Rename)
-                if same_command_content(&conflict, &incoming_command) =>
+        if let Some(i) = index.find(
+            &incoming_command.id,
+            &incoming_command.category,
+            &incoming_command.name,
+        ) {
+            let conflict = &commands[i];
+            if strategy == QuickCommandImportStrategy::Skip
+                || (rename && same_command_content(conflict, &incoming_command))
             {
-                // Rename preserves distinct user commands, but exact snapshot round-trips
-                // should not duplicate the same command under a reused built-in category.
                 skipped += 1;
+                continue;
             }
-            (Some(_), QuickCommandImportStrategy::Rename) => {
-                incoming_command.id = new_quick_command_id();
-                incoming_command.name = unique_command_name(
-                    &commands,
-                    &incoming_command.category,
-                    &format!("{} (Imported)", incoming_command.name),
-                );
-                commands.push(incoming_command);
-                imported += 1;
-            }
-            (
-                Some(conflict),
-                QuickCommandImportStrategy::Replace | QuickCommandImportStrategy::Merge,
-            ) => {
-                for command in &mut commands {
-                    if command.id == conflict.id {
-                        let created_at = if matches!(strategy, QuickCommandImportStrategy::Merge) {
-                            conflict.created_at
-                        } else {
-                            incoming_command.created_at
-                        };
-                        *command = QuickCommand {
-                            id: conflict.id.clone(),
-                            created_at,
-                            updated_at: now,
-                            ..incoming_command.clone()
-                        };
-                    }
+            if !rename {
+                incoming_command.id.clone_from(&conflict.id);
+                if strategy == QuickCommandImportStrategy::Merge {
+                    incoming_command.created_at = conflict.created_at;
                 }
+                incoming_command.updated_at = now;
+                let indices = index.ids[&conflict.id].clone();
+                for &position in &indices {
+                    let old = &commands[position];
+                    index.change_name(
+                        position,
+                        (&old.category, &old.name),
+                        (&incoming_command.category, &incoming_command.name),
+                    );
+                }
+                for &position in &indices[1..] {
+                    commands[position] = incoming_command.clone();
+                }
+                commands[indices[0]] = incoming_command;
                 imported += 1;
+                continue;
             }
+            incoming_command.id = new_quick_command_id();
+            incoming_command.name = unique_name(
+                &format!("{} (Imported)", incoming_command.name),
+                index
+                    .reserved
+                    .entry(incoming_command.category.clone())
+                    .or_default(),
+            );
         }
+        index.add(
+            commands.len(),
+            &incoming_command.id,
+            &incoming_command.category,
+            &incoming_command.name,
+            rename,
+        );
+        commands.push(incoming_command);
+        imported += 1;
     }
 
     MergeResult {
@@ -1247,14 +1277,6 @@ pub fn new_quick_category_id() -> String {
     )
 }
 
-fn unique_category_name(categories: &[QuickCommandCategory], desired_name: &str) -> String {
-    let existing = categories
-        .iter()
-        .map(|category| category.name.trim().to_lowercase())
-        .collect::<HashSet<_>>();
-    unique_name(desired_name, &existing)
-}
-
 fn next_category_sort_order(categories: &[QuickCommandCategory]) -> i64 {
     categories
         .iter()
@@ -1262,15 +1284,6 @@ fn next_category_sort_order(categories: &[QuickCommandCategory]) -> i64 {
         .max()
         .unwrap_or(-1)
         .saturating_add(1)
-}
-
-fn unique_command_name(commands: &[QuickCommand], category: &str, desired_name: &str) -> String {
-    let existing = commands
-        .iter()
-        .filter(|command| command.category == category)
-        .map(|command| command.name.trim().to_lowercase())
-        .collect::<HashSet<_>>();
-    unique_name(desired_name, &existing)
 }
 
 fn unique_name(desired_name: &str, existing_lower_names: &HashSet<String>) -> String {
@@ -1405,10 +1418,15 @@ mod tests {
         let mut current = previous.clone();
         current.updated_at = 2;
         current.commands[0].updated_at = 2;
-        assert!(quick_commands_unchanged(&previous, &current));
+        assert!(quick_command_changes(Some(&previous), &current).1);
+        current.commands[0].send_enter = !previous.commands[0].send_enter;
+        let (summary, unchanged) = quick_command_changes(Some(&previous), &current);
+        assert!(!unchanged);
+        assert!(summary.contains("commands_edited=1,"));
+        current.commands[0].send_enter = previous.commands[0].send_enter;
         current.commands[0].command = "printf token-for-test".to_string();
-        assert!(!quick_commands_unchanged(&previous, &current));
-        let summary = quick_command_change_summary(Some(&previous), &current);
+        let (summary, unchanged) = quick_command_changes(Some(&previous), &current);
+        assert!(!unchanged);
         assert_eq!(
             summary,
             "commands_created=0,commands_edited=1,commands_deleted=0,categories_created=0,categories_edited=0,categories_deleted=0"
@@ -1432,6 +1450,51 @@ mod tests {
         assert_eq!(result.imported, 0);
         assert_eq!(result.errors.len(), 1);
         assert_eq!(fs::read(&path).unwrap(), previous);
+    }
+
+    #[test]
+    fn import_does_not_replace_an_unreadable_current_snapshot() {
+        let settings = temp_settings_path("broken-current");
+        let path = quick_commands_path(&settings);
+        let incoming = encode_snapshot_json(&default_snapshot()).unwrap();
+        for previous in ["{broken", "   "] {
+            fs::write(&path, previous).unwrap();
+            let result =
+                apply_snapshot_json(&settings, &incoming, QuickCommandImportStrategy::Rename);
+            assert!(!result.errors.is_empty());
+            assert_eq!(fs::read_to_string(&path).unwrap(), previous);
+        }
+    }
+
+    #[test]
+    fn merge_preserves_first_conflict_and_updates_name_index() {
+        let mut current = default_snapshot();
+        current.commands = vec![
+            quick_command("a", "First", "original", "system", ""),
+            quick_command("b", "Second", "unchanged", "system", ""),
+        ];
+        let incoming = QuickCommandsSnapshot {
+            commands: vec![
+                quick_command("b", "FIRST", "by-name", "system", ""),
+                quick_command("a", "Renamed", "by-id", "system", ""),
+                quick_command("c", "First", "new", "system", ""),
+            ],
+            ..current.clone()
+        };
+        let result = merge_snapshot(current, incoming, QuickCommandImportStrategy::Merge);
+        assert_eq!(
+            result
+                .snapshot
+                .commands
+                .iter()
+                .map(|c| (c.id.as_str(), c.name.as_str(), c.command.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("a", "Renamed", "by-id"),
+                ("b", "Second", "unchanged"),
+                ("c", "First", "new")
+            ]
+        );
     }
 
     #[test]

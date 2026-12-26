@@ -5,8 +5,9 @@ use gpui::EntityInputHandler;
 use oxideterm_gpui_editor::{EditorContextMenuLabels, TextEditorView};
 use oxideterm_gpui_terminal::{TerminalSearchAction, TerminalSearchBar};
 use oxideterm_quick_commands::{
-    PreparedQuickCommand, QuickCommand, QuickCommandRisk, QuickCommandTargetContext,
-    classify_command_risk as classify_quick_command_risk, prepare_quick_command,
+    PreparedQuickCommand, QuickCommand, QuickCommandContextNeeds, QuickCommandRisk,
+    QuickCommandTargetContext, classify_command_risk as classify_quick_command_risk,
+    prepare_quick_command_draft,
 };
 use oxideterm_terminal::TerminalSessionKind;
 use zeroize::Zeroizing;
@@ -2928,7 +2929,9 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         self.retain_live_terminal_broadcast_targets(cx);
-        let target_contexts = self.quick_command_target_contexts(cx);
+        // Immediate commands cannot contain substitutions. Gather dynamic values only in the dialog.
+        let target_contexts =
+            self.quick_command_target_contexts(QuickCommandContextNeeds::default(), cx);
         let global_confirmation = self
             .settings_store
             .settings()
@@ -2942,6 +2945,7 @@ impl WorkspaceApp {
             self.terminal.update(cx, |terminal, _cx| {
                 terminal.quick_commands.request_execution(command.clone())
             });
+            self.notify_quick_commands_views(cx);
             cx.notify();
             return;
         };
@@ -2950,17 +2954,18 @@ impl WorkspaceApp {
 
     pub(super) fn quick_command_target_contexts(
         &self,
+        needs: QuickCommandContextNeeds,
         cx: &mut Context<Self>,
     ) -> Vec<(PaneId, QuickCommandTargetContext)> {
         let Some(active_pane_id) = self.active_pane_id(cx) else {
             return Vec::new();
         };
         let mut result = Vec::new();
-        if let Some(context) = self.quick_command_context_for_pane(active_pane_id, cx) {
+        if let Some(context) = self.quick_command_execution_context(active_pane_id, needs, cx) {
             result.push((active_pane_id, context));
         }
         self.visit_broadcast_targets(active_pane_id, cx, |id, session| {
-            if let Some(context) = self.quick_command_context_for_session(id, session, cx) {
+            if let Some(context) = self.quick_command_context_for_session(id, session, needs, cx) {
                 result.push((id, context));
             }
         });
@@ -2972,42 +2977,73 @@ impl WorkspaceApp {
         pane_id: PaneId,
         cx: &App,
     ) -> Option<QuickCommandTargetContext> {
-        self.quick_command_context_for_session(pane_id, self.session_id_for_pane(pane_id, cx), cx)
+        self.quick_command_execution_context(pane_id, QuickCommandContextNeeds::default(), cx)
+    }
+
+    pub(super) fn quick_command_execution_context(
+        &self,
+        pane_id: PaneId,
+        needs: QuickCommandContextNeeds,
+        cx: &App,
+    ) -> Option<QuickCommandTargetContext> {
+        self.quick_command_context_for_session(
+            pane_id,
+            self.session_id_for_pane(pane_id, cx),
+            needs,
+            cx,
+        )
     }
 
     fn quick_command_context_for_session(
         &self,
         pane_id: PaneId,
         session: Option<TerminalSessionId>,
+        needs: QuickCommandContextNeeds,
         cx: &App,
     ) -> Option<QuickCommandTargetContext> {
         let host = self.tab_host.read(cx);
         let pane = host.panes().get(&pane_id)?.read(cx);
-        let group = self.terminal.read(cx).broadcast.target_group_name(
-            pane_id,
-            &self.settings_store.settings().terminal.broadcast_groups,
-        );
-        if let Some(instance) = session
+        let group = if needs.group {
+            self.terminal.read(cx).broadcast.target_group_name(
+                pane_id,
+                &self.settings_store.settings().terminal.broadcast_groups,
+            )
+        } else {
+            None
+        };
+        let mut context = if let Some(instance) = session
             .and_then(|id| host.local_sessions.get(&id))
             .filter(|instance| instance.discovery.is_some())
         {
-            return self
+            if !self
                 .plugin_entity
                 .read(cx)
                 .discovery_terminal_is_live(&pane.shared_session())
-                .then(|| targets::provider_context(pane_id, pane, &instance.title, group));
+            {
+                return None;
+            }
+            targets::provider_context(pane_id, &instance.title, group)
+        } else {
+            if !self.discovery_session_allows_target(pane_id, session, cx) {
+                return None;
+            }
+            let mut context = targets::quick_command_context(
+                pane_id,
+                pane,
+                group,
+                self.ssh_target_label(session, cx),
+                session.and_then(|id| self.terminal_saved_connection_refs.get(&id)),
+                &self.connection_store,
+            );
+            if needs.cwd {
+                context.values.cwd = pane.current_working_directory().map(Zeroizing::new);
+            }
+            context
+        };
+        if needs.selection {
+            context.values.selection = pane.selected_text_snapshot().map(Zeroizing::new);
         }
-        if !self.discovery_session_allows_target(pane_id, session, cx) {
-            return None;
-        }
-        Some(targets::quick_command_context(
-            pane_id,
-            pane,
-            group,
-            self.ssh_target_label(session, cx),
-            session.and_then(|id| self.terminal_saved_connection_refs.get(&id)),
-            &self.connection_store,
-        ))
+        Some(context)
     }
 
     pub(super) fn confirm_quick_command_execution(
@@ -3015,30 +3051,31 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(needs) = self
+            .terminal
+            .read(cx)
+            .quick_commands
+            .pending_execution
+            .as_ref()
+            .map(|run| QuickCommandContextNeeds::for_template(&run.command.command))
+        else {
+            return;
+        };
+        let target_contexts = self.quick_command_target_contexts(needs, cx);
         let Some(execution) = self
             .terminal
             .read(cx)
             .quick_commands
             .pending_execution
-            .clone()
+            .as_ref()
         else {
             return;
         };
-        let parameter_values = execution
-            .command
-            .parameters
-            .iter()
-            .zip(execution.parameter_values)
-            .map(|(parameter, value)| (parameter.name.clone(), value))
-            .collect::<std::collections::BTreeMap<_, _>>();
-        let target_contexts = self.quick_command_target_contexts(cx);
-        let contexts = target_contexts
-            .iter()
-            .map(|(_, context)| context.clone())
-            .collect::<Vec<_>>();
-        if let Ok(prepared) =
-            prepare_quick_command(&execution.command, &contexts, &parameter_values)
-        {
+        if let Ok(prepared) = prepare_quick_command_draft(
+            &execution.command,
+            target_contexts.iter().map(|(_, context)| context),
+            &execution.parameter_values,
+        ) {
             self.execute_prepared_quick_command(prepared, &target_contexts, window, cx);
         }
     }

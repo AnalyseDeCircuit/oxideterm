@@ -108,23 +108,20 @@ impl WorkspaceApp {
         );
         frame.has_background = self.window_background_preferences().is_some();
         frame.caret_visible = self.input_caret.visible();
-        if self.terminal.read(cx).quick_commands.has_open_or_pending() {
+        let commands = &self.terminal.read(cx).quick_commands;
+        if let Some(run) = &commands.pending_execution {
+            let needs = oxideterm_quick_commands::QuickCommandContextNeeds::for_template(
+                &run.command.command,
+            );
+            frame.execution_targets = self
+                .quick_command_target_contexts(needs, cx)
+                .into_iter()
+                .map(|(_, target)| target)
+                .collect();
+        } else if commands.is_open() {
             frame.target = self
                 .active_pane_id(cx)
                 .and_then(|pane_id| self.quick_command_context_for_pane(pane_id, cx));
-            if self
-                .terminal
-                .read(cx)
-                .quick_commands
-                .pending_execution
-                .is_some()
-            {
-                frame.execution_targets = self
-                    .quick_command_target_contexts(cx)
-                    .into_iter()
-                    .map(|(_, target)| target)
-                    .collect();
-            }
         }
         frame
     }
@@ -473,10 +470,18 @@ impl WorkspaceApp {
         let Some(input) = self.terminal.read(cx).quick_commands.focused_input() else {
             return;
         };
-        let target = self
-            .active_pane_id(cx)
-            .and_then(|pane_id| self.quick_command_context_for_pane(pane_id, cx));
         let key = event.keystroke.key.as_str();
+        let target = if input == QuickCommandInput::Search
+            && !self.terminal.read(cx).quick_commands.manager_open()
+            && matches!(
+                key,
+                "arrowdown" | "down" | "arrowup" | "up" | "home" | "end" | "enter"
+            ) {
+            self.active_pane_id(cx)
+                .and_then(|pane_id| self.quick_command_context_for_pane(pane_id, cx))
+        } else {
+            None
+        };
         let modifiers = event.keystroke.modifiers;
         if input == QuickCommandInput::Search {
             match key {

@@ -201,7 +201,7 @@ impl Tools {
         if demo {
             // Browser demo shell only emulates a small set of local builtins; keep
             // demo quick commands self-contained instead of coupling to desktop defaults.
-            quick.store.commands = demo_quick_commands();
+            quick.store.set_demo_commands(demo_quick_commands());
         }
         let read = owner.clone();
         let dispatch = owner.clone();
@@ -236,13 +236,7 @@ impl Tools {
                         ui_font: h.ui_font.clone(),
                         tokens: h.tokens,
                         i18n: h.i18n.clone(),
-                        execution_targets: h
-                            .tools
-                            .quick
-                            .pending_execution
-                            .as_ref()
-                            .map(|draft| draft.targets.clone())
-                            .unwrap_or_default(),
+                        execution_targets: Vec::new(),
                         target,
                         ..frame.clone()
                     }
@@ -559,13 +553,15 @@ impl Workspace {
                 }
             }
             Run(command) => {
-                q.close_manager();
+                let needs = oxideterm_quick_commands::QuickCommandContextNeeds::for_template(
+                    &command.command,
+                );
                 let targets: Vec<_> = self
                     .quick_target_sessions(cx)
                     .into_iter()
                     .filter_map(|id| {
                         let mut target = self.target_context(id)?;
-                        if command.command.contains("ctx.selection") {
+                        if needs.selection {
                             target.values.selection = self
                                 .sessions
                                 .get(&id)?
@@ -595,6 +591,7 @@ impl Workspace {
                     && !prepared.targets.is_empty()
                     && prepared.unavailable_targets.is_empty()
                 {
+                    self.tools.quick.close_manager();
                     self.dispatch_quick_command(prepared, cx);
                 } else {
                     self.tools.quick.request_execution_for(command, targets);
@@ -602,16 +599,11 @@ impl Workspace {
             }
             ConfirmExecution => {
                 if let Some(draft) = &self.tools.quick.pending_execution {
-                    let values = draft
-                        .command
-                        .parameters
-                        .iter()
-                        .zip(&draft.parameter_values)
-                        .map(|(p, v)| (p.name.clone(), v.clone()))
-                        .collect();
-                    if let Ok(prepared) =
-                        prepare_quick_command(&draft.command, &draft.targets, &values)
-                    {
+                    if let Ok(prepared) = oxideterm_quick_commands::prepare_quick_command_draft(
+                        &draft.command,
+                        &draft.targets,
+                        &draft.parameter_values,
+                    ) {
                         self.dispatch_quick_command(prepared, cx);
                     }
                 }

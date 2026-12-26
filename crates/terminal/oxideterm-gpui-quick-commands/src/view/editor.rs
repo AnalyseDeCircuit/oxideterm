@@ -198,7 +198,7 @@ impl QuickCommandsView {
         };
         let can_save = quick_command_editor_can_save(draft);
         let mut categories = div().flex().items_center().gap(px(4.0)).flex_wrap();
-        for category in &snapshot.categories {
+        for category in &snapshot.data.categories {
             let category_id = category.id.clone();
             let active = draft.category == category.id;
             categories = categories.child(

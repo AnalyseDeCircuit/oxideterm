@@ -110,7 +110,10 @@ impl RenderOnce for QuickField {
                         {
                             v.save_quick_command_category_editor(cx)
                         }
-                        FieldEvent::Submit if v.state.read(cx).store.command_editor.is_some() => {
+                        FieldEvent::Submit
+                            if v.state.read(cx).manager_open()
+                                && v.state.read(cx).store.command_editor.is_some() =>
+                        {
                             v.save_quick_command_editor(cx)
                         }
                         FieldEvent::Submit => {}

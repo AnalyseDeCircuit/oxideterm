@@ -49,6 +49,7 @@ impl QuickCommandsView {
     ) -> AnyElement {
         let theme = self.tokens.ui;
         let active_category = snapshot
+            .data
             .categories
             .iter()
             .find(|category| category.id == snapshot.active_category);
@@ -62,6 +63,7 @@ impl QuickCommandsView {
             .unwrap_or_default();
         let trigger_label = format!("{active_name} ({active_count})");
         let labels = snapshot
+            .data
             .categories
             .iter()
             .map(|category| {
@@ -185,7 +187,7 @@ impl QuickCommandsView {
         let theme = self.tokens.ui;
         let menu_width = f32::from(bounds.size.width).max(168.0);
         let mut popup = select_overlay_popup_with_max_height(&self.tokens, menu_width, 220.0);
-        for category in &snapshot.categories {
+        for category in &snapshot.data.categories {
             let category_id = category.id.clone();
             let selected = category.id == snapshot.active_category;
             let count = snapshot
@@ -369,32 +371,27 @@ impl QuickCommandsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
-        let parameter_values = execution
-            .command
-            .parameters
-            .iter()
-            .zip(&execution.parameter_values)
-            .map(|(parameter, value)| (parameter.name.clone(), value.clone()))
-            .collect::<std::collections::BTreeMap<_, _>>();
-        let prepared = oxideterm_quick_commands::prepare_quick_command(
+        let contexts = if execution.targets.is_empty() {
+            contexts
+        } else {
+            &execution.targets
+        };
+        let prepared = oxideterm_quick_commands::prepare_quick_command_draft(
             &execution.command,
             contexts,
-            &parameter_values,
+            &execution.parameter_values,
         );
         let can_run = prepared
             .as_ref()
             .is_ok_and(|prepared| !prepared.targets.is_empty());
         let mut parameters = div().flex().flex_col().gap(px(8.0));
         for (index, parameter) in execution.command.parameters.iter().enumerate() {
-            let value = execution
-                .parameter_values
-                .get(index)
-                .cloned()
-                .unwrap_or_default();
+            let empty = Zeroizing::new(String::new());
+            let value = execution.parameter_values.get(index).unwrap_or(&empty);
             let input = if parameter.kind == QuickCommandParameterKind::Secret {
                 self.render_quick_command_secret_input(
                     QuickCommandInput::ParameterDefault(index),
-                    &value,
+                    value,
                     snapshot.focused_input,
                     parameter.label.clone(),
                     cx,
@@ -677,8 +674,6 @@ impl QuickCommandsView {
                 state,
                 spec,
                 move |index, _window, cx| {
-                    let visible_commands = visible_commands.clone();
-                    let highlighted_command = highlighted_command.clone();
                     workspace.update(cx, |this, cx| {
                         this.render_quick_command_list_item(
                             index,
@@ -697,7 +692,7 @@ impl QuickCommandsView {
     pub(super) fn render_quick_command_list_item(
         &self,
         index: usize,
-        visible_commands: &[QuickCommand],
+        visible_commands: &[CommandRow],
         pinned: bool,
         managing: bool,
         highlighted_command: Option<&str>,
@@ -737,14 +732,14 @@ impl QuickCommandsView {
 
     fn render_quick_command_launcher_row(
         &self,
-        command: QuickCommand,
+        command: CommandRow,
         pinned: bool,
         highlighted_command: Option<&str>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
         let risk = quick_command_risk_badge(&command.command);
-        let command_for_insert = command.command.clone();
+        let command_for_insert = command.clone();
         let command_for_run = command.clone();
         let command_id_for_hover = command.id.clone();
         let highlighted = highlighted_command == Some(command.id.as_str());
@@ -793,7 +788,7 @@ impl QuickCommandsView {
                         cx.listener(move |this, _event, window, cx| {
                             this.category_menu_open = false;
                             this.insert_quick_command_into_command_bar(
-                                command_for_insert.clone(),
+                                command_for_insert.command.clone(),
                                 pinned,
                                 window,
                                 cx,
@@ -930,7 +925,7 @@ impl QuickCommandsView {
                 move |this, _event, window, cx| {
                     this.category_menu_open = false;
                     this.dispatch(
-                        QuickCommandsRequest::Run(command_for_run.clone()),
+                        QuickCommandsRequest::Run((*command_for_run).clone()),
                         Some(window),
                         cx,
                     );
@@ -943,7 +938,7 @@ impl QuickCommandsView {
 
     pub(super) fn render_quick_command_row(
         &self,
-        command: QuickCommand,
+        command: CommandRow,
         pinned: bool,
         managing: bool,
         highlighted_command: Option<&str>,
@@ -951,7 +946,7 @@ impl QuickCommandsView {
     ) -> AnyElement {
         let theme = self.tokens.ui;
         let risk = quick_command_risk_badge(&command.command);
-        let command_for_insert = command.command.clone();
+        let command_for_insert = command.clone();
         let command_for_run = command.clone();
         let command_for_primary_action = command.clone();
         let command_id_for_move_up = command.id.clone();
@@ -1005,12 +1000,12 @@ impl QuickCommandsView {
                         cx.listener(move |this, _event, window, cx| {
                             if managing {
                                 this.start_quick_command_edit(
-                                    command_for_primary_action.clone(),
+                                    (*command_for_primary_action).clone(),
                                     cx,
                                 );
                             } else {
                                 this.insert_quick_command_into_command_bar(
-                                    command_for_insert.clone(),
+                                    command_for_insert.command.clone(),
                                     keep_open_for_insert,
                                     window,
                                     cx,
@@ -1127,7 +1122,7 @@ impl QuickCommandsView {
                     LucideIcon::Terminal
                 },
                 move |this, _event, window, cx| {
-                    this.dispatch(QuickCommandsRequest::Run(command_for_run.clone()), Some(window), cx);
+                    this.dispatch(QuickCommandsRequest::Run((*command_for_run).clone()), Some(window), cx);
                     cx.stop_propagation();
                 },
                 cx,

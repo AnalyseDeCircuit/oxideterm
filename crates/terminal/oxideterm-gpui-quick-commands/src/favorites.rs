@@ -73,7 +73,8 @@ impl Favorites<'_> {
         run: fn(&mut H, &QuickCommand, &mut Window, &mut Context<H>),
         cx: &Context<H>,
     ) -> AnyElement {
-        let (categories, commands) = self.commands.quick_bar_snapshot(target, self.category);
+        let (categories, commands, groups) =
+            self.commands.quick_bar_snapshot(target, self.category);
         let selected = self
             .category
             .and_then(|id| categories.iter().find(|category| category.id == id));
@@ -122,20 +123,18 @@ impl Favorites<'_> {
                 )
             });
         for category in categories {
+            if selected.is_some_and(|c| c.id != category.id) {
+                continue;
+            }
+            let Some(category_commands) = groups.get(&category.id) else {
+                continue;
+            };
             let category_icon = terminal_quick_bar_icon(category.icon);
             let icon_color = category
                 .icon_color
                 .as_deref()
                 .and_then(oxideterm_quick_commands::parse_icon_color)
                 .unwrap_or(self.tokens.ui.text_muted);
-            let category_commands = commands
-                .iter()
-                .filter(|command| command.category == category.id)
-                .cloned()
-                .collect::<Vec<_>>();
-            if category_commands.is_empty() {
-                continue;
-            }
             content_row = content_row.when(!filtered, |row| {
                 row.child(
                     div()
@@ -146,19 +145,17 @@ impl Favorites<'_> {
                         .text_size(px(10.0))
                         .text_color(rgb(self.tokens.ui.text_muted))
                         .child(icon(category_icon, 11.0, rgb(icon_color)))
-                        .child(category.name),
+                        .child(category.name.clone()),
                 )
             });
-            for command in category_commands {
+            for command in category_commands.iter() {
                 let command_for_run = command.clone();
-                let tooltip_name = command.name.clone();
-                // The render callback owns this preview source only while the chip exists.
-                let tooltip_command = Zeroizing::new(command.command);
+                let tooltip = command.clone();
                 let tokens = self.tokens;
                 content_row = content_row.child(
                     action_chip(
                         &self.tokens,
-                        command.name,
+                        command.name.clone(),
                         Some(icon(category_icon, 11.0, rgb(icon_color))),
                         ActionChipOptions::new()
                             .idle_text_tone(ActionChipTextTone::Muted)
@@ -168,7 +165,7 @@ impl Favorites<'_> {
                     .tooltip(move |_, cx| {
                         cx.new(|_| QuickCommandPreview {
                             tokens,
-                            text: quick_command_preview(&tooltip_name, &tooltip_command),
+                            text: quick_command_preview(&tooltip.name, &tooltip.command),
                         })
                         .into()
                     })

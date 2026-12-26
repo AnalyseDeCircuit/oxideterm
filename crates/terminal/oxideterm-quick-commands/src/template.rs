@@ -113,6 +113,33 @@ pub fn prepare_quick_command(
     targets: &[QuickCommandTargetContext],
     parameter_values: &BTreeMap<String, Zeroizing<String>>,
 ) -> Result<PreparedQuickCommand, Vec<QuickCommandTemplateError>> {
+    let values = parameter_values
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    prepare_with_values(command, targets, &values)
+}
+
+/// The editor already owns zeroizing buffers in parameter order.
+pub fn prepare_quick_command_draft<'a>(
+    command: &QuickCommand,
+    targets: impl IntoIterator<Item = &'a QuickCommandTargetContext>,
+    values: &[Zeroizing<String>],
+) -> Result<PreparedQuickCommand, Vec<QuickCommandTemplateError>> {
+    let values = command
+        .parameters
+        .iter()
+        .zip(values)
+        .map(|(p, value)| (p.name.as_str(), value.as_str()))
+        .collect();
+    prepare_with_values(command, targets, &values)
+}
+
+fn prepare_with_values<'a>(
+    command: &QuickCommand,
+    targets: impl IntoIterator<Item = &'a QuickCommandTargetContext>,
+    parameter_values: &BTreeMap<&str, &str>,
+) -> Result<PreparedQuickCommand, Vec<QuickCommandTemplateError>> {
     let parameters = command
         .parameters
         .iter()
@@ -184,29 +211,79 @@ pub fn quick_command_can_run_non_interactively(command: &QuickCommand) -> bool {
         })
 }
 
+enum Part<'a> {
+    Literal(&'a str),
+    Token(&'a str),
+    Unfinished,
+}
+
+// Foreign double braces (e.g. Go templates) remain byte-for-byte literals.
+fn parts(mut text: &str) -> impl Iterator<Item = Part<'_>> {
+    std::iter::from_fn(move || {
+        if text.is_empty() {
+            return None;
+        }
+        let Some(start) = text.find("{{") else {
+            return Some(Part::Literal(std::mem::take(&mut text)));
+        };
+        if let Some(prefix) = text[..start].strip_suffix('\\') {
+            if prefix.is_empty() {
+                text = &text[start + 2..];
+                return Some(Part::Literal("{{"));
+            }
+            text = &text[prefix.len()..];
+            return Some(Part::Literal(prefix));
+        }
+        if start > 0 {
+            let (literal, rest) = text.split_at(start);
+            text = rest;
+            return Some(Part::Literal(literal));
+        }
+        let Some(end) = text[2..].find("}}") else {
+            let tail = std::mem::take(&mut text);
+            return Some(if quick_command_token_namespace(tail[2..].trim_start()) {
+                Part::Unfinished
+            } else {
+                Part::Literal(tail)
+            });
+        };
+        let (raw, rest) = text.split_at(end + 4);
+        text = rest;
+        let token = raw[2..end + 2].trim();
+        Some(if quick_command_token_namespace(token) {
+            Part::Token(token)
+        } else {
+            Part::Literal(raw)
+        })
+    })
+}
+
 pub fn quick_command_has_runtime_substitutions(template: &str) -> bool {
-    let mut cursor = 0;
-    while cursor < template.len() {
-        let remainder = &template[cursor..];
-        let Some(token_offset) = remainder.find("{{") else {
-            return false;
-        };
-        let token_start = cursor + token_offset;
-        if template[..token_start].ends_with('\\') {
-            cursor = token_start + 2;
-            continue;
+    parts(template).any(|part| matches!(part, Part::Token(_)))
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct QuickCommandContextNeeds {
+    pub selection: bool,
+    pub cwd: bool,
+    pub group: bool,
+}
+
+impl QuickCommandContextNeeds {
+    pub fn for_template(template: &str) -> Self {
+        let mut needs = Self::default();
+        for part in parts(template) {
+            if let Part::Token(token) = part {
+                match token.split('|').next().unwrap_or_default().trim() {
+                    "ctx.selection" => needs.selection = true,
+                    "ctx.cwd" => needs.cwd = true,
+                    "ctx.group" => needs.group = true,
+                    _ => {}
+                }
+            }
         }
-        cursor = token_start + 2;
-        let Some(token_end) = template[cursor..].find("}}") else {
-            return false;
-        };
-        let token = template[cursor..cursor + token_end].trim();
-        if token.starts_with("param.") || token.starts_with("ctx.") {
-            return true;
-        }
-        cursor += token_end + 2;
+        needs
     }
-    false
 }
 
 pub fn validate_quick_command_template(
@@ -237,13 +314,13 @@ pub fn validate_quick_command_template(
 
 fn validate_parameter_values(
     parameters: &HashMap<&str, &QuickCommandParameter>,
-    parameter_values: &BTreeMap<String, Zeroizing<String>>,
+    parameter_values: &BTreeMap<&str, &str>,
     errors: &mut Vec<QuickCommandTemplateError>,
 ) {
     for parameter_name in parameter_values.keys() {
-        if !parameters.contains_key(parameter_name.as_str()) {
+        if !parameters.contains_key(*parameter_name) {
             errors.push(QuickCommandTemplateError::UnknownParameter(
-                parameter_name.clone(),
+                (*parameter_name).to_owned(),
             ));
         }
     }
@@ -255,15 +332,15 @@ fn validate_parameter_values(
             || value.len() > MAX_QUICK_COMMAND_ARGUMENT_VALUE_BYTES
         {
             errors.push(QuickCommandTemplateError::ParameterValueTooLong(
-                parameter_name.clone(),
+                (*parameter_name).to_owned(),
             ));
         }
     }
     for parameter in parameters.values() {
         let value = parameter_values
-            .get(&parameter.name)
+            .get(parameter.name.as_str())
+            .copied()
             .filter(|value| !value.is_empty())
-            .map(|value| value.as_str())
             .or(parameter.default_value.as_deref());
         if parameter.required && value.is_none() {
             errors.push(QuickCommandTemplateError::MissingParameter(
@@ -284,49 +361,21 @@ fn validate_parameter_values(
 fn resolve_template(
     template: &str,
     parameters: &HashMap<&str, &QuickCommandParameter>,
-    parameter_values: &BTreeMap<String, Zeroizing<String>>,
+    parameter_values: &BTreeMap<&str, &str>,
     target: &QuickCommandTargetContext,
 ) -> Result<Zeroizing<String>, Vec<QuickCommandTemplateError>> {
     let mut resolved = Zeroizing::new(String::with_capacity(template.len()));
     let mut errors = Vec::new();
-    let mut cursor = 0;
-    while cursor < template.len() {
-        let remainder = &template[cursor..];
-        if remainder.starts_with("\\{{") {
-            push_expanded(&mut resolved, "{{", target)?;
-            cursor += 3;
-            continue;
-        }
-        let Some(token_offset) = remainder.find("{{") else {
-            push_expanded(&mut resolved, remainder, target)?;
-            break;
-        };
-        push_expanded(&mut resolved, &remainder[..token_offset], target)?;
-        cursor += token_offset + 2;
-        let Some(token_end) = template[cursor..].find("}}") else {
-            let unfinished = &template[cursor..];
-            if quick_command_token_namespace(unfinished.trim_start()) {
-                errors.push(QuickCommandTemplateError::UnterminatedToken);
-            } else {
-                // Double braces belong to many command syntaxes; preserve them unless they
-                // explicitly opt into an OxideTerm parameter or context namespace.
-                push_expanded(&mut resolved, "{{", target)?;
-                push_expanded(&mut resolved, unfinished, target)?;
+    for part in parts(template) {
+        match part {
+            Part::Literal(text) => push_expanded(&mut resolved, text, target)?,
+            Part::Unfinished => errors.push(QuickCommandTemplateError::UnterminatedToken),
+            Part::Token(token) => {
+                match resolve_token(token, parameters, parameter_values, target) {
+                    Ok(value) => push_expanded(&mut resolved, &value, target)?,
+                    Err(error) => errors.push(error),
+                }
             }
-            break;
-        };
-        let raw_token = &template[cursor..cursor + token_end];
-        let token = raw_token.trim();
-        cursor += token_end + 2;
-        if !quick_command_token_namespace(token) {
-            push_expanded(&mut resolved, "{{", target)?;
-            push_expanded(&mut resolved, raw_token, target)?;
-            push_expanded(&mut resolved, "}}", target)?;
-            continue;
-        }
-        match resolve_token(token, parameters, parameter_values, target) {
-            Ok(value) => push_expanded(&mut resolved, &value, target)?,
-            Err(error) => errors.push(error),
         }
     }
     if errors.is_empty() {
@@ -357,7 +406,7 @@ fn push_expanded(
 fn resolve_token(
     token: &str,
     parameters: &HashMap<&str, &QuickCommandParameter>,
-    parameter_values: &BTreeMap<String, Zeroizing<String>>,
+    parameter_values: &BTreeMap<&str, &str>,
     target: &QuickCommandTargetContext,
 ) -> Result<Zeroizing<String>, QuickCommandTemplateError> {
     let (token, modifier) = token
@@ -374,7 +423,7 @@ fn resolve_token(
         parameter_values
             .get(name)
             .filter(|value| !value.is_empty())
-            .cloned()
+            .map(|value| Zeroizing::new((*value).to_owned()))
             .or_else(|| parameter.default_value.clone().map(Zeroizing::new))
             .unwrap_or_else(|| Zeroizing::new(String::new()))
     } else if let Some(field) = token.strip_prefix("ctx.") {
@@ -495,6 +544,11 @@ mod tests {
     #[test]
     fn local_templates_preserve_foreign_braces_and_quote_shell_parameters() {
         for (template, value, expected) in [
+            (
+                r"echo \{{ctx.host}} \{{param.missing}} {{param.value}}",
+                Some("ok"),
+                "echo {{ctx.host}} {{param.missing}} ok",
+            ),
             (
                 "docker inspect --format='{{.LogPath}}' container",
                 None,
@@ -829,6 +883,10 @@ mod tests {
 
     #[test]
     fn runtime_substitution_detection_ignores_escaped_tokens() {
+        let needs =
+            QuickCommandContextNeeds::for_template(r"echo \{{ctx.selection}} {{ctx.cwd | sh}}");
+        assert!(!needs.selection && needs.cwd);
+        assert!(QuickCommandContextNeeds::for_template("echo {{ ctx.selection | sh }}").selection);
         assert!(quick_command_has_runtime_substitutions(
             "echo {{ param.name | sh }}"
         ));

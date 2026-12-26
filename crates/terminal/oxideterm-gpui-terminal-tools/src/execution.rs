@@ -15,31 +15,22 @@ pub fn prepare_immediate(
     target_contexts: &[(PaneId, QuickCommandTargetContext)],
     global_confirmation: bool,
 ) -> Option<PreparedQuickCommand> {
-    let parameter_values = command
-        .parameters
-        .iter()
-        .filter_map(|parameter| {
-            parameter
-                .default_value
-                .clone()
-                .map(|value| (parameter.name.clone(), Zeroizing::new(value)))
-        })
-        .collect::<std::collections::BTreeMap<_, _>>();
-    let contexts = target_contexts
-        .iter()
-        .map(|(_, context)| context.clone())
-        .collect::<Vec<_>>();
-    let prepared = prepare_quick_command(command, &contexts, &parameter_values);
-    let needs_dialog = !command.parameters.is_empty()
+    let [(_, context)] = target_contexts else {
+        return None;
+    };
+    if !command.parameters.is_empty()
         || command.command.contains("{{")
-        || target_contexts.len() > 1
         || (global_confirmation && command.send_enter)
-        || prepared.as_ref().is_ok_and(|prepared| {
-            prepared.confirmation_required
-                || prepared.targets.is_empty()
-                || !prepared.unavailable_targets.is_empty()
-        });
-    if needs_dialog { None } else { prepared.ok() }
+        || command.confirmation == oxideterm_quick_commands::QuickCommandConfirmationPolicy::Always
+    {
+        return None;
+    }
+    let prepared =
+        prepare_quick_command(command, std::slice::from_ref(context), &Default::default()).ok()?;
+    (!prepared.confirmation_required
+        && !prepared.targets.is_empty()
+        && prepared.unavailable_targets.is_empty())
+    .then_some(prepared)
 }
 pub fn dispatch_prepared(
     prepared: PreparedQuickCommand,

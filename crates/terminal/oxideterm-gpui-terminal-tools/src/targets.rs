@@ -120,7 +120,6 @@ impl SshLabel<'_> {
 
 pub fn provider_context(
     pane_id: PaneId,
-    pane: &TerminalPane,
     title: &str,
     selected_group_name: Option<String>,
 ) -> QuickCommandTargetContext {
@@ -132,7 +131,6 @@ pub fn provider_context(
         values: QuickCommandContextValues {
             connection: Some(Zeroizing::new(title.to_owned())),
             group: selected_group_name.map(Zeroizing::new),
-            selection: pane.selected_text_snapshot().map(Zeroizing::new),
             ..Default::default()
         },
     }
@@ -147,11 +145,9 @@ pub fn quick_command_context(
     store: &ConnectionStore,
 ) -> QuickCommandTargetContext {
     let mut values = QuickCommandContextValues {
-        cwd: pane.current_working_directory().map(Zeroizing::new),
         host: pane.current_working_directory_host().map(Zeroizing::new),
         connection: Some(Zeroizing::new(pane.title().to_string())),
         group: selected_group_name.map(Zeroizing::new),
-        selection: pane.selected_text_snapshot().map(Zeroizing::new),
         ..QuickCommandContextValues::default()
     };
     let mut protocol = match pane.session_kind() {
