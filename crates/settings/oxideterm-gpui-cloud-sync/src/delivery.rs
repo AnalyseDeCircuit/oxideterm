@@ -44,7 +44,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     CloudSyncPendingPreview, CloudSyncPreviewSelection, CloudSyncPreviewSource,
-    cloud_sync_apply_total_units, cloud_sync_preview_summary, non_empty_secret,
+    cloud_sync_apply_total_units, non_empty_secret,
 };
 
 #[derive(Debug)]
@@ -731,11 +731,11 @@ pub async fn deliver_cloud_sync_apply_preview(
     settings: CloudSyncSettings,
     hints: BTreeMap<String, bool>,
     source_revision: Option<String>,
-    preview: CloudSyncPendingPreview,
+    preview: std::sync::Arc<CloudSyncPendingPreview>,
     selection: CloudSyncPreviewSelection,
     create_rollback_backup: bool,
 ) {
-    let mut legacy_import_audit = match &preview {
+    let mut legacy_import_audit = match preview.as_ref() {
         CloudSyncPendingPreview::Legacy {
             source: CloudSyncPreviewSource::Backup { .. },
             ..
@@ -841,7 +841,8 @@ pub async fn deliver_cloud_sync_apply_preview(
             message: update.message,
         });
     };
-    let result = match preview {
+    // The UI retains the original for retries; only the worker mutates the working records.
+    let result = match std::sync::Arc::unwrap_or_clone(preview) {
         CloudSyncPendingPreview::Structured(mut preview) => {
             let structured_selection = selection.structured_selection(&preview);
             filter_structured_preview_for_selection(&mut preview, &selection);
@@ -864,10 +865,7 @@ pub async fn deliver_cloud_sync_apply_preview(
                 })
         }
         CloudSyncPendingPreview::Legacy { preview, source } => {
-            let summary = cloud_sync_preview_summary(&CloudSyncPendingPreview::Legacy {
-                preview: preview.clone(),
-                source: source.clone(),
-            });
+            let summary = crate::preview::legacy_preview_summary(&preview);
             let options = crate::cloud_sync_legacy_import_options(&summary, &selection);
             service
                 .apply_legacy_preview_with_options(
@@ -1441,9 +1439,9 @@ fn preview_cloud_sync_rollback_backup(
     let metadata = preview.metadata.clone();
     Ok(LegacyPreview {
         remote_metadata: oxideterm_cloud_sync::backend::RemoteMetadata::default(),
-        bytes,
+        bytes: bytes.into(),
         metadata,
-        preview,
+        preview: preview.into(),
     })
 }
 

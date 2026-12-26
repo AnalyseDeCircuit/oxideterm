@@ -297,12 +297,17 @@ impl ReplicaStore {
             record.snapshot.clone(),
             context,
         )?;
-        let mut staged = record.clone();
-        staged.next_sequence = next_sequence;
-        staged.pending = Some(pending);
-        staged.pending_document = Some(record.snapshot.document_digest());
-        self.save(&staged)?;
-        *record = staged;
+        let previous_document = record
+            .pending_document
+            .replace(record.snapshot.document_digest());
+        record.next_sequence = next_sequence;
+        record.pending = Some(pending);
+        if let Err(error) = self.save(record) {
+            record.next_sequence -= 1;
+            record.pending = None;
+            record.pending_document = previous_document;
+            return Err(error);
+        }
         Ok(())
     }
 
@@ -314,18 +319,28 @@ impl ReplicaStore {
         {
             bail!("Cloud sync acknowledgement does not match the pending publication");
         }
-        let mut committed = record.clone();
-        committed.pending = None;
-        committed.published_document = committed.pending_document.take();
-        committed
-            .observed
-            .insert(record.writer, PublicationId::parse(path)?);
-        committed.publications.push((
-            PublicationId::parse(path)?,
-            chrono::Utc::now().timestamp_millis(),
-        ));
-        self.save(&committed)?;
-        *record = committed;
+        let id = PublicationId::parse(path)?;
+        // Roll back only the acknowledgement metadata; keep the exact encrypted bytes for retry.
+        let pending = record.pending.take();
+        let published = std::mem::replace(
+            &mut record.published_document,
+            record.pending_document.take(),
+        );
+        let previous = record.observed.insert(record.writer, id.clone());
+        record
+            .publications
+            .push((id, chrono::Utc::now().timestamp_millis()));
+        if let Err(error) = self.save(record) {
+            record.publications.pop();
+            if let Some(previous) = previous {
+                record.observed.insert(record.writer, previous);
+            } else {
+                record.observed.remove(&record.writer);
+            }
+            record.pending_document = std::mem::replace(&mut record.published_document, published);
+            record.pending = pending;
+            return Err(error);
+        }
         Ok(())
     }
 
@@ -333,12 +348,14 @@ impl ReplicaStore {
         if id.writer != record.writer {
             bail!("Cannot remove another device's publication");
         }
-        let mut updated = record.clone();
-        updated
+        let previous = record.publications.clone();
+        record
             .publications
             .retain(|(publication, _)| publication != id);
-        self.save(&updated)?;
-        *record = updated;
+        if let Err(error) = self.save(record) {
+            record.publications = previous;
+            return Err(error);
+        }
         Ok(())
     }
 }
@@ -360,7 +377,7 @@ fn validate_record(record: &LocalReplica) -> Result<()> {
     if record.schema != 3 || record.writer.is_nil() || record.next_sequence == 0 {
         bail!("Invalid cloud sync local replica identity");
     }
-    SyncReplica::load(record.snapshot.clone(), record.writer)?;
+    record.snapshot.validate()?;
     if let Some(pending) = &record.pending {
         let id = PublicationId::parse(&pending.path)?;
         if id.writer != record.writer

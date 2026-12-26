@@ -193,8 +193,11 @@ fn structured_preview(
         remote_desktop_profiles_snapshot: None,
         base_connections_snapshot: None,
         base_forwards_snapshot: None,
-        base_quick_commands_snapshot_json: base_quick_commands
-            .map(|snapshot| serde_json::to_string(&snapshot).expect("base quick commands")),
+        base_quick_commands_snapshot_json: base_quick_commands.map(|snapshot| {
+            serde_json::to_string(&snapshot)
+                .expect("base quick commands")
+                .into()
+        }),
         base_serial_profiles_snapshot: None,
         base_container_profiles_snapshot: None,
         base_ble_profiles_snapshot: None,

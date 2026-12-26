@@ -592,10 +592,7 @@ pub fn cloud_sync_legacy_apply_plan(
     source: &CloudSyncPreviewSource,
     selection: &CloudSyncPreviewSelection,
 ) -> CloudSyncLegacyApplyPlan {
-    let summary = crate::cloud_sync_preview_summary(&CloudSyncPendingPreview::Legacy {
-        preview: preview.clone(),
-        source: source.clone(),
-    });
+    let summary = crate::preview::legacy_preview_summary(preview);
     CloudSyncLegacyApplyPlan {
         import_options: cloud_sync_legacy_import_options(&summary, selection),
         success_copy: cloud_sync_legacy_apply_success_copy_spec(source),

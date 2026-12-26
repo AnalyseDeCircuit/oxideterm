@@ -319,7 +319,7 @@ fn independent_changes_and_repeated_delivery_preserve_both_edits() {
 }
 
 #[test]
-fn concurrent_candidates_keep_local_value_until_explicit_resolution() {
+fn divergent_replica_edits_preserve_local_values_and_defer_new_records_until_resolution() {
     let (mut left, mut right, baseline, selected) = replicas();
     let local = values("Local name", "original note");
     let remote = values("Remote name", "original note");
@@ -329,6 +329,11 @@ fn concurrent_candidates_keep_local_value_until_explicit_resolution() {
     right.merge(left.snapshot()).unwrap();
     assert_eq!(left.materialize(&local, &selected).unwrap(), local);
     assert_eq!(right.materialize(&remote, &selected).unwrap(), remote);
+    assert_eq!(
+        left.materialize(&SyncValues::new(), &selected).unwrap(),
+        SyncValues::new(),
+        "a new device cannot import only the unambiguous fields of a conflicting record"
+    );
     let conflicts = left.conflicts().unwrap();
     assert_eq!(
         conflicts
@@ -688,6 +693,20 @@ fn encrypted_replica_reopens_and_retries_the_exact_pending_publication() {
             .confirm_publication(&mut reloaded, &wrong_identity.path())
             .is_err()
     );
+    // Force the atomic replace to fail after acknowledgement preparation.
+    let destination = path.join("replica.oxide");
+    let saved = path.join("saved.oxide");
+    std::fs::rename(&destination, &saved).unwrap();
+    std::fs::create_dir(&destination).unwrap();
+    assert!(
+        store
+            .confirm_publication(&mut reloaded, &pending.path)
+            .is_err()
+    );
+    assert_eq!(reloaded.pending.as_ref().unwrap().bytes, pending.bytes);
+    assert!(!reloaded.observed.contains_key(&record.writer));
+    std::fs::remove_dir(&destination).unwrap();
+    std::fs::rename(&saved, &destination).unwrap();
     store
         .confirm_publication(&mut reloaded, &pending.path)
         .unwrap();

@@ -62,7 +62,7 @@ impl CloudSyncPageRenderer {
                 let connection_names = cloud_sync
                     .view
                     .pending_preview
-                    .as_ref()
+                    .as_deref()
                     .map(cloud_sync_preview_summary)
                     .map(|summary| summary.connection_record_names())
                     .unwrap_or_default();
@@ -160,11 +160,12 @@ impl CloudSyncPageRenderer {
                 cx,
             ));
         }
-        let field_diff_items = cloud_sync_apply_field_diff_items(
-            preview,
-            &model.selection,
-            &self.diff.local_field_diff,
-        );
+        let field_diff_items = self
+            .diff
+            .local_field_diff
+            .as_deref()
+            .map(|local| cloud_sync_apply_field_diff_items(preview, &model.selection, local))
+            .unwrap_or_default();
         if !field_diff_items.is_empty() {
             body.push(self.render_cloud_sync_apply_field_diff_card(
                 &field_diff_items,
@@ -279,8 +280,12 @@ impl CloudSyncPageRenderer {
             ));
         }
         let scope = normalize_sync_scope(Some(&raw_scope), &[]);
-        let field_diff_items =
-            cloud_sync_upload_field_diff_items(remote_preview, &self.diff.local_field_diff, &scope);
+        let field_diff_items = self
+            .diff
+            .local_field_diff
+            .as_deref()
+            .map(|local| cloud_sync_upload_field_diff_items(remote_preview, local, &scope))
+            .unwrap_or_default();
         if !field_diff_items.is_empty() {
             body.push(self.render_cloud_sync_upload_field_diff_card(
                 &field_diff_items,

@@ -353,7 +353,7 @@ impl CloudSyncRuntime<'_> {
             .read(cx)
             .view
             .pending_preview
-            .as_ref()
+            .as_deref()
             .is_some_and(|preview| match preview {
                 CloudSyncPendingPreview::Legacy {
                     source: CloudSyncPreviewSource::Backup { id, .. },

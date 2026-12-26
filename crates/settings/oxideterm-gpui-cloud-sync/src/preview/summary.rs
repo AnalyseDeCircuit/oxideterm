@@ -650,7 +650,7 @@ pub fn cloud_sync_apply_field_diff_items(
         push_connection_field_diffs(
             &mut items,
             remote,
-            preview.base_connections_snapshot.as_ref(),
+            preview.base_connections_snapshot.as_deref(),
             local.connections.as_ref(),
             &selection.conflict_strategy,
         );
@@ -661,7 +661,7 @@ pub fn cloud_sync_apply_field_diff_items(
         push_forward_field_diffs(
             &mut items,
             remote,
-            preview.base_forwards_snapshot.as_ref(),
+            preview.base_forwards_snapshot.as_deref(),
             local.forwards.as_ref(),
             &selection.conflict_strategy,
         );
@@ -688,7 +688,7 @@ pub fn cloud_sync_apply_field_diff_items(
         push_serial_profile_field_diffs(
             &mut items,
             remote,
-            preview.base_serial_profiles_snapshot.as_ref(),
+            preview.base_serial_profiles_snapshot.as_deref(),
             local.serial_profiles.as_ref(),
             &selection.conflict_strategy,
         );
@@ -699,7 +699,7 @@ pub fn cloud_sync_apply_field_diff_items(
         push_container_profile_field_diffs(
             &mut items,
             remote,
-            preview.base_container_profiles_snapshot.as_ref(),
+            preview.base_container_profiles_snapshot.as_deref(),
             local.container_profiles.as_ref(),
             &selection.conflict_strategy,
         );
@@ -710,7 +710,7 @@ pub fn cloud_sync_apply_field_diff_items(
         push_ble_profile_field_diffs(
             &mut items,
             remote,
-            preview.base_ble_profiles_snapshot.as_ref(),
+            preview.base_ble_profiles_snapshot.as_deref(),
             local.ble_profiles.as_ref(),
             &selection.conflict_strategy,
         );
@@ -721,7 +721,7 @@ pub fn cloud_sync_apply_field_diff_items(
         push_remote_desktop_profile_field_diffs(
             &mut items,
             remote,
-            preview.base_remote_desktop_profiles_snapshot.as_ref(),
+            preview.base_remote_desktop_profiles_snapshot.as_deref(),
             local.remote_desktop_profiles.as_ref(),
             &selection.conflict_strategy,
         );

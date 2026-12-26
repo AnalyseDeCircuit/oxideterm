@@ -427,6 +427,7 @@ impl CloudSyncOperationService {
         }
 
         if local_snapshot.scope.sync_app_settings {
+            let source = crate::sync_v3::PrivateJson(settings_store.settings().to_value());
             for section_id in &local_snapshot.scope.app_settings_sections {
                 let Some(section_revision) = local_snapshot
                     .metadata
@@ -435,12 +436,14 @@ impl CloudSyncOperationService {
                 else {
                     continue;
                 };
-                let selected = std::collections::HashSet::from([section_id.clone()]);
-                let app_settings_json = export_oxide_settings_snapshot_json(
-                    settings_store.settings(),
-                    Some(&selected),
-                    local_snapshot.scope.include_local_terminal_env_vars,
-                )?;
+                let section =
+                    crate::sync_v3::PrivateJson(oxideterm_settings::oxide_settings_section(
+                        &source.0,
+                        section_id,
+                        local_snapshot.scope.include_local_terminal_env_vars,
+                    ));
+                let app_settings_json = serde_json::to_string_pretty(&section.0)
+                    .context("failed to serialize app settings snapshot")?;
                 let bytes = export_connections_to_oxide_with_context_and_progress(
                     connection_store,
                     &[],

@@ -191,11 +191,9 @@ impl CloudSyncOperationService {
         // Keep preview edits in this plan; cancelling must not advance the saved baseline.
         let mut replica = SyncReplica::load(local.snapshot.clone(), local.writer)?;
         let selected = view.selected(replica.resources()?.into_iter(), &scope, &filter);
-        replica.capture_local(
-            &capture_baseline(&local.effective, &scope),
-            &view.values,
-            &selected,
-        )?;
+        replica.capture_scoped(&local.effective, &view.values, &selected, |field| {
+            field_enabled(field, &scope)
+        })?;
         local.snapshot = replica.snapshot();
         update_effective(&mut local.effective, &view.values, &selected, &scope);
 
@@ -336,8 +334,7 @@ impl PreparedSync {
         Ok(replica)
     }
 
-    fn planned_replica(&self, values: &SyncValues) -> Result<SyncReplica> {
-        let mut remote = self.remote_replica()?;
+    fn planned_replica(&self, values: &SyncValues, mut remote: SyncReplica) -> Result<SyncReplica> {
         if self.direction == SyncDirection::Download {
             if self.remote.is_empty() && self.upgrade.is_none() {
                 bail!("sync_remote_empty");
@@ -351,21 +348,18 @@ impl PreparedSync {
             return Ok(remote);
         }
         let mut replica = SyncReplica::load(self.local.snapshot.clone(), self.local.writer)?;
-        let mut view = ConfigurationView::empty();
-        view.values = values.clone();
-        let selected = view.selected(
+        let selected = ConfigurationView::select_values(
+            values,
             replica.resources()?.into_iter().chain(remote.resources()?),
             &self.scope,
             &self.filter,
         );
         if self.direction == SyncDirection::Merge {
-            replica.capture_local(
-                &capture_baseline(&self.local.effective, &self.scope),
-                values,
-                &selected,
-            )?;
+            replica.capture_scoped(&self.local.effective, values, &selected, |field| {
+                field_enabled(field, &self.scope)
+            })?;
         }
-        replica.merge(remote.snapshot())?;
+        replica.merge_replica(remote)?;
         if self.direction == SyncDirection::Merge {
             for (conflict, index) in &self.resolutions {
                 let choice = replica
@@ -397,12 +391,12 @@ impl PreparedSync {
         }
         self.settings == expected
     }
-    pub fn conflict_previews(&self) -> Result<Vec<SyncConflictPreview>> {
+    pub fn preview(&self) -> Result<(SyncPlanSummary, Vec<SyncConflictPreview>)> {
         use crate::sync_v3::{ResourceKind, SyncField};
-        let replica = self.planned_replica(&self.preview_values)?;
-        self.summary()?
+        let (replica, summary) = self.preview_plan()?;
+        let previews = summary
             .conflicts
-            .into_iter()
+            .iter()
             .map(|conflict| {
                 let name_field = SyncField {
                     resource: conflict.field.resource.clone(),
@@ -476,14 +470,32 @@ impl PreparedSync {
                     current,
                 })
             })
-            .collect()
+            .collect::<Result<Vec<_>>>()?;
+        Ok((summary, previews))
     }
+
     pub fn summary(&self) -> Result<SyncPlanSummary> {
-        let replica = self.planned_replica(&self.preview_values)?;
+        self.preview_plan().map(|(_, summary)| summary)
+    }
+
+    fn preview_plan(&self) -> Result<(SyncReplica, SyncPlanSummary)> {
+        let remote = self.remote_replica()?;
+        let remote_values;
+        let before = if self.direction == SyncDirection::Upload {
+            remote_values = remote.materialize(&SyncValues::new(), &remote.resources()?)?;
+            &remote_values
+        } else {
+            &self.preview_values
+        };
+        let replica = self.planned_replica(&self.preview_values, remote)?;
         let resources = replica.resources()?;
-        let mut view = ConfigurationView::empty();
-        view.values = replica.materialize(&self.preview_values, &resources)?;
-        let selected = view.selected(resources.into_iter(), &self.scope, &self.filter);
+        let effective = replica.materialize(&self.preview_values, &resources)?;
+        let selected = ConfigurationView::select_values(
+            &effective,
+            resources.into_iter(),
+            &self.scope,
+            &self.filter,
+        );
         let conflicts = replica
             .conflicts()?
             .into_iter()
@@ -492,13 +504,6 @@ impl PreparedSync {
                     && field_enabled(&conflict.field, &self.scope)
             })
             .collect();
-        let effective = replica.materialize(&self.preview_values, &selected)?;
-        let before = if self.direction == SyncDirection::Upload {
-            self.remote_replica()?
-                .materialize(&SyncValues::new(), &selected)?
-        } else {
-            self.preview_values.clone()
-        };
         let changed_fields = effective
             .keys()
             .chain(before.keys())
@@ -510,14 +515,17 @@ impl PreparedSync {
                     && effective.get(*field) != before.get(*field)
             })
             .count();
-        Ok(SyncPlanSummary {
-            changed_fields,
-            conflicts,
-            upgrading: self.upgrade.is_some(),
-            direction: self.direction,
-            first_sync: self.first_sync(),
-            has_remote: self.has_remote(),
-        })
+        Ok((
+            replica,
+            SyncPlanSummary {
+                changed_fields,
+                conflicts,
+                upgrading: self.upgrade.is_some(),
+                direction: self.direction,
+                first_sync: self.first_sync(),
+                has_remote: self.has_remote(),
+            },
+        ))
     }
 
     pub fn choose_candidate(&mut self, conflict: SyncConflict, index: usize) -> Result<()> {
@@ -531,14 +539,8 @@ impl PreparedSync {
     }
 
     pub fn choose_local_conflicts(&mut self) -> Result<()> {
-        let mut replica = SyncReplica::load(self.local.snapshot.clone(), self.local.writer)?;
-        for remote in &self.remote {
-            replica.merge(remote.snapshot.clone())?;
-        }
-        if let Some(upgrade) = &self.upgrade {
-            replica.merge(upgrade.clone())?;
-        }
-        for conflict in self.summary()?.conflicts {
+        let (replica, summary) = self.preview_plan()?;
+        for conflict in summary.conflicts {
             let local = self.local.effective.get(&conflict.field);
             if let Some(index) = conflict
                 .candidates
@@ -567,13 +569,28 @@ impl PreparedSync {
         )?;
         let upgraded = self.upgrade.is_some();
         let first_sync = self.first_sync();
-        let mut replica = self.planned_replica(&current.values)?;
+        let mut replica = self.planned_replica(&current.values, self.remote_replica()?)?;
         let resources = replica.resources()?;
-        let merged = replica.materialize(&current.values, &resources)?;
-        let selected =
-            current.select_merged(merged, resources.into_iter(), &self.scope, &self.filter);
-        let mut desired = replica.materialize(&current.values, &selected)?;
-        desired.retain(|field, _| field_enabled(field, &self.scope));
+        let mut desired = replica.materialize(&current.values, &resources)?;
+        let selected = ConfigurationView::select_values(
+            &desired,
+            resources.into_iter(),
+            &self.scope,
+            &self.filter,
+        );
+        // Dependency selection needs the merged view, but unselected records must stay local.
+        desired.retain(|field, _| {
+            selected.contains(&field.resource) && field_enabled(field, &self.scope)
+        });
+        desired.extend(
+            current
+                .values
+                .iter()
+                .filter(|(field, _)| {
+                    !selected.contains(&field.resource) && field_enabled(field, &self.scope)
+                })
+                .map(|(field, value)| (field.clone(), value.clone())),
+        );
         let changed = desired != current.values;
         let conflicts = replica
             .conflicts()?
@@ -589,7 +606,7 @@ impl PreparedSync {
         if self.direction == SyncDirection::Download && !self.first_sync() {
             // Preserve causal history outside the downloaded scope, including pending local edits.
             let mut combined = SyncReplica::load(self.local.snapshot.clone(), self.local.writer)?;
-            combined.merge(replica.snapshot())?;
+            combined.merge_replica(replica)?;
             let fields = combined
                 .fields()?
                 .into_iter()
@@ -601,16 +618,19 @@ impl PreparedSync {
             combined.replace_fields(&desired, &fields)?;
             replica = combined;
         }
-        let mut next = self.local.clone();
-        next.legacy_imported |= upgraded;
-        next.observed
-            .extend(self.observed.into_iter().map(|id| (id.writer, id)));
-        next.snapshot = replica.snapshot();
-        update_effective(&mut next.effective, &desired, &selected, &self.scope);
-        // Legacy cloud data still needs a later normal sync to publish its converted history.
-        if self.direction == SyncDirection::Download && first_sync && !upgraded {
-            next.accept_download();
-        }
+        let advance = |mut next: LocalReplica| {
+            next.legacy_imported |= upgraded;
+            next.observed
+                .extend(self.observed.into_iter().map(|id| (id.writer, id)));
+            next.snapshot = replica.snapshot();
+            update_effective(&mut next.effective, &desired, &selected, &self.scope);
+            // Legacy cloud data still needs a later normal sync to publish its converted history.
+            if self.direction == SyncDirection::Download && first_sync && !upgraded {
+                next.accept_download();
+            }
+            next
+        };
+        let next;
         let mut cleanup_pending = false;
         if changed {
             // All decoding and domain-independent validation precede checkpointing.
@@ -666,6 +686,7 @@ impl PreparedSync {
                 forwards,
                 settings_store,
             )?;
+            next = advance(self.local);
             let audit = oxideterm_audit::AuditOperation::begin(
                 oxideterm_audit::AuditCategory::Configuration,
                 "cloud_sync_apply",
@@ -746,6 +767,7 @@ impl PreparedSync {
                 RecoveryJournal::recover(&self.store, connections, forwards, settings_store)
                     .is_err();
         } else {
+            next = advance(self.local);
             self.store.save(&next)?;
         }
         let mut local_snapshot =
@@ -817,15 +839,15 @@ impl AppliedSync {
             let pending = self
                 .local
                 .pending
-                .clone()
+                .as_ref()
                 .context("Cloud sync publication was not staged")?;
             self.backend
-                .publish_replica(&self.settings, &self.secrets, &pending)
+                .publish_replica(&self.settings, &self.secrets, pending)
                 .await?;
-            self.store
-                .confirm_publication(&mut self.local, &pending.path)?;
+            let path = pending.path.clone();
+            self.store.confirm_publication(&mut self.local, &path)?;
             self.outcome.published = true;
-            self.outcome.publication = Some(PublicationId::parse(&pending.path)?);
+            self.outcome.publication = Some(PublicationId::parse(&path)?);
         }
         for id in self
             .local
@@ -947,14 +969,6 @@ fn field_enabled(field: &crate::sync_v3::SyncField, scope: &crate::SyncScope) ->
         .is_some_and(|path| {
             path.len() >= 2 && path[0] == "localTerminal" && path[1] == "customEnvVars"
         })
-}
-
-fn capture_baseline(effective: &SyncValues, scope: &crate::SyncScope) -> SyncValues {
-    effective
-        .iter()
-        .filter(|(field, _)| field_enabled(field, scope))
-        .map(|(field, value)| (field.clone(), value.clone()))
-        .collect()
 }
 
 fn latest_publications(publications: Vec<PublicationId>) -> Result<Vec<PublicationId>> {
@@ -1194,11 +1208,20 @@ mod tests {
                 preview_values: view.values,
                 direction: SyncDirection::Merge,
             };
+            let (plan, previews) = prepared.preview().unwrap();
+            for (index, conflict) in plan.conflicts.iter().enumerate() {
+                let preview = &previews[index];
+                let current = preview.current.unwrap();
+                let (local, remote) = match conflict.field.resource.id.as_str() {
+                    "appearance" => ("default", "github-dark"),
+                    "terminalAppearance" => ("14", "20"),
+                    id => panic!("unexpected conflict: {id}"),
+                };
+                assert_eq!(preview.candidates[current].as_deref().unwrap(), local);
+                assert_eq!(preview.candidates[1 - current].as_deref().unwrap(), remote);
+            }
             assert_eq!(
-                prepared
-                    .summary()
-                    .unwrap()
-                    .conflicts
+                plan.conflicts
                     .iter()
                     .map(|conflict| (
                         conflict.field.resource.id.clone(),

@@ -20,8 +20,8 @@ pub use model::*;
 pub use normalize::{SanitizedSettings, sanitize_settings_value};
 pub use oxide_snapshot::{
     ALL_OXIDE_SETTINGS_SECTIONS, DEFAULT_OXIDE_SETTINGS_SECTIONS, OXIDE_SETTINGS_FORMAT,
-    OXIDE_SETTINGS_VERSION, export_oxide_settings_snapshot_json, merge_oxide_settings_snapshot,
-    migrate_legacy_theme_selection,
+    OXIDE_SETTINGS_VERSION, OxideSettingsMerge, export_oxide_settings_snapshot_json,
+    merge_oxide_settings_snapshot, migrate_legacy_theme_selection, oxide_settings_section,
 };
 #[cfg(not(target_family = "wasm"))]
 pub use oxideterm_portable_runtime as portable_runtime;

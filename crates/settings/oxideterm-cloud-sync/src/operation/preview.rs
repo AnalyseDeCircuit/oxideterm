@@ -245,7 +245,8 @@ impl CloudSyncOperationService {
                 previous.quick_commands.as_deref(),
                 quick_commands_object_path,
             )
-            .await?;
+            .await?
+            .map(Arc::from);
             preview.base_serial_profiles_snapshot = read_optional_snapshot_at_revision(
                 self,
                 settings,
@@ -311,7 +312,7 @@ impl CloudSyncOperationService {
             )
             .await?;
             if let Some(snapshot) = preview.base_remote_desktop_profiles_snapshot.as_mut() {
-                strip_remote_desktop_credential_refs(snapshot);
+                strip_remote_desktop_credential_refs(Arc::make_mut(snapshot));
             }
         }
         if let Some(entry) = preview.manifest.sections.sensitive_credentials.as_ref() {
@@ -339,9 +340,9 @@ impl CloudSyncOperationService {
                     },
                 )
                 .map_err(|error| anyhow::anyhow!(error.to_string()))?;
-                preview.sensitive_credentials_preview = Some(import_preview);
+                preview.sensitive_credentials_preview = Some(Arc::new(import_preview));
             }
-            preview.sensitive_credentials_entry = Some(object.bytes);
+            preview.sensitive_credentials_entry = Some(Arc::new(object.bytes));
         }
         for (section_id, entry) in &preview.manifest.sections.app_settings {
             let object = self
@@ -384,7 +385,7 @@ impl CloudSyncOperationService {
             }
             preview
                 .app_settings_entries
-                .insert(section_id.clone(), object.bytes);
+                .insert(section_id.clone(), Arc::new(object.bytes));
             completed_encrypted_entries += 1;
             report_fractional_progress(
                 progress,
@@ -431,7 +432,7 @@ impl CloudSyncOperationService {
             }
             preview
                 .plugin_settings_entries
-                .insert(plugin_id.clone(), object.bytes);
+                .insert(plugin_id.clone(), Arc::new(object.bytes));
             completed_encrypted_entries += 1;
             report_fractional_progress(
                 progress,
@@ -501,9 +502,9 @@ impl CloudSyncOperationService {
         let metadata = preview.metadata.clone();
         Ok(LegacyPreview {
             remote_metadata: remote.metadata,
-            bytes: remote.bytes,
+            bytes: remote.bytes.into(),
             metadata,
-            preview,
+            preview: preview.into(),
         })
     }
 }

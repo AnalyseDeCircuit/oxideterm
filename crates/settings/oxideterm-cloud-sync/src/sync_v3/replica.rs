@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Result, bail};
 use automerge::{ActorId, AutoCommit, ROOT, ReadDoc, ScalarValue, transaction::Transactable};
@@ -14,17 +15,27 @@ use super::publication::PublicationSchema;
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ReplicaSnapshot {
     pub(super) schema: PublicationSchema,
-    document: Vec<u8>,
-    values: BTreeMap<String, FieldValue>,
+    document: Arc<Vec<u8>>,
+    // Only clones of this immutable snapshot share validation. Never trust a persisted flag.
+    #[serde(skip)]
+    validated: Arc<OnceLock<()>>,
+    values: Arc<BTreeMap<String, FieldValue>>,
 }
 
 pub struct SyncReplica {
     schema: PublicationSchema,
     document: AutoCommit,
-    values: BTreeMap<String, FieldValue>,
+    values: Arc<BTreeMap<String, FieldValue>>,
 }
 
 impl ReplicaSnapshot {
+    pub(super) fn validate(&self) -> Result<()> {
+        if self.validated.get().is_none() {
+            SyncReplica::load(self.clone(), Uuid::nil())?;
+        }
+        Ok(())
+    }
+
     pub(super) fn document_digest(&self) -> String {
         super::model::content_digest(&self.document)
     }
@@ -37,7 +48,7 @@ impl SyncReplica {
         Self {
             schema: PublicationSchema::V3,
             document,
-            values: BTreeMap::new(),
+            values: Arc::default(),
         }
     }
 
@@ -50,27 +61,38 @@ impl SyncReplica {
             document,
             values: snapshot.values,
         };
-        replica.validate()?;
+        if snapshot.validated.get().is_none() {
+            replica.validate()?;
+            let _ = snapshot.validated.set(());
+        }
         Ok(replica)
     }
 
     pub fn snapshot(&mut self) -> ReplicaSnapshot {
         ReplicaSnapshot {
             schema: self.schema,
-            document: self.document.save(),
+            document: Arc::new(self.document.save()),
+            validated: Arc::default(),
             values: self.values.clone(),
         }
     }
 
     pub fn merge(&mut self, remote: ReplicaSnapshot) -> Result<()> {
+        self.merge_replica(Self::load(remote, Uuid::nil())?)
+    }
+
+    pub(crate) fn merge_replica(&mut self, mut incoming: Self) -> Result<()> {
         let writer = self.document.get_actor().clone();
-        let mut incoming = Self::load(remote, Uuid::nil())?;
         self.document
             .merge(&mut incoming.document)
             .map_err(|_| anyhow::anyhow!("Cannot merge cloud sync causal history"))?;
         self.document.set_actor(writer);
         self.schema = self.schema.max(incoming.schema);
-        self.values.extend(incoming.values);
+        if self.values.is_empty() {
+            self.values = incoming.values;
+        } else if !incoming.values.is_empty() {
+            Arc::make_mut(&mut self.values).extend(Arc::unwrap_or_clone(incoming.values));
+        }
         Ok(())
     }
 
@@ -122,6 +144,16 @@ impl SyncReplica {
         current: &SyncValues,
         selected: &BTreeSet<SyncResource>,
     ) -> Result<bool> {
+        self.capture_scoped(previous, current, selected, |_| true)
+    }
+
+    pub(crate) fn capture_scoped(
+        &mut self,
+        previous: &SyncValues,
+        current: &SyncValues,
+        selected: &BTreeSet<SyncResource>,
+        enabled: impl Fn(&SyncField) -> bool,
+    ) -> Result<bool> {
         let conflicts = self.conflicts()?;
         let blocked_fields = conflicts
             .iter()
@@ -135,7 +167,6 @@ impl SyncReplica {
         let keys = previous
             .keys()
             .chain(current.keys())
-            .cloned()
             .collect::<BTreeSet<_>>();
         let mut changed_records = BTreeSet::new();
         let mut deleted_records = BTreeSet::new();
@@ -160,11 +191,12 @@ impl SyncReplica {
             }
         }
         for field in keys {
-            if !selected.contains(&field.resource)
+            if !enabled(field)
+                || !selected.contains(&field.resource)
                 || blocked_records.contains(&field.resource)
                 || deleted_records.contains(&field.resource)
-                || blocked_fields.contains(&field)
-                || previous.get(&field) == current.get(&field)
+                || blocked_fields.contains(field)
+                || previous.get(field) == current.get(field)
             {
                 continue;
             }
@@ -172,15 +204,15 @@ impl SyncReplica {
                 // Absence in a selected, previously materialized record is an
                 // explicit deletion. Unselected records never enter this branch.
                 let present = current
-                    .get(&field)
+                    .get(field)
                     .map(|value| value.decode::<bool>())
                     .transpose()?
                     .unwrap_or(false);
-                self.write(&field, Some(&FieldValue::encode(&present)?))?;
+                self.write(field, Some(&FieldValue::encode(&present)?))?;
             } else {
-                self.write(&field, current.get(&field))?;
+                self.write(field, current.get(field))?;
             }
-            changed_records.insert(field.resource);
+            changed_records.insert(field.resource.clone());
         }
         for resource in &changed_records {
             let presence = SyncField::presence(resource.clone());
@@ -202,45 +234,59 @@ impl SyncReplica {
         local: &SyncValues,
         selected: &BTreeSet<SyncResource>,
     ) -> Result<SyncValues> {
-        let mut result = local.clone();
+        let mut deleted = BTreeSet::new();
+        let mut present = BTreeSet::new();
         for resource in selected {
             let presence = SyncField::presence(resource.clone());
             let candidates = self.candidates(&presence.key()?)?;
-            if candidates.is_empty() || distinct_values(&candidates) > 1 {
+            if distinct_values(&candidates) != 1 {
                 continue;
             }
-            let present = self
+            if self
                 .candidate_value(&candidates[0])
                 .ok_or_else(|| anyhow::anyhow!("Missing sync record presence"))?
-                .decode::<bool>()?;
-            if !present {
-                result.retain(|field, _| field.resource != *resource);
-                continue;
-            }
-            // A new record with unresolved fields has no complete local value
-            // to retain. Wait for resolution rather than creating a partial record.
-            if !local.contains_key(&presence)
-                && self
-                    .conflicts()?
-                    .iter()
-                    .any(|conflict| conflict.field.resource == *resource)
+                .decode::<bool>()?
             {
+                present.insert(resource);
+            } else {
+                deleted.insert(resource);
+            }
+        }
+
+        // Resolve each register once. A new record with any ambiguous field must wait
+        // as a whole, whereas existing records keep only their ambiguous local fields.
+        let mut changes = Vec::new();
+        let mut incomplete = BTreeSet::new();
+        for key in self.document.keys(ROOT) {
+            let field = SyncField::from_key(&key)?;
+            if !present.contains(&field.resource) {
                 continue;
             }
-            for key in self.document.keys(ROOT) {
-                let field = SyncField::from_key(&key)?;
-                if field.resource != *resource {
-                    continue;
+            let candidates = self.candidates(&key)?;
+            if candidates.is_empty() {
+                continue;
+            }
+            if distinct_values(&candidates) > 1 {
+                if !local.contains_key(&SyncField::presence(field.resource.clone())) {
+                    incomplete.insert(field.resource);
                 }
-                let candidates = self.candidates(&key)?;
-                if candidates.is_empty() || distinct_values(&candidates) > 1 {
-                    continue;
-                }
-                if let Some(value) = self.candidate_value(&candidates[0]) {
-                    result.insert(field, value.clone());
-                } else {
-                    result.remove(&field);
-                }
+                continue;
+            }
+            changes.push((field, self.candidate_value(&candidates[0])));
+        }
+        let mut result: SyncValues = local
+            .iter()
+            .filter(|(field, _)| !deleted.contains(&field.resource))
+            .map(|(field, value)| (field.clone(), value.clone()))
+            .collect();
+        for (field, value) in changes {
+            if incomplete.contains(&field.resource) {
+                continue;
+            }
+            if let Some(value) = value {
+                result.insert(field, value.clone());
+            } else {
+                result.remove(&field);
             }
         }
         Ok(result)
@@ -304,7 +350,7 @@ impl SyncReplica {
         }
         let scalar = if let Some(value) = value {
             let digest = value.digest();
-            self.values.insert(digest.clone(), value.clone());
+            Arc::make_mut(&mut self.values).insert(digest.clone(), value.clone());
             // Automerge elides a put equal to the visible value. Each accepted
             // write needs an identity so an edit can reaffirm record presence
             // concurrently with a deletion, even when presence was already true.
@@ -350,7 +396,7 @@ impl SyncReplica {
     }
 
     fn validate(&self) -> Result<()> {
-        for (digest, value) in &self.values {
+        for (digest, value) in self.values.iter() {
             if value.digest() != *digest {
                 bail!("Cloud sync value digest mismatch");
             }

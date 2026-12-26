@@ -561,60 +561,64 @@ pub fn cloud_sync_preview_summary(preview: &CloudSyncPendingPreview) -> CloudSyn
                 records: Vec::new(),
             }
         }
-        CloudSyncPendingPreview::Legacy { preview, .. } => CloudSyncPreviewSummary {
-            standalone_sftp_profiles: preview.metadata.standalone_sftp_profiles_count.unwrap_or(0),
-            connections: preview.metadata.num_connections,
-            forwards: preview.preview.total_forwards,
-            quick_commands: preview.metadata.quick_commands_count.unwrap_or(0),
-            serial_profiles: preview.metadata.serial_profiles_count.unwrap_or(0),
-            container_profiles: preview.metadata.container_profiles_count.unwrap_or(0),
-            ble_profiles: preview.metadata.ble_profiles_count.unwrap_or(0),
-            telnet_profiles: preview.metadata.telnet_profiles_count.unwrap_or(0),
-            mosh_profiles: preview.metadata.mosh_profiles_count.unwrap_or(0),
-            et_profiles: preview.preview.et_profiles_count,
-            remote_desktop_profiles: preview.metadata.remote_desktop_profiles_count.unwrap_or(0),
-            sensitive_credentials: preview.metadata.portable_secret_count.unwrap_or(0),
-            has_app_settings: preview.preview.has_app_settings,
-            app_settings_sections: preview
-                .preview
-                .app_settings_sections
-                .iter()
-                .map(|section| CloudSyncAppSettingsSection {
-                    id: section.id.clone(),
-                    field_count: section.field_keys.len(),
-                })
-                .collect(),
-            plugin_settings_count: preview.preview.plugin_settings_count,
-            plugin_settings_by_plugin: preview
-                .preview
-                .plugin_settings_by_plugin
-                .iter()
-                .map(|(plugin_id, count)| (plugin_id.clone(), *count))
-                .collect(),
-            has_embedded_keys: preview.preview.has_embedded_keys,
-            forward_details: preview
-                .preview
-                .forward_details
-                .iter()
-                .map(|detail| CloudSyncForwardDetail {
-                    owner_connection_name: detail.owner_connection_name.clone(),
-                    direction: detail.direction.clone(),
-                    description: detail.description.clone(),
-                })
-                .collect(),
-            records: preview
-                .preview
-                .records
-                .iter()
-                .map(|record| CloudSyncPreviewRecord {
-                    resource: record.resource.clone(),
-                    name: record.name.clone(),
-                    action: record.action.clone(),
-                    reason_code: record.reason_code.clone(),
-                    target_name: record.target_name.clone(),
-                })
-                .collect(),
-        },
+        CloudSyncPendingPreview::Legacy { preview, .. } => legacy_preview_summary(preview),
+    }
+}
+
+pub(crate) fn legacy_preview_summary(preview: &LegacyPreview) -> CloudSyncPreviewSummary {
+    CloudSyncPreviewSummary {
+        standalone_sftp_profiles: preview.metadata.standalone_sftp_profiles_count.unwrap_or(0),
+        connections: preview.metadata.num_connections,
+        forwards: preview.preview.total_forwards,
+        quick_commands: preview.metadata.quick_commands_count.unwrap_or(0),
+        serial_profiles: preview.metadata.serial_profiles_count.unwrap_or(0),
+        container_profiles: preview.metadata.container_profiles_count.unwrap_or(0),
+        ble_profiles: preview.metadata.ble_profiles_count.unwrap_or(0),
+        telnet_profiles: preview.metadata.telnet_profiles_count.unwrap_or(0),
+        mosh_profiles: preview.metadata.mosh_profiles_count.unwrap_or(0),
+        et_profiles: preview.preview.et_profiles_count,
+        remote_desktop_profiles: preview.metadata.remote_desktop_profiles_count.unwrap_or(0),
+        sensitive_credentials: preview.metadata.portable_secret_count.unwrap_or(0),
+        has_app_settings: preview.preview.has_app_settings,
+        app_settings_sections: preview
+            .preview
+            .app_settings_sections
+            .iter()
+            .map(|section| CloudSyncAppSettingsSection {
+                id: section.id.clone(),
+                field_count: section.field_keys.len(),
+            })
+            .collect(),
+        plugin_settings_count: preview.preview.plugin_settings_count,
+        plugin_settings_by_plugin: preview
+            .preview
+            .plugin_settings_by_plugin
+            .iter()
+            .map(|(plugin_id, count)| (plugin_id.clone(), *count))
+            .collect(),
+        has_embedded_keys: preview.preview.has_embedded_keys,
+        forward_details: preview
+            .preview
+            .forward_details
+            .iter()
+            .map(|detail| CloudSyncForwardDetail {
+                owner_connection_name: detail.owner_connection_name.clone(),
+                direction: detail.direction.clone(),
+                description: detail.description.clone(),
+            })
+            .collect(),
+        records: preview
+            .preview
+            .records
+            .iter()
+            .map(|record| CloudSyncPreviewRecord {
+                resource: record.resource.clone(),
+                name: record.name.clone(),
+                action: record.action.clone(),
+                reason_code: record.reason_code.clone(),
+                target_name: record.target_name.clone(),
+            })
+            .collect(),
     }
 }
 

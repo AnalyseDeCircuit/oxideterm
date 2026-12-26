@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use super::{PendingPublication, ReplicaSnapshot, SyncReplica};
+use super::{PendingPublication, ReplicaSnapshot};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 #[serde(try_from = "u32", into = "u32")]
@@ -189,7 +189,7 @@ impl PublishedReplica {
         {
             bail!("Cloud sync publication identity mismatch");
         }
-        SyncReplica::load(publication.snapshot.clone(), publication.writer)?;
+        publication.snapshot.validate()?;
         Ok(publication)
     }
 }

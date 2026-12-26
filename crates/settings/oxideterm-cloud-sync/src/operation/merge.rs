@@ -70,7 +70,7 @@ pub(super) fn merge_structured_preview_fields(
     if selection.connections
         && let (Some(remote), Some(base)) = (
             preview.connections_snapshot.as_mut(),
-            preview.base_connections_snapshot.as_ref(),
+            preview.base_connections_snapshot.as_deref(),
         )
     {
         let local = connection_store.export_saved_connections_snapshot()?;
@@ -79,7 +79,7 @@ pub(super) fn merge_structured_preview_fields(
     if selection.forwards
         && let (Some(remote), Some(base)) = (
             preview.forwards_snapshot.as_mut(),
-            preview.base_forwards_snapshot.as_ref(),
+            preview.base_forwards_snapshot.as_deref(),
         )
     {
         let local = forwarding_registry.export_saved_forwards_snapshot()?;
@@ -104,7 +104,7 @@ pub(super) fn merge_structured_preview_fields(
     if selection.serial_profiles
         && let (Some(remote), Some(base)) = (
             preview.serial_profiles_snapshot.as_mut(),
-            preview.base_serial_profiles_snapshot.as_ref(),
+            preview.base_serial_profiles_snapshot.as_deref(),
         )
     {
         let local = connection_store.export_serial_profiles_snapshot()?;
@@ -114,7 +114,7 @@ pub(super) fn merge_structured_preview_fields(
     if selection.container_profiles
         && let (Some(remote), Some(base)) = (
             preview.container_profiles_snapshot.as_mut(),
-            preview.base_container_profiles_snapshot.as_ref(),
+            preview.base_container_profiles_snapshot.as_deref(),
         )
     {
         let local = connection_store.export_container_profiles_snapshot()?;
@@ -124,7 +124,7 @@ pub(super) fn merge_structured_preview_fields(
     if selection.ble_profiles
         && let (Some(remote), Some(base)) = (
             preview.ble_profiles_snapshot.as_mut(),
-            preview.base_ble_profiles_snapshot.as_ref(),
+            preview.base_ble_profiles_snapshot.as_deref(),
         )
     {
         let local = connection_store.export_ble_profiles_snapshot()?;
@@ -133,7 +133,7 @@ pub(super) fn merge_structured_preview_fields(
     if selection.telnet_profiles
         && let (Some(remote), Some(base)) = (
             preview.telnet_profiles_snapshot.as_mut(),
-            preview.base_telnet_profiles_snapshot.as_ref(),
+            preview.base_telnet_profiles_snapshot.as_deref(),
         )
     {
         let local = connection_store.export_telnet_profiles_snapshot()?;
@@ -143,7 +143,7 @@ pub(super) fn merge_structured_preview_fields(
     if selection.mosh_profiles
         && let (Some(remote), Some(base)) = (
             preview.mosh_profiles_snapshot.as_mut(),
-            preview.base_mosh_profiles_snapshot.as_ref(),
+            preview.base_mosh_profiles_snapshot.as_deref(),
         )
     {
         let local = connection_store.export_mosh_profiles_snapshot()?;
@@ -152,7 +152,7 @@ pub(super) fn merge_structured_preview_fields(
     if selection.et_profiles
         && let (Some(remote), Some(base)) = (
             preview.et_profiles_snapshot.as_mut(),
-            preview.base_et_profiles_snapshot.as_ref(),
+            preview.base_et_profiles_snapshot.as_deref(),
         )
     {
         let local = connection_store.export_et_profiles_snapshot()?;
@@ -161,7 +161,7 @@ pub(super) fn merge_structured_preview_fields(
     if selection.connections
         && let (Some(remote), Some(base)) = (
             preview.standalone_sftp_profiles_snapshot.as_mut(),
-            preview.base_standalone_sftp_profiles_snapshot.as_ref(),
+            preview.base_standalone_sftp_profiles_snapshot.as_deref(),
         )
     {
         let local = connection_store.export_standalone_sftp_profiles_snapshot()?;
@@ -176,7 +176,7 @@ pub(super) fn merge_structured_preview_fields(
     if selection.remote_desktop_profiles
         && let (Some(remote), Some(base)) = (
             preview.remote_desktop_profiles_snapshot.as_mut(),
-            preview.base_remote_desktop_profiles_snapshot.as_ref(),
+            preview.base_remote_desktop_profiles_snapshot.as_deref(),
         )
     {
         let mut local = connection_store.export_remote_desktop_profiles_snapshot()?;

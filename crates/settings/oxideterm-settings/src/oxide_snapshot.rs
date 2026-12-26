@@ -176,13 +176,37 @@ pub fn export_oxide_settings_snapshot_json(
     selected_sections: Option<&HashSet<String>>,
     include_local_terminal_env_vars: bool,
 ) -> Result<String> {
-    let source = settings.to_value();
-    let mut partial = json!({ "version": SETTINGS_SCHEMA_VERSION });
-    let section_ids = effective_section_ids(selected_sections);
+    let snapshot = settings_envelope(
+        &settings.to_value(),
+        effective_section_ids(selected_sections),
+        include_local_terminal_env_vars,
+    );
+    serde_json::to_string_pretty(&snapshot).context("failed to serialize app settings snapshot")
+}
 
+/// Share one serialized source across the independently versioned cloud sections.
+pub fn oxide_settings_section(
+    source: &Value,
+    section: &str,
+    include_local_terminal_env_vars: bool,
+) -> Value {
+    let ids = ALL_OXIDE_SETTINGS_SECTIONS
+        .iter()
+        .filter(|id| **id == section)
+        .map(|id| (*id).to_owned())
+        .collect();
+    settings_envelope(source, ids, include_local_terminal_env_vars)
+}
+
+fn settings_envelope(
+    source: &Value,
+    section_ids: Vec<String>,
+    include_local_terminal_env_vars: bool,
+) -> Value {
+    let mut partial = json!({ "version": SETTINGS_SCHEMA_VERSION });
     for section in &section_ids {
         copy_section(
-            &source,
+            source,
             &mut partial,
             section,
             include_local_terminal_env_vars,
@@ -196,14 +220,15 @@ pub fn export_oxide_settings_snapshot_json(
     {
         auth.remove("keychain_id");
     }
-    let envelope = json!({
+    let mut envelope = json!({
         "format": OXIDE_SETTINGS_FORMAT,
         "version": OXIDE_SETTINGS_VERSION,
         "exportedAt": now_ms(),
         "sectionIds": section_ids,
-        "settings": partial,
+        "settings": null,
     });
-    serde_json::to_string_pretty(&envelope).context("failed to serialize app settings snapshot")
+    envelope["settings"] = partial;
+    envelope
 }
 
 fn now_ms() -> u64 {
@@ -227,68 +252,75 @@ pub fn merge_oxide_settings_snapshot(
     snapshot_json: &str,
     selected_sections: Option<&HashSet<String>>,
 ) -> Result<PersistedSettings> {
-    let parsed: Value =
+    let mut parsed: Value =
         serde_json::from_str(snapshot_json).context("failed to parse app settings snapshot")?;
-    let (mut snapshot_settings, snapshot_sections) =
-        if parsed.get("format").and_then(Value::as_str) == Some(OXIDE_SETTINGS_FORMAT) {
-            let settings = parsed
-                .get("settings")
-                .cloned()
-                .context("app settings snapshot is missing settings")?;
-            let sections = parsed
+    let mut merge = OxideSettingsMerge::new(current);
+    merge.apply(&mut parsed, selected_sections)?;
+    merge.finish()
+}
+
+/// Per-import working copy. Section migration and allowlists run before final normalization.
+pub struct OxideSettingsMerge {
+    merged: Value,
+    font_family: crate::FontFamily,
+}
+
+impl OxideSettingsMerge {
+    pub fn new(current: &PersistedSettings) -> Self {
+        Self {
+            merged: current.to_value(),
+            font_family: current.terminal.font_family,
+        }
+    }
+
+    pub fn apply(
+        &mut self,
+        parsed: &mut Value,
+        selected_sections: Option<&HashSet<String>>,
+    ) -> Result<()> {
+        let sectioned = parsed.get("format").and_then(Value::as_str) == Some(OXIDE_SETTINGS_FORMAT);
+        let sections = if sectioned {
+            parsed
                 .get("sectionIds")
                 .and_then(Value::as_array)
                 .map(|items| {
                     items
                         .iter()
                         .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect::<HashSet<_>>()
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
                 })
-                .unwrap_or_else(|| {
-                    DEFAULT_OXIDE_SETTINGS_SECTIONS
-                        .iter()
-                        .map(|s| s.to_string())
-                        .collect()
-                });
-            (settings, sections)
         } else {
-            (
-                parsed,
-                DEFAULT_OXIDE_SETTINGS_SECTIONS
-                    .iter()
-                    .map(|section| section.to_string())
-                    .collect(),
-            )
+            None
         };
-
-    // Materialize the released shared theme before current settings fill this key.
-    // Copying sections below still limits it to imports that include appearance.
-    migrate_legacy_theme_selection(&mut snapshot_settings);
-    let snapshot_version = snapshot_settings
-        .get("version")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    if snapshot_version < 4 {
-        crate::normalize::migrate_legacy_terminal_line_height(
-            &mut snapshot_settings,
-            current.terminal.font_family,
-        );
-        crate::normalize::migrate_legacy_terminal_character_spacing(&mut snapshot_settings);
+        let settings = if sectioned {
+            parsed
+                .get_mut("settings")
+                .context("app settings snapshot is missing settings")?
+        } else {
+            parsed
+        };
+        // Materialize the released shared theme before current settings fill this key.
+        migrate_legacy_theme_selection(settings);
+        if settings.get("version").and_then(Value::as_u64).unwrap_or(0) < 4 {
+            crate::normalize::migrate_legacy_terminal_line_height(settings, self.font_family);
+            crate::normalize::migrate_legacy_terminal_character_spacing(settings);
+        }
+        for &section in ALL_OXIDE_SETTINGS_SECTIONS {
+            let included = match &sections {
+                Some(ids) => ids.iter().any(|id| id == section),
+                None => DEFAULT_OXIDE_SETTINGS_SECTIONS.contains(&section),
+            };
+            if included && selected_sections.is_none_or(|selected| selected.contains(section)) {
+                copy_section(settings, &mut self.merged, section, false);
+            }
+        }
+        Ok(())
     }
 
-    let requested = selected_sections
-        .cloned()
-        .unwrap_or_else(|| snapshot_sections.clone());
-    let allowed = requested
-        .intersection(&snapshot_sections)
-        .cloned()
-        .collect::<HashSet<_>>();
-    let mut merged = current.to_value();
-    for section in allowed {
-        copy_section(&snapshot_settings, &mut merged, &section, false);
+    pub fn finish(self) -> Result<PersistedSettings> {
+        sanitize_settings_value(self.merged).map(|sanitized| sanitized.settings)
     }
-    sanitize_settings_value(merged).map(|sanitized| sanitized.settings)
 }
 
 fn effective_section_ids(selected_sections: Option<&HashSet<String>>) -> Vec<String> {

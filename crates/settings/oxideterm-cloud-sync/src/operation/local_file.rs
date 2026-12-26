@@ -282,9 +282,9 @@ impl CloudSyncOperationService {
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
         let metadata = preview.metadata.clone();
         Ok(LegacyPreview {
-            bytes,
+            bytes: bytes.into(),
             metadata,
-            preview,
+            preview: preview.into(),
             remote_metadata: RemoteMetadata::default(),
         })
     }

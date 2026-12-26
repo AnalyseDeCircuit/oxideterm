@@ -16,7 +16,9 @@ use oxideterm_forwarding::{
     ApplySavedForwardsSyncSnapshotResult, ForwardType, ForwardingRegistry,
     SavedForwardsSyncSnapshot,
 };
-use oxideterm_settings::{PersistedSettings, SettingsStore, export_oxide_settings_snapshot_json};
+use oxideterm_settings::{
+    OxideSettingsMerge, PersistedSettings, SettingsStore, oxide_settings_section,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -71,8 +73,10 @@ pub fn build_local_snapshot(
     baseline_state: Option<&StructuredLocalState>,
     raw_scope: Option<&RawSyncScope>,
 ) -> Result<CloudSyncLocalSnapshot> {
-    let available_plugin_ids = plugin_settings::plugin_settings_revision_map(settings_store.path())
-        .map_err(anyhow::Error::msg)?
+    let plugin_settings_revisions =
+        plugin_settings::plugin_settings_revision_map(settings_store.path())
+            .map_err(anyhow::Error::msg)?;
+    let available_plugin_ids = plugin_settings_revisions
         .keys()
         .cloned()
         .collect::<Vec<_>>();
@@ -80,12 +84,11 @@ pub fn build_local_snapshot(
 
     let connections_snapshot = connection_store.export_saved_connections_snapshot()?;
     let forwards_snapshot = forwarding_registry.export_saved_forwards_snapshot()?;
-    let quick_commands_json = oxideterm_quick_commands::export_snapshot_json(settings_store.path())
+    let quick_commands_snapshot = oxideterm_quick_commands::load_snapshot(settings_store.path())
         .map_err(anyhow::Error::msg)?;
-    let quick_commands_snapshot =
-        oxideterm_quick_commands::decode_snapshot_json(&quick_commands_json)
-            .map_err(anyhow::Error::msg)
-            .context("failed to decode quick commands snapshot")?;
+    let quick_commands_json =
+        oxideterm_quick_commands::encode_snapshot_json(&quick_commands_snapshot)
+            .map_err(anyhow::Error::msg)?;
     let serial_profiles_snapshot = connection_store.export_serial_profiles_snapshot()?;
     let container_profiles_snapshot = connection_store.export_container_profiles_snapshot()?;
     let ble_profiles_snapshot = connection_store.export_ble_profiles_snapshot()?;
@@ -98,9 +101,6 @@ pub fn build_local_snapshot(
         connection_store.export_remote_desktop_profiles_snapshot()?;
     let app_settings_section_revisions =
         build_app_settings_section_revision_map(settings_store, &scope)?;
-    let plugin_settings_revisions =
-        plugin_settings::plugin_settings_revision_map(settings_store.path())
-            .map_err(anyhow::Error::msg)?;
     let syncable_settings_payload = build_syncable_settings_payload(settings_store);
     let sensitive_credentials_revision = tauri_simple_stable_hash(&(
         connection_store.profile_credentials_revision()?,
@@ -835,15 +835,19 @@ fn preflight_structured_snapshots(
         profile.validate()?;
     }
 
-    let mut staged_settings = settings_store.settings().clone();
-    for (section_id, snapshot_json) in app_settings_snapshots {
-        let selected = HashSet::from([section_id.clone()]);
-        staged_settings = oxideterm_settings::merge_oxide_settings_snapshot(
-            &staged_settings,
-            snapshot_json,
-            Some(&selected),
-        )?;
-    }
+    let staged_settings = if app_settings_snapshots.is_empty() {
+        None
+    } else {
+        let mut merge = OxideSettingsMerge::new(settings_store.settings());
+        for (section_id, snapshot_json) in app_settings_snapshots {
+            let mut snapshot = crate::sync_v3::PrivateJson(
+                serde_json::from_str(snapshot_json)
+                    .context("failed to parse app settings snapshot")?,
+            );
+            merge.apply(&mut snapshot.0, Some(&HashSet::from([section_id.clone()])))?;
+        }
+        Some(merge.finish()?)
+    };
 
     if !plugin_settings_snapshot.is_empty() {
         // Reading the current plugin file before any mutation prevents a late
@@ -851,7 +855,7 @@ fn preflight_structured_snapshots(
         plugin_settings::load_plugin_settings(settings_store.path()).map_err(anyhow::Error::msg)?;
     }
 
-    Ok((!app_settings_snapshots.is_empty()).then_some(staged_settings))
+    Ok(staged_settings)
 }
 
 fn validate_forwards_snapshot(snapshot: &SavedForwardsSyncSnapshot) -> Result<()> {
@@ -876,24 +880,20 @@ fn build_app_settings_section_revision_map(
     settings_store: &SettingsStore,
     scope: &SyncScope,
 ) -> Result<BTreeMap<String, String>> {
+    let source = crate::sync_v3::PrivateJson(settings_store.settings().to_value());
     let mut revisions = BTreeMap::new();
-    for section_id in OXIDE_APP_SETTINGS_SECTION_IDS {
-        let section_id = (*section_id).to_string();
-        let selected = HashSet::from([section_id.clone()]);
-        let snapshot = export_oxide_settings_snapshot_json(
-            settings_store.settings(),
-            Some(&selected),
-            scope.include_local_terminal_env_vars,
-        )
-        .with_context(|| format!("failed to export app settings section {section_id}"))?;
-        revisions.insert(section_id, app_settings_snapshot_revision(&snapshot)?);
+    for &section_id in OXIDE_APP_SETTINGS_SECTION_IDS {
+        let snapshot =
+            oxide_settings_section(&source.0, section_id, scope.include_local_terminal_env_vars);
+        revisions.insert(
+            section_id.to_owned(),
+            app_settings_snapshot_revision(snapshot)?,
+        );
     }
     Ok(revisions)
 }
 
-fn app_settings_snapshot_revision(snapshot: &str) -> Result<String> {
-    let mut value: Value = serde_json::from_str(snapshot)
-        .context("failed to parse app settings snapshot for revision")?;
+fn app_settings_snapshot_revision(mut value: Value) -> Result<String> {
     if let Some(envelope) = value.as_object_mut() {
         // Export time describes the artifact, not the settings content, so it must not make a clean section dirty.
         envelope.remove("exportedAt");
@@ -906,6 +906,7 @@ fn build_syncable_settings_payload(settings_store: &SettingsStore) -> Value {
     json!({
         "appearance": {
             "language": settings.general.language,
+            "uiStyle": settings.appearance.ui_style,
             "uiDensity": settings.appearance.ui_density,
         },
         "terminal": {
@@ -1039,12 +1040,12 @@ mod tests {
         let changed = r#"{"format":"oxideterm-settings","exportedAt":200,"sectionIds":["general"],"settings":{"general":{"language":"en"}}}"#;
 
         assert_eq!(
-            app_settings_snapshot_revision(first).unwrap(),
-            app_settings_snapshot_revision(second).unwrap()
+            app_settings_snapshot_revision(serde_json::from_str(first).unwrap()).unwrap(),
+            app_settings_snapshot_revision(serde_json::from_str(second).unwrap()).unwrap()
         );
         assert_ne!(
-            app_settings_snapshot_revision(second).unwrap(),
-            app_settings_snapshot_revision(changed).unwrap()
+            app_settings_snapshot_revision(serde_json::from_str(second).unwrap()).unwrap(),
+            app_settings_snapshot_revision(serde_json::from_str(changed).unwrap()).unwrap()
         );
     }
 
@@ -1388,9 +1389,12 @@ mod tests {
         incoming_settings.terminal.font_size += 3;
         let section_id = crate::APP_SECTION_TERMINAL_APPEARANCE.to_string();
         let selected = HashSet::from([section_id.clone()]);
-        let app_snapshot =
-            export_oxide_settings_snapshot_json(&incoming_settings, Some(&selected), false)
-                .unwrap();
+        let app_snapshot = oxideterm_settings::export_oxide_settings_snapshot_json(
+            &incoming_settings,
+            Some(&selected),
+            false,
+        )
+        .unwrap();
         let app_snapshots = BTreeMap::from([(section_id, app_snapshot)]);
         let quick_snapshot = serde_json::to_string(
             &oxideterm_quick_commands::load_snapshot(&settings_path).unwrap(),

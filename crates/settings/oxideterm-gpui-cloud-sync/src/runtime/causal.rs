@@ -134,7 +134,7 @@ impl CloudSyncRuntime<'_> {
         } else if !changing_password && prepared.first_sync() {
             prepared.set_direction(SyncDirection::Download);
         }
-        let summary = match prepared.summary() {
+        let (summary, previews) = match prepared.preview() {
             Ok(summary) => summary,
             Err(error) => {
                 self.finish_cloud_sync_error("sync", error.to_string(), cx);
@@ -143,13 +143,6 @@ impl CloudSyncRuntime<'_> {
         };
         let apply_now =
             automatic && (!summary.first_sync || changing_password) && summary.conflicts.is_empty();
-        let previews = match prepared.conflict_previews() {
-            Ok(previews) => previews,
-            Err(error) => {
-                self.finish_cloud_sync_error("sync", error.to_string(), cx);
-                return;
-            }
-        };
         self.cloud_sync.update(cx, |cloud_sync, cx| {
             cloud_sync.controller.causal_pending = Some(prepared);
             cloud_sync.view.causal_summary = Some(summary);
@@ -204,8 +197,9 @@ impl CloudSyncRuntime<'_> {
                     return Ok(());
                 };
                 prepared.set_direction(direction);
-                cloud_sync.view.causal_summary = Some(prepared.summary()?);
-                cloud_sync.view.causal_conflicts = prepared.conflict_previews()?;
+                let (summary, previews) = prepared.preview()?;
+                cloud_sync.view.causal_summary = Some(summary);
+                cloud_sync.view.causal_conflicts = previews;
                 cloud_sync.view.causal_choices.clear();
                 cloud_sync.controller.store.state_mut().status = if cloud_sync
                     .view

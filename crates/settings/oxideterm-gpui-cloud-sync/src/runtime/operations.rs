@@ -61,17 +61,17 @@ impl CloudSyncRuntime<'_> {
 
     pub fn refresh_cloud_sync_local_dirty_state(&mut self, cx: &mut App) {
         self.invalidate_cloud_sync_snapshot_caches(cx);
-        let persisted_state = self.cloud_sync.read(cx).controller.store.state().clone();
+        let persisted_state = self.cloud_sync.read(cx).controller.store.state();
         let Ok(snapshot) = self
             .sources()
-            .cloud_sync_local_snapshot(&persisted_state, cx)
+            .cloud_sync_local_snapshot(persisted_state, cx)
         else {
             return;
         };
         self.cloud_sync.update(cx, |cloud_sync, _cx| {
             cloud_sync.controller.store.state_mut().local_dirty = snapshot.dirty.has_dirty;
             cloud_sync.controller.store.state_mut().local_dirty_sections =
-                Some(snapshot.dirty.dirty_sections);
+                Some(snapshot.dirty.dirty_sections.clone());
         });
     }
 
@@ -1121,7 +1121,7 @@ impl CloudSyncRuntime<'_> {
             ));
             cloud_sync.view.upload_preview = None;
             cloud_sync.view.upload_selection = None;
-            cloud_sync.view.pending_preview = Some(preview);
+            cloud_sync.view.pending_preview = Some(preview.into());
             cloud_sync.controller.progress = None;
         });
         self.save_cloud_sync_state(cx);
@@ -1139,7 +1139,12 @@ impl CloudSyncRuntime<'_> {
             Some(&self.cloud_sync.read(cx).controller.store.state().sync_scope),
             &[],
         );
-        let local = self.sources().cloud_sync_local_field_diff_snapshot(cx);
+        // Populate item IDs even for disabled sections which can be enabled in the picker.
+        let available = oxideterm_cloud_sync::SyncScope {
+            sync_app_settings: false,
+            ..Default::default()
+        };
+        let local = self.sources().field_diff_snapshot(available, cx);
         self.cloud_sync.update(cx, |cloud_sync, _cx| {
             cloud_sync.view.upload_selection = Some(
                 CloudSyncUploadSelection::from_scope_and_local_snapshot(&scope, &local),
@@ -1395,7 +1400,7 @@ impl CloudSyncRuntime<'_> {
                     .read(cx)
                     .view
                     .pending_preview
-                    .as_ref()
+                    .as_deref()
                     .is_some_and(CloudSyncPendingPreview::is_backup)
                 {
                     "plugin.cloud_sync.toast.restore_failed_title"

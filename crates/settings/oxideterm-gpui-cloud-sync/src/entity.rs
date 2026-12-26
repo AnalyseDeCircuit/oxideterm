@@ -20,6 +20,7 @@ use oxideterm_workspace::delivery;
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
+    sync::Arc,
     time::Duration,
 };
 
@@ -44,13 +45,13 @@ const CLOUD_SYNC_HISTORY_LIST_OVERSCAN: usize = 4;
 #[derive(Clone)]
 pub struct CloudSyncLocalSnapshotCache {
     pub generation: u64,
-    pub result: std::result::Result<CloudSyncLocalSnapshot, String>,
+    pub result: std::result::Result<Arc<CloudSyncLocalSnapshot>, Arc<str>>,
 }
 
 #[derive(Clone)]
 pub struct CloudSyncUploadDiffCache {
     pub generation: u64,
-    pub items: Vec<CloudSyncSectionDiffItem>,
+    pub items: Arc<Vec<CloudSyncSectionDiffItem>>,
 }
 
 /// Owns the persisted service and asynchronous operation lifecycle for Cloud Sync.
@@ -101,6 +102,12 @@ pub struct CloudSyncViewState {
     pub snapshot_cache_generation: Cell<u64>,
     pub local_snapshot_cache: RefCell<Option<CloudSyncLocalSnapshotCache>>,
     pub upload_diff_cache: RefCell<Option<CloudSyncUploadDiffCache>>,
+    pub(crate) field_diff_cache: RefCell<
+        Option<(
+            oxideterm_cloud_sync::SyncScope,
+            Arc<crate::CloudSyncLocalFieldDiffSnapshot>,
+        )>,
+    >,
     pub rollback_backup_list_state: ListState,
     pub rollback_backup_list_cache: RefCell<VirtualListSignatureCache>,
     pub history_list_state: ListState,
@@ -112,7 +119,7 @@ pub struct CloudSyncViewState {
     pub confirm: Option<CloudSyncConfirm>,
     pub confirm_presence: oxideterm_gpui_ui::motion::ExitPresence,
     pub confirm_focused_action: Option<ConfirmDialogAction>,
-    pub pending_preview: Option<CloudSyncPendingPreview>,
+    pub pending_preview: Option<Arc<CloudSyncPendingPreview>>,
     pub causal_summary: Option<oxideterm_cloud_sync::operation::SyncPlanSummary>,
     pub causal_choices: std::collections::BTreeMap<usize, usize>,
     pub causal_conflicts: Vec<oxideterm_cloud_sync::operation::SyncConflictPreview>,
@@ -175,6 +182,7 @@ impl CloudSyncViewState {
             snapshot_cache_generation: Cell::new(0),
             local_snapshot_cache: RefCell::new(None),
             upload_diff_cache: RefCell::new(None),
+            field_diff_cache: RefCell::new(None),
             rollback_backup_list_state,
             rollback_backup_list_cache: RefCell::new(VirtualListSignatureCache::default()),
             history_list_state,
