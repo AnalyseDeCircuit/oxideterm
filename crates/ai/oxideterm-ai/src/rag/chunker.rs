@@ -125,22 +125,25 @@ fn emit_chunks(
     let paragraphs = split_paragraphs(trimmed);
     let mut buf = String::new();
     let mut buf_offset = base_offset;
+    let mut units = 0;
 
     for para in &paragraphs {
-        let para_est = estimate_tokens(para);
+        let para_units = token_units(para);
+        let para_est = rounded_tokens(para_units);
 
         // If a single paragraph is too large, hard-split by sentence
         if para_est > MAX_CHUNK_TOKENS {
             if !buf.trim().is_empty() {
                 out.push(make_chunk(doc_id, buf.trim(), section_path, buf_offset));
                 buf.clear();
+                units = 0;
             }
             split_large_paragraph(doc_id, para, section_path, base_offset, out);
             buf_offset = base_offset + para.len();
             continue;
         }
 
-        let combined_est = estimate_tokens(&buf) + para_est;
+        let combined_est = rounded_tokens(units) + para_est;
         if combined_est > MAX_CHUNK_TOKENS && !buf.trim().is_empty() {
             out.push(make_chunk(doc_id, buf.trim(), section_path, buf_offset));
 
@@ -148,8 +151,9 @@ fn emit_chunks(
             let overlap = tail_chars(&buf, OVERLAP_CHARS).to_string();
             buf.clear();
             buf.push_str(&overlap);
+            units = token_units(&buf);
         }
-
+        units += para_units + 2;
         buf.push_str(para);
         buf.push_str("\n\n");
     }
@@ -168,15 +172,19 @@ fn split_large_paragraph(
     out: &mut Vec<DocChunk>,
 ) {
     let mut buf = String::new();
+    let mut units = 0;
     for sentence in split_sentences(text) {
-        if estimate_tokens(&buf) + estimate_tokens(sentence) > MAX_CHUNK_TOKENS
+        let extra = token_units(sentence);
+        if rounded_tokens(units) + rounded_tokens(extra) > MAX_CHUNK_TOKENS
             && !buf.trim().is_empty()
         {
             out.push(make_chunk(doc_id, buf.trim(), section_path, base_offset));
             let overlap = tail_chars(&buf, OVERLAP_CHARS).to_string();
             buf.clear();
             buf.push_str(&overlap);
+            units = token_units(&buf);
         }
+        units += extra;
         buf.push_str(sentence);
     }
     if !buf.trim().is_empty() {
@@ -203,15 +211,17 @@ fn make_chunk(doc_id: &str, content: &str, section_path: Option<&str>, offset: u
 
 /// CJK-aware token estimate matching frontend `estimateTokens()`.
 pub fn estimate_tokens(text: &str) -> usize {
-    let mut cjk = 0usize;
-    for ch in text.chars() {
-        if is_cjk(ch) {
-            cjk += 1;
-        }
-    }
-    let other = text.encode_utf16().count().saturating_sub(cjk);
-    let raw = (cjk as f64 * 1.5 + other as f64 * 0.25) * 1.15;
-    raw.ceil() as usize
+    rounded_tokens(token_units(text))
+}
+
+// Quarter-token units keep rounding at the same boundaries as the full estimate.
+fn token_units(text: &str) -> usize {
+    text.chars()
+        .map(|ch| ch.len_utf16() + 5 * usize::from(is_cjk(ch)))
+        .sum()
+}
+fn rounded_tokens(units: usize) -> usize {
+    (units as f64 * 0.25 * 1.15).ceil() as usize
 }
 
 /// Parse a line as a Markdown heading, returning (level, title).
@@ -284,35 +294,39 @@ fn split_paragraphs(text: &str) -> Vec<&str> {
 }
 
 /// Split text into sentences (rough heuristic).
-fn split_sentences(text: &str) -> Vec<&str> {
-    let mut result = Vec::new();
+fn split_sentences(text: &str) -> impl Iterator<Item = &str> {
+    let mut chars = text.char_indices().peekable();
     let mut start = 0;
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
-    for i in 0..chars.len() {
-        let (byte_idx, ch) = chars[i];
-        if (ch == '.' || ch == '!' || ch == '?' || ch == '。' || ch == '！' || ch == '？')
-            && (i + 1 >= chars.len() || chars[i + 1].1.is_whitespace() || is_cjk(chars[i + 1].1))
-        {
-            let end = byte_idx + ch.len_utf8();
-            result.push(&text[start..end]);
-            start = end;
+    std::iter::from_fn(move || {
+        if start == text.len() {
+            return None;
         }
-    }
-    if start < text.len() {
-        result.push(&text[start..]);
-    }
-    result
+        let mut end = text.len();
+        while let Some((i, ch)) = chars.next() {
+            if matches!(ch, '.' | '!' | '?' | '。' | '！' | '？')
+                && chars
+                    .peek()
+                    .is_none_or(|(_, next)| next.is_whitespace() || is_cjk(*next))
+            {
+                end = i + ch.len_utf8();
+                break;
+            }
+        }
+        let sentence = &text[start..end];
+        start = end;
+        Some(sentence)
+    })
 }
 
 /// Get the last N characters of a string.
 fn tail_chars(s: &str, n: usize) -> &str {
-    let char_count = s.chars().count();
-    if char_count <= n {
-        return s;
+    if n == 0 {
+        return "";
     }
-    let skip = char_count - n;
-    let byte_offset = s.char_indices().nth(skip).map(|(i, _)| i).unwrap_or(0);
-    &s[byte_offset..]
+    s.char_indices()
+        .rev()
+        .nth(n - 1)
+        .map_or(s, |(i, _)| &s[i..])
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

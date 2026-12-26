@@ -244,8 +244,33 @@ fn knowledge_save_state_allows_autosave(state: &KnowledgeDocumentSaveState) -> b
     )
 }
 
+#[derive(Clone)]
+struct Draft(Arc<DraftSource>);
+struct DraftSource {
+    pieces: oxideterm_editor_core::SharedText,
+    contiguous: std::sync::OnceLock<Arc<str>>,
+}
+impl Draft {
+    fn new(pieces: oxideterm_editor_core::SharedText) -> Self {
+        Self(Arc::new(DraftSource {
+            pieces,
+            contiguous: Default::default(),
+        }))
+    }
+    fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.0.pieces == other.0.pieces
+    }
+}
+impl AsRef<str> for Draft {
+    fn as_ref(&self) -> &str {
+        self.0
+            .contiguous
+            .get_or_init(|| self.0.pieces.clone().into_contiguous())
+    }
+}
+
 pub enum KnowledgeDocumentEditorEvent {
-    Saved,
+    Saved(Arc<oxideterm_ai::RagDocumentResponse>),
     PreferencesChanged(oxideterm_settings::KnowledgeEditorUiState),
 }
 
@@ -261,8 +286,9 @@ pub struct KnowledgeDocumentEditor {
     pub editor: Entity<TextEditorView>,
     _editor_observer: Subscription,
     observed_buffer_version: u64,
-    draft: Arc<str>,
-    saved_draft: Arc<str>,
+    draft: Draft,
+    saved_draft: Draft,
+    preview_source_draft: Option<Draft>,
     mode: KnowledgeEditorMode,
     save_state: KnowledgeDocumentSaveState,
     keyword_index: oxideterm_ai::RagKeywordIndexState,
@@ -334,15 +360,15 @@ impl KnowledgeDocumentEditor {
     }
 
     pub fn draft(&self) -> &str {
-        &self.draft
+        self.draft.as_ref()
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.draft.as_ref() != self.saved_draft.as_ref()
+        !self.draft.same(&self.saved_draft)
     }
 
     pub fn save_current_draft(&mut self, cx: &mut Context<Self>) {
-        let content = self.editor.read(cx).buffer().text();
+        let content = self.editor.read(cx).buffer().shared_text();
         self.request_save(content, cx);
     }
 
@@ -400,7 +426,7 @@ impl KnowledgeDocumentEditor {
         editor.update(cx, |editor, _| editor.track_edit_changes());
         let preview_scroll = MarkdownVirtualListScrollHandle::new();
         let observed_buffer_version = editor.read(cx).buffer().version();
-        let draft = content;
+        let draft = Draft::new(content.into());
         let saved_draft = draft.clone();
         let editor_observer = cx.observe(&editor, |surface, editor, cx| {
             let buffer_version = editor.read(cx).buffer().version();
@@ -409,9 +435,11 @@ impl KnowledgeDocumentEditor {
             }
             surface.observed_buffer_version = buffer_version;
             let (draft, changes) = editor.update(cx, |editor, _| {
-                (editor.buffer().text_snapshot(), editor.take_edit_changes())
+                (editor.buffer().shared_text(), editor.take_edit_changes())
             });
-            surface.draft = draft;
+            if surface.draft.0.pieces != draft {
+                surface.draft = Draft::new(draft);
+            }
             surface.remap_preview_anchor(&changes);
             if surface.cache_visible
                 && surface.mode != KnowledgeEditorMode::Source
@@ -438,6 +466,7 @@ impl KnowledgeDocumentEditor {
             observed_buffer_version,
             draft,
             saved_draft,
+            preview_source_draft: None,
             mode: KnowledgeEditorMode::Source,
             save_state: KnowledgeDocumentSaveState::Saved,
             keyword_index,
@@ -487,8 +516,7 @@ impl KnowledgeDocumentEditor {
         let weak_surface = surface.downgrade();
         let editor = surface.read(cx).editor.clone();
         editor.update(cx, |editor, _cx| {
-            editor.set_on_save(Box::new(move |content, _window, cx| {
-                let content = content.to_string();
+            editor.set_on_save_shared(Box::new(move |content, _window, cx| {
                 weak_surface
                     .update(cx, |surface, cx| surface.request_save(content, cx))
                     .map_err(|_| "knowledge document is no longer open".to_string())?;
@@ -501,18 +529,25 @@ impl KnowledgeDocumentEditor {
         let store = self.store.clone();
         let document_id = self.document_id.clone();
         self.index_state_task = Some(cx.spawn(async move |surface, cx| {
+            let mut revision = None;
             loop {
                 let store = store.clone();
                 let document_id = document_id.clone();
-                let (keyword, semantic) = cx
+                let (keyword, semantic, current) = cx
                     .background_executor()
                     .spawn(async move {
+                        let current = store.stats_revision();
                         (
                             store.keyword_index_state(),
-                            store.document_semantic_index_state(&document_id),
+                            (revision != Some(current))
+                                .then(|| store.document_semantic_index_state(&document_id)),
+                            current,
                         )
                     })
                     .await;
+                if matches!(semantic, Some(Ok(_))) {
+                    revision = Some(current);
+                }
                 let finished = matches!(
                     keyword,
                     oxideterm_ai::RagKeywordIndexState::Ready
@@ -522,7 +557,7 @@ impl KnowledgeDocumentEditor {
                     .update(cx, |surface, cx| {
                         let mut changed = surface.keyword_index != keyword;
                         surface.keyword_index = keyword;
-                        if let Ok(semantic) = semantic {
+                        if let Some(Ok(semantic)) = semantic {
                             changed |= surface.semantic_index != semantic;
                             surface.semantic_index = semantic;
                         }
@@ -589,15 +624,17 @@ impl KnowledgeDocumentEditor {
         }));
     }
 
-    fn request_save(&mut self, content: String, cx: &mut Context<Self>) {
+    fn request_save(&mut self, content: oxideterm_editor_core::SharedText, cx: &mut Context<Self>) {
         if matches!(
             self.save_state,
             KnowledgeDocumentSaveState::Saving | KnowledgeDocumentSaveState::Conflict
         ) {
             return;
         }
-        self.draft = Arc::from(content.as_str());
-        if content == self.saved_draft.as_ref() {
+        if self.draft.0.pieces != content {
+            self.draft = Draft::new(content);
+        }
+        if !self.is_dirty() {
             self.save_state = KnowledgeDocumentSaveState::Saved;
             cx.notify();
             return;
@@ -607,16 +644,17 @@ impl KnowledgeDocumentEditor {
         let expected_version = self.version;
         let document_id = self.document_id.clone();
         let store = self.store.clone();
-        let saved_content: Arc<str> = Arc::from(content.as_str());
+        let saved_content = self.draft.clone();
+        let content = saved_content.clone();
         self.save_state = KnowledgeDocumentSaveState::Saving;
         cx.notify();
         cx.spawn(async move |surface, cx| {
-            let result =
-                cx.background_executor()
-                    .spawn(async move {
-                        store.save_document(&document_id, content, Some(expected_version))
-                    })
-                    .await;
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    store.save_document_text(&document_id, content.as_ref(), Some(expected_version))
+                })
+                .await;
             let _ = surface.update(cx, |surface, cx| {
                 if generation != surface.save_generation {
                     return;
@@ -628,18 +666,20 @@ impl KnowledgeDocumentEditor {
                         surface.semantic_index = outcome.semantic_index;
                         surface.start_index_state_poll(cx);
                         surface.saved_draft = saved_content.clone();
-                        if surface.draft.as_ref() == saved_content.as_ref() {
+                        if surface.draft.same(&saved_content) {
                             surface.editor.update(cx, |editor, cx| {
-                                if editor.buffer().text() == saved_content.as_ref() {
+                                if editor.buffer().shared_text() == saved_content.0.pieces {
                                     editor.mark_saved_external(cx);
                                 }
                             });
                             surface.save_state = KnowledgeDocumentSaveState::Saved;
-                            cx.emit(KnowledgeDocumentEditorEvent::Saved);
                         } else {
                             surface.save_state = KnowledgeDocumentSaveState::Dirty;
                             surface.schedule_autosave(cx);
                         }
+                        cx.emit(KnowledgeDocumentEditorEvent::Saved(Arc::new(
+                            outcome.document,
+                        )));
                     }
                     Err(KnowledgeSaveError::Conflict) => {
                         surface.save_state = KnowledgeDocumentSaveState::Conflict;
@@ -692,8 +732,11 @@ impl KnowledgeDocumentEditor {
                         let content: Arc<str> = Arc::from(loaded.content);
                         surface.version = loaded.document.version;
                         surface.semantic_index = loaded.semantic_index;
-                        surface.draft = content.clone();
-                        surface.saved_draft = content.clone();
+                        surface.draft = Draft::new(content.clone().into());
+                        surface.saved_draft = surface.draft.clone();
+                        surface.preview_source_draft = None;
+                        surface.preview_task = None;
+                        surface.preview_running = false;
                         surface.preview_document = None;
                         surface.editor.update(cx, |editor, cx| {
                             editor.replace_text_external(content.to_string(), cx);
@@ -740,7 +783,9 @@ impl KnowledgeDocumentEditor {
                     if reload {
                         surface.reload_after_conflict(cx);
                     } else {
-                        cx.write_to_clipboard(ClipboardItem::new_string(surface.draft.to_string()));
+                        cx.write_to_clipboard(ClipboardItem::new_string(
+                            surface.draft.as_ref().to_owned(),
+                        ));
                     }
                     cx.stop_propagation();
                 }),

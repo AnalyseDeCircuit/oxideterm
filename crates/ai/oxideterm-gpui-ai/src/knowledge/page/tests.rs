@@ -21,6 +21,76 @@ fn new_page(path: PathBuf, cx: &mut TestAppContext) -> gpui::Entity<KnowledgePag
 }
 
 #[gpui::test]
+fn external_edit_keeps_conflicting_drafts_until_explicit_finish(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let entity = new_page(directory.path().to_path_buf(), cx);
+    entity.update(cx, |page, cx| {
+        let store = page.rag_store();
+        let collection = oxideterm_ai::rag_create_collection(
+            &store,
+            oxideterm_ai::RagCreateCollectionRequest {
+                name: "Notes".into(),
+                scope: oxideterm_ai::RagDocScopeRequest::Global,
+            },
+        )
+        .unwrap();
+        let note = oxideterm_ai::rag_create_blank_document(
+            &store,
+            oxideterm_ai::RagCreateBlankDocumentRequest {
+                collection_id: collection.id,
+                title: "Draft".into(),
+                format: "markdown".into(),
+            },
+        )
+        .unwrap();
+        let dir = directory.path().join("external");
+        let (path, edit) = page
+            .prepare_knowledge_external_edit(&note.id, dir.clone(), "error".into())
+            .unwrap();
+        page.finish_knowledge_external_open(edit, true, "error".into());
+        assert!(matches!(
+            page.sync_knowledge_external_edit("error".into(), false, cx),
+            KnowledgeExternalSyncOutcome::NoChanges
+        ));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
+        for text in ["edit one", "edit two"] {
+            std::fs::write(&path, text).unwrap();
+            assert!(
+                page.prepare_knowledge_external_edit(&note.id, dir.clone(), "error".into())
+                    .is_none()
+            );
+            assert!(matches!(
+                page.sync_knowledge_external_edit("error".into(), false, cx),
+                KnowledgeExternalSyncOutcome::Updated
+            ));
+            assert_eq!(
+                oxideterm_ai::rag_get_document_content(&store, &note.id).unwrap(),
+                text
+            );
+        }
+        oxideterm_ai::rag_save_document(&store, &note.id, "other edit".into(), Some(2)).unwrap();
+        std::fs::write(&path, "unsynced").unwrap();
+        assert!(matches!(
+            page.sync_knowledge_external_edit("error".into(), true, cx),
+            KnowledgeExternalSyncOutcome::Failed
+        ));
+        assert_eq!(page.knowledge_external_edit().unwrap().path, path);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "unsynced");
+        assert_eq!(
+            oxideterm_ai::rag_get_document_content(&store, &note.id).unwrap(),
+            "other edit"
+        );
+        std::fs::write(&path, "other edit").unwrap();
+        assert!(matches!(
+            page.sync_knowledge_external_edit("error".into(), true, cx),
+            KnowledgeExternalSyncOutcome::NoChanges
+        ));
+        assert!(!path.exists());
+        assert!(page.knowledge_external_edit().is_none());
+    });
+}
+
+#[gpui::test]
 fn knowledge_document_creation_failure_and_window_transfer_preserve_the_dialog_owner(
     cx: &mut TestAppContext,
 ) {

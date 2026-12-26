@@ -53,6 +53,14 @@ pub trait AiKnowledgeHost: Send + Sync {
         content: String,
         expected_version: Option<u64>,
     ) -> Result<ai::RagDocumentSaveOutcome, KnowledgeSaveError>;
+    fn save_document_text(
+        &self,
+        doc_id: &str,
+        content: &str,
+        expected_version: Option<u64>,
+    ) -> Result<ai::RagDocumentSaveOutcome, KnowledgeSaveError> {
+        self.save_document(doc_id, content.to_owned(), expected_version)
+    }
     fn get_document(&self, doc_id: &str) -> Result<ai::RagDocumentContentResponse, String>;
     fn stats_revision(&self) -> u64;
     fn rename_collection(&self, id: &str, name: &str) -> Result<(), String>;
@@ -139,7 +147,16 @@ impl AiKnowledgeHost for ai::RagStore {
         content: String,
         expected_version: Option<u64>,
     ) -> Result<ai::RagDocumentSaveOutcome, KnowledgeSaveError> {
-        ai::rag_save_document(self, doc_id, content, expected_version).map_err(|err| match err {
+        self.save_document_text(doc_id, &content, expected_version)
+    }
+    fn save_document_text(
+        &self,
+        doc_id: &str,
+        content: &str,
+        expected_version: Option<u64>,
+    ) -> Result<ai::RagDocumentSaveOutcome, KnowledgeSaveError> {
+        ai::rag_save_document_text(self, doc_id, content, expected_version).map_err(|err| match err
+        {
             ai::RagError::VersionConflict { .. } => KnowledgeSaveError::Conflict,
             other => KnowledgeSaveError::Failed(other.to_string()),
         })

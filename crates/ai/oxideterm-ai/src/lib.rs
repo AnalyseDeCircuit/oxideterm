@@ -185,7 +185,8 @@ pub use rag::{
     rag_get_collection_stats, rag_get_document, rag_get_document_content,
     rag_get_pending_embeddings, rag_keyword_index_state, rag_list_collections, rag_list_documents,
     rag_reindex_collection, rag_reindex_collection_with_progress, rag_remove_document,
-    rag_save_document, rag_search, rag_store_embeddings, rag_update_document,
+    rag_save_document, rag_save_document_text, rag_search, rag_store_embeddings,
+    rag_update_document,
 };
 pub use rag_model::{
     AddDocumentRequest as RagAddDocumentRequest, CollectionResponse as RagCollectionResponse,

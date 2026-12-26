@@ -4,7 +4,7 @@
 use crate::rag::chunker::estimate_tokens;
 use crate::rag::error::RagError;
 use crate::rag::store::RagStore;
-use crate::rag::types::{Bm25Stats, PostingEntry};
+use crate::rag::types::Bm25Stats;
 use crate::rag_keyword::{idf, term_frequencies, term_score, tokenize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,11 +27,7 @@ pub fn reindex_all(
     // cannot race and let an older snapshot overwrite a newer index.
     let _operation_guard = store.bm25_operation_lock()?;
     let source_revision = store.bm25_content_revision()?;
-    let all_col_ids = store.get_all_collection_ids()?;
-    let chunk_ids = store.get_chunk_ids_in_collections(&all_col_ids)?;
-    let total = chunk_ids.len();
-
-    let mut postings: HashMap<String, Vec<PostingEntry>> = HashMap::new();
+    let mut postings: HashMap<String, Vec<(usize, f32, usize)>> = HashMap::new();
     let mut total_dl: f64 = 0.0;
     let mut count: usize = 0;
 
@@ -41,43 +37,32 @@ pub fn reindex_all(
         }
         Ok(())
     };
-    let mut processed = 0;
-    for batch in chunk_ids.chunks(256) {
+    let mut ids = Vec::new();
+    store.visit_all_chunks(|chunk, total| {
         check_cancel()?;
-        store.visit_chunks(batch, |cid, chunk| {
-            check_cancel()?;
-            if let Some(chunk) = chunk {
-                // Prepend context_prefix for context-aware indexing
-                let full_text = match &chunk.context_prefix {
-                    Some(prefix) if !prefix.is_empty() => format!("{} {}", prefix, chunk.content),
-                    _ => chunk.content,
-                };
-                let tokens = tokenize(&full_text);
-                let doc_length = estimate_tokens(&full_text);
-                let tf_map = term_frequencies(&tokens);
+        ids.push(chunk.id);
+        // Prepend context_prefix for context-aware indexing
+        let full_text = match &chunk.context_prefix {
+            Some(prefix) if !prefix.is_empty() => format!("{} {}", prefix, chunk.content),
+            _ => chunk.content,
+        };
+        let tokens = tokenize(&full_text);
+        let doc_length = estimate_tokens(&full_text);
+        let tf_map = term_frequencies(&tokens);
 
-                for (term, tf) in &tf_map {
-                    postings
-                        .entry(term.clone())
-                        .or_default()
-                        .push(PostingEntry {
-                            chunk_id: cid.to_owned(),
-                            tf: *tf,
-                            doc_length,
-                        });
-                }
-
-                total_dl += doc_length as f64;
-                count += 1;
-            }
-
-            processed += 1;
-            if let Some(ref mut cb) = on_progress {
-                cb(processed, total);
-            }
-            check_cancel()
-        })?;
-    }
+        for (term, tf) in tf_map {
+            postings
+                .entry(term)
+                .or_default()
+                .push((count, tf, doc_length));
+        }
+        total_dl += doc_length as f64;
+        count += 1;
+        if let Some(ref mut cb) = on_progress {
+            cb(count, total);
+        }
+        check_cancel()
+    })?;
 
     let avg_dl = if count > 0 {
         total_dl / count as f64
@@ -90,7 +75,7 @@ pub fn reindex_all(
     };
 
     check_cancel()?;
-    store.write_bm25_index(&postings, &stats, source_revision)?;
+    store.write_bm25_index(&ids, &postings, &stats, source_revision)?;
     Ok(count)
 }
 

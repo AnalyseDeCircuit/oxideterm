@@ -87,12 +87,9 @@ impl KnowledgeSettings<'_> {
         };
         let document_id = document.id.clone();
 
-        self.views.state.update(cx, |workspace, _cx| {
-            workspace.insert_created_document(document);
-        });
-        self.views.view.update(cx, |view, cx| {
-            view.refresh_knowledge_navigator(true, cx);
-        });
+        self.views
+            .view
+            .update(cx, |view, cx| view.note_created(document, cx));
         {
             if open_in_workspace {
                 self.views.view.update(cx, |view, cx| {
@@ -194,7 +191,8 @@ impl KnowledgeSettings<'_> {
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("."))
             .join("rag-edit");
-        let prepared = self.page.update(cx, |entity, _cx| {
+        let prepared = self.page.update(cx, |entity, cx| {
+            cx.notify();
             entity.prepare_knowledge_external_edit(&document_id, edit_dir, error_message.clone())
         });
         let Some((path, edit)) = prepared else {

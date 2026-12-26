@@ -11,9 +11,12 @@ pub fn knowledge_preview_group(document: &str) -> u64 {
 #[derive(Clone, Default)]
 pub(super) struct KnowledgeNavigatorSnapshot {
     pub(super) collections: Arc<Vec<oxideterm_ai::RagCollectionResponse>>,
+    pub(super) collection_positions: Arc<std::collections::HashMap<String, usize>>,
     pub(super) selected_collection_id: Option<String>,
     pub(super) selected_collection: Option<oxideterm_ai::RagCollectionResponse>,
-    pub(super) documents: Arc<Vec<oxideterm_ai::RagDocumentResponse>>,
+    pub(super) documents: Arc<Vec<Arc<oxideterm_ai::RagDocumentResponse>>>,
+    pub(super) index: Arc<search::Index>,
+    pub(super) terms: Arc<[String]>,
     pub(super) error: Option<String>,
     pub(super) loaded: bool,
 }
@@ -53,7 +56,10 @@ pub struct KnowledgeWorkspaceEntity {
     pub(super) pending_collection_id: Option<String>,
     pub(super) navigator_refresh_generation: u64,
     pub(super) navigator_refresh_running: bool,
-    pub(super) navigator_refresh_requested: bool,
+    pub(super) navigator_reload: bool,
+    pub(super) navigator_cancel: Arc<std::sync::atomic::AtomicBool>,
+    pub(super) navigator_task: Option<Task<()>>,
+    pub(super) document_load_task: Option<Task<()>>,
     pub(super) navigator_last_refresh: Option<Instant>,
     pub(crate) navigator_query: Arc<str>,
     pub(crate) navigator_search_window: Option<gpui::WindowId>,
@@ -94,6 +100,7 @@ impl KnowledgeWorkspaceEntity {
             self.pending_app_quit = false;
             self.app_quit_after_save = false;
             self._editor_subscription = None;
+            self.document_load_task = None;
             self.load_generation = self.load_generation.wrapping_add(1);
             self.navigator_query = Arc::from("");
             self.menu = None;
@@ -101,6 +108,10 @@ impl KnowledgeWorkspaceEntity {
             self.metadata_task = None;
             self.metadata_error = None;
             self.search_task = None;
+            self.cancel_search();
+            self.navigator_snapshot = Default::default();
+            self.navigator_last_refresh = None;
+            self.navigator_reload = false;
             self.navigator_resize = None;
             self.navigator_closing = false;
             self.navigator_motion_task = None;
@@ -110,6 +121,7 @@ impl KnowledgeWorkspaceEntity {
     }
 
     pub(super) fn begin_document_load(&mut self, document_id: String) -> u64 {
+        self.document_load_task = None;
         self.load_generation = self.load_generation.wrapping_add(1);
         // A clean editor must disappear before the asynchronous replacement starts. Leaving it
         // interactive would allow a new dirty draft to be created and then overwritten by the
@@ -258,11 +270,16 @@ impl KnowledgeWorkspaceEntity {
         }
     }
 
+    pub(super) fn cancel_search(&mut self) {
+        self.navigator_cancel
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        self.navigator_task = None;
+        self.navigator_refresh_running = false;
+        self.navigator_refresh_generation = self.navigator_refresh_generation.wrapping_add(1);
+    }
+
     pub(super) fn begin_navigator_refresh(&mut self, force: bool) -> Option<u64> {
-        if self.navigator_refresh_running {
-            // A mutation can land while the previous snapshot is still loading. Retain one
-            // follow-up request so the older result cannot leave the navigator permanently stale.
-            self.navigator_refresh_requested |= force;
+        if !force && self.navigator_refresh_running {
             return None;
         }
         if !force
@@ -272,7 +289,8 @@ impl KnowledgeWorkspaceEntity {
         {
             return None;
         }
-        self.navigator_refresh_generation = self.navigator_refresh_generation.wrapping_add(1);
+        self.cancel_search();
+        self.navigator_cancel = Default::default();
         self.navigator_refresh_running = true;
         Some(self.navigator_refresh_generation)
     }
@@ -288,28 +306,25 @@ impl KnowledgeWorkspaceEntity {
         self.navigator_snapshot = snapshot;
         self.navigator_refresh_running = false;
         self.navigator_last_refresh = Some(Instant::now());
-        std::mem::take(&mut self.navigator_refresh_requested)
+        self.navigator_reload = false;
+        self.navigator_task = None;
+        true
     }
 
     pub fn insert_created_document(&mut self, document: oxideterm_ai::RagDocumentResponse) {
-        if self.navigator_refresh_running {
-            // The in-flight snapshot was sampled before this committed mutation. Invalidate its
-            // generation so it cannot briefly erase the optimistic row before the forced refresh.
-            self.navigator_refresh_generation = self.navigator_refresh_generation.wrapping_add(1);
-            self.navigator_refresh_running = false;
-            self.navigator_refresh_requested = false;
-        }
+        self.cancel_search();
         if self.navigator_snapshot.selected_collection_id.as_deref()
             != Some(document.collection_id.as_str())
         {
             return;
         }
-        // Reflect the committed document immediately; the forced refresh below remains the source
-        // of truth for collection counts and any mutations that landed concurrently.
-        let mut documents = self.navigator_snapshot.documents.as_ref().clone();
-        documents.retain(|existing| existing.id != document.id);
-        documents.push(document);
-        self.navigator_snapshot.documents = Arc::new(documents);
+        let title = document.title.to_lowercase();
+        let visible = self
+            .navigator_query
+            .split_whitespace()
+            .all(|term| title.contains(&term.to_lowercase()));
+        self.navigator_snapshot
+            .replace_row(Arc::new(document), visible);
     }
 
     pub fn remove_document(&mut self, document_id: &str) {
@@ -318,6 +333,7 @@ impl KnowledgeWorkspaceEntity {
             self.editor = None;
             self._editor_subscription = None;
             self.pending_document_id = None;
+            self.document_load_task = None;
             self.load_generation = self.load_generation.wrapping_add(1);
             self.loading = false;
         }
@@ -333,6 +349,7 @@ impl KnowledgeWorkspaceEntity {
             self.editor = None;
             self._editor_subscription = None;
             self.pending_document_id = None;
+            self.document_load_task = None;
             self.load_generation = self.load_generation.wrapping_add(1);
             self.loading = false;
         }

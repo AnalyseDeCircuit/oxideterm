@@ -1,3 +1,4 @@
+mod prose;
 use super::*;
 use oxideterm_gpui_editor::{EditorScrollAnchor, EditorScrollOrigin, EditorViewportChanged};
 use oxideterm_gpui_markdown::scroll_sync::SourceAnchor;
@@ -14,6 +15,7 @@ use oxideterm_gpui_ui::{
     modal::{TAURI_POPOVER_LAYER_PRIORITY, overlay_content_boundary, popover_backdrop},
     select::select_anchor_probe,
 };
+use prose::paragraph_edit;
 
 const KNOWLEDGE_FORMAT_MENU_GAP: f32 = 4.0;
 const KNOWLEDGE_FORMAT_MENU_VIEWPORT_PADDING: f32 = 8.0;
@@ -42,6 +44,7 @@ impl KnowledgeDocumentEditor {
             self.preview_timer = None;
             self.preview_running = false;
             self.preview_document = None;
+            self.preview_source_draft = None;
             self.preview_scroll.release_document_cache();
             self.preview_navigation.release_targets();
         } else if self.is_markdown && self.preview_document.is_none() {
@@ -563,23 +566,55 @@ impl KnowledgeDocumentEditor {
         if self.preview_running || !self.cache_visible || self.mode == KnowledgeEditorMode::Source {
             return;
         }
+        if self.preview_document.is_some()
+            && self
+                .preview_source_draft
+                .as_ref()
+                .is_some_and(|source| source.same(&self.draft))
+        {
+            self.preview_version = self.observed_buffer_version;
+            self.preview_scroll
+                .scroll_sync
+                .set_version(self.preview_version);
+            return;
+        }
         if self.preview_document.is_none() && self.preview_version != self.observed_buffer_version {
             self.preview_scroll.invalidate_document_cache();
         }
         self.preview_running = true;
         let source = self.draft.clone();
+        let previous = self
+            .preview_source_draft
+            .clone()
+            .zip(self.preview_document.clone());
         let version = self.observed_buffer_version;
         self.preview_task = Some(cx.spawn(async move |weak, cx| {
-            let document =
-                cx.background_executor()
-                    .spawn(async move {
-                        oxideterm_gpui_markdown::parser::parse_with_source_ranges(&source)
-                    })
-                    .await;
+            let document = cx
+                .background_executor()
+                .spawn(async move {
+                    let text = source.as_ref();
+                    if let Some((before, doc)) = previous
+                        && let Some(patch) = paragraph_edit(before.as_ref(), text, &doc)
+                    {
+                        return Ok(patch);
+                    }
+                    Err(oxideterm_gpui_markdown::parser::parse_with_source_ranges(
+                        text,
+                    ))
+                })
+                .await;
             let _ = weak.update(cx, |this, cx| {
                 this.preview_running = false;
                 if this.observed_buffer_version == version {
-                    this.preview_document = Some(document);
+                    match document {
+                        Ok(patch) => patch.apply(
+                            this.preview_document
+                                .as_mut()
+                                .expect("preview owner cancelled before release"),
+                        ),
+                        Err(full) => this.preview_document = Some(full),
+                    }
+                    this.preview_source_draft = Some(this.draft.clone());
                     this.preview_version = version;
                     this.preview_scroll.scroll_sync.set_version(version);
                     if this.mode == KnowledgeEditorMode::Split && !this.preview_leads {

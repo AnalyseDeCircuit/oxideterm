@@ -33,6 +33,7 @@ mod navigation;
 mod operations;
 #[cfg(not(target_family = "wasm"))]
 mod runbook;
+mod search;
 mod state;
 #[cfg(not(target_family = "wasm"))]
 pub use runbook::{KnowledgeRunResult, KnowledgeRunTarget, KnowledgeRunTargetOption};
@@ -97,7 +98,7 @@ impl KnowledgeRequest {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 struct KnowledgeStatus {
     pub collection: Option<String>,
     pub embedding: bool,
@@ -274,7 +275,15 @@ impl KnowledgeWorkspaceView {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
-        cx.observe(&bindings.page, |_, _, cx| cx.notify()).detach();
+        let mut last = KnowledgeStatus::default();
+        cx.observe(&bindings.page, move |view, _, cx| {
+            let status = view.status(cx);
+            if last != status {
+                last = status;
+                cx.notify();
+            }
+        })
+        .detach();
         cx.subscribe(
             &bindings.page,
             |view, _, _: &KnowledgeDocumentsChanged, cx| {
@@ -298,7 +307,7 @@ impl KnowledgeWorkspaceView {
                 )
                 .overdraw(),
             )
-            .measure_all(),
+            .with_uniform_item_height(px(KNOWLEDGE_WORKSPACE_SECTION_ESTIMATED_HEIGHT)),
             #[cfg(not(target_family = "wasm"))]
             runbook: runbook::KnowledgeRunbookState::default(),
         }
@@ -448,7 +457,7 @@ impl KnowledgeWorkspaceView {
 
     fn knowledge_document_row(
         &self,
-        document: oxideterm_ai::RagDocumentResponse,
+        document: Arc<oxideterm_ai::RagDocumentResponse>,
         cx: &Context<Self>,
     ) -> AnyElement {
         let id = document.id.clone();
@@ -485,7 +494,7 @@ impl KnowledgeWorkspaceView {
                     0x66,
                 )),
             Some(
-                oxideterm_gpui_ui::file_icons::file_icon(&format!("note.{}", document.format))
+                oxideterm_gpui_ui::file_icons::file_icon(&format!("note.{}", note_menu.format))
                     .render(14.0, &self.tokens),
             ),
             div()
@@ -519,7 +528,7 @@ impl KnowledgeWorkspaceView {
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                this.open_knowledge_note_menu(note_menu.clone(), event.position, window, cx);
+                this.open_knowledge_note_menu((*note_menu).clone(), event.position, window, cx);
                 cx.stop_propagation();
             }),
         )
@@ -691,96 +700,6 @@ impl KnowledgeWorkspaceView {
         KnowledgeEditorLabels::new(&self.i18n)
     }
 
-    pub fn refresh_knowledge_navigator(&mut self, force: bool, cx: &mut Context<Self>) {
-        let generation = self.state.update(cx, |knowledge, _cx| {
-            knowledge.begin_navigator_refresh(force)
-        });
-        let Some(generation) = generation else {
-            return;
-        };
-        let store = self.knowledge_host(cx);
-        let preferred_collection_id = self.status(cx).collection;
-        let query = self.state.read(cx).navigator_query.clone();
-        let search_query = query.clone();
-        let requested_collection = preferred_collection_id.clone();
-        cx.spawn(async move |workspace, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    let collections = store.list_collections(None)?;
-                    let selected_collection_id = preferred_collection_id
-                        .filter(|id| collections.iter().any(|collection| collection.id == *id))
-                        .or_else(|| collections.first().map(|collection| collection.id.clone()));
-                    let selected_collection = selected_collection_id
-                        .as_deref()
-                        .and_then(|id| collections.iter().find(|collection| collection.id == id))
-                        .cloned();
-                    let mut documents = selected_collection_id
-                        .as_deref()
-                        .map(|id| store.list_documents(id, None, None))
-                        .transpose()?
-                        .map(|page| page.documents)
-                        .unwrap_or_default();
-                    if !search_query.is_empty() {
-                        let terms: Vec<_> = search_query
-                            .split_whitespace()
-                            .map(str::to_lowercase)
-                            .collect();
-                        let mut matching = Vec::new();
-                        for document in documents {
-                            let content = store.get_document_content(&document.id)?;
-                            if knowledge_document_matches(&document.title, &content, &terms) {
-                                matching.push(document);
-                            }
-                        }
-                        documents = matching;
-                    }
-                    Ok::<_, String>(KnowledgeNavigatorSnapshot {
-                        collections: Arc::new(collections),
-                        selected_collection_id,
-                        selected_collection,
-                        documents: Arc::new(documents),
-                        error: None,
-                        loaded: true,
-                    })
-                })
-                .await;
-            let _ = workspace.update(cx, |workspace, cx| {
-                if workspace.state.read(cx).navigator_query != query
-                    || workspace.status(cx).collection.as_deref() != requested_collection.as_deref()
-                {
-                    workspace.state.update(cx, |state, _| {
-                        state.navigator_refresh_running = false;
-                    });
-                    workspace.refresh_knowledge_navigator(true, cx);
-                    return;
-                }
-                let snapshot = result.unwrap_or_else(|error| KnowledgeNavigatorSnapshot {
-                    error: Some(error),
-                    loaded: true,
-                    ..KnowledgeNavigatorSnapshot::default()
-                });
-                let refresh_again = workspace.state.update(cx, |knowledge, _| {
-                    knowledge.install_navigator_snapshot(generation, snapshot)
-                });
-                let current = &workspace.state.read(cx).navigator_snapshot;
-                if current.loaded {
-                    let collections = if current.error.is_some() {
-                        Err(())
-                    } else {
-                        Ok(Arc::clone(&current.collections))
-                    };
-                    cx.emit(KnowledgeLibrarySnapshot(collections));
-                }
-                if refresh_again {
-                    workspace.refresh_knowledge_navigator(true, cx);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     pub fn select_knowledge_document(&mut self, document_id: String, cx: &mut Context<Self>) {
         let (selected_document_id, current_editor, loading) = {
             let knowledge = self.state.read(cx);
@@ -815,7 +734,7 @@ impl KnowledgeWorkspaceView {
         let labels = self.knowledge_editor_labels();
         let tokens = self.tokens;
         let has_background_image = self.has_background;
-        cx.spawn(async move |workspace, cx| {
+        let task = cx.spawn(async move |workspace, cx| {
             let load_document_id = document_id.clone();
             let load_store = store.clone();
             let result = cx
@@ -823,6 +742,9 @@ impl KnowledgeWorkspaceView {
                 .spawn(async move { load_store.get_document(&load_document_id) })
                 .await;
             let _ = workspace.update(cx, |workspace, cx| {
+                if workspace.state.read(cx).load_generation != generation {
+                    return;
+                }
                 match result {
                     Ok(loaded) => {
                         let editor = cx.new(|cx| {
@@ -845,7 +767,7 @@ impl KnowledgeWorkspaceView {
                         KnowledgeDocumentEditor::configure_save_callback(&editor, cx);
                         let subscription = cx.subscribe(
                             &editor,
-                            |workspace, _editor, event: &KnowledgeDocumentEditorEvent, cx| {
+                            |workspace, editor, event: &KnowledgeDocumentEditorEvent, cx| {
                                 if let KnowledgeDocumentEditorEvent::PreferencesChanged(
                                     preferences,
                                 ) = event
@@ -859,7 +781,12 @@ impl KnowledgeWorkspaceView {
                                     );
                                     return;
                                 }
-                                workspace.refresh_knowledge_navigator(true, cx);
+                                if let KnowledgeDocumentEditorEvent::Saved(doc) = event {
+                                    workspace.note_saved(doc.clone(), cx);
+                                    if !editor.read(cx).is_saved() {
+                                        return;
+                                    }
+                                }
                                 let notebook = workspace.state.update(cx, |state, _| {
                                     if state.switch_after_save {
                                         state.pending_collection_id.take()
@@ -914,8 +841,9 @@ impl KnowledgeWorkspaceView {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        });
+        self.state
+            .update(cx, |s, _| s.document_load_task = Some(task));
         cx.notify();
     }
 
@@ -1082,21 +1010,6 @@ impl KnowledgeWorkspaceView {
             });
         }
         let labels = self.knowledge_editor_labels();
-        let navigator_snapshot = self.state.read(cx).navigator_snapshot.clone();
-        let selected_collection = navigator_snapshot.selected_collection;
-        let documents = navigator_snapshot.documents;
-        let navigator_query = self.state.read(cx).navigator_query.clone();
-        let filtered_documents = documents;
-        let navigator_loading = !navigator_snapshot.loaded;
-        let navigator_error = if let Some(error) = self.state.read(cx).metadata_error.clone() {
-            Some(error)
-        } else if let Some(error) = self.status(cx).error {
-            Some(error)
-        } else if navigator_snapshot.error.is_some() {
-            Some(labels.navigator_load_failed.clone())
-        } else {
-            None
-        };
         let (editor, loading, error, pending_switch, pending_close, pending_app_quit) = {
             let knowledge = self.state.read(cx);
             (
@@ -1110,33 +1023,116 @@ impl KnowledgeWorkspaceView {
             )
         };
         let has_editor = editor.is_some();
-        let document_row_count = filtered_documents.len();
-        if self.knowledge_workspace_list_state.item_count() != document_row_count {
-            self.knowledge_workspace_list_state
-                .reset(document_row_count);
-        }
-        let navigator_toolbar = self.knowledge_navigator_toolbar(selected_collection.as_ref(), cx);
-        self.state.update(cx, |state, _| {
-            state.navigator_search_window =
-                show_navigator.then_some(window.window_handle().window_id());
-        });
-        let navigator_search = self.knowledge_navigator_search(cx);
-        let spec = TauriVirtualListSpec::new(
-            px(KNOWLEDGE_WORKSPACE_SECTION_ESTIMATED_HEIGHT),
-            KNOWLEDGE_WORKSPACE_SECTION_OVERSCAN,
-        );
-        let documents_section = if let Some(collection) = selected_collection.as_ref() {
-            let documents_header = self.knowledge_navigator_documents_header(
-                &collection.id,
-                filtered_documents.len(),
-                cx,
+        let navigator = if show_navigator || self.state.read(cx).navigator_closing {
+            let navigator_snapshot = self.state.read(cx).navigator_snapshot.clone();
+            let selected_collection = navigator_snapshot.selected_collection;
+            let documents = navigator_snapshot.documents;
+            let navigator_query = self.state.read(cx).navigator_query.clone();
+            let filtered_documents = documents;
+            let navigator_loading = !navigator_snapshot.loaded;
+            let navigator_error = if let Some(error) = self.state.read(cx).metadata_error.clone() {
+                Some(error)
+            } else if let Some(error) = self.status(cx).error {
+                Some(error)
+            } else if navigator_snapshot.error.is_some() {
+                Some(labels.navigator_load_failed.clone())
+            } else {
+                None
+            };
+            let document_row_count = filtered_documents.len();
+            if self.knowledge_workspace_list_state.item_count() != document_row_count {
+                self.knowledge_workspace_list_state
+                    .reset_with_uniform_height(
+                        document_row_count,
+                        px(KNOWLEDGE_WORKSPACE_SECTION_ESTIMATED_HEIGHT),
+                    );
+            }
+            let navigator_toolbar =
+                self.knowledge_navigator_toolbar(selected_collection.as_ref(), cx);
+            self.state.update(cx, |state, _| {
+                state.navigator_search_window =
+                    show_navigator.then_some(window.window_handle().window_id());
+            });
+            let navigator_search = self.knowledge_navigator_search(cx);
+            let spec = TauriVirtualListSpec::new(
+                px(KNOWLEDGE_WORKSPACE_SECTION_ESTIMATED_HEIGHT),
+                KNOWLEDGE_WORKSPACE_SECTION_OVERSCAN,
             );
-            let document_body = if filtered_documents.is_empty() {
-                let empty_key = if navigator_query.is_empty() {
-                    "settings_view.knowledge.no_documents"
+            let documents_section = if let Some(collection) = selected_collection.as_ref() {
+                let documents_header = self.knowledge_navigator_documents_header(
+                    &collection.id,
+                    filtered_documents.len(),
+                    cx,
+                );
+                let document_body = if filtered_documents.is_empty() {
+                    let empty_key = if navigator_query.trim().is_empty() {
+                        "settings_view.knowledge.no_documents"
+                    } else {
+                        "settings_view.knowledge.no_matching_documents"
+                    };
+                    div()
+                        .w_full()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(self.knowledge_empty_row(
+                            LucideIcon::FileText,
+                            self.i18n.t(empty_key),
+                            cx,
+                        ))
+                        .into_any_element()
                 } else {
-                    "settings_view.knowledge.no_matching_documents"
+                    let document_list_state = self.knowledge_workspace_list_state.clone();
+                    let documents_for_list = filtered_documents;
+                    let workspace_for_documents = cx.entity();
+                    div()
+                        .w_full()
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_hidden()
+                        .child(tauri_virtual_list(
+                            document_list_state,
+                            spec,
+                            move |index, _window, app| {
+                                workspace_for_documents.update(app, |workspace, cx| {
+                                    documents_for_list
+                                        .get(index)
+                                        .cloned()
+                                        .map(|document| {
+                                            workspace.knowledge_document_row(document, cx)
+                                        })
+                                        .unwrap_or_else(|| div().w_full().into_any_element())
+                                })
+                            },
+                        ))
+                        .into_any_element()
                 };
+                div()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            window.focus(&this.focus_handle, cx);
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                            this.open_knowledge_list_menu(event.position, window, cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .child(documents_header)
+                    .child(document_body)
+                    .into_any_element()
+            } else {
                 div()
                     .w_full()
                     .flex_1()
@@ -1146,117 +1142,61 @@ impl KnowledgeWorkspaceView {
                     .justify_center()
                     .child(self.knowledge_empty_row(
                         LucideIcon::FileText,
-                        self.i18n.t(empty_key),
+                        self.i18n.t("settings_view.knowledge.no_collections"),
                         cx,
-                    ))
-                    .into_any_element()
-            } else {
-                let document_list_state = self.knowledge_workspace_list_state.clone();
-                let documents_for_list = filtered_documents;
-                let workspace_for_documents = cx.entity();
-                div()
-                    .w_full()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_hidden()
-                    .child(tauri_virtual_list(
-                        document_list_state,
-                        spec,
-                        move |index, _window, app| {
-                            workspace_for_documents.update(app, |workspace, cx| {
-                                documents_for_list
-                                    .get(index)
-                                    .cloned()
-                                    .map(|document| workspace.knowledge_document_row(document, cx))
-                                    .unwrap_or_else(|| div().w_full().into_any_element())
-                            })
-                        },
                     ))
                     .into_any_element()
             };
             div()
-                .w_full()
-                .flex_1()
                 .min_h_0()
+                .flex_none()
                 .flex()
                 .flex_col()
                 .overflow_hidden()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, window, cx| {
-                        window.focus(&this.focus_handle, cx);
-                    }),
+                .w(px(navigator_width))
+                .when(narrow_layout, |navigator| navigator.w_full())
+                .h_full()
+                .when(narrow_layout, |navigator| {
+                    navigator
+                        .border_r_1()
+                        .border_color(rgb(self.tokens.ui.border))
+                })
+                // The enclosing `tab_canvas_surface` owns the uniform base tint when
+                // a background is active; keeping the navigator rail transparent
+                // matches Settings navigation and avoids stacking unmanaged `bg_secondary`.
+                .bg(if has_background_image {
+                    rgba(0x00000000)
+                } else {
+                    rgb(self.tokens.ui.bg_secondary)
+                })
+                .child(navigator_toolbar)
+                .child(navigator_search)
+                .when_some(navigator_error.as_deref(), |navigator, error| {
+                    navigator.child(self.knowledge_error_row(error))
+                })
+                .when(
+                    navigator_loading && navigator_error.is_none(),
+                    |navigator| {
+                        navigator.child(
+                            div()
+                                .px(px(10.0))
+                                .py(px(6.0))
+                                .text_size(px(self.tokens.metrics.ui_text_xs))
+                                .text_color(rgb(self.tokens.ui.text_muted))
+                                .child(labels.loading.clone()),
+                        )
+                    },
                 )
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                        this.open_knowledge_list_menu(event.position, window, cx);
-                        cx.stop_propagation();
-                    }),
-                )
-                .child(documents_header)
-                .child(document_body)
-                .into_any_element()
+                .child(documents_section)
+                .relative()
+                .when(!narrow_layout, |navigator| {
+                    navigator.child(self.knowledge_resize_handle(navigator_width, cx))
+                })
         } else {
+            self.state
+                .update(cx, |s, _| s.navigator_search_window = None);
             div()
-                .w_full()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(self.knowledge_empty_row(
-                    LucideIcon::FileText,
-                    self.i18n.t("settings_view.knowledge.no_collections"),
-                    cx,
-                ))
-                .into_any_element()
         };
-        let navigator = div()
-            .min_h_0()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .w(px(navigator_width))
-            .when(narrow_layout, |navigator| navigator.w_full())
-            .h_full()
-            .when(narrow_layout, |navigator| {
-                navigator
-                    .border_r_1()
-                    .border_color(rgb(self.tokens.ui.border))
-            })
-            // The enclosing `tab_canvas_surface` owns the uniform base tint when
-            // a background is active; keeping the navigator rail transparent
-            // matches Settings navigation and avoids stacking unmanaged `bg_secondary`.
-            .bg(if has_background_image {
-                rgba(0x00000000)
-            } else {
-                rgb(self.tokens.ui.bg_secondary)
-            })
-            .child(navigator_toolbar)
-            .child(navigator_search)
-            .when_some(navigator_error.as_deref(), |navigator, error| {
-                navigator.child(self.knowledge_error_row(error))
-            })
-            .when(
-                navigator_loading && navigator_error.is_none(),
-                |navigator| {
-                    navigator.child(
-                        div()
-                            .px(px(10.0))
-                            .py(px(6.0))
-                            .text_size(px(self.tokens.metrics.ui_text_xs))
-                            .text_color(rgb(self.tokens.ui.text_muted))
-                            .child(labels.loading.clone()),
-                    )
-                },
-            )
-            .child(documents_section)
-            .relative()
-            .when(!narrow_layout, |navigator| {
-                navigator.child(self.knowledge_resize_handle(navigator_width, cx))
-            });
         let editor_pane = div()
             .flex_1()
             .min_w_0()
@@ -1517,11 +1457,6 @@ impl KnowledgeWorkspaceView {
         self.select_knowledge_document(visible[next].id.clone(), cx);
         true
     }
-}
-
-fn knowledge_document_matches(title: &str, content: &str, terms: &[String]) -> bool {
-    let searchable = format!("{title}\n{content}").to_lowercase();
-    terms.iter().all(|term| searchable.contains(term))
 }
 
 #[cfg(test)]

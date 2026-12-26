@@ -57,10 +57,43 @@ impl StoredDoc {
 struct StoreInner {
     collections: Vec<RagCollectionResponse>,
     documents: Vec<StoredDoc>,
+    by_id: std::collections::HashMap<String, usize>,
+    members: std::collections::HashMap<String, Vec<usize>>,
     next_id: u64,
     revision: u64,
 }
 
+impl StoreInner {
+    fn push(&mut self, doc: StoredDoc) {
+        let pos = self.documents.len();
+        self.by_id.insert(doc.meta.id.clone(), pos);
+        self.members
+            .entry(doc.meta.collection_id.clone())
+            .or_default()
+            .push(pos);
+        self.documents.push(doc);
+    }
+    fn rebuild_positions(&mut self) {
+        self.by_id.clear();
+        self.members.clear();
+        for (i, doc) in self.documents.iter().enumerate() {
+            self.by_id.insert(doc.meta.id.clone(), i);
+            self.members
+                .entry(doc.meta.collection_id.clone())
+                .or_default()
+                .push(i);
+        }
+    }
+    fn get(&self, id: &str) -> Option<&StoredDoc> {
+        self.documents.get(*self.by_id.get(id)?)
+    }
+    fn get_mut(&mut self, id: &str) -> Option<&mut StoredDoc> {
+        self.documents.get_mut(*self.by_id.get(id)?)
+    }
+    fn positions(&self, collection: &str) -> &[usize] {
+        self.members.get(collection).map_or(&[], Vec::as_slice)
+    }
+}
 pub struct WebKnowledgeHost {
     inner: Mutex<StoreInner>,
     revision: AtomicU64,
@@ -105,13 +138,17 @@ impl WebKnowledgeHost {
                     .into(),
             ),
         ].into_iter().map(|(meta, content)| StoredDoc::new(meta, content).expect("seeded Markdown")).collect();
+        let mut store = StoreInner {
+            collections,
+            documents,
+            next_id: 3,
+            revision: 1,
+            by_id: Default::default(),
+            members: Default::default(),
+        };
+        store.rebuild_positions();
         Self {
-            inner: Mutex::new(StoreInner {
-                collections,
-                documents,
-                next_id: 3,
-                revision: 1,
-            }),
+            inner: Mutex::new(store),
             revision: AtomicU64::new(1),
         }
     }
@@ -149,17 +186,15 @@ impl AiKnowledgeHost for WebKnowledgeHost {
             .inner
             .lock()
             .map_err(|_| "store poisoned".to_string())?;
-        let all: Vec<RagDocumentResponse> = guard
-            .documents
-            .iter()
-            .filter(|d| d.meta.collection_id == collection_id)
-            .map(|d| d.meta.clone())
-            .collect();
+        let all = guard.positions(collection_id);
         let total = all.len();
         let start = offset.unwrap_or(0).min(total);
         let end = limit.map_or(total, |l| start.saturating_add(l).min(total));
         Ok(RagPaginatedDocuments {
-            documents: all[start..end].to_vec(),
+            documents: all[start..end]
+                .iter()
+                .map(|&i| guard.documents[i].meta.clone())
+                .collect(),
             total,
         })
     }
@@ -170,9 +205,7 @@ impl AiKnowledgeHost for WebKnowledgeHost {
             .lock()
             .map_err(|_| "store poisoned".to_string())?;
         guard
-            .documents
-            .iter()
-            .find(|d| d.meta.id == doc_id)
+            .get(doc_id)
             .map(|d| d.content.clone())
             .ok_or_else(|| format!("Document {doc_id} not found"))
     }
@@ -238,7 +271,7 @@ impl AiKnowledgeHost for WebKnowledgeHost {
         };
         let doc = StoredDoc::new(meta, String::new())?;
         let meta = doc.meta.clone();
-        guard.documents.push(doc);
+        guard.push(doc);
         self.bump_revision(&mut guard);
         Ok(meta)
     }
@@ -252,6 +285,7 @@ impl AiKnowledgeHost for WebKnowledgeHost {
         guard
             .documents
             .retain(|d| d.meta.collection_id != collection_id);
+        guard.rebuild_positions();
         self.bump_revision(&mut guard);
         Ok(())
     }
@@ -262,6 +296,7 @@ impl AiKnowledgeHost for WebKnowledgeHost {
             .lock()
             .map_err(|_| "store poisoned".to_string())?;
         guard.documents.retain(|d| d.meta.id != doc_id);
+        guard.rebuild_positions();
         self.bump_revision(&mut guard);
         Ok(())
     }
@@ -293,7 +328,7 @@ impl AiKnowledgeHost for WebKnowledgeHost {
         };
         let doc = StoredDoc::new(meta, request.content)?;
         let meta = doc.meta.clone();
-        guard.documents.push(doc);
+        guard.push(doc);
         self.bump_revision(&mut guard);
         Ok(meta)
     }
@@ -314,17 +349,20 @@ impl AiKnowledgeHost for WebKnowledgeHost {
             .inner
             .lock()
             .map_err(|_| "store poisoned".to_string())?;
-        let docs: Vec<_> = guard
-            .documents
+        let docs = guard.positions(collection_id);
+        let chunk_count = docs
             .iter()
-            .filter(|d| d.meta.collection_id == collection_id)
-            .collect();
-        let chunk_count = docs.iter().map(|d| d.meta.chunk_count).sum();
+            .map(|&i| guard.documents[i].meta.chunk_count)
+            .sum();
         Ok(RagStatsResponse {
             doc_count: docs.len(),
             chunk_count,
             embedded_chunk_count: 0,
-            last_updated: docs.iter().map(|d| d.meta.indexed_at).max().unwrap_or(0),
+            last_updated: docs
+                .iter()
+                .map(|&i| guard.documents[i].meta.indexed_at)
+                .max()
+                .unwrap_or(0),
         })
     }
 
@@ -338,9 +376,7 @@ impl AiKnowledgeHost for WebKnowledgeHost {
             .lock()
             .map_err(|_| "store poisoned".to_string())?;
         let doc = store
-            .documents
-            .iter()
-            .find(|d| d.meta.id == doc_id)
+            .get(doc_id)
             .ok_or_else(|| format!("Document {doc_id} not found"))?;
         Ok(RagSemanticIndexState::Pending {
             chunk_count: doc.meta.chunk_count,
@@ -357,7 +393,7 @@ impl AiKnowledgeHost for WebKnowledgeHost {
             .inner
             .lock()
             .map_err(|_| KnowledgeSaveError::Failed("store poisoned".into()))?;
-        let Some(doc) = guard.documents.iter_mut().find(|d| d.meta.id == doc_id) else {
+        let Some(doc) = guard.get_mut(doc_id) else {
             return Err(KnowledgeSaveError::Failed(format!(
                 "Document {doc_id} not found"
             )));
@@ -390,9 +426,7 @@ impl AiKnowledgeHost for WebKnowledgeHost {
             .lock()
             .map_err(|_| "store poisoned".to_string())?;
         let doc = guard
-            .documents
-            .iter()
-            .find(|d| d.meta.id == doc_id)
+            .get(doc_id)
             .ok_or_else(|| format!("Document {doc_id} not found"))?;
         Ok(RagDocumentContentResponse {
             document: doc.meta.clone(),
@@ -436,9 +470,7 @@ impl AiKnowledgeHost for WebKnowledgeHost {
             return Err("Collection no longer exists".into());
         }
         let doc = guard
-            .documents
-            .iter_mut()
-            .find(|d| d.meta.id == id)
+            .get_mut(id)
             .ok_or_else(|| format!("Document {id} not found"))?;
         if doc.meta.version != version {
             return Err("Document version conflict".into());
@@ -457,6 +489,9 @@ impl AiKnowledgeHost for WebKnowledgeHost {
             collection_id: doc.meta.collection_id.clone(),
             version: doc.meta.version,
         };
+        if collection.is_some() {
+            guard.rebuild_positions();
+        }
         self.bump_revision(&mut guard);
         Ok(out)
     }
@@ -475,7 +510,7 @@ impl AiKnowledgeHost for WebKnowledgeHost {
         if !guard.collections.iter().any(|c| c.id == destination) {
             return Err("Collection no longer exists".into());
         }
-        let Some(pos) = guard.documents.iter().position(|d| d.meta.id == id) else {
+        let Some(&pos) = guard.by_id.get(id) else {
             return Err(format!("Document {id} not found"));
         };
         if cut {
@@ -483,6 +518,9 @@ impl AiKnowledgeHost for WebKnowledgeHost {
             guard.documents[pos].meta.collection_id = destination;
             guard.documents[pos].meta.version += 1;
             let version = guard.documents[pos].meta.version;
+            if changed {
+                guard.rebuild_positions();
+            }
             self.bump_revision(&mut guard);
             Ok((id.to_owned(), version, changed))
         } else {
@@ -495,7 +533,7 @@ impl AiKnowledgeHost for WebKnowledgeHost {
             meta.collection_id = destination;
             meta.title = copy_title.replace("{{title}}", &orig_title);
             meta.version = 1;
-            guard.documents.push(StoredDoc::new(meta, content)?);
+            guard.push(StoredDoc::new(meta, content)?);
             self.bump_revision(&mut guard);
             Ok((new_id, 1, true))
         }

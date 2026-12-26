@@ -1,9 +1,12 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod members;
+mod reuse;
 use crate::rag::error::RagError;
 use crate::rag::hnsw::{HnswLoadOutcome, PersistedHnswIndex, hnsw_index_path};
 use crate::rag::types::*;
+use members::MEMBERS;
 use redb::{Database, ReadableTable, ReadableTableMetadata, TableDefinition};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -88,6 +91,7 @@ pub enum Bm25IndexStatus {
 struct Bm25RuntimeState {
     status: Bm25IndexStatus,
     worker_running: bool,
+    imports: usize,
 }
 
 struct Bm25Runtime {
@@ -105,6 +109,7 @@ impl Bm25Runtime {
             state: Mutex::new(Bm25RuntimeState {
                 status: Bm25IndexStatus::Ready,
                 worker_running: false,
+                imports: 0,
             }),
             changed: Condvar::new(),
             operation: Mutex::new(()),
@@ -148,8 +153,28 @@ pub struct RagStore {
     db: Arc<Database>,
     data_dir: PathBuf,
     hnsw_index: Arc<HnswRuntime>,
+    pub(super) hnsw_coordinator: Arc<super::HnswRebuildCoordinator>,
     bm25_index: Arc<Bm25Runtime>,
     collection_stats_revision: Arc<AtomicU64>,
+}
+
+pub struct ImportBatch(RagStore);
+impl Drop for ImportBatch {
+    fn drop(&mut self) {
+        let Ok(mut state) = self.0.bm25_index.state.lock() else {
+            return;
+        };
+        state.imports -= 1;
+        if state.imports == 0
+            && !state.worker_running
+            && matches!(state.status, Bm25IndexStatus::Pending)
+        {
+            drop(state);
+            if let Err(error) = self.0.queue_bm25_rebuild() {
+                warn!("Unable to schedule imported keyword index: {error}");
+            }
+        }
+    }
 }
 
 impl Clone for RagStore {
@@ -158,6 +183,7 @@ impl Clone for RagStore {
             db: self.db.clone(),
             data_dir: self.data_dir.clone(),
             hnsw_index: self.hnsw_index.clone(),
+            hnsw_coordinator: self.hnsw_coordinator.clone(),
             bm25_index: self.bm25_index.clone(),
             collection_stats_revision: self.collection_stats_revision.clone(),
         }
@@ -240,7 +266,8 @@ impl RagStore {
         let txn = db.begin_write()?;
         {
             let _ = txn.open_table(COLLECTIONS_TABLE)?;
-            let _ = txn.open_table(COLLECTION_DOCS_TABLE)?;
+            members::init(&txn)?;
+            txn.open_table(reuse::MANIFEST)?;
             let _ = txn.open_table(DOC_METADATA_TABLE)?;
             let _ = txn.open_table(DOC_CHUNKS_TABLE)?;
             let _ = txn.open_table(DOC_CHUNK_INDEX_TABLE)?;
@@ -255,6 +282,7 @@ impl RagStore {
             db: Arc::new(db),
             data_dir: data_dir.to_path_buf(),
             hnsw_index: Arc::new(HnswRuntime::new()),
+            hnsw_coordinator: Default::default(),
             bm25_index: Arc::new(Bm25Runtime::new()),
             collection_stats_revision: Arc::new(AtomicU64::new(0)),
         };
@@ -373,13 +401,6 @@ impl RagStore {
         {
             let mut t = txn.open_table(COLLECTIONS_TABLE)?;
             t.insert(collection.id.as_str(), data.as_slice())?;
-            // Initialise empty doc list
-            let mut cd = txn.open_table(COLLECTION_DOCS_TABLE)?;
-            let empty: Vec<String> = Vec::new();
-            cd.insert(
-                collection.id.as_str(),
-                rmp_serde::to_vec(&empty)?.as_slice(),
-            )?;
         }
         txn.commit()?;
         self.collection_stats_revision
@@ -445,23 +466,13 @@ impl RagStore {
                 if txn.open_table(COLLECTIONS_TABLE)?.get(target)?.is_none() {
                     return Err(RagError::CollectionNotFound(target.into()));
                 }
-                let mut lists = txn.open_table(COLLECTION_DOCS_TABLE)?;
-                for (id, add) in [(doc.collection_id.as_str(), false), (target, true)] {
-                    let mut ids: Vec<String> = lists
-                        .get(id)?
-                        .map(|value| rmp_serde::from_slice(value.value()))
-                        .transpose()?
-                        .unwrap_or_default();
-                    ids.retain(|id| id != doc_id);
-                    if add {
-                        ids.push(doc_id.into());
-                    }
-                    lists.insert(id, rmp_serde::to_vec(&ids)?.as_slice())?;
-                }
+                members::remove(&txn, &doc)?;
                 doc.collection_id = target.into();
+                members::add(&txn, &doc, false)?;
             }
             if let Some(title) = title.filter(|title| title.trim() != doc.title) {
                 embeddings_changed = true;
+                txn.open_table(reuse::MANIFEST)?.remove(doc_id)?;
                 doc.title = title.trim().into();
                 let ids: Vec<String> = txn
                     .open_table(DOC_CHUNK_INDEX_TABLE)?
@@ -528,10 +539,12 @@ impl RagStore {
     }
 
     pub fn delete_collection(&self, collection_id: &str) -> Result<(), RagError> {
-        // First gather all doc_ids in this collection
-        let doc_ids = self.get_collection_doc_ids(collection_id)?;
-
         let txn = self.db.begin_write()?;
+        let doc_ids = txn
+            .open_table(MEMBERS)?
+            .range((collection_id, 0)..=(collection_id, u64::MAX))?
+            .map(|row| row.map(|(_, id)| id.value().to_owned()))
+            .collect::<Result<Vec<_>, _>>()?;
         {
             // Remove all chunks, chunk indices, embeddings for each doc
             let mut chunks_t = txn.open_table(DOC_CHUNKS_TABLE)?;
@@ -551,15 +564,16 @@ impl RagStore {
                     }
                 }
                 let _ = idx_t.remove(doc_id.as_str())?;
-                let _ = meta_t.remove(doc_id.as_str())?;
+                if let Some(meta) = meta_t.remove(doc_id.as_str())? {
+                    members::remove(&txn, &rmp_serde::from_slice(meta.value())?)?;
+                }
+                txn.open_table(reuse::MANIFEST)?.remove(doc_id.as_str())?;
                 let _ = raw_t.remove(doc_id.as_str())?;
             }
 
             // Remove collection and its doc list
             let mut col_t = txn.open_table(COLLECTIONS_TABLE)?;
             col_t.remove(collection_id)?;
-            let mut cd_t = txn.open_table(COLLECTION_DOCS_TABLE)?;
-            cd_t.remove(collection_id)?;
             if !doc_ids.is_empty() {
                 Self::bump_bm25_content_revision(&txn)?;
             }
@@ -625,28 +639,6 @@ impl RagStore {
     // Documents
     // ═══════════════════════════════════════════════════════════════════════
 
-    /// Check whether a document with the given content hash already exists
-    /// in the specified collection. Used for content deduplication.
-    pub fn check_content_hash_exists(
-        &self,
-        collection_id: &str,
-        content_hash: &str,
-    ) -> Result<bool, RagError> {
-        let doc_ids = self.get_collection_doc_ids(collection_id)?;
-        let txn = self.db.begin_read()?;
-        let meta_t = txn.open_table(DOC_METADATA_TABLE)?;
-
-        for doc_id in &doc_ids {
-            if let Some(guard) = meta_t.get(doc_id.as_str())? {
-                let meta: DocMetadata = rmp_serde::from_slice(guard.value())?;
-                if meta.content_hash == content_hash {
-                    return Ok(true);
-                }
-            }
-        }
-        Ok(false)
-    }
-
     /// Add a document (metadata + chunks) and update the collection's doc list.
     pub fn add_document(
         &self,
@@ -654,6 +646,22 @@ impl RagStore {
         chunks: &[DocChunk],
         raw_content: Option<&str>,
     ) -> Result<(), RagError> {
+        self.insert_document(metadata, chunks, raw_content, false)
+    }
+
+    pub(super) fn insert_document(
+        &self,
+        metadata: &DocMetadata,
+        chunks: &[DocChunk],
+        raw_content: Option<&str>,
+        unique: bool,
+    ) -> Result<(), RagError> {
+        let manifest = reuse::encode(chunks)?;
+        let stored_chunks = chunks
+            .iter()
+            .map(|c| rmp_serde::to_vec(c).map(|raw| Self::compress_bytes(&raw)))
+            .collect::<Result<Vec<_>, _>>()?;
+        let raw = raw_content.map(|content| Self::compress_bytes(content.as_bytes()));
         let meta_bytes = rmp_serde::to_vec(metadata)?;
         let chunk_ids: Vec<String> = chunks.iter().map(|c| c.id.clone()).collect();
         let chunk_idx_bytes = rmp_serde::to_vec(&chunk_ids)?;
@@ -669,6 +677,9 @@ impl RagStore {
                 .map(|guard| guard.value().to_vec())
                 .ok_or_else(|| RagError::CollectionNotFound(metadata.collection_id.clone()))?;
 
+            members::add(&txn, metadata, unique)?;
+            txn.open_table(reuse::MANIFEST)?
+                .insert(metadata.id.as_str(), manifest.as_slice())?;
             // Store metadata
             let mut meta_t = txn.open_table(DOC_METADATA_TABLE)?;
             meta_t.insert(metadata.id.as_str(), meta_bytes.as_slice())?;
@@ -679,45 +690,15 @@ impl RagStore {
 
             // Store each chunk (with optional compression)
             let mut chunks_t = txn.open_table(DOC_CHUNKS_TABLE)?;
-            for chunk in chunks {
-                let raw = rmp_serde::to_vec(chunk)?;
-                let stored = if raw.len() > COMPRESSION_THRESHOLD {
-                    let mut compressed = vec![1u8]; // prefix: 1 = compressed
-                    let body = zstd::encode_all(raw.as_slice(), 3)
-                        .map_err(|e| RagError::Compression(e.to_string()))?;
-                    compressed.extend_from_slice(&body);
-                    compressed
-                } else {
-                    let mut uncompressed = vec![0u8]; // prefix: 0 = raw
-                    uncompressed.extend_from_slice(&raw);
-                    uncompressed
-                };
+            for (chunk, stored) in chunks.iter().zip(stored_chunks) {
                 chunks_t.insert(chunk.id.as_str(), stored.as_slice())?;
             }
 
             // Store raw document content (for editing)
-            if let Some(content) = raw_content {
+            if let Some(stored) = raw {
                 let mut raw_t = txn.open_table(DOC_RAW_CONTENT_TABLE)?;
-                let stored = Self::compress_bytes(content.as_bytes());
                 raw_t.insert(metadata.id.as_str(), stored.as_slice())?;
             }
-
-            // Append doc_id to collection's doc list
-            let mut cd_t = txn.open_table(COLLECTION_DOCS_TABLE)?;
-            let cd_data = cd_t
-                .get(metadata.collection_id.as_str())?
-                .map(|g| g.value().to_vec());
-            let mut doc_ids: Vec<String> = match cd_data {
-                Some(data) => rmp_serde::from_slice(&data)?,
-                None => Vec::new(),
-            };
-            if !doc_ids.contains(&metadata.id) {
-                doc_ids.push(metadata.id.clone());
-            }
-            cd_t.insert(
-                metadata.collection_id.as_str(),
-                rmp_serde::to_vec(&doc_ids)?.as_slice(),
-            )?;
 
             // Update collection timestamp
             let mut collection: DocCollection = rmp_serde::from_slice(&collection_bytes)?;
@@ -743,13 +724,19 @@ impl RagStore {
     }
 
     pub fn remove_document(&self, doc_id: &str) -> Result<(), RagError> {
-        // Read metadata to get collection_id
-        let meta = self
-            .get_doc_metadata(doc_id)?
-            .ok_or_else(|| RagError::DocumentNotFound(doc_id.to_string()))?;
-        let chunk_ids = self.get_chunk_ids_for_doc(doc_id)?;
-
         let txn = self.db.begin_write()?;
+        let meta: DocMetadata = rmp_serde::from_slice(
+            txn.open_table(DOC_METADATA_TABLE)?
+                .get(doc_id)?
+                .ok_or_else(|| RagError::DocumentNotFound(doc_id.into()))?
+                .value(),
+        )?;
+        let chunk_ids: Vec<String> = txn
+            .open_table(DOC_CHUNK_INDEX_TABLE)?
+            .get(doc_id)?
+            .map(|v| rmp_serde::from_slice(v.value()))
+            .transpose()?
+            .unwrap_or_default();
         {
             let mut chunks_t = txn.open_table(DOC_CHUNKS_TABLE)?;
             let mut emb_t = txn.open_table(EMBEDDINGS_TABLE)?;
@@ -767,19 +754,8 @@ impl RagStore {
             let mut raw_t = txn.open_table(DOC_RAW_CONTENT_TABLE)?;
             let _ = raw_t.remove(doc_id)?;
 
-            // Remove from collection doc list
-            let mut cd_t = txn.open_table(COLLECTION_DOCS_TABLE)?;
-            let cd_data = cd_t
-                .get(meta.collection_id.as_str())?
-                .map(|g| g.value().to_vec());
-            if let Some(bytes) = cd_data {
-                let mut ids: Vec<String> = rmp_serde::from_slice(&bytes)?;
-                ids.retain(|id| id != doc_id);
-                cd_t.insert(
-                    meta.collection_id.as_str(),
-                    rmp_serde::to_vec(&ids)?.as_slice(),
-                )?;
-            }
+            members::remove(&txn, &meta)?;
+            txn.open_table(reuse::MANIFEST)?.remove(doc_id)?;
             if !chunk_ids.is_empty() {
                 Self::bump_bm25_content_revision(&txn)?;
             }
@@ -838,6 +814,19 @@ impl RagStore {
     }
 
     // A rebuild can consume and release each decoded chunk before loading the next.
+    pub(super) fn visit_all_chunks(
+        &self,
+        mut visit: impl FnMut(DocChunk, usize) -> Result<(), RagError>,
+    ) -> Result<(), RagError> {
+        let txn = self.db.begin_read()?;
+        let chunks = txn.open_table(DOC_CHUNKS_TABLE)?;
+        let total = chunks.len()? as usize;
+        for item in chunks.iter()? {
+            visit(self.decode_chunk(item?.1.value())?, total)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn visit_chunks(
         &self,
         ids: &[String],
@@ -898,17 +887,14 @@ impl RagStore {
         collection_ids: &[String],
     ) -> Result<Vec<String>, RagError> {
         let mut all_chunk_ids = Vec::new();
-        let cd_t = txn.open_table(COLLECTION_DOCS_TABLE)?;
+        let members = txn.open_table(MEMBERS)?;
         let idx_t = txn.open_table(DOC_CHUNK_INDEX_TABLE)?;
 
         for col_id in collection_ids {
-            if let Some(guard) = cd_t.get(col_id.as_str())? {
-                let doc_ids: Vec<String> = rmp_serde::from_slice(guard.value())?;
-                for doc_id in &doc_ids {
-                    if let Some(idx_guard) = idx_t.get(doc_id.as_str())? {
-                        let cids: Vec<String> = rmp_serde::from_slice(idx_guard.value())?;
-                        all_chunk_ids.extend(cids);
-                    }
+            for row in members.range((col_id.as_str(), 0)..=(col_id.as_str(), u64::MAX))? {
+                let (_, doc) = row?;
+                if let Some(ids) = idx_t.get(doc.value())? {
+                    all_chunk_ids.extend(rmp_serde::from_slice::<Vec<String>>(ids.value())?);
                 }
             }
         }
@@ -979,11 +965,38 @@ impl RagStore {
         collection_id: &str,
         limit: usize,
     ) -> Result<Vec<(String, String)>, RagError> {
+        let ids = self.pending_embedding_ids(collection_id, limit)?;
+        let texts = self.embedding_texts(&ids)?;
+        Ok(ids.into_iter().zip(texts).collect())
+    }
+
+    pub fn embedding_texts(&self, ids: &[String]) -> Result<Vec<String>, RagError> {
+        let mut texts = Vec::with_capacity(ids.len());
+        self.visit_chunks(ids, |_, chunk| {
+            let chunk = chunk.ok_or_else(|| {
+                RagError::InvalidInput("Embedding source no longer exists".into())
+            })?;
+            texts.push(match chunk.context_prefix {
+                Some(prefix) if !prefix.is_empty() => format!("{} {}", prefix, chunk.content),
+                _ => chunk.content,
+            });
+            Ok(())
+        })?;
+        Ok(texts)
+    }
+
+    pub fn pending_embedding_ids(
+        &self,
+        collection_id: &str,
+        limit: usize,
+    ) -> Result<Vec<String>, RagError> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
         let doc_ids = self.get_collection_doc_ids(collection_id)?;
         let txn = self.db.begin_read()?;
         let idx_t = txn.open_table(DOC_CHUNK_INDEX_TABLE)?;
         let emb_t = txn.open_table(EMBEDDINGS_TABLE)?;
-        let chunks_t = txn.open_table(DOC_CHUNKS_TABLE)?;
 
         let mut result = Vec::new();
         'outer: for doc_id in &doc_ids {
@@ -991,19 +1004,9 @@ impl RagStore {
                 let cids: Vec<String> = rmp_serde::from_slice(guard.value())?;
                 for cid in cids {
                     if emb_t.get(cid.as_str())?.is_none() {
-                        // Get the content, prepending context_prefix for richer embeddings
-                        if let Some(chunk_guard) = chunks_t.get(cid.as_str())? {
-                            let chunk = self.decode_chunk(chunk_guard.value())?;
-                            let text = match &chunk.context_prefix {
-                                Some(prefix) if !prefix.is_empty() => {
-                                    format!("{} {}", prefix, chunk.content)
-                                }
-                                _ => chunk.content,
-                            };
-                            result.push((cid, text));
-                            if result.len() >= limit {
-                                break 'outer;
-                            }
+                        result.push(cid);
+                        if result.len() >= limit {
+                            break 'outer;
                         }
                     }
                 }
@@ -1088,6 +1091,9 @@ impl RagStore {
                 .lock()
                 .map_err(|e| RagError::HnswIndex(format!("lock poisoned: {e}")))?;
             self.hnsw_index.generation.fetch_add(1, Ordering::SeqCst);
+            if matches!(*guard, HnswRuntimeState::Stale) {
+                return Ok(());
+            }
             *guard = HnswRuntimeState::Stale;
             self.hnsw_index.ready.notify_all();
         }
@@ -1147,6 +1153,7 @@ impl RagStore {
         }
         if let Ok(mut state) = self.bm25_index.state.lock()
             && !state.worker_running
+            && state.imports == 0
         {
             state.status = match result {
                 Ok(_) => Bm25IndexStatus::Ready,
@@ -1156,15 +1163,20 @@ impl RagStore {
         }
     }
 
-    /// Queues one global rebuild and coalesces further requests while it is running.
+    /// The final import owner schedules a rebuild even if the operation was cancelled.
+    pub fn begin_import_batch(&self) -> Result<ImportBatch, RagError> {
+        lock_with_diagnostics(&self.bm25_index.state, "bm25.import")?.imports += 1;
+        Ok(ImportBatch(self.clone()))
+    }
+
     pub fn queue_bm25_rebuild(&self) -> Result<(), RagError> {
+        let mut state = lock_with_diagnostics(&self.bm25_index.state, "bm25.queue")?;
         self.bm25_index
             .requested_generation
             .fetch_add(1, Ordering::SeqCst);
-        let mut state = lock_with_diagnostics(&self.bm25_index.state, "bm25.queue")?;
         state.status = Bm25IndexStatus::Pending;
         self.bm25_index.changed.notify_all();
-        if state.worker_running {
+        if state.worker_running || state.imports > 0 {
             return Ok(());
         }
         state.worker_running = true;
@@ -1211,15 +1223,20 @@ impl RagStore {
             } else {
                 crate::rag::bm25::reindex_all(&self, None, None)
             };
-            let requested_generation = runtime.requested_generation.load(Ordering::SeqCst);
             let Ok(mut state) = runtime.state.lock() else {
                 return;
             };
-            if requested_generation != rebuild_generation {
+            // Queueing checks worker_running under this same lock. A racing
+            // request either causes this pass to repeat or starts the next worker.
+            if runtime.requested_generation.load(Ordering::SeqCst) != rebuild_generation {
                 // A save landed while the snapshot was rebuilding. The stale result may have
                 // committed briefly, so immediately replace it with the newest database state.
                 state.status = Bm25IndexStatus::Pending;
                 runtime.changed.notify_all();
+                if state.imports > 0 {
+                    state.worker_running = false;
+                    return;
+                }
                 drop(state);
                 continue;
             }
@@ -1298,32 +1315,24 @@ impl RagStore {
 
     /// Rebuild BM25 index for all collections.
     /// Called by `bm25::reindex_all()`.
-    pub fn write_bm25_index(
+    pub(super) fn write_bm25_index(
         &self,
-        postings: &std::collections::HashMap<String, Vec<PostingEntry>>,
+        ids: &[String],
+        postings: &std::collections::HashMap<String, Vec<(usize, f32, usize)>>,
         stats: &Bm25Stats,
         source_revision: u64,
     ) -> Result<(), RagError> {
         let txn = self.db.begin_write()?;
         {
+            txn.delete_table(BM25_POSTINGS_TABLE)?;
             let mut t = txn.open_table(BM25_POSTINGS_TABLE)?;
-
-            // Drain old postings to ensure stale terms are removed
-            let old_keys: Vec<String> = {
-                let mut keys = Vec::new();
-                for entry in t.iter()? {
-                    let (k, _) = entry?;
-                    keys.push(k.value().to_string());
-                }
-                keys
-            };
-            for key in &old_keys {
-                t.remove(key.as_str())?;
-            }
-
-            // Write new postings
             for (term, entries) in postings {
-                let data = rmp_serde::to_vec(entries)?;
+                // Keep the existing compact (chunk_id, tf, doc_length) wire layout.
+                let rows: Vec<_> = entries
+                    .iter()
+                    .map(|&(i, tf, n)| (ids[i].as_str(), tf, n))
+                    .collect();
+                let data = rmp_serde::to_vec(&rows)?;
                 t.insert(term.as_str(), data.as_slice())?;
             }
 
@@ -1346,15 +1355,6 @@ impl RagStore {
     // ═══════════════════════════════════════════════════════════════════════
     // Internal Helpers
     // ═══════════════════════════════════════════════════════════════════════
-
-    pub fn get_collection_doc_ids(&self, collection_id: &str) -> Result<Vec<String>, RagError> {
-        let txn = self.db.begin_read()?;
-        let t = txn.open_table(COLLECTION_DOCS_TABLE)?;
-        match t.get(collection_id)? {
-            Some(guard) => Ok(rmp_serde::from_slice(guard.value())?),
-            None => Ok(Vec::new()),
-        }
-    }
 
     /// Return IDs of all existing collections.
     pub fn get_all_collection_ids(&self) -> Result<Vec<String>, RagError> {
@@ -1502,11 +1502,36 @@ impl RagStore {
         now: i64,
         expected_version: Option<u64>,
     ) -> Result<DocMetadata, RagError> {
-        let new_chunk_ids: Vec<String> = new_chunks.iter().map(|c| c.id.clone()).collect();
+        self.persist_chunks(
+            doc_id,
+            new_content,
+            new_chunks,
+            content_hash,
+            now,
+            expected_version,
+            &Default::default(),
+            &reuse::encode(new_chunks)?,
+        )
+        .map(|(meta, _)| meta)
+    }
+
+    fn persist_chunks(
+        &self,
+        doc_id: &str,
+        new_content: &str,
+        new_chunks: &[DocChunk],
+        content_hash: &str,
+        now: i64,
+        expected_version: Option<u64>,
+        unchanged: &std::collections::HashSet<String>,
+        manifest: &[u8],
+    ) -> Result<(DocMetadata, usize), RagError> {
+        let new_chunk_ids: Vec<&str> = new_chunks.iter().map(|c| c.id.as_str()).collect();
         let chunk_idx_bytes = rmp_serde::to_vec(&new_chunk_ids)?;
         let stored_content = Self::compress_bytes(new_content.as_bytes());
         let stored_chunks = new_chunks
             .iter()
+            .filter(|chunk| !unchanged.contains(&chunk.id))
             .map(|chunk| {
                 let raw = rmp_serde::to_vec(chunk)?;
                 Ok((chunk.id.clone(), Self::compress_bytes(&raw)))
@@ -1514,7 +1539,7 @@ impl RagStore {
             .collect::<Result<Vec<_>, RagError>>()?;
 
         let txn = self.db.begin_write()?;
-        let (updated_meta, old_chunk_count) = {
+        let (updated_meta, old_chunk_count, pending) = {
             // The version comparison belongs to the same serialized write transaction as the
             // replacement. Reading it before begin_write would let two same-version writers pass
             // the check and overwrite each other.
@@ -1541,6 +1566,10 @@ impl RagStore {
                 .transpose()?
                 .unwrap_or_default();
 
+            if meta.content_hash != content_hash {
+                members::adjust(&txn, &meta.collection_id, &meta.content_hash, false, false)?;
+                members::adjust(&txn, &meta.collection_id, content_hash, true, false)?;
+            }
             let updated_meta = DocMetadata {
                 content_hash: content_hash.to_string(),
                 indexed_at: now,
@@ -1551,7 +1580,7 @@ impl RagStore {
 
             // Preserve unchanged chunks' embeddings when an edit only moves their offsets.
             let retained_ids: std::collections::HashSet<_> =
-                new_chunk_ids.iter().map(String::as_str).collect();
+                new_chunk_ids.iter().copied().collect();
             let mut chunks_t = txn.open_table(DOC_CHUNKS_TABLE)?;
             let mut emb_t = txn.open_table(EMBEDDINGS_TABLE)?;
             for cid in &old_chunk_ids {
@@ -1568,7 +1597,16 @@ impl RagStore {
             }
 
             // Update chunk index
-            idx_t.insert(doc_id, chunk_idx_bytes.as_slice())?;
+            if old_chunk_ids != new_chunk_ids {
+                idx_t.insert(doc_id, chunk_idx_bytes.as_slice())?;
+            }
+            txn.open_table(reuse::MANIFEST)?.insert(doc_id, manifest)?;
+            let mut pending = 0;
+            for id in &new_chunk_ids {
+                if emb_t.get(*id)?.is_none() {
+                    pending += 1;
+                }
+            }
 
             // Update metadata
             let updated_meta_bytes = rmp_serde::to_vec(&updated_meta)?;
@@ -1595,7 +1633,7 @@ impl RagStore {
                     rmp_serde::to_vec(&col)?.as_slice(),
                 )?;
             }
-            (updated_meta, old_chunk_ids.len())
+            (updated_meta, old_chunk_ids.len(), pending)
         };
         txn.commit()?;
         self.collection_stats_revision
@@ -1615,7 +1653,7 @@ impl RagStore {
             );
         }
 
-        Ok(updated_meta)
+        Ok((updated_meta, pending))
     }
 }
 
@@ -1658,6 +1696,50 @@ mod tests {
             chunk_count: 0,
             version: 0,
         }
+    }
+
+    #[test]
+    fn legacy_members_keep_order_and_duplicate_counts_across_reopen() {
+        let store = temp_store("legacy_members");
+        store.create_collection(&make_collection("notes")).unwrap();
+        let dir = store.data_dir().to_owned();
+        let tx = store.db.begin_write().unwrap();
+        {
+            let mut meta = tx.open_table(DOC_METADATA_TABLE).unwrap();
+            let ids = ["z", "x", "a", "b"];
+            for id in ids {
+                let doc = make_doc(
+                    id,
+                    "notes",
+                    if id == "z" || id == "x" { "same" } else { id },
+                );
+                meta.insert(id, rmp_serde::to_vec(&doc).unwrap().as_slice())
+                    .unwrap();
+            }
+            tx.open_table(COLLECTION_DOCS_TABLE)
+                .unwrap()
+                .insert("notes", rmp_serde::to_vec(&ids).unwrap().as_slice())
+                .unwrap();
+        }
+        tx.commit().unwrap();
+        drop(store);
+        let store = RagStore::new(&dir).unwrap();
+        assert_eq!(
+            store.get_collection_doc_ids("notes").unwrap(),
+            ["z", "x", "a", "b"]
+        );
+        store.remove_document("x").unwrap();
+        assert!(store.check_content_hash_exists("notes", "same").unwrap());
+        let page = store.document_page("notes", 1, Some(2)).unwrap();
+        assert_eq!(
+            page.documents.into_iter().map(|d| d.id).collect::<Vec<_>>(),
+            ["a", "b"]
+        );
+        store.remove_document("z").unwrap();
+        drop(store);
+        let store = RagStore::new(&dir).unwrap();
+        assert!(!store.check_content_hash_exists("notes", "same").unwrap());
+        assert_eq!(store.get_collection_doc_ids("notes").unwrap(), ["a", "b"]);
     }
 
     #[test]

@@ -145,7 +145,6 @@ impl KnowledgeWorkspaceView {
         if !self.runbook.open {
             return None;
         }
-        let targets = (self.bindings.run_targets)(cx);
         let selected = self
             .runbook
             .selected_target
@@ -425,6 +424,7 @@ impl KnowledgeWorkspaceView {
             );
 
         let target_picker = self.runbook.target_picker_open.then(|| {
+            let targets = (self.bindings.run_targets)(cx);
             let mut list = div()
                 .w_full()
                 .max_h(px(150.0))

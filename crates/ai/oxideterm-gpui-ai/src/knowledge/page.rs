@@ -155,7 +155,16 @@ enum KnowledgeServices {
     },
 }
 
+struct DocumentPageCache {
+    collection: String,
+    requested: usize,
+    revision: u64,
+    page: usize,
+    documents: Rc<oxideterm_ai::RagPaginatedDocuments>,
+}
 pub struct KnowledgePage {
+    documents_cache: std::cell::RefCell<Option<DocumentPageCache>>,
+    collections_cache: std::cell::RefCell<Option<(u64, Rc<[oxideterm_ai::RagCollectionResponse]>)>>,
     state: KnowledgePageState,
     focused_settings_input: Option<SettingsInput>,
     services: KnowledgeServices,
@@ -198,6 +207,8 @@ impl KnowledgePage {
     fn from_services(services: KnowledgeServices) -> Self {
         Self {
             state: KnowledgePageState::default(),
+            documents_cache: Default::default(),
+            collections_cache: Default::default(),
             focused_settings_input: None,
             services,
             knowledge_import_task: None,
@@ -264,24 +275,27 @@ impl KnowledgePage {
                 ..
             } => {
                 let store = store();
-                let (deliver, mut deliveries) = tokio::sync::mpsc::unbounded_channel();
+                let (deliver, mut deliveries) = tokio::sync::watch::channel((0, 0));
                 let worker = task_runtime.spawn_blocking(move || {
-                    let mut last_emitted = 0;
+                    let mut last_emitted = std::time::Instant::now();
                     oxideterm_ai::rag_reindex_collection_with_progress(
                         &store,
                         &collection_id,
                         Some(&cancel),
                         Some(&mut |current, total| {
-                            if current == total || current.saturating_sub(last_emitted) >= 10 {
+                            if current == total
+                                || last_emitted.elapsed() >= Duration::from_millis(50)
+                            {
                                 let _ = deliver.send((current, total));
-                                last_emitted = current;
+                                last_emitted = std::time::Instant::now();
                             }
                         }),
                     )
                     .is_err()
                 });
                 self.reindex_task = Some(cx.spawn(async move |page, cx| {
-                    while let Some(progress) = deliveries.recv().await {
+                    while deliveries.changed().await.is_ok() {
+                        let progress = *deliveries.borrow_and_update();
                         if page
                             .update(cx, |page, cx| {
                                 page.reindex_progress = Some(progress);
@@ -463,16 +477,50 @@ impl KnowledgePage {
         self.state.document_page = page;
     }
 
+    pub fn settings_collections(
+        &self,
+    ) -> Result<Rc<[oxideterm_ai::RagCollectionResponse]>, String> {
+        let host = self.knowledge_host();
+        let revision = host.stats_revision();
+        if let Some((cached, items)) = self.collections_cache.borrow().as_ref()
+            && *cached == revision
+        {
+            return Ok(items.clone());
+        }
+        let items: Rc<[_]> = host.list_collections(None)?.into();
+        self.collections_cache
+            .replace(Some((revision, items.clone())));
+        Ok(items)
+    }
+
     pub fn knowledge_document_page(
         &self,
         collection_id: &str,
-    ) -> Result<(usize, oxideterm_ai::RagPaginatedDocuments), String> {
+    ) -> Result<(usize, Rc<oxideterm_ai::RagPaginatedDocuments>), String> {
         let page = if self.knowledge_selected_collection_id() == Some(collection_id) {
             self.state.document_page
         } else {
             0
         };
-        read_knowledge_document_page(self.knowledge_host().as_ref(), collection_id, page)
+        let host = self.knowledge_host();
+        let revision = host.stats_revision();
+        if let Some(c) = self.documents_cache.borrow().as_ref()
+            && c.collection == collection_id
+            && c.requested == page
+            && c.revision == revision
+        {
+            return Ok((c.page, c.documents.clone()));
+        }
+        let (actual, docs) = read_knowledge_document_page(host.as_ref(), collection_id, page)?;
+        let documents = Rc::new(docs);
+        self.documents_cache.replace(Some(DocumentPageCache {
+            collection: collection_id.to_owned(),
+            requested: page,
+            revision,
+            page: actual,
+            documents: documents.clone(),
+        }));
+        Ok((actual, documents))
     }
 
     pub fn knowledge_create_dialog_open(&self) -> bool {
@@ -917,26 +965,14 @@ impl KnowledgePage {
             return None;
         }
         let store = self.knowledge_host();
-        let document = store
-            .list_collections(None)
-            .ok()
-            .into_iter()
-            .flatten()
-            .find_map(|collection| {
-                store
-                    .list_documents(&collection.id, None, Some(500))
-                    .ok()
-                    .and_then(|page| {
-                        page.documents
-                            .into_iter()
-                            .find(|document| document.id == document_id)
-                    })
-            });
-        let Some(document) = document else {
+        if self.state.external_edit.is_some() {
             self.state.error = Some(error_message);
             return None;
-        };
-        let Ok(content) = store.get_document_content(document_id) else {
+        }
+        let Ok(oxideterm_ai::RagDocumentContentResponse {
+            document, content, ..
+        }) = store.get_document(document_id)
+        else {
             self.state.error = Some(error_message);
             return None;
         };
@@ -954,7 +990,12 @@ impl KnowledgePage {
         } else {
             "md"
         };
-        let path = edit_dir.join(format!("{}.{}", document.id, extension));
+        let path = edit_dir.join(format!(
+            "{}-{}.{}",
+            document.id,
+            uuid::Uuid::new_v4(),
+            extension
+        ));
         if std::fs::write(&path, content).is_err() {
             self.state.error = Some(error_message);
             return None;
@@ -995,48 +1036,43 @@ impl KnowledgePage {
     pub fn sync_knowledge_external_edit(
         &mut self,
         error_message: String,
+        finish: bool,
+        cx: &mut Context<Self>,
     ) -> KnowledgeExternalSyncOutcome {
         let Some(edit) = self.state.external_edit.clone() else {
             return KnowledgeExternalSyncOutcome::NoEdit;
         };
         let Ok(content) = std::fs::read_to_string(&edit.path) else {
-            let _ = std::fs::remove_file(&edit.path);
-            self.state.external_edit = None;
             self.state.error = Some(error_message);
             return KnowledgeExternalSyncOutcome::Failed;
         };
         let store = self.knowledge_host();
-        match store.get_document_content(&edit.doc_id) {
-            Ok(current) if current == content => {
-                let _ = std::fs::remove_file(&edit.path);
-                self.state.external_edit = None;
-                self.state.error = None;
-                return KnowledgeExternalSyncOutcome::NoChanges;
+        let result = match store.get_document(&edit.doc_id) {
+            Ok(current) if current.content == content => {
+                self.state.external_edit.as_mut().unwrap().version = current.document.version;
+                KnowledgeExternalSyncOutcome::NoChanges
             }
-            Ok(_) => {}
-            Err(_) => {
-                self.state.error = Some(error_message);
-                return KnowledgeExternalSyncOutcome::Failed;
-            }
-        }
-        match store.save_document(&edit.doc_id, content, Some(edit.version)) {
-            Ok(_) => {
-                let _ = std::fs::remove_file(&edit.path);
-                self.state.external_edit = None;
-                self.state.error = None;
-                KnowledgeExternalSyncOutcome::Updated
-            }
-            Err(error) => {
-                if matches!(
-                    error,
-                    crate::bridge::knowledge::KnowledgeSaveError::Conflict
-                ) {
-                    self.state.external_edit = None;
+            Ok(_) => match store.save_document(&edit.doc_id, content, Some(edit.version)) {
+                Ok(saved) => {
+                    self.state.external_edit.as_mut().unwrap().version = saved.document.version;
+                    cx.emit(KnowledgeDocumentsChanged);
+                    KnowledgeExternalSyncOutcome::Updated
                 }
-                self.state.error = Some(error_message);
-                KnowledgeExternalSyncOutcome::Failed
-            }
+                Err(_) => KnowledgeExternalSyncOutcome::Failed,
+            },
+            Err(_) => KnowledgeExternalSyncOutcome::Failed,
+        };
+        if matches!(result, KnowledgeExternalSyncOutcome::Failed)
+            || (finish && std::fs::remove_file(&edit.path).is_err())
+        {
+            self.state.error = Some(error_message);
+            return KnowledgeExternalSyncOutcome::Failed;
         }
+        if finish {
+            self.state.external_edit = None;
+        }
+        self.state.error = None;
+        result
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -1076,12 +1112,15 @@ impl KnowledgePage {
         )
     }
 
-    fn start_import<T: 'static>(
+    fn start_import<T: Send + 'static>(
         &mut self,
         paths: impl std::future::Future<Output = Option<Vec<T>>> + 'static,
         collection_id: String,
         error_message: String,
-        prepare: impl Fn(&str, T) -> Result<oxideterm_ai::RagAddDocumentRequest, String> + 'static,
+        prepare: impl Fn(&str, T) -> Result<oxideterm_ai::RagAddDocumentRequest, String>
+        + Send
+        + Sync
+        + 'static,
         cx: &mut Context<Self>,
     ) -> bool {
         if self.knowledge_import_task.is_some() {
@@ -1091,6 +1130,12 @@ impl KnowledgePage {
         #[cfg(not(target_family = "wasm"))]
         let audit_context = oxideterm_audit::AuditContext::current_request()
             .or_else(oxideterm_audit::AuditContext::current);
+        let prepare = Arc::new(prepare);
+        #[cfg(not(target_family = "wasm"))]
+        let batch_store = match &self.services {
+            KnowledgeServices::Desktop { store, .. } => Some(store()),
+            _ => None,
+        };
         let task = cx.spawn(async move |entity, cx| {
             let Some(paths) = paths.await.filter(|paths| !paths.is_empty()) else {
                 let _ = entity.update(cx, |entity, _cx| {
@@ -1119,9 +1164,34 @@ impl KnowledgePage {
             });
             let mut failed = false;
             let mut imported = 0usize;
+            #[cfg(not(target_family = "wasm"))]
+            let batch = match batch_store.map(|s| s.begin_import_batch()).transpose() {
+                Ok(guard) => Arc::new(guard),
+                Err(_) => {
+                    let _ = entity.update(cx, |entity, cx| {
+                        entity.state.import_progress = None;
+                        entity.state.error = Some(error_message);
+                        entity.knowledge_import_task = None;
+                        entity.emit_knowledge_page_changed(cx);
+                    });
+                    return;
+                }
+            };
+            let mut last_update = web_time::Instant::now();
             for (index, file) in paths.into_iter().enumerate() {
-                if prepare(&collection_id, file)
-                    .and_then(|request| store.add_document(request))
+                let prepare = prepare.clone();
+                let host = store.clone();
+                let collection = collection_id.clone();
+                #[cfg(not(target_family = "wasm"))]
+                let guard = batch.clone();
+                if cx
+                    .background_executor()
+                    .spawn(async move {
+                        #[cfg(not(target_family = "wasm"))]
+                        let _guard = guard;
+                        prepare(&collection, file).and_then(|request| host.add_document(request))
+                    })
+                    .await
                     .is_err()
                 {
                     failed = true;
@@ -1129,6 +1199,14 @@ impl KnowledgePage {
                     imported += 1;
                 }
                 let current = index + 1;
+                if !failed && current < total && last_update.elapsed() < Duration::from_millis(33) {
+                    continue;
+                }
+                last_update = web_time::Instant::now();
+                #[cfg(target_family = "wasm")]
+                cx.background_executor()
+                    .timer(Duration::from_millis(1))
+                    .await;
                 let _ = entity.update(cx, |entity, cx| {
                     entity.state.import_progress = Some((current, total));
                     cx.notify();
@@ -1137,6 +1215,8 @@ impl KnowledgePage {
                     break;
                 }
             }
+            #[cfg(not(target_family = "wasm"))]
+            drop(batch);
             #[cfg(not(target_family = "wasm"))]
             if let Some(audit) = audit.as_mut() {
                 audit.summary(&format!("files={imported}/{total}"));
@@ -1278,13 +1358,15 @@ impl KnowledgePage {
                             }
                         }
                     };
-                    let mut pending = match oxideterm_ai::rag_get_pending_embeddings(
-                        &store,
-                        &collection_id,
-                        Some(500),
-                    ) {
-                        Ok(pending) => pending,
-                        Err(_) => {
+                    let reader = store.clone();
+                    let pending = match task_runtime
+                        .spawn_blocking(move || {
+                            reader.pending_embedding_ids(&collection_id, usize::MAX)
+                        })
+                        .await
+                    {
+                        Ok(Ok(pending)) => pending,
+                        _ => {
                             let _ = entity.update(cx, |entity, cx| {
                                 entity.state.error = Some(embedding_error);
                                 entity.knowledge_embedding_task = None;
@@ -1308,50 +1390,64 @@ impl KnowledgePage {
                     });
                     let mut processed = 0usize;
                     let mut failed_count = 0usize;
-                    while !pending.is_empty() {
-                        let batch_len = pending
-                            .len()
-                            .min(oxideterm_settings_model::KNOWLEDGE_EMBEDDING_BATCH_SIZE);
-                        let mut batch = pending.drain(..batch_len).collect::<Vec<_>>();
-                        // Move raw chunk allocations into the provider boundary; do
-                        // not clone or pre-sanitize user document content here.
-                        let texts = batch
-                            .iter_mut()
-                            .map(|pending| std::mem::take(&mut pending.content))
-                            .collect::<Vec<_>>();
-                        match oxideterm_ai::embed_texts(
-                            &provider,
-                            api_key.as_ref(),
-                            custom_headers.as_ref(),
-                            &model,
-                            texts,
-                        )
-                        .await
-                        {
-                            Ok(vectors) => {
-                                let embeddings = batch
+                    let writer = Arc::new(store.embedding_writer());
+                    let mut dimensions = None;
+                    let mut pending = pending.into_iter();
+                    loop {
+                        let batch: Vec<_> = pending
+                            .by_ref()
+                            .take(oxideterm_settings_model::KNOWLEDGE_EMBEDDING_BATCH_SIZE)
+                            .collect();
+                        let batch_len = batch.len();
+                        if batch_len == 0 {
+                            break;
+                        }
+                        let reader = store.clone();
+                        let writer = writer.clone();
+                        let result = async {
+                            let (batch, texts) = task_runtime
+                                .spawn_blocking(move || {
+                                    reader.embedding_texts(&batch).map(|texts| (batch, texts))
+                                })
+                                .await
+                                .ok()?
+                                .ok()?;
+                            let vectors = oxideterm_ai::embed_texts(
+                                &provider,
+                                api_key.as_ref(),
+                                custom_headers.as_ref(),
+                                &model,
+                                texts,
+                            )
+                            .await
+                            .ok()?;
+                            let dim = vectors.first()?.len();
+                            if vectors.len() != batch_len || *dimensions.get_or_insert(dim) != dim {
+                                return None;
+                            }
+                            let embeddings =
+                                batch
                                     .into_iter()
                                     .zip(vectors)
-                                    .map(|(pending, vector)| {
-                                        oxideterm_ai::RagEmbeddingInputRequest {
-                                            chunk_id: pending.chunk_id,
-                                            vector,
-                                        }
+                                    .map(|(chunk_id, vector)| {
+                                        oxideterm_ai::RagEmbeddingInputRequest { chunk_id, vector }
                                     })
-                                    .collect::<Vec<_>>();
-                                if oxideterm_ai::rag_store_embeddings(
-                                    &store,
-                                    oxideterm_ai::RagStoreEmbeddingsRequest {
+                                    .collect();
+                            let model_name = model.clone();
+                            task_runtime
+                                .spawn_blocking(move || {
+                                    writer.write(oxideterm_ai::RagStoreEmbeddingsRequest {
                                         embeddings,
-                                        model_name: model.clone(),
-                                    },
-                                )
-                                .is_err()
-                                {
-                                    failed_count += batch_len;
-                                }
-                            }
-                            Err(_) => failed_count += batch_len,
+                                        model_name,
+                                    })
+                                })
+                                .await
+                                .ok()?
+                                .ok()
+                        }
+                        .await;
+                        if result != Some(batch_len) {
+                            failed_count += batch_len;
                         }
                         processed += batch_len;
                         let _ = entity.update(cx, |entity, cx| {
@@ -1359,6 +1455,7 @@ impl KnowledgePage {
                             cx.notify();
                         });
                     }
+                    drop(writer);
                     let _ = entity.update(cx, |entity, cx| {
                         entity.state.embedding_progress = None;
                         entity.state.error = if failed_count == 0 {
@@ -1399,7 +1496,7 @@ fn read_knowledge_document_page(
 ) -> Result<(usize, oxideterm_ai::RagPaginatedDocuments), String> {
     let documents = store.list_documents(
         collection_id,
-        Some(page * KNOWLEDGE_DOCUMENT_PAGE_SIZE),
+        Some(page.saturating_mul(KNOWLEDGE_DOCUMENT_PAGE_SIZE)),
         Some(KNOWLEDGE_DOCUMENT_PAGE_SIZE),
     )?;
     let last_page = documents.total.saturating_sub(1) / KNOWLEDGE_DOCUMENT_PAGE_SIZE;

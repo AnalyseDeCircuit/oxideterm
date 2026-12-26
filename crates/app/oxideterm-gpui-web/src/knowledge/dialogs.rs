@@ -376,11 +376,10 @@ impl Workspace {
             w.focus(&self.focus, cx);
         }
         let views = &self.knowledge.views;
+        let refresh = commit && created.is_none();
         if let Some((doc, open)) = created {
             let id = doc.id.clone();
-            views
-                .state
-                .update(cx, |s, _| s.insert_created_document(doc));
+            views.view.update(cx, |v, cx| v.note_created(doc, cx));
             if open {
                 views
                     .view
@@ -393,7 +392,7 @@ impl Workspace {
                 KnowledgeDeleteTarget::Document => s.remove_document(&target.id),
             });
         }
-        if commit {
+        if refresh {
             views.refresh(cx);
         }
         cx.notify();

@@ -16,25 +16,71 @@ fn navigator_document(
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 #[test]
 fn navigator_search_matches_title_and_body() {
-    let terms = vec!["production".to_owned(), "数据库".to_owned()];
-    assert!(knowledge_document_matches(
-        "Production runbook",
-        "数据库恢复步骤",
-        &terms
-    ));
-    assert!(!knowledge_document_matches(
-        "Production runbook",
-        "Network recovery",
-        &terms
-    ));
-    assert!(!knowledge_document_matches(
-        "Local runbook",
-        "数据库恢复步骤",
-        &terms
-    ));
-    assert!(knowledge_document_matches("Untitled", "", &[]));
+    let dir = tempfile::tempdir().unwrap();
+    let store = oxideterm_ai::RagStore::new(dir.path()).unwrap();
+    let _batch = store.begin_import_batch().unwrap();
+    let collection = oxideterm_ai::rag_create_collection(
+        &store,
+        oxideterm_ai::RagCreateCollectionRequest {
+            name: "Notes".into(),
+            scope: oxideterm_ai::RagDocScopeRequest::Global,
+        },
+    )
+    .unwrap();
+    let mut snapshot = KnowledgeNavigatorSnapshot::default();
+    for (title, body) in [
+        ("Production runbook", "数据库恢复步骤"),
+        ("PRODUCTION", "Network recovery"),
+        ("Local runbook", "数据库备份"),
+    ] {
+        let doc = oxideterm_ai::rag_add_document(
+            &store,
+            oxideterm_ai::RagAddDocumentRequest {
+                collection_id: collection.id.clone(),
+                title: title.into(),
+                content: body.into(),
+                format: "markdown".into(),
+                source_path: None,
+            },
+        )
+        .unwrap();
+        snapshot.replace_row(Arc::new(doc), true);
+    }
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let titles = |snapshot: &KnowledgeNavigatorSnapshot| {
+        snapshot
+            .documents
+            .iter()
+            .map(|d| d.title.clone())
+            .collect::<Vec<_>>()
+    };
+    snapshot.filter(&store, "prod", &cancel, None).unwrap();
+    assert_eq!(titles(&snapshot), ["Production runbook", "PRODUCTION"]);
+    snapshot
+        .filter(&store, " production  数据库 ", &cancel, None)
+        .unwrap();
+    assert_eq!(titles(&snapshot), ["Production runbook"]);
+    let doc = &snapshot.documents[0];
+    let saved = Arc::new(
+        oxideterm_ai::rag_save_document(&store, &doc.id, "Changed text".into(), Some(doc.version))
+            .unwrap()
+            .document,
+    );
+    snapshot.replace_row(saved.clone(), true);
+    snapshot
+        .filter(&store, "production 数据库", &cancel, Some(saved))
+        .unwrap();
+    assert!(snapshot.documents.is_empty());
+    snapshot.filter(&store, "  ", &cancel, None).unwrap();
+    assert_eq!(
+        titles(&snapshot),
+        ["Production runbook", "PRODUCTION", "Local runbook"]
+    );
+    snapshot.filter(&store, "network", &cancel, None).unwrap();
+    assert_eq!(titles(&snapshot), ["PRODUCTION"]);
 }
 
 #[test]
@@ -72,7 +118,7 @@ fn created_document_is_deduplicated_and_survives_stale_navigator_refresh() {
     created.id = "created".to_string();
     let mut workspace = KnowledgeWorkspaceEntity::default();
     workspace.navigator_snapshot.selected_collection_id = Some("collection".to_string());
-    workspace.navigator_snapshot.documents = Arc::new(vec![existing]);
+    workspace.insert_created_document(existing);
     let stale_generation = workspace.begin_navigator_refresh(true).unwrap();
 
     workspace.insert_created_document(created.clone());

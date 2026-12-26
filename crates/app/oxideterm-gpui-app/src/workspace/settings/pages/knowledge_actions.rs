@@ -69,9 +69,17 @@ impl WorkspaceApp {
         notify_no_changes: bool,
         cx: &mut Context<Self>,
     ) {
+        if self
+            .knowledge_page(cx)
+            .read(cx)
+            .knowledge_external_edit()
+            .is_none()
+        {
+            return;
+        }
         let error_message = self.i18n.t("settings_view.knowledge.error_sync");
         let outcome = self.knowledge_page(cx).update(cx, |entity, cx| {
-            let outcome = entity.sync_knowledge_external_edit(error_message);
+            let outcome = entity.sync_knowledge_external_edit(error_message, notify_no_changes, cx);
             cx.notify();
             outcome
         });

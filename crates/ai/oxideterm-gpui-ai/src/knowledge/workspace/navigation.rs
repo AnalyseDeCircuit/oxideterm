@@ -37,6 +37,7 @@ pub(super) struct KnowledgeMenu {
     position: gpui::Point<Pixels>,
     kind: MenuKind,
     selected: usize,
+    scroll: gpui::UniformListScrollHandle,
     pub(super) focus: FocusHandle,
 }
 
@@ -129,13 +130,12 @@ impl KnowledgeWorkspaceView {
     }
 
     pub fn queue_knowledge_search(&mut self, cx: &mut Context<Self>) {
+        self.state.update(cx, |s, _| s.cancel_search());
         let task = cx.spawn(async move |workspace, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(180))
                 .await;
-            let _ = workspace.update(cx, |workspace, cx| {
-                workspace.refresh_knowledge_navigator(true, cx)
-            });
+            let _ = workspace.update(cx, |workspace, cx| workspace.filter_navigator(cx));
         });
         self.state
             .update(cx, |state, _| state.search_task = Some(task));
@@ -236,6 +236,7 @@ impl KnowledgeWorkspaceView {
                 kind,
                 position,
                 selected: 0,
+                scroll: gpui::UniformListScrollHandle::new(),
                 focus,
                 window_id: window.window_handle().window_id(),
             });
@@ -431,36 +432,7 @@ impl KnowledgeWorkspaceView {
                     ),
                 ]
             }
-            MenuKind::Notebooks => state
-                .navigator_snapshot
-                .collections
-                .iter()
-                .map(|item| {
-                    (
-                        item.name.clone(),
-                        KnowledgeAction::Select(item.id.clone()),
-                        false,
-                    )
-                })
-                .chain(std::iter::once((
-                    self.i18n.t("settings_view.knowledge.new_notebook"),
-                    KnowledgeAction::CreateNotebook,
-                    false,
-                )))
-                .collect(),
-            MenuKind::Move => state
-                .navigator_snapshot
-                .collections
-                .iter()
-                .filter(|item| doc.is_some_and(|doc| doc.collection_id != item.id))
-                .map(|item| {
-                    (
-                        item.name.clone(),
-                        KnowledgeAction::MoveTo(item.id.clone()),
-                        !can_edit,
-                    )
-                })
-                .collect(),
+            MenuKind::Notebooks | MenuKind::Move => Vec::new(),
             MenuKind::Actions => vec![
                 (
                     self.i18n.t("fileManager.paste"),
@@ -514,7 +486,59 @@ impl KnowledgeWorkspaceView {
                 ),
             ],
         };
-        let keyboard_entries = entries.clone();
+        let scroll = menu.scroll.clone();
+        let notebooks = matches!(kind, MenuKind::Notebooks);
+        let collections = state.navigator_snapshot.collections.clone();
+        let (len, entry): (
+            usize,
+            Rc<dyn Fn(usize) -> Option<(String, KnowledgeAction, bool)>>,
+        ) = match kind {
+            MenuKind::Notebooks => {
+                let new_label = self.i18n.t("settings_view.knowledge.new_notebook");
+                (
+                    collections.len() + 1,
+                    Rc::new(move |i| {
+                        if i == collections.len() {
+                            Some((new_label.clone(), KnowledgeAction::CreateNotebook, false))
+                        } else {
+                            collections.get(i).map(|c| {
+                                (c.name.clone(), KnowledgeAction::Select(c.id.clone()), false)
+                            })
+                        }
+                    }),
+                )
+            }
+            MenuKind::Move => {
+                let skip = doc
+                    .and_then(|d| {
+                        state
+                            .navigator_snapshot
+                            .collection_positions
+                            .get(&d.collection_id)
+                    })
+                    .copied();
+                let len = if doc.is_some() {
+                    collections.len() - usize::from(skip.is_some())
+                } else {
+                    0
+                };
+                (
+                    len,
+                    Rc::new(move |i| {
+                        let offset = usize::from(skip.is_some_and(|pos| pos <= i));
+                        collections.get(i + offset).map(|c| {
+                            (
+                                c.name.clone(),
+                                KnowledgeAction::MoveTo(c.id.clone()),
+                                !can_edit,
+                            )
+                        })
+                    }),
+                )
+            }
+            _ => (entries.len(), Rc::new(move |i| entries.get(i).cloned())),
+        };
+        let keyboard_entry = entry.clone();
         let mut panel = menu_content(&self.tokens)
             .id("notes-menu")
             .track_focus(&focus)
@@ -532,14 +556,19 @@ impl KnowledgeWorkspaceView {
                                 menu.selected = if event.keystroke.key == "up" {
                                     menu.selected.saturating_sub(1)
                                 } else {
-                                    (menu.selected + 1)
-                                        .min(keyboard_entries.len().saturating_sub(1))
+                                    (menu.selected + 1).min(len.saturating_sub(1))
                                 };
+                                if len > 12 {
+                                    menu.scroll.scroll_to_item(
+                                        menu.selected,
+                                        gpui::ScrollStrategy::Nearest,
+                                    );
+                                }
                             }
                         });
                     }
                     "enter" => {
-                        if let Some((_, action, false)) = keyboard_entries.get(selected) {
+                        if let Some((_, action, false)) = keyboard_entry(selected) {
                             this.run_knowledge_action(action.clone(), position, window, cx);
                         }
                     }
@@ -548,14 +577,16 @@ impl KnowledgeWorkspaceView {
                 cx.stop_propagation();
                 cx.notify();
             }));
-        for (index, (label, action, disabled)) in entries.into_iter().enumerate() {
+        let tokens = self.tokens;
+        let row = move |index: usize, cx: &Context<Self>| {
+            let (label, action, disabled) = entry(index)?;
             let checked =
                 matches!(&action, KnowledgeAction::Select(id) if collection.as_ref() == Some(id));
-            panel = panel.child(
+            Some(
                 menu_item(
-                    &self.tokens,
+                    &tokens,
                     label,
-                    if matches!(kind, MenuKind::Notebooks) {
+                    if notebooks {
                         MenuItemKind::Radio(checked)
                     } else {
                         MenuItemKind::Plain
@@ -564,9 +595,7 @@ impl KnowledgeWorkspaceView {
                     disabled,
                 )
                 .id(("notes-menu-item", index))
-                .when(index == selected, |row| {
-                    row.bg(rgb(self.tokens.ui.bg_hover))
-                })
+                .when(index == selected, |row| row.bg(rgb(tokens.ui.bg_hover)))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, window, cx| {
@@ -576,7 +605,27 @@ impl KnowledgeWorkspaceView {
                         cx.stop_propagation();
                     }),
                 ),
+            )
+        };
+        if len > 12 {
+            let view = cx.entity();
+            panel = panel.w(px(280.)).child(
+                oxideterm_gpui_ui::virtual_list::tauri_virtual_uniform_list(
+                    "knowledge-menu-rows",
+                    len,
+                    scroll,
+                    TauriVirtualListSpec::new(px(28.), 3),
+                    move |range, _, app| {
+                        view.update(app, |_, cx| {
+                            range.filter_map(|i| row(i, cx)).collect::<Vec<_>>()
+                        })
+                    },
+                )
+                .h(px(336.))
+                .w_full(),
             );
+        } else {
+            panel = panel.children((0..len).filter_map(|i| row(i, cx)));
         }
         Some(
             popover_backdrop()
@@ -932,6 +981,7 @@ impl KnowledgeWorkspaceView {
             state.editor = None;
             state._editor_subscription = None;
             state.selected_document_id = None;
+            state.document_load_task = None;
             state.load_generation = state.load_generation.wrapping_add(1);
             state.loading = false;
             state.pending_collection_id = None;

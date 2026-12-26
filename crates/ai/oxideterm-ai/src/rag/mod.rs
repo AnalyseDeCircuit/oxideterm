@@ -10,7 +10,7 @@ pub mod search;
 pub mod store;
 pub mod types;
 
-use std::sync::{LazyLock, Mutex, atomic::AtomicBool};
+use std::sync::{Mutex, atomic::AtomicBool};
 
 use sha2::{Digest, Sha256};
 
@@ -65,11 +65,9 @@ impl HnswRebuildCoordinator {
     }
 }
 
-static HNSW_REBUILD_COORDINATOR: LazyLock<HnswRebuildCoordinator> =
-    LazyLock::new(HnswRebuildCoordinator::default);
-
 fn queue_hnsw_rebuild(store: RagStore) {
-    if !HNSW_REBUILD_COORDINATOR.request_or_queue() {
+    let coordinator = store.hnsw_coordinator.clone();
+    if !coordinator.request_or_queue() {
         tracing::debug!("HNSW rebuild already running; queued another pass");
         return;
     }
@@ -82,13 +80,13 @@ fn queue_hnsw_rebuild(store: RagStore) {
                     tracing::warn!("Async HNSW rebuild failed: {}", error);
                 }
 
-                if !HNSW_REBUILD_COORDINATOR.finish_cycle() {
+                if !store.hnsw_coordinator.finish_cycle() {
                     break;
                 }
             }
         })
     {
-        HNSW_REBUILD_COORDINATOR.abort();
+        coordinator.abort();
         tracing::warn!("Failed to spawn HNSW rebuild thread: {}", error);
     }
 }
@@ -180,9 +178,9 @@ pub fn rag_delete_collection(store: &RagStore, collection_id: &str) -> Result<()
     store
         .delete_collection(collection_id)
         .map_err(|e| e.to_string())?;
-    let rebuild = bm25::reindex_all(store, None, None);
-    store.record_manual_bm25_rebuild(&rebuild);
-    rebuild.map_err(|e| e.to_string())?;
+    if let Err(error) = store.queue_bm25_rebuild() {
+        tracing::warn!("Keyword rebuild after deletion failed: {error}");
+    }
     Ok(())
 }
 
@@ -214,7 +212,6 @@ pub fn rag_add_document(
     let doc_id = uuid::Uuid::new_v4().to_string();
     let now = chrono::Utc::now().timestamp_millis();
     let format = doc_format_from_wire(&request.format)?;
-    let mut chunks = chunker::chunk_document(&doc_id, &request.content, &format);
     let hash = content_hash(&request.content);
     if store
         .check_content_hash_exists(&request.collection_id, &hash)
@@ -225,6 +222,7 @@ pub fn rag_add_document(
             &hash[..8]
         ));
     }
+    let mut chunks = chunker::chunk_document(&doc_id, &request.content, &format);
     for chunk in &mut chunks {
         chunk.context_prefix = Some(build_context_prefix(
             &request.title,
@@ -243,7 +241,7 @@ pub fn rag_add_document(
         version: 0,
     };
     store
-        .add_document(&metadata, &chunks, Some(&request.content))
+        .insert_document(&metadata, &chunks, Some(&request.content), true)
         .map_err(|e| e.to_string())?;
     if !chunks.is_empty()
         && let Err(error) = store.queue_bm25_rebuild()
@@ -261,9 +259,9 @@ pub fn rag_add_document(
 
 pub fn rag_remove_document(store: &RagStore, doc_id: &str) -> Result<(), String> {
     store.remove_document(doc_id).map_err(|e| e.to_string())?;
-    let rebuild = bm25::reindex_all(store, None, None);
-    store.record_manual_bm25_rebuild(&rebuild);
-    rebuild.map_err(|e| e.to_string())?;
+    if let Err(error) = store.queue_bm25_rebuild() {
+        tracing::warn!("Keyword rebuild after deletion failed: {error}");
+    }
     Ok(())
 }
 
@@ -290,19 +288,9 @@ pub fn rag_list_documents(
     offset: Option<usize>,
     limit: Option<usize>,
 ) -> Result<PaginatedDocuments, String> {
-    let doc_ids = store
-        .get_collection_doc_ids(collection_id)
-        .map_err(|e| e.to_string())?;
-    let total = doc_ids.len();
-    let start = offset.unwrap_or(0).min(total);
-    let end = limit.map_or(total, |limit| (start + limit).min(total));
-    let mut documents = Vec::new();
-    for doc_id in &doc_ids[start..end] {
-        if let Some(meta) = store.get_doc_metadata(doc_id).map_err(|e| e.to_string())? {
-            documents.push(document_response(meta));
-        }
-    }
-    Ok(PaginatedDocuments { documents, total })
+    store
+        .document_page(collection_id, offset.unwrap_or(0), limit)
+        .map_err(|e| e.to_string())
 }
 
 pub fn rag_get_pending_embeddings(
@@ -321,6 +309,15 @@ pub fn rag_get_pending_embeddings(
 }
 
 pub fn rag_store_embeddings(
+    store: &RagStore,
+    request: StoreEmbeddingsRequest,
+) -> Result<usize, String> {
+    let count = store_embedding_batch(store, request)?;
+    queue_hnsw_rebuild(store.clone());
+    Ok(count)
+}
+
+fn store_embedding_batch(
     store: &RagStore,
     request: StoreEmbeddingsRequest,
 ) -> Result<usize, String> {
@@ -352,9 +349,37 @@ pub fn rag_store_embeddings(
             ));
         }
     }
-    let count = embedding::store_embeddings(store, records).map_err(|e| e.to_string())?;
-    queue_hnsw_rebuild(store.clone());
-    Ok(count)
+    embedding::store_embeddings(store, records).map_err(|e| e.to_string())
+}
+
+// The last owner may be an in-flight database write after the page is closed.
+pub struct EmbeddingWriter {
+    store: RagStore,
+    dirty: AtomicBool,
+}
+impl RagStore {
+    pub fn embedding_writer(&self) -> EmbeddingWriter {
+        EmbeddingWriter {
+            store: self.clone(),
+            dirty: AtomicBool::new(false),
+        }
+    }
+}
+impl EmbeddingWriter {
+    pub fn write(&self, request: StoreEmbeddingsRequest) -> Result<usize, String> {
+        let count = store_embedding_batch(&self.store, request)?;
+        if count > 0 {
+            self.dirty.store(true, std::sync::atomic::Ordering::Release);
+        }
+        Ok(count)
+    }
+}
+impl Drop for EmbeddingWriter {
+    fn drop(&mut self) {
+        if self.dirty.load(std::sync::atomic::Ordering::Acquire) {
+            queue_hnsw_rebuild(self.store.clone());
+        }
+    }
 }
 
 pub fn rag_search(
@@ -428,6 +453,15 @@ pub fn rag_save_document(
     content: String,
     expected_version: Option<u64>,
 ) -> Result<DocumentSaveOutcome, RagError> {
+    rag_save_document_text(store, doc_id, &content, expected_version)
+}
+
+pub fn rag_save_document_text(
+    store: &RagStore,
+    doc_id: &str,
+    content: &str,
+    expected_version: Option<u64>,
+) -> Result<DocumentSaveOutcome, RagError> {
     if content.len() > MAX_CONTENT_SIZE {
         return Err(RagError::InvalidInput(
             "Document content too large".to_string(),
@@ -437,34 +471,22 @@ pub fn rag_save_document(
         .get_doc_metadata(doc_id)?
         .ok_or_else(|| RagError::DocumentNotFound(doc_id.to_string()))?;
     let now = chrono::Utc::now().timestamp_millis();
-    let mut chunks = chunker::chunk_document(doc_id, &content, &metadata.format);
-    let hash = content_hash(&content);
-    let mut reusable_chunks: std::collections::HashMap<_, Vec<String>> =
-        std::collections::HashMap::new();
-    for old in store.get_chunks_for_doc(doc_id)? {
-        reusable_chunks
-            .entry((old.content, old.section_path, old.context_prefix))
-            .or_default()
-            .push(old.id);
-    }
+    let mut chunks = chunker::chunk_document(doc_id, content, &metadata.format);
+    let hash = content_hash(content);
     for chunk in &mut chunks {
         chunk.context_prefix = Some(build_context_prefix(
             &metadata.title,
             chunk.section_path.as_deref(),
         ));
-        // Embeddings describe text and its context, not its position in the document.
-        if let Some(ids) = reusable_chunks.get_mut(&(
-            chunk.content.clone(),
-            chunk.section_path.clone(),
-            chunk.context_prefix.clone(),
-        )) && let Some(id) = ids.pop()
-        {
-            chunk.id = id;
-        }
     }
-    let chunk_ids: Vec<_> = chunks.iter().map(|chunk| chunk.id.clone()).collect();
-    let pending_count = chunks.len() - store.get_embeddings_for_chunks(&chunk_ids)?.len();
-    let updated = store.update_document(doc_id, &content, &chunks, &hash, now, expected_version)?;
+    let (updated, pending_count) = store.save_chunks(
+        &metadata,
+        content,
+        &mut chunks,
+        &hash,
+        now,
+        expected_version,
+    )?;
     // Document persistence has already committed at this point. The global keyword index is
     // rebuilt by one coalescing owner so autosave bursts do not repeat the same full scan.
     let keyword_index = match store.queue_bm25_rebuild() {
@@ -831,6 +853,7 @@ mod tests {
             },
         )
         .unwrap();
+        let batch = store.begin_import_batch().unwrap();
         let document = rag_add_document(
             &store,
             AddDocumentRequest {
@@ -843,6 +866,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(document.version, 0);
+        assert!(matches!(
+            store.bm25_index_status().unwrap(),
+            Bm25IndexStatus::Pending
+        ));
+        drop(batch);
         assert_eq!(
             store.wait_for_bm25_rebuild(std::time::Duration::from_secs(5)),
             Bm25IndexStatus::Ready
