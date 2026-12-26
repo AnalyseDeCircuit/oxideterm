@@ -4,7 +4,7 @@ use super::{
     TerminalCommandSuggestion, TerminalCommandSuggestionKind, TerminalHistoryEntry,
     TerminalHistorySource,
 };
-use crate::terminal_autosuggest_fuzzy_score;
+use zeroize::Zeroizing;
 
 #[cfg(test)]
 mod history_tests {
@@ -135,34 +135,91 @@ pub fn terminal_history_suggestions(
     origins: Option<&HashMap<String, (u64, String)>>,
     classify_command_risk: impl Fn(&str) -> Option<&'static str>,
 ) -> Vec<TerminalCommandSuggestion> {
-    let query = input.trim_start();
-    let now = terminal_command_bar_now_ms();
-    let mut suggestions = entries
+    let rows = entries
         .into_values()
-        .filter_map(|entry| {
-            let fuzzy = terminal_autosuggest_fuzzy_score(&entry.command, query);
-            if !query.is_empty() && (fuzzy <= 0.0 || entry.command == query) {
-                return None;
+        .map(|entry| {
+            let label = origins
+                .and_then(|map| map.get(&entry.command))
+                .map(|(_, label)| label.clone());
+            HistorySearchRow::new(entry, label)
+        })
+        .collect::<Vec<_>>();
+    ranked_history(input, &rows, classify_command_risk)
+}
+
+pub struct HistorySearchRow {
+    entry: TerminalHistoryEntry,
+    folded: Zeroizing<String>,
+    label: Option<String>,
+}
+impl HistorySearchRow {
+    pub fn new(entry: TerminalHistoryEntry, label: Option<String>) -> Self {
+        Self {
+            folded: Zeroizing::new(entry.command.to_lowercase()),
+            entry,
+            label,
+        }
+    }
+}
+impl Drop for HistorySearchRow {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.entry.command.zeroize();
+    }
+}
+
+pub fn ranked_history(
+    input: &str,
+    rows: &[HistorySearchRow],
+    classify: impl Fn(&str) -> Option<&'static str>,
+) -> Vec<TerminalCommandSuggestion> {
+    let query = input.trim_start();
+    let folded = Zeroizing::new(query.to_lowercase());
+    let now = terminal_command_bar_now_ms();
+    let mut best: Vec<(f64, &HistorySearchRow)> = Vec::with_capacity(8);
+    for row in rows {
+        let entry = &row.entry;
+        let fuzzy = if query.is_empty() {
+            0.0
+        } else if entry.command == query {
+            continue;
+        } else if entry.command.starts_with(query) {
+            1000.0 + query.len() as f64 * 8.0
+        } else {
+            crate::shell_completion::folded_score(&row.folded, &folded, query.len())
+        };
+        if !query.is_empty() && fuzzy <= 0.0 {
+            continue;
+        }
+        let recency = (200
+            - now
+                .saturating_sub(entry.last_used_at)
+                .saturating_div(60_000))
+        .max(0) as f64;
+        let score = fuzzy
+            + recency
+            + entry.uses as f64 * 5.0
+            + entry.sequence as f64 / 1_000_000.0
+            + 1000.0;
+        let at = best.partition_point(|(s, r)| {
+            *s > score || (*s == score && r.entry.command > entry.command)
+        });
+        if at < 8 {
+            if best.len() == 8 {
+                best.pop();
             }
-            let recency = (200
-                - now
-                    .saturating_sub(entry.last_used_at)
-                    .saturating_div(60_000))
-            .max(0) as f64;
-            let risk = classify_command_risk(&entry.command);
-            let score = if query.is_empty() {
-                recency + entry.uses as f64 * 5.0
-            } else {
-                fuzzy + recency + entry.uses as f64 * 5.0
-            } + entry.sequence as f64 / 1_000_000.0
-                + 1000.0;
-            Some(TerminalCommandSuggestion {
+            best.insert(at, (score, row));
+        }
+    }
+    best.into_iter()
+        .map(|(score, row)| {
+            let entry = &row.entry;
+            let risk = classify(&entry.command);
+            TerminalCommandSuggestion {
                 kind: TerminalCommandSuggestionKind::History,
                 label: entry.command.clone(),
                 insert_text: entry.command.clone(),
-                description: origins.and_then(|origins| {
-                    origins.get(&entry.command).map(|(_, label)| label.clone())
-                }),
+                description: row.label.clone(),
                 executable: true,
                 replacement: 0..input.len(),
                 group_label_key: "terminal.command_bar.group_history",
@@ -170,18 +227,9 @@ pub fn terminal_history_suggestions(
                 score,
                 risk,
                 inline_safe: entry.command.starts_with(query) && risk != Some("high"),
-            })
+            }
         })
-        .collect::<Vec<_>>();
-    suggestions.sort_by(|left, right| {
-        right
-            .score
-            .partial_cmp(&left.score)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| right.label.cmp(&left.label))
-    });
-    suggestions.truncate(8);
-    suggestions
+        .collect()
 }
 
 pub(super) fn completion_provider_scope(

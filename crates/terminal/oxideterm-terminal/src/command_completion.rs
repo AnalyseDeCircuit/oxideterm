@@ -9,8 +9,8 @@ mod prompt_identity;
 mod types;
 
 pub use common::{
-    normalize_terminal_command_suggestions, put_terminal_history_entry,
-    terminal_command_risk_score_penalty, terminal_history_suggestions,
+    HistorySearchRow, normalize_terminal_command_suggestions, put_terminal_history_entry,
+    ranked_history, terminal_command_risk_score_penalty, terminal_history_suggestions,
 };
 pub use context::{TerminalCommandContext, TerminalCommandContextType};
 pub use fig_provider::{active_fig_arg_type, terminal_command_fig_suggestions};

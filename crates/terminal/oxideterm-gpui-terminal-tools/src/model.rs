@@ -48,6 +48,7 @@ impl Drop for PanelJob {
 
 /// Owns terminal-wide delivery channels and their foreground cancellation lifecycle.
 pub struct TerminalTools {
+    pub(crate) history: std::cell::RefCell<crate::history::HistoryCache>,
     git_tx: delivery::ActiveDeliverySender<TerminalGitProbeDelivery>,
     git_rx: std::sync::mpsc::Receiver<TerminalGitProbeDelivery>,
     git_store: GitStatusStore,
@@ -130,6 +131,7 @@ impl TerminalTools {
         .detach();
 
         Self {
+            history: Default::default(),
             git_tx,
             git_rx,
             git_store: GitStatusStore::default(),

@@ -700,6 +700,12 @@ impl CompactHost for WorkspaceApp {
         let focused = sender.compact_focused();
         let suggestion_mode = sender.compact_suggestion_mode();
         let suggestion_highlighted = sender.compact_suggestion_highlighted();
+        if !focused
+            || suggestion_mode != CompactSuggestionMode::History
+            || !snapshot.supports_suggestions()
+        {
+            self.terminal_tools.read(cx).release_history_search();
+        }
         let suggestions = if focused {
             self.terminal_command_sender_compact_suggestions(snapshot, suggestion_mode, cx)
         } else {

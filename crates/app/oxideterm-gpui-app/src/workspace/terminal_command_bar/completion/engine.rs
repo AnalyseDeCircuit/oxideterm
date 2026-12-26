@@ -41,12 +41,7 @@ impl WorkspaceApp {
             return Vec::new();
         }
         let context = self.terminal_command_context(cx);
-        let suggestions = self.terminal_command_history_suggestions(input, false, &context, cx);
-        if suggestions.is_empty() {
-            self.terminal_command_history_suggestions(input, true, &context, cx)
-        } else {
-            suggestions
-        }
+        self.terminal_command_history_suggestions(input, &context, cx)
     }
 
     pub(in crate::workspace) fn terminal_command_active_target_label(

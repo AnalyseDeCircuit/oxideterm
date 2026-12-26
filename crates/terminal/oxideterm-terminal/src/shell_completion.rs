@@ -175,29 +175,25 @@ pub fn terminal_autosuggest_fuzzy_score(command: &str, query: &str) -> f64 {
     if command.starts_with(query) {
         return 1000.0 + query.len() as f64 * 8.0;
     }
-    let lower_command = command.to_lowercase();
-    let lower_query = query.to_lowercase();
-    if lower_command.starts_with(&lower_query) {
-        return 850.0 + query.len() as f64 * 6.0;
-    }
-    if lower_command.contains(&lower_query) {
-        return 450.0 + query.len() as f64 * 4.0;
-    }
+    folded_score(&command.to_lowercase(), &query.to_lowercase(), query.len())
+}
 
-    let query_characters = lower_query.chars().collect::<Vec<_>>();
-    let mut query_index = 0usize;
+pub(crate) fn folded_score(lower_command: &str, lower_query: &str, bytes: usize) -> f64 {
+    if lower_command.starts_with(lower_query) {
+        return 850.0 + bytes as f64 * 6.0;
+    }
+    if lower_command.contains(lower_query) {
+        return 450.0 + bytes as f64 * 4.0;
+    }
+    let mut chars = lower_command.chars();
     let mut score = 0.0;
-    for character in lower_command.chars() {
-        if query_index < query_characters.len() && character == query_characters[query_index] {
-            query_index += 1;
-            score += 20.0;
+    for wanted in lower_query.chars() {
+        if !chars.any(|c| c == wanted) {
+            return 0.0;
         }
+        score += 20.0;
     }
-    if query_index == query_characters.len() {
-        score
-    } else {
-        0.0
-    }
+    score
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

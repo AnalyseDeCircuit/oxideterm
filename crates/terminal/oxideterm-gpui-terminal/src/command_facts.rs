@@ -189,6 +189,18 @@ impl SharedTerminalCommandHistory {
         state.revision = state.revision.wrapping_add(1);
     }
 
+    pub fn same_history(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.state, &other.state)
+    }
+    pub fn history_revision(&self) -> u64 {
+        self.state.lock().revision
+    }
+    pub fn visit_history(&self, mut visit: impl FnMut(usize, &TerminalAutosuggestCommandRecord)) {
+        for (i, r) in self.state.lock().records.iter().enumerate() {
+            visit(i, r)
+        }
+    }
+
     pub fn records(&self) -> Vec<TerminalAutosuggestCommandRecord> {
         self.state.lock().records.clone()
     }
