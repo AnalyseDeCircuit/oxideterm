@@ -47,6 +47,8 @@ impl Workspace {
         target: Option<NoticeTarget>,
         cx: &mut Context<Self>,
     ) {
+        let title = oxideterm_audit::redact_owned(title);
+        let body = body.map(oxideterm_audit::redact_owned);
         let severity = match variant {
             ToastVariant::Error => NotificationSeverity::Error,
             ToastVariant::Warning => NotificationSeverity::Warning,
@@ -60,17 +62,25 @@ impl Workspace {
                 .unwrap_or(NotificationScope::Global),
             _ => NotificationScope::Global,
         };
+        let oldest = self.notifications.entries.front().map(|e| e.id);
         self.notifications
             .push(kind, severity, title.clone(), body.clone(), scope, None);
-        if let Some(oldest) = self.notifications.entries.front() {
-            self.notice_targets.retain(|id, _| *id >= oldest.id);
+        if let Some(id) = oldest
+            && self
+                .notifications
+                .entries
+                .front()
+                .is_none_or(|entry| entry.id != id)
+            && self.notice_targets.contains_key(&id)
+        {
+            Rc::make_mut(&mut self.notice_targets).remove(&id);
         }
         if let Some(target) = target
             && let Some(entry) = self.notifications.entries.back()
         {
-            self.notice_targets.insert(entry.id, target);
+            Rc::make_mut(&mut self.notice_targets).insert(entry.id, target);
         }
-        self.transients.push_notice(
+        self.transients.push_prioritized(
             ToastContent {
                 title,
                 description: body,
@@ -81,6 +91,7 @@ impl Workspace {
             Duration::from_secs(if variant == ToastVariant::Error { 8 } else { 4 }),
             target.map(|_| ()),
             Instant::now(),
+            matches!(variant, ToastVariant::Error | ToastVariant::Warning),
         );
         self.arm_deadline(cx);
         self.refresh_center(cx);
@@ -89,7 +100,7 @@ impl Workspace {
 
     pub(crate) fn forget_notice_target(&mut self, target: NoticeTarget, cx: &mut Context<Self>) {
         let before = self.notice_targets.len();
-        self.notice_targets.retain(|_, t| *t != target);
+        Rc::make_mut(&mut self.notice_targets).retain(|_, t| *t != target);
         if before != self.notice_targets.len() {
             self.refresh_center(cx);
         }
@@ -144,22 +155,20 @@ pub(super) fn frame(
     i: &I18n,
     has_background: bool,
     n: &NotificationState,
-    targets: &HashMap<u64, NoticeTarget>,
+    targets: &Rc<HashMap<u64, NoticeTarget>>,
     host: WeakEntity<Workspace>,
 ) -> NotificationFrame {
     NotificationFrame {
         tokens,
         i18n: i.clone(),
-        notifications: n.clone(),
+        notifications: n.snapshot.clone(),
         active_view: ActivityView::Notifications,
         has_background,
         transition: false,
-        actions: NotificationActions::Objects(
-            targets
-                .keys()
-                .map(|id| (*id, "event_log.actions.show_target"))
-                .collect(),
-        ),
+        actions: NotificationActions::Objects({
+            let targets = targets.clone();
+            Rc::new(move |id| targets.contains_key(&id))
+        }),
         request: Rc::new(move |r, w, cx| {
             let _ = host.update(cx, |h, cx| {
                 use NotificationRequest::*;
@@ -172,11 +181,11 @@ pub(super) fn frame(
                     CycleKind => h.notifications.cycle_kind_filter(),
                     Clear => {
                         h.notifications.clear();
-                        h.notice_targets.clear();
+                        h.notice_targets = Rc::default();
                     }
                     Dismiss(id) => {
                         h.notifications.remove(id);
-                        h.notice_targets.remove(&id);
+                        Rc::make_mut(&mut h.notice_targets).remove(&id);
                     }
                     InvokeAction(id) => h.show_notice_target(id, w, cx),
                     SelectView(_) => return,

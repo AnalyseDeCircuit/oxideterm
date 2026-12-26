@@ -12,6 +12,84 @@ use oxideterm_gpui_ui::{
 use oxideterm_theme::ThemeTokens;
 use std::{collections::HashMap, rc::Rc, time::Duration};
 use web_time::Instant;
+const TOAST_LIMIT: usize = oxideterm_notification_center::DEFAULT_NOTIFICATION_CAPACITY;
+const VISIBLE_TOASTS: usize = 6;
+
+/// Display-only delivery. Action callbacks stay on the owning entity.
+#[derive(Clone)]
+pub struct ToastInbox<N> {
+    pending: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<N>>>,
+    wake: oxideterm_workspace::delivery::ActiveDeliveryWake,
+    prepare: fn(N) -> N,
+    important: fn(&N) -> bool,
+    same: fn(&N, &N) -> bool,
+}
+
+impl<N> ToastInbox<N> {
+    pub fn new(
+        wake: oxideterm_workspace::delivery::ActiveDeliveryWake,
+        prepare: fn(N) -> N,
+        important: fn(&N) -> bool,
+        same: fn(&N, &N) -> bool,
+    ) -> Self {
+        Self {
+            pending: Default::default(),
+            wake,
+            prepare,
+            important,
+            same,
+        }
+    }
+
+    pub fn send(&self, notice: N) -> Result<(), std::sync::mpsc::SendError<N>> {
+        let notice = (self.prepare)(notice);
+        let mut queue = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        if self.wake.is_stopped() {
+            return Err(std::sync::mpsc::SendError(notice));
+        }
+        if queue.back().is_some_and(|last| (self.same)(last, &notice)) {
+            return Ok(());
+        }
+        if queue.len() >= TOAST_LIMIT {
+            if let Some(i) = queue.iter().position(|item| !(self.important)(item)) {
+                queue.remove(i);
+            } else if (self.important)(&notice) {
+                queue.pop_front();
+            } else {
+                return Err(std::sync::mpsc::SendError(notice));
+            }
+        }
+        queue.push_back(notice);
+        drop(queue);
+        self.wake.mark();
+        Ok(())
+    }
+
+    pub fn drain(&self, mut receive: impl FnMut(N)) -> bool {
+        let start = Instant::now();
+        let mut processed = 0;
+        while oxideterm_workspace::delivery::NOTIFICATION_DELIVERY_BUDGET
+            .allows_next(processed, start.elapsed())
+        {
+            let next = self
+                .pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .pop_front();
+            let Some(notice) = next else {
+                return false;
+            };
+            receive(notice);
+            processed += 1;
+        }
+        !self
+            .pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
+    }
+}
+
 pub const TOOLTIP_DELAY: Duration = Duration::from_millis(300);
 pub const TOOLTIP_EXIT_DURATION: Duration = Duration::from_millis(90);
 pub const TOOLTIP_REENTRY_WINDOW: Duration = Duration::from_millis(250);
@@ -22,6 +100,7 @@ pub const TOOLTIP_SWITCH_MAX_DISTANCE: f32 = 96.0;
 pub struct OverlayToast<N, A> {
     id: u64,
     pub notice: N,
+    important: bool,
     pub action: Option<A>,
     expires_at: Instant,
     remove_at: Option<Instant>,
@@ -73,6 +152,7 @@ struct WorkspaceTooltipPending {
 pub struct TransientOverlays<N, A> {
     pub control_exit_duration: Duration,
     next_toast_id: u64,
+    toast_deadline: Option<Instant>,
     pub standard_toasts: Vec<OverlayToast<N, A>>,
     plugin_progress_toasts: HashMap<String, OverlayToast<N, A>>,
     pub tooltip: Option<WorkspaceTooltip>,
@@ -86,6 +166,7 @@ impl<N, A> TransientOverlays<N, A> {
         Self {
             control_exit_duration,
             next_toast_id: 1,
+            toast_deadline: None,
             standard_toasts: Vec::new(),
             plugin_progress_toasts: HashMap::new(),
             tooltip: None,
@@ -105,11 +186,43 @@ impl<N, A> TransientOverlays<N, A> {
         }
     }
     pub fn push_notice(&mut self, notice: N, ttl: Duration, action: Option<A>, now: Instant) {
+        self.push_prioritized(notice, ttl, action, now, false);
+    }
+
+    pub fn push_prioritized(
+        &mut self,
+        notice: N,
+        ttl: Duration,
+        action: Option<A>,
+        now: Instant,
+        important: bool,
+    ) {
+        let important = important || action.is_some();
+        if self.standard_toasts.len() >= TOAST_LIMIT {
+            let candidate = self
+                .standard_toasts
+                .iter()
+                .position(|t| !t.important)
+                .or_else(|| {
+                    important
+                        .then(|| self.standard_toasts.iter().position(|t| t.action.is_none()))
+                        .flatten()
+                });
+            if let Some(index) = candidate {
+                self.standard_toasts.remove(index);
+            } else if action.is_none() {
+                return;
+            } else {
+                self.standard_toasts.remove(0);
+            }
+        }
+        self.toast_deadline = min_deadline(self.toast_deadline, Some(now + ttl));
         let id = self.next_toast_id;
         self.next_toast_id = self.next_toast_id.wrapping_add(1).max(1);
         self.standard_toasts.push(OverlayToast {
             id,
             notice,
+            important,
             action,
             expires_at: now + ttl,
             remove_at: None,
@@ -119,6 +232,7 @@ impl<N, A> TransientOverlays<N, A> {
 
     pub fn upsert_plugin_progress(&mut self, key: String, notice: N, ttl: Duration, now: Instant) {
         let expires_at = now + ttl;
+        self.toast_deadline = min_deadline(self.toast_deadline, Some(expires_at));
         if let Some(toast) = self.plugin_progress_toasts.get_mut(&key) {
             toast.notice = notice;
             toast.expires_at = expires_at;
@@ -130,12 +244,22 @@ impl<N, A> TransientOverlays<N, A> {
         }
         let id = self.next_toast_id;
         self.next_toast_id = self.next_toast_id.wrapping_add(1).max(1);
+        if self.plugin_progress_toasts.len() >= TOAST_LIMIT
+            && let Some(old) = self
+                .plugin_progress_toasts
+                .iter()
+                .min_by_key(|(_, t)| t.id)
+                .map(|(k, _)| k.clone())
+        {
+            self.plugin_progress_toasts.remove(&old);
+        }
         self.plugin_progress_toasts.insert(
             key,
             OverlayToast {
                 id,
                 notice,
                 action: None,
+                important: false,
                 expires_at,
                 remove_at: None,
                 presence: oxideterm_gpui_ui::motion::ExitPresence::visible(),
@@ -311,6 +435,7 @@ impl<N, A> TransientOverlays<N, A> {
         } else {
             toast.remove_at = Some(now + self.control_exit_duration);
         }
+        self.recompute_toast_deadline();
         true
     }
 
@@ -326,6 +451,7 @@ impl<N, A> TransientOverlays<N, A> {
         } else {
             toast.remove_at = Some(now + self.control_exit_duration);
         }
+        self.recompute_toast_deadline();
         true
     }
 
@@ -354,75 +480,48 @@ impl<N, A> TransientOverlays<N, A> {
             ));
             changed = true;
         }
-        let standard_expired = self
-            .standard_toasts
-            .iter()
-            .filter(|toast| {
-                toast.expires_at <= now
-                    && toast.presence.phase() == oxideterm_gpui_ui::motion::ExitPhase::Visible
-            })
-            .map(|toast| toast.id)
-            .collect::<Vec<_>>();
-        for toast_id in standard_expired {
-            changed |= self.begin_standard_exit(toast_id, now);
+        if self.toast_deadline.is_some_and(|at| at <= now) {
+            let mut next = None;
+            let duration = self.control_exit_duration;
+            let mut keep = |toast: &mut OverlayToast<N, A>| {
+                if toast.remove_at.is_none()
+                    && toast.expires_at <= now
+                    && toast.presence.begin_exit().is_some()
+                {
+                    changed = true;
+                    toast.remove_at = Some(now + duration);
+                }
+                let deadline = toast.remove_at.unwrap_or(toast.expires_at);
+                if deadline <= now {
+                    changed = true;
+                    return false;
+                }
+                next = min_deadline(next, Some(deadline));
+                true
+            };
+            self.standard_toasts.retain_mut(&mut keep);
+            self.plugin_progress_toasts.retain(|_, toast| keep(toast));
+            self.toast_deadline = next;
         }
-        let standard_count = self.standard_toasts.len();
-        self.standard_toasts
-            .retain(|toast| !toast.remove_at.is_some_and(|remove_at| remove_at <= now));
-        changed |= self.standard_toasts.len() != standard_count;
-
-        let plugin_expired = self
-            .plugin_progress_toasts
-            .iter()
-            .filter(|(_, toast)| {
-                toast.expires_at <= now
-                    && toast.presence.phase() == oxideterm_gpui_ui::motion::ExitPhase::Visible
-            })
-            .map(|(key, _)| key.clone())
-            .collect::<Vec<_>>();
-        for key in plugin_expired {
-            changed |= self.dismiss_plugin_progress(&key, now);
-        }
-        let plugin_remove = self
-            .plugin_progress_toasts
-            .iter()
-            .filter(|(_, toast)| toast.remove_at.is_some_and(|remove_at| remove_at <= now))
-            .map(|(key, _)| key.clone())
-            .collect::<Vec<_>>();
-        for key in plugin_remove {
-            self.plugin_progress_toasts.remove(&key);
-            changed = true;
-        }
-
         changed
     }
+
+    fn recompute_toast_deadline(&mut self) {
+        self.toast_deadline = self
+            .standard_toasts
+            .iter()
+            .chain(self.plugin_progress_toasts.values())
+            .map(|t| t.remove_at.unwrap_or(t.expires_at))
+            .min();
+    }
+
     pub fn next_deadline(&self) -> Option<Instant> {
         let mut next = self.tooltip_pending.as_ref().map(|pending| pending.show_at);
         next = min_deadline(
             next,
             self.tooltip.as_ref().and_then(|tooltip| tooltip.remove_at),
         );
-        for toast in &self.standard_toasts {
-            next = min_deadline(
-                next,
-                if toast.presence.phase() == oxideterm_gpui_ui::motion::ExitPhase::Visible {
-                    Some(toast.expires_at)
-                } else {
-                    toast.remove_at
-                },
-            );
-        }
-        for toast in self.plugin_progress_toasts.values() {
-            next = min_deadline(
-                next,
-                if toast.presence.phase() == oxideterm_gpui_ui::motion::ExitPhase::Visible {
-                    Some(toast.expires_at)
-                } else {
-                    toast.remove_at
-                },
-            );
-        }
-        next
+        min_deadline(next, self.toast_deadline)
     }
     pub fn render_tooltip(&self, tokens: &ThemeTokens) -> Option<AnyElement> {
         self.tooltip.clone().map(|tip| {
@@ -488,14 +587,28 @@ impl<N, A> TransientOverlays<N, A> {
                 ),
             }
         };
-        toaster(
-            tokens,
-            self.standard_toasts.iter().map(|t| render(t, None)).chain(
+        let mut visible: Vec<_> = self
+            .standard_toasts
+            .iter()
+            .rev()
+            .filter(|t| t.important)
+            .map(|t| (t, None))
+            .chain(
                 self.plugin_progress_toasts
                     .iter()
-                    .map(|(k, t)| render(t, Some(k))),
-            ),
-        )
+                    .map(|(k, t)| (t, Some(k))),
+            )
+            .chain(
+                self.standard_toasts
+                    .iter()
+                    .rev()
+                    .filter(|t| !t.important)
+                    .map(|t| (t, None)),
+            )
+            .take(VISIBLE_TOASTS)
+            .collect();
+        visible.sort_unstable_by_key(|(t, _)| t.id);
+        toaster(tokens, visible.into_iter().map(|(t, key)| render(t, key)))
     }
     pub fn action(&self, id: u64) -> Option<&A> {
         self.standard_toasts
@@ -633,6 +746,53 @@ pub fn render_tooltip(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn burst_expiry_preserves_actions_and_only_removes_due_toasts() {
+        let inbox = ToastInbox::new(
+            Default::default(),
+            |id: usize| id,
+            |id| *id == 0,
+            |a, b| a == b,
+        );
+        for id in 0..=TOAST_LIMIT {
+            inbox.send(id).unwrap();
+            inbox.send(id).unwrap();
+        }
+        let mut delivered = Vec::new();
+        while inbox.drain(|id| delivered.push(id)) {}
+        assert_eq!(
+            delivered,
+            std::iter::once(0)
+                .chain(2..=TOAST_LIMIT)
+                .collect::<Vec<_>>()
+        );
+
+        let now = Instant::now();
+        for exit in [Duration::ZERO, Duration::from_millis(80)] {
+            let mut overlays = TransientOverlays::new(exit);
+            overlays.push_notice("install", Duration::from_secs(5), Some("plugin"), now);
+            for _ in 0..TOAST_LIMIT + 10 {
+                overlays.push_notice("update", Duration::from_secs(1), None, now);
+            }
+            assert_eq!(overlays.action(1), Some(&"plugin"));
+            let due = now + Duration::from_secs(1);
+            overlays.process_due_deadlines(due);
+            if !exit.is_zero() {
+                assert_eq!(overlays.next_deadline(), Some(due + exit));
+                overlays.process_due_deadlines(due + exit);
+            }
+            assert_eq!(
+                overlays
+                    .standard_toasts
+                    .iter()
+                    .map(|t| t.notice)
+                    .collect::<Vec<_>>(),
+                ["install"]
+            );
+            assert_eq!(overlays.next_deadline(), Some(now + Duration::from_secs(5)));
+        }
+    }
 
     #[test]
     fn suppressed_tooltip_dismisses_immediately_and_stays_hidden_until_leave() {

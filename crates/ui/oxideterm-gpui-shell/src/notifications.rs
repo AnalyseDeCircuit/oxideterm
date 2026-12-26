@@ -37,7 +37,7 @@ pub enum NotificationRequest {
 #[derive(Clone)]
 pub enum NotificationActions {
     Audit,
-    Objects(std::collections::HashMap<u64, &'static str>),
+    Objects(Rc<dyn Fn(u64) -> bool>),
 }
 
 impl NotificationActions {
@@ -53,7 +53,9 @@ impl NotificationActions {
                 Some("event_log.actions.audit_view")
             }
             Self::Audit => None,
-            Self::Objects(labels) => labels.get(&entry.id).copied(),
+            Self::Objects(has_target) => {
+                has_target(entry.id).then_some("event_log.actions.show_target")
+            }
         }
     }
 }
@@ -62,7 +64,7 @@ impl NotificationActions {
 pub struct NotificationFrame {
     pub tokens: ThemeTokens,
     pub i18n: I18n,
-    pub notifications: NotificationState,
+    pub notifications: NotificationSnapshot,
     pub active_view: ActivityView,
     pub has_background: bool,
     pub transition: bool,
@@ -72,6 +74,7 @@ pub struct NotificationFrame {
 pub struct NotificationCenter {
     list: gpui::ListState,
     cache: VirtualListSignatureCache,
+    visible: Option<Arc<Vec<usize>>>,
     frame: Rc<NotificationFrame>,
     audit: Option<gpui::AnyView>,
 }
@@ -89,9 +92,17 @@ impl NotificationCenter {
                 ),
             ),
             cache: Default::default(),
+            visible: None,
         }
     }
     pub fn update_frame(&mut self, frame: NotificationFrame, cx: &mut Context<Self>) {
+        if !Arc::ptr_eq(
+            &self.frame.notifications.entries,
+            &frame.notifications.entries,
+        ) || self.frame.notifications.filter != frame.notifications.filter
+        {
+            self.visible = None;
+        }
         self.frame = Rc::new(frame);
         cx.notify();
     }
@@ -99,7 +110,8 @@ impl NotificationCenter {
 impl Render for NotificationCenter {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let list = if self.frame.active_view == ActivityView::Notifications {
-            self.frame.content(&self.list, &mut self.cache)
+            self.frame
+                .content(&self.list, &mut self.cache, &mut self.visible)
         } else {
             div().into_any_element()
         };
@@ -324,31 +336,33 @@ impl NotificationFrame {
         self: &Rc<Self>,
         state: &gpui::ListState,
         cache: &mut VirtualListSignatureCache,
+        visible: &mut Option<Arc<Vec<usize>>>,
     ) -> AnyElement {
-        let filtered = self
-            .notifications
-            .entries
-            .iter()
-            .rev()
-            .filter(|entry| self.notifications.matches_filter(entry))
-            .cloned()
-            .collect::<Vec<_>>();
-        let row_count = filtered.len();
-        let signatures = notification_sidebar_row_signatures(&filtered);
         let notification_spec = TauriVirtualListSpec::new(
             px(NOTIFICATION_SIDEBAR_ROW_HEIGHT_ESTIMATE),
             NOTIFICATION_SIDEBAR_VIRTUAL_OVERSCAN,
         );
-        {
-            sync_tauri_variable_list_state_by_signatures(
-                state,
-                cache,
-                "notifications-sidebar",
-                &signatures,
-                notification_spec,
-            );
-        }
-        let notification_rows = Arc::new(filtered);
+        let notification_rows = visible
+            .get_or_insert_with(|| {
+                let mut indices = Vec::new();
+                let mut signatures = Vec::new();
+                for (i, entry) in self.notifications.entries.iter().enumerate().rev() {
+                    if self.notifications.matches_filter(entry) {
+                        indices.push(i);
+                        signatures.push(notification_signature(entry));
+                    }
+                }
+                sync_tauri_variable_list_state_by_signatures(
+                    state,
+                    cache,
+                    "notifications-sidebar",
+                    &signatures,
+                    notification_spec,
+                );
+                Arc::new(indices)
+            })
+            .clone();
+        let row_count = notification_rows.len();
         let notification_list_state = state.clone();
         let frame = self.clone();
 
@@ -376,7 +390,9 @@ impl NotificationFrame {
                             notification_list_state,
                             notification_spec,
                             move |index, _window, _cx| {
-                                frame.render_notification_row(&notification_rows[index])
+                                frame.render_notification_row(
+                                    &frame.notifications.entries[notification_rows[index]],
+                                )
                             },
                         ))
                     }),
@@ -750,36 +766,31 @@ fn short_scope_id(id: &str) -> String {
     }
 }
 
-fn notification_sidebar_row_signatures(entries: &[NotificationEntry]) -> Vec<u64> {
-    entries
-        .iter()
-        .map(|entry| {
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            // The variable-height list must be invalidated when visible text or
-            // read state changes, mirroring React keys plus prop updates in
-            // Tauri's NotificationsPanel.
-            std::hash::Hash::hash(&entry.id, &mut hasher);
-            std::hash::Hash::hash(&(entry.status as u8), &mut hasher);
-            std::hash::Hash::hash(&(entry.kind as u8), &mut hasher);
-            std::hash::Hash::hash(&(entry.severity as u8), &mut hasher);
-            std::hash::Hash::hash(&entry.title, &mut hasher);
-            std::hash::Hash::hash(&entry.body, &mut hasher);
-            match &entry.scope {
-                NotificationScope::Global => {
-                    std::hash::Hash::hash(&0u8, &mut hasher);
-                }
-                NotificationScope::Node(node_id) => {
-                    std::hash::Hash::hash(&1u8, &mut hasher);
-                    std::hash::Hash::hash(node_id, &mut hasher);
-                }
-                NotificationScope::Connection(connection_id) => {
-                    std::hash::Hash::hash(&2u8, &mut hasher);
-                    std::hash::Hash::hash(connection_id, &mut hasher);
-                }
-            }
-            std::hash::Hasher::finish(&hasher)
-        })
-        .collect()
+fn notification_signature(entry: &NotificationEntry) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    // The variable-height list must be invalidated when visible text or
+    // read state changes, mirroring React keys plus prop updates in
+    // Tauri's NotificationsPanel.
+    std::hash::Hash::hash(&entry.id, &mut hasher);
+    std::hash::Hash::hash(&(entry.status as u8), &mut hasher);
+    std::hash::Hash::hash(&(entry.kind as u8), &mut hasher);
+    std::hash::Hash::hash(&(entry.severity as u8), &mut hasher);
+    std::hash::Hash::hash(&entry.title, &mut hasher);
+    std::hash::Hash::hash(&entry.body, &mut hasher);
+    match &entry.scope {
+        NotificationScope::Global => {
+            std::hash::Hash::hash(&0u8, &mut hasher);
+        }
+        NotificationScope::Node(node_id) => {
+            std::hash::Hash::hash(&1u8, &mut hasher);
+            std::hash::Hash::hash(node_id, &mut hasher);
+        }
+        NotificationScope::Connection(connection_id) => {
+            std::hash::Hash::hash(&2u8, &mut hasher);
+            std::hash::Hash::hash(connection_id, &mut hasher);
+        }
+    }
+    std::hash::Hasher::finish(&hasher)
 }
 
 pub fn notification_center_view_index(view: ActivityView) -> usize {

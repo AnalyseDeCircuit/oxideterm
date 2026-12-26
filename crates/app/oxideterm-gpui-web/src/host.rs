@@ -143,8 +143,9 @@ pub struct Workspace {
     pub palette: Palette,
     sender: Entity<sender::WebSender>,
     transients: TransientOverlays<ToastContent, ()>,
-    notice_targets: HashMap<u64, NoticeTarget>,
+    notice_targets: Rc<HashMap<u64, NoticeTarget>>,
     deadline: Option<Task<()>>,
+    armed_deadline: Option<Instant>,
     notifications: NotificationState,
     center: Entity<NotificationCenter>,
     pub catalog: Entity<PortableCatalogView>,
@@ -356,7 +357,7 @@ impl Workspace {
                 .as_ref()
                 .is_some_and(|bg| bg.includes("notification_center")),
             &notifications,
-            &HashMap::new(),
+            &Rc::default(),
             cx.weak_entity(),
         );
         let center = cx.new(|_| NotificationCenter::new(frame, None));
@@ -460,8 +461,9 @@ impl Workspace {
                 &tokens,
                 MotionDuration::Control,
             )),
-            notice_targets: HashMap::new(),
+            notice_targets: Rc::default(),
             deadline: None,
+            armed_deadline: None,
             notifications,
             center,
             catalog,
@@ -2012,8 +2014,14 @@ impl Workspace {
         self.arm_deadline(cx);
     }
     fn arm_deadline(&mut self, cx: &mut Context<Self>) {
-        self.deadline = self.transients.next_deadline().map(|d| {
+        let next = self.transients.next_deadline();
+        if self.armed_deadline == next {
+            return;
+        }
+        self.armed_deadline = next;
+        self.deadline = next.map(|d| {
             at_deadline(d, cx, |h, now, cx| {
+                h.armed_deadline = None;
                 h.transients.process_due_deadlines(now);
                 cx.notify();
                 h.arm_deadline(cx);

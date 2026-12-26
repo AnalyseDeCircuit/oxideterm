@@ -85,6 +85,7 @@ oxideterm-ai.workspace = true
 oxideterm-ai-tasks.workspace = true
 oxideterm-theme.workspace = true
 oxideterm-i18n.workspace = true
+oxideterm-audit.workspace = true
 oxideterm-notification-center.workspace = true
 oxideterm-settings.workspace = true
 oxideterm-local-files.workspace = true

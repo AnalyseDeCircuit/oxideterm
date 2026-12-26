@@ -56,7 +56,7 @@ impl WorkspaceApp {
         let frame = NotificationFrame {
             tokens: self.tokens,
             i18n: self.i18n.clone(),
-            notifications: self.notification_center.notifications.clone(),
+            notifications: self.notification_center.notifications.snapshot.clone(),
             active_view: self.notification_center.active_view,
             has_background: self.background_surface_active("notification_center"),
             actions: NotificationActions::Audit,

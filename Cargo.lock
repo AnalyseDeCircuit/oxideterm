@@ -8613,6 +8613,7 @@ dependencies = [
  "js-sys",
  "oxideterm-ai",
  "oxideterm-ai-tasks",
+ "oxideterm-audit",
  "oxideterm-connection-monitor",
  "oxideterm-environment",
  "oxideterm-gpui-ai",

@@ -1,4 +1,7 @@
-use std::collections::VecDeque;
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Arc,
+};
 use web_time::SystemTime;
 
 pub const DEFAULT_EVENT_LOG_CAPACITY: usize = 500;
@@ -72,6 +75,7 @@ impl Default for EventFilter {
 #[derive(Clone, Debug)]
 pub struct EventLogState {
     pub entries: VecDeque<EventLogEntry>,
+    pub revision: u64,
     pub next_id: u64,
     pub unread_count: u32,
     pub unread_errors: u32,
@@ -90,6 +94,7 @@ impl EventLogState {
     pub fn new(capacity: usize) -> Self {
         Self {
             entries: VecDeque::new(),
+            revision: 0,
             next_id: 1,
             unread_count: 0,
             unread_errors: 0,
@@ -121,16 +126,26 @@ impl EventLogState {
             source,
         });
         self.next_id = self.next_id.saturating_add(1);
-        while self.entries.len() > self.capacity {
-            self.entries.pop_front();
-        }
+        self.revision = self.revision.wrapping_add(1);
         self.unread_count = self.unread_count.saturating_add(1);
         if severity == EventSeverity::Error {
             self.unread_errors = self.unread_errors.saturating_add(1);
         }
+        // Unread events are always a suffix of the retained history.
+        if self.entries.len() > self.capacity
+            && let Some(old) = self.entries.pop_front()
+        {
+            if self.unread_count as usize > self.entries.len() {
+                self.unread_count -= 1;
+                if old.severity == EventSeverity::Error {
+                    self.unread_errors -= 1;
+                }
+            }
+        }
     }
 
     pub fn clear(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
         self.entries.clear();
         self.unread_count = 0;
         self.unread_errors = 0;
@@ -289,13 +304,33 @@ impl Default for NotificationFilter {
 
 #[derive(Clone, Debug)]
 pub struct NotificationState {
-    pub entries: VecDeque<NotificationEntry>,
+    pub snapshot: NotificationSnapshot,
+    dedupe: HashMap<String, u64>,
+    capacity: usize,
+}
+
+impl std::ops::Deref for NotificationState {
+    type Target = NotificationSnapshot;
+    fn deref(&self) -> &NotificationSnapshot {
+        &self.snapshot
+    }
+}
+impl std::ops::DerefMut for NotificationState {
+    fn deref_mut(&mut self) -> &mut NotificationSnapshot {
+        &mut self.snapshot
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct NotificationSnapshot {
+    pub entries: Arc<VecDeque<Arc<NotificationEntry>>>,
+    pub revision: u64,
+    pub unread_without_agent_prompts: u32,
     pub next_id: u64,
     pub unread_count: u32,
     pub unread_critical_count: u32,
     pub filter: NotificationFilter,
     pub dnd_enabled: bool,
-    capacity: usize,
 }
 
 impl Default for NotificationState {
@@ -307,13 +342,18 @@ impl Default for NotificationState {
 impl NotificationState {
     pub fn new(capacity: usize) -> Self {
         Self {
-            entries: VecDeque::new(),
-            next_id: 1,
-            unread_count: 0,
-            unread_critical_count: 0,
-            filter: NotificationFilter::default(),
-            dnd_enabled: true,
             capacity,
+            dedupe: HashMap::new(),
+            snapshot: NotificationSnapshot {
+                revision: 0,
+                unread_without_agent_prompts: 0,
+                entries: Arc::default(),
+                next_id: 1,
+                unread_count: 0,
+                unread_critical_count: 0,
+                filter: NotificationFilter::default(),
+                dnd_enabled: true,
+            },
         }
     }
 
@@ -326,77 +366,160 @@ impl NotificationState {
         scope: NotificationScope,
         dedupe_key: Option<String>,
     ) {
-        let title = title.into();
-        if let Some(dedupe_key) = dedupe_key.as_ref()
-            && let Some(existing) = self.entries.iter_mut().find(|entry| {
-                entry.dedupe_key.as_ref() == Some(dedupe_key)
-                    && entry.status != NotificationStatus::Read
-            })
-        {
-            existing.created_at = SystemTime::now();
-            existing.kind = kind;
-            existing.severity = severity;
-            existing.title = title;
-            existing.body = body;
-            existing.scope = scope;
-            existing.status = NotificationStatus::Unread;
-            self.recount();
-            return;
-        }
-
-        self.entries.push_back(NotificationEntry {
-            id: self.next_id,
+        let existing = dedupe_key
+            .as_ref()
+            .and_then(|k| self.dedupe.get(k))
+            .and_then(|id| self.index(*id));
+        let id = existing.map_or(self.next_id, |i| self.entries[i].id);
+        let entry = Arc::new(NotificationEntry {
+            id,
             created_at: SystemTime::now(),
             kind,
             severity,
-            title,
+            title: title.into(),
             body,
             status: NotificationStatus::Unread,
             scope,
             dedupe_key,
         });
-        self.next_id = self.next_id.saturating_add(1);
-        while self.entries.len() > self.capacity {
-            self.entries.pop_front();
+        self.changed();
+        self.account(&entry, true);
+        if let Some(index) = existing {
+            let old =
+                std::mem::replace(&mut Arc::make_mut(&mut self.snapshot.entries)[index], entry);
+            self.account(&old, false);
+            return;
         }
-        self.recount();
+        if let Some(key) = &entry.dedupe_key {
+            self.dedupe.insert(key.clone(), id);
+        }
+        self.snapshot.next_id = self.next_id.saturating_add(1);
+        Arc::make_mut(&mut self.snapshot.entries).push_back(entry);
+        if self.entries.len() > self.capacity {
+            self.remove_at(0);
+        }
+    }
+
+    fn index(&self, id: u64) -> Option<usize> {
+        self.entries.binary_search_by_key(&id, |e| e.id).ok()
+    }
+
+    fn changed(&mut self) {
+        self.snapshot.revision = self.revision.wrapping_add(1);
+    }
+
+    fn account(&mut self, entry: &NotificationEntry, add: bool) {
+        if entry.status == NotificationStatus::Read {
+            return;
+        }
+        let adjust = |n: &mut u32| {
+            if add {
+                *n += 1;
+            } else {
+                *n -= 1;
+            }
+        };
+        adjust(&mut self.snapshot.unread_count);
+        if matches!(
+            entry.severity,
+            NotificationSeverity::Critical | NotificationSeverity::Error
+        ) {
+            adjust(&mut self.snapshot.unread_critical_count);
+        }
+        let duplicate = entry.kind == NotificationKind::Agent
+            && entry.dedupe_key.as_deref().is_some_and(|key| {
+                key.starts_with("agent-attention:")
+                    && (key.ends_with(":ai.agents.approval")
+                        || key.ends_with(":ai.questions.waiting"))
+            });
+        if !duplicate {
+            adjust(&mut self.snapshot.unread_without_agent_prompts);
+        }
+    }
+
+    fn forget(&mut self, entry: &NotificationEntry) {
+        if entry.status == NotificationStatus::Unread {
+            self.account(entry, false);
+            if let Some(key) = &entry.dedupe_key {
+                self.dedupe.remove(key);
+            }
+        }
     }
 
     pub fn resolve_connection_for_node(&mut self, node_id: &str) {
-        self.entries.retain(|entry| {
-            let scoped_to_node =
-                matches!(&entry.scope, NotificationScope::Node(entry_node_id) if entry_node_id == node_id);
-            let connection_kind = matches!(
-                entry.kind,
-                NotificationKind::Connection | NotificationKind::Security
-            );
-            !(scoped_to_node && connection_kind)
+        let matches = |e: &NotificationEntry| {
+            matches!(&e.scope,NotificationScope::Node(id) if id==node_id)
+                && matches!(
+                    e.kind,
+                    NotificationKind::Connection | NotificationKind::Security
+                )
+        };
+        if !self.entries.iter().any(|e| matches(e)) {
+            return;
+        }
+        let mut entries = std::mem::take(&mut self.snapshot.entries);
+        Arc::make_mut(&mut entries).retain(|e| {
+            if matches(e) {
+                self.forget(e);
+                false
+            } else {
+                true
+            }
         });
-        self.recount();
+        self.snapshot.entries = entries;
+        self.changed();
     }
 
     pub fn clear(&mut self) {
-        self.entries.clear();
-        self.recount();
+        self.snapshot.entries = Arc::default();
+        self.reset_counts();
+        self.changed();
+    }
+
+    fn reset_counts(&mut self) {
+        self.dedupe.clear();
+        self.snapshot.unread_count = 0;
+        self.snapshot.unread_critical_count = 0;
+        self.snapshot.unread_without_agent_prompts = 0;
     }
 
     pub fn mark_all_read(&mut self) {
-        for entry in &mut self.entries {
-            entry.status = NotificationStatus::Read;
+        if self.unread_count == 0 {
+            return;
         }
-        self.recount();
+        for entry in Arc::make_mut(&mut self.snapshot.entries) {
+            if entry.status == NotificationStatus::Unread {
+                Arc::make_mut(entry).status = NotificationStatus::Read;
+            }
+        }
+        self.reset_counts();
+        self.changed();
     }
 
     pub fn mark_read(&mut self, id: u64) {
-        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
-            entry.status = NotificationStatus::Read;
+        if let Some(i) = self.index(id)
+            && self.entries[i].status == NotificationStatus::Unread
+        {
+            let entry = self.entries[i].clone();
+            self.forget(&entry);
+            drop(entry);
+            Arc::make_mut(&mut Arc::make_mut(&mut self.snapshot.entries)[i]).status =
+                NotificationStatus::Read;
+            self.changed();
         }
-        self.recount();
+    }
+
+    fn remove_at(&mut self, i: usize) {
+        if let Some(entry) = Arc::make_mut(&mut self.snapshot.entries).remove(i) {
+            self.forget(&entry);
+            self.changed();
+        }
     }
 
     pub fn remove(&mut self, id: u64) {
-        self.entries.retain(|entry| entry.id != id);
-        self.recount();
+        if let Some(i) = self.index(id) {
+            self.remove_at(i);
+        }
     }
 
     pub fn toggle_dnd(&mut self) {
@@ -433,6 +556,23 @@ impl NotificationState {
         };
     }
 
+    pub fn recount(&mut self) {
+        self.reset_counts();
+        let entries = self.entries.clone();
+        for e in entries
+            .iter()
+            .filter(|e| e.status == NotificationStatus::Unread)
+        {
+            self.account(e, true);
+            if let Some(key) = &e.dedupe_key {
+                self.dedupe.insert(key.clone(), e.id);
+            }
+        }
+        self.changed();
+    }
+}
+
+impl NotificationSnapshot {
     pub fn matches_filter(&self, entry: &NotificationEntry) -> bool {
         let status_matches = match self.filter.status {
             NotificationStatusFilter::All => true,
@@ -458,22 +598,6 @@ impl NotificationState {
             NotificationKindFilter::Agent => entry.kind == NotificationKind::Agent,
         };
         status_matches && severity_matches && kind_matches
-    }
-
-    pub fn recount(&mut self) {
-        self.unread_count = 0;
-        self.unread_critical_count = 0;
-        for entry in &self.entries {
-            if entry.status == NotificationStatus::Unread {
-                self.unread_count = self.unread_count.saturating_add(1);
-                if matches!(
-                    entry.severity,
-                    NotificationSeverity::Critical | NotificationSeverity::Error
-                ) {
-                    self.unread_critical_count = self.unread_critical_count.saturating_add(1);
-                }
-            }
-        }
     }
 }
 
@@ -513,6 +637,22 @@ mod tests {
         assert_eq!(state.unread_count, 1);
         assert_eq!(state.unread_critical_count, 1);
         assert_eq!(state.entries[0].body.as_deref(), Some("second"));
+        let snapshot = state.snapshot.clone();
+        state.mark_read(1);
+        state.mark_read(1);
+        assert_eq!(snapshot.entries[0].status, NotificationStatus::Unread);
+        assert_eq!((state.unread_count, state.unread_critical_count), (0, 0));
+        state.push(
+            NotificationKind::Connection,
+            NotificationSeverity::Info,
+            "retry",
+            None,
+            NotificationScope::Global,
+            Some("connection-lost:node-a".into()),
+        );
+        assert_eq!(state.entries[1].title, "retry");
+        state.remove(1);
+        assert_eq!((state.unread_count, state.unread_critical_count), (1, 0));
     }
 
     #[test]
@@ -540,6 +680,30 @@ mod tests {
         assert_eq!(state.filtered_counts(), (1, 0, 1));
         state.filter.category = EventCategoryFilter::Node;
         assert_eq!(state.filtered_counts(), (0, 0, 1));
+        state.capacity = 2;
+        for title in ["third", "fourth"] {
+            state.push(
+                EventSeverity::Info,
+                EventCategory::Node,
+                None,
+                None,
+                title,
+                None,
+                "test",
+            );
+        }
+        assert_eq!((state.unread_count, state.unread_errors), (2, 0));
+        state.mark_read();
+        state.push(
+            EventSeverity::Error,
+            EventCategory::Node,
+            None,
+            None,
+            "new",
+            None,
+            "test",
+        );
+        assert_eq!((state.unread_count, state.unread_errors), (1, 1));
     }
 
     #[test]

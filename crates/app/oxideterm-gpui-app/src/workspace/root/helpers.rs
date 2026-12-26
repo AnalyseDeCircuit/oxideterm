@@ -540,10 +540,9 @@ impl WorkspaceApp {
         detail: Option<String>,
         source: &'static str,
     ) {
-        let title = title.into();
-        let redacted_title = oxideterm_audit::redact(&title);
-        let redacted_detail = detail.as_deref().map(oxideterm_audit::redact);
-        let detail_str = redacted_detail.as_deref().map_or("", String::as_str);
+        let title = oxideterm_audit::redact_owned(title.into());
+        let detail = detail.map(oxideterm_audit::redact_owned);
+        let detail_str = detail.as_deref().unwrap_or_default();
         let node_id_str = node_id.as_ref().map(|id| id.0.as_str()).unwrap_or("");
         match severity {
             WorkspaceEventSeverity::Error | WorkspaceEventSeverity::Warn => {
@@ -552,7 +551,7 @@ impl WorkspaceApp {
                     severity = ?severity,
                     category = ?category,
                     node_id = %node_id_str,
-                    title = %redacted_title.as_str(),
+                    title = %title.as_str(),
                     detail = %detail_str,
                     "workspace event"
                 );
@@ -563,7 +562,7 @@ impl WorkspaceApp {
                     severity = ?severity,
                     category = ?category,
                     node_id = %node_id_str,
-                    title = %redacted_title.as_str(),
+                    title = %title.as_str(),
                     detail = %detail_str,
                     "workspace event"
                 );
@@ -589,10 +588,9 @@ impl WorkspaceApp {
         scope: WorkspaceNotificationScope,
         dedupe_key: Option<String>,
     ) {
-        let title = title.into();
-        let redacted_title = oxideterm_audit::redact(&title);
-        let redacted_body = body.as_deref().map(oxideterm_audit::redact);
-        let body_str = redacted_body.as_deref().map_or("", String::as_str);
+        let title = oxideterm_audit::redact_owned(title.into());
+        let body = body.map(oxideterm_audit::redact_owned);
+        let body_str = body.as_deref().unwrap_or_default();
         match severity {
             WorkspaceNotificationSeverity::Error
             | WorkspaceNotificationSeverity::Critical
@@ -600,7 +598,7 @@ impl WorkspaceApp {
                 tracing::warn!(
                     kind = ?kind,
                     severity = ?severity,
-                    title = %redacted_title.as_str(),
+                    title = %title.as_str(),
                     body = %body_str,
                     "workspace notification"
                 );
@@ -609,7 +607,7 @@ impl WorkspaceApp {
                 tracing::debug!(
                     kind = ?kind,
                     severity = ?severity,
-                    title = %redacted_title.as_str(),
+                    title = %title.as_str(),
                     body = %body_str,
                     "workspace notification"
                 );
