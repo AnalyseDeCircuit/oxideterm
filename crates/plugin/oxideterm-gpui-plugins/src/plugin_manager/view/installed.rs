@@ -226,6 +226,7 @@ impl ManagerPanel {
                 tags,
             )
         };
+        let modern = self.frame.tokens.is_modern_shell();
         let pill_colors =
             oxideterm_gpui_ui::status_pill_colors(&self.frame.tokens, state_tone, false);
         let mut row = oxideterm_gpui_settings_view::plugin_manager::plugin_card_container(
@@ -235,8 +236,8 @@ impl ManagerPanel {
         .id(format!("plugin-installed-row-{}", plugin.manifest.id))
         .w_full()
         .min_w_0()
-        .px(px(16.0))
-        .py(px(14.0))
+        .px(px(if modern { 16.0 } else { 12.0 }))
+        .py(px(if modern { 14.0 } else { 10.0 }))
         .flex()
         .flex_col()
         .gap(px(self.frame.tokens.spacing.two))
@@ -254,7 +255,7 @@ impl ManagerPanel {
                         .overflow_hidden()
                         .flex()
                         .items_start()
-                        .gap(px(12.0))
+                        .gap(px(if modern { 12.0 } else { 10.0 }))
                         .child(
                             oxideterm_gpui_settings_view::plugin_manager::plugin_icon_tile(
                                 &self.frame.tokens,
@@ -290,13 +291,22 @@ impl ManagerPanel {
                                                 .flex_none()
                                                 .rounded(px(self.frame.tokens.radii.sm))
                                                 .border_1()
-                                                .border_color(
+                                                .border_color(if modern {
                                                     oxideterm_gpui_ui::hairline_divider_color(
                                                         &self.frame.tokens,
                                                         has_background,
-                                                    ),
-                                                )
-                                                .bg(rgb(theme.bg_secondary))
+                                                    )
+                                                } else {
+                                                    oxideterm_gpui_settings_view::plugin_manager::plugin_manager_theme_border_half(
+                                                        theme.border,
+                                                        has_background,
+                                                    )
+                                                })
+                                                .bg(rgb(if modern {
+                                                    theme.bg_secondary
+                                                } else {
+                                                    theme.bg_panel
+                                                }))
                                                 .px(px(6.0))
                                                 .py(px(1.0))
                                                 .text_size(px(11.0))
@@ -306,7 +316,7 @@ impl ManagerPanel {
                                                 .text_color(rgb(theme.text_muted))
                                                 .child(format!("v{}", plugin.manifest.version)),
                                         )
-                                        .child(
+                                        .child(if modern {
                                             div()
                                                 .flex_none()
                                                 .rounded_full()
@@ -316,8 +326,21 @@ impl ManagerPanel {
                                                 .text_size(px(11.0))
                                                 .font_weight(gpui::FontWeight::MEDIUM)
                                                 .text_color(pill_colors.text)
-                                                .child(state_label),
-                                        ),
+                                                .child(state_label)
+                                        } else {
+                                            div()
+                                                .flex_none()
+                                                .rounded(px(self.frame.tokens.radii.sm))
+                                                .border_1()
+                                                .border_color(pill_colors.border)
+                                                .bg(pill_colors.background)
+                                                .px(px(6.0))
+                                                .py(px(1.0))
+                                                .text_size(px(11.0))
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(pill_colors.text)
+                                                .child(state_label)
+                                        }),
                                 )
                                 .child(
                                     div()

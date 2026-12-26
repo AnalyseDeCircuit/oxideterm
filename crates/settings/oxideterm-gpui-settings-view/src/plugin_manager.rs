@@ -132,22 +132,33 @@ pub fn plugin_category_icon_and_color(tokens: &ThemeTokens, tags: &[String]) -> 
 }
 
 pub fn plugin_icon_tile(tokens: &ThemeTokens, icon: LucideIcon, tint: u32) -> Div {
-    let radius = if tokens.is_modern_shell() {
-        tokens.radii.md.max(9.0)
+    let theme = tokens.ui;
+    if tokens.is_modern_shell() {
+        div()
+            .flex_none()
+            .size(px(36.0))
+            .rounded(px(tokens.radii.md.max(9.0)))
+            .border_1()
+            .border_color(plugin_manager_theme_alpha(tint, 0x33))
+            .bg(plugin_manager_theme_alpha(tint, 0x1a))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(svg().path(icon.path()).size(px(18.0)).text_color(rgb(tint)))
     } else {
-        tokens.radii.md
-    };
-    div()
-        .flex_none()
-        .size(px(36.0))
-        .rounded(px(radius))
-        .border_1()
-        .border_color(plugin_manager_theme_alpha(tint, 0x33))
-        .bg(plugin_manager_theme_alpha(tint, 0x1a))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(svg().path(icon.path()).size(px(18.0)).text_color(rgb(tint)))
+        // Classic uses a crisp neutral framed icon tile rather than a tinted pastel badge.
+        div()
+            .flex_none()
+            .size(px(32.0))
+            .rounded(px(tokens.radii.sm))
+            .border_1()
+            .border_color(rgb(theme.border))
+            .bg(rgb(theme.bg_panel))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(svg().path(icon.path()).size(px(16.0)).text_color(rgb(tint)))
+    }
 }
 
 pub fn plugin_card_container(tokens: &ThemeTokens, has_background: bool) -> Div {
@@ -161,9 +172,13 @@ pub fn plugin_card_container(tokens: &ThemeTokens, has_background: bool) -> Div 
     let border = if modern {
         oxideterm_gpui_ui::chrome_seam_color(tokens, has_background)
     } else {
-        plugin_manager_theme_border_half(theme.border, has_background)
+        plugin_manager_classic_border(theme.border, has_background)
     };
-    let hover_border = oxideterm_gpui_ui::control_hover_border_color(tokens);
+    let hover_border = if modern {
+        oxideterm_gpui_ui::control_hover_border_color(tokens)
+    } else {
+        rgb(theme.border_strong)
+    };
     let card = div()
         .min_w_0()
         .rounded(px(radius))
@@ -180,7 +195,8 @@ pub fn plugin_card_container(tokens: &ThemeTokens, has_background: bool) -> Div 
 
 pub fn plugin_inset_details_tray(tokens: &ThemeTokens, has_background: bool) -> Div {
     let theme = tokens.ui;
-    let radius = if tokens.is_modern_shell() {
+    let modern = tokens.is_modern_shell();
+    let radius = if modern {
         tokens.radii.md.max(8.0)
     } else {
         tokens.radii.sm
@@ -190,16 +206,21 @@ pub fn plugin_inset_details_tray(tokens: &ThemeTokens, has_background: bool) -> 
         .min_w_0()
         .rounded(px(radius))
         .border_1()
-        .border_color(oxideterm_gpui_ui::hairline_divider_color(
-            tokens,
-            has_background,
-        ))
-        .bg(if has_background {
-            plugin_manager_theme_alpha(theme.bg_secondary, 0x73)
+        .border_color(if modern {
+            oxideterm_gpui_ui::hairline_divider_color(tokens, has_background)
         } else {
-            rgb(theme.bg_secondary)
+            plugin_manager_theme_border_half(theme.border, has_background)
         })
-        .p(px(12.0))
+        .bg(if modern {
+            if has_background {
+                plugin_manager_theme_alpha(theme.bg_secondary, 0x73)
+            } else {
+                rgb(theme.bg_secondary)
+            }
+        } else {
+            plugin_manager_panel_fill(theme.bg_sunken, has_background)
+        })
+        .p(px(if modern { 12.0 } else { 10.0 }))
 }
 
 fn plugin_grid_ghost_spacer() -> Div {
@@ -286,6 +307,7 @@ impl PluginPage<'_> {
         let tokens = self.tokens;
         let padding = self.tokens.metrics.settings_content_padding;
         let gap = self.tokens.metrics.settings_page_gap;
+        let content_max_width = self.tokens.metrics.settings_content_max_width;
         let count = state.item_count();
         div()
             .id("plugin-manager-scroll")
@@ -329,7 +351,17 @@ impl PluginPage<'_> {
                         .w_full()
                         .min_w(px(0.0))
                         .flex()
-                        .child(content.child(body))
+                        .child(
+                            content.child(
+                                // Match the shared settings reading measure on wide viewports.
+                                div()
+                                    .w_full()
+                                    .min_w(px(0.0))
+                                    .max_w(px(content_max_width))
+                                    .mx_auto()
+                                    .child(body),
+                            ),
+                        )
                         .into_any_element()
                 },
             ))
@@ -542,7 +574,8 @@ impl PluginPage<'_> {
     }
     pub fn installed(&self, tags: AnyElement, has_background: bool) -> Div {
         let theme = self.tokens.ui;
-        let radius = if self.tokens.is_modern_shell() {
+        let modern = self.tokens.is_modern_shell();
+        let radius = if modern {
             self.tokens.radii.lg.max(10.0)
         } else {
             self.tokens.radii.md
@@ -552,7 +585,7 @@ impl PluginPage<'_> {
             .min_w(px(0.0))
             .flex()
             .flex_col()
-            .gap(px(14.0))
+            .gap(px(if modern { 14.0 } else { 12.0 }))
             .min_h(px(260.0))
             .child(
                 div()
@@ -560,17 +593,22 @@ impl PluginPage<'_> {
                     .min_w_0()
                     .rounded(px(radius))
                     .border_1()
-                    .border_color(oxideterm_gpui_ui::hairline_divider_color(
-                        &self.tokens,
-                        has_background,
-                    ))
-                    .bg(if has_background {
-                        plugin_manager_theme_alpha(theme.bg_secondary, 0x73)
+                    .border_color(if modern {
+                        oxideterm_gpui_ui::hairline_divider_color(&self.tokens, has_background)
                     } else {
-                        rgb(theme.bg_secondary)
+                        plugin_manager_classic_border(theme.border, has_background)
                     })
-                    .px(px(12.0))
-                    .py(px(10.0))
+                    .bg(if modern {
+                        if has_background {
+                            plugin_manager_theme_alpha(theme.bg_secondary, 0x73)
+                        } else {
+                            rgb(theme.bg_secondary)
+                        }
+                    } else {
+                        plugin_manager_panel_fill(theme.bg_panel, has_background)
+                    })
+                    .px(px(if modern { 12.0 } else { 10.0 }))
+                    .py(px(if modern { 10.0 } else { 8.0 }))
                     .child(tags),
             )
     }
@@ -636,7 +674,8 @@ impl PluginPage<'_> {
         has_background: bool,
     ) -> Div {
         let theme = self.tokens.ui;
-        let radius = if self.tokens.is_modern_shell() {
+        let modern = self.tokens.is_modern_shell();
+        let radius = if modern {
             self.tokens.radii.lg.max(10.0)
         } else {
             self.tokens.radii.md
@@ -646,26 +685,31 @@ impl PluginPage<'_> {
             .min_w(px(0.0))
             .flex()
             .flex_col()
-            .gap(px(14.0))
+            .gap(px(if modern { 14.0 } else { 12.0 }))
             .child(
                 div()
                     .w_full()
                     .min_w(px(0.0))
                     .rounded(px(radius))
                     .border_1()
-                    .border_color(oxideterm_gpui_ui::hairline_divider_color(
-                        &self.tokens,
-                        has_background,
-                    ))
-                    .bg(if has_background {
-                        plugin_manager_theme_alpha(theme.bg_secondary, 0x73)
+                    .border_color(if modern {
+                        oxideterm_gpui_ui::hairline_divider_color(&self.tokens, has_background)
                     } else {
-                        rgb(theme.bg_secondary)
+                        plugin_manager_classic_border(theme.border, has_background)
                     })
-                    .p(px(12.0))
+                    .bg(if modern {
+                        if has_background {
+                            plugin_manager_theme_alpha(theme.bg_secondary, 0x73)
+                        } else {
+                            rgb(theme.bg_secondary)
+                        }
+                    } else {
+                        plugin_manager_panel_fill(theme.bg_panel, has_background)
+                    })
+                    .p(px(if modern { 12.0 } else { 10.0 }))
                     .flex()
                     .flex_col()
-                    .gap(px(10.0))
+                    .gap(px(if modern { 10.0 } else { 8.0 }))
                     .child(
                         div()
                             .w_full()
@@ -718,7 +762,11 @@ impl PluginPage<'_> {
             .flex()
             .flex_wrap()
             .items_stretch()
-            .gap(px(12.0));
+            .gap(px(if self.tokens.is_modern_shell() {
+                12.0
+            } else {
+                10.0
+            }));
         let mut unexpanded_run = 0usize;
         for (expanded, element) in rows {
             if expanded {
@@ -955,22 +1003,15 @@ impl PluginPage<'_> {
             actions,
         } = data;
         let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
         let capabilities = capabilities_label(self.i18n, entry);
         let tags = entry.tags.as_deref().unwrap_or_default();
         let (icon, icon_tint) = plugin_category_icon_and_color(&self.tokens, tags);
         let primary_category = tags.first().map(|tag| self.plugin_tag_label(tag));
         let status_badge = if update_available {
-            Some((
-                self.i18n.t("plugin.update"),
-                plugin_manager_theme_alpha(theme.accent, 0x1a),
-                rgb(theme.accent),
-            ))
+            Some((self.i18n.t("plugin.update"), theme.accent))
         } else if installed_version.is_some() {
-            Some((
-                self.i18n.t("plugin.installed"),
-                plugin_manager_theme_alpha(theme.success, 0x1a),
-                rgb(theme.success),
-            ))
+            Some((self.i18n.t("plugin.installed"), theme.success))
         } else {
             None
         };
@@ -994,7 +1035,7 @@ impl PluginPage<'_> {
             .flex_1()
             .flex()
             .flex_col()
-            .gap(px(3.0))
+            .gap(px(if modern { 3.0 } else { 2.0 }))
             .child(
                 div()
                     .w_full()
@@ -1012,19 +1053,32 @@ impl PluginPage<'_> {
                             .text_color(rgb(theme.text_heading))
                             .child(entry.name.clone()),
                     )
-                    .when_some(status_badge, |row, (label, bg, fg)| {
-                        row.child(
+                    .when_some(status_badge, |row, (label, badge_color)| {
+                        row.child(if modern {
                             div()
                                 .flex_none()
                                 .rounded_full()
-                                .bg(bg)
+                                .bg(plugin_manager_theme_alpha(badge_color, 0x1a))
                                 .px(px(7.0))
                                 .py(px(1.0))
                                 .text_size(px(11.0))
                                 .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(fg)
-                                .child(label),
-                        )
+                                .text_color(rgb(badge_color))
+                                .child(label)
+                        } else {
+                            div()
+                                .flex_none()
+                                .rounded(px(self.tokens.radii.sm))
+                                .border_1()
+                                .border_color(plugin_manager_theme_alpha(badge_color, 0x66))
+                                .bg(plugin_manager_theme_alpha(badge_color, 0x16))
+                                .px(px(6.0))
+                                .py(px(1.0))
+                                .text_size(px(11.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(rgb(badge_color))
+                                .child(label)
+                        })
                     }),
             )
             .child(
@@ -1042,14 +1096,14 @@ impl PluginPage<'_> {
             .min_w_0()
             .flex()
             .flex_col()
-            .gap(px(10.0))
+            .gap(px(if modern { 10.0 } else { 8.0 }))
             .child(
                 div()
                     .w_full()
                     .min_w_0()
                     .flex()
                     .items_start()
-                    .gap(px(12.0))
+                    .gap(px(if modern { 12.0 } else { 10.0 }))
                     .child(plugin_icon_tile(&self.tokens, icon, icon_tint))
                     .child(header_meta),
             )
@@ -1070,6 +1124,11 @@ impl PluginPage<'_> {
                     div()
                         .w_full()
                         .rounded(px(self.tokens.radii.sm))
+                        .when(!modern, |alert| {
+                            alert
+                                .border_1()
+                                .border_color(plugin_manager_theme_alpha(color, 0x55))
+                        })
                         .bg(plugin_manager_theme_alpha(color, 0x14))
                         .px(px(8.0))
                         .py(px(5.0))
@@ -1084,6 +1143,11 @@ impl PluginPage<'_> {
                     div()
                         .w_full()
                         .rounded(px(self.tokens.radii.sm))
+                        .when(!modern, |alert| {
+                            alert
+                                .border_1()
+                                .border_color(plugin_manager_theme_alpha(theme.error, 0x55))
+                        })
                         .bg(plugin_manager_theme_alpha(theme.error, 0x14))
                         .px(px(8.0))
                         .py(px(5.0))
@@ -1110,16 +1174,9 @@ impl PluginPage<'_> {
             entry.id.clone()
         };
 
-        let footer = div()
+        let footer_content = div()
             .w_full()
             .min_w_0()
-            .mt(px(12.0))
-            .pt(px(10.0))
-            .border_t_1()
-            .border_color(oxideterm_gpui_ui::hairline_divider_color(
-                &self.tokens,
-                has_background,
-            ))
             .flex()
             .items_center()
             .justify_between()
@@ -1143,7 +1200,110 @@ impl PluginPage<'_> {
                     .children(actions),
             );
 
-        plugin_card_container(&self.tokens, has_background)
+        let footer = if modern {
+            footer_content
+                .mt(px(12.0))
+                .pt(px(10.0))
+                .border_t_1()
+                .border_color(oxideterm_gpui_ui::hairline_divider_color(
+                    &self.tokens,
+                    has_background,
+                ))
+        } else {
+            // Classic cards anchor actions in a distinct flush panel footer strip.
+            footer_content
+                .rounded_b(px((self.tokens.radii.md - 1.0).max(0.0)))
+                .border_t_1()
+                .border_color(plugin_manager_theme_border_half(
+                    theme.border,
+                    has_background,
+                ))
+                .bg(plugin_manager_panel_fill(theme.bg_panel, has_background))
+                .px(px(12.0))
+                .py(px(8.0))
+        };
+
+        let details_tray = expanded.then(|| {
+            plugin_inset_details_tray(&self.tokens, has_background)
+                .mt(px(if modern { 12.0 } else { 10.0 }))
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .text_size(px(self.tokens.metrics.ui_text_xs))
+                .line_height(px(self.tokens.metrics.ui_text_xs + 6.0))
+                .text_color(rgb(theme.text_muted))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(self.tokens.spacing.three))
+                        .when_some(entry.author.clone(), |metadata, author| {
+                            metadata.child(
+                                self.i18n
+                                    .t("plugin.by_author")
+                                    .replace("{{author}}", &author),
+                            )
+                        })
+                        .when_some(homepage, |metadata, homepage| {
+                            metadata.child(
+                                oxideterm_gpui_ui::button::button_with(
+                                    &self.tokens,
+                                    self.i18n.t("plugin.marketplace_homepage"),
+                                    oxideterm_gpui_ui::button::ButtonOptions {
+                                        variant: oxideterm_gpui_ui::button::ButtonVariant::Link,
+                                        size: oxideterm_gpui_ui::button::ButtonSize::Sm,
+                                        ..Default::default()
+                                    },
+                                )
+                                .h_auto()
+                                .px_0()
+                                .gap(px(self.tokens.spacing.one))
+                                .text_size(px(self.tokens.metrics.ui_text_xs))
+                                .child(Self::render_lucide_icon(
+                                    LucideIcon::ExternalLink,
+                                    self.tokens.metrics.ui_text_xs,
+                                    rgb(theme.accent),
+                                ))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    move |_event, _window, cx| {
+                                        cx.open_url(&homepage);
+                                        cx.stop_propagation();
+                                    },
+                                ),
+                            )
+                        }),
+                )
+                .child(self.license(entry.license.as_deref(), license_url, None))
+                .child(self.detail(self.i18n.t("plugin.create_plugin_id"), entry.id.clone()))
+                .when_some(
+                    installed_version.filter(|version| version != &entry.version),
+                    |details, version| {
+                        details.child(
+                            self.i18n
+                                .t("plugin.marketplace_installed_version")
+                                .replace("{{version}}", &version),
+                        )
+                    },
+                )
+                .when_some(capabilities, |details, label| details.child(label))
+                .when(
+                    entry
+                        .tags
+                        .as_ref()
+                        .is_some_and(|tags| tags.iter().any(|tag| tag == "acp")),
+                    |details| {
+                        details.child(
+                            div()
+                                .whitespace_normal()
+                                .child(self.i18n.t("plugin.acp_setup_hint")),
+                        )
+                    },
+                )
+        });
+
+        let card = plugin_card_container(&self.tokens, has_background)
             .id(format!("plugin-marketplace-row-{}", entry.id))
             .when(expanded, |card| card.w_full().flex_basis(relative(1.0)))
             .when(!expanded, |card| {
@@ -1151,97 +1311,33 @@ impl PluginPage<'_> {
                     .min_w(px(PLUGIN_GRID_CARD_MIN_WIDTH))
                     .flex_basis(relative(0.46))
             })
-            .p(px(15.0))
             .flex()
             .flex_col()
-            .justify_between()
-            .child(top_block)
-            .when(expanded, |row| {
-                row.child(
-                    plugin_inset_details_tray(&self.tokens, has_background)
-                        .mt(px(12.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.0))
-                        .text_size(px(self.tokens.metrics.ui_text_xs))
-                        .line_height(px(self.tokens.metrics.ui_text_xs + 6.0))
-                        .text_color(rgb(theme.text_muted))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .items_center()
-                                .gap(px(self.tokens.spacing.three))
-                                .when_some(entry.author.clone(), |metadata, author| {
-                                    metadata.child(
-                                        self.i18n
-                                            .t("plugin.by_author")
-                                            .replace("{{author}}", &author),
-                                    )
-                                })
-                                .when_some(homepage, |metadata, homepage| {
-                                    metadata.child(
-                                        oxideterm_gpui_ui::button::button_with(
-                                            &self.tokens,
-                                            self.i18n.t("plugin.marketplace_homepage"),
-                                            oxideterm_gpui_ui::button::ButtonOptions {
-                                                variant:
-                                                    oxideterm_gpui_ui::button::ButtonVariant::Link,
-                                                size: oxideterm_gpui_ui::button::ButtonSize::Sm,
-                                                ..Default::default()
-                                            },
-                                        )
-                                        .h_auto()
-                                        .px_0()
-                                        .gap(px(self.tokens.spacing.one))
-                                        .text_size(px(self.tokens.metrics.ui_text_xs))
-                                        .child(Self::render_lucide_icon(
-                                            LucideIcon::ExternalLink,
-                                            self.tokens.metrics.ui_text_xs,
-                                            rgb(theme.accent),
-                                        ))
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            move |_event, _window, cx| {
-                                                cx.open_url(&homepage);
-                                                cx.stop_propagation();
-                                            },
-                                        ),
-                                    )
-                                }),
-                        )
-                        .child(self.license(entry.license.as_deref(), license_url, None))
-                        .child(
-                            self.detail(self.i18n.t("plugin.create_plugin_id"), entry.id.clone()),
-                        )
-                        .when_some(
-                            installed_version.filter(|version| version != &entry.version),
-                            |details, version| {
-                                details.child(
-                                    self.i18n
-                                        .t("plugin.marketplace_installed_version")
-                                        .replace("{{version}}", &version),
-                                )
-                            },
-                        )
-                        .when_some(capabilities, |details, label| details.child(label))
-                        .when(
-                            entry
-                                .tags
-                                .as_ref()
-                                .is_some_and(|tags| tags.iter().any(|tag| tag == "acp")),
-                            |details| {
-                                details.child(
-                                    div()
-                                        .whitespace_normal()
-                                        .child(self.i18n.t("plugin.acp_setup_hint")),
-                                )
-                            },
-                        ),
-                )
-            })
+            .justify_between();
+
+        if modern {
+            card.p(px(15.0))
+                .child(top_block)
+                .children(details_tray)
+                .child(footer)
+                .into_any_element()
+        } else {
+            card.child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex_1()
+                    .px(px(12.0))
+                    .pt(px(12.0))
+                    .pb(px(10.0))
+                    .flex()
+                    .flex_col()
+                    .child(top_block)
+                    .children(details_tray),
+            )
             .child(footer)
             .into_any_element()
+        }
     }
     pub fn action(
         &self,
@@ -1389,11 +1485,23 @@ fn plugin_manager_theme_panel_bg(color: u32, has_background: bool) -> Rgba {
     plugin_manager_theme_card_bg(color, has_background)
 }
 
+pub fn plugin_manager_panel_fill(color: u32, has_background: bool) -> Rgba {
+    plugin_manager_theme_panel_bg(color, has_background)
+}
+
 fn plugin_manager_theme_card_bg(color: u32, has_background: bool) -> Rgba {
     oxideterm_gpui_ui::surface::color_for_background(
         color,
         has_background,
         PLUGIN_MANAGER_BG_ACTIVE_THEME_ALPHA,
+    )
+}
+
+pub fn plugin_manager_classic_border(color: u32, has_background: bool) -> Rgba {
+    oxideterm_gpui_ui::surface::color_for_background(
+        color,
+        has_background,
+        PLUGIN_MANAGER_BG_ACTIVE_BORDER_HALF_ALPHA,
     )
 }
 

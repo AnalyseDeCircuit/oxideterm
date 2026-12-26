@@ -6,7 +6,8 @@ use crate::plugin_entity::PluginWorkspaceEntity;
 use gpui::{prelude::*, *};
 use oxideterm_gpui_settings_view::plugin_manager::{
     Listing, PLUGIN_MANAGER_ROW_ACTION_SIZE,
-    capabilities_label as native_plugin_registry_capabilities_label,
+    capabilities_label as native_plugin_registry_capabilities_label, plugin_manager_classic_border,
+    plugin_manager_panel_fill, plugin_manager_theme_border_half,
 };
 use oxideterm_gpui_ui::{
     ActionSlotRowOptions, IconButtonOptions, StatusTone, SurfaceKind, SurfaceOptions,
@@ -53,7 +54,8 @@ impl ManagerStyle<'_> {
 
     pub fn render_native_plugin_compatibility_notice(&self, has_background: bool) -> AnyElement {
         let theme = self.tokens.ui;
-        let radius = if self.tokens.is_modern_shell() {
+        let modern = self.tokens.is_modern_shell();
+        let radius = if modern {
             self.tokens.radii.md.max(8.0)
         } else {
             self.tokens.radii.md
@@ -63,16 +65,21 @@ impl ManagerStyle<'_> {
             .min_w(px(0.0))
             .rounded(px(radius))
             .border_1()
-            .border_color(oxideterm_gpui_ui::hairline_divider_color(
-                &self.tokens,
-                has_background,
-            ))
-            .bg(if has_background {
-                plugin_manager_theme_alpha(theme.bg_secondary, 0x66)
+            .border_color(if modern {
+                oxideterm_gpui_ui::hairline_divider_color(&self.tokens, has_background)
             } else {
-                rgb(theme.bg_secondary)
+                plugin_manager_theme_border_half(theme.border, has_background)
             })
-            .px(px(14.0))
+            .bg(if modern {
+                if has_background {
+                    plugin_manager_theme_alpha(theme.bg_secondary, 0x66)
+                } else {
+                    rgb(theme.bg_secondary)
+                }
+            } else {
+                plugin_manager_panel_fill(theme.bg_panel, has_background)
+            })
+            .px(px(if modern { 14.0 } else { 12.0 }))
             .py(px(10.0))
             .flex()
             .items_start()
@@ -80,7 +87,11 @@ impl ManagerStyle<'_> {
             .child(div().pt(px(2.0)).child(Self::render_lucide_icon(
                 LucideIcon::Info,
                 15.0,
-                rgb(theme.text_muted),
+                rgb(if modern {
+                    theme.text_muted
+                } else {
+                    theme.accent
+                }),
             )))
             .child(
                 div()
@@ -108,22 +119,24 @@ impl ManagerStyle<'_> {
     }
 
     pub fn native_plugin_card_surface(&self, has_background: bool) -> Div {
+        let modern = self.tokens.is_modern_shell();
         let card = semantic_surface(
             &self.tokens,
             SurfaceOptions::new(SurfaceKind::Inspector)
                 .padding(SurfacePadding::Spacious)
                 .has_background_image(has_background),
         )
-        .border_color(oxideterm_gpui_ui::chrome_seam_color(
-            &self.tokens,
-            has_background,
-        ))
+        .border_color(if modern {
+            oxideterm_gpui_ui::chrome_seam_color(&self.tokens, has_background)
+        } else {
+            plugin_manager_classic_border(self.tokens.ui.border, has_background)
+        })
         .w_full()
         .min_w(px(0.0));
-        if has_background {
-            card
-        } else {
+        if modern && !has_background {
             oxideterm_gpui_ui::theme_card_surface_shadow(card, &self.tokens)
+        } else {
+            card
         }
     }
 
@@ -157,7 +170,8 @@ impl ManagerStyle<'_> {
         listener: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> AnyElement {
         let theme = self.tokens.ui;
-        let radius = if self.tokens.is_modern_shell() {
+        let modern = self.tokens.is_modern_shell();
+        let radius = if modern {
             self.tokens.radii.md.max(8.0)
         } else {
             self.tokens.radii.md
@@ -169,12 +183,20 @@ impl ManagerStyle<'_> {
             .rounded(px(radius))
             .border_1()
             .border_color(if disabled {
-                oxideterm_gpui_ui::hairline_divider_color(&self.tokens, false)
+                if modern {
+                    oxideterm_gpui_ui::hairline_divider_color(&self.tokens, false)
+                } else {
+                    rgb(theme.border)
+                }
             } else {
                 rgb(theme.accent)
             })
             .bg(if disabled {
-                oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
+                if modern {
+                    oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
+                } else {
+                    rgb(theme.bg_card)
+                }
             } else {
                 rgb(theme.accent)
             })
@@ -222,18 +244,31 @@ impl ManagerStyle<'_> {
         listener: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> AnyElement {
         let theme = self.tokens.ui;
-        let radius = if self.tokens.is_modern_shell() {
+        let modern = self.tokens.is_modern_shell();
+        let radius = if modern {
             self.tokens.radii.md.max(8.0)
         } else {
             self.tokens.radii.md
         };
-        let hover_bg = oxideterm_gpui_ui::control_soft_hover_color(&self.tokens);
+        let hover_bg = if modern {
+            oxideterm_gpui_ui::control_soft_hover_color(&self.tokens)
+        } else {
+            rgb(theme.bg_hover)
+        };
         div()
             .h(px(PLUGIN_MANAGER_ROW_ACTION_SIZE))
             .rounded(px(radius))
             .border_1()
-            .border_color(oxideterm_gpui_ui::control_border_color(&self.tokens))
-            .bg(oxideterm_gpui_ui::control_soft_fill_color(&self.tokens))
+            .border_color(if modern {
+                oxideterm_gpui_ui::control_border_color(&self.tokens)
+            } else {
+                rgb(theme.border)
+            })
+            .bg(if modern {
+                oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
+            } else {
+                rgb(theme.bg_card)
+            })
             .px(px(11.0))
             .flex()
             .items_center()
@@ -265,6 +300,12 @@ impl ManagerStyle<'_> {
         acp: impl FnOnce(&str) -> AnyElement,
     ) -> AnyElement {
         let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
+        let section_divider = if modern {
+            oxideterm_gpui_ui::hairline_divider_color(&self.tokens, has_background)
+        } else {
+            plugin_manager_theme_border_half(theme.border, has_background)
+        };
         let manifest = &plugin.manifest;
         let contribution_labels = native_plugin_contribution_labels(&self.i18n, manifest);
         let NativePluginPermissionDetails {
@@ -345,10 +386,7 @@ impl ManagerStyle<'_> {
                 div()
                     .pt(px(8.0))
                     .border_t_1()
-                    .border_color(oxideterm_gpui_ui::hairline_divider_color(
-                        &self.tokens,
-                        has_background,
-                    ))
+                    .border_color(section_divider)
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
@@ -365,10 +403,7 @@ impl ManagerStyle<'_> {
             div()
                 .pt(px(8.0))
                 .border_t_1()
-                .border_color(oxideterm_gpui_ui::hairline_divider_color(
-                    &self.tokens,
-                    has_background,
-                ))
+                .border_color(section_divider)
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
@@ -402,10 +437,7 @@ impl ManagerStyle<'_> {
                                     .border_color(if is_trusted_process {
                                         plugin_manager_theme_alpha(theme.warning, 0x4d)
                                     } else {
-                                        oxideterm_gpui_ui::hairline_divider_color(
-                                            &self.tokens,
-                                            has_background,
-                                        )
+                                        section_divider
                                     })
                                     .bg(if is_trusted_process {
                                         plugin_manager_theme_alpha(theme.warning, 0x1a)

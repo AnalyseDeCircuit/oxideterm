@@ -55,18 +55,23 @@ impl ManagerPanel {
         let expanded = self.plugin_manager_state(cx).package_manager_expanded
             || self.plugin_manager_state(cx).pending_overwrite.is_some();
         let theme = self.frame.tokens.ui;
-        let radius = if self.frame.tokens.is_modern_shell() {
+        let modern = self.frame.tokens.is_modern_shell();
+        let radius = if modern {
             self.frame.tokens.radii.lg.max(10.0)
         } else {
             self.frame.tokens.radii.md
         };
-        let hover_bg = oxideterm_gpui_ui::control_soft_hover_color(&self.frame.tokens);
+        let hover_bg = if modern {
+            oxideterm_gpui_ui::control_soft_hover_color(&self.frame.tokens)
+        } else {
+            rgb(theme.bg_hover)
+        };
         div()
             .w_full()
             .min_w(px(0.0))
             .flex()
             .flex_col()
-            .gap(px(14.0))
+            .gap(px(if modern { 14.0 } else { 12.0 }))
             .child(self.render_native_plugin_marketplace(has_background, cx))
             .child(
                 div()
@@ -74,17 +79,31 @@ impl ManagerPanel {
                     .min_w(px(0.0))
                     .rounded(px(radius))
                     .border_1()
-                    .border_color(oxideterm_gpui_ui::hairline_divider_color(
-                        &self.frame.tokens,
-                        has_background,
-                    ))
-                    .bg(if has_background {
-                        plugin_manager_theme_alpha(theme.bg_secondary, 0x73)
+                    .border_color(if modern {
+                        oxideterm_gpui_ui::hairline_divider_color(
+                            &self.frame.tokens,
+                            has_background,
+                        )
                     } else {
-                        rgb(theme.bg_secondary)
+                        oxideterm_gpui_settings_view::plugin_manager::plugin_manager_classic_border(
+                            theme.border,
+                            has_background,
+                        )
                     })
-                    .px(px(14.0))
-                    .py(px(11.0))
+                    .bg(if modern {
+                        if has_background {
+                            plugin_manager_theme_alpha(theme.bg_secondary, 0x73)
+                        } else {
+                            rgb(theme.bg_secondary)
+                        }
+                    } else {
+                        oxideterm_gpui_settings_view::plugin_manager::plugin_manager_panel_fill(
+                            theme.bg_panel,
+                            has_background,
+                        )
+                    })
+                    .px(px(if modern { 14.0 } else { 12.0 }))
+                    .py(px(if modern { 11.0 } else { 9.0 }))
                     .flex()
                     .items_center()
                     .justify_between()
@@ -112,10 +131,26 @@ impl ManagerPanel {
                                 div()
                                     .flex_none()
                                     .size(px(28.0))
-                                    .rounded(px(self.frame.tokens.radii.md))
-                                    .bg(oxideterm_gpui_ui::control_soft_fill_color(
-                                        &self.frame.tokens,
-                                    ))
+                                    .rounded(px(if modern {
+                                        self.frame.tokens.radii.md
+                                    } else {
+                                        self.frame.tokens.radii.sm
+                                    }))
+                                    .when(!modern, |icon_box| {
+                                        icon_box.border_1().border_color(
+                                            oxideterm_gpui_settings_view::plugin_manager::plugin_manager_theme_border_half(
+                                                theme.border,
+                                                has_background,
+                                            ),
+                                        )
+                                    })
+                                    .bg(if modern {
+                                        oxideterm_gpui_ui::control_soft_fill_color(
+                                            &self.frame.tokens,
+                                        )
+                                    } else {
+                                        rgb(theme.bg_card)
+                                    })
                                     .flex()
                                     .items_center()
                                     .justify_center()
