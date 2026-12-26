@@ -637,13 +637,15 @@ impl SftpBrowserView {
             .h_full()
             .flex()
             .flex_col()
+            .rounded(px(self.tokens.radii.sm))
+            .overflow_hidden()
             .border_1()
             .border_color(if drag_over {
                 drag_border
             } else if active {
                 rgba((theme.accent << 8) | SFTP_ACTIVE_BORDER_ALPHA)
             } else {
-                sftp_border(theme.border, has_background)
+                oxideterm_gpui_ui::chrome_seam_color(&self.tokens, has_background)
             })
             .bg(if drag_over {
                 drag_bg
@@ -681,6 +683,7 @@ impl SftpBrowserView {
                 window,
                 cx,
             ))
+            .child(self.render_sftp_filter(pane, &filter, focused_input, has_background, cx))
             .child(self.render_sftp_column_header(
                 pane,
                 sort_field,
@@ -688,7 +691,6 @@ impl SftpBrowserView {
                 has_background,
                 cx,
             ))
-            .child(self.render_sftp_filter(pane, &filter, focused_input, has_background, cx))
             .when_some(elevation.as_ref(), |pane_el, info| {
                 pane_el.child(self.render_sftp_elevation_banner(
                     pane,

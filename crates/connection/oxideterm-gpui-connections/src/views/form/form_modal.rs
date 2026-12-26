@@ -675,9 +675,9 @@ impl ConnectionFormView {
                 .w_full()
                 .h(px(40.0))
                 .px(px(studio_layout.content_padding_x - 6.0))
-                .bg(rgb(theme.bg_elevated))
+                .bg(rgb(theme.bg_panel))
                 .border_b_1()
-                .border_color(rgba((theme.border << 8) | 0xb3))
+                .border_color(oxideterm_gpui_ui::chrome_seam_color(&self.tokens, false))
                 .flex()
                 .flex_row()
                 .items_center()
@@ -1938,7 +1938,12 @@ impl ConnectionFormView {
                                                     .gap(px(self.tokens.metrics.modal_section_gap))
                                                     .when(shows_icon_field, |col| {
                                                         col.child(self.render_connection_appearance_options(cx))
-                                                            .child(div().h(px(1.0)).bg(rgb(theme.border)))
+                                                            .child(div().h(px(1.0)).bg(
+                                                                oxideterm_gpui_ui::hairline_divider_color(
+                                                                    &self.tokens,
+                                                                    false,
+                                                                ),
+                                                            ))
                                                     })
                                                     .child(self.render_connection_notes_fields(&form.notes, cx))
                                                     .into_any_element(),

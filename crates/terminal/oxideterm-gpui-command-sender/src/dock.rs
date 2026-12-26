@@ -5,14 +5,25 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use oxideterm_gpui_ui::{
-    WORKSPACE_STATUS_BAR_HEIGHT as TERMINAL_SENDER_COMPACT_HEIGHT, icons::LucideIcon,
+    WORKSPACE_STATUS_BAR_HEIGHT as TERMINAL_SENDER_CLASSIC_COMPACT_HEIGHT, icons::LucideIcon,
 };
 use oxideterm_theme::ThemeTokens;
 use std::{cell::Cell, rc::Rc};
-const TERMINAL_SENDER_COMPACT_HORIZONTAL_PADDING: f32 = 12.0;
+pub const TERMINAL_SENDER_MODERN_COMPACT_HEIGHT: f32 = 44.0;
+const TERMINAL_SENDER_COMPACT_CAPSULE_HEIGHT: f32 = 34.0;
+const TERMINAL_SENDER_CLASSIC_HORIZONTAL_PADDING: f32 = 12.0;
+const TERMINAL_SENDER_MODERN_HORIZONTAL_PADDING: f32 = 8.0;
 pub const TERMINAL_SENDER_COMPACT_EDITOR_HEIGHT: f32 = 24.0;
 pub const TERMINAL_SENDER_COMPACT_BACKGROUND_ALPHA: u32 = 0xf2;
-const TERMINAL_SENDER_COMPACT_BORDER_ALPHA: u32 = 0x73;
+const TERMINAL_SENDER_COMPACT_BORDER_ALPHA: u32 = 0x36;
+
+pub fn compact_sender_height(tokens: &ThemeTokens) -> f32 {
+    if tokens.is_modern_shell() {
+        TERMINAL_SENDER_MODERN_COMPACT_HEIGHT
+    } else {
+        TERMINAL_SENDER_CLASSIC_COMPACT_HEIGHT
+    }
+}
 
 #[derive(Clone)]
 pub struct DockMeasurements {
@@ -130,19 +141,30 @@ impl DockMeasurements {
 #[derive(Clone, Copy)]
 pub struct SenderLayout {
     pub expanded: bool,
+    visible: bool,
     height: f32,
+    available_height: f32,
     resizing: bool,
 }
 impl SenderLayout {
     pub fn read(model: &TerminalCommandSenderEntity) -> Self {
         Self {
             expanded: model.is_expanded(),
+            visible: model.is_visible(),
             height: model.panel_height(),
+            available_height: model.available_height.get(),
             resizing: model.is_resizing(),
         }
     }
     pub fn reveal(self, mut tokens: ThemeTokens, content: AnyElement) -> AnyElement {
-        let target_height = self.height;
+        let compact_height = compact_sender_height(&tokens);
+        let target_height = if !self.visible {
+            0.0
+        } else if self.expanded {
+            self.height
+        } else {
+            compact_height.min(self.available_height.max(0.0))
+        };
         if self.resizing {
             tokens.motion.spatial_enabled = false;
         }
@@ -150,7 +172,7 @@ impl SenderLayout {
             >= if self.expanded {
                 TERMINAL_SENDER_MIN_HEIGHT
             } else {
-                TERMINAL_SENDER_COMPACT_HEIGHT
+                compact_height
             };
         let reveal = oxideterm_gpui_ui::motion::auto_height(
             &tokens,
@@ -258,88 +280,128 @@ pub fn compact_sender(
     pointer_action: Option<AnyElement>,
 ) -> AnyElement {
     let theme = tokens.ui;
-    div()
-        .relative()
-        .flex_none()
-        .h(px(TERMINAL_SENDER_COMPACT_HEIGHT))
-        .px(px(TERMINAL_SENDER_COMPACT_HORIZONTAL_PADDING))
-        .py(px(4.0))
+    let modern = tokens.is_modern_shell();
+    let quick_hover = if modern {
+        oxideterm_gpui_ui::control_soft_hover_color(tokens)
+    } else {
+        rgb(theme.bg_hover)
+    };
+    let input_row = div()
+        .flex_1()
+        .min_w(px(0.0))
+        .h(px(TERMINAL_SENDER_COMPACT_EDITOR_HEIGHT))
         .flex()
         .items_center()
-        .gap(px(8.0))
-        .border_t_1()
-        .border_color(rgba(
-            (theme.border << 8) | TERMINAL_SENDER_COMPACT_BORDER_ALPHA,
-        ))
-        .bg(background)
-        .children(suggestions)
+        .gap(px(if modern { 6.0 } else { 8.0 }))
+        .overflow_hidden()
+        .cursor_text()
+        .on_mouse_down(MouseButton::Left, focus)
+        .child(
+            div()
+                .flex_none()
+                .size(px(TERMINAL_SENDER_COMPACT_EDITOR_HEIGHT))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon(
+                    LucideIcon::ChevronRight,
+                    if modern { 15.0 } else { 16.0 },
+                    rgb(theme.text_muted),
+                )),
+        )
         .child(
             div()
                 .flex_1()
                 .min_w(px(0.0))
                 .h(px(TERMINAL_SENDER_COMPACT_EDITOR_HEIGHT))
-                .flex()
-                .items_center()
-                .gap(px(8.0))
                 .overflow_hidden()
-                .cursor_text()
-                .on_mouse_down(MouseButton::Left, focus)
-                .child(
-                    div()
-                        .flex_none()
-                        .size(px(TERMINAL_SENDER_COMPACT_EDITOR_HEIGHT))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(icon(LucideIcon::ChevronRight, 16.0, rgb(theme.text_muted))),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .h(px(TERMINAL_SENDER_COMPACT_EDITOR_HEIGHT))
-                        .overflow_hidden()
-                        .child(compact_input),
-                ),
-        )
-        .when_some(quick, |row, quick_commands_open| {
-            row.child(
+                .child(compact_input),
+        );
+    let quick_button = quick.map(|quick_commands_open| {
+        div()
+            .id("terminal-command-quick-commands-compact")
+            .flex_none()
+            .size(px(TERMINAL_SENDER_COMPACT_EDITOR_HEIGHT))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(tokens.radii.md))
+            .cursor_pointer()
+            .bg(if quick_commands_open {
+                rgba((theme.accent << 8) | 0x1a)
+            } else {
+                rgba(0x00000000)
+            })
+            .hover(move |style| style.bg(quick_hover))
+            .on_any_mouse_down(move |event, window, cx| {
+                use crate::toolbar::ToolbarAction;
+                let action = match event.button {
+                    MouseButton::Left => ToolbarAction::QuickCommands,
+                    MouseButton::Right => ToolbarAction::Customize(event.position),
+                    _ => return,
+                };
+                quick_action(action, window, cx);
+                cx.stop_propagation();
+            })
+            .child(icon(
+                LucideIcon::Zap,
+                14.0,
+                if quick_commands_open {
+                    rgb(theme.accent)
+                } else {
+                    rgb(theme.text_muted)
+                },
+            ))
+    });
+    if modern {
+        div()
+            .relative()
+            .flex_none()
+            .h(px(TERMINAL_SENDER_MODERN_COMPACT_HEIGHT))
+            .px(px(TERMINAL_SENDER_MODERN_HORIZONTAL_PADDING))
+            .pt(px(4.0))
+            .pb(px(6.0))
+            .flex()
+            .items_center()
+            .bg(background)
+            .children(suggestions)
+            .child(
                 div()
-                    .id("terminal-command-quick-commands-compact")
-                    .flex_none()
-                    .size(px(TERMINAL_SENDER_COMPACT_EDITOR_HEIGHT))
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .h(px(TERMINAL_SENDER_COMPACT_CAPSULE_HEIGHT))
+                    .px(px(8.0))
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .rounded(px(tokens.radii.md))
-                    .cursor_pointer()
-                    .bg(if quick_commands_open {
-                        rgba((theme.accent << 8) | 0x1a)
-                    } else {
-                        rgba(0x00000000)
-                    })
-                    .hover(move |style| style.bg(rgb(theme.bg_hover)))
-                    .on_any_mouse_down(move |event, window, cx| {
-                        use crate::toolbar::ToolbarAction;
-                        let action = match event.button {
-                            MouseButton::Left => ToolbarAction::QuickCommands,
-                            MouseButton::Right => ToolbarAction::Customize(event.position),
-                            _ => return,
-                        };
-                        quick_action(action, window, cx);
-                        cx.stop_propagation();
-                    })
-                    .child(icon(
-                        LucideIcon::Zap,
-                        14.0,
-                        if quick_commands_open {
-                            rgb(theme.accent)
-                        } else {
-                            rgb(theme.text_muted)
-                        },
-                    )),
+                    .gap(px(6.0))
+                    .rounded(px(tokens.radii.lg))
+                    .border_1()
+                    .border_color(oxideterm_gpui_ui::control_border_color(tokens))
+                    .bg(oxideterm_gpui_ui::control_field_fill_color(tokens))
+                    .child(input_row)
+                    .children(quick_button)
+                    .children(pointer_action),
             )
-        })
-        .children(pointer_action)
-        .into_any_element()
+            .into_any_element()
+    } else {
+        div()
+            .relative()
+            .flex_none()
+            .h(px(TERMINAL_SENDER_CLASSIC_COMPACT_HEIGHT))
+            .px(px(TERMINAL_SENDER_CLASSIC_HORIZONTAL_PADDING))
+            .py(px(4.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .border_t_1()
+            .border_color(rgba(
+                (theme.border << 8) | TERMINAL_SENDER_COMPACT_BORDER_ALPHA,
+            ))
+            .bg(background)
+            .children(suggestions)
+            .child(input_row)
+            .children(quick_button)
+            .children(pointer_action)
+            .into_any_element()
+    }
 }

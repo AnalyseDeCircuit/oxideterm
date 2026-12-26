@@ -63,14 +63,28 @@ impl IdeSurface {
     fn render_tabs(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let tabs = self.workspace.tabs().to_vec();
         let active_tab = self.workspace.active_tab();
+        let seam = oxideterm_gpui_ui::chrome_seam_color(
+            &self.tokens,
+            self.runtime_settings.background_active,
+        );
         let mut scroll_viewport = tab_scroll_viewport(&self.tab_scroll_handle);
 
         let tab_count = tabs.len();
+        let next_is_active: Vec<bool> = tabs
+            .iter()
+            .enumerate()
+            .map(|(idx, _)| {
+                tabs.get(idx + 1)
+                    .is_some_and(|next| Some(next.id) == active_tab)
+            })
+            .collect();
         for (tab_index, tab) in tabs.into_iter().enumerate() {
             let active = Some(tab.id) == active_tab;
+            let next_tab_active = next_is_active[tab_index];
             let dirty = self.is_tab_dirty(tab.id, cx);
             let loading = self.loading_file_tabs.contains(&tab.id);
             let tab_id = tab.id;
+            let tab_group = SharedString::from(format!("ide-tab-group-{}", tab_id.0));
             let is_dragging = self
                 .tab_drag
                 .is_some_and(|drag| drag.activated && drag.tab_id == tab_id);
@@ -84,6 +98,7 @@ impl IdeSurface {
                     tab_index,
                     tab_count,
                 )
+                .group(tab_group.clone())
                 .on_a11y_action(gpui::AccessibleAction::Click, move |_, _, cx| {
                     a11y_view.update(cx, |this, cx| {
                         this.activate_tab(tab_id, cx);
@@ -97,8 +112,21 @@ impl IdeSurface {
                 .items_center()
                 .gap_1()
                 .text_size(px(self.tokens.metrics.ui_text_xs))
-                .border_r_1()
-                .border_color(rgba((self.tokens.ui.border << 8) | IDE_BORDER_HALF_ALPHA))
+                .when(active && tab_index > 0, |tab| {
+                    tab.border_l_1().border_color(seam)
+                })
+                .when(active, |tab| tab.border_r_1().border_color(seam))
+                .when(!active && !next_tab_active, |tab| {
+                    tab.child(
+                        div()
+                            .absolute()
+                            .right_0()
+                            .top(px((IDE_WORKSPACE_HEADER_HEIGHT - 14.0).max(4.0) / 2.0))
+                            .h(px(14.0))
+                            .w(px(1.0))
+                            .bg(seam),
+                    )
+                })
                 .relative()
                 .bg(if active {
                     self.ide_bg(self.tokens.ui.bg, 0xff)
@@ -106,7 +134,7 @@ impl IdeSurface {
                     rgba(0x00000000)
                 })
                 .when(!active, |tab| {
-                    let hover_bg = rgba((self.tokens.ui.bg_hover << 8) | 0x99);
+                    let hover_bg = oxideterm_gpui_ui::control_soft_hover_color(&self.tokens);
                     tab.hover(move |style| style.bg(hover_bg))
                 })
                 .opacity(if is_dragging { 0.7 } else { 1.0 })
@@ -200,6 +228,7 @@ impl IdeSurface {
                         ))
                         .into_any_element()
                 } else {
+                    let close_hover_bg = oxideterm_gpui_ui::control_soft_hover_color(&self.tokens);
                     div()
                         .ml_1()
                         .size(px(18.0))
@@ -207,7 +236,11 @@ impl IdeSurface {
                         .items_center()
                         .justify_center()
                         .rounded(px(self.tokens.radii.sm))
-                        .hover(|style| style.bg(rgba((self.tokens.ui.bg_active << 8) | 0xcc)))
+                        .when(!active, |btn| {
+                            btn.opacity(0.0)
+                                .group_hover(tab_group.clone(), |style| style.opacity(1.0))
+                        })
+                        .hover(move |style| style.bg(close_hover_bg))
                         .child(self.icon("lucide/x.svg", 12.0, self.tokens.ui.text_secondary))
                         .on_mouse_down(
                             MouseButton::Left,
@@ -239,11 +272,20 @@ impl IdeSurface {
             .flex_none()
             .h(px(IDE_WORKSPACE_HEADER_HEIGHT))
             .overflow_hidden()
-            .border_b_1()
-            .border_color(rgb(self.tokens.ui.border))
             .bg(self.ide_bg(self.tokens.ui.shell_bg(), 0xff))
             .flex()
             .items_center()
+            // Paint the bottom chrome seam beneath the tab viewport so the
+            // active editor tab merges cleanly into the editor canvas below.
+            .child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(1.0))
+                    .bg(seam),
+            )
             .child(
                 div()
                     .relative()

@@ -191,7 +191,7 @@ pub const COMPACT_MONITOR_PROCESS_ROW_HEIGHT: f32 = 26.0;
 pub const COMPACT_MONITOR_ROW_SIDE_PADDING: f32 = 12.0;
 // Only fall back to two-line bandwidth rows when the sidebar is very narrow.
 pub const COMPACT_MONITOR_STACKED_LAYOUT_MAX_WIDTH: f32 = 240.0;
-pub const MONITOR_BORDER_ALPHA: u32 = 0x80;
+pub const MONITOR_BORDER_ALPHA: u32 = oxideterm_gpui_ui::HAIRLINE_DIVIDER_ALPHA;
 pub const MONITOR_TINT_ALPHA: u32 = 0x1a;
 pub const TOPOLOGY_BG_GRID_STEP: f32 = 40.0;
 pub const TOPOLOGY_BG_GRID_ALPHA: u32 = 0x1a;

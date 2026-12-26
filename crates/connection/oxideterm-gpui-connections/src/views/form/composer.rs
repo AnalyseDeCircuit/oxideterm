@@ -724,7 +724,7 @@ impl ConnectionFormView {
             .min_h_0()
             .bg(rgb(theme.bg_panel))
             .border_r_1()
-            .border_color(rgb(theme.border))
+            .border_color(oxideterm_gpui_ui::chrome_seam_color(&self.tokens, false))
             .relative()
             .child(
                 div()
@@ -759,7 +759,7 @@ impl ConnectionFormView {
             .rounded_t(px(top_radius))
             .bg(rgb(theme.bg_panel))
             .border_b_1()
-            .border_color(rgb(theme.border))
+            .border_color(oxideterm_gpui_ui::chrome_seam_color(&self.tokens, false))
             .px(px(20.0))
             .py(px(12.0))
             .flex()

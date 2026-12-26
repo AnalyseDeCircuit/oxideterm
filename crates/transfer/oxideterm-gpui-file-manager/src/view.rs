@@ -1250,7 +1250,12 @@ fn file_manager_hover_bg(color: u32, has_background: bool) -> Rgba {
 }
 
 fn file_manager_border(color: u32, has_background: bool) -> Rgba {
-    color_for_background(color, has_background, 0x99)
+    oxideterm_gpui_ui::color_for_background_or_alpha(
+        color,
+        has_background,
+        0x33,
+        oxideterm_gpui_ui::CHROME_SEAM_ALPHA,
+    )
 }
 
 #[cfg(test)]

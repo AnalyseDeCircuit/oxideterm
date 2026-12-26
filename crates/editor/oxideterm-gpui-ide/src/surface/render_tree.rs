@@ -445,6 +445,10 @@ impl IdeSurface {
         let width = self
             .tree_width
             .clamp(IDE_TREE_MIN_WIDTH, IDE_TREE_MAX_WIDTH);
+        let seam = oxideterm_gpui_ui::chrome_seam_color(
+            &self.tokens,
+            self.runtime_settings.background_active,
+        );
         let mut tree = div()
             .debug_selector(|| "ide-tree-panel".into())
             .relative()
@@ -453,13 +457,19 @@ impl IdeSurface {
             .h_full()
             .flex()
             .flex_col()
-            .bg(self.ide_bg(self.tokens.ui.bg, IDE_BG_HALF_ALPHA));
+            .border_r_1()
+            .border_color(seam)
+            .bg(self.ide_bg(self.tokens.ui.shell_bg(), IDE_BG_HALF_ALPHA));
 
-        let Some(snapshot) = self.workspace.snapshot().ok() else {
+        let (Some(root), Some(title)) = (
+            self.workspace.project_root(),
+            self.workspace.project_title(),
+        ) else {
             return tree.into_any_element();
         };
-        let root_location = snapshot.project.root.clone();
-        let root_title = snapshot.project.title.clone();
+        let root = root.clone();
+        let root_location = root.clone();
+        let root_title = title.to_owned();
         let tree_scrollbar_handle = self.tree_scroll_handle.0.borrow().base_handle.clone();
         tree = tree
             .child(
@@ -470,8 +480,10 @@ impl IdeSurface {
                     .items_center()
                     .justify_between()
                     .border_b_1()
-                    .border_color(rgb(self.tokens.ui.border))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .border_color(seam)
+                    .text_size(px(self.tokens.metrics.sidebar_title_font_size))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(self.tokens.ui.text_secondary))
                     .child(
                         div()
                             .min_w_0()

@@ -1,7 +1,6 @@
 use super::{
-    DetectedPort, FORWARDS_ALPHA_TRANSPARENT, FORWARDS_BG_ACTIVE_BORDER_ALPHA,
-    FORWARDS_BG_ACTIVE_BORDER_HALF_ALPHA, FORWARDS_BG_ACTIVE_HOVER_ALPHA,
-    FORWARDS_BG_ACTIVE_SUNKEN_ALPHA, FORWARDS_BG_ACTIVE_THEME_ALPHA, FORWARDS_TW_ALPHA_50,
+    DetectedPort, FORWARDS_ALPHA_TRANSPARENT, FORWARDS_BG_ACTIVE_HOVER_ALPHA,
+    FORWARDS_BG_ACTIVE_SUNKEN_ALPHA, FORWARDS_BG_ACTIVE_THEME_ALPHA,
     ForwardRule, ForwardStatus, ForwardType, I18n, TW_BLACK, color_for_background,
     color_for_background_or_alpha, color_with_alpha, rgb, tauri_glass_surface_shadow,
 };
@@ -55,15 +54,20 @@ pub(super) fn forwards_theme_hover_bg(color: u32, has_background: bool) -> gpui:
 }
 
 pub(super) fn forwards_theme_border(color: u32, has_background: bool) -> gpui::Rgba {
-    color_for_background(color, has_background, FORWARDS_BG_ACTIVE_BORDER_ALPHA)
+    color_for_background_or_alpha(
+        color,
+        has_background,
+        0x33,
+        oxideterm_gpui_ui::CHROME_SEAM_ALPHA,
+    )
 }
 
 pub(super) fn forwards_theme_border_half(color: u32, has_background: bool) -> gpui::Rgba {
     color_for_background_or_alpha(
         color,
         has_background,
-        FORWARDS_BG_ACTIVE_BORDER_HALF_ALPHA,
-        FORWARDS_TW_ALPHA_50,
+        0x20,
+        oxideterm_gpui_ui::HAIRLINE_DIVIDER_ALPHA,
     )
 }
 

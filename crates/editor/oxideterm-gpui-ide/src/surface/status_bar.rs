@@ -85,7 +85,10 @@ impl IdeSurface {
             .items_center()
             .justify_between()
             .border_t_1()
-            .border_color(rgb(self.tokens.ui.border))
+            .border_color(oxideterm_gpui_ui::chrome_seam_color(
+                &self.tokens,
+                self.runtime_settings.background_active,
+            ))
             .bg(if self.runtime_settings.background_active {
                 rgba((self.tokens.ui.bg_panel << 8) | IDE_BG_ACTIVE_THEME_ALPHA)
             } else {

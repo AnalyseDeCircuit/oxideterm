@@ -9,7 +9,7 @@ use oxideterm_theme::ThemeTokens;
 use oxideterm_workspace::SplitDirection;
 
 pub const COMMAND_BAR_BG_ALPHA: u32 = 0xf2;
-pub const COMMAND_BAR_BORDER_ALPHA: u32 = 0xb3;
+pub const COMMAND_BAR_BORDER_ALPHA: u32 = oxideterm_gpui_ui::CHROME_SEAM_ALPHA;
 pub const TERMINAL_COMMAND_CONTEXT_CHIP_MAX_WIDTH: f32 = 260.0; // Keep context chips compact beside command-bar actions.
 pub const TERMINAL_COMMAND_PROJECT_CHIP_MAX_WIDTH: f32 = 240.0; // Project labels are shorter than cwd/git labels in Tauri.
 pub const TERMINAL_COMMAND_TOOLBAR_HEIGHT: f32 = 32.0;
@@ -278,13 +278,14 @@ impl Toolbar<'_> {
                 cx,
             )
         };
-        let group_divider = || {
+        let divider = self.divider;
+        let group_divider = move || {
             div()
                 .w(px(1.0))
                 .h(px(12.0))
                 .mx(px(4.0))
                 .flex_none()
-                .bg(rgba((theme.border << 8) | 0xb3))
+                .bg(divider)
         };
         let mut has_left_item = buttons.shows(BarButton::Sender);
         let mut left = div()

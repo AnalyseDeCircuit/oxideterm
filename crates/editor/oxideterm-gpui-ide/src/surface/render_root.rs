@@ -135,7 +135,10 @@ impl Render for IdeSurface {
                         .items_center()
                         .justify_between()
                         .border_b_1()
-                        .border_color(rgb(self.tokens.ui.border))
+                        .border_color(oxideterm_gpui_ui::chrome_seam_color(
+                            &self.tokens,
+                            self.runtime_settings.background_active,
+                        ))
                         .child(
                             div()
                                 .min_w_0()

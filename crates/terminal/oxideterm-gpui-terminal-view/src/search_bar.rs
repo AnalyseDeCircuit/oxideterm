@@ -85,15 +85,30 @@ impl TerminalSearchBar<'_> {
             })
             .child(
                 search_row()
-                    .border_b_1()
-                    .border_color(rgba((theme.border << 8) | 0x99))
-                    .child(
-                        svg()
-                            .path("lucide/search.svg")
-                            .size(px(15.0))
-                            .text_color(rgb(theme.text_muted))
-                            .into_any_element(),
-                    )
+                    .child({
+                        let tokens = *tokens;
+                        let hint = i18n.t("search.visible_terminal_hint");
+                        div()
+                            .id(("terminal-search-icon", id))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .tooltip(move |_, cx| {
+                                oxideterm_gpui_ui::tooltip::tooltip_view(
+                                    tokens,
+                                    hint.clone(),
+                                    None,
+                                    cx,
+                                )
+                            })
+                            .child(
+                                svg()
+                                    .path("lucide/search.svg")
+                                    .size(px(15.0))
+                                    .text_color(rgb(theme.text_muted)),
+                            )
+                    })
                     .child(
                         div()
                             .id(("terminal-search-input", id))
@@ -209,14 +224,6 @@ impl TerminalSearchBar<'_> {
                         ),
                     ),
             );
-        let panel = panel.child(
-            div()
-                .px(px(12.0))
-                .py(px(7.0))
-                .text_size(px(11.0))
-                .text_color(rgb(theme.text_muted))
-                .child(i18n.t("search.visible_terminal_hint")),
-        );
         div()
             .absolute()
             .top(px(12.0))
