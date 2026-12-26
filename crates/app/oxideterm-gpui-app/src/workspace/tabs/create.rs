@@ -192,15 +192,77 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        if self.onboarding_disclaimer_locked() {
-            return Ok(());
-        }
-        let mut terminal_config = self.local_terminal_config();
-        terminal_config.program_resume = self.settings_store.settings().terminal.local_resume;
-        let title = self.local_terminal_tab_title();
-        self.create_local_terminal_tab_with_config(terminal_config, title, window, cx)?;
-        self.offer_previous_program(window, cx);
+        self.start_manual_local_terminal(None, None, window, cx);
         Ok(())
+    }
+
+    pub(in crate::workspace) fn start_manual_local_terminal(
+        &mut self,
+        group: Option<bool>,
+        command: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.onboarding_disclaimer_locked() || self.app_lock.locked {
+            return;
+        }
+        let mut config = self.local_terminal_config();
+        config.program_resume = self.settings_store.settings().terminal.local_resume;
+        let instance = super::super::local_sessions::LocalTerminalInstance::new(
+            &config,
+            self.local_terminal_tab_title(),
+        );
+        let overrides = self.terminal_preference_overrides_for_local_shell(config.shell.as_ref());
+        let mut preferences =
+            self.prepare_terminal_preferences_for_tab_kind(&TabKind::LocalTerminal, cx);
+        overrides.apply_to(&mut preferences);
+        // A split or a different group is not a reliable initial viewport.
+        let grid = self
+            .active_tab(cx)
+            .filter(|tab| {
+                group.is_none_or(|right| right == self.tab_host.read(cx).right_focused())
+                    && tab
+                        .root_pane
+                        .as_ref()
+                        .is_some_and(|root| root.pane_count() == 1)
+            })
+            .and_then(|_| self.active_pane(cx))
+            .and_then(|pane| pane.read(cx).measured_grid());
+        let launch = TerminalPane::prepare_local_session(config, &preferences, grid);
+        let audit = oxideterm_audit::AuditContext::current_request();
+        let session = cx.background_executor().spawn(async move {
+            oxideterm_audit::AuditContext::with_sync_request(audit.as_ref(), launch)
+        });
+        let task = cx.spawn_in(window, async move |weak, cx| {
+            let result = session.await;
+            let _ = weak.update_in(cx, |workspace, window, cx| {
+                if workspace.app_lock.locked || workspace.onboarding_disclaimer_locked() {
+                    return;
+                }
+                let Ok(session) = result else {
+                    tracing::warn!("Could not start local terminal");
+                    return;
+                };
+                let (id, _) = workspace.mount_local_session(
+                    instance,
+                    group,
+                    session,
+                    preferences,
+                    overrides,
+                    window,
+                    cx,
+                );
+                workspace.mark_manual_terminal_created(id, cx);
+                if let Some(command) = command {
+                    workspace.insert_ai_code_block_command(command, cx);
+                }
+                workspace.offer_previous_program(window, cx);
+            });
+        });
+        self.tab_host.update(cx, |host, _| {
+            host.local_starts.retain(|task| !task.is_ready());
+            host.local_starts.push(task);
+        });
     }
 
     fn offer_previous_program(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -386,22 +448,7 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.onboarding_disclaimer_locked() {
-            return;
-        }
-        let mut config = self.local_terminal_config();
-        config.program_resume = self.settings_store.settings().terminal.local_resume;
-        let instance = super::super::local_sessions::LocalTerminalInstance::new(
-            &config,
-            self.local_terminal_tab_title(),
-        );
-        match self.create_terminal_tab_for_pty(config, instance, Some(right), window, cx) {
-            Ok((id, _)) => {
-                self.mark_manual_terminal_created(id, cx);
-                self.offer_previous_program(window, cx);
-            }
-            Err(_) => tracing::warn!("Could not start local terminal in tab group"),
-        }
+        self.start_manual_local_terminal(Some(right), None, window, cx);
     }
 
     pub(in crate::workspace) fn can_duplicate_terminal_for_tab(
@@ -630,9 +677,6 @@ impl WorkspaceApp {
     ) -> Result<(TerminalSessionId, SharedTerminalSession)> {
         // Shell Launcher selections must use the same tab and pane lifecycle as
         // the default-shell shortcut; only the PTY configuration differs.
-        let tab_id = self.alloc_tab_id(cx);
-        let pane_id = self.alloc_pane_id(cx);
-        let session_id = self.alloc_session_id(cx);
         let shell_overrides =
             self.terminal_preference_overrides_for_local_shell(terminal_config.shell.as_ref());
         let preference_overrides = if let Some(options) = terminal_options {
@@ -654,8 +698,32 @@ impl WorkspaceApp {
         let mut preferences =
             self.prepare_terminal_preferences_for_tab_kind(&TabKind::LocalTerminal, cx);
         preference_overrides.apply_to(&mut preferences);
-        let title = instance.title.clone();
         let shared_session = TerminalPane::local_shared_session(terminal_config, &preferences)?;
+        Ok(self.mount_local_session(
+            instance,
+            group,
+            shared_session,
+            preferences,
+            preference_overrides,
+            window,
+            cx,
+        ))
+    }
+
+    fn mount_local_session(
+        &mut self,
+        instance: super::super::local_sessions::LocalTerminalInstance,
+        group: Option<bool>,
+        shared_session: SharedTerminalSession,
+        preferences: TerminalUiPreferences,
+        preference_overrides: TerminalUiPreferenceOverrides,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (TerminalSessionId, SharedTerminalSession) {
+        let title = instance.title.clone();
+        let tab_id = self.alloc_tab_id(cx);
+        let pane_id = self.alloc_pane_id(cx);
+        let session_id = self.alloc_session_id(cx);
         let pane = cx.new(|cx| {
             TerminalPane::from_shared_session(shared_session.clone(), preferences, window, cx)
                 .expect("failed to initialize terminal view")
@@ -689,7 +757,7 @@ impl WorkspaceApp {
         pane.update(cx, |pane, cx| pane.focus(window, cx));
         self.reveal_active_tab(window, cx);
         cx.notify();
-        Ok((session_id, shared_session))
+        (session_id, shared_session)
     }
 
     pub(in crate::workspace) fn create_telnet_terminal_tab(

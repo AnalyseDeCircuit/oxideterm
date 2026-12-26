@@ -1515,6 +1515,25 @@ impl SettingsWorkspaceEntity {
         cx.notify();
     }
 
+    pub fn begin_background_gallery(&mut self, images: Vec<String>) -> std::sync::Weak<[String]> {
+        self.initialize_background_gallery(images);
+        Arc::downgrade(&self.background_images)
+    }
+    pub fn finish_background_gallery(
+        &mut self,
+        original: std::sync::Weak<[String]>,
+        images: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        // An import or deletion made while the directory was scanned wins.
+        if original.ptr_eq(&Arc::downgrade(&self.background_images))
+            && self.background_images.as_ref() != images.as_slice()
+        {
+            self.initialize_background_gallery(images);
+            cx.notify();
+        }
+    }
+
     pub fn initialize_background_gallery(&mut self, images: Vec<String>) {
         self.background_images = Arc::from(images);
     }

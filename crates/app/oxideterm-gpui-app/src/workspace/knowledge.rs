@@ -684,9 +684,7 @@ impl WorkspaceApp {
     ) {
         match target {
             KnowledgeRunTarget::LocalShell => {
-                if self.create_local_terminal_tab(window, cx).is_ok() {
-                    self.insert_ai_code_block_command(command, cx);
-                }
+                self.start_manual_local_terminal(None, Some(command), window, cx);
             }
             KnowledgeRunTarget::ConnectedSsh { node_id, .. } => {
                 let node_id = oxideterm_ssh::NodeId::new(node_id);

@@ -1157,20 +1157,27 @@ impl WorkspaceApp {
         false
     }
 
-    pub(in crate::workspace) fn restore_session_tree_snapshot(&mut self) {
+    pub(in crate::workspace) fn load_session_tree_snapshot(
+        store: &ConnectionStore,
+        settings: &oxideterm_settings::PersistedSettings,
+    ) -> Option<oxideterm_ssh::NodeTreeSnapshot> {
         let path = default_session_tree_path();
-        let Ok(bytes) = fs::read(&path) else {
-            return;
-        };
+        let bytes = fs::read(&path).ok()?;
         let Ok(persisted) = serde_json::from_slice::<NodeTreePersistenceSnapshot>(&bytes) else {
-            tracing::warn!(path = %path.display(), "failed to parse session tree snapshot");
-            return;
+            tracing::warn!(path=%path.display(),"failed to parse session tree snapshot");
+            return None;
         };
-        let snapshot = oxideterm_session_adapter::restore::reconstruct_session_tree(
-            persisted,
-            &self.connection_store,
-            self.settings_store.settings(),
-        );
+        Some(
+            oxideterm_session_adapter::restore::reconstruct_session_tree(
+                persisted, store, settings,
+            ),
+        )
+    }
+
+    pub(in crate::workspace) fn restore_session_tree_snapshot(
+        &mut self,
+        snapshot: oxideterm_ssh::NodeTreeSnapshot,
+    ) {
         let restored = match oxideterm_gpui_ssh_runtime::nodes::restore_nodes(
             &self.node_router,
             &self.connection_store,

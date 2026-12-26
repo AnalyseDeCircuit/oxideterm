@@ -302,60 +302,74 @@ fn open_main_workspace_window(
         .as_ref()
         .is_some_and(|store| store.settings().appearance.use_system_titlebar);
     let window_bounds = initial_window_bounds(cx, &window_ui, use_system_titlebar);
-    let opening = cx.open_window(
-        platform::workspace_window_options_with_bounds_and_system_titlebar(
-            window_bounds,
-            use_system_titlebar,
-        ),
-        move |window, cx| {
-            let desktop_presence_rx = match oxideterm_desktop_presence::install_for_window(
-                window,
-                cx,
-                desktop_presence_menu,
-            ) {
-                Ok(rx) => rx,
-                Err(error) => {
-                    tracing::warn!(
-                        error = %format!("{error:#}"),
-                        "failed to install OxideTerm desktop presence integration"
-                    );
-                    None
-                }
-            };
+    let prepare = cx
+        .background_executor()
+        .spawn(async move { WorkspaceApp::prepare_startup(settings_store) });
+    cx.spawn(async move |cx| {
+        let startup = prepare.await?;
+        let opening = cx.update(|cx| {
+            cx.open_window(
+                platform::workspace_window_options_with_bounds_and_system_titlebar(
+                    window_bounds,
+                    use_system_titlebar,
+                ),
+                move |window, cx| {
+                    let desktop_presence_rx = match oxideterm_desktop_presence::install_for_window(
+                        window,
+                        cx,
+                        desktop_presence_menu,
+                    ) {
+                        Ok(rx) => rx,
+                        Err(error) => {
+                            tracing::warn!(
+                                error = %format!("{error:#}"),
+                                "failed to install OxideTerm desktop presence integration"
+                            );
+                            None
+                        }
+                    };
 
-            let session = cx.new(|cx| {
-                let workspace = match settings_store {
-                    Some(store) => WorkspaceApp::with_settings(window, cx, desktop_presence_rx, single_instance_rx, store),
-                    None => WorkspaceApp::new(window, cx, desktop_presence_rx, single_instance_rx),
-                };
-                workspace.unwrap_or_else(|err| {
-                        panic!(
-                            "failed to initialize OxideTerm workspace: {err:#}\n{GRAPHICS_STARTUP_RETRY_HINT}"
+                    let session = cx.new(|cx| {
+                        WorkspaceApp::with_startup(
+                            window,
+                            cx,
+                            desktop_presence_rx,
+                            single_instance_rx,
+                            startup,
                         )
-                    })
-            });
-            if let Some(launch) = native_connection_launch
-                && let Err(error) = session.update(cx, |session, cx| {
-                    session.open_native_connection_handoff(launch, window, cx)
-                })
-            {
-                let redacted = oxideterm_audit::redact(&error.to_string());
-                tracing::warn!(error = %redacted.as_str(), "failed to open native connection launch");
-            }
-            let close_session = session.clone();
-            oxideterm_desktop_presence::install_main_window_close_guard(
-                window,
-                cx,
-                move |_window, cx| {
-                    close_session
-                        .update(cx, |workspace, cx| workspace.request_application_quit(cx));
-                    false
+                        .unwrap_or_else(|err| {
+                            panic!(
+                                "failed to initialize OxideTerm workspace: {err:#}\n{GRAPHICS_STARTUP_RETRY_HINT}"
+                            )
+                        })
+                    });
+                    if let Some(launch) = native_connection_launch
+                        && let Err(error) = session.update(cx, |session, cx| {
+                            session.open_native_connection_handoff(launch, window, cx)
+                        })
+                    {
+                        let redacted = oxideterm_audit::redact(&error.to_string());
+                        tracing::warn!(
+                            error = %redacted.as_str(),
+                            "failed to open native connection launch"
+                        );
+                    }
+                    let close_session = session.clone();
+                    oxideterm_desktop_presence::install_main_window_close_guard(
+                        window,
+                        cx,
+                        move |_window, cx| {
+                            close_session
+                                .update(cx, |workspace, cx| workspace.request_application_quit(cx));
+                            false
+                        },
+                    );
+                    cx.new(|cx| WorkspaceWindowShell::new(session, window, cx))
                 },
-            );
-            cx.new(|cx| WorkspaceWindowShell::new(session, window, cx))
-        },
-    );
-    cx.spawn(async move |_| opening.await.map(|_| ()))
+            )
+        });
+        opening.await.map(|_| ())
+    })
 }
 
 // A failed early read still permits bootstrap. Only a successfully loaded

@@ -34,7 +34,80 @@ impl TerminalPreferenceBatch {
     }
 }
 
+pub(crate) struct WorkspaceStartup {
+    settings_store: SettingsStore,
+    connection_store: ConnectionStore,
+    plugin_registry: plugin_host::NativePluginRegistry,
+    local_shells: Vec<ShellInfo>,
+    cloud_sync_store: oxideterm_cloud_sync::state::CloudSyncStateStore,
+    standalone_connections: standalone_connections::StandaloneConnectionRegistry,
+    session_tree: Option<oxideterm_ssh::NodeTreeSnapshot>,
+    forwards: Option<SavedForwardStore>,
+    trigger_snapshot: Option<oxideterm_terminal_triggers::TerminalTriggersSnapshot>,
+}
+
 impl WorkspaceApp {
+    pub(crate) fn prepare_startup(store: Option<SettingsStore>) -> Result<WorkspaceStartup> {
+        let mut settings_store = match store {
+            Some(s) => s,
+            None => SettingsStore::load_default()?,
+        };
+        let settings_path = settings_store.path().to_path_buf();
+        std::thread::scope(|scope| -> Result<_> {
+            // Manifest discovery is independent of the connection recovery journal.
+            let discovery = std::thread::Builder::new()
+                .name("workspace-catalog".into())
+                .spawn_scoped(scope, move || {
+                    let registry = plugin_host::NativePluginRegistry::discover(&settings_path);
+                    (registry, scan_shells_fast())
+                })?;
+            let mut connection_store = ConnectionStore::load(default_connections_path())?;
+            oxideterm_cloud_sync::sync_v3::RecoveryJournal::recover_pending(
+                &mut connection_store,
+                &mut settings_store,
+                &default_saved_forwards_path(),
+                &mut oxideterm_cloud_sync::secrets::CloudSyncKeychainSecretProvider::new(
+                    Default::default(),
+                ),
+            )?;
+
+            let cloud_sync_store = oxideterm_cloud_sync::state::CloudSyncStateStore::load(
+                oxideterm_cloud_sync::state::default_cloud_sync_state_path(settings_store.path()),
+            )?;
+
+            let forwards = match SavedForwardStore::load(default_saved_forwards_path()) {
+                Ok(store) => Some(store),
+                Err(error) => {
+                    tracing::warn!(error=%format!("{error:#}"),"failed to load saved forwards store");
+                    None
+                }
+            };
+            let session_tree =
+                Self::load_session_tree_snapshot(&connection_store, settings_store.settings());
+            let standalone_connections =
+                standalone_connections::StandaloneConnectionRegistry::restore(
+                    default_session_tree_path().with_file_name("standalone_sessions.json"),
+                    &connection_store,
+                );
+            let trigger_snapshot =
+                oxideterm_terminal_triggers::load_snapshot(settings_store.path()).ok();
+            let (plugin_registry, local_shells) = discovery
+                .join()
+                .map_err(|_| anyhow::anyhow!("workspace discovery failed"))?;
+            Ok(WorkspaceStartup {
+                settings_store,
+                connection_store,
+                plugin_registry,
+                local_shells,
+                cloud_sync_store,
+                standalone_connections,
+                session_tree,
+                forwards,
+                trigger_snapshot,
+            })
+        })
+    }
+
     pub(super) fn terminal_layout(
         &self,
         cx: &App,
@@ -73,28 +146,40 @@ impl WorkspaceApp {
     }
     const WORKSPACE_ASYNC_RUNTIME_WORKER_THREADS: usize = 2;
 
+    #[cfg(test)]
     pub(crate) fn new(
         window: &mut Window,
         cx: &mut Context<Self>,
         desktop_presence_rx: Option<oxideterm_desktop_presence::DesktopPresenceReceiver>,
         single_instance_rx: Option<crate::single_instance::SingleInstanceReceiver>,
     ) -> Result<Self> {
-        Self::with_settings(
+        Self::with_startup(
             window,
             cx,
             desktop_presence_rx,
             single_instance_rx,
-            SettingsStore::load_default()?,
+            Self::prepare_startup(None)?,
         )
     }
 
-    pub(crate) fn with_settings(
+    pub(crate) fn with_startup(
         window: &mut Window,
         cx: &mut Context<Self>,
         desktop_presence_rx: Option<oxideterm_desktop_presence::DesktopPresenceReceiver>,
         single_instance_rx: Option<crate::single_instance::SingleInstanceReceiver>,
-        mut settings_store: SettingsStore,
+        startup: WorkspaceStartup,
     ) -> Result<Self> {
+        let WorkspaceStartup {
+            settings_store,
+            connection_store,
+            plugin_registry,
+            local_shells,
+            cloud_sync_store,
+            standalone_connections,
+            session_tree,
+            forwards,
+            trigger_snapshot,
+        } = startup;
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         let window_registry = window_registry::WorkspaceWindowRegistry::default();
@@ -109,22 +194,6 @@ impl WorkspaceApp {
         );
         let window_button_layout_subscription =
             cx.observe_button_layout_changed(window, |_workspace, _window, cx| cx.notify());
-        let mut connection_store = ConnectionStore::load(default_connections_path())?;
-        oxideterm_cloud_sync::sync_v3::RecoveryJournal::recover_pending(
-            &mut connection_store,
-            &mut settings_store,
-            &default_saved_forwards_path(),
-            &mut oxideterm_cloud_sync::secrets::CloudSyncKeychainSecretProvider::new(
-                Default::default(),
-            ),
-        )?;
-        if let Err(error) = ensure_bundled_workspace_backgrounds(settings_store.path()) {
-            // A background-gallery failure must not prevent the workspace from opening.
-            tracing::warn!(
-                error = %format!("{error:#}"),
-                "failed to install built-in workspace backgrounds"
-            );
-        }
         let version_migration = VersionMigrationState::from_settings_path(
             settings_store.path(),
             settings_store.settings().onboarding_completed,
@@ -171,10 +240,6 @@ impl WorkspaceApp {
             &connection_store,
         );
         oxideterm_ai::provider_proxy::configure(settings, &connection_store);
-        // Native plugin discovery intentionally stops at manifest parsing.
-        // Legacy Tauri ESM plugins remain visible in Plugin Manager, but
-        // the native path never evaluates JS or creates a WebView runtime.
-        let plugin_registry = plugin_host::NativePluginRegistry::discover(settings_store.path());
         // Capture one stable root for this window. Shell `cd` must not silently
         // replace the available workflow catalog.
         let skill_workspace_root = std::env::current_dir().ok();
@@ -207,9 +272,6 @@ impl WorkspaceApp {
                 disabled_paths,
             },
         );
-        // Use fast filesystem/PATH discovery before first frame so external probes
-        // (e.g. wsl.exe) cannot block UI startup.
-        let local_shells = scan_shells_fast();
         let system_dark = matches!(
             window.appearance(),
             gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
@@ -302,17 +364,11 @@ impl WorkspaceApp {
             forwarding_event_tx,
             Arc::new(move || event_wake.mark()),
         );
-        let forwarding_registry = match SavedForwardStore::load(default_saved_forwards_path()) {
-            Ok(store) => {
+        let forwarding_registry = match forwards {
+            Some(store) => {
                 ForwardingRegistry::new_with_event_delivery_and_store(forwarding_event_tx, store)
             }
-            Err(error) => {
-                tracing::warn!(
-                    error = %format!("{error:#}"),
-                    "failed to load saved forwards store"
-                );
-                ForwardingRegistry::new_with_event_delivery(forwarding_event_tx)
-            }
+            None => ForwardingRegistry::new_with_event_delivery(forwarding_event_tx),
         };
         // Mirror Tauri's split between SessionTree runtime state and NodeRouter:
         // the router resolves capabilities from this shared node runtime store
@@ -346,8 +402,10 @@ impl WorkspaceApp {
         let settings_workspace = cx.new(move |cx| {
             let mut settings = settings::SettingsWorkspaceEntity::new(cx);
             settings.appearance_edit_dark = appearance_edit_dark;
-            settings.terminal_triggers =
-                settings::TerminalTriggersSettingsState::load(&settings_path);
+            settings.terminal_triggers = settings::TerminalTriggersSettingsState::from_loaded(
+                &settings_path,
+                trigger_snapshot,
+            );
             settings.start_external_store_watch(settings_path, connections_path, cx);
             settings
         });
@@ -627,9 +685,6 @@ impl WorkspaceApp {
             node_router.clone(),
             crate::workspace::ide::node_agent_mode_from_settings(settings),
         );
-        let cloud_sync_store = oxideterm_cloud_sync::state::CloudSyncStateStore::load(
-            oxideterm_cloud_sync::state::default_cloud_sync_state_path(settings_store.path()),
-        )?;
         let cloud_sync =
             cx.new(|cx| cloud_sync::CloudSyncWorkspaceEntity::new(cloud_sync_store, cx));
         let cloud_sync_panel = Self::mount_cloud_sync_panel(&cloud_sync, cx);
@@ -640,28 +695,50 @@ impl WorkspaceApp {
                 workspace.enqueue_cloud_sync_window_effect(event.clone(), cx);
             },
         );
-        let mut background_images = match list_background_images(settings_store.path()) {
-            Ok(paths) => paths
-                .into_iter()
-                .map(|path| path.to_string_lossy().to_string())
-                .collect::<Vec<_>>(),
-            Err(error) => {
+        let gallery_path = settings_store.path().to_path_buf();
+        let active_path = settings.terminal.background_image.clone();
+        let initial = active_path.iter().cloned().collect::<Vec<_>>();
+        let original =
+            settings_workspace.update(cx, |settings, _| settings.begin_background_gallery(initial));
+        let owner = settings_workspace.downgrade();
+        let gallery = cx.background_executor().spawn(async move {
+            if let Err(error) = ensure_bundled_workspace_backgrounds(&gallery_path) {
+                // A background-gallery failure must not prevent the workspace from opening.
                 tracing::warn!(
                     error = %format!("{error:#}"),
-                    "failed to load background image gallery"
+                    "failed to install built-in workspace backgrounds"
                 );
-                Vec::new()
             }
-        };
-        if let Some(active_path) = settings.terminal.background_image.as_ref()
-            && !background_images.contains(active_path)
-        {
-            // A pre-gallery GPUI setting may still point directly at a user file.
-            background_images.insert(0, active_path.clone());
-        }
-        settings_workspace.update(cx, |settings, _cx| {
-            settings.initialize_background_gallery(background_images);
+
+            let mut background_images = match list_background_images(&gallery_path) {
+                Ok(paths) => paths
+                    .into_iter()
+                    .map(|path| path.to_string_lossy().to_string())
+                    .collect::<Vec<_>>(),
+                Err(error) => {
+                    tracing::warn!(
+                        error = %format!("{error:#}"),
+                        "failed to load background image gallery"
+                    );
+                    Vec::new()
+                }
+            };
+            if let Some(active_path) = active_path.as_ref()
+                && !background_images.contains(active_path)
+            {
+                // A pre-gallery GPUI setting may still point directly at a user file.
+                background_images.insert(0, active_path.clone());
+            }
+
+            background_images
         });
+        cx.spawn(async move |_, cx| {
+            let images = gallery.await;
+            let _ = owner.update(cx, |settings, cx| {
+                settings.finish_background_gallery(original, images, cx)
+            });
+        })
+        .detach();
         let app_lock = app_lock::AppLockState::load(
             oxideterm_app_lock::AppLockStore::new(),
             settings_store.path(),
@@ -1116,7 +1193,7 @@ impl WorkspaceApp {
             serial_terminal_configs: HashMap::new(),
             telnet_terminal_profile_ids: HashMap::new(),
             session_retention: Default::default(),
-            standalone_connections: standalone_connections::StandaloneConnectionRegistry::default(),
+            standalone_connections,
             detached_local_terminals_popover_open: false,
             command_palette,
             palette_surface,
@@ -1431,16 +1508,13 @@ impl WorkspaceApp {
             workspace.refresh_session_manager_ssh_config_hosts(cx);
             workspace.discovery.ensure_visible();
         }
-        workspace.restore_session_tree_snapshot();
+        if let Some(tree) = session_tree {
+            workspace.restore_session_tree_snapshot(tree);
+        }
         workspace.start_startup_ssh_tunnels(window, cx);
         if workspace.onboarding.open {
             workspace.ensure_onboarding_tab(Some(window), cx);
         }
-        workspace.standalone_connections =
-            standalone_connections::StandaloneConnectionRegistry::restore(
-                default_session_tree_path().with_file_name("standalone_sessions.json"),
-                &workspace.connection_store,
-            );
         workspace.configure_session_retention(cx);
         workspace.sync_terminal_command_sender_appearance(cx);
         workspace.sync_active_terminal_metadata_context(cx);

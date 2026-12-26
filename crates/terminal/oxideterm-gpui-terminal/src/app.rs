@@ -1172,6 +1172,39 @@ impl TerminalPane {
         Self::from_session(terminal, preferences, window, cx)
     }
 
+    pub fn measured_grid(&self) -> Option<(usize, usize)> {
+        self.bounds.map(|bounds| {
+            let (cols, rows, _, _) = self.grid_size_for_viewport(
+                bounds,
+                self.viewport_scale_factor_bits
+                    .map(f32::from_bits)
+                    .unwrap_or(1.),
+            );
+            (cols, rows)
+        })
+    }
+
+    pub fn prepare_local_session(
+        mut config: LocalPtyConfig,
+        preferences: &TerminalUiPreferences,
+        grid: Option<(usize, usize)>,
+    ) -> impl FnOnce() -> Result<SharedTerminalSession> + Send + 'static {
+        config.current_directory_shell_integration =
+            preferences.current_directory_awareness_enabled;
+        config.unicode_width_policy = preferences.unicode_width_policy;
+        let graphics = graphics_options_from_preferences(preferences);
+        let encoding = preferences.terminal_encoding;
+        let scrollback = preferences.scrollback_lines;
+        let (cols, rows) = grid.unwrap_or((DEFAULT_COLS, DEFAULT_ROWS));
+        move || {
+            Ok(Arc::new(Mutex::new(
+                TerminalSession::local_with_previous_pty(
+                    cols, rows, config, graphics, encoding, scrollback, None,
+                )?,
+            )))
+        }
+    }
+
     pub fn local_shared_session(
         config: LocalPtyConfig,
         preferences: &TerminalUiPreferences,
@@ -1421,7 +1454,14 @@ impl TerminalPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Self> {
-        let (mut snapshot, session_kind, cwd_integration_launch_state, render_mode) = {
+        let (
+            mut snapshot,
+            session_kind,
+            cwd_integration_launch_state,
+            render_mode,
+            kitty_file_transmission,
+            audit_context,
+        ) = {
             let mut terminal = terminal.lock();
             // The pane owns the visible theme; apply it before the first snapshot is taken.
             terminal.set_palette(preferences.theme.palette());
@@ -1438,9 +1478,10 @@ impl TerminalPane {
                 terminal.kind(),
                 terminal.cwd_integration_launch_state(),
                 terminal.mode(),
+                terminal.kitty_file_transmission_control(),
+                terminal.audit_context(),
             )
         };
-        let kitty_file_transmission = terminal.lock().kitty_file_transmission_control();
         let mut next_snapshot_line_id = 1;
         assign_initial_snapshot_line_ids(&mut snapshot, &mut next_snapshot_line_id);
         let cwd_shell_integration_status = initial_cwd_shell_integration_status(
@@ -1451,12 +1492,10 @@ impl TerminalPane {
         if let Some(options) = preferences.session_log_options.as_mut() {
             populate_default_session_log_context(&mut options.context, session_kind);
         }
-        let audit_context = terminal.lock().audit_context();
         let focus_handle = cx.focus_handle();
         let metrics = TerminalMetrics::measure_with_preferences(window, &preferences);
         let metrics_scale_factor_bits = window.scale_factor().to_bits();
         window.focus(&focus_handle, cx);
-        terminal.lock().set_focused(true)?;
         let trzsz_owner_id = format!(
             "gpui-terminal-{}",
             NEXT_TRZSZ_OWNER_ID.fetch_add(1, Ordering::Relaxed)
@@ -1465,15 +1504,17 @@ impl TerminalPane {
         let window_subscriptions = Self::observe_host_window(&focus_handle, window, cx);
         let initial_window_active = window.is_window_active();
         let initial_window_visible = window.is_visible();
-        if !initial_window_visible {
-            terminal.lock().set_background_output(true);
-        }
-
         // GPUI unit tests use a deterministic single-thread scheduler, so real PTY threads must
         // not wake its local executor directly. Production builds keep the activity-driven path.
         let backend_activity_enabled = !cfg!(test);
-        let terminal_activity =
-            backend_activity_enabled.then(|| terminal.lock().activity_receiver());
+        let terminal_activity = {
+            let mut terminal = terminal.lock();
+            terminal.set_focused(true)?;
+            if !initial_window_visible {
+                terminal.set_background_output(true);
+            }
+            backend_activity_enabled.then(|| terminal.activity_receiver())
+        };
         let (scheduler_wake_sender, scheduler_wake_receiver) = async_channel::bounded(1);
         // Backend output drives steady-state work. The startup deadline keeps GPUI layout and
         // deferred PTY sizing moving before a remote session can emit its first activity edge.

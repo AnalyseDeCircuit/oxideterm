@@ -168,8 +168,12 @@ impl TerminalTriggersSettingsState {
     }
 
     pub fn load(settings_path: &Path) -> Self {
-        match load_snapshot(settings_path) {
-            Ok(snapshot) => {
+        Self::from_loaded(settings_path, load_snapshot(settings_path).ok())
+    }
+
+    pub fn from_loaded(settings_path: &Path, loaded: Option<TerminalTriggersSnapshot>) -> Self {
+        match loaded {
+            Some(snapshot) => {
                 let editor = snapshot.triggers.first().cloned();
                 Self {
                     settings_path: settings_path.to_path_buf(),
@@ -178,7 +182,7 @@ impl TerminalTriggersSettingsState {
                     ..Self::default()
                 }
             }
-            Err(_error) => Self {
+            None => Self {
                 settings_path: settings_path.to_path_buf(),
                 error_key: Some("settings_view.terminal.triggers.load_failed"),
                 ..Self::default()
