@@ -14,9 +14,34 @@ use std::{
 
 use temporary::{create_temporary_file, parent_directory};
 
+/// The destination has changed. A directory sync failure affects durability,
+/// not which contents are visible. Commit in-memory state before propagating it.
+#[must_use = "report the parent directory sync result after committing the new state"]
+#[derive(Debug)]
+pub struct Published(io::Result<()>);
+
+impl Published {
+    pub fn into_result(self) -> io::Result<()> {
+        self.0
+    }
+}
+
+/// An outer error means the destination was not replaced.
+pub fn publish(path: &Path, contents: &[u8]) -> io::Result<Published> {
+    publish_stream(path, |file| file.write_all(contents))
+}
+
+/// Like `publish`, but allows the writer to set permissions before writing.
+pub fn publish_stream(
+    path: &Path,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<Published> {
+    write_stream_and_replace(path, write, || Ok(()))
+}
+
 /// Writes `contents` durably and atomically replaces `path`.
 pub fn durable_write(path: &Path, contents: &[u8]) -> io::Result<()> {
-    durable_write_with_before_replace(path, contents, || Ok(()))
+    publish(path, contents)?.into_result()
 }
 
 /// Writes `contents` durably, then invokes `before_replace` immediately before replacement.
@@ -31,7 +56,7 @@ pub fn durable_write_with_before_replace<F>(
 where
     F: FnOnce() -> io::Result<()>,
 {
-    write_stream_and_replace(path, |file| file.write_all(contents), before_replace)
+    write_stream_and_replace(path, |file| file.write_all(contents), before_replace)?.into_result()
 }
 
 /// Streams contents into a private temporary file before durable atomic replacement.
@@ -39,17 +64,17 @@ pub fn durable_write_stream(
     path: &Path,
     write: impl FnOnce(&mut fs::File) -> io::Result<()>,
 ) -> io::Result<()> {
-    write_stream_and_replace(path, write, || Ok(()))
+    publish_stream(path, write)?.into_result()
 }
 
 fn write_stream_and_replace(
     path: &Path,
     write: impl FnOnce(&mut fs::File) -> io::Result<()>,
     before_replace: impl FnOnce() -> io::Result<()>,
-) -> io::Result<()> {
+) -> io::Result<Published> {
     let parent = parent_directory(path);
     fs::create_dir_all(parent)?;
-    let (temporary_path, mut temporary_file) = create_temporary_file(path)?;
+    let (temporary_path, mut temporary_file) = create_temporary_file(parent, path)?;
 
     // The destination remains unchanged until all temporary contents are durable.
     let write_result = (|| {
@@ -62,8 +87,6 @@ fn write_stream_and_replace(
     })();
 
     if write_result.is_err() {
-        // Replacement removes the temporary path on success, so cleanup is harmless
-        // when only the final parent-directory sync failed.
         let _ = fs::remove_file(&temporary_path);
     }
     write_result
@@ -79,7 +102,7 @@ pub fn durable_replace(source: &Path, destination: &Path) -> io::Result<()> {
         .write(cfg!(windows))
         .open(source)?
         .sync_all()?;
-    replace_and_sync_parent(source, destination, destination_parent)
+    replace_and_sync_parent(source, destination, destination_parent)?.into_result()
 }
 
 /// Publishes a staged sibling and syncs the parent directory. The caller must
@@ -87,7 +110,7 @@ pub fn durable_replace(source: &Path, destination: &Path) -> io::Result<()> {
 /// `durable_replace` when the source was not synced by the caller.
 pub fn replace_synced(source: &Path, destination: &Path) -> io::Result<()> {
     let parent = replacement_parent(source, destination)?;
-    replace_and_sync_parent(source, destination, parent)
+    replace_and_sync_parent(source, destination, parent)?.into_result()
 }
 
 fn replacement_parent<'a>(source: &Path, destination: &'a Path) -> io::Result<&'a Path> {
@@ -103,9 +126,14 @@ fn replacement_parent<'a>(source: &Path, destination: &'a Path) -> io::Result<&'
 
 /// Removes `path` if present and durably records the directory entry change.
 pub fn durable_remove(path: &Path) -> io::Result<()> {
+    publish_removal(path)?.into_result()
+}
+
+/// On success the path is absent, even if syncing its parent subsequently failed.
+pub fn publish_removal(path: &Path) -> io::Result<Published> {
     match fs::remove_file(path) {
-        Ok(()) => platform::sync_directory(parent_directory(path)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Ok(()) => Ok(Published(platform::sync_directory(parent_directory(path)))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Published(Ok(()))),
         Err(error) => Err(error),
     }
 }
@@ -115,9 +143,13 @@ pub fn sync_directory(directory: &Path) -> io::Result<()> {
     platform::sync_directory(directory)
 }
 
-fn replace_and_sync_parent(source: &Path, destination: &Path, parent: &Path) -> io::Result<()> {
+fn replace_and_sync_parent(
+    source: &Path,
+    destination: &Path,
+    parent: &Path,
+) -> io::Result<Published> {
     platform::atomic_replace(source, destination)?;
-    platform::sync_directory(parent)
+    Ok(Published(platform::sync_directory(parent)))
 }
 
 #[cfg(test)]
@@ -154,6 +186,24 @@ mod tests {
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
         durable_remove(&path).unwrap();
         durable_remove(&path).unwrap();
+
+        #[cfg(unix)]
+        {
+            let long = directory.path().join("x".repeat(255));
+            durable_write(&long, b"long filename").unwrap();
+            assert_eq!(fs::read(&long).unwrap(), b"long filename");
+
+            // Inject a real directory-open failure after the sibling rename.
+            let staged = directory.path().join("staged");
+            fs::write(&staged, b"published").unwrap();
+            let published =
+                replace_and_sync_parent(&staged, &long, &directory.path().join("absent")).unwrap();
+            assert_eq!(
+                published.into_result().unwrap_err().kind(),
+                io::ErrorKind::NotFound
+            );
+            assert_eq!(fs::read(&long).unwrap(), b"published");
+        }
         assert!(!path.exists());
     }
 

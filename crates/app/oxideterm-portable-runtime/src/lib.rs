@@ -19,5 +19,4 @@ pub use lock::{acquire_portable_instance_lock, portable_instance_lock_path};
 pub use status::{
     PortableBootstrapStatus, PortableStatusSnapshot, initialize_portable_runtime,
     portable_bootstrap_status, portable_can_launch_full_app, portable_status_snapshot,
-    set_portable_bootstrap_status,
 };

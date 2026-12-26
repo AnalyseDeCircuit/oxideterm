@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::{
-    ffi::OsString,
     fs::{File, OpenOptions},
     io,
     path::{Path, PathBuf},
@@ -18,22 +17,26 @@ pub(crate) fn parent_directory(path: &Path) -> &Path {
         .unwrap_or_else(|| Path::new("."))
 }
 
-pub(crate) fn create_temporary_file(path: &Path) -> io::Result<(PathBuf, File)> {
+pub(crate) fn create_temporary_file(parent: &Path, path: &Path) -> io::Result<(PathBuf, File)> {
     let file_name = path.file_name().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
             "atomic write path has no file name",
         )
     })?;
-    let parent = parent_directory(path);
+    // Keep the sibling short even for a full-length destination name. The
+    // two prefixes also keep the temporary entry distinct on case-folding filesystems.
+    let prefix = if file_name.as_encoded_bytes().starts_with(b".1") {
+        ".2"
+    } else {
+        ".1"
+    };
+    let pid = std::process::id();
 
     (0..MAX_TEMPORARY_FILE_ATTEMPTS)
         .find_map(|_| {
             let sequence = TEMPORARY_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-            let mut temporary_name = OsString::from(".");
-            temporary_name.push(file_name);
-            temporary_name.push(format!(".{}.{sequence}.tmp", std::process::id()));
-            let temporary_path = parent.join(temporary_name);
+            let temporary_path = parent.join(format!("{prefix}ox-{pid:x}-{sequence:x}.tmp"));
             match OpenOptions::new()
                 .create_new(true)
                 .write(true)

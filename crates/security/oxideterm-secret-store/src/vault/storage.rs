@@ -62,7 +62,7 @@ impl WriteGuard {
 
 // A failed parent-directory sync can follow a successful rename. In that case
 // the caller must publish the new session and retain its KEK, but report the I/O error.
-pub(super) struct Published(pub io::Result<()>);
+pub(super) use oxideterm_atomic_file::Published;
 
 pub(super) fn write(
     _guard: &WriteGuard,
@@ -71,15 +71,11 @@ pub(super) fn write(
 ) -> Result<Published, VaultError> {
     let bytes = serde_json::to_vec(env)?;
     #[cfg(unix)]
-    let result = oxideterm_atomic_file::durable_write_stream(path, |file| {
+    let result = oxideterm_atomic_file::publish_stream(path, |file| {
         file.set_permissions(fs::Permissions::from_mode(0o600))?;
         file.write_all(&bytes)
     });
     #[cfg(not(unix))]
-    let result = oxideterm_atomic_file::durable_write(path, &bytes);
-    match result {
-        Ok(()) => Ok(Published(Ok(()))),
-        Err(e) if fs::read(path).is_ok_and(|current| current == bytes) => Ok(Published(Err(e))),
-        Err(e) => Err(e.into()),
-    }
+    let result = oxideterm_atomic_file::publish(path, &bytes);
+    result.map_err(Into::into)
 }

@@ -1,13 +1,9 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use parking_lot::RwLock;
 use serde::Serialize;
 
 use crate::{PortableActivationKind, PortableError, PortableHostKind, portable_info};
-
-static PORTABLE_BOOTSTRAP_STATUS: std::sync::LazyLock<RwLock<Option<PortableBootstrapStatus>>> =
-    std::sync::LazyLock::new(|| RwLock::new(None));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,37 +43,20 @@ pub struct PortableStatusSnapshot {
     pub keystore_path: Option<String>,
 }
 
-fn detect_portable_bootstrap_status() -> Result<PortableBootstrapStatus, PortableError> {
+fn runtime_status(refresh: bool) -> Result<PortableBootstrapStatus, PortableError> {
     let info = portable_info()?;
     if !info.is_portable {
         return Ok(PortableBootstrapStatus::Disabled);
     }
-
-    Ok(if crate::keystore::is_portable_keystore_unlocked() {
-        PortableBootstrapStatus::Unlocked
-    } else if info.keystore_path.exists() {
-        PortableBootstrapStatus::Locked
-    } else {
-        PortableBootstrapStatus::NeedsSetup
-    })
+    crate::keystore::bootstrap_status(&info.keystore_path, refresh)
 }
 
 pub fn initialize_portable_runtime() -> Result<PortableBootstrapStatus, PortableError> {
-    let status = detect_portable_bootstrap_status()?;
-    *PORTABLE_BOOTSTRAP_STATUS.write() = Some(status);
-    Ok(status)
+    runtime_status(true)
 }
 
 pub fn portable_bootstrap_status() -> Result<PortableBootstrapStatus, PortableError> {
-    if let Some(status) = *PORTABLE_BOOTSTRAP_STATUS.read() {
-        return Ok(status);
-    }
-    initialize_portable_runtime()
-}
-
-pub fn set_portable_bootstrap_status(status: PortableBootstrapStatus) -> Result<(), PortableError> {
-    *PORTABLE_BOOTSTRAP_STATUS.write() = Some(status);
-    Ok(())
+    runtime_status(false)
 }
 
 pub fn portable_can_launch_full_app() -> Result<bool, PortableError> {
@@ -94,7 +73,7 @@ pub fn portable_status_snapshot() -> Result<PortableStatusSnapshot, PortableErro
         status,
         can_launch_app: status.can_launch_full_app(),
         has_keystore: status.has_keystore(),
-        is_unlocked: crate::keystore::is_portable_keystore_unlocked(),
+        is_unlocked: status == PortableBootstrapStatus::Unlocked,
         // Status inspection remains usable when the desktop credential manager
         // is temporarily unavailable; the toggle action will surface failure.
         auto_unlock_enabled: info.is_portable

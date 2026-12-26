@@ -8,14 +8,14 @@ use std::{collections::BTreeMap, fmt, fs, path::Path, sync::LazyLock};
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce, aead::Aead};
-use oxideterm_atomic_file::{durable_remove, durable_write};
+use oxideterm_atomic_file::{Published, publish, publish_removal};
 use oxideterm_secret_store::NativeSecretStore;
-use parking_lot::RwLock;
+use parking_lot::{RwLock, RwLockUpgradableReadGuard};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use crate::{PortableError, portable_keystore_file_path};
+use crate::{PortableBootstrapStatus, PortableError, portable_keystore_file_path};
 
 const PORTABLE_KEYSTORE_FORMAT: &str = "oxideterm.portable.keystore";
 const PORTABLE_KEYSTORE_VERSION: u32 = 1;
@@ -25,8 +25,67 @@ const PORTABLE_KEYSTORE_KDF_V1: u32 = 0x0001;
 const PORTABLE_KEYSTORE_CURRENT_KDF: u32 = PORTABLE_KEYSTORE_KDF_V1;
 const PORTABLE_AUTO_UNLOCK_SERVICE: &str = "com.oxideterm.portable-auto-unlock";
 
-static PORTABLE_KEYSTORE_SESSION: LazyLock<RwLock<Option<PortableKeystoreSession>>> =
-    LazyLock::new(|| RwLock::new(None));
+// An upgradable reader serializes vault transitions against other writers
+// without excluding credential readers during password derivation or OS access.
+static VAULT: LazyLock<RwLock<Vault>> = LazyLock::new(|| RwLock::new(Vault::Unknown));
+
+enum Vault {
+    Unknown,
+    Missing,
+    Locked,
+    Unlocked(PortableKeystoreSession),
+}
+
+impl Vault {
+    fn session(&self) -> Result<&PortableKeystoreSession, PortableKeystoreError> {
+        match self {
+            Self::Unlocked(session) => Ok(session),
+            _ => Err(PortableKeystoreError::Locked),
+        }
+    }
+
+    fn session_mut(&mut self) -> Result<&mut PortableKeystoreSession, PortableKeystoreError> {
+        match self {
+            Self::Unlocked(session) => Ok(session),
+            _ => Err(PortableKeystoreError::Locked),
+        }
+    }
+
+    fn lock(&mut self) {
+        if matches!(self, Self::Unlocked(_)) {
+            *self = Self::Locked;
+        }
+    }
+
+    fn status(&self) -> Option<PortableBootstrapStatus> {
+        match self {
+            Self::Unknown => None,
+            Self::Missing => Some(PortableBootstrapStatus::NeedsSetup),
+            Self::Locked => Some(PortableBootstrapStatus::Locked),
+            Self::Unlocked(_) => Some(PortableBootstrapStatus::Unlocked),
+        }
+    }
+}
+
+pub(super) fn bootstrap_status(
+    path: &Path,
+    refresh: bool,
+) -> Result<PortableBootstrapStatus, PortableError> {
+    if !refresh && let Some(status) = VAULT.read().status() {
+        return Ok(status);
+    }
+    let mut vault = VAULT.write();
+    if matches!(*vault, Vault::Unlocked(_)) {
+        return Ok(PortableBootstrapStatus::Unlocked);
+    }
+    if path.try_exists().map_err(PortableError::KeystoreIo)? {
+        *vault = Vault::Locked;
+        Ok(PortableBootstrapStatus::Locked)
+    } else {
+        *vault = Vault::Missing;
+        Ok(PortableBootstrapStatus::NeedsSetup)
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum PortableKeystoreError {
@@ -243,7 +302,7 @@ fn decrypt_session(
 fn persist_session_to_path(
     path: &Path,
     session: &PortableKeystoreSession,
-) -> Result<(), PortableKeystoreError> {
+) -> Result<Published, PortableKeystoreError> {
     let plaintext = Zeroizing::new(rmp_serde::to_vec_named(&session.payload)?);
     let cipher = ChaCha20Poly1305::new_from_slice(&*session.key)
         .map_err(|_| PortableKeystoreError::Crypto)?;
@@ -263,20 +322,19 @@ fn persist_session_to_path(
     };
 
     let serialized = Zeroizing::new(serde_json::to_vec_pretty(&envelope)?);
-    durable_write(path, &serialized)?;
-    Ok(())
+    Ok(publish(path, &serialized)?)
 }
 
 pub fn portable_keystore_exists() -> Result<bool, PortableKeystoreError> {
-    Ok(portable_keystore_path()?.exists())
+    Ok(portable_keystore_path()?.try_exists()?)
 }
 
 pub fn is_portable_keystore_unlocked() -> bool {
-    PORTABLE_KEYSTORE_SESSION.read().is_some()
+    VAULT.read().session().is_ok()
 }
 
 pub fn lock_portable_keystore() {
-    *PORTABLE_KEYSTORE_SESSION.write() = None;
+    VAULT.write().lock();
     tracing::info!("portable keystore locked");
 }
 
@@ -321,7 +379,7 @@ fn store_auto_unlock_key(path: &Path, key: &[u8; 32]) -> Result<(), PortableKeys
 
 pub fn portable_auto_unlock_enabled() -> Result<bool, PortableKeystoreError> {
     let path = portable_keystore_path()?;
-    if !path.exists() {
+    if !path.try_exists()? {
         return Ok(false);
     }
     NativeSecretStore::os_only(PORTABLE_AUTO_UNLOCK_SERVICE)
@@ -331,18 +389,13 @@ pub fn portable_auto_unlock_enabled() -> Result<bool, PortableKeystoreError> {
 
 pub fn enable_portable_auto_unlock() -> Result<(), PortableKeystoreError> {
     let path = portable_keystore_path()?;
-    let token = {
-        let guard = PORTABLE_KEYSTORE_SESSION.read();
-        let session = guard.as_ref().ok_or(PortableKeystoreError::Locked)?;
-        encode_auto_unlock_key(&session.key)
-    };
-    NativeSecretStore::os_only(PORTABLE_AUTO_UNLOCK_SERVICE)
-        .store(&portable_auto_unlock_account(&path), token.as_str())
-        .map_err(credential_store_error)
+    let guard = VAULT.upgradable_read();
+    store_auto_unlock_key(&path, &guard.session()?.key)
 }
 
 pub fn disable_portable_auto_unlock() -> Result<(), PortableKeystoreError> {
     let path = portable_keystore_path()?;
+    let _guard = VAULT.upgradable_read();
     NativeSecretStore::os_only(PORTABLE_AUTO_UNLOCK_SERVICE)
         .delete(&portable_auto_unlock_account(&path))
         .map_err(credential_store_error)
@@ -350,7 +403,8 @@ pub fn disable_portable_auto_unlock() -> Result<(), PortableKeystoreError> {
 
 pub fn try_portable_auto_unlock() -> Result<PortableAutoUnlockOutcome, PortableKeystoreError> {
     let path = portable_keystore_path()?;
-    if !path.exists() {
+    let guard = VAULT.upgradable_read();
+    if !path.try_exists()? {
         return Ok(PortableAutoUnlockOutcome::NotConfigured);
     }
     let store = NativeSecretStore::os_only(PORTABLE_AUTO_UNLOCK_SERVICE);
@@ -369,8 +423,7 @@ pub fn try_portable_auto_unlock() -> Result<PortableAutoUnlockOutcome, PortableK
     let decoded = decode_envelope_from_path(&path)?;
     match decrypt_session(decoded, key) {
         Ok(session) => {
-            *PORTABLE_KEYSTORE_SESSION.write() = Some(session);
-            let _ = crate::set_portable_bootstrap_status(crate::PortableBootstrapStatus::Unlocked);
+            *RwLockUpgradableReadGuard::upgrade(guard) = Vault::Unlocked(session);
             Ok(PortableAutoUnlockOutcome::Unlocked)
         }
         Err(PortableKeystoreError::DecryptionFailed) => {
@@ -385,7 +438,8 @@ pub fn try_portable_auto_unlock() -> Result<PortableAutoUnlockOutcome, PortableK
 
 pub fn create_portable_keystore(password: &str) -> Result<(), PortableKeystoreError> {
     let path = portable_keystore_path()?;
-    if path.exists() {
+    let guard = VAULT.upgradable_read();
+    if path.try_exists()? {
         return Err(PortableKeystoreError::AlreadyExists);
     }
     let mut salt = [0u8; PORTABLE_KEYSTORE_SALT_LEN];
@@ -396,23 +450,23 @@ pub fn create_portable_keystore(password: &str) -> Result<(), PortableKeystoreEr
         key,
         payload: PortableKeystorePayload::default(),
     };
-    persist_session_to_path(&path, &session)?;
-    *PORTABLE_KEYSTORE_SESSION.write() = Some(session);
-    let _ = crate::set_portable_bootstrap_status(crate::PortableBootstrapStatus::Unlocked);
+    let published = persist_session_to_path(&path, &session)?;
+    *RwLockUpgradableReadGuard::upgrade(guard) = Vault::Unlocked(session);
+    published.into_result()?;
     Ok(())
 }
 
 pub fn unlock_portable_keystore(password: &str) -> Result<(), PortableKeystoreError> {
     let path = portable_keystore_path()?;
-    if !path.exists() {
+    let guard = VAULT.upgradable_read();
+    if !path.try_exists()? {
         tracing::warn!("portable keystore unlock failed: keystore file is missing");
         return Err(PortableKeystoreError::Missing);
     }
     let session = load_session_from_path(&path, password).inspect_err(|error| {
         tracing::warn!(error = %error, "portable keystore unlock failed");
     })?;
-    *PORTABLE_KEYSTORE_SESSION.write() = Some(session);
-    let _ = crate::set_portable_bootstrap_status(crate::PortableBootstrapStatus::Unlocked);
+    *RwLockUpgradableReadGuard::upgrade(guard) = Vault::Unlocked(session);
     tracing::info!("portable keystore unlocked");
     Ok(())
 }
@@ -422,7 +476,8 @@ pub fn change_portable_keystore_password(
     new_password: &str,
 ) -> Result<(), PortableKeystoreError> {
     let path = portable_keystore_path()?;
-    if !path.exists() {
+    let guard = VAULT.upgradable_read();
+    if !path.try_exists()? {
         return Err(PortableKeystoreError::Missing);
     }
     let current_session = load_session_from_path(&path, current_password)?;
@@ -440,30 +495,31 @@ pub fn change_portable_keystore_password(
         // replacement can never leave automatic unlock bound to the old key.
         store_auto_unlock_key(&path, &next_session.key)?;
     }
-    if let Err(error) = persist_session_to_path(&path, &next_session) {
+    let published = persist_session_to_path(&path, &next_session).inspect_err(|error| {
         tracing::warn!(error = %error, "failed to persist portable keystore after password change");
         if auto_unlock_enabled {
             // The old vault is still authoritative. Best-effort restoration
             // avoids turning an atomic file-write failure into a stale binding.
             let _ = store_auto_unlock_key(&path, &current_session.key);
         }
-        return Err(error);
-    }
-    *PORTABLE_KEYSTORE_SESSION.write() = Some(next_session);
-    let _ = crate::set_portable_bootstrap_status(crate::PortableBootstrapStatus::Unlocked);
+    })?;
+    *RwLockUpgradableReadGuard::upgrade(guard) = Vault::Unlocked(next_session);
+    published.into_result()?;
     tracing::info!("portable keystore password updated");
     Ok(())
 }
 
 pub fn delete_portable_keystore() -> Result<(), PortableKeystoreError> {
     let path = portable_keystore_path()?;
+    let mut vault = VAULT.write();
     let auto_unlock_account = portable_auto_unlock_account(&path);
-    lock_portable_keystore();
-    durable_remove(&path)?;
+    vault.lock();
+    let published = publish_removal(&path)?;
+    *vault = Vault::Missing;
     // Once the vault is gone, an orphaned derived key cannot reveal data. Do
     // not make a completed reset fail solely because the OS store is offline.
     let _ = NativeSecretStore::os_only(PORTABLE_AUTO_UNLOCK_SERVICE).delete(&auto_unlock_account);
-    let _ = crate::set_portable_bootstrap_status(crate::PortableBootstrapStatus::NeedsSetup);
+    published.into_result()?;
     tracing::info!("portable keystore deleted");
     Ok(())
 }
@@ -473,18 +529,7 @@ pub fn store_secret(
     account: &str,
     secret: &str,
 ) -> Result<(), PortableKeystoreError> {
-    let path = portable_keystore_path()?;
-    let mut guard = PORTABLE_KEYSTORE_SESSION.write();
-    let session = guard.as_mut().ok_or(PortableKeystoreError::Locked)?;
-    // Secret crosses from provider-specific keychain code into the portable
-    // vault here; it is immediately persisted inside an encrypted envelope.
-    session
-        .payload
-        .services
-        .entry(service.to_string())
-        .or_default()
-        .insert(account.to_string(), Zeroizing::new(secret.to_string()));
-    persist_session_to_path(&path, session)
+    update_secret(service, account, None, Some(secret))
 }
 
 /// Stores the canonical portable account and removes obsolete username-bound aliases.
@@ -494,63 +539,11 @@ pub fn store_secret_replacing_legacy_accounts(
     legacy_account_suffix: &str,
     secret: &str,
 ) -> Result<(), PortableKeystoreError> {
-    let path = portable_keystore_path()?;
-    let mut guard = PORTABLE_KEYSTORE_SESSION.write();
-    let session = guard.as_mut().ok_or(PortableKeystoreError::Locked)?;
-    store_secret_replacing_legacy_accounts_at_path(
-        &path,
-        session,
-        service,
-        account,
-        legacy_account_suffix,
-        secret,
-    )
-}
-
-pub fn get_secret(
-    service: &str,
-    account: &str,
-) -> Result<Zeroizing<String>, PortableKeystoreError> {
-    let guard = PORTABLE_KEYSTORE_SESSION.read();
-    let session = guard.as_ref().ok_or(PortableKeystoreError::Locked)?;
-    session
-        .payload
-        .services
-        .get(service)
-        .and_then(|accounts| accounts.get(account))
-        .map(|secret| Zeroizing::new(secret.to_string()))
-        .ok_or_else(|| PortableKeystoreError::NotFound(account.to_string()))
-}
-
-/// Loads a canonical portable account or atomically migrates one legacy alias.
-pub fn get_secret_migrating_legacy_account(
-    service: &str,
-    account: &str,
-    legacy_account_suffix: &str,
-) -> Result<Zeroizing<String>, PortableKeystoreError> {
-    let path = portable_keystore_path()?;
-    let mut guard = PORTABLE_KEYSTORE_SESSION.write();
-    let session = guard.as_mut().ok_or(PortableKeystoreError::Locked)?;
-    get_secret_migrating_legacy_account_at_path(
-        &path,
-        session,
-        service,
-        account,
-        legacy_account_suffix,
-    )
+    update_secret(service, account, Some(legacy_account_suffix), Some(secret))
 }
 
 pub fn delete_secret(service: &str, account: &str) -> Result<(), PortableKeystoreError> {
-    let path = portable_keystore_path()?;
-    let mut guard = PORTABLE_KEYSTORE_SESSION.write();
-    let session = guard.as_mut().ok_or(PortableKeystoreError::Locked)?;
-    if let Some(accounts) = session.payload.services.get_mut(service) {
-        accounts.remove(account);
-        if accounts.is_empty() {
-            session.payload.services.remove(service);
-        }
-    }
-    persist_session_to_path(&path, session)
+    update_secret(service, account, None, None)
 }
 
 /// Deletes a canonical portable account together with every obsolete legacy alias.
@@ -559,68 +552,138 @@ pub fn delete_secret_with_legacy_accounts(
     account: &str,
     legacy_account_suffix: &str,
 ) -> Result<(), PortableKeystoreError> {
+    update_secret(service, account, Some(legacy_account_suffix), None)
+}
+
+fn update_secret(
+    service: &str,
+    account: &str,
+    legacy_suffix: Option<&str>,
+    secret: Option<&str>,
+) -> Result<(), PortableKeystoreError> {
     let path = portable_keystore_path()?;
-    let mut guard = PORTABLE_KEYSTORE_SESSION.write();
-    let session = guard.as_mut().ok_or(PortableKeystoreError::Locked)?;
-    delete_secret_with_legacy_accounts_at_path(
+    update_secret_at_path(
         &path,
-        session,
+        VAULT.write().session_mut()?,
+        service,
+        account,
+        legacy_suffix,
+        secret,
+    )
+}
+
+fn update_secret_at_path(
+    path: &Path,
+    session: &mut PortableKeystoreSession,
+    service: &str,
+    account: &str,
+    legacy_suffix: Option<&str>,
+    secret: Option<&str>,
+) -> Result<(), PortableKeystoreError> {
+    let services = &mut session.payload.services;
+    let accounts = if secret.is_some() {
+        services.entry(service.to_owned()).or_default()
+    } else if let Some(accounts) = services.get_mut(service) {
+        accounts
+    } else {
+        return Ok(());
+    };
+
+    // Keep only displaced owners until replacement. Never clone the vault for rollback.
+    let previous = accounts.remove_entry(account);
+    let mut aliases = Vec::new();
+    if let Some(suffix) = legacy_suffix {
+        aliases.extend(accounts.extract_if(.., |name, _| name.ends_with(suffix)));
+    }
+    if let Some(value) = secret {
+        accounts.insert(account.to_owned(), Zeroizing::new(value.to_owned()));
+    } else if previous.is_none() && aliases.is_empty() {
+        return Ok(());
+    } else if accounts.is_empty() {
+        services.remove(service);
+    }
+
+    let published = persist_session_to_path(path, session).inspect_err(|_| {
+        let services = &mut session.payload.services;
+        let accounts = services.entry(service.to_owned()).or_default();
+        accounts.remove(account);
+        accounts.extend(previous);
+        accounts.extend(aliases);
+        if accounts.is_empty() {
+            services.remove(service);
+        }
+    })?;
+    published.into_result()?;
+    Ok(())
+}
+
+fn lookup_secret<'a>(
+    session: &'a PortableKeystoreSession,
+    service: &str,
+    account: &str,
+) -> Option<&'a Zeroizing<String>> {
+    session.payload.services.get(service)?.get(account)
+}
+
+pub fn get_secret(
+    service: &str,
+    account: &str,
+) -> Result<Zeroizing<String>, PortableKeystoreError> {
+    lookup_secret(VAULT.read().session()?, service, account)
+        .cloned()
+        .ok_or_else(|| PortableKeystoreError::NotFound(account.to_string()))
+}
+
+pub fn secret_exists(service: &str, account: &str) -> Result<bool, PortableKeystoreError> {
+    Ok(lookup_secret(VAULT.read().session()?, service, account).is_some())
+}
+
+/// Loads a canonical portable account or atomically migrates one legacy alias.
+pub fn get_secret_migrating_legacy_account(
+    service: &str,
+    account: &str,
+    legacy_account_suffix: &str,
+) -> Result<Zeroizing<String>, PortableKeystoreError> {
+    {
+        let guard = VAULT.read();
+        let session = guard.session()?;
+        if let Some(secret) = lookup_secret(session, service, account) {
+            return Ok(secret.clone());
+        }
+        // Most misses do not have an alias. Do not serialize them behind a writer.
+        let accounts = session
+            .payload
+            .services
+            .get(service)
+            .ok_or_else(|| PortableKeystoreError::NotFound(account.to_owned()))?;
+        unique_legacy_account(accounts, account, legacy_account_suffix)?;
+    }
+    let path = portable_keystore_path()?;
+    // Another writer may have migrated or removed the alias since the shared read.
+    get_secret_migrating_legacy_account_at_path(
+        &path,
+        VAULT.write().session_mut()?,
         service,
         account,
         legacy_account_suffix,
     )
 }
 
-pub fn secret_exists(service: &str, account: &str) -> Result<bool, PortableKeystoreError> {
-    let guard = PORTABLE_KEYSTORE_SESSION.read();
-    let session = guard.as_ref().ok_or(PortableKeystoreError::Locked)?;
-    Ok(session
-        .payload
-        .services
-        .get(service)
-        .and_then(|accounts| accounts.get(account))
-        .is_some())
-}
-
-fn store_secret_replacing_legacy_accounts_at_path(
-    path: &Path,
-    session: &mut PortableKeystoreSession,
-    service: &str,
+fn unique_legacy_account<'a>(
+    accounts: &'a BTreeMap<String, Zeroizing<String>>,
     account: &str,
-    legacy_account_suffix: &str,
-    secret: &str,
-) -> Result<(), PortableKeystoreError> {
-    let (previous, legacy_entries) = {
-        let accounts = session
-            .payload
-            .services
-            .entry(service.to_string())
-            .or_default();
-        let legacy_accounts = matching_legacy_accounts(accounts, account, legacy_account_suffix);
-        let legacy_entries = remove_accounts(accounts, legacy_accounts);
-        let previous = accounts.remove(account);
-        accounts.insert(account.to_string(), Zeroizing::new(secret.to_string()));
-        (previous, legacy_entries)
-    };
-
-    if let Err(error) = persist_session_to_path(path, session) {
-        // Restore the unlocked in-memory session if durable persistence fails.
-        let accounts = session
-            .payload
-            .services
-            .entry(service.to_string())
-            .or_default();
-        accounts.remove(account);
-        if let Some(previous) = previous {
-            accounts.insert(account.to_string(), previous);
-        }
-        restore_accounts(accounts, legacy_entries);
-        remove_empty_service(&mut session.payload, service);
-        return Err(error);
+    suffix: &str,
+) -> Result<&'a str, PortableKeystoreError> {
+    let mut matches = accounts
+        .keys()
+        .filter(|key| key.as_str() != account && key.ends_with(suffix));
+    let first = matches
+        .next()
+        .ok_or_else(|| PortableKeystoreError::NotFound(account.to_owned()))?;
+    if matches.next().is_some() {
+        return Err(PortableKeystoreError::AmbiguousLegacyAccounts);
     }
-
-    // Removed values stay zeroizing and are wiped when these owners drop.
-    Ok(())
+    Ok(first)
 }
 
 fn get_secret_migrating_legacy_account_at_path(
@@ -635,22 +698,17 @@ fn get_secret_migrating_legacy_account_at_path(
     };
     if let Some(secret) = accounts.get(account) {
         // The returned copy is an unavoidable output owner and remains zeroizing.
-        return Ok(Zeroizing::new(secret.to_string()));
+        return Ok(secret.clone());
     }
 
-    let mut legacy_accounts = matching_legacy_accounts(accounts, account, legacy_account_suffix);
-    if legacy_accounts.len() > 1 {
-        return Err(PortableKeystoreError::AmbiguousLegacyAccounts);
-    }
-    let Some(legacy_account) = legacy_accounts.pop() else {
-        return Err(PortableKeystoreError::NotFound(account.to_string()));
-    };
+    let legacy_account =
+        unique_legacy_account(accounts, account, legacy_account_suffix)?.to_owned();
     let secret = accounts
         .remove(&legacy_account)
         .ok_or_else(|| PortableKeystoreError::NotFound(account.to_string()))?;
     accounts.insert(account.to_string(), secret);
 
-    if let Err(error) = persist_session_to_path(path, session) {
+    let published = persist_session_to_path(path, session).inspect_err(|_| {
         // Roll the alias move back without cloning the secret value.
         let accounts = session
             .payload
@@ -661,8 +719,8 @@ fn get_secret_migrating_legacy_account_at_path(
             .remove(account)
             .expect("canonical portable account disappeared during migration");
         accounts.insert(legacy_account, secret);
-        return Err(error);
-    }
+    })?;
+    published.into_result()?;
 
     let secret = session
         .payload
@@ -672,81 +730,7 @@ fn get_secret_migrating_legacy_account_at_path(
         .expect("migrated portable account disappeared after persistence");
     // Authentication receives one zeroizing owner; the encrypted session keeps
     // the durable canonical copy until the vault is locked.
-    Ok(Zeroizing::new(secret.to_string()))
-}
-
-fn delete_secret_with_legacy_accounts_at_path(
-    path: &Path,
-    session: &mut PortableKeystoreSession,
-    service: &str,
-    account: &str,
-    legacy_account_suffix: &str,
-) -> Result<(), PortableKeystoreError> {
-    let removed_entries = {
-        let Some(accounts) = session.payload.services.get_mut(service) else {
-            return persist_session_to_path(path, session);
-        };
-        let mut accounts_to_remove =
-            matching_legacy_accounts(accounts, account, legacy_account_suffix);
-        accounts_to_remove.push(account.to_string());
-        remove_accounts(accounts, accounts_to_remove)
-    };
-    remove_empty_service(&mut session.payload, service);
-
-    if let Err(error) = persist_session_to_path(path, session) {
-        let accounts = session
-            .payload
-            .services
-            .entry(service.to_string())
-            .or_default();
-        restore_accounts(accounts, removed_entries);
-        remove_empty_service(&mut session.payload, service);
-        return Err(error);
-    }
-
-    // Deleted secret values are wiped when the removed zeroizing owners drop.
-    Ok(())
-}
-
-fn matching_legacy_accounts(
-    accounts: &BTreeMap<String, Zeroizing<String>>,
-    account: &str,
-    legacy_account_suffix: &str,
-) -> Vec<String> {
-    accounts
-        .keys()
-        .filter(|candidate| {
-            candidate.as_str() != account && candidate.ends_with(legacy_account_suffix)
-        })
-        .cloned()
-        .collect()
-}
-
-fn remove_accounts(
-    accounts: &mut BTreeMap<String, Zeroizing<String>>,
-    accounts_to_remove: Vec<String>,
-) -> Vec<(String, Zeroizing<String>)> {
-    accounts_to_remove
-        .into_iter()
-        .filter_map(|account| accounts.remove(&account).map(|secret| (account, secret)))
-        .collect()
-}
-
-fn restore_accounts(
-    accounts: &mut BTreeMap<String, Zeroizing<String>>,
-    removed_entries: Vec<(String, Zeroizing<String>)>,
-) {
-    accounts.extend(removed_entries);
-}
-
-fn remove_empty_service(payload: &mut PortableKeystorePayload, service: &str) {
-    if payload
-        .services
-        .get(service)
-        .is_some_and(BTreeMap::is_empty)
-    {
-        payload.services.remove(service);
-    }
+    Ok(secret.clone())
 }
 
 #[cfg(test)]
@@ -778,11 +762,47 @@ mod tests {
                 Zeroizing::new("do-not-print".to_string()),
             );
 
+        // An existing directory cannot be replaced by a regular vault file.
+        let blocked = temp.path().join("blocked");
+        fs::create_dir(&blocked).unwrap();
+        for value in [Some("replacement"), None] {
+            assert!(matches!(
+                update_secret_at_path(&blocked, &mut session, "svc", "account", None, value),
+                Err(PortableKeystoreError::Io(_))
+            ));
+            assert!(
+                lookup_secret(&session, "svc", "account")
+                    .is_some_and(|v| v.as_str() == "do-not-print")
+            );
+        }
+        update_secret_at_path(&blocked, &mut session, "svc", "absent", None, None).unwrap();
+        update_secret_at_path(
+            &blocked,
+            &mut session,
+            "absent",
+            "account",
+            Some("@account"),
+            None,
+        )
+        .unwrap();
+        update_secret_at_path(
+            &blocked,
+            &mut session,
+            "svc",
+            "absent",
+            Some("@absent"),
+            None,
+        )
+        .unwrap();
+
         let debug = format!("{session:?}");
         assert!(debug.contains("<redacted>"));
         assert!(!debug.contains("do-not-print"));
 
-        persist_session_to_path(&path, &session).unwrap();
+        persist_session_to_path(&path, &session)
+            .unwrap()
+            .into_result()
+            .unwrap();
         let restored = load_session_from_path(&path, "secret123").unwrap();
 
         let restored_secret = restored
@@ -804,6 +824,14 @@ mod tests {
         let key = decode_auto_unlock_key(token.as_str()).unwrap();
         let auto_unlocked =
             decrypt_session(decode_envelope_from_path(&path).unwrap(), key).unwrap();
+        let mut vault = Vault::Unlocked(restored);
+        vault.lock();
+        assert_eq!(vault.status(), Some(PortableBootstrapStatus::Locked));
+        assert!(matches!(
+            vault.session(),
+            Err(PortableKeystoreError::Locked)
+        ));
+
         assert_eq!(auto_unlocked.salt, [7u8; PORTABLE_KEYSTORE_SALT_LEN]);
         assert_eq!(
             auto_unlocked
@@ -849,7 +877,10 @@ mod tests {
                 "old-user@managed-key-id".to_string(),
                 Zeroizing::new("private-key-material".to_string()),
             );
-        persist_session_to_path(&path, &session).unwrap();
+        persist_session_to_path(&path, &session)
+            .unwrap()
+            .into_result()
+            .unwrap();
 
         let secret = get_secret_migrating_legacy_account_at_path(
             &path,
@@ -885,7 +916,10 @@ mod tests {
             "bob@credential-id".to_string(),
             Zeroizing::new("bob-secret".to_string()),
         );
-        persist_session_to_path(&path, &session).unwrap();
+        persist_session_to_path(&path, &session)
+            .unwrap()
+            .into_result()
+            .unwrap();
 
         let error = get_secret_migrating_legacy_account_at_path(
             &path,
@@ -924,15 +958,18 @@ mod tests {
             "bob@credential-id".to_string(),
             Zeroizing::new("old-bob-secret".to_string()),
         );
-        persist_session_to_path(&path, &session).unwrap();
+        persist_session_to_path(&path, &session)
+            .unwrap()
+            .into_result()
+            .unwrap();
 
-        store_secret_replacing_legacy_accounts_at_path(
+        update_secret_at_path(
             &path,
             &mut session,
             "svc",
             "portable:v1:credential-id",
-            "@credential-id",
-            "new-secret",
+            Some("@credential-id"),
+            Some("new-secret"),
         )
         .unwrap();
 
@@ -966,14 +1003,18 @@ mod tests {
             "old-user@credential-id".to_string(),
             Zeroizing::new("legacy-secret".to_string()),
         );
-        persist_session_to_path(&path, &session).unwrap();
+        persist_session_to_path(&path, &session)
+            .unwrap()
+            .into_result()
+            .unwrap();
 
-        delete_secret_with_legacy_accounts_at_path(
+        update_secret_at_path(
             &path,
             &mut session,
             "svc",
             "portable:v1:credential-id",
-            "@credential-id",
+            Some("@credential-id"),
+            None,
         )
         .unwrap();
 

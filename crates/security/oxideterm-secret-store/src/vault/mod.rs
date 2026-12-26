@@ -287,7 +287,7 @@ impl<K: OsKekStore> VaultCore<K> {
         self.session = Some(Arc::new(session));
         self.password_verified = password.is_some();
         self.bootstrap = VaultBootstrapStatus::Ready;
-        published.0?;
+        published.into_result()?;
         Ok(self.snapshot())
     }
 
@@ -382,7 +382,7 @@ impl<K: OsKekStore> VaultCore<K> {
         match self.persist(&guard, header, session) {
             Ok((env, published)) => {
                 self.envelope = Some(env);
-                published.0?;
+                published.into_result()?;
                 if had_os && !has_os {
                     self.os.delete(&id);
                 }
@@ -481,7 +481,7 @@ impl<K: OsKekStore> VaultCore<K> {
         match self.persist(&guard, header, self.session()?) {
             Ok((env, published)) => {
                 self.envelope = Some(env);
-                published.0?;
+                published.into_result()?;
                 Ok(self.snapshot())
             }
             Err(error) => {
@@ -538,7 +538,7 @@ impl<K: OsKekStore> VaultCore<K> {
         match result {
             Ok((published, env)) => {
                 self.envelope = Some(env);
-                published.0?;
+                published.into_result()?;
                 Ok(())
             }
             Err(e) => {

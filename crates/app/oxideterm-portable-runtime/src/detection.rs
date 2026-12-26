@@ -92,6 +92,9 @@ pub enum PortableError {
         source: std::io::Error,
     },
 
+    #[error("Failed to inspect portable keystore: {0}")]
+    KeystoreIo(#[source] std::io::Error),
+
     #[error("Failed to create portable instance lock: {0}")]
     InstanceLockIo(#[source] std::io::Error),
 }
