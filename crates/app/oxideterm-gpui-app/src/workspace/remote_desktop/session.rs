@@ -148,22 +148,28 @@ impl WorkspaceApp {
 
     pub(in crate::workspace) fn remote_desktop_tab_visible(&self, tab_id: TabId, cx: &App) -> bool {
         let tab_host = self.tab_host.read(cx);
-        let main_tab_visible = tab_host.surface_is_visible(tab_id) && !tab_host.is_detached(tab_id);
-        let detached_tab_visible = tab_host.is_detached(tab_id);
+        if self.app_lock.locked || !tab_host.surface_is_visible(tab_id) {
+            return false;
+        }
+        let container = tab_host.container_tab_id(tab_id);
+        let detached = tab_host.is_detached(container);
+        let main_tab_visible = !detached && self.window_registry.is_main_window_visible();
+        let detached_tab_visible =
+            detached && self.window_registry.is_detached_tab_visible(container);
         remote_desktop_tab_visible(main_tab_visible, detached_tab_visible)
     }
 
-    pub(in crate::workspace) fn resume_remote_desktop_frame_delivery(
-        &self,
-        tab_id: TabId,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(session_entity) = self.remote_desktop_session_entity(tab_id, cx) else {
-            return;
-        };
-        // Hidden tabs retain one coalesced frame. Visibility resumes that frame
-        // without restarting or disconnecting either protocol worker.
-        session_entity.update(cx, |session, cx| session.set_frame_visibility(true, cx));
+    pub(in crate::workspace) fn sync_window_frame_delivery(&self, cx: &mut App) {
+        let pages: Vec<_> = self
+            .tabs(cx)
+            .iter()
+            .filter(|tab| tab.kind == TabKind::RemoteDesktop)
+            .map(|tab| tab.id)
+            .collect();
+        for page in pages {
+            self.sync_remote_desktop_frame_visibility(page, cx);
+        }
+        self.sync_graphics_surface_visibility(cx);
     }
 
     pub(in crate::workspace) fn sync_remote_desktop_frame_visibility(

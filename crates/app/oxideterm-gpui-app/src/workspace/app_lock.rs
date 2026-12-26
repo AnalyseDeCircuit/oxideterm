@@ -231,6 +231,7 @@ impl WorkspaceApp {
         self.host_tools
             .update(cx, |tools, _| tools.clear_ai_reads());
         self.sync_main_window_activity(cx);
+        self.sync_window_frame_delivery(cx);
         self.sync_forwarding_sampling_visibility(cx);
         self.sync_host_tools_lifecycle(false, cx);
         self.workspace_runtime.update(cx, |runtime, cx| {
@@ -678,6 +679,7 @@ impl WorkspaceApp {
         self.app_lock.lock_anim_started = None;
         self.clear_app_lock_input_state();
         self.sync_main_window_activity(cx);
+        self.sync_window_frame_delivery(cx);
         self.sync_forwarding_sampling_visibility(cx);
         self.sync_host_tools_lifecycle(false, cx);
         let runtime_visible = self.window_registry.any_window_visible();

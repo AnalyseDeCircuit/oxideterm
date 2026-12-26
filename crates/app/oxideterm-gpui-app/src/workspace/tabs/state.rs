@@ -91,6 +91,7 @@ impl WorkspaceApp {
     ) {
         self.sync_visible_main_tabs(cx);
         if previous_active_tab_id != active_tab_id {
+            self.privilege_prompt_sync_task = None;
             self.terminal
                 .update(cx, |state, _| state.sftp_focus_pane = None);
             let mut previous_panes = Vec::new();

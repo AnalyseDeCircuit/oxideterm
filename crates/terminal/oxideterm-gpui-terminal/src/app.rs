@@ -1967,7 +1967,7 @@ impl TerminalPane {
         images
     }
 
-    fn is_presented(&self) -> bool {
+    pub fn is_presented(&self) -> bool {
         self.render_cache_visible && self.window_visible
     }
 

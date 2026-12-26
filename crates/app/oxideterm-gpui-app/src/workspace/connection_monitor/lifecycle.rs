@@ -57,8 +57,17 @@ impl WorkspaceApp {
         }
         self.sync_host_tools_lifecycle(false, cx);
         self.sync_forwarding_sampling_visibility(cx);
+        self.sync_window_frame_delivery(cx);
         if main_was_visible != self.window_registry.is_main_window_visible() {
             self.sync_main_window_activity(cx);
+            if visible
+                && let Some(pane) = self.active_pane_id(cx)
+                && self
+                    .tab_host
+                    .update(cx, |host, _| host.take_missed_output(pane))
+            {
+                self.schedule_privilege_prompt_sync(cx);
+            }
         }
         if visible {
             self.settings_workspace
@@ -73,6 +82,7 @@ impl WorkspaceApp {
     pub(in crate::workspace) fn sync_main_window_activity(&mut self, cx: &mut Context<Self>) {
         let visible = self.window_registry.is_main_window_visible() && !self.app_lock.locked;
         if !visible {
+            self.privilege_prompt_sync_task = None;
             self.workspace_runtime
                 .update(cx, |runtime, cx| runtime.clear_latency_demand(cx));
         }

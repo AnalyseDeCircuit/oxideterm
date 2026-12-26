@@ -90,6 +90,7 @@ pub(in crate::workspace) struct TabReturnTransition {
 
 #[derive(Clone, Copy)]
 struct TerminalPaneWindowAffinity {
+    missed_output: bool,
     home: AnyWindowHandle,
     current: AnyWindowHandle,
 }
@@ -389,6 +390,7 @@ impl WorkspaceTabHostEntity {
         self.pane_window_affinities.insert(
             pane_id,
             TerminalPaneWindowAffinity {
+                missed_output: false,
                 home: window_handle,
                 current: window_handle,
             },
@@ -400,7 +402,12 @@ impl WorkspaceTabHostEntity {
                 }
                 // Direct pane observers still see output. Only visible panes need
                 // the additional workspace delivery for active prompt tracking.
-                if !pane.read(cx).render_cache_visible() {
+                if !pane.read(cx).is_presented() {
+                    if pane.read(cx).render_cache_visible()
+                        && let Some(binding) = tab_host.pane_window_affinities.get_mut(&pane_id)
+                    {
+                        binding.missed_output = true;
+                    }
                     return;
                 }
             } else if *event == TerminalPaneEvent::BellActivity
@@ -424,6 +431,12 @@ impl WorkspaceTabHostEntity {
         });
         self.pane_subscriptions.insert(pane_id, subscription);
         self.panes.insert(pane_id, pane);
+    }
+
+    pub(in crate::workspace) fn take_missed_output(&mut self, pane: PaneId) -> bool {
+        self.pane_window_affinities
+            .get_mut(&pane)
+            .is_some_and(|binding| std::mem::take(&mut binding.missed_output))
     }
 
     pub(in crate::workspace) fn remove_terminal_pane(

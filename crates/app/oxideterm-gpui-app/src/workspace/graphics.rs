@@ -94,7 +94,7 @@ impl WorkspaceApp {
             .tabs(cx)
             .iter()
             .find(|tab| tab.kind == TabKind::Graphics)
-            .is_some_and(|tab| self.tab_host.read(cx).surface_is_visible(tab.id));
+            .is_some_and(|tab| self.remote_desktop_tab_visible(tab.id, cx));
         self.graphics.update(cx, |graphics, cx| {
             graphics.set_surface_visible(visible, cx);
         });

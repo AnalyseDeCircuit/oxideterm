@@ -764,10 +764,9 @@ impl WorkspaceApp {
                         workspace.sync_ide_surface_mount(tab_id, cx);
                         workspace.sync_knowledge_cache_visibility(cx);
                         workspace.sync_host_tools_lifecycle(false, cx);
-                        workspace.sync_graphics_surface_visibility(cx);
                         workspace.sync_forwarding_sampling_visibility(cx);
                         workspace.bind_remote_desktop_window(tab_id, detached_window_handle, cx);
-                        workspace.resume_remote_desktop_frame_delivery(tab_id, cx);
+                        workspace.sync_window_frame_delivery(cx);
                         if let Some(exiting_visual) = exiting_visual {
                             workspace.begin_tab_visual_exit(exiting_visual, cx);
                         }

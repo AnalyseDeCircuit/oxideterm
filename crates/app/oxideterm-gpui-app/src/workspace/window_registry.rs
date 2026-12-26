@@ -293,6 +293,7 @@ pub(in crate::workspace) enum WorkspaceWindowEffectKey {
     Ai(ai_state::AiWorkspaceEvent),
     Plugin(plugin_entity::PluginWorkspaceEvent),
     TabCloseProcessCheck,
+    TerminalOutput(PaneId, TerminalSessionId),
     Graphics,
 }
 
@@ -315,6 +316,15 @@ impl WorkspaceWindowEffect {
             Self::TabHost(tabs::WorkspaceTabHostEvent::CloseProcessCheckReady) => {
                 Some(WorkspaceWindowEffectKey::TabCloseProcessCheck)
             }
+            Self::TabHost(tabs::WorkspaceTabHostEvent::TerminalPaneDelivery {
+                pane_id,
+                session_id,
+                event: TerminalPaneEvent::OutputActivity,
+                ..
+            }) => Some(WorkspaceWindowEffectKey::TerminalOutput(
+                *pane_id,
+                *session_id,
+            )),
             Self::TabHost(_) => None,
             Self::Graphics => Some(WorkspaceWindowEffectKey::Graphics),
         }

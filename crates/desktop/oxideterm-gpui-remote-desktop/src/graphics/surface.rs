@@ -88,8 +88,9 @@ impl GraphicsSurfaceView {
 
 impl Render for GraphicsSurfaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.graphics
-            .update(cx, |graphics, cx| graphics.set_surface_visible(true, cx));
+        self.graphics.update(cx, |graphics, cx| {
+            graphics.set_surface_visible(window.is_visible() && !window.is_minimized(), cx)
+        });
         let graphics = self.graphics.read(cx);
         let selector = graphics.session.is_none() && graphics.status == GraphicsStatus::Idle;
         let Some(appearance) = self.host.appearance(selector, cx) else {

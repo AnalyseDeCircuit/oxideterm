@@ -414,7 +414,12 @@ impl WorkspaceApp {
             }
             // TabHost consumes this signal before ordinary pane delivery.
             TerminalPaneEvent::OutputActivity => {
-                if self.active_pane_id(cx) == Some(pane_id) {
+                if self.active_pane_id(cx) == Some(pane_id)
+                    && self.active_terminal_session_id(cx) == Some(session_id)
+                    && self
+                        .active_pane(cx)
+                        .is_some_and(|pane| pane.read(cx).is_presented())
+                {
                     self.schedule_privilege_prompt_sync(cx);
                 }
             }
@@ -1392,6 +1397,7 @@ impl WorkspaceApp {
             .tab_host
             .update(cx, |host, _| host.toggle_pane_zoom(tab_id, pane_id))
         {
+            self.sync_window_frame_delivery(cx);
             self.finish_split_drag(cx);
             self.focus_tab_terminal(tab_id, window, cx);
             cx.notify();
