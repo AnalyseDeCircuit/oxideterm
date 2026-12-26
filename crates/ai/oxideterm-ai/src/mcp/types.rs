@@ -45,7 +45,7 @@ enum McpEffectiveTransport {
     LegacySse,
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 pub enum McpError {
     #[error("{0}")]
     Message(String),
@@ -127,25 +127,34 @@ impl std::ops::Deref for McpProcessOwner {
     }
 }
 
+type ToolHeaders = HashMap<String, Vec<McpHeaderBinding>>;
+type ToolRefresh = Arc<tokio::sync::OnceCell<Result<(), McpError>>>;
+
+// An in-flight RPC must not retain resource bodies, subscriptions or the schema catalog.
 #[derive(Clone)]
-struct McpServerState {
-    config: McpServerConfig,
-    status: McpServerStatus,
-    error: Option<String>,
-    capabilities: Option<McpServerCapabilities>,
-    tools: Vec<McpToolSchema>,
-    resources: Vec<McpResource>,
+struct McpConnection {
+    config: Arc<McpServerConfig>,
+    capabilities: Option<Arc<McpServerCapabilities>>,
     runtime_id: Option<String>,
     endpoint_url: Option<String>,
     resolved_transport: Option<McpEffectiveTransport>,
     session_id: Option<String>,
     protocol: Option<McpProtocol>,
-    tools_cache: Option<McpCachedResult<Vec<McpToolSchema>>>,
-    resources_cache: Option<McpCachedResult<Vec<McpResource>>>,
+    headers: Arc<ToolHeaders>,
+    generation: u64,
+}
+
+struct McpServerState {
+    rpc: McpConnection,
+    status: McpServerStatus,
+    error: Option<String>,
+    tools: McpCachedResult<Vec<McpToolSchema>>,
+    resources: McpCachedResult<Vec<McpResource>>,
+    tool_refresh: ToolRefresh,
+    tools_revision: u64,
     resource_content_cache: HashMap<String, McpCachedResult<Vec<McpResourceContent>>>,
     resource_subscriptions: HashSet<String>,
     subscription_abort: Option<tokio::task::AbortHandle>,
-    generation: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -190,45 +199,77 @@ impl McpEffectiveTransport {
 impl McpServerState {
     fn disconnected(config: McpServerConfig, generation: u64) -> Self {
         Self {
-            config,
+            rpc: McpConnection {
+                config: Arc::new(config),
+                capabilities: None,
+                runtime_id: None,
+                endpoint_url: None,
+                resolved_transport: None,
+                session_id: None,
+                protocol: None,
+                headers: Arc::default(),
+                generation,
+            },
             status: McpServerStatus::Disconnected,
             error: None,
-            capabilities: None,
-            tools: Vec::new(),
-            resources: Vec::new(),
-            runtime_id: None,
-            endpoint_url: None,
-            resolved_transport: None,
-            session_id: None,
-            protocol: None,
-            tools_cache: None,
-            resources_cache: None,
+            tools: McpCachedResult::default(),
+            resources: McpCachedResult::default(),
+            tool_refresh: ToolRefresh::default(),
+            tools_revision: 0,
             resource_content_cache: HashMap::new(),
             resource_subscriptions: HashSet::new(),
             subscription_abort: None,
-            generation,
         }
+    }
+
+    fn install_tools(
+        &mut self,
+        (mut tools, headers): (McpCachedResult<Vec<McpToolSchema>>, ToolHeaders),
+    ) {
+        if let Some(session) = tools.session_id.take() {
+            self.rpc.session_id = Some(session);
+        }
+        self.tools = tools;
+        self.rpc.headers = Arc::new(headers);
+    }
+
+    fn install_resources(&mut self, mut resources: McpCachedResult<Vec<McpResource>>) {
+        if let Some(session) = resources.session_id.take() {
+            self.rpc.session_id = Some(session);
+        }
+        self.resources = resources;
+    }
+
+    fn clear_catalogs(&mut self) {
+        self.tools = McpCachedResult::default();
+        self.resources = McpCachedResult::default();
+        self.rpc.headers = Arc::default();
+        self.resource_content_cache.clear();
+        self.resource_subscriptions.clear();
     }
 
     fn snapshot(&self) -> McpServerStateSnapshot {
         McpServerStateSnapshot {
-            config: redacted_mcp_config(&self.config),
+            config: redacted_mcp_config(&self.rpc.config),
             status: self.status.as_str(),
             error: self.error.clone(),
-            capabilities: self.capabilities.clone(),
-            tools: self.tools.clone(),
-            resources: self.resources.clone(),
-            runtime_id: self.runtime_id.clone(),
-            endpoint_url: self.endpoint_url.clone(),
+            capabilities: self.rpc.capabilities.as_deref().cloned(),
+            tools: self.tools.value.clone(),
+            resources: self.resources.value.clone(),
+            runtime_id: self.rpc.runtime_id.clone(),
+            endpoint_url: self.rpc.endpoint_url.clone(),
             resolved_transport: self
+                .rpc
                 .resolved_transport
                 .map(|transport| transport.as_str().to_string()),
-            session_id: self.session_id.clone(),
+            session_id: self.rpc.session_id.clone(),
             protocol_era: self
+                .rpc
                 .protocol
                 .as_ref()
                 .map(|protocol| protocol.era.as_str().to_string()),
             protocol_version: self
+                .rpc
                 .protocol
                 .as_ref()
                 .map(|protocol| protocol.version.clone()),

@@ -32,27 +32,28 @@ impl McpRegistry {
         let result = self.connect_inner(config.clone(), generation).await;
         match result {
             Ok(server) => {
-                let subscription_server = server.clone();
-                let mut start_subscription = false;
                 let mut state = self.state.write();
                 if current_generation(&state, &config.id) == generation {
-                    state.retry_counters.remove(&config.id);
-                    state.servers.insert(config.id.clone(), server);
-                    rebuild_tool_index(&mut state);
-                    start_subscription = subscription_server
+                    let subscription = server
+                        .rpc
                         .protocol
                         .as_ref()
                         .is_some_and(McpProtocol::is_modern)
-                        && subscription_filters(&subscription_server).is_some();
-                } else if let Some(runtime_id) = server.runtime_id {
+                        .then(|| subscription_filters(&server))
+                        .flatten()
+                        .map(|filters| (server.rpc.clone(), filters));
+                    state.retry_counters.remove(&config.id);
+                    state.servers.insert(config.id.clone(), server);
+                    rebuild_tool_index(&mut state);
+                    drop(state);
+                    if let Some((rpc, filters)) = subscription {
+                        self.start_subscription(rpc, filters);
+                    }
+                } else if let Some(runtime_id) = server.rpc.runtime_id {
                     let processes = self.processes.clone();
                     tokio::spawn(async move {
                         let _ = processes.close(&runtime_id).await;
                     });
-                }
-                drop(state);
-                if start_subscription {
-                    self.start_subscription(subscription_server);
                 }
             }
             Err(error) => {
@@ -86,29 +87,24 @@ impl McpRegistry {
                 .or_insert(1);
             let generation = *generation;
             state.retry_counters.remove(server_id);
-            let current = state.servers.get(server_id).cloned();
-            if let Some(existing) = state.servers.get_mut(server_id) {
+            let runtime_id = state.servers.get_mut(server_id).and_then(|existing| {
                 if let Some(abort) = existing.subscription_abort.take() {
                     abort.abort();
                 }
                 existing.status = McpServerStatus::Disconnected;
-                existing.runtime_id = None;
-                existing.endpoint_url = None;
-                existing.session_id = None;
-                existing.resolved_transport = None;
-                existing.protocol = None;
-                existing.tools_cache = None;
-                existing.resources_cache = None;
-                existing.resource_content_cache.clear();
-                existing.tools.clear();
-                existing.resources.clear();
+                existing.rpc.endpoint_url = None;
+                existing.rpc.session_id = None;
+                existing.rpc.resolved_transport = None;
+                existing.rpc.protocol = None;
+                existing.clear_catalogs();
                 existing.error = None;
-                existing.generation = generation;
-            }
+                existing.rpc.generation = generation;
+                existing.rpc.runtime_id.take()
+            });
             rebuild_tool_index(&mut state);
-            current
+            runtime_id
         };
-        if let Some(runtime_id) = current.and_then(|server| server.runtime_id) {
+        if let Some(runtime_id) = current {
             let _ = self.processes.close(&runtime_id).await;
         }
     }
@@ -209,45 +205,13 @@ impl McpRegistry {
             }
         };
         let connected = async {
-            let mut server = McpServerState {
-                config: config.clone(),
-                status: McpServerStatus::Connected,
-                error: None,
-                capabilities: Some(capabilities),
-                tools: Vec::new(),
-                resources: Vec::new(),
-                runtime_id: Some(runtime_id.clone()),
-                endpoint_url: None,
-                resolved_transport: Some(McpEffectiveTransport::Stdio),
-                session_id: None,
-                protocol: Some(protocol),
-                tools_cache: None,
-                resources_cache: None,
-                resource_content_cache: HashMap::new(),
-                resource_subscriptions: std::collections::HashSet::new(),
-                subscription_abort: None,
-                generation,
-            };
-            if server
-                .capabilities
-                .as_ref()
-                .and_then(|capabilities| capabilities.tools.as_ref())
-                .is_some()
-            {
-                let cache = self.list_tools(&server).await?;
-                server.tools = cache.value.clone();
-                server.tools_cache = Some(cache);
-            }
-            if server
-                .capabilities
-                .as_ref()
-                .and_then(|capabilities| capabilities.resources.as_ref())
-                .is_some()
-            {
-                let cache = self.list_resources(&server).await?;
-                server.resources = cache.value.clone();
-                server.resources_cache = Some(cache);
-            }
+            let mut server = McpServerState::disconnected(config.clone(), generation);
+            server.status = McpServerStatus::Connected;
+            server.rpc.capabilities = Some(Arc::new(capabilities));
+            server.rpc.runtime_id = Some(runtime_id.clone());
+            server.rpc.resolved_transport = Some(McpEffectiveTransport::Stdio);
+            server.rpc.protocol = Some(protocol);
+            self.load_catalogs(&mut server).await?;
             Ok::<_, McpError>(server)
         }
         .await;
@@ -303,48 +267,37 @@ impl McpRegistry {
             }
         };
         let (protocol, resolved_transport, endpoint_url, session_id, capabilities) = negotiated;
-        let mut server = McpServerState {
-            config: config.clone(),
-            status: McpServerStatus::Connected,
-            error: None,
-            capabilities: Some(capabilities),
-            tools: Vec::new(),
-            resources: Vec::new(),
-            runtime_id: None,
-            endpoint_url: Some(endpoint_url),
-            resolved_transport: Some(resolved_transport),
-            session_id,
-            protocol: Some(protocol),
-            tools_cache: None,
-            resources_cache: None,
-            resource_content_cache: HashMap::new(),
-            resource_subscriptions: std::collections::HashSet::new(),
-            subscription_abort: None,
-            generation,
-        };
-        if server
-            .capabilities
-            .as_ref()
-            .and_then(|cap| cap.tools.as_ref())
-            .is_some()
-        {
-            let cache = self.list_tools(&server).await?;
-            server.session_id = cache.session_id.clone().or(server.session_id);
-            server.tools = cache.value.clone();
-            server.tools_cache = Some(cache);
-        }
-        if server
-            .capabilities
-            .as_ref()
-            .and_then(|cap| cap.resources.as_ref())
-            .is_some()
-        {
-            let cache = self.list_resources(&server).await?;
-            server.session_id = cache.session_id.clone().or(server.session_id);
-            server.resources = cache.value.clone();
-            server.resources_cache = Some(cache);
-        }
+        let mut server = McpServerState::disconnected(config, generation);
+        server.status = McpServerStatus::Connected;
+        server.rpc.capabilities = Some(Arc::new(capabilities));
+        server.rpc.endpoint_url = Some(endpoint_url);
+        server.rpc.resolved_transport = Some(resolved_transport);
+        server.rpc.session_id = session_id;
+        server.rpc.protocol = Some(protocol);
+        self.load_catalogs(&mut server).await?;
         Ok(server)
+    }
+
+    async fn load_catalogs(&self, server: &mut McpServerState) -> Result<(), McpError> {
+        if server
+            .rpc
+            .capabilities
+            .as_ref()
+            .is_some_and(|cap| cap.tools.is_some())
+        {
+            let tools = self.list_tools(&server.rpc).await?;
+            server.install_tools(tools);
+        }
+        if server
+            .rpc
+            .capabilities
+            .as_ref()
+            .is_some_and(|cap| cap.resources.is_some())
+        {
+            let resources = self.list_resources(&server.rpc).await?;
+            server.install_resources(resources);
+        }
+        Ok(())
     }
 
     async fn discover_modern_http(
@@ -363,6 +316,7 @@ impl McpRegistry {
                 auth_token,
                 None,
                 &preferred,
+                None,
                 true,
             )
             .await?;
@@ -449,6 +403,7 @@ impl McpRegistry {
                 auth_token,
                 None,
                 &protocol,
+                None,
                 true,
             )
             .await?;
@@ -487,6 +442,7 @@ impl McpRegistry {
                 auth_token,
                 initialized.session_id.as_deref(),
                 &protocol,
+                None,
                 false,
             )
             .await?;
@@ -499,17 +455,14 @@ impl McpRegistry {
         ))
     }
 
-    fn connected_server(&self, server_id: &str) -> Result<McpServerState, McpError> {
-        let state = self.state.read();
-        let server = state
+    fn connected_server(&self, server_id: &str) -> Result<McpConnection, McpError> {
+        self.state
+            .read()
             .servers
             .get(server_id)
-            .cloned()
-            .ok_or_else(|| McpError::NotConnected(server_id.to_string()))?;
-        if server.status != McpServerStatus::Connected {
-            return Err(McpError::NotConnected(server_id.to_string()));
-        }
-        Ok(server)
+            .filter(|server| server.status == McpServerStatus::Connected)
+            .map(|server| server.rpc.clone())
+            .ok_or_else(|| McpError::NotConnected(server_id.to_string()))
     }
 
     async fn apply_runtime_error(&self, server_id: &str, generation: u64, message: String) {
@@ -518,21 +471,17 @@ impl McpRegistry {
             let Some(server) = state.servers.get_mut(server_id) else {
                 return;
             };
-            if server.generation != generation {
+            if server.rpc.generation != generation {
                 return;
             }
-            let config = server.config.clone();
+            let config = server.rpc.config.clone();
             server.status = McpServerStatus::Error;
             server.error = Some(message);
-            server.tools.clear();
-            server.resources.clear();
-            server.tools_cache = None;
-            server.resources_cache = None;
-            server.resource_content_cache.clear();
+            server.clear_catalogs();
             if let Some(abort) = server.subscription_abort.take() {
                 abort.abort();
             }
-            (server.runtime_id.take(), config, generation)
+            (server.rpc.runtime_id.take(), config, generation)
         };
         if let Some(runtime_id) = runtime_id {
             let _ = self.processes.close(&runtime_id).await;
@@ -543,18 +492,18 @@ impl McpRegistry {
         }
     }
 
-    fn start_subscription(&self, server: McpServerState) {
+    fn start_subscription(&self, server: McpConnection, filters: Value) {
         let registry = self.clone();
         let server_id = server.config.id.clone();
         let generation = server.generation;
         let task = tokio::spawn(async move {
-            if let Err(error) = registry.subscription_loop(server).await {
+            if let Err(error) = registry.subscription_loop(server, filters).await {
                 tracing::debug!("MCP subscription ended: {error}");
             }
         });
         let mut state = self.state.write();
         if let Some(current) = state.servers.get_mut(&server_id)
-            && current.generation == generation
+            && current.rpc.generation == generation
             && current.status == McpServerStatus::Connected
         {
             current.subscription_abort = Some(task.abort_handle());
@@ -569,10 +518,15 @@ impl McpRegistry {
             let Some(server) = state.servers.get_mut(server_id) else {
                 return;
             };
-            if server.generation != generation
+            if server.rpc.generation != generation
                 || server.status != McpServerStatus::Connected
-                || !server.protocol.as_ref().is_some_and(McpProtocol::is_modern)
                 || !server
+                    .rpc
+                    .protocol
+                    .as_ref()
+                    .is_some_and(McpProtocol::is_modern)
+                || !server
+                    .rpc
                     .capabilities
                     .as_ref()
                     .and_then(|capabilities| capabilities.resources.as_ref())
@@ -588,9 +542,11 @@ impl McpRegistry {
             if let Some(abort) = server.subscription_abort.take() {
                 abort.abort();
             }
-            server.clone()
+            (server.rpc.clone(), subscription_filters(server))
         };
-        self.start_subscription(restart);
+        if let (rpc, Some(filters)) = restart {
+            self.start_subscription(rpc, filters);
+        }
     }
 
     fn schedule_retry(&self, server_id: String, generation: u64) {
@@ -602,7 +558,7 @@ impl McpRegistry {
             let Some(config) = state
                 .servers
                 .get(&server_id)
-                .map(|server| server.config.clone())
+                .map(|server| server.rpc.config.clone())
             else {
                 return;
             };
@@ -635,7 +591,7 @@ impl McpRegistry {
                 let state = registry.state.read();
                 current_generation(&state, &server_id) == generation
                     && state.servers.get(&server_id).is_some_and(|server| {
-                        should_retry_mcp_server(&server.config)
+                        should_retry_mcp_server(&server.rpc.config)
                             && !matches!(
                                 server.status,
                                 McpServerStatus::Connected | McpServerStatus::Connecting
@@ -643,7 +599,7 @@ impl McpRegistry {
                     })
             };
             if should_connect {
-                registry.connect(config).await;
+                registry.connect((*config).clone()).await;
             }
         });
     }

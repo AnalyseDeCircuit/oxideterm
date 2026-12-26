@@ -1,3 +1,25 @@
+impl McpRuntimeState {
+    fn server_for_tool(&self, name: &str) -> Option<&McpServerState> {
+        if let Some((id, _)) = self.tool_index.get(name) {
+            return self
+                .servers
+                .get(id)
+                .filter(|s| s.status == McpServerStatus::Connected);
+        }
+        // A new tool may not be indexed yet. Only its namespace can discover it.
+        let counts = connected_name_counts(&self.servers);
+        self.servers
+            .values()
+            .filter(|s| s.status == McpServerStatus::Connected)
+            .filter_map(|server| {
+                let prefix = format!("mcp::{}::", server_namespace(server, &counts));
+                name.starts_with(&prefix).then_some((prefix.len(), server))
+            })
+            .max_by_key(|(len, _)| *len)
+            .map(|(_, server)| server)
+    }
+}
+
 impl McpRegistry {
     pub fn new(key_store: AiProviderKeyStore) -> Self {
         Self {
@@ -14,7 +36,7 @@ impl McpRegistry {
     pub async fn synchronize_values(&self, configs: &[Value]) {
         let parsed = configs
             .iter()
-            .filter_map(|value| serde_json::from_value::<McpServerConfig>(value.clone()).ok())
+            .filter_map(|value| McpServerConfig::deserialize(value).ok())
             .collect::<Vec<_>>();
         self.synchronize_configs(parsed).await;
     }
@@ -53,7 +75,7 @@ impl McpRegistry {
                 let needs_reconnect = {
                     let state = self.state.read();
                     state.servers.get(&config.id).is_some_and(|current| {
-                        current.config != config
+                        *current.rpc.config != config
                             && matches!(
                                 current.status,
                                 McpServerStatus::Connecting | McpServerStatus::Connected
@@ -115,17 +137,18 @@ impl McpRegistry {
                 }),
             },
         ];
+        let counts = connected_name_counts(&state.servers);
         definitions.extend(
             ordered_servers(&state)
                 .into_iter()
                 .filter(|server| server.status == McpServerStatus::Connected)
                 .flat_map(|server| {
-                    let namespace = server_namespace(server, &state.servers);
-                    server.tools.iter().map(move |tool| AiToolDefinition {
+                    let namespace = server_namespace(server, &counts);
+                    server.tools.value.iter().map(move |tool| AiToolDefinition {
                         name: format!("mcp::{namespace}::{}", tool.name),
                         description: format!(
                             "[MCP: {}] {}",
-                            server.config.name,
+                            server.rpc.config.name,
                             tool.description.as_deref().unwrap_or(&tool.name)
                         ),
                         parameters: tool.input_schema.clone(),
@@ -143,16 +166,17 @@ impl McpRegistry {
                 .iter()
                 .filter(|(_, server)| {
                     server.status == McpServerStatus::Connected
-                        && server.protocol.as_ref().is_some_and(McpProtocol::is_modern)
                         && server
+                            .rpc
+                            .protocol
+                            .as_ref()
+                            .is_some_and(McpProtocol::is_modern)
+                        && server
+                            .rpc
                             .capabilities
                             .as_ref()
-                            .and_then(|capabilities| capabilities.resources.as_ref())
-                            .is_some()
-                        && server
-                            .resources_cache
-                            .as_ref()
-                            .is_none_or(|cache| !cache.is_fresh())
+                            .is_some_and(|cap| cap.resources.is_some())
+                        && !server.resources.is_fresh()
                 })
                 .map(|(server_id, _)| server_id.clone())
                 .collect::<Vec<_>>()
@@ -165,11 +189,11 @@ impl McpRegistry {
             .into_iter()
             .filter(|server| server.status == McpServerStatus::Connected)
             .flat_map(|server| {
-                server.resources.iter().cloned().map(|resource| {
+                server.resources.value.iter().cloned().map(|resource| {
                     (
                         resource,
-                        server.config.id.clone(),
-                        server.config.name.clone(),
+                        server.rpc.config.id.clone(),
+                        server.rpc.config.name.clone(),
                     )
                 })
             })
@@ -215,45 +239,54 @@ impl McpRegistry {
         prefixed_name: &str,
         args: Value,
     ) -> Result<McpCallToolResult, McpError> {
-        let stale_server_ids = {
+        let missing =
+            || McpError::Message(format!("No MCP server found for tool: {prefixed_name}"));
+        let (server_id, generation, refresh) = {
             let state = self.state.read();
-            state
-                .servers
-                .iter()
-                .filter(|(_, server)| {
-                    server.status == McpServerStatus::Connected
-                        && server.protocol.as_ref().is_some_and(McpProtocol::is_modern)
-                        && server
-                            .capabilities
-                            .as_ref()
-                            .and_then(|capabilities| capabilities.tools.as_ref())
-                            .is_some()
-                        && server
-                            .tools_cache
-                            .as_ref()
-                            .is_none_or(|cache| !cache.is_fresh())
-                })
-                .map(|(server_id, _)| server_id.clone())
-                .collect::<Vec<_>>()
+            let server = state.server_for_tool(prefixed_name).ok_or_else(missing)?;
+            let stale = server
+                .rpc
+                .protocol
+                .as_ref()
+                .is_some_and(McpProtocol::is_modern)
+                && server
+                    .rpc
+                    .capabilities
+                    .as_ref()
+                    .is_some_and(|cap| cap.tools.is_some())
+                && !server.tools.is_fresh();
+            (
+                server.rpc.config.id.clone(),
+                server.rpc.generation,
+                stale.then(|| server.tool_refresh.clone()),
+            )
         };
-        for server_id in stale_server_ids {
-            self.refresh_tools(&server_id).await?;
+        if let Some(refresh) = refresh {
+            self.refresh_tool_catalog(&server_id, refresh).await?;
         }
-        let (server_id, original_name) = self
-            .state
-            .read()
-            .tool_index
-            .get(prefixed_name)
-            .cloned()
-            .ok_or_else(|| {
-            McpError::Message(format!("No MCP server found for tool: {prefixed_name}"))
-        })?;
-        let args = args.as_object().cloned().unwrap_or_default();
-        let server = self.connected_server(&server_id)?;
-        let generation = server.generation;
-        let mut result = self
-            .call_tool(&server, &original_name, Value::Object(args.clone()))
-            .await;
+        // Recheck the exact binding after each await; a reconnect or rename must not retarget a call.
+        let resolve = || {
+            let state = self.state.read();
+            let (owner, name) = state.tool_index.get(prefixed_name).ok_or_else(missing)?;
+            let server = state
+                .servers
+                .get(owner)
+                .filter(|server| {
+                    owner == &server_id
+                        && server.rpc.generation == generation
+                        && server.status == McpServerStatus::Connected
+                })
+                .ok_or_else(missing)?;
+            Ok::<_, McpError>((server.rpc.clone(), name.clone()))
+        };
+        let (server, original_name) = resolve()?;
+        let mut params = serde_json::json!({ "name": original_name });
+        params["arguments"] = if args.is_object() {
+            args
+        } else {
+            serde_json::json!({})
+        };
+        let mut result = self.call_tool(&server, &params).await;
         if matches!(
             result,
             Err(McpError::Rpc {
@@ -264,12 +297,22 @@ impl McpRegistry {
             && server.resolved_transport == Some(McpEffectiveTransport::StreamableHttp)
         {
             // A header mismatch may mean the tool schema changed between list and call.
-            self.invalidate_tools(&server_id, generation);
-            self.refresh_tools(&server_id).await?;
-            let refreshed = self.connected_server(&server_id)?;
-            result = self
-                .call_tool(&refreshed, &original_name, Value::Object(args))
-                .await;
+            let refresh = {
+                let mut state = self.state.write();
+                let current = state.servers.get_mut(&server_id).ok_or_else(missing)?;
+                Arc::ptr_eq(&current.rpc.headers, &server.headers).then(|| {
+                    current.tools.hint.ttl_ms = 0;
+                    current.tool_refresh.clone()
+                })
+            };
+            if let Some(refresh) = refresh {
+                self.refresh_tool_catalog(&server_id, refresh).await?;
+            }
+            let (refreshed, name) = resolve()?;
+            if name != original_name {
+                return Err(missing());
+            }
+            result = self.call_tool(&refreshed, &params).await;
         }
         if result
             .as_ref()
@@ -291,7 +334,22 @@ impl McpRegistry {
         server_id: &str,
         uri: &str,
     ) -> Result<Vec<McpResourceContent>, McpError> {
-        let server = self.connected_server(server_id)?;
+        let server = {
+            let state = self.state.read();
+            let server = state
+                .servers
+                .get(server_id)
+                .filter(|server| server.status == McpServerStatus::Connected)
+                .ok_or_else(|| McpError::NotConnected(server_id.to_owned()))?;
+            if let Some(cache) = server
+                .resource_content_cache
+                .get(uri)
+                .filter(|cache| cache.is_fresh())
+            {
+                return Ok(cache.value.clone());
+            }
+            server.rpc.clone()
+        };
         let generation = server.generation;
         let result = self.read_resource_inner(&server, uri).await;
         if result
@@ -310,42 +368,91 @@ impl McpRegistry {
     }
 
     pub async fn refresh_tools(&self, server_id: &str) -> Result<(), McpError> {
-        let mut server = self.connected_server(server_id)?;
-        let generation = server.generation;
-        if server
-            .capabilities
-            .as_ref()
-            .and_then(|cap| cap.tools.as_ref())
-            .is_none()
-        {
-            return Ok(());
-        }
-        server.tools_cache = None;
-        let tools = match self.list_tools(&server).await {
-            Ok(tools) => tools,
-            Err(error) => {
-                if error.is_connection_failure() {
-                    self.apply_runtime_error(server_id, generation, error.to_string())
-                        .await;
-                }
-                return Err(error);
+        let refresh = {
+            let state = self.state.read();
+            let server = state
+                .servers
+                .get(server_id)
+                .filter(|server| server.status == McpServerStatus::Connected)
+                .ok_or_else(|| McpError::NotConnected(server_id.to_owned()))?;
+            if !server
+                .rpc
+                .capabilities
+                .as_ref()
+                .is_some_and(|cap| cap.tools.is_some())
+            {
+                return Ok(());
             }
+            server.tool_refresh.clone()
         };
-        let mut state = self.state.write();
-        if let Some(current) = state.servers.get_mut(server_id)
-            && current.status == McpServerStatus::Connected
-            && current.generation == generation
-        {
-            current.tools = tools.value.clone();
-            current.session_id = tools.session_id.clone().or(current.session_id.take());
-            current.tools_cache = Some(tools);
+        self.refresh_tool_catalog(server_id, refresh).await
+    }
+
+    async fn refresh_tool_catalog(
+        &self,
+        server_id: &str,
+        refresh: ToolRefresh,
+    ) -> Result<(), McpError> {
+        // Concurrent callers share just this request, including failures and zero-TTL results.
+        refresh
+            .get_or_init(|| self.load_tool_catalog(server_id, &refresh))
+            .await
+            .clone()
+    }
+
+    async fn load_tool_catalog(
+        &self,
+        server_id: &str,
+        refresh: &ToolRefresh,
+    ) -> Result<(), McpError> {
+        loop {
+            let (server, revision) = {
+                let state = self.state.read();
+                let current = state
+                    .servers
+                    .get(server_id)
+                    .filter(|s| {
+                        s.status == McpServerStatus::Connected
+                            && Arc::ptr_eq(&s.tool_refresh, refresh)
+                    })
+                    .ok_or_else(|| McpError::NotConnected(server_id.to_owned()))?;
+                (current.rpc.clone(), current.tools_revision)
+            };
+            let result = self.list_tools(&server).await;
+            let error = {
+                let mut state = self.state.write();
+                let current = state
+                    .servers
+                    .get_mut(server_id)
+                    .filter(|s| {
+                        s.status == McpServerStatus::Connected
+                            && s.rpc.generation == server.generation
+                    })
+                    .ok_or_else(|| McpError::NotConnected(server_id.to_owned()))?;
+                // A list_changed notification during pagination invalidates the entire response.
+                if current.tools_revision != revision && result.is_ok() {
+                    continue;
+                }
+                current.tool_refresh = ToolRefresh::default();
+                match result {
+                    Ok(tools) => {
+                        current.install_tools(tools);
+                        rebuild_tool_index(&mut state);
+                        return Ok(());
+                    }
+                    Err(error) => error,
+                }
+            };
+            if error.is_connection_failure() {
+                self.apply_runtime_error(server_id, server.generation, error.to_string())
+                    .await;
+            }
+            return Err(error);
         }
-        rebuild_tool_index(&mut state);
-        Ok(())
     }
 
     pub async fn refresh_resources(&self, server_id: &str) -> Result<(), McpError> {
-        let mut server = self.connected_server(server_id)?;
+        let server = self.connected_server(server_id)?;
         let generation = server.generation;
         if server
             .capabilities
@@ -355,16 +462,13 @@ impl McpRegistry {
         {
             return Ok(());
         }
-        server.resources_cache = None;
         let resources = self.list_resources(&server).await?;
         let mut state = self.state.write();
         if let Some(current) = state.servers.get_mut(server_id)
             && current.status == McpServerStatus::Connected
-            && current.generation == generation
+            && current.rpc.generation == generation
         {
-            current.resources = resources.value.clone();
-            current.session_id = resources.session_id.clone().or(current.session_id.take());
-            current.resources_cache = Some(resources);
+            current.install_resources(resources);
         }
         Ok(())
     }

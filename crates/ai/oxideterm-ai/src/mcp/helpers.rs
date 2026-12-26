@@ -118,7 +118,7 @@ fn build_http_headers(
 fn insert_modern_request_headers(
     headers: &mut reqwest::header::HeaderMap,
     request: &Value,
-    tool_schema: Option<&McpToolSchema>,
+    tool_headers: Option<&ToolHeaders>,
 ) -> Result<(), McpError> {
     let method = request
         .get("method")
@@ -153,9 +153,9 @@ fn insert_modern_request_headers(
     }
 
     if method == "tools/call"
-        && let Some(tool_schema) = tool_schema
+        && let Some(name) = name
+        && let Some(bindings) = tool_headers.and_then(|headers| headers.get(name))
     {
-        let bindings = mcp_tool_header_bindings(&tool_schema.input_schema)?;
         let arguments = params
             .and_then(|params| params.get("arguments"))
             .unwrap_or(&Value::Null);
@@ -169,24 +169,13 @@ fn insert_modern_request_headers(
             let value = primitive_mcp_header_value(value).map_err(|reason| {
                 McpError::Message(format!(
                     "MCP tool {} supplied an invalid header parameter: {reason}",
-                    tool_schema.name
+                    name
                 ))
             })?;
-            let header_name =
-                HeaderName::from_bytes(format!("mcp-param-{}", binding.header_name).as_bytes())
-                    .map_err(|_| {
-                        McpError::Message(format!(
-                            "Invalid x-mcp-header on MCP tool {}",
-                            tool_schema.name
-                        ))
-                    })?;
             headers.insert(
-                header_name,
+                binding.header_name.clone(),
                 encode_mcp_header_value(&value).parse().map_err(|_| {
-                    McpError::Message(format!(
-                        "Invalid MCP parameter header on tool {}",
-                        tool_schema.name
-                    ))
+                    McpError::Message(format!("Invalid MCP parameter header on tool {}", name))
                 })?,
             );
         }
@@ -235,7 +224,7 @@ fn primitive_mcp_header_value(value: &Value) -> Result<String, &'static str> {
 #[derive(Debug)]
 struct McpHeaderBinding {
     path: Vec<String>,
-    header_name: String,
+    header_name: HeaderName,
 }
 
 fn mcp_tool_header_bindings(schema: &Value) -> Result<Vec<McpHeaderBinding>, McpError> {
@@ -282,7 +271,8 @@ fn inspect_mcp_header_schema(
         }
         bindings.push(McpHeaderBinding {
             path: path.to_vec(),
-            header_name: header_name.to_string(),
+            header_name: HeaderName::from_bytes(format!("mcp-param-{header_name}").as_bytes())
+                .map_err(|_| McpError::Message("Invalid MCP parameter header".to_string()))?,
         });
     }
     for (key, child) in object {
@@ -378,36 +368,16 @@ async fn parse_http_response(
 }
 
 fn extract_result(response: Option<Value>) -> Result<Value, McpError> {
-    let Some(response) = response else {
+    let Some(mut response) = response else {
         return Err(McpError::Message("MCP response missing result".to_string()));
     };
     if let Some(error) = response.get("error") {
         return Err(rpc_error_from_value(error));
     }
     response
-        .get("result")
-        .cloned()
+        .get_mut("result")
+        .map(Value::take)
         .ok_or_else(|| McpError::Message("MCP response missing result".to_string()))
-}
-
-fn parse_tools(value: Value) -> Result<Vec<McpToolSchema>, McpError> {
-    serde_json::from_value(
-        value
-            .get("tools")
-            .cloned()
-            .unwrap_or_else(|| serde_json::json!([])),
-    )
-    .map_err(|error| McpError::Message(error.to_string()))
-}
-
-fn parse_resources(value: Value) -> Result<Vec<McpResource>, McpError> {
-    serde_json::from_value(
-        value
-            .get("resources")
-            .cloned()
-            .unwrap_or_else(|| serde_json::json!([])),
-    )
-    .map_err(|error| McpError::Message(error.to_string()))
 }
 
 async fn read_sse_matching_response(
@@ -540,32 +510,39 @@ impl SseEventParser {
     }
 }
 
-fn server_namespace(server: &McpServerState, servers: &HashMap<String, McpServerState>) -> String {
-    let count = servers
+fn connected_name_counts(servers: &HashMap<String, McpServerState>) -> HashMap<&str, usize> {
+    let mut counts = HashMap::new();
+    for server in servers
         .values()
-        .filter(|other| {
-            other.status == McpServerStatus::Connected && other.config.name == server.config.name
-        })
-        .count();
-    if count <= 1 {
-        server.config.name.clone()
+        .filter(|s| s.status == McpServerStatus::Connected)
+    {
+        *counts.entry(server.rpc.config.name.as_str()).or_default() += 1;
+    }
+    counts
+}
+
+fn server_namespace(server: &McpServerState, counts: &HashMap<&str, usize>) -> String {
+    let config = &server.rpc.config;
+    if counts[config.name.as_str()] > 1 {
+        format!("{}#{}", config.name, config.id)
     } else {
-        format!("{}#{}", server.config.name, server.config.id)
+        config.name.clone()
     }
 }
 
 fn rebuild_tool_index(state: &mut McpRuntimeState) {
     state.tool_index.clear();
+    let counts = connected_name_counts(&state.servers);
     for server in state
         .servers
         .values()
-        .filter(|server| server.status == McpServerStatus::Connected)
+        .filter(|s| s.status == McpServerStatus::Connected)
     {
-        let namespace = server_namespace(server, &state.servers);
-        for tool in &server.tools {
+        let namespace = server_namespace(server, &counts);
+        for tool in &server.tools.value {
             state.tool_index.insert(
                 format!("mcp::{namespace}::{}", tool.name),
-                (server.config.id.clone(), tool.name.clone()),
+                (server.rpc.config.id.clone(), tool.name.clone()),
             );
         }
     }

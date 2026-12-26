@@ -123,6 +123,12 @@ struct McpCachedResult<T> {
     session_id: Option<String>,
 }
 
+impl<T: Default> Default for McpCachedResult<T> {
+    fn default() -> Self {
+        Self::new(T::default(), McpCacheHint::default())
+    }
+}
+
 impl<T> McpCachedResult<T> {
     fn new(value: T, hint: McpCacheHint) -> Self {
         Self {
@@ -196,7 +202,7 @@ struct McpTaskCancellationGuard {
 }
 
 impl McpTaskCancellationGuard {
-    fn new(registry: McpRegistry, server: &McpServerState, task_id: &str) -> Self {
+    fn new(registry: McpRegistry, server: &McpConnection, task_id: &str) -> Self {
         Self {
             registry,
             server_id: server.config.id.clone(),
@@ -330,7 +336,7 @@ fn parse_result_for_protocol(
     }
 }
 
-fn complete_result(server: &McpServerState, result: Value) -> Result<Value, McpError> {
+fn complete_result(server: &McpConnection, result: Value) -> Result<Value, McpError> {
     let protocol = server
         .protocol
         .as_ref()
@@ -347,7 +353,7 @@ fn complete_result(server: &McpServerState, result: Value) -> Result<Value, McpE
 }
 
 fn parse_cache_hint(result: &Value) -> McpCacheHint {
-    serde_json::from_value(result.clone()).unwrap_or_default()
+    McpCacheHint::deserialize(result).unwrap_or_default()
 }
 
 fn merge_cache_hint(current: Option<McpCacheHint>, next: McpCacheHint) -> McpCacheHint {
@@ -465,7 +471,7 @@ fn is_legacy_http_probe_error(error: &McpError) -> bool {
 }
 
 fn subscription_filters(server: &McpServerState) -> Option<Value> {
-    let capabilities = server.capabilities.as_ref()?;
+    let capabilities = server.rpc.capabilities.as_ref()?;
     let tools_changed = capabilities
         .tools
         .as_ref()
@@ -509,7 +515,7 @@ fn subscription_filters(server: &McpServerState) -> Option<Value> {
     Some(Value::Object(filters))
 }
 
-fn server_supports_tasks(server: &McpServerState) -> bool {
+fn server_supports_tasks(server: &McpConnection) -> bool {
     server
         .capabilities
         .as_ref()

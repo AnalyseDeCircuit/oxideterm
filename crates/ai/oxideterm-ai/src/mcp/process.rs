@@ -811,15 +811,7 @@ async fn stdout_reader_loop<R>(
         };
         let tx = pending.lock().await.remove(&id);
         if let Some(tx) = tx {
-            if let Some(error) = value.get("error") {
-                let _ = tx.send(Err(rpc_error_from_value(error)));
-            } else if let Some(result) = value.get("result") {
-                let _ = tx.send(Ok(result.clone()));
-            } else {
-                let _ = tx.send(Err(McpError::Message(
-                    "MCP response missing result".to_string(),
-                )));
-            }
+            let _ = tx.send(extract_result(Some(value)));
         }
     }
     for (_, tx) in pending.lock().await.drain() {

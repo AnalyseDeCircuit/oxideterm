@@ -212,56 +212,106 @@ pub fn is_mcp_tool_name(name: &str) -> bool {
     name.starts_with("mcp::")
 }
 
+#[derive(Default)]
+struct McpOutput {
+    text: String,
+    chars: usize,
+    truncated: bool,
+}
+
+impl McpOutput {
+    fn push(&mut self, text: &str) {
+        if self.truncated {
+            return;
+        }
+        for (offset, _) in text.char_indices() {
+            if self.chars == MCP_TOOL_OUTPUT_MAX_CHARS {
+                self.text.push_str(&text[..offset]);
+                self.truncated = true;
+                return;
+            }
+            self.chars += 1;
+        }
+        self.text.push_str(text);
+    }
+}
+
+// Stop formatting structured data as soon as the display budget is exhausted.
+impl fmt::Write for McpOutput {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        self.push(text);
+        if self.truncated {
+            Err(fmt::Error)
+        } else {
+            Ok(())
+        }
+    }
+}
+
 pub fn mcp_tool_output(result: &McpCallToolResult) -> (bool, String, bool) {
-    let mut parts = result
+    let mut output = McpOutput::default();
+    let mut has_text = false;
+    let mut structured = result.structured_content.as_ref();
+    for text in result
         .content
         .iter()
         .filter(|content| content.content_type == "text")
         .filter_map(|content| content.text.as_deref())
-        .map(str::to_string)
-        .collect::<Vec<_>>();
-    if let Some(structured_content) = &result.structured_content {
-        parts.push(
-            serde_json::to_string_pretty(structured_content)
-                .unwrap_or_else(|_| structured_content.to_string()),
-        );
+    {
+        if has_text {
+            output.push("\n");
+        }
+        output.push(text);
+        if output.truncated {
+            break;
+        }
+        has_text = true;
+        // MCP servers may mirror structuredContent in a JSON text block for older clients.
+        if let Some(value) = structured
+            && serde_json::from_str::<Value>(text).is_ok_and(|parsed| &parsed == value)
+        {
+            structured = None;
+        }
     }
-    let text = parts.join("\n");
-    let truncated = !result.is_error && text.chars().count() > MCP_TOOL_OUTPUT_MAX_CHARS;
-    let output = truncate_chars(&text, MCP_TOOL_OUTPUT_MAX_CHARS);
-    (!result.is_error, output, truncated)
+    if let Some(value) = structured.filter(|_| !output.truncated) {
+        if has_text {
+            output.push("\n");
+        }
+        use fmt::Write;
+        if write!(output, "{value:#}").is_err() {
+            output.truncated = true;
+        }
+    }
+    (
+        !result.is_error,
+        output.text,
+        !result.is_error && output.truncated,
+    )
 }
 
 pub fn mcp_resource_output(contents: &[McpResourceContent]) -> (String, bool) {
-    let multiple = contents.len() > 1;
-    let text = contents
-        .iter()
-        .map(|content| {
-            let body = content.text.clone().unwrap_or_else(|| {
-                content
-                    .blob
-                    .as_ref()
-                    .map(|blob| {
-                        format!(
-                            "[base64 binary, {} chars, mime={}]",
-                            blob.len(),
-                            content.mime_type.as_deref().unwrap_or("unknown")
-                        )
-                    })
-                    .unwrap_or_else(|| "(empty)".to_string())
-            });
-            if multiple {
-                format!("[{}]\n{body}", content.uri)
-            } else {
-                body
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    let truncated = text.chars().count() > MCP_TOOL_OUTPUT_MAX_CHARS;
-    (truncate_chars(&text, MCP_TOOL_OUTPUT_MAX_CHARS), truncated)
-}
-
-fn truncate_chars(text: &str, max_chars: usize) -> String {
-    text.chars().take(max_chars).collect()
+    let mut output = McpOutput::default();
+    for (index, content) in contents.iter().enumerate() {
+        if index > 0 {
+            output.push("\n\n");
+        }
+        if contents.len() > 1 {
+            output.push("[");
+            output.push(&content.uri);
+            output.push("]\n");
+        }
+        if let Some(text) = &content.text {
+            output.push(text);
+        } else if let Some(blob) = &content.blob {
+            output.push(&format!("[base64 binary, {} chars, mime=", blob.len()));
+            output.push(content.mime_type.as_deref().unwrap_or("unknown"));
+            output.push("]");
+        } else {
+            output.push("(empty)");
+        }
+        if output.truncated {
+            break;
+        }
+    }
+    (output.text, output.truncated)
 }

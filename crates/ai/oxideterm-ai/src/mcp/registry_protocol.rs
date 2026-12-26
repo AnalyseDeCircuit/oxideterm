@@ -97,7 +97,7 @@ impl McpRegistry {
 
     async fn stdio_rpc(
         &self,
-        server: &McpServerState,
+        server: &McpConnection,
         method: &str,
         params: Option<Value>,
     ) -> Result<Value, McpError> {
@@ -107,7 +107,7 @@ impl McpRegistry {
 
     async fn stdio_rpc_round(
         &self,
-        server: &McpServerState,
+        server: &McpConnection,
         method: &str,
         params: Option<Value>,
         input_responses: Option<Value>,
@@ -129,7 +129,7 @@ impl McpRegistry {
 
     async fn stdio_rpc_until_completion(
         &self,
-        server: &McpServerState,
+        server: &McpConnection,
         method: &str,
         params: Option<Value>,
     ) -> Result<McpPendingStdioRequest, McpError> {
@@ -147,18 +147,15 @@ impl McpRegistry {
             .await
     }
 
-    async fn list_tools(
+    async fn list_catalog<T: serde::de::DeserializeOwned>(
         &self,
-        server: &McpServerState,
-    ) -> Result<McpCachedResult<Vec<McpToolSchema>>, McpError> {
-        if let Some(cache) = &server.tools_cache
-            && cache.is_fresh()
-        {
-            return Ok(cache.clone());
-        }
-        let mut tools = Vec::new();
+        server: &McpConnection,
+        method: &str,
+        field: &str,
+    ) -> Result<McpCachedResult<Vec<T>>, McpError> {
+        let mut items = Vec::new();
         let mut cursor = None;
-        let mut seen_cursors = std::collections::HashSet::new();
+        let mut seen_cursors = HashSet::new();
         let mut cache_hint = None;
         let mut session_id = None;
         loop {
@@ -166,163 +163,117 @@ impl McpRegistry {
                 .as_ref()
                 .map(|cursor| serde_json::json!({ "cursor": cursor }));
             let result = if server.runtime_id.is_some() {
-                self.stdio_rpc(server, "tools/list", params).await?
+                self.stdio_rpc(server, method, params).await?
             } else {
-                let response = self.http_rpc(server, "tools/list", params, true).await?;
+                let response = self.http_rpc(server, method, params, true).await?;
                 session_id = response.session_id.or(session_id);
                 extract_result(response.response)?
             };
-            let result = complete_result(server, result)?;
+            let mut result = complete_result(server, result)?;
             cache_hint = Some(merge_cache_hint(cache_hint, parse_cache_hint(&result)));
-            tools.extend(parse_tools(result.clone())?);
-            cursor = result
-                .get("nextCursor")
-                .and_then(Value::as_str)
-                .map(str::to_string);
-            let Some(next_cursor) = cursor.as_ref() else {
+            if let Some(page) = result.get_mut(field) {
+                items.extend(
+                    serde_json::from_value::<Vec<T>>(page.take())
+                        .map_err(|error| McpError::Message(error.to_string()))?,
+                );
+            }
+            let Some(next) = result.get("nextCursor").and_then(Value::as_str) else {
                 break;
             };
-            if !seen_cursors.insert(next_cursor.clone()) {
-                return Err(McpError::Message(
-                    "MCP tools/list repeated a pagination cursor".to_string(),
-                ));
+            if !seen_cursors.insert(next.to_owned()) {
+                return Err(McpError::Message(format!(
+                    "MCP {method} repeated a pagination cursor"
+                )));
             }
+            cursor = Some(next.to_owned());
         }
-        let tools = tools
-            .into_iter()
-            .filter(|tool| {
-                if server.resolved_transport == Some(McpEffectiveTransport::StreamableHttp)
-                    && server.protocol.as_ref().is_some_and(McpProtocol::is_modern)
-                    && let Err(error) = mcp_tool_header_bindings(&tool.input_schema)
-                {
-                    tracing::warn!(
-                        "Ignoring MCP tool {} with invalid x-mcp-header: {}",
-                        tool.name,
-                        error
-                    );
-                    return false;
-                }
-                true
-            })
-            .collect();
-        Ok(McpCachedResult::new(tools, cache_hint.unwrap_or_default()).with_session_id(session_id))
+        Ok(McpCachedResult::new(items, cache_hint.unwrap_or_default()).with_session_id(session_id))
+    }
+
+    async fn list_tools(
+        &self,
+        server: &McpConnection,
+    ) -> Result<(McpCachedResult<Vec<McpToolSchema>>, ToolHeaders), McpError> {
+        let mut tools = self
+            .list_catalog::<McpToolSchema>(server, "tools/list", "tools")
+            .await?;
+        let mut headers = ToolHeaders::new();
+        if server.resolved_transport == Some(McpEffectiveTransport::StreamableHttp)
+            && server.protocol.as_ref().is_some_and(McpProtocol::is_modern)
+        {
+            tools
+                .value
+                .retain(|tool| match mcp_tool_header_bindings(&tool.input_schema) {
+                    Ok(bindings) => {
+                        if !bindings.is_empty() {
+                            headers.entry(tool.name.clone()).or_insert(bindings);
+                        }
+                        true
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            "Ignoring MCP tool {} with invalid x-mcp-header: {}",
+                            tool.name,
+                            error
+                        );
+                        false
+                    }
+                });
+        }
+        Ok((tools, headers))
     }
 
     async fn list_resources(
         &self,
-        server: &McpServerState,
+        server: &McpConnection,
     ) -> Result<McpCachedResult<Vec<McpResource>>, McpError> {
-        if let Some(cache) = &server.resources_cache
-            && cache.is_fresh()
-        {
-            return Ok(cache.clone());
-        }
-        let mut resources = Vec::new();
-        let mut cursor = None;
-        let mut seen_cursors = std::collections::HashSet::new();
-        let mut cache_hint = None;
-        let mut session_id = None;
-        loop {
-            let params = cursor
-                .as_ref()
-                .map(|cursor| serde_json::json!({ "cursor": cursor }));
-            let result = if server.runtime_id.is_some() {
-                self.stdio_rpc(server, "resources/list", params).await?
-            } else {
-                let response = self
-                    .http_rpc(server, "resources/list", params, true)
-                    .await?;
-                session_id = response.session_id.or(session_id);
-                extract_result(response.response)?
-            };
-            let result = complete_result(server, result)?;
-            cache_hint = Some(merge_cache_hint(cache_hint, parse_cache_hint(&result)));
-            resources.extend(parse_resources(result.clone())?);
-            cursor = result
-                .get("nextCursor")
-                .and_then(Value::as_str)
-                .map(str::to_string);
-            let Some(next_cursor) = cursor.as_ref() else {
-                break;
-            };
-            if !seen_cursors.insert(next_cursor.clone()) {
-                return Err(McpError::Message(
-                    "MCP resources/list repeated a pagination cursor".to_string(),
-                ));
-            }
-        }
-        Ok(
-            McpCachedResult::new(resources, cache_hint.unwrap_or_default())
-                .with_session_id(session_id),
-        )
+        self.list_catalog(server, "resources/list", "resources")
+            .await
     }
 
     async fn call_tool(
         &self,
-        server: &McpServerState,
-        tool_name: &str,
-        args: Value,
+        server: &McpConnection,
+        params: &Value,
     ) -> Result<McpCallToolResult, McpError> {
-        let params = serde_json::json!({ "name": tool_name, "arguments": args });
-        let result = if server.runtime_id.is_some() {
-            self.stdio_rpc(server, "tools/call", Some(params.clone()))
-                .await?
-        } else {
-            extract_result(
-                self.http_rpc(server, "tools/call", Some(params.clone()), true)
-                    .await?
-                    .response,
-            )?
-        };
         let result = self
-            .drive_modern_result(server, "tools/call", Some(params), result)
+            .rpc_result_round(server, "tools/call", Some(params.clone()), None, None)
+            .await?;
+        let result = self
+            .drive_modern_result(server, "tools/call", params, result)
             .await?;
         serde_json::from_value(result).map_err(|error| McpError::Message(error.to_string()))
     }
 
     async fn read_resource_inner(
         &self,
-        server: &McpServerState,
+        server: &McpConnection,
         uri: &str,
     ) -> Result<Vec<McpResourceContent>, McpError> {
-        if server.protocol.as_ref().is_some_and(McpProtocol::is_modern)
-            && let Some(cache) = server.resource_content_cache.get(uri)
-            && cache.is_fresh()
-        {
-            return Ok(cache.value.clone());
-        }
         let params = serde_json::json!({ "uri": uri });
-        let result = if server.runtime_id.is_some() {
-            self.stdio_rpc(server, "resources/read", Some(params.clone()))
-                .await?
-        } else {
-            extract_result(
-                self.http_rpc(server, "resources/read", Some(params.clone()), true)
-                    .await?
-                    .response,
-            )?
-        };
         let result = self
-            .drive_modern_result(server, "resources/read", Some(params), result)
+            .rpc_result_round(server, "resources/read", Some(params.clone()), None, None)
+            .await?;
+        let mut result = self
+            .drive_modern_result(server, "resources/read", &params, result)
             .await?;
         let hint = parse_cache_hint(&result);
-        let contents = result
-            .get("contents")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        if contents.is_empty() {
+        let Some(contents) = result
+            .get_mut("contents")
+            .filter(|v| v.as_array().is_some_and(|a| !a.is_empty()))
+        else {
             return Err(McpError::Message(format!(
                 "Empty resource response for {uri}"
             )));
-        }
-        let contents: Vec<McpResourceContent> = serde_json::from_value(Value::Array(contents))
+        };
+        let contents: Vec<McpResourceContent> = serde_json::from_value(contents.take())
             .map_err(|error| McpError::Message(error.to_string()))?;
         if server.protocol.as_ref().is_some_and(McpProtocol::is_modern) {
-            {
+            if hint.ttl_ms > 0 {
                 let mut state = self.state.write();
                 if let Some(current) = state.servers.get_mut(&server.config.id)
-                    && current.generation == server.generation
+                    && current.rpc.generation == server.generation
+                    && current.status == McpServerStatus::Connected
                 {
                     current.resource_content_cache.insert(
                         uri.to_string(),
@@ -337,7 +288,7 @@ impl McpRegistry {
 
     async fn http_rpc(
         &self,
-        server: &McpServerState,
+        server: &McpConnection,
         method: &str,
         params: Option<Value>,
         expect_json: bool,
@@ -348,7 +299,7 @@ impl McpRegistry {
 
     async fn http_rpc_round(
         &self,
-        server: &McpServerState,
+        server: &McpConnection,
         method: &str,
         params: Option<Value>,
         input_responses: Option<Value>,
@@ -385,6 +336,7 @@ impl McpRegistry {
             token.as_ref().map(|token| token.as_str()),
             server.session_id.as_deref(),
             protocol,
+            Some(&server.headers),
             expect_json,
         )
         .await
@@ -392,7 +344,7 @@ impl McpRegistry {
 
     async fn rpc_result_round(
         &self,
-        server: &McpServerState,
+        server: &McpConnection,
         method: &str,
         params: Option<Value>,
         input_responses: Option<Value>,
@@ -412,9 +364,9 @@ impl McpRegistry {
 
     async fn drive_modern_result(
         &self,
-        server: &McpServerState,
+        server: &McpConnection,
         method: &str,
-        original_params: Option<Value>,
+        original_params: &Value,
         mut result: Value,
     ) -> Result<Value, McpError> {
         let protocol = server
@@ -439,7 +391,7 @@ impl McpRegistry {
                         .rpc_result_round(
                             server,
                             method,
-                            original_params.clone(),
+                            Some(original_params.clone()),
                             None,
                             input.request_state.as_deref(),
                         )
@@ -463,7 +415,7 @@ impl McpRegistry {
 
     async fn poll_task(
         &self,
-        server: &McpServerState,
+        server: &McpConnection,
         mut task: McpTask,
     ) -> Result<Value, McpError> {
         let started_at = std::time::Instant::now();
@@ -534,10 +486,11 @@ impl McpRegistry {
         }
     }
 
-    async fn subscription_loop(&self, server: McpServerState) -> Result<(), McpError> {
-        let notifications = subscription_filters(&server).ok_or_else(|| {
-            McpError::Message("MCP server has no subscribable notifications".to_string())
-        })?;
+    async fn subscription_loop(
+        &self,
+        server: McpConnection,
+        notifications: Value,
+    ) -> Result<(), McpError> {
         if let Some(runtime_id) = server.runtime_id.as_deref() {
             let mut receiver = self.processes.subscribe_notifications(runtime_id).await?;
             let pending = self
@@ -604,7 +557,7 @@ impl McpRegistry {
 
     async fn http_subscription_loop(
         &self,
-        server: &McpServerState,
+        server: &McpConnection,
         notifications: Value,
     ) -> Result<(), McpError> {
         let endpoint = server
@@ -705,7 +658,7 @@ impl McpRegistry {
         ))
     }
 
-    async fn handle_subscription_notification(&self, server: &McpServerState, notification: Value) {
+    async fn handle_subscription_notification(&self, server: &McpConnection, notification: Value) {
         match notification.get("method").and_then(Value::as_str) {
             Some("notifications/tools/list_changed") => {
                 self.invalidate_tools(&server.config.id, server.generation);
@@ -719,7 +672,7 @@ impl McpRegistry {
                 if let Some(uri) = notification.pointer("/params/uri").and_then(Value::as_str) {
                     let mut state = self.state.write();
                     if let Some(current) = state.servers.get_mut(&server.config.id)
-                        && current.generation == server.generation
+                        && current.rpc.generation == server.generation
                     {
                         current.resource_content_cache.remove(uri);
                     }
@@ -737,18 +690,19 @@ impl McpRegistry {
     fn invalidate_tools(&self, server_id: &str, generation: u64) {
         let mut state = self.state.write();
         if let Some(server) = state.servers.get_mut(server_id)
-            && server.generation == generation
+            && server.rpc.generation == generation
         {
-            server.tools_cache = None;
+            server.tools.hint.ttl_ms = 0;
+            server.tools_revision = server.tools_revision.wrapping_add(1);
         }
     }
 
     fn invalidate_resources(&self, server_id: &str, generation: u64) {
         let mut state = self.state.write();
         if let Some(server) = state.servers.get_mut(server_id)
-            && server.generation == generation
+            && server.rpc.generation == generation
         {
-            server.resources_cache = None;
+            server.resources.hint.ttl_ms = 0;
         }
     }
 
@@ -825,6 +779,7 @@ impl McpRegistry {
         auth_token: Option<&str>,
         session_id: Option<&str>,
         protocol: &McpProtocol,
+        tool_headers: Option<&ToolHeaders>,
         expect_json: bool,
     ) -> Result<HttpRequestResult, McpError> {
         let url = validate_mcp_http_url(endpoint_url)?;
@@ -838,19 +793,7 @@ impl McpRegistry {
             "application/json, text/event-stream",
         )?;
         if protocol.is_modern() {
-            let tool_schema = request
-                .get("params")
-                .and_then(|params| params.get("name"))
-                .and_then(Value::as_str)
-                .and_then(|tool_name| {
-                    self.state
-                        .read()
-                        .servers
-                        .get(&config.id)
-                        .and_then(|server| server.tools.iter().find(|tool| tool.name == tool_name))
-                        .cloned()
-                });
-            insert_modern_request_headers(&mut headers, &request, tool_schema.as_ref())?;
+            insert_modern_request_headers(&mut headers, &request, tool_headers)?;
         }
         let client = oxideterm_network_proxy::application_http_client()
             .map_err(|error| McpError::Message(error.to_string()))?;

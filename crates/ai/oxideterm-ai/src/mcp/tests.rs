@@ -7,6 +7,43 @@ mod tests {
     };
 
     #[test]
+    fn mcp_output_keeps_distinct_text_and_limits_unicode_without_repeating_json() {
+        let mut result: McpCallToolResult = serde_json::from_value(serde_json::json!({
+            "content": [{"type":"text","text":"Status"}, {"type":"text","text":"{\"ok\":true}"}],
+            "structuredContent": {"ok": true}
+        }))
+        .unwrap();
+        assert_eq!(
+            mcp_tool_output(&result),
+            (true, "Status\n{\"ok\":true}".into(), false)
+        );
+        result.content.pop();
+        assert_eq!(
+            mcp_tool_output(&result),
+            (true, "Status\n{\n  \"ok\": true\n}".into(), false)
+        );
+        result.content.clear();
+        result.structured_content = Some(Value::String("界".repeat(8192)));
+        assert_eq!(
+            mcp_tool_output(&result),
+            (true, format!("\"{}", "界".repeat(8191)), true)
+        );
+
+        let mut resource = McpResourceContent {
+            uri: "test://body".into(),
+            mime_type: None,
+            text: Some("界".repeat(8192)),
+            blob: None,
+        };
+        assert_eq!(
+            mcp_resource_output(std::slice::from_ref(&resource)),
+            ("界".repeat(8192), false)
+        );
+        resource.text.as_mut().unwrap().push('!');
+        assert_eq!(mcp_resource_output(&[resource]), ("界".repeat(8192), true));
+    }
+
+    #[test]
     fn tool_images_decode_mcp_blocks_without_leaking_binary_into_text() {
         let pixels = image::RgbImage::from_pixel(2400, 1200, image::Rgb([210, 100, 40]));
         let mut png = std::io::Cursor::new(Vec::new());
@@ -274,72 +311,26 @@ mod tests {
 
     #[test]
     fn duplicate_server_names_are_disambiguated() {
-        let config_a = McpServerConfig {
-            id: "a".to_string(),
-            name: "shared".to_string(),
-            transport: McpTransport::Stdio,
-            url: None,
-            command: Some("npx".to_string()),
-            args: Vec::new(),
-            env: HashMap::new(),
-            auth_header_name: None,
-            auth_header_mode: Some(McpAuthHeaderMode::None),
-            headers: HashMap::new(),
-            enabled: true,
-            retry_on_disconnect: false,
-            auth_token: None,
-        };
-        let mut servers = HashMap::new();
-        servers.insert(
-            "a".to_string(),
-            McpServerState {
-                config: config_a.clone(),
-                status: McpServerStatus::Connected,
-                error: None,
-                capabilities: None,
-                tools: Vec::new(),
-                resources: Vec::new(),
-                runtime_id: None,
-                endpoint_url: None,
-                resolved_transport: None,
-                session_id: None,
-                protocol: None,
-                tools_cache: None,
-                resources_cache: None,
-                resource_content_cache: HashMap::new(),
-                resource_subscriptions: std::collections::HashSet::new(),
-                subscription_abort: None,
-                generation: 1,
-            },
-        );
-        let mut config_b = config_a;
-        config_b.id = "b".to_string();
-        servers.insert(
-            "b".to_string(),
-            McpServerState {
-                config: config_b,
-                status: McpServerStatus::Connected,
-                error: None,
-                capabilities: None,
-                tools: Vec::new(),
-                resources: Vec::new(),
-                runtime_id: None,
-                endpoint_url: None,
-                resolved_transport: None,
-                session_id: None,
-                protocol: None,
-                tools_cache: None,
-                resources_cache: None,
-                resource_content_cache: HashMap::new(),
-                resource_subscriptions: std::collections::HashSet::new(),
-                subscription_abort: None,
-                generation: 1,
-            },
-        );
-        assert_eq!(
-            server_namespace(servers.get("a").unwrap(), &servers),
-            "shared#a"
-        );
+        let registry = McpRegistry::new(AiProviderKeyStore::new());
+        {
+            let mut state = registry.state.write();
+            state.server_order = vec!["a".into(), "b".into()];
+            for id in ["a", "b"] {
+                let mut config =
+                    http_test_config(id, McpTransport::StreamableHttp, "http://127.0.0.1");
+                config.name = "shared".into();
+                state
+                    .servers
+                    .insert(id.into(), connected_http_state(config, 1, "ping"));
+            }
+        }
+        let names = registry
+            .tool_definitions()
+            .into_iter()
+            .map(|tool| tool.name)
+            .filter(|name| name.starts_with("mcp::"))
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["mcp::shared#a::ping", "mcp::shared#b::ping"]);
     }
 
     #[tokio::test]
@@ -360,7 +351,7 @@ mod tests {
                 1,
                 "tool-a",
             );
-            server_a.resources = vec![McpResource {
+            server_a.resources.value = vec![McpResource {
                 uri: "test://a".to_string(),
                 name: "A".to_string(),
                 description: None,
@@ -371,7 +362,7 @@ mod tests {
                 1,
                 "tool-b",
             );
-            server_b.resources = vec![McpResource {
+            server_b.resources.value = vec![McpResource {
                 uri: "test://b".to_string(),
                 name: "B".to_string(),
                 description: None,
@@ -399,6 +390,44 @@ mod tests {
             .map(|(resource, _, _)| resource.uri)
             .collect::<Vec<_>>();
         assert_eq!(resource_uris, vec!["test://b", "test://a"]);
+    }
+
+    #[tokio::test]
+    async fn concurrent_mcp_calls_share_target_refresh_and_discover_new_tools() {
+        let (url, requests, task) = spawn_http_probe_server(None).await;
+        let (other_url, other_requests, other_task) = spawn_http_probe_server(None).await;
+        let registry = McpRegistry::new(AiProviderKeyStore::new());
+        {
+            let mut state = registry.state.write();
+            for (id, endpoint) in [("target", url), ("other", other_url)] {
+                let config = http_test_config(id, McpTransport::StreamableHttp, &endpoint);
+                let mut server = connected_http_state(config, 1, "ping");
+                server.rpc.protocol = Some(McpProtocol::modern_preferred());
+                state.servers.insert(id.into(), server);
+            }
+            rebuild_tool_index(&mut state);
+        }
+        let (known, new) = tokio::join!(
+            registry.call_prefixed_tool("mcp::target::ping", serde_json::json!({})),
+            registry.call_prefixed_tool("mcp::target::multi", serde_json::json!({})),
+        );
+        assert_eq!(known.unwrap().content[0].text.as_deref(), Some("pong"));
+        assert_eq!(new.unwrap().content[0].text.as_deref(), Some("continued"));
+        assert!(
+            other_requests.lock().await.is_empty(),
+            "unrelated server was contacted"
+        );
+        assert_eq!(
+            requests
+                .lock()
+                .await
+                .iter()
+                .filter(|(_, request)| request["method"] == "tools/list")
+                .count(),
+            1
+        );
+        stop_streamable_http_mcp_server(task).await;
+        stop_streamable_http_mcp_server(other_task).await;
     }
 
     #[tokio::test]
@@ -684,31 +713,12 @@ mod tests {
     #[tokio::test]
     async fn synchronize_disconnects_removed_servers() {
         let registry = McpRegistry::new(AiProviderKeyStore::new());
-        {
-        let mut state = registry.state.write();
-        state.servers.insert(
-            "old".to_string(),
-            McpServerState {
-                config: http_test_config("old", McpTransport::StreamableHttp, "http://127.0.0.1"),
-                status: McpServerStatus::Connected,
-                error: None,
-                capabilities: None,
-                tools: Vec::new(),
-                resources: Vec::new(),
-                runtime_id: None,
-                endpoint_url: Some("http://127.0.0.1".to_string()),
-                resolved_transport: Some(McpEffectiveTransport::StreamableHttp),
-                session_id: None,
-                protocol: Some(McpProtocol::legacy_streamable_http()),
-                tools_cache: None,
-                resources_cache: None,
-                resource_content_cache: HashMap::new(),
-                resource_subscriptions: std::collections::HashSet::new(),
-                subscription_abort: None,
-                generation: 1,
-            },
-        );
-        }
+        let config = http_test_config("old", McpTransport::StreamableHttp, "http://127.0.0.1");
+        registry
+            .state
+            .write()
+            .servers
+            .insert("old".into(), connected_http_state(config, 1, "ping"));
         registry.synchronize_configs(Vec::new()).await;
         assert!(registry.snapshots().is_empty());
     }
@@ -724,9 +734,9 @@ mod tests {
                 2,
                 "new-tool",
             );
-            server.endpoint_url = Some("http://127.0.0.1/message".to_string());
-            server.session_id = Some("session-1".to_string());
-            server.resolved_transport = Some(McpEffectiveTransport::LegacySse);
+            server.rpc.endpoint_url = Some("http://127.0.0.1/message".to_string());
+            server.rpc.session_id = Some("session-1".to_string());
+            server.rpc.resolved_transport = Some(McpEffectiveTransport::LegacySse);
             state.servers.insert("srv".to_string(), server);
         }
 
@@ -783,35 +793,24 @@ mod tests {
         generation: u64,
         tool_name: &str,
     ) -> McpServerState {
-        McpServerState {
-            config,
-            status: McpServerStatus::Connected,
-            error: None,
-            capabilities: Some(McpServerCapabilities {
-                tools: Some(serde_json::json!({})),
-                resources: None,
-                prompts: None,
-                extensions: None,
-            }),
-            tools: vec![McpToolSchema {
-                name: tool_name.to_string(),
-                description: None,
-                input_schema: serde_json::json!({ "type": "object" }),
-                output_schema: None,
-            }],
-            resources: Vec::new(),
-            runtime_id: None,
-            endpoint_url: Some("http://127.0.0.1".to_string()),
-            resolved_transport: Some(McpEffectiveTransport::StreamableHttp),
-            session_id: None,
-            protocol: Some(McpProtocol::legacy_streamable_http()),
-            tools_cache: None,
-            resources_cache: None,
-            resource_content_cache: HashMap::new(),
-            resource_subscriptions: std::collections::HashSet::new(),
-            subscription_abort: None,
-            generation,
-        }
+        let mut server = McpServerState::disconnected(config, generation);
+        server.status = McpServerStatus::Connected;
+        server.rpc.capabilities = Some(Arc::new(McpServerCapabilities {
+            tools: Some(serde_json::json!({})),
+            resources: None,
+            prompts: None,
+            extensions: None,
+        }));
+        server.tools.value.push(McpToolSchema {
+            name: tool_name.to_string(),
+            description: None,
+            input_schema: serde_json::json!({ "type": "object" }),
+            output_schema: None,
+        });
+        server.rpc.endpoint_url = server.rpc.config.url.clone();
+        server.rpc.resolved_transport = Some(McpEffectiveTransport::StreamableHttp);
+        server.rpc.protocol = Some(McpProtocol::legacy_streamable_http());
+        server
     }
 
     async fn spawn_streamable_http_mcp_server(
