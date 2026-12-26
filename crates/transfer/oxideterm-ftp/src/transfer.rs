@@ -256,19 +256,25 @@ impl FtpSession {
                     if total.is_some_and(|size| size != completed) {
                         return Err(Error::Protocol);
                     }
+                    file.flush().await?;
                     file.sync_all().await?;
                     Ok((stream, completed))
                 })
                 .await;
             let completed = outcome?;
             let destination = local.to_owned();
-            tokio::task::spawn_blocking(move || {
+            let cancel = cancel.clone();
+            tokio::task::spawn_blocking(move || -> Result<()> {
+                if cancel.is_cancelled() {
+                    return Err(Error::Cancelled);
+                }
                 // The TempPath guard also removes partial data when the caller drops its future.
                 if replace {
-                    oxideterm_atomic_file::durable_replace(&temporary, &destination)
+                    oxideterm_atomic_file::replace_synced(&temporary, &destination)?;
                 } else {
-                    std::fs::hard_link(&temporary, &destination)
+                    std::fs::hard_link(&temporary, &destination)?;
                 }
+                Ok(())
             })
             .await
             .map_err(|_| Error::Protocol)??;

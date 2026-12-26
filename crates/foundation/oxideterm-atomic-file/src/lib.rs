@@ -71,14 +71,7 @@ fn write_stream_and_replace(
 
 /// Durably replaces `destination` with an existing file from the same directory.
 pub fn durable_replace(source: &Path, destination: &Path) -> io::Result<()> {
-    let destination_parent = parent_directory(destination);
-    if parent_directory(source) != destination_parent {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "durable replacement requires source and destination in the same directory",
-        ));
-    }
-
+    let destination_parent = replacement_parent(source, destination)?;
     // Sync the caller-provided source before making it visible at the destination.
     // FlushFileBuffers requires write access on Windows, even for an already-written source.
     OpenOptions::new()
@@ -87,6 +80,25 @@ pub fn durable_replace(source: &Path, destination: &Path) -> io::Result<()> {
         .open(source)?
         .sync_all()?;
     replace_and_sync_parent(source, destination, destination_parent)
+}
+
+/// Publishes a staged sibling and syncs the parent directory. The caller must
+/// have flushed and synced the final contents on the writing handle. Use
+/// `durable_replace` when the source was not synced by the caller.
+pub fn replace_synced(source: &Path, destination: &Path) -> io::Result<()> {
+    let parent = replacement_parent(source, destination)?;
+    replace_and_sync_parent(source, destination, parent)
+}
+
+fn replacement_parent<'a>(source: &Path, destination: &'a Path) -> io::Result<&'a Path> {
+    let parent = parent_directory(destination);
+    if parent_directory(source) != parent {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "durable replacement requires source and destination in the same directory",
+        ));
+    }
+    Ok(parent)
 }
 
 /// Removes `path` if present and durably records the directory entry change.
@@ -156,6 +168,10 @@ mod tests {
         let error = durable_replace(&source, &destination).unwrap_err();
 
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(
+            replace_synced(&source, &destination).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
         assert!(source.exists());
         assert!(!destination.exists());
     }

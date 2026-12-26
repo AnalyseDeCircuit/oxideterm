@@ -123,44 +123,34 @@ pub(super) fn local_directory_temporary_path(local_path: &Path) -> Result<PathBu
     Ok(local_path.with_file_name(format!(".{name}.oxideterm-{}.part-dir", Uuid::new_v4())))
 }
 
-pub(super) async fn replace_local_path(source: &Path, destination: &Path) -> Result<(), SftpError> {
-    let source = source.to_path_buf();
-    let destination = destination.to_path_buf();
-    tokio::task::spawn_blocking(move || {
-        // The temporary file is a sibling, so the platform helper can replace
-        // an existing destination without exposing a delete-before-rename gap.
-        oxideterm_atomic_file::durable_replace(&source, &destination)
-    })
-    .await
-    .map_err(|error| SftpError::IoError(std::io::Error::other(error.to_string())))?
-    .map_err(SftpError::IoError)
-}
-
+// The receiver flushes and syncs the writable staging handle before ACK.
 pub(super) async fn install_local_download(
     source: &Path,
     destination: &Path,
     disposition: LocalDownloadDisposition,
 ) -> Result<(), SftpError> {
-    match disposition {
-        LocalDownloadDisposition::CreateNew => {
-            let source = source.to_path_buf();
-            let destination = destination.to_path_buf();
-            tokio::task::spawn_blocking(move || {
-                // A hard link provides an atomic create-if-absent operation for the
-                // staged sibling and cannot replace a file that appeared mid-transfer.
-                std::fs::File::open(&source)?.sync_all()?;
+    let source = source.to_path_buf();
+    let destination = destination.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        match disposition {
+            LocalDownloadDisposition::CreateNew => {
+                // Hard linking cannot overwrite a file created during the transfer.
                 std::fs::hard_link(&source, &destination)?;
-                std::fs::remove_file(&source)
-            })
-            .await
-            .map_err(|error| SftpError::IoError(std::io::Error::other(error.to_string())))?
-            .map_err(SftpError::IoError)
+                std::fs::remove_file(&source)?;
+            }
+            LocalDownloadDisposition::ReplaceExisting => {
+                oxideterm_atomic_file::replace_synced(&source, &destination)?;
+            }
+            LocalDownloadDisposition::ResumeVerified => {
+                return Err(SftpError::TransferError(
+                    "SCP downloads do not support restart resume".to_string(),
+                ));
+            }
         }
-        LocalDownloadDisposition::ReplaceExisting => replace_local_path(source, destination).await,
-        LocalDownloadDisposition::ResumeVerified => Err(SftpError::TransferError(
-            "SCP downloads do not support restart resume".to_string(),
-        )),
-    }
+        Ok(())
+    })
+    .await
+    .map_err(|error| SftpError::IoError(std::io::Error::other(error.to_string())))?
 }
 
 pub(super) async fn replace_local_directory(

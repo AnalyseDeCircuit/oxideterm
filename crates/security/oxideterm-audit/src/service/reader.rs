@@ -200,7 +200,7 @@ fn export_file(
             return Err(AuditError::Closed);
         }
         // Replacement is the commit point; cancellation leaves the prior destination intact.
-        oxideterm_atomic_file::durable_replace(&temporary, &path)
+        oxideterm_atomic_file::replace_synced(&temporary, &path)
             .map(|_| count)
             .map_err(|_| AuditError::Storage)
     });
