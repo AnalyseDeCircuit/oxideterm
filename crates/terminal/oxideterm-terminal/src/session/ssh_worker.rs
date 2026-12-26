@@ -1336,7 +1336,7 @@ impl TerminalSessionBackend for SshPtySession {
         self.shared.core.lock().tmux_local_point(col, row)
     }
 
-    fn tmux_state(&self) -> Option<crate::TmuxUiState> {
+    fn tmux_state(&self) -> Option<std::sync::Arc<crate::TmuxUiState>> {
         // Drawing a deferred snapshot must not wait for the parser's core lock.
         self.shared.tmux_display.ui_state()
     }
@@ -1352,7 +1352,7 @@ impl TerminalSessionBackend for SshPtySession {
             | crate::TmuxAction::RenameWindow { name: text, .. } => text.len(),
             _ => 0,
         };
-        if self.shared.core.lock().tmux_state().is_none() {
+        if !self.shared.tmux_display.is_active() {
             audit.finish(
                 oxideterm_audit::AuditOutcome::Unchanged,
                 oxideterm_audit::AuditEvidence::Dispatch,
@@ -1379,7 +1379,7 @@ impl TerminalSessionBackend for SshPtySession {
         separator: crate::TmuxSeparator,
         delta: i32,
     ) -> Result<bool> {
-        if self.shared.core.lock().tmux_state().is_none() {
+        if !self.shared.tmux_display.is_active() {
             return Ok(false);
         }
         self.enqueue(0, move |core| {

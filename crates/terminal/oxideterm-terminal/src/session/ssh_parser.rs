@@ -494,8 +494,15 @@ impl SshParser {
     }
 
     pub(super) fn flush_synchronized(&mut self, eof: bool) -> bool {
-        let mut changed = self.engine.sync_due(eof);
-        if changed {
+        let mut changed = false;
+        if eof && let Some(mut controller) = self.tmux_controller.take() {
+            changed = controller.finish_terminal(|bytes| {
+                self.feed_normal_transport_output_to_terminal(bytes, None)
+            });
+            self.tmux_controller = Some(controller);
+        }
+        if self.engine.sync_due(eof) {
+            changed = true;
             self.advance_display(Input::Flush, None);
         }
         if let Some(controller) = &mut self.tmux_controller
@@ -1201,7 +1208,7 @@ impl SshParser {
         self.tmux_display.local_point(col, row)
     }
 
-    pub(super) fn tmux_state(&self) -> Option<crate::TmuxUiState> {
+    pub(super) fn tmux_state(&self) -> Option<std::sync::Arc<crate::TmuxUiState>> {
         self.tmux_display.ui_state()
     }
 

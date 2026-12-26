@@ -758,7 +758,7 @@ impl TerminalSessionBackend for EtTerminalSession {
         self.parser_state.tmux_local_point(col, row)
     }
 
-    fn tmux_state(&self) -> Option<crate::TmuxUiState> {
+    fn tmux_state(&self) -> Option<std::sync::Arc<crate::TmuxUiState>> {
         self.parser_state.tmux_state()
     }
 

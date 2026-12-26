@@ -513,6 +513,13 @@ where
     }
 
     fn flush_synchronized(&self, state: &mut LocalGraphicsState, eof: bool) {
+        if eof && let Some(mut controller) = state.tmux_controller.take() {
+            let mut wait = Duration::ZERO;
+            controller.finish_terminal(|bytes| {
+                self.advance_plain_output(state, bytes, None, &mut wait);
+            });
+            state.tmux_controller = Some(controller);
+        }
         if state.engine.sync_due(eof) {
             let mut wait = Duration::ZERO;
             self.advance_guarded_bytes(state, &[], &mut wait, true, None);

@@ -361,7 +361,7 @@ impl Render for TerminalPane {
         self.render_retry.set(session.is_none());
         if let Some(session) = session.as_deref() {
             self.render_transport = RenderTransport {
-                tmux: session.tmux_state().map(std::sync::Arc::new),
+                tmux: session.tmux_state(),
                 serial: self.serial_status_for(session).map(Box::new),
                 ble: self.ble_status_for(session).map(Box::new),
                 et_reconnecting: self.session_kind() == TerminalSessionKind::Et
@@ -1627,7 +1627,7 @@ impl TerminalPane {
         } else {
             format!("{} · {}", labels.tmux, labels.initializing)
         }));
-        for session in &state.sessions {
+        for session in state.sessions.iter() {
             let session_id = session.id;
             information.push(
                 self.render_terminal_toolbar_action(
@@ -1670,7 +1670,7 @@ impl TerminalPane {
                 .into_any_element(),
             );
         }
-        for tmux_window in &state.windows {
+        for tmux_window in state.windows.iter() {
             let window_id = tmux_window.id;
             information.push(
                 self.render_terminal_toolbar_action(

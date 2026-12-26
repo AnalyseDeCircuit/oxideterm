@@ -220,7 +220,7 @@ impl TerminalSessionBackend for LocalPtySession {
         LocalPtySession::tmux_local_point(self, col, row)
     }
 
-    fn tmux_state(&self) -> Option<crate::TmuxUiState> {
+    fn tmux_state(&self) -> Option<std::sync::Arc<crate::TmuxUiState>> {
         LocalPtySession::tmux_state(self)
     }
 

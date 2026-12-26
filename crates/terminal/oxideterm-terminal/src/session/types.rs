@@ -394,7 +394,7 @@ pub trait TerminalSessionBackend: Send {
     fn tmux_local_point(&self, col: usize, row: usize) -> (usize, usize) {
         (col, row)
     }
-    fn tmux_state(&self) -> Option<crate::TmuxUiState> {
+    fn tmux_state(&self) -> Option<std::sync::Arc<crate::TmuxUiState>> {
         None
     }
     fn tmux_action(

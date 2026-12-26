@@ -1047,7 +1047,7 @@ impl TerminalSession {
         self.backend.tmux_local_point(col, row)
     }
 
-    pub fn tmux_state(&self) -> Option<crate::TmuxUiState> {
+    pub fn tmux_state(&self) -> Option<std::sync::Arc<crate::TmuxUiState>> {
         self.backend.tmux_state()
     }
 

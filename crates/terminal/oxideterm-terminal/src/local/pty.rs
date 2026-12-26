@@ -776,7 +776,7 @@ impl LocalPtySession {
         self.tmux_display.local_point(col, row)
     }
 
-    pub fn tmux_state(&self) -> Option<crate::TmuxUiState> {
+    pub fn tmux_state(&self) -> Option<std::sync::Arc<crate::TmuxUiState>> {
         self.tmux_display.ui_state()
     }
 
