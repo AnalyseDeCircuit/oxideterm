@@ -73,7 +73,14 @@ pub(super) fn overlay(
                 anchored()
                     .anchor(Corner::TopLeft)
                     .position(anchor.bounds.bottom_left())
-                    .offset(point(px(0.0), px(tokens.metrics.settings_select_popup_gap)))
+                    .offset(point(
+                        px(0.0),
+                        px(if tokens.is_modern_shell() {
+                            tokens.metrics.settings_select_popup_gap.max(6.0)
+                        } else {
+                            tokens.metrics.settings_select_popup_gap
+                        }),
+                    ))
                     .position_mode(AnchoredPositionMode::Window)
                     .when(cfg!(target_family = "wasm"), |popup| {
                         popup.snap_to_window_with_margin(px(8.))

@@ -49,6 +49,12 @@ impl AuditView {
         } else {
             self.render_audit_list(cx)
         };
+        let modern = self.tokens.is_modern_shell();
+        let seam = if modern {
+            oxideterm_gpui_ui::hairline_divider_color(&self.tokens, false)
+        } else {
+            rgb(theme.border)
+        };
         div()
             .flex_1()
             .min_h(px(0.0))
@@ -68,7 +74,7 @@ impl AuditView {
                     .items_center()
                     .gap_2()
                     .border_b_1()
-                    .border_color(rgb(theme.border))
+                    .border_color(seam)
                     .child(self.audit_view_button(AuditPage::Events, cx))
                     .child(self.audit_view_button(AuditPage::Sessions, cx))
                     .child(self.audit_view_button(AuditPage::Recordings, cx))
@@ -76,7 +82,7 @@ impl AuditView {
                     .child(
                         div()
                             .border_l_1()
-                            .border_color(rgb(theme.border))
+                            .border_color(seam)
                             .pl_2()
                             .child(self.render_audit_filter(AuditFilter::Severity, cx)),
                     )
@@ -151,7 +157,7 @@ impl AuditView {
                     .items_center()
                     .gap_2()
                     .border_b_1()
-                    .border_color(rgb(theme.border))
+                    .border_color(seam)
                     .child(self.render_audit_filter(AuditFilter::Time, cx))
                     .child(self.render_audit_filter(AuditFilter::Source, cx))
                     .child(self.render_audit_filter(AuditFilter::Outcome, cx))
@@ -200,7 +206,7 @@ impl AuditView {
                         .items_center()
                         .gap_3()
                         .border_b_1()
-                        .border_color(rgb(theme.border))
+                        .border_color(seam)
                         .child(self.render_audit_policy_inputs(cx))
                         .child(self.audit_icon_button(
                             LucideIcon::Trash2,
@@ -309,6 +315,17 @@ impl AuditView {
                                 AuditSeverity::Error => (LucideIcon::AlertCircle, theme.error),
                             };
                             let selected = selected_id.as_deref() == Some(record.id.as_str());
+                            let modern = this.tokens.is_modern_shell();
+                            let seam = if modern {
+                                oxideterm_gpui_ui::hairline_divider_color(&this.tokens, false)
+                            } else {
+                                rgb(theme.border)
+                            };
+                            let row_hover = if modern {
+                                oxideterm_gpui_ui::control_soft_hover_color(&this.tokens)
+                            } else {
+                                rgb(theme.bg_hover)
+                            };
                             Some(
                                 div()
                                     .id((gpui::ElementId::from("audit-record"), record.id.clone()))
@@ -319,10 +336,10 @@ impl AuditView {
                                     .items_center()
                                     .gap_3()
                                     .border_b_1()
-                                    .border_color(rgb(theme.border))
+                                    .border_color(seam)
                                     .cursor_pointer()
                                     .when(selected, |row| row.bg(rgba((theme.accent << 8) | 0x14)))
-                                    .hover(|row| row.bg(rgb(theme.bg_hover)))
+                                    .hover(move |row| row.bg(row_hover))
                                     .child(div().flex_none().child(Self::render_lucide_icon(
                                         icon,
                                         16.0,

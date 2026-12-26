@@ -528,14 +528,26 @@ impl ConnectionFormView {
                 .bg(rgba((theme.border << 8) | 0x80))
         };
 
+        let modern = self.tokens.is_modern_shell();
         let render_active_surface = || {
             let surface = div()
                 .absolute()
                 .inset_0()
-                .rounded(px(self.tokens.radii.md))
+                .rounded(px(if modern {
+                    self.tokens.radii.md.max(10.0)
+                } else {
+                    self.tokens.radii.md
+                }))
                 .border_1()
-                .border_color(rgb(theme.border))
+                .border_color(if modern {
+                    oxideterm_gpui_ui::control_border_color(&self.tokens)
+                } else {
+                    rgb(theme.border)
+                })
                 .bg(rgb(theme.bg_card))
+                .when(modern, |surface| {
+                    surface.shadow(oxideterm_gpui_ui::modern_pill_shadow(&self.tokens))
+                })
                 .flex()
                 .items_center()
                 .pl(px(if icon_only { 3.0 } else { 8.0 }))
@@ -751,7 +763,12 @@ impl ConnectionFormView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
-        let top_radius = rounded_shell_child_radius(self.tokens.radii.lg);
+        let shell_radius = if self.tokens.is_modern_shell() {
+            self.tokens.radii.lg.max(16.0)
+        } else {
+            self.tokens.radii.lg
+        };
+        let top_radius = rounded_shell_child_radius(shell_radius);
 
         div()
             .flex_none()
@@ -854,17 +871,29 @@ impl ConnectionFormView {
 
     fn render_appearance_popover(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
         let viewport = window.viewport_size();
         let margin = studio_viewport_margin(window);
         let popover_width = (f32::from(viewport.width) - margin * 2.0).clamp(260.0, 520.0);
         let popover_max_height = (f32::from(viewport.height) - margin * 2.0).clamp(220.0, 500.0);
+        let scroll = self.selectable_text_scroll_handle("composer-appearance-popover-scroll");
         let card = div()
             .w(px(popover_width))
             .max_h(px(popover_max_height))
-            .rounded(px(self.tokens.radii.lg))
+            .overflow_hidden()
+            .rounded(px(if modern {
+                self.tokens.radii.lg.max(14.0)
+            } else {
+                self.tokens.radii.lg
+            }))
+            .when(modern, |card| card.clip_rounded())
             .bg(rgb(theme.bg_elevated))
             .border_1()
-            .border_color(rgb(theme.border))
+            .border_color(if modern {
+                oxideterm_gpui_ui::modern_popover_border_color(&self.tokens)
+            } else {
+                rgb(theme.border)
+            })
             .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
                 &self.tokens,
             ))
@@ -904,14 +933,19 @@ impl ConnectionFormView {
             )
             .child(
                 div()
-                    .id("composer-appearance-popover-scroll")
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(
-                        &self.selectable_text_scroll_handle("composer-appearance-popover-scroll"),
+                    .child(
+                        div()
+                            .id("composer-appearance-popover-scroll")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&scroll)
+                            .on_scroll(|_, _, cx| cx.stop_propagation())
+                            .child(self.render_connection_appearance_options(cx)),
                     )
-                    .child(self.render_connection_appearance_options(cx)),
+                    .child(Scrollbar::new(&scroll).axis(ScrollbarAxis::Vertical)),
             );
 
         div()

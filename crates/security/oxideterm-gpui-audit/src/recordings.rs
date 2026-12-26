@@ -634,7 +634,17 @@ impl AuditView {
             tauri_virtual_uniform_list("audit-recording-list", items.len(), self.audit.scroll.clone(), TauriVirtualListSpec::new(px(AUDIT_ROW_HEIGHT), 4), move |range, _, app| owner.update(app, |this, cx| {
                 range.filter_map(|index| items.get(index).map(|recording| {
                     let recording = recording.clone();
-                    div().id(("audit-recording", index)).w_full().h(px(AUDIT_ROW_HEIGHT)).px_3().flex().items_center().gap_3().border_b_1().border_color(rgb(theme.border)).hover(|v| v.bg(rgb(theme.bg_hover))).cursor_pointer()
+                    let seam = if this.tokens.is_modern_shell() {
+                        oxideterm_gpui_ui::hairline_divider_color(&this.tokens, false)
+                    } else {
+                        rgb(theme.border)
+                    };
+                    let row_hover = if this.tokens.is_modern_shell() {
+                        oxideterm_gpui_ui::control_soft_hover_color(&this.tokens)
+                    } else {
+                        rgb(theme.bg_hover)
+                    };
+                    div().id(("audit-recording", index)).w_full().h(px(AUDIT_ROW_HEIGHT)).px_3().flex().items_center().gap_3().border_b_1().border_color(seam).hover(move |v| v.bg(row_hover)).cursor_pointer()
                         .child(Self::render_lucide_icon(LucideIcon::Play, 16.0, rgb(theme.text_muted)))
                         .child(div().flex_1().min_w(px(0.0)).flex().flex_col().gap_1()
                             .child(div().truncate().child(recording.details.endpoint.as_ref().map(|s| s.to_string()).unwrap_or_else(|| this.i18n.t("event_log.audit.unknown_target"))))
@@ -643,6 +653,11 @@ impl AuditView {
                         .into_any_element()
                 })).collect()
             })).into_any_element()
+        };
+        let seam = if self.tokens.is_modern_shell() {
+            oxideterm_gpui_ui::hairline_divider_color(&self.tokens, false)
+        } else {
+            rgb(theme.border)
         };
         div()
             .flex_1()
@@ -663,7 +678,7 @@ impl AuditView {
                     .items_center()
                     .gap_2()
                     .border_b_1()
-                    .border_color(rgb(theme.border))
+                    .border_color(seam)
                     .child(self.audit_view_button(AuditPage::Events, cx))
                     .child(self.audit_view_button(AuditPage::Sessions, cx))
                     .child(self.audit_view_button(AuditPage::Recordings, cx))
@@ -696,7 +711,7 @@ impl AuditView {
                         .flex_col()
                         .gap_2()
                         .border_b_1()
-                        .border_color(rgb(theme.border))
+                        .border_color(seam)
                         .child(
                             div()
                                 .flex()

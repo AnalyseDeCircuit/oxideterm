@@ -1851,7 +1851,17 @@ impl ConnectionFormView {
         }
         let theme = self.tokens.ui;
         let light = theme.is_light();
-        let top_radius = oxideterm_gpui_ui::modal::rounded_shell_child_radius(self.tokens.radii.lg);
+        let modern = self.tokens.is_modern_shell();
+        let top_radius = oxideterm_gpui_ui::modal::rounded_shell_child_radius(if modern {
+            self.tokens.radii.lg.max(16.0)
+        } else {
+            self.tokens.radii.lg
+        });
+        let seam = if modern {
+            oxideterm_gpui_ui::hairline_divider_color(&self.tokens, false)
+        } else {
+            rgb(theme.border)
+        };
         let modal_shadows = vec![
             gpui::BoxShadow {
                 color: rgba(if light { 0x00000018 } else { 0x00000066 }).into(),
@@ -1971,7 +1981,7 @@ impl ConnectionFormView {
                             .rounded_t(px(top_radius))
                             .bg(rgb(theme.bg_panel))
                             .border_b_1()
-                            .border_color(rgb(theme.border))
+                            .border_color(seam)
                             .px(px(20.0))
                             .py(px(13.0))
                             .flex()
@@ -2226,7 +2236,7 @@ impl ConnectionFormView {
                                     .gap(px(12.0))
                                     .pt(px(12.0))
                                     .border_t_1()
-                                    .border_color(rgb(theme.border))
+                                    .border_color(seam)
                                     .child(self.render_connection_checkbox(
                                         "jump-kerberos",
                                         self.i18n.t("ssh.form.kerberos_preferred"),
@@ -2283,7 +2293,7 @@ impl ConnectionFormView {
                                     .gap(px(20.0))
                                     .pt(px(12.0))
                                     .border_t_1()
-                                    .border_color(rgb(theme.border))
+                                    .border_color(seam)
                                     .child(self.render_connection_checkbox(
                                         "jump-agent-forwarding",
                                         self.i18n.t("ssh.form.agent_forwarding"),
@@ -2481,10 +2491,21 @@ impl ConnectionFormView {
                 } else {
                     "proxy-chain-collapsed"
                 })
-                .rounded(px(self.tokens.radii.md))
+                .rounded(px(if self.tokens.is_modern_shell() {
+                    self.tokens.radii.lg.max(12.0)
+                } else {
+                    self.tokens.radii.md
+                }))
                 .border_1()
-                .border_color(rgb(theme.border))
+                .border_color(if self.tokens.is_modern_shell() {
+                    oxideterm_gpui_ui::control_border_color(&self.tokens)
+                } else {
+                    rgb(theme.border)
+                })
                 .bg(rgb(theme.bg_card))
+                .when(self.tokens.is_modern_shell(), |card| {
+                    card.shadow(oxideterm_gpui_ui::modern_pill_shadow(&self.tokens))
+                })
                 .px(px(12.0))
                 .py(px(10.0))
                 .cursor_pointer()
@@ -2940,9 +2961,20 @@ impl ConnectionFormView {
                     .min_w_0()
                     .when(!is_last, |card| card.mb(px(8.0)))
                     .border_1()
-                    .border_color(rgb(theme.border))
+                    .border_color(if self.tokens.is_modern_shell() {
+                        oxideterm_gpui_ui::control_border_color(&self.tokens)
+                    } else {
+                        rgb(theme.border)
+                    })
                     .bg(rgb(theme.bg_card))
-                    .rounded(px(self.tokens.radii.md))
+                    .rounded(px(if self.tokens.is_modern_shell() {
+                        self.tokens.radii.lg.max(12.0)
+                    } else {
+                        self.tokens.radii.md
+                    }))
+                    .when(self.tokens.is_modern_shell(), |card| {
+                        card.shadow(oxideterm_gpui_ui::modern_pill_shadow(&self.tokens))
+                    })
                     .px(px(12.0))
                     .py(px(9.0))
                     .flex()

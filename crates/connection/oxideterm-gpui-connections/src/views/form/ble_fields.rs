@@ -530,9 +530,17 @@ impl ConnectionFormView {
                         ))
                         .flex()
                         .flex_col()
-                        .rounded(px(self.tokens.radii.sm))
+                        .rounded(px(if self.tokens.is_modern_shell() {
+                            self.tokens.radii.lg.max(12.0)
+                        } else {
+                            self.tokens.radii.sm
+                        }))
                         .border_1()
-                        .border_color(rgb(theme.border))
+                        .border_color(if self.tokens.is_modern_shell() {
+                            oxideterm_gpui_ui::control_border_color(&self.tokens)
+                        } else {
+                            rgb(theme.border)
+                        })
                         .p(px(self.tokens.spacing.one))
                         .child(content),
                     move |bounds, _window, cx| {

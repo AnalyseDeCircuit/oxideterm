@@ -2289,14 +2289,30 @@ impl ConnectionFormView {
             ));
         }
 
+        let modern = self.tokens.is_modern_shell();
         div()
             .flex()
             .flex_col()
             .gap(px(8.0))
-            .rounded(px(self.tokens.radii.md))
+            .rounded(px(if modern {
+                self.tokens.radii.lg.max(14.0)
+            } else {
+                self.tokens.radii.md
+            }))
             .border_1()
-            .border_color(rgba((theme.border << 8) | 0x80))
-            .bg(rgba((theme.bg_card << 8) | 0x66))
+            .border_color(if modern {
+                oxideterm_gpui_ui::control_border_color(&self.tokens)
+            } else {
+                rgba((theme.border << 8) | 0x80)
+            })
+            .bg(if modern {
+                rgb(theme.bg_card)
+            } else {
+                rgba((theme.bg_card << 8) | 0x66)
+            })
+            .when(modern, |card| {
+                card.shadow(oxideterm_gpui_ui::modern_pill_shadow(&self.tokens))
+            })
             .p(px(12.0))
             .child(
                 div()

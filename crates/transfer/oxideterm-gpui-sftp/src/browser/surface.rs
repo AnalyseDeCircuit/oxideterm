@@ -103,7 +103,11 @@ impl SftpBrowserView {
                     .gap_1()
                     .p_2()
                     .border_b_1()
-                    .border_color(rgb(theme.border))
+                    .border_color(if self.tokens.is_modern_shell() {
+                        oxideterm_gpui_ui::hairline_divider_color(&self.tokens, false)
+                    } else {
+                        rgb(theme.border)
+                    })
                     .child(
                         div()
                             .flex()
@@ -631,29 +635,49 @@ impl SftpBrowserView {
             SftpTransferDirection::Download
         };
 
-        div()
+        let modern = self.tokens.is_modern_shell();
+        let pane_radius = if modern {
+            self.tokens.radii.lg.max(14.0)
+        } else {
+            self.tokens.radii.sm
+        };
+        let pane_border = if drag_over {
+            drag_border
+        } else if active {
+            if modern {
+                rgba((theme.border_strong << 8) | if theme.is_light() { 0xb8 } else { 0x99 })
+            } else {
+                rgba((theme.accent << 8) | SFTP_ACTIVE_BORDER_ALPHA)
+            }
+        } else if modern {
+            oxideterm_gpui_ui::control_border_color(&self.tokens)
+        } else {
+            oxideterm_gpui_ui::chrome_seam_color(&self.tokens, has_background)
+        };
+        let pane_box = div()
             .flex_1()
             .min_w(px(0.0))
             .h_full()
             .flex()
             .flex_col()
-            .rounded(px(self.tokens.radii.sm))
+            .rounded(px(pane_radius))
             .overflow_hidden()
+            .when(modern, |el| el.clip_rounded())
             .border_1()
-            .border_color(if drag_over {
-                drag_border
-            } else if active {
-                rgba((theme.accent << 8) | SFTP_ACTIVE_BORDER_ALPHA)
-            } else {
-                oxideterm_gpui_ui::chrome_seam_color(&self.tokens, has_background)
-            })
+            .border_color(pane_border)
             .bg(if drag_over {
                 drag_bg
             } else if has_background {
                 rgba(0x00000000)
+            } else if modern && theme.is_light() {
+                rgb(theme.bg_card)
             } else {
                 rgb(theme.bg)
             })
+            .when(modern && !has_background, |el| {
+                el.shadow(oxideterm_gpui_ui::surface::modern_pill_shadow(&self.tokens))
+            });
+        pane_box
             .drag_over::<gpui::ExternalPaths>(move |style, _paths, _window, _cx| {
                 style.bg(drag_bg).border_color(drag_border)
             })

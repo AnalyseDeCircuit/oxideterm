@@ -1,10 +1,11 @@
 use gpui::Window;
 use gpui::prelude::*;
+use oxideterm_gpui_ui::scroll::ScrollableElement;
 
 use super::helpers::{
     ForwardButtonVariant, forward_type_label, forwards_palette_alpha, forwards_theme_border,
     forwards_theme_border_half, forwards_theme_panel_bg, forwards_theme_sunken_bg,
-    forwards_theme_with_alpha, forwards_transparent,
+    forwards_theme_with_alpha,
 };
 use super::{
     AnyElement, ConfirmDialogVariant, ConfirmDialogView, Context, FORWARDS_TW_ALPHA_30,
@@ -33,15 +34,29 @@ impl ForwardsView {
                 forwarding_view.pending,
             )
         };
+        let modern = self.tokens.is_modern_shell();
         let form = div()
             .relative()
-            .rounded(px(self.tokens.radii.xs))
+            .rounded(px(if modern {
+                self.tokens.radii.lg.max(14.0)
+            } else {
+                self.tokens.radii.xs
+            }))
+            .when(modern, |form| form.clip_rounded())
             .border_1()
-            .border_color(forwards_theme_border(theme.border, has_background))
-            .bg(forwards_theme_with_alpha(
-                theme.bg_panel,
-                FORWARDS_TW_ALPHA_30,
-            ))
+            .border_color(if modern {
+                oxideterm_gpui_ui::control_border_color(&self.tokens)
+            } else {
+                forwards_theme_border(theme.border, has_background)
+            })
+            .bg(if modern && !has_background {
+                rgb(theme.bg_card)
+            } else {
+                forwards_theme_with_alpha(theme.bg_panel, FORWARDS_TW_ALPHA_30)
+            })
+            .when(modern && !has_background, |form| {
+                form.shadow(oxideterm_gpui_ui::modern_pill_shadow(&self.tokens))
+            })
             .p_4()
             .flex()
             .flex_col()
@@ -173,6 +188,7 @@ impl ForwardsView {
             return div().into_any_element();
         };
 
+        let modern = self.tokens.is_modern_shell();
         div()
             .absolute()
             .top_0()
@@ -186,102 +202,128 @@ impl ForwardsView {
             .child(oxideterm_gpui_ui::motion::form_transition(
                 &self.tokens,
                 "forward-edit-form-enter",
-                div().child(
-                    div()
-                        .id("forward-edit-scroll")
-                        .debug_selector(|| "forward-edit-scroll".into())
-                        .w(px(
-                            (f32::from(window.viewport_size().width) - 32.0).clamp(0.0, 560.0)
-                        ))
-                        .max_h(px(
-                            (f32::from(window.viewport_size().height) - 32.0).max(0.0)
-                        ))
-                        .overflow_y_scroll()
-                        .rounded(px(self.tokens.radii.lg))
-                        .border_1()
-                        .border_color(forwards_theme_border(theme.border, has_background))
-                        .bg(forwards_theme_panel_bg(theme.bg_panel, has_background))
-                        .p(px(24.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(16.0))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .child(
-                                    div()
-                                        .text_size(px(self.tokens.metrics.ui_text_sm))
-                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                        .text_color(rgb(theme.text))
-                                        .child(self.render_forward_ui_text(
-                                            self.i18n.t("forwards.form.edit_title"),
-                                        )),
-                                )
-                                .child(self.render_forward_icon_button(
-                                    "forward-edit-close",
-                                    LucideIcon::X,
-                                    theme.text_muted,
-                                    self.i18n.t("sftp.preview.close"),
-                                    None,
-                                    has_background,
-                                    |this, _event, _window, cx| {
-                                        this.begin_forward_edit_form_exit(cx);
-                                        cx.stop_propagation();
-                                    },
-                                    cx,
-                                )),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.0))
-                                .text_size(px(self.tokens.metrics.ui_text_xs))
-                                .text_color(rgb(theme.text_muted))
-                                .child(format!("{}:", self.i18n.t("forwards.form.type")))
-                                .child(forward_type_label(editing.clone(), &self.i18n))
-                                .child("|")
-                                .child("ID:")
-                                .child(div().font_family(self.forward_mono_font()).child(format!(
-                                    "{}...",
-                                    editing.id.chars().take(8).collect::<String>()
-                                ))),
-                        )
-                        .child(self.render_forward_address_form(true, has_background, cx))
-                        .when_some(error.as_ref(), |modal, error| {
-                            modal.child(self.render_forwards_error(error))
-                        })
-                        .child(
-                            div()
-                                .flex()
-                                .justify_end()
-                                .gap(px(8.0))
-                                .child(self.render_forward_button(
-                                    self.i18n.t("forwards.form.cancel"),
-                                    None,
-                                    ForwardButtonVariant::Ghost,
-                                    true,
-                                    has_background,
-                                    cx.listener(|this, _event, _window, cx| {
-                                        this.begin_forward_edit_form_exit(cx);
-                                        cx.stop_propagation();
-                                    }),
-                                ))
-                                .child(self.render_forward_button(
-                                    self.i18n.t("forwards.form.save_changes"),
-                                    None,
-                                    ForwardButtonVariant::Primary,
-                                    !pending,
-                                    has_background,
-                                    cx.listener(move |this, _event, _window, cx| {
-                                        this.submit_forward_edit(tab_id, node_id.clone(), cx);
-                                        cx.stop_propagation();
-                                    }),
-                                )),
-                        ),
-                ),
+                div()
+                    .w(px(
+                        (f32::from(window.viewport_size().width) - 32.0).clamp(0.0, 560.0)
+                    ))
+                    .max_h(px(
+                        (f32::from(window.viewport_size().height) - 32.0).max(0.0)
+                    ))
+                    .overflow_hidden()
+                    .rounded(px(if modern {
+                        self.tokens.radii.lg.max(16.0)
+                    } else {
+                        self.tokens.radii.lg
+                    }))
+                    .when(modern, |modal| modal.clip_rounded())
+                    .border_1()
+                    .border_color(if modern {
+                        oxideterm_gpui_ui::modern_popover_border_color(&self.tokens)
+                    } else {
+                        forwards_theme_border(theme.border, has_background)
+                    })
+                    .bg(if modern {
+                        rgb(theme.bg_elevated)
+                    } else {
+                        forwards_theme_panel_bg(theme.bg_panel, has_background)
+                    })
+                    .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
+                        &self.tokens,
+                    ))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .w_full()
+                            .max_h(px(
+                                (f32::from(window.viewport_size().height) - 34.0).max(0.0)
+                            ))
+                            .p(px(24.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(16.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_size(px(self.tokens.metrics.ui_text_sm))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(theme.text_heading))
+                                            .child(self.render_forward_ui_text(
+                                                self.i18n.t("forwards.form.edit_title"),
+                                            )),
+                                    )
+                                    .child(self.render_forward_icon_button(
+                                        "forward-edit-close",
+                                        LucideIcon::X,
+                                        theme.text_muted,
+                                        self.i18n.t("sftp.preview.close"),
+                                        None,
+                                        has_background,
+                                        |this, _event, _window, cx| {
+                                            this.begin_forward_edit_form_exit(cx);
+                                            cx.stop_propagation();
+                                        },
+                                        cx,
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                                    .text_color(rgb(theme.text_muted))
+                                    .child(format!("{}:", self.i18n.t("forwards.form.type")))
+                                    .child(forward_type_label(editing.clone(), &self.i18n))
+                                    .child("|")
+                                    .child("ID:")
+                                    .child(div().font_family(self.forward_mono_font()).child(
+                                        format!(
+                                            "{}...",
+                                            editing.id.chars().take(8).collect::<String>()
+                                        ),
+                                    )),
+                            )
+                            .child(self.render_forward_address_form(true, has_background, cx))
+                            .when_some(error.as_ref(), |modal, error| {
+                                modal.child(self.render_forwards_error(error))
+                            })
+                            .child(
+                                div()
+                                    .flex()
+                                    .justify_end()
+                                    .gap(px(8.0))
+                                    .child(self.render_forward_button(
+                                        self.i18n.t("forwards.form.cancel"),
+                                        None,
+                                        ForwardButtonVariant::Ghost,
+                                        true,
+                                        has_background,
+                                        cx.listener(|this, _event, _window, cx| {
+                                            this.begin_forward_edit_form_exit(cx);
+                                            cx.stop_propagation();
+                                        }),
+                                    ))
+                                    .child(self.render_forward_button(
+                                        self.i18n.t("forwards.form.save_changes"),
+                                        None,
+                                        ForwardButtonVariant::Primary,
+                                        !pending,
+                                        has_background,
+                                        cx.listener(move |this, _event, _window, cx| {
+                                            this.submit_forward_edit(tab_id, node_id.clone(), cx);
+                                            cx.stop_propagation();
+                                        }),
+                                    )),
+                            )
+                            .overflow_y_scrollbar()
+                            .id("forward-edit-scroll")
+                            .debug_selector(|| "forward-edit-scroll".into())
+                            .stop_scroll_propagation(),
+                    ),
                 form_visible,
             ))
             .when(!form_visible, |backdrop| {
@@ -414,7 +456,7 @@ impl ForwardsView {
         &self,
         forward_type: ForwardType,
         label_key: &'static str,
-        has_background: bool,
+        _has_background: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
@@ -427,23 +469,11 @@ impl ForwardsView {
             .cursor_pointer()
             .text_size(px(self.tokens.metrics.ui_text_sm))
             .text_color(rgb(theme.text))
-            .child(
-                div()
-                    .size(px(14.0))
-                    .rounded_full()
-                    .border_1()
-                    .border_color(if selected {
-                        rgb(theme.accent)
-                    } else {
-                        forwards_theme_border(theme.border, has_background)
-                    })
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .when(selected, |radio| {
-                        radio.child(div().size(px(8.0)).rounded_full().bg(rgb(theme.accent)))
-                    }),
-            )
+            .child(oxideterm_gpui_ui::radio_group::radio_group_item(
+                &self.tokens,
+                selected,
+                false,
+            ))
             .child(self.render_forward_ui_text(label))
             .on_mouse_down(
                 MouseButton::Left,
@@ -460,55 +490,29 @@ impl ForwardsView {
 
     fn render_forward_skip_health_check(
         &self,
-        has_background: bool,
+        _has_background: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = self.tokens.ui;
         let checked = self.state.read(cx).view.skip_health_check;
         div()
-            .flex()
-            .items_center()
-            .gap(px(8.0))
             .px_2()
-            .cursor_pointer()
-            .text_size(px(self.tokens.metrics.ui_text_xs))
-            .text_color(rgb(theme.text_muted))
             .child(
-                div()
-                    .size(px(14.0))
-                    .rounded(px(self.tokens.radii.xs))
-                    .border_1()
-                    .border_color(if checked {
-                        rgb(theme.accent)
-                    } else {
-                        forwards_theme_border(theme.border, has_background)
-                    })
-                    .bg(if checked {
-                        rgb(theme.accent)
-                    } else {
-                        forwards_transparent()
-                    })
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .when(checked, |checkbox| {
-                        checkbox.child(Self::render_lucide_icon(
-                            LucideIcon::Check,
-                            11.0,
-                            rgb(theme.accent_text),
-                        ))
+                oxideterm_gpui_ui::checkbox::checkbox(
+                    &self.tokens,
+                    "forward-skip-health-check",
+                    self.i18n.t("forwards.form.skip_check"),
+                    checked,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _event, _window, cx| {
+                        this.state.update(cx, |forwarding, _cx| {
+                            forwarding.toggle_skip_health_check();
+                        });
+                        cx.notify();
+                        cx.stop_propagation();
                     }),
-            )
-            .child(self.render_forward_ui_text(self.i18n.t("forwards.form.skip_check")))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _event, _window, cx| {
-                    this.state.update(cx, |forwarding, _cx| {
-                        forwarding.toggle_skip_health_check();
-                    });
-                    cx.notify();
-                    cx.stop_propagation();
-                }),
+                ),
             )
             .into_any_element()
     }
@@ -531,16 +535,29 @@ impl ForwardsView {
             forwarding_view.forward_type
         };
 
+        let modern = self.tokens.is_modern_shell();
         div()
             .flex()
             .flex_wrap()
             .items_start()
             .gap(px(16.0))
             .p_4()
-            .rounded(px(self.tokens.radii.xs))
+            .rounded(px(if modern {
+                self.tokens.radii.lg.max(12.0)
+            } else {
+                self.tokens.radii.xs
+            }))
             .border_1()
-            .border_color(forwards_theme_border_half(theme.border, has_background))
-            .bg(forwards_theme_sunken_bg(theme.bg_sunken, has_background))
+            .border_color(if modern {
+                oxideterm_gpui_ui::control_border_color(&self.tokens)
+            } else {
+                forwards_theme_border_half(theme.border, has_background)
+            })
+            .bg(if modern {
+                oxideterm_gpui_ui::control_field_fill_color(&self.tokens)
+            } else {
+                forwards_theme_sunken_bg(theme.bg_sunken, has_background)
+            })
             .child(self.render_forward_address_side(
                 if forward_type == ForwardType::Remote {
                     self.i18n.t("forwards.form.remote_server")

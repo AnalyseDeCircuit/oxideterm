@@ -169,6 +169,7 @@ impl FileManagerView {
             )
         };
         let bookmarked = self.is_file_manager_path_bookmarked(&current_path, cx);
+        let modern = self.tokens.is_modern_shell();
         div()
             .h(px(FILE_MANAGER_TOOLBAR_HEIGHT))
             .flex()
@@ -177,12 +178,16 @@ impl FileManagerView {
             .gap(px(8.0))
             .p(px(8.0))
             .border_b_1()
-            .border_color(file_manager_border(theme.border, has_background))
-            .bg(file_manager_panel_bg(
-                theme.bg_panel,
-                has_background,
-                FILE_MANAGER_PANEL_80_ALPHA,
-            ))
+            .border_color(if modern {
+                oxideterm_gpui_ui::hairline_divider_color(&self.tokens, has_background)
+            } else {
+                file_manager_border(theme.border, has_background)
+            })
+            .bg(if modern && !has_background {
+                rgb(theme.bg)
+            } else {
+                file_manager_panel_bg(theme.bg_panel, has_background, FILE_MANAGER_PANEL_80_ALPHA)
+            })
             .when(!bookmarks_visible, |toolbar| {
                 // Once the favorites rail is fully hidden, its restore action belongs
                 // to the persistent file-manager toolbar instead of an empty rail.
@@ -427,13 +432,22 @@ impl FileManagerView {
                 None => label,
             }
         });
+        let modern = self.tokens.is_modern_shell();
         div()
             .h(px(24.0))
             .flex_none()
             .px(px(8.0))
             .border_t_1()
-            .border_color(file_manager_border(theme.border, has_background))
-            .bg(file_manager_panel_bg(theme.bg_panel, has_background, 0xff))
+            .border_color(if modern {
+                oxideterm_gpui_ui::hairline_divider_color(&self.tokens, has_background)
+            } else {
+                file_manager_border(theme.border, has_background)
+            })
+            .bg(if modern && !has_background {
+                rgb(theme.bg)
+            } else {
+                file_manager_panel_bg(theme.bg_panel, has_background, 0xff)
+            })
             .flex()
             .items_center()
             .justify_between()
@@ -455,6 +469,7 @@ impl FileManagerView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
         div()
             .h(px(FILE_MANAGER_HEADER_HEIGHT))
             .flex()
@@ -463,8 +478,16 @@ impl FileManagerView {
             .gap(px(FILE_MANAGER_HEADER_GAP))
             .p(px(8.0))
             .border_b_1()
-            .border_color(file_manager_border(theme.border, has_background))
-            .bg(file_manager_panel_bg(theme.bg_panel, has_background, 0xff))
+            .border_color(if modern {
+                oxideterm_gpui_ui::hairline_divider_color(&self.tokens, has_background)
+            } else {
+                file_manager_border(theme.border, has_background)
+            })
+            .bg(if modern && !has_background {
+                rgb(theme.bg)
+            } else {
+                file_manager_panel_bg(theme.bg_panel, has_background, 0xff)
+            })
             .child(
                 div()
                     .min_w(px(FILE_MANAGER_HEADER_TITLE_MIN_WIDTH))

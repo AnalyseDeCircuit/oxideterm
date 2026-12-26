@@ -482,17 +482,18 @@ impl KnowledgeWorkspaceView {
             },
             cx,
         );
-        entity_list_row(
+        let modern = self.tokens.is_modern_shell();
+        let row = entity_list_row(
             &self.tokens,
             EntityListRowOptions::new()
                 .active(selected)
                 .has_background_image(self.has_background)
                 .compact()
-                .hover_background(color_for_background(
-                    self.tokens.ui.bg_hover,
-                    self.has_background,
-                    0x66,
-                )),
+                .hover_background(if modern {
+                    oxideterm_gpui_ui::control_soft_hover_color(&self.tokens)
+                } else {
+                    color_for_background(self.tokens.ui.bg_hover, self.has_background, 0x66)
+                }),
             Some(
                 oxideterm_gpui_ui::file_icons::file_icon(&format!("note.{}", note_menu.format))
                     .render(14.0, &self.tokens),
@@ -512,12 +513,33 @@ impl KnowledgeWorkspaceView {
         .min_h(px(KNOWLEDGE_WORKSPACE_SECTION_ESTIMATED_HEIGHT))
         .py_0()
         .px(px(self.tokens.spacing.two))
-        .rounded_none()
-        .border_0()
-        .bg(if selected {
-            rgba((self.tokens.ui.accent << 8) | 0x33)
-        } else {
-            rgba(0)
+        .when(!modern, |row| {
+            row.rounded_none().border_0().bg(if selected {
+                rgba((self.tokens.ui.accent << 8) | 0x33)
+            } else {
+                rgba(0)
+            })
+        })
+        .when(modern, |row| {
+            row.rounded(px(self.tokens.radii.md.max(8.0)))
+                .border_1()
+                .border_color(if selected {
+                    oxideterm_gpui_ui::control_border_color(&self.tokens)
+                } else {
+                    rgba(0)
+                })
+                .bg(if selected {
+                    if self.tokens.ui.is_light() {
+                        rgb(self.tokens.ui.bg_card)
+                    } else {
+                        rgb(self.tokens.ui.bg_elevated)
+                    }
+                } else {
+                    rgba(0)
+                })
+                .when(selected && !self.has_background, |row| {
+                    row.shadow(oxideterm_gpui_ui::modern_pill_shadow(&self.tokens))
+                })
         })
         .opacity(if self.knowledge_note_is_cut(&id, cx) {
             0.5
@@ -538,8 +560,12 @@ impl KnowledgeWorkspaceView {
                 this.select_knowledge_document(id.clone(), cx);
                 cx.stop_propagation();
             }),
-        )
-        .into_any_element()
+        );
+        if modern {
+            div().w_full().px(px(6.0)).child(row).into_any_element()
+        } else {
+            row.into_any_element()
+        }
     }
 
     fn knowledge_empty_row(&self, icon: LucideIcon, label: String, _: &App) -> AnyElement {
@@ -1159,7 +1185,11 @@ impl KnowledgeWorkspaceView {
                 .when(narrow_layout, |navigator| {
                     navigator
                         .border_r_1()
-                        .border_color(rgb(self.tokens.ui.border))
+                        .border_color(if self.tokens.is_modern_shell() {
+                            oxideterm_gpui_ui::chrome_seam_color(&self.tokens, has_background_image)
+                        } else {
+                            rgb(self.tokens.ui.border)
+                        })
                 })
                 // The enclosing `tab_canvas_surface` owns the uniform base tint when
                 // a background is active; keeping the navigator rail transparent

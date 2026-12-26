@@ -17,17 +17,18 @@ impl FileManagerView {
                 file_manager.drives.clone(),
             )
         };
+        let modern = self.tokens.is_modern_shell();
         let mut panel = div()
             .relative()
             .h_full()
             .flex_none()
             .flex()
             .flex_col()
-            .bg(file_manager_panel_bg(
-                theme.bg_card,
-                has_background,
-                FILE_MANAGER_PANEL_80_ALPHA,
-            ))
+            .bg(if modern && !has_background {
+                rgb(theme.bg_secondary)
+            } else {
+                file_manager_panel_bg(theme.bg_card, has_background, FILE_MANAGER_PANEL_80_ALPHA)
+            })
             .overflow_hidden();
 
         if !expanded {
@@ -142,10 +143,15 @@ impl FileManagerView {
             );
         }
         let label = self.i18n.t("fileManager.resizeFavorites");
+        let resize_line = if modern {
+            oxideterm_gpui_ui::hairline_divider_color(&self.tokens, has_background)
+        } else {
+            file_manager_border(theme.border, has_background)
+        };
         panel = panel.child(
             oxideterm_gpui_ui::separator::sidebar_resize_hotzone_chrome(
                 "file-manager-bookmarks-resize",
-                file_manager_border(theme.border, has_background),
+                resize_line,
                 true,
             )
             .debug_selector(|| "file-manager-bookmarks-resize".into())
@@ -249,9 +255,15 @@ impl FileManagerView {
         item_geometry: FileManagerSidebarItemGeometry,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let modern = self.tokens.is_modern_shell();
         let theme = self.tokens.ui;
         let active = path == self.file_manager.read(cx).path;
         let selection_surface = self.render_file_manager_sidebar_selection(active, item_geometry);
+        let row_hover = if modern {
+            oxideterm_gpui_ui::control_soft_hover_color(&self.tokens)
+        } else {
+            file_manager_hover_bg(theme.bg_hover, has_background)
+        };
         div()
             .h(px(FILE_MANAGER_SIDEBAR_ROW_HEIGHT))
             .mx(px(8.0))
@@ -260,24 +272,38 @@ impl FileManagerView {
             .flex()
             .items_center()
             .gap(px(8.0))
-            .rounded(px(self.tokens.radii.sm))
+            .rounded(px(if modern {
+                self.tokens.radii.md.max(8.0)
+            } else {
+                self.tokens.radii.sm
+            }))
             .bg(rgba(theme.bg << 8))
-            .hover(move |row| row.bg(file_manager_hover_bg(theme.bg_hover, has_background)))
+            .when(!active || !modern, |row| {
+                row.hover(move |row| row.bg(row_hover))
+            })
             .cursor_pointer()
             .when_some(selection_surface, |row, surface| row.child(surface))
-            .child(Self::render_lucide_icon(
+            .child(div().relative().flex_none().child(Self::render_lucide_icon(
                 icon,
                 FILE_MANAGER_ICON_MD,
                 rgb(icon_color),
-            ))
+            )))
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_w(px(0.0))
                     .truncate()
                     .text_size(px(FILE_MANAGER_TEXT_SM))
+                    .when(modern && active, |label| {
+                        label.font_weight(gpui::FontWeight::MEDIUM)
+                    })
                     .text_color(if active {
-                        rgb(theme.accent)
+                        rgb(if modern {
+                            theme.text_heading
+                        } else {
+                            theme.accent
+                        })
                     } else {
                         rgb(theme.text)
                     })
@@ -474,11 +500,28 @@ impl FileManagerView {
     ) -> Option<AnyElement> {
         active.then(|| {
             let theme = self.tokens.ui;
-            let surface = div()
-                .absolute()
-                .inset_0()
-                .rounded(px(self.tokens.radii.sm))
-                .bg(rgba((theme.accent << 8) | FILE_MANAGER_SELECTED_BG_ALPHA));
+            let modern = self.tokens.is_modern_shell();
+            let surface = if modern {
+                let bg = if theme.is_light() {
+                    rgb(theme.bg_card)
+                } else {
+                    rgb(theme.bg_elevated)
+                };
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(self.tokens.radii.md.max(8.0)))
+                    .border_1()
+                    .border_color(oxideterm_gpui_ui::control_border_color(&self.tokens))
+                    .bg(bg)
+                    .shadow(oxideterm_gpui_ui::surface::modern_pill_shadow(&self.tokens))
+            } else {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(self.tokens.radii.sm))
+                    .bg(rgba((theme.accent << 8) | FILE_MANAGER_SELECTED_BG_ALPHA))
+            };
             self.render_vertical_selection_surface(
                 FILE_MANAGER_NAVIGATION_ID,
                 item_geometry.transition_index,

@@ -278,11 +278,20 @@ impl TerminalTriggerPage<'_> {
             .iter()
             .map(|trigger| self.terminal_trigger_rule_row(trigger, cx))
             .collect::<Vec<_>>();
+        let modern = self.tokens.is_modern_shell();
         div()
             .w_full()
-            .rounded(px(self.tokens.radii.md))
+            .rounded(px(if modern {
+                self.tokens.radii.lg.max(12.0)
+            } else {
+                self.tokens.radii.md
+            }))
             .border_1()
-            .border_color(rgb(self.tokens.ui.border))
+            .border_color(if modern {
+                oxideterm_gpui_ui::control_border_color(&self.tokens)
+            } else {
+                rgb(self.tokens.ui.border)
+            })
             .bg(self.settings_panel_background(self.tokens.ui.bg_panel))
             .px(px(12.0))
             .py(px(10.0))

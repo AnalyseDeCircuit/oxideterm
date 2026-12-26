@@ -782,12 +782,16 @@ impl DesktopChrome<'_> {
                 REMOTE_DESKTOP_BG_ACTIVE_PANEL_ALPHA,
             ))
             .border_t_1()
-            .border_color(color_for_background_or_alpha(
-                theme.border,
-                self.has_background,
-                REMOTE_DESKTOP_BG_ACTIVE_BORDER_ALPHA,
-                0x80,
-            ))
+            .border_color(if self.tokens.is_modern_shell() {
+                oxideterm_gpui_ui::hairline_divider_color(&self.tokens, self.has_background)
+            } else {
+                color_for_background_or_alpha(
+                    theme.border,
+                    self.has_background,
+                    REMOTE_DESKTOP_BG_ACTIVE_BORDER_ALPHA,
+                    0x80,
+                )
+            })
             .child(remote_desktop_protocol_chip(self.tokens, snapshot.protocol))
             .when(snapshot.read_only, |footer| {
                 footer.child(remote_desktop_view_only_chip(
@@ -813,7 +817,11 @@ impl DesktopChrome<'_> {
                         .flex_none()
                         .flex()
                         .items_center()
-                        .rounded(px(self.tokens.radii.sm))
+                        .rounded(px(if self.tokens.is_modern_shell() {
+                            999.0
+                        } else {
+                            self.tokens.radii.sm
+                        }))
                         .bg(rgba((theme.accent << 8) | 0x1a))
                         .text_size(px(self.tokens.metrics.ui_text_xs))
                         .text_color(rgb(theme.accent))

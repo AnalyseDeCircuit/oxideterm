@@ -63,11 +63,20 @@ impl IdeSurface {
     fn render_tabs(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let tabs = self.workspace.tabs().to_vec();
         let active_tab = self.workspace.active_tab();
-        let seam = oxideterm_gpui_ui::chrome_seam_color(
-            &self.tokens,
-            self.runtime_settings.background_active,
-        );
-        let mut scroll_viewport = tab_scroll_viewport(&self.tab_scroll_handle);
+        let modern = self.tokens.is_modern_shell();
+        let seam = if modern {
+            oxideterm_gpui_ui::hairline_divider_color(
+                &self.tokens,
+                self.runtime_settings.background_active,
+            )
+        } else {
+            oxideterm_gpui_ui::chrome_seam_color(
+                &self.tokens,
+                self.runtime_settings.background_active,
+            )
+        };
+        let mut scroll_viewport = tab_scroll_viewport(&self.tab_scroll_handle)
+            .when(modern, |vp| vp.px(px(6.0)).gap(px(4.0)));
 
         let tab_count = tabs.len();
         let next_is_active: Vec<bool> = tabs
@@ -90,6 +99,19 @@ impl IdeSurface {
                 .is_some_and(|drag| drag.activated && drag.tab_id == tab_id);
             let file_icon = file_icons::file_icon(&tab.title);
             let a11y_view = cx.entity().clone();
+            let modern_active_bg = if self.tokens.ui.is_light() {
+                rgb(self.tokens.ui.bg_card)
+            } else {
+                rgb(self.tokens.ui.bg_elevated)
+            };
+            let modern_active_border = rgba(
+                (self.tokens.ui.border_strong << 8)
+                    | if self.tokens.ui.is_light() {
+                        0x88
+                    } else {
+                        0x78
+                    },
+            );
             scroll_viewport = scroll_viewport.child(
                 oxideterm_gpui_ui::tab_a11y(
                     div().id(gpui::SharedString::from(format!("ide-tab-{}", tab_id.0))),
@@ -104,7 +126,33 @@ impl IdeSurface {
                         this.activate_tab(tab_id, cx);
                     });
                 })
-                .h_full()
+                .when(modern, |tab| {
+                    tab.h(px((IDE_WORKSPACE_HEADER_HEIGHT - 8.0).max(24.0)))
+                        .rounded(px(8.0))
+                        .when(active, |tab| {
+                            tab.border_1().border_color(modern_active_border).shadow(
+                                oxideterm_gpui_ui::surface::modern_pill_shadow(&self.tokens),
+                            )
+                        })
+                })
+                .when(!modern, |tab| {
+                    tab.h_full()
+                        .when(active && tab_index > 0, |tab| {
+                            tab.border_l_1().border_color(seam)
+                        })
+                        .when(active, |tab| tab.border_r_1().border_color(seam))
+                        .when(!active && !next_tab_active, |tab| {
+                            tab.child(
+                                div()
+                                    .absolute()
+                                    .right_0()
+                                    .top(px((IDE_WORKSPACE_HEADER_HEIGHT - 14.0).max(4.0) / 2.0))
+                                    .h(px(14.0))
+                                    .w(px(1.0))
+                                    .bg(seam),
+                            )
+                        })
+                })
                 .flex_none()
                 .px(px(IDE_TAB_PADDING_X))
                 .py(px(IDE_TAB_PADDING_Y))
@@ -112,24 +160,13 @@ impl IdeSurface {
                 .items_center()
                 .gap_1()
                 .text_size(px(self.tokens.metrics.ui_text_xs))
-                .when(active && tab_index > 0, |tab| {
-                    tab.border_l_1().border_color(seam)
-                })
-                .when(active, |tab| tab.border_r_1().border_color(seam))
-                .when(!active && !next_tab_active, |tab| {
-                    tab.child(
-                        div()
-                            .absolute()
-                            .right_0()
-                            .top(px((IDE_WORKSPACE_HEADER_HEIGHT - 14.0).max(4.0) / 2.0))
-                            .h(px(14.0))
-                            .w(px(1.0))
-                            .bg(seam),
-                    )
-                })
                 .relative()
                 .bg(if active {
-                    self.ide_bg(self.tokens.ui.bg, 0xff)
+                    if modern {
+                        modern_active_bg
+                    } else {
+                        self.ide_bg(self.tokens.ui.bg, 0xff)
+                    }
                 } else {
                     rgba(0x00000000)
                 })
@@ -251,7 +288,7 @@ impl IdeSurface {
                         )
                         .into_any_element()
                 })
-                .when(active, |this| {
+                .when(active && !modern, |this| {
                     this.child(
                         div()
                             .absolute()

@@ -279,13 +279,32 @@ impl<S: ThemeEditorOwner> ThemeEditorBody<'_, S> {
         let save_disabled = editor.name.trim().is_empty();
         let form_visible = editor_phase == oxideterm_gpui_ui::motion::ExitPhase::Visible;
 
+        let modern = self.tokens.is_modern_shell();
+        let shell_radius = if modern {
+            self.tokens.radii.lg.max(16.0)
+        } else {
+            self.tokens.radii.md
+        };
+        let seam = if modern {
+            oxideterm_gpui_ui::hairline_divider_color(&self.tokens, false)
+        } else {
+            rgb(self.tokens.ui.border)
+        };
         let dialog = div()
             .w(px(THEME_EDITOR_MODAL_WIDTH))
             .max_h(px(THEME_EDITOR_MODAL_MAX_HEIGHT))
-            .rounded(px(self.tokens.radii.md))
+            .rounded(px(shell_radius))
+            .when(modern, |dialog| dialog.clip_rounded())
             .overflow_hidden()
             .border_1()
-            .border_color(rgb(self.tokens.ui.border))
+            .border_color(if modern {
+                oxideterm_gpui_ui::modern_popover_border_color(&self.tokens)
+            } else {
+                rgb(self.tokens.ui.border)
+            })
+            .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
+                &self.tokens,
+            ))
             // Header/footer/body each paint to the rounded shell edge. Keeping
             // the shell itself background-free avoids a second corner color
             // when GPUI clips overflow with a rectangular mask.
@@ -298,10 +317,10 @@ impl<S: ThemeEditorOwner> ThemeEditorBody<'_, S> {
                     .px(px(THEME_EDITOR_HEADER_PADDING_X))
                     .py(px(THEME_EDITOR_HEADER_PADDING_Y))
                     .border_b_1()
-                    .border_color(rgb(self.tokens.ui.border))
+                    .border_color(seam)
                     // Tauri's DialogContent clips this painted header through
                     // the modal radius; mirror that edge ownership in GPUI.
-                    .rounded_t(px(rounded_shell_child_radius(self.tokens.radii.md)))
+                    .rounded_t(px(rounded_shell_child_radius(shell_radius)))
                     .bg(rgb(self.tokens.ui.bg_panel))
                     .flex()
                     .flex_col()
@@ -349,10 +368,10 @@ impl<S: ThemeEditorOwner> ThemeEditorBody<'_, S> {
                     .px(px(THEME_EDITOR_HEADER_PADDING_X))
                     .py(px(THEME_EDITOR_HEADER_PADDING_Y))
                     .border_t_1()
-                    .border_color(rgb(self.tokens.ui.border))
+                    .border_color(seam)
                     // The footer background sits on the shell edge, so it must
                     // own the bottom corners instead of relying on rectangular clipping.
-                    .rounded_b(px(rounded_shell_child_radius(self.tokens.radii.md)))
+                    .rounded_b(px(rounded_shell_child_radius(shell_radius)))
                     .flex()
                     .flex_row()
                     .items_center()

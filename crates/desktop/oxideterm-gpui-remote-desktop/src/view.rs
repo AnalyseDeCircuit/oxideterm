@@ -242,6 +242,9 @@ fn corrupted_frame_body(
         .size_full()
         .min_w(px(0.0))
         .min_h(px(0.0))
+        .when(tokens.is_modern_shell(), |el| {
+            el.rounded(px(tokens.radii.lg.max(12.0)))
+        })
         .border_1()
         .border_color(rgba((tokens.ui.error << 8) | FRAME_BORDER_ALPHA))
         .bg(rgba((tokens.ui.bg_sunken << 8) | FRAME_BG_ALPHA))

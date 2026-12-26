@@ -18,8 +18,17 @@ fn render_tree_row_virtual(
         file_icons::file_icon(&entry.name)
     }
     .with_symlink(matches!(entry.kind, FileKind::Symlink));
+    let modern = tokens.is_modern_shell();
     let row_bg = if selected {
-        rgba((tokens.ui.accent << 8) | IDE_TREE_SELECTED_ALPHA)
+        if modern {
+            if tokens.ui.is_light() {
+                rgb(tokens.ui.bg_card)
+            } else {
+                rgb(tokens.ui.bg_elevated)
+            }
+        } else {
+            rgba((tokens.ui.accent << 8) | IDE_TREE_SELECTED_ALPHA)
+        }
     } else {
         rgba(0x00000000)
     };
@@ -30,15 +39,28 @@ fn render_tree_row_virtual(
     div()
         .h(px(IDE_ROW_HEIGHT))
         .w_full()
-        .px_1()
+        .when(modern, |row| row.px(px(6.0)))
+        .when(!modern, |row| row.px_1())
         .flex()
         .items_center()
         .gap_1()
         .cursor_pointer()
+        .when(modern, |row| {
+            row.rounded(px(8.0)).when(selected, |row| {
+                row.border_1()
+                    .border_color(oxideterm_gpui_ui::control_border_color(tokens))
+                    .shadow(oxideterm_gpui_ui::surface::modern_pill_shadow(tokens))
+            })
+        })
         .bg(row_bg)
         .text_size(px(tokens.metrics.ui_text_xs))
         .when(!selected, |row| {
-            row.hover(|style| style.bg(rgba((tokens.ui.bg_hover << 8) | IDE_HOVER_ALPHA)))
+            let hover_bg = if modern {
+                oxideterm_gpui_ui::control_soft_hover_color(tokens)
+            } else {
+                rgba((tokens.ui.bg_hover << 8) | IDE_HOVER_ALPHA)
+            };
+            row.hover(move |style| style.bg(hover_bg))
         })
         .on_mouse_down(MouseButton::Left, {
             move |event: &MouseDownEvent, window, cx| {

@@ -361,27 +361,44 @@ fn render_monitoring_disabled(
                     cx,
                 )),
         )
-        .child(
+        .child({
+            let modern = render.tokens.is_modern_shell();
+            let hover_bg = if modern {
+                oxideterm_gpui_ui::control_soft_hover_color(&render.tokens)
+            } else {
+                rgb(theme.bg_hover)
+            };
             div()
                 .px_3()
                 .py_1()
-                .rounded(px(render.tokens.radii.md))
+                .rounded(px(if modern {
+                    render.tokens.radii.md.max(8.0)
+                } else {
+                    render.tokens.radii.md
+                }))
                 .border_1()
-                .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
+                .border_color(if modern {
+                    oxideterm_gpui_ui::control_border_color(&render.tokens)
+                } else {
+                    rgba((theme.border << 8) | MONITOR_BORDER_ALPHA)
+                })
+                .when(modern, |button| {
+                    button.bg(oxideterm_gpui_ui::control_soft_fill_color(&render.tokens))
+                })
                 .text_size(px(render.tokens.metrics.ui_text_xs))
                 .cursor_pointer()
-                .hover(move |button| button.bg(rgb(theme.bg_hover)))
+                .hover(move |button| button.bg(hover_bg))
                 .child(render.selectable_text.render_label(
                     HostToolsTextRole::NonSelectable,
                     "host-tool-monitoring-enable",
                     &key,
                     render.i18n.t("sidebar.host_tools_polling.enable_tool"),
-                    color,
+                    if modern { theme.text } else { color },
                     cx,
                 ))
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     request(tool, true, window, cx);
-                }),
-        )
+                })
+        })
         .into_any_element()
 }

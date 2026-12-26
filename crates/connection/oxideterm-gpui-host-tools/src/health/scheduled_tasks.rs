@@ -1079,7 +1079,11 @@ impl HostToolsEntity {
                                 .px_4()
                                 .py_3()
                                 .border_b_1()
-                                .border_color(rgb(theme.border))
+                                .border_color(if tokens.is_modern_shell() {
+                                    oxideterm_gpui_ui::hairline_divider_color(tokens, false)
+                                } else {
+                                    rgb(theme.border)
+                                })
                                 .flex()
                                 .items_center()
                                 .justify_between()

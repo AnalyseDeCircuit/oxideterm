@@ -770,14 +770,27 @@ impl AuditView {
                             )
                         })
                         .when(!preview_text.is_empty(), |col| {
+                            let modern = self.tokens.is_modern_shell();
                             col.child(
                                 div()
                                     .w_full()
                                     .max_h(px(220.0))
-                                    .rounded(px(self.tokens.radii.md))
+                                    .rounded(px(if modern {
+                                        self.tokens.radii.md.max(10.0)
+                                    } else {
+                                        self.tokens.radii.md
+                                    }))
                                     .border_1()
-                                    .border_color(rgb(theme.border))
-                                    .bg(rgb(theme.bg_sunken))
+                                    .border_color(if modern {
+                                        oxideterm_gpui_ui::control_border_color(&self.tokens)
+                                    } else {
+                                        rgb(theme.border)
+                                    })
+                                    .bg(if modern {
+                                        oxideterm_gpui_ui::control_field_fill_color(&self.tokens)
+                                    } else {
+                                        rgb(theme.bg_sunken)
+                                    })
                                     .p(px(10.0))
                                     .font_family(self.tokens.metrics.markdown_code_font_family)
                                     .text_size(px(self.tokens.metrics.ui_text_xs))

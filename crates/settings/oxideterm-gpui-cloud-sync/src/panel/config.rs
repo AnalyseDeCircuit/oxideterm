@@ -239,12 +239,25 @@ impl CloudSyncPageRenderer {
                 cx,
             ));
             let theme = self.tokens.ui;
+            let modern = self.tokens.is_modern_shell();
             div()
                 .w_full()
-                .rounded(px(self.tokens.radii.md))
+                .rounded(px(if modern {
+                    self.tokens.radii.lg.max(12.0)
+                } else {
+                    self.tokens.radii.md
+                }))
                 .border_1()
-                .border_color(rgb(theme.border))
-                .bg(rgb(theme.bg_sunken))
+                .border_color(if modern {
+                    oxideterm_gpui_ui::control_border_color(&self.tokens)
+                } else {
+                    rgb(theme.border)
+                })
+                .bg(if modern {
+                    oxideterm_gpui_ui::control_field_fill_color(&self.tokens)
+                } else {
+                    rgb(theme.bg_sunken)
+                })
                 .p(px(12.0))
                 .flex()
                 .flex_col()

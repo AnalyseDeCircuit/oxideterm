@@ -185,6 +185,7 @@ impl PluginPage<'_> {
         section: impl Fn(PluginSection, &mut App) -> AnyElement + 'static,
     ) -> AnyElement {
         let theme = self.tokens.ui;
+        let tokens = self.tokens;
         let padding = self.tokens.metrics.settings_content_padding;
         let gap = self.tokens.metrics.settings_page_gap;
         let count = state.item_count();
@@ -210,7 +211,11 @@ impl PluginPage<'_> {
                         div()
                             .w_full()
                             .h(px(1.0))
-                            .bg(rgb(theme.border))
+                            .bg(if tokens.is_modern_shell() {
+                                oxideterm_gpui_ui::hairline_divider_color(&tokens, has_background)
+                            } else {
+                                rgb(theme.border)
+                            })
                             .into_any_element()
                     } else {
                         section(slot, cx)
@@ -956,12 +961,25 @@ impl PluginPage<'_> {
         listener: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> Div {
         let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
         let text_color = theme.text_muted;
-        let hover_bg = rgb(theme.bg_hover);
+        let hover_bg = if modern {
+            oxideterm_gpui_ui::control_soft_hover_color(&self.tokens)
+        } else {
+            rgb(theme.bg_hover)
+        };
         div()
-            .rounded(px(self.tokens.radii.md))
+            .rounded(px(if modern {
+                self.tokens.radii.md.max(8.0)
+            } else {
+                self.tokens.radii.md
+            }))
             .border_1()
-            .border_color(rgb(theme.border))
+            .border_color(if modern {
+                oxideterm_gpui_ui::control_border_color(&self.tokens)
+            } else {
+                rgb(theme.border)
+            })
             .bg(rgb(theme.bg_card))
             .px(px(12.0))
             .py(px(6.0))

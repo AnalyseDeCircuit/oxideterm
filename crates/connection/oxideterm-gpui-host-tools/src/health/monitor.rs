@@ -85,7 +85,11 @@ impl HostToolsEntity {
             .flex_col()
             .gap(px(4.0))
             .border_b_1()
-            .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
+            .border_color(if render.tokens.is_modern_shell() {
+                oxideterm_gpui_ui::hairline_divider_color(&render.tokens, false)
+            } else {
+                rgba((theme.border << 8) | MONITOR_BORDER_ALPHA)
+            })
             .when_some(metrics, |header, metrics| {
                 self.render_monitor_header_summary(header, selected_id, metrics, render, cx)
             });

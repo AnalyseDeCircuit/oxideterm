@@ -184,11 +184,17 @@ impl<T: SettingsRouteOwner> Sidebar<'_, T> {
             // budget for the active selection pill.
             .bg(if frame.has_background {
                 rgba(0x00000000)
+            } else if frame.tokens.is_modern_shell() {
+                rgb(theme.bg_secondary)
             } else {
                 rgb(theme.shell_bg())
             })
             .border_r_1()
-            .border_color(rgba((theme.border << 8) | 0x45));
+            .border_color(if frame.tokens.is_modern_shell() {
+                oxideterm_gpui_ui::hairline_divider_color(&frame.tokens, frame.has_background)
+            } else {
+                rgba((theme.border << 8) | 0x45)
+            });
 
         nav = nav.child(
             div()
@@ -202,8 +208,11 @@ impl<T: SettingsRouteOwner> Sidebar<'_, T> {
                 .flex()
                 .items_center()
                 .justify_between()
-                .border_b_1()
-                .border_color(rgba((theme.border << 8) | 0x45))
+                .when(!frame.tokens.is_modern_shell(), |header| {
+                    header
+                        .border_b_1()
+                        .border_color(rgba((theme.border << 8) | 0x45))
+                })
                 .text_size(px(frame.tokens.metrics.ui_text_sm))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgb(theme.text_heading))
@@ -332,15 +341,36 @@ impl<T: SettingsRouteOwner> Sidebar<'_, T> {
         let transition_scroll_handle = settings_nav_scroll.clone();
         let tokens = frame.tokens;
         let owner = self.owner.clone();
+        let modern = frame.tokens.is_modern_shell();
         let selection_surface = active.then(|| {
+            let pill_bg = if modern && !theme.is_light() {
+                rgb(theme.bg_elevated)
+            } else {
+                rgb(theme.bg_card)
+            };
+            let pill_border = if modern {
+                rgba((theme.border_strong << 8) | if theme.is_light() { 0x88 } else { 0x78 })
+            } else {
+                rgba((theme.border << 8) | 0xb3)
+            };
             let surface = div()
                 .absolute()
                 .inset_0()
-                .rounded(px(frame.tokens.radii.md))
+                .rounded(px(if modern {
+                    frame.tokens.radii.md.max(10.0)
+                } else {
+                    frame.tokens.radii.md
+                }))
                 .border_1()
-                .border_color(rgba((theme.border << 8) | 0xb3))
-                .bg(rgb(theme.bg_card));
-            let surface = oxideterm_gpui_ui::theme_card_surface_shadow(surface, &frame.tokens);
+                .border_color(pill_border)
+                .bg(pill_bg);
+            let surface = if modern {
+                surface.shadow(oxideterm_gpui_ui::surface::modern_pill_shadow(
+                    &frame.tokens,
+                ))
+            } else {
+                oxideterm_gpui_ui::theme_card_surface_shadow(surface, &frame.tokens)
+            };
 
             let rendered = match nav_item_index {
                 Some(index) => self.state.motion.render_vertical(

@@ -112,6 +112,7 @@ fn card_shell_surface(
     radius: f32,
 ) -> Div {
     let theme = tokens.ui;
+    let modern = tokens.is_modern_shell();
     let is_light = is_light_bg(theme.bg);
     let bg_alpha = if has_background {
         0xeb
@@ -124,6 +125,8 @@ fn card_shell_surface(
         rgba((theme.accent << 8) | 0xe8)
     } else if hovered {
         rgba((theme.accent << 8) | 0x88)
+    } else if modern {
+        oxideterm_gpui_ui::modern_popover_border_color(tokens)
     } else {
         rgba((theme.border << 8) | if is_light { 0xc0 } else { 0xa0 })
     };
@@ -135,6 +138,8 @@ fn card_shell_surface(
             spread_radius: px(1.0),
             inset: false,
         }]
+    } else if modern {
+        oxideterm_gpui_ui::modern_pill_shadow(tokens)
     } else {
         theme_card_shadow(tokens)
     };
@@ -144,6 +149,7 @@ fn card_shell_surface(
         .border_1()
         .border_color(border_color)
         .rounded(px(radius))
+        .when(modern, |card| card.clip_rounded())
         .shadow(shadow)
         .when(dimmed, |card| card.opacity(0.36))
 }

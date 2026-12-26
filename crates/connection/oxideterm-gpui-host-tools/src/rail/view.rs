@@ -65,13 +65,22 @@ impl ToolRail<'_> {
                     .mb(px(self.tokens.metrics.activity_icon_gap))
                     .child(button)
             };
+            let modern = self.tokens.is_modern_shell();
+            let group_sep = || {
+                let sep = separator();
+                if modern {
+                    div().py(px(3.0)).child(sep).into_any_element()
+                } else {
+                    sep.into_any_element()
+                }
+            };
             let count = self.visible_count(window);
             if self.order.assistant {
-                column = column.child(separator());
+                column = column.child(group_sep());
             }
             for (index, tool) in self.order.tools.iter().take(count).enumerate() {
                 if index > 0 && index == self.order.monitoring {
-                    column = column.child(separator());
+                    column = column.child(group_sep());
                 }
                 column = column.child(slot(button(Some(*tool))));
             }

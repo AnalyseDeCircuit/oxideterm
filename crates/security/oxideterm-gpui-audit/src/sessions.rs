@@ -106,7 +106,17 @@ impl AuditView {
                         .replace("{{files}}", &session.file_count.to_string())
                         .replace("{{operations}}", &session.operation_count.to_string())
                         .replace("{{transports}}", &session.transport_count.to_string());
-                    div().id(("audit-session", index)).w_full().h(px(88.0)).px_3().flex().items_center().gap_3().border_b_1().border_color(rgb(theme.border)).hover(|v| v.bg(rgb(theme.bg_hover))).cursor_pointer()
+                    let seam = if this.tokens.is_modern_shell() {
+                        oxideterm_gpui_ui::hairline_divider_color(&this.tokens, false)
+                    } else {
+                        rgb(theme.border)
+                    };
+                    let row_hover = if this.tokens.is_modern_shell() {
+                        oxideterm_gpui_ui::control_soft_hover_color(&this.tokens)
+                    } else {
+                        rgb(theme.bg_hover)
+                    };
+                    div().id(("audit-session", index)).w_full().h(px(88.0)).px_3().flex().items_center().gap_3().border_b_1().border_color(seam).hover(move |v| v.bg(row_hover)).cursor_pointer()
                         .child(Self::render_lucide_icon(LucideIcon::Terminal, 16.0, rgb(theme.text_muted)))
                         .child(div().flex_1().min_w(px(0.0)).flex().flex_col().gap_1()
                             .child(div().truncate().child(session.target.as_ref().map(|v| v.to_string()).unwrap_or_else(|| this.i18n.t("event_log.audit.unknown_target"))))
@@ -136,7 +146,11 @@ impl AuditView {
                     .items_center()
                     .gap_2()
                     .border_b_1()
-                    .border_color(rgb(theme.border))
+                    .border_color(if self.tokens.is_modern_shell() {
+                        oxideterm_gpui_ui::hairline_divider_color(&self.tokens, false)
+                    } else {
+                        rgb(theme.border)
+                    })
                     .child(self.audit_view_button(AuditPage::Events, cx))
                     .child(self.audit_view_button(AuditPage::Sessions, cx))
                     .child(self.audit_view_button(AuditPage::Recordings, cx))
