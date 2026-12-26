@@ -140,6 +140,12 @@ async fn http_connect_preserves_target_authentication_and_tunnel_data() {
             .await
             .unwrap();
         assert!(stream.nodelay().unwrap());
+        let mut greeting = [0; 7];
+        tokio::time::timeout(Duration::from_secs(5), stream.read_exact(&mut greeting))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&greeting, b"SSH-2.0");
         stream.write_all(b"ping").await.unwrap();
         let mut reply = [0; 4];
         tokio::time::timeout(Duration::from_secs(5), stream.read_exact(&mut reply))
@@ -390,7 +396,7 @@ async fn spawn_http_connect_server(
             MockHttpConnectMode::Success => {
                 assert!(!request.contains("Proxy-Authorization:"));
                 stream
-                    .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                    .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\nSSH-2.0")
                     .await
                     .unwrap();
             }
@@ -398,7 +404,7 @@ async fn spawn_http_connect_server(
                 assert!(request.contains("Proxy-Authorization: Basic dXNlcjpodW50ZXIy\r\n"));
                 assert!(!request.contains("hunter2"));
                 stream
-                    .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                    .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\nSSH-2.0")
                     .await
                     .unwrap();
             }

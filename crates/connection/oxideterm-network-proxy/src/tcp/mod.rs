@@ -419,14 +419,36 @@ async fn send_http_connect_request(
 }
 
 async fn read_http_connect_response(stream: &mut TcpStream) -> Result<(), TcpProxyError> {
-    let mut response = Vec::new();
+    let mut response = Zeroizing::new(Vec::with_capacity(1024));
     loop {
-        if response.len() >= HTTP_CONNECT_MAX_HEADER_BYTES {
+        let start = response.len();
+        if start == HTTP_CONNECT_MAX_HEADER_BYTES {
             return proxy_error(UpstreamProxyError::HttpHeaderTooLarge);
         }
-        let byte = stream.read_u8().await.map_err(http_io_error)?;
-        response.push(byte);
-        if response.ends_with(b"\r\n\r\n") {
+        // Peek, then consume exactly the header. A proxy may coalesce the
+        // tunnel's first application bytes with its final response segment.
+        response.resize((start + 1024).min(HTTP_CONNECT_MAX_HEADER_BYTES), 0);
+        let available = stream
+            .peek(&mut response[start..])
+            .await
+            .map_err(http_io_error)?;
+        if available == 0 {
+            return Err(http_io_error(std::io::ErrorKind::UnexpectedEof.into()));
+        }
+        response.truncate(start + available);
+        let scan = start.saturating_sub(3);
+        let end = response[scan..]
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .map(|pos| scan + pos + 4);
+        if let Some(end) = end {
+            response.truncate(end);
+        }
+        stream
+            .read_exact(&mut response[start..])
+            .await
+            .map_err(http_io_error)?;
+        if end.is_some() {
             break;
         }
     }
