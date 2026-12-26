@@ -150,8 +150,13 @@ struct OwnerState {
 struct UploadHandle {
     owner_id: String,
     size: u64,
-    file: File,
+    reader: Arc<Mutex<Option<UploadCursor>>>,
     touched_at: Instant,
+}
+
+struct UploadCursor {
+    file: File,
+    offset: Option<u64>,
 }
 
 struct DownloadHandle {
@@ -160,12 +165,14 @@ struct DownloadHandle {
     final_path: PathBuf,
     temp_path: PathBuf,
     overwrite: bool,
-    file: File,
+    file: Arc<Mutex<Option<File>>>,
     touched_at: Instant,
 }
 
+#[derive(Default)]
 struct CleanupPlan {
-    temp_paths: Vec<PathBuf>,
+    uploads: Vec<UploadHandle>,
+    downloads: Vec<DownloadHandle>,
     directory_paths: Vec<PathBuf>,
 }
 
@@ -251,7 +258,7 @@ impl TrzszState {
             UploadHandle {
                 owner_id: owner_id.to_string(),
                 size,
-                file,
+                reader: Arc::new(Mutex::new(Some(UploadCursor { file, offset: None }))),
                 touched_at: now,
             },
         );
@@ -267,29 +274,46 @@ impl TrzszState {
     ) -> Result<Vec<u8>, TrzszError> {
         use std::io::{Read, Seek};
 
-        self.purge_expired();
-        let now = Instant::now();
         let mut inner = self.inner.lock();
-        if let Some(owner) = inner.owners.get_mut(owner_id) {
-            owner.touched_at = now;
-        }
-        let Some(handle) = inner.upload_handles.get_mut(handle_id) else {
-            return Err(TrzszError::HandleNotFound(handle_id.to_string()));
-        };
+        let now = Instant::now();
+        let missing = || TrzszError::HandleNotFound(handle_id.to_string());
+        let handle = inner
+            .upload_handles
+            .get_mut(handle_id)
+            .ok_or_else(missing)?;
         if handle.owner_id != owner_id {
             return Err(TrzszError::HandleOwnerMismatch);
         }
-        if offset > handle.size {
-            return Err(TrzszError::InvalidOffset {
+        if now.duration_since(handle.touched_at) >= self.handle_ttl {
+            drop(inner);
+            self.purge_expired();
+            return Err(missing());
+        }
+        let remaining = handle
+            .size
+            .checked_sub(offset)
+            .ok_or(TrzszError::InvalidOffset {
                 offset,
                 size: handle.size,
-            });
-        }
-
+            })?;
+        let length = remaining.min(length as u64) as usize;
         handle.touched_at = now;
-        handle.file.seek(std::io::SeekFrom::Start(offset))?;
+        let reader = Arc::clone(&handle.reader);
+        if let Some(owner) = inner.owners.get_mut(owner_id) {
+            owner.touched_at = now;
+        }
+        drop(inner);
+
+        // Closing takes the cursor out of the same slot, so a late reader can
+        // never use a revoked handle, even if it passed lookup before cleanup.
+        let mut slot = reader.lock();
+        let cursor = slot.as_mut().ok_or_else(missing)?;
+        if cursor.offset.take() != Some(offset) {
+            cursor.file.seek(std::io::SeekFrom::Start(offset))?;
+        }
         let mut buffer = vec![0; length];
-        let bytes_read = handle.file.read(&mut buffer)?;
+        let bytes_read = cursor.file.read(&mut buffer)?;
+        cursor.offset = Some(offset + bytes_read as u64);
         buffer.truncate(bytes_read);
         Ok(buffer)
     }
@@ -306,6 +330,8 @@ impl TrzszState {
         }
 
         release_upload_handle(&mut inner, owner_id, handle_id);
+        drop(inner);
+        handle.reader.lock().take();
         Ok(())
     }
 
@@ -357,6 +383,9 @@ impl TrzszState {
             .entry(owner_id.to_string())
             .or_insert_with(|| OwnerState::new(now));
         if owner.download_handles.len() >= MAX_HANDLES_PER_OWNER {
+            drop(inner);
+            drop(file);
+            let _ = std::fs::remove_file(temp_path);
             return Err(TrzszError::InvalidState(format!(
                 "Too many active download handles for owner: {owner_id}"
             )));
@@ -371,7 +400,7 @@ impl TrzszState {
                 final_path: final_path.clone(),
                 temp_path: temp_path.clone(),
                 overwrite,
-                file,
+                file: Arc::new(Mutex::new(Some(file))),
                 touched_at: now,
             },
         );
@@ -413,21 +442,28 @@ impl TrzszState {
     ) -> Result<(), TrzszError> {
         use std::io::Write;
 
-        self.purge_expired();
-        let now = Instant::now();
         let mut inner = self.inner.lock();
-        if let Some(owner) = inner.owners.get_mut(owner_id) {
-            owner.touched_at = now;
-        }
-        let Some(handle) = inner.download_handles.get_mut(writer_id) else {
-            return Err(TrzszError::HandleNotFound(writer_id.to_string()));
-        };
+        let now = Instant::now();
+        let missing = || TrzszError::HandleNotFound(writer_id.to_string());
+        let handle = inner
+            .download_handles
+            .get_mut(writer_id)
+            .ok_or_else(missing)?;
         if handle.owner_id != owner_id {
             return Err(TrzszError::HandleOwnerMismatch);
         }
-
+        if now.duration_since(handle.touched_at) >= self.handle_ttl {
+            drop(inner);
+            self.purge_expired();
+            return Err(missing());
+        }
         handle.touched_at = now;
-        handle.file.write_all(data)?;
+        let file = Arc::clone(&handle.file);
+        if let Some(owner) = inner.owners.get_mut(owner_id) {
+            owner.touched_at = now;
+        }
+        drop(inner);
+        file.lock().as_mut().ok_or_else(missing)?.write_all(data)?;
         Ok(())
     }
 
@@ -452,43 +488,30 @@ impl TrzszState {
             handle
         };
 
-        let mut handle = handle;
-        let result = (|| -> Result<(), TrzszError> {
-            handle.file.flush()?;
-            handle.file.sync_all()?;
-            drop(handle.file);
+        let temp = tempfile::TempPath::try_from_path(handle.temp_path)?;
+        let mut file = handle
+            .file
+            .lock()
+            .take()
+            .ok_or_else(|| TrzszError::HandleNotFound(writer_id.into()))?;
+        file.flush()?;
+        file.sync_all()?;
+        drop(file);
 
-            validate_download_target_path(&handle.root_path, &handle.final_path)?;
-
-            if let Ok(metadata) = std::fs::symlink_metadata(&handle.final_path) {
-                if metadata.file_type().is_symlink() {
-                    return Err(TrzszError::SymlinkNotAllowed(
-                        handle.final_path.display().to_string(),
-                    ));
-                }
-                if metadata.is_dir() {
-                    return Err(TrzszError::InvalidPath(format!(
-                        "Cannot replace existing directory: {}",
-                        handle.final_path.display()
-                    )));
-                }
-                if !handle.overwrite {
-                    return Err(TrzszError::AlreadyExists(
-                        handle.final_path.display().to_string(),
-                    ));
-                }
-                std::fs::remove_file(&handle.final_path)?;
+        validate_download_target_path(&handle.root_path, &handle.final_path)?;
+        // On failure the temporary path cleans itself up, never the existing destination.
+        let result = if handle.overwrite {
+            temp.persist(&handle.final_path)
+        } else {
+            temp.persist_noclobber(&handle.final_path)
+        };
+        result.map_err(|error| {
+            if error.error.kind() == std::io::ErrorKind::AlreadyExists {
+                TrzszError::AlreadyExists(handle.final_path.display().to_string())
+            } else {
+                TrzszError::Io(error.error)
             }
-
-            std::fs::rename(&handle.temp_path, &handle.final_path)?;
-            Ok(())
-        })();
-
-        if result.is_err() {
-            let _ = std::fs::remove_file(&handle.temp_path);
-        }
-
-        result
+        })
     }
 
     pub fn abort_download_handle(&self, owner_id: &str, writer_id: &str) -> Result<(), TrzszError> {
@@ -505,7 +528,7 @@ impl TrzszState {
             handle
         };
 
-        drop(handle.file);
+        handle.file.lock().take();
         let _ = std::fs::remove_file(handle.temp_path);
         Ok(())
     }
@@ -523,16 +546,15 @@ impl TrzszState {
                 };
             };
 
-            let mut cleanup_plan = CleanupPlan {
-                temp_paths: Vec::new(),
-                directory_paths: Vec::new(),
-            };
+            let mut cleanup_plan = CleanupPlan::default();
             for handle_id in &owner.upload_handles {
-                inner.upload_handles.remove(handle_id);
+                if let Some(handle) = inner.upload_handles.remove(handle_id) {
+                    cleanup_plan.uploads.push(handle);
+                }
             }
             for handle_id in &owner.download_handles {
                 if let Some(handle) = inner.download_handles.remove(handle_id) {
-                    cleanup_plan.temp_paths.push(handle.temp_path);
+                    cleanup_plan.downloads.push(handle);
                 }
             }
             cleanup_plan
@@ -580,8 +602,12 @@ impl OwnerState {
 impl CleanupPlan {
     fn execute(mut self) -> usize {
         let mut errors = 0;
-        for temp_path in self.temp_paths {
-            if std::fs::remove_file(temp_path).is_err() {
+        for handle in self.uploads {
+            handle.reader.lock().take();
+        }
+        for handle in self.downloads {
+            handle.file.lock().take();
+            if std::fs::remove_file(handle.temp_path).is_err() {
                 errors += 1;
             }
         }
@@ -611,10 +637,7 @@ fn janitor_loop(state: Weak<TrzszState>) {
 
 fn collect_expired_cleanup(inner: &mut TrzszStateInner, ttl: Duration) -> CleanupPlan {
     let now = Instant::now();
-    let mut cleanup = CleanupPlan {
-        temp_paths: Vec::new(),
-        directory_paths: Vec::new(),
-    };
+    let mut cleanup = CleanupPlan::default();
 
     let expired_uploads = inner
         .upload_handles
@@ -623,7 +646,9 @@ fn collect_expired_cleanup(inner: &mut TrzszStateInner, ttl: Duration) -> Cleanu
         .map(|(handle_id, handle)| (handle_id.clone(), handle.owner_id.clone()))
         .collect::<Vec<_>>();
     for (handle_id, owner_id) in expired_uploads {
-        inner.upload_handles.remove(&handle_id);
+        if let Some(handle) = inner.upload_handles.remove(&handle_id) {
+            cleanup.uploads.push(handle);
+        }
         release_upload_handle(inner, &owner_id, &handle_id);
     }
 
@@ -635,7 +660,7 @@ fn collect_expired_cleanup(inner: &mut TrzszStateInner, ttl: Duration) -> Cleanu
         .collect::<Vec<_>>();
     for (handle_id, owner_id) in expired_downloads {
         if let Some(handle) = inner.download_handles.remove(&handle_id) {
-            cleanup.temp_paths.push(handle.temp_path);
+            cleanup.downloads.push(handle);
         }
         release_download_handle(inner, &owner_id, &handle_id);
     }

@@ -199,6 +199,7 @@ fn run_download(job: &mut TrzszWorkerJob) -> Result<(), TrzszError> {
     let owner_id = job.owner_id.clone();
     let mut progress = progress_from_config(job, &config);
     let recv_result = job.transfer.recv_files(
+        &job.policy,
         &TrzszSaveParam {
             root_path: save_root.root_path.clone(),
             display_name: save_root.display_name.clone(),
@@ -742,7 +743,7 @@ impl TrzszFileWriter for NativeDownloadFileWriter {
             &self.owner_id,
             TRZSZ_API_VERSION,
             &self.writer_id,
-            data.to_vec(),
+            data,
         )
     }
 

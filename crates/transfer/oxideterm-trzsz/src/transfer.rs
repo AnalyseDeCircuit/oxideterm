@@ -1,6 +1,7 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::time::{Duration, Instant};
 
@@ -8,10 +9,10 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
 use serde_json::{Value, json};
 
-use crate::buffer::TrzszBuffer;
-use crate::escape::{EscapeCode, escape_chars_to_codes, escape_data, unescape_data};
+use crate::buffer::{DEFAULT_TIMEOUT, MAX_LINE, TrzszBuffer};
+use crate::escape::{EscapeCode, escape_chars_to_codes, escape_data, unescape_owned};
 use crate::types::TRZSZ_PROTOCOL_VERSION;
-use crate::{TextProgressBar, TrzszError};
+use crate::{MAX_TRANSFER_CHUNK_SIZE, TextProgressBar, TrzszError};
 
 pub const DEFAULT_MAX_DATA_CHUNK_SIZE: usize = 10 * 1024 * 1024;
 
@@ -54,12 +55,10 @@ pub struct TrzszTransfer {
     is_windows_shell: bool,
     max_data_chunk_size: usize,
     remote_is_windows: bool,
-    last_input_time: Instant,
+    timeout: Duration,
     tmux_output_junk: bool,
-    clean_timeout: Duration,
     transfer_config: Value,
     stopped: bool,
-    max_chunk_time: Duration,
     protocol_newline: &'static str,
     payload_bytes: u64,
     completed_files: u64,
@@ -77,6 +76,10 @@ impl TrzszTransferInput {
 
     pub fn add_received_data(&self, data: &[u8]) {
         self.buffer.add_buffer(data);
+    }
+
+    pub(crate) fn push_owned(&self, data: Vec<u8>) {
+        self.buffer.push_owned(data);
     }
 
     pub fn stop_transferring(&self) {
@@ -98,14 +101,12 @@ impl TrzszTransfer {
             buffer: TrzszBuffer::default(),
             writer: Box::new(writer),
             is_windows_shell,
-            max_data_chunk_size,
+            max_data_chunk_size: max_data_chunk_size.clamp(1, MAX_TRANSFER_CHUNK_SIZE),
             remote_is_windows: false,
-            last_input_time: Instant::now(),
+            timeout: DEFAULT_TIMEOUT,
             tmux_output_junk: false,
-            clean_timeout: Duration::from_millis(100),
             transfer_config: Value::Object(Default::default()),
             stopped: false,
-            max_chunk_time: Duration::ZERO,
             protocol_newline: "\n",
             payload_bytes: 0,
             completed_files: 0,
@@ -124,7 +125,6 @@ impl TrzszTransfer {
         if !self.stopped {
             self.buffer.add_buffer(data);
         }
-        self.last_input_time = Instant::now();
     }
 
     pub fn input_handle(&self) -> TrzszTransferInput {
@@ -134,7 +134,6 @@ impl TrzszTransfer {
     }
 
     pub fn stop_transferring(&mut self) {
-        self.clean_timeout = (self.max_chunk_time * 2).max(Duration::from_millis(500));
         self.stopped = true;
         self.buffer.stop_buffer();
     }
@@ -173,6 +172,11 @@ impl TrzszTransfer {
         let buffer = self.recv_string("CFG", true)?;
         self.transfer_config = serde_json::from_str(&buffer)
             .map_err(|error| TrzszError::InvalidState(error.to_string()))?;
+        // The peer cannot extend an outstanding wait beyond the local handle lifetime.
+        self.timeout = self
+            .config_u64("timeout")
+            .map(|s| Duration::from_secs(s.clamp(1, crate::DEFAULT_HANDLE_TTL.as_secs())))
+            .unwrap_or(DEFAULT_TIMEOUT);
         self.tmux_output_junk = self.transfer_config["tmux_output_junk"] == Value::Bool(true);
         Ok(self.transfer_config.clone())
     }
@@ -182,9 +186,11 @@ impl TrzszTransfer {
     }
 
     pub fn client_error(&mut self, error: &TrzszError) -> Result<(), TrzszError> {
-        tracing::warn!(error = %error, "trzsz transfer failed");
-        self.clean_input(self.clean_timeout);
-        self.send_string("FAIL", &error.to_string())
+        // Local filesystem errors can include private paths. Only send stable categories.
+        let code = error.code().as_str();
+        tracing::warn!(code, "trzsz transfer failed");
+        self.stop_transferring();
+        self.send_string("FAIL", code)
     }
 
     pub fn send_files(
@@ -196,7 +202,8 @@ impl TrzszTransfer {
         let directory = self.config_bool("directory");
         let max_buffer_size = self
             .config_u64("bufsize")
-            .map(|value| value as usize)
+            .and_then(|value| usize::try_from(value).ok())
+            .filter(|&size| size != 0)
             .unwrap_or(self.max_data_chunk_size)
             .min(self.max_data_chunk_size);
         let escape_codes = self.config_escape_codes();
@@ -210,11 +217,12 @@ impl TrzszTransfer {
         let mut progress = progress;
         self.send_file_num(files.len(), progress.as_deref_mut())?;
 
+        let mut seen_names = HashSet::new();
         let mut remote_names = Vec::new();
         for file in &mut files {
             let remote_name =
                 self.send_file_name(file.as_mut(), directory, progress.as_deref_mut())?;
-            if !remote_names.contains(&remote_name) {
+            if seen_names.insert(remote_name.clone()) {
                 remote_names.push(remote_name);
             }
 
@@ -247,6 +255,7 @@ impl TrzszTransfer {
 
     pub fn recv_files(
         &mut self,
+        policy: &crate::TrzszTransferPolicy,
         save_param: &TrzszSaveParam,
         mut open_save_file: impl FnMut(
             &TrzszSaveParam,
@@ -259,14 +268,14 @@ impl TrzszTransfer {
         let binary = self.config_bool("binary");
         let directory = self.config_bool("directory");
         let overwrite = self.config_bool("overwrite");
-        let timeout = self
-            .config_u64("timeout")
-            .map(|seconds| Duration::from_secs(seconds.max(1)))
-            .unwrap_or(Duration::from_secs(100));
         let escape_codes = self.config_escape_codes();
 
         let mut progress = progress;
-        let num = self.recv_file_num(progress.as_deref_mut())?;
+        // In directory mode NUM includes directories. The writer checks the actual file count.
+        let num = self.recv_file_num(
+            (!directory).then_some(policy.max_file_count),
+            progress.as_deref_mut(),
+        )?;
         tracing::info!(
             file_count = num,
             binary,
@@ -285,24 +294,19 @@ impl TrzszTransfer {
                 overwrite,
                 progress.as_deref_mut(),
             )?;
-            if !local_names.iter().any(|name| name == file.local_name()) {
-                local_names.push(file.local_name().to_string());
-            }
 
             if !file.is_dir() {
-                let size = self.recv_file_size(progress.as_deref_mut())?;
+                let size = self.recv_file_size(policy.max_total_bytes, progress.as_deref_mut())?;
                 match self.recv_file_data(
                     file.as_mut(),
                     size,
                     binary,
                     &escape_codes,
-                    timeout,
                     progress.as_deref_mut(),
                 ) {
                     Ok(digest) => {
                         file.close_file();
-                        self.recv_file_md5(&digest, progress.as_deref_mut())?;
-                        file.finish_file()?;
+                        self.recv_file_md5(&digest, file.as_mut(), progress.as_deref_mut())?;
                     }
                     Err(error) => {
                         let _ = file.abort_file();
@@ -314,8 +318,12 @@ impl TrzszTransfer {
             created_files.push(file);
         }
 
+        let mut seen_names = HashSet::new();
         for file in &mut created_files {
             file.commit_file()?;
+            if seen_names.insert(file.local_name()) {
+                local_names.push(file.local_name().to_owned());
+            }
             if !file.is_dir() {
                 self.completed_files = self.completed_files.saturating_add(1);
             }
@@ -329,12 +337,6 @@ impl TrzszTransfer {
         Ok(local_names)
     }
 
-    fn clean_input(&mut self, _timeout: Duration) {
-        self.stopped = true;
-        self.buffer.drain_buffer();
-        self.last_input_time = Instant::now();
-    }
-
     fn send_line(&self, kind: &str, buffer: impl AsRef<[u8]>) {
         let mut line = Vec::new();
         line.extend_from_slice(format!("#{kind}:").as_bytes());
@@ -343,13 +345,18 @@ impl TrzszTransfer {
         (self.writer)(line);
     }
 
-    fn recv_line(&self, expect_type: &str, may_have_junk: bool) -> Result<String, TrzszError> {
+    fn recv_line(
+        &self,
+        expect_type: &str,
+        may_have_junk: bool,
+        deadline: Instant,
+    ) -> Result<String, TrzszError> {
         if self.stopped {
             return Err(TrzszError::InvalidState("Stopped".to_string()));
         }
 
         if self.is_windows_shell || self.remote_is_windows {
-            let line = self.buffer.read_line_on_windows()?;
+            let line = self.buffer.read_windows_until(deadline)?;
             if let Some(index) = line.rfind(&format!("#{expect_type}:")) {
                 return Ok(line[index..].to_string());
             }
@@ -361,11 +368,12 @@ impl TrzszTransfer {
             });
         }
 
-        let mut line = self.buffer.read_line()?;
+        let mut line = self.buffer.read_line_until(deadline, MAX_LINE)?;
         if self.tmux_output_junk || may_have_junk {
             while line.ends_with('\r') {
                 line.pop();
-                line.push_str(&self.buffer.read_line()?);
+                let remaining = MAX_LINE.saturating_sub(line.len());
+                line.push_str(&self.buffer.read_line_until(deadline, remaining)?);
             }
 
             if let Some(index) = line.rfind(&format!("#{expect_type}:")) {
@@ -376,31 +384,38 @@ impl TrzszTransfer {
                 line = line[index..].to_string();
             }
 
-            line = strip_tmux_status_line(&line);
+            line = strip_tmux_status_line(line);
         }
 
         Ok(line)
     }
 
     fn recv_check(&self, expect_type: &str, may_have_junk: bool) -> Result<String, TrzszError> {
-        let line = self.recv_line(expect_type, may_have_junk)?;
-        let Some(separator_index) = line.find(':') else {
+        self.recv_check_until(expect_type, may_have_junk, Instant::now() + self.timeout)
+    }
+
+    fn recv_check_until(
+        &self,
+        expect_type: &str,
+        may_have_junk: bool,
+        deadline: Instant,
+    ) -> Result<String, TrzszError> {
+        let mut line = self.recv_line(expect_type, may_have_junk, deadline)?;
+        let Some((kind, _)) = line
+            .strip_prefix('#')
+            .and_then(|record| record.split_once(':'))
+        else {
             return Err(TrzszError::InvalidState(format!(
-                "Missing colon in trzsz line: {line}"
+                "Invalid record while waiting for {expect_type}"
             )));
         };
-        if separator_index < 1 {
+        if kind != expect_type {
             return Err(TrzszError::InvalidState(format!(
-                "Invalid trzsz line: {line}"
+                "Unexpected record while waiting for {expect_type}"
             )));
         }
-
-        let kind = &line[1..separator_index];
-        let buffer = &line[separator_index + 1..];
-        if kind != expect_type {
-            return Err(TrzszError::InvalidState(format!("{kind}: {buffer}")));
-        }
-        Ok(buffer.to_string())
+        line.drain(..expect_type.len() + 2);
+        Ok(line)
     }
 
     fn send_integer(&self, kind: &str, value: u64) {
@@ -429,7 +444,10 @@ impl TrzszTransfer {
     }
 
     fn recv_string(&self, kind: &str, may_have_junk: bool) -> Result<String, TrzszError> {
-        let decoded = decode_buffer(&self.recv_check(kind, may_have_junk)?)?;
+        let decoded = decode_buffer(
+            &self.recv_check(kind, may_have_junk)?,
+            MAX_TRANSFER_CHUNK_SIZE,
+        )?;
         String::from_utf8(decoded).map_err(|error| TrzszError::InvalidState(error.to_string()))
     }
 
@@ -439,7 +457,7 @@ impl TrzszTransfer {
     }
 
     fn recv_binary(&self, kind: &str, may_have_junk: bool) -> Result<Vec<u8>, TrzszError> {
-        decode_buffer(&self.recv_check(kind, may_have_junk)?)
+        decode_buffer(&self.recv_check(kind, may_have_junk)?, 16)
     }
 
     fn check_binary(&self, expect: &[u8]) -> Result<(), TrzszError> {
@@ -452,32 +470,62 @@ impl TrzszTransfer {
 
     fn send_data(
         &self,
-        data: &[u8],
+        data: Vec<u8>,
         binary: bool,
         escape_codes: &[EscapeCode],
     ) -> Result<(), TrzszError> {
         if !binary {
-            return self.send_binary("DATA", data);
+            return self.send_binary("DATA", &data);
         }
 
-        let escaped = escape_data(data, escape_codes);
+        let escaped = if escape_codes.is_empty() {
+            data
+        } else {
+            escape_data(&data, escape_codes)
+        };
         self.send_line("DATA", escaped.len().to_string());
         (self.writer)(escaped);
         Ok(())
     }
 
     fn recv_data(
-        &mut self,
+        &self,
         binary: bool,
         escape_codes: &[EscapeCode],
-        _timeout: Duration,
+        remaining: u64,
     ) -> Result<Vec<u8>, TrzszError> {
-        if !binary {
-            return self.recv_binary("DATA", false);
+        let deadline = Instant::now() + self.timeout;
+        let limit = remaining.min(self.max_data_chunk_size as u64) as usize;
+        let record = self.recv_check_until("DATA", false, deadline)?;
+        let data = if binary {
+            let size = record
+                .parse::<usize>()
+                .map_err(|_| TrzszError::InvalidState("Invalid DATA length".into()))?;
+            let wire_limit = if escape_codes.is_empty() {
+                limit
+            } else {
+                limit * 2
+            };
+            if size > wire_limit {
+                return Err(TrzszError::ChunkTooLarge {
+                    requested: size,
+                    max: wire_limit,
+                });
+            }
+            unescape_owned(self.buffer.read_binary_until(size, deadline)?, escape_codes)
+        } else {
+            decode_buffer(&record, limit)?
+        };
+        if data.is_empty() {
+            return Err(TrzszError::InvalidState("Empty DATA block".into()));
         }
-
-        let size = self.recv_integer("DATA", false)? as usize;
-        Ok(unescape_data(&self.buffer.read_binary(size)?, escape_codes))
+        if data.len() > limit {
+            return Err(TrzszError::ChunkTooLarge {
+                requested: data.len(),
+                max: limit,
+            });
+        }
+        Ok(data)
     }
 
     fn send_file_num(
@@ -552,28 +600,36 @@ impl TrzszTransfer {
             progress.on_step(step);
         }
 
-        let mut buffer_size = 1024;
+        let mut buffer_size = 1024.min(max_buffer_size);
         let mut context = md5::Context::new();
         while step < size {
             let begin_time = Instant::now();
-            let data = file.read_file(buffer_size)?;
+            let request = (size - step).min(buffer_size as u64) as usize;
+            let data = file.read_file(request)?;
+            if data.len() > request {
+                return Err(TrzszError::ChunkTooLarge {
+                    requested: data.len(),
+                    max: request,
+                });
+            }
             if data.is_empty() {
                 return Err(TrzszError::InvalidState(format!(
                     "Unexpected EOF while reading {}",
                     file.rel_path().join("/")
                 )));
             }
-            self.send_data(&data, binary, escape_codes)?;
+            let len = data.len();
             context.consume(&data);
-            self.check_integer(data.len() as u64)?;
-            step += data.len() as u64;
-            self.payload_bytes = self.payload_bytes.saturating_add(data.len() as u64);
+            self.send_data(data, binary, escape_codes)?;
+            self.check_integer(len as u64)?;
+            step += len as u64;
+            self.payload_bytes = self.payload_bytes.saturating_add(len as u64);
             if let Some(progress) = progress.as_deref_mut() {
                 progress.on_step(step);
             }
 
             let chunk_time = begin_time.elapsed();
-            if data.len() == buffer_size
+            if len == buffer_size
                 && chunk_time < Duration::from_millis(500)
                 && buffer_size < max_buffer_size
             {
@@ -581,7 +637,6 @@ impl TrzszTransfer {
             } else if chunk_time >= Duration::from_millis(2000) && buffer_size > 1024 {
                 buffer_size = 1024;
             }
-            self.max_chunk_time = self.max_chunk_time.max(chunk_time);
         }
 
         Ok(context.compute().0)
@@ -600,8 +655,18 @@ impl TrzszTransfer {
         Ok(())
     }
 
-    fn recv_file_num(&self, progress: Option<&mut TextProgressBar>) -> Result<usize, TrzszError> {
-        let num = self.recv_integer("NUM", false)? as usize;
+    fn recv_file_num(
+        &self,
+        limit: Option<usize>,
+        progress: Option<&mut TextProgressBar>,
+    ) -> Result<usize, TrzszError> {
+        let num = usize::try_from(self.recv_integer("NUM", false)?)
+            .map_err(|_| TrzszError::InvalidState("Invalid file count".into()))?;
+        if let Some(max) = limit
+            && num > max
+        {
+            return Err(TrzszError::MaxFileCountExceeded { selected: num, max });
+        }
         self.send_integer("SUCC", num as u64);
         if let Some(progress) = progress {
             progress.on_num(num);
@@ -631,8 +696,18 @@ impl TrzszTransfer {
         Ok(file)
     }
 
-    fn recv_file_size(&self, progress: Option<&mut TextProgressBar>) -> Result<u64, TrzszError> {
+    fn recv_file_size(
+        &self,
+        max: u64,
+        progress: Option<&mut TextProgressBar>,
+    ) -> Result<u64, TrzszError> {
         let size = self.recv_integer("SIZE", false)?;
+        if size > max.saturating_sub(self.payload_bytes) {
+            return Err(TrzszError::MaxTotalBytesExceeded {
+                selected: self.payload_bytes.saturating_add(size),
+                max,
+            });
+        }
         self.send_integer("SUCC", size);
         if let Some(progress) = progress {
             progress.on_size(size);
@@ -646,7 +721,6 @@ impl TrzszTransfer {
         size: u64,
         binary: bool,
         escape_codes: &[EscapeCode],
-        timeout: Duration,
         progress: Option<&mut TextProgressBar>,
     ) -> Result<[u8; 16], TrzszError> {
         let mut progress = progress;
@@ -656,8 +730,7 @@ impl TrzszTransfer {
         }
         let mut context = md5::Context::new();
         while step < size {
-            let begin_time = Instant::now();
-            let data = self.recv_data(binary, escape_codes, timeout)?;
+            let data = self.recv_data(binary, escape_codes, size - step)?;
             file.write_file(&data)?;
             step += data.len() as u64;
             self.payload_bytes = self.payload_bytes.saturating_add(data.len() as u64);
@@ -666,7 +739,6 @@ impl TrzszTransfer {
             }
             self.send_integer("SUCC", data.len() as u64);
             context.consume(&data);
-            self.max_chunk_time = self.max_chunk_time.max(begin_time.elapsed());
         }
         Ok(context.compute().0)
     }
@@ -674,6 +746,7 @@ impl TrzszTransfer {
     fn recv_file_md5(
         &self,
         digest: &[u8; 16],
+        file: &mut dyn TrzszFileWriter,
         progress: Option<&mut TextProgressBar>,
     ) -> Result<(), TrzszError> {
         let expected_digest = self.recv_binary("MD5", false)?;
@@ -681,6 +754,8 @@ impl TrzszTransfer {
             return Err(TrzszError::InvalidState("Check MD5 failed".to_string()));
         }
 
+        // A positive final acknowledgement also promises that local commit succeeded.
+        file.finish_file()?;
         self.send_binary("SUCC", digest)?;
         if let Some(progress) = progress {
             progress.on_done();
@@ -728,37 +803,43 @@ pub mod tests_support {
     }
 }
 
-fn decode_buffer(buffer: &str) -> Result<Vec<u8>, TrzszError> {
+fn decode_buffer(buffer: &str, limit: usize) -> Result<Vec<u8>, TrzszError> {
     let bytes = STANDARD
         .decode(buffer)
         .map_err(|error| TrzszError::InvalidState(error.to_string()))?;
-    let mut decoder = ZlibDecoder::new(bytes.as_slice());
+    let decoder = ZlibDecoder::new(bytes.as_slice());
     let mut output = Vec::new();
-    decoder.read_to_end(&mut output)?;
+    decoder.take(limit as u64 + 1).read_to_end(&mut output)?;
+    if output.len() > limit {
+        return Err(TrzszError::ChunkTooLarge {
+            requested: output.len(),
+            max: limit,
+        });
+    }
     Ok(output)
 }
 
-fn strip_tmux_status_line(buffer: &str) -> String {
-    let mut next_buffer = buffer.to_string();
-    loop {
-        let Some(begin_index) = next_buffer.find("\x1bP=") else {
-            return next_buffer;
-        };
-        let mut buffer_index = begin_index + 3;
-        let Some(mid_index) = next_buffer[buffer_index..].find("\x1bP=") else {
-            return next_buffer[..begin_index].to_string();
-        };
-        buffer_index += mid_index + 3;
-        let Some(end_index) = next_buffer[buffer_index..].find("\x1b\\") else {
-            return next_buffer[..begin_index].to_string();
-        };
-        buffer_index += end_index + 2;
-        next_buffer = format!(
-            "{}{}",
-            &next_buffer[..begin_index],
-            &next_buffer[buffer_index..]
-        );
+fn strip_tmux_status_line(line: String) -> String {
+    const START: &str = "\x1bP=";
+    const END: &str = "\x1b\\";
+    let Some((prefix, mut tail)) = line.split_once(START) else {
+        return line;
+    };
+    let mut output = String::from(prefix);
+    // Skip each complete status once, dropping an incomplete suffix as before.
+    while let Some((_, rest)) = tail
+        .split_once(START)
+        .and_then(|(_, rest)| rest.split_once(END))
+    {
+        if let Some((prefix, next)) = rest.split_once(START) {
+            output.push_str(prefix);
+            tail = next;
+        } else {
+            output.push_str(rest);
+            break;
+        }
     }
+    output
 }
 
 #[cfg(test)]
@@ -814,6 +895,70 @@ mod tests {
         let encoded = encode_buffer(config.to_string().as_bytes()).unwrap();
         transfer.add_received_data(format!("#CFG:{encoded}\n").as_bytes());
         assert_eq!(transfer.recv_config().unwrap(), config);
+    }
+
+    #[test]
+    fn rejects_invalid_records_without_echoing_private_input() {
+        let writes = Arc::new(Mutex::new(Vec::new()));
+        let out = writes.clone();
+        let mut transfer =
+            TrzszTransfer::new(move |bytes| out.lock().unwrap().push(bytes), false, 1024);
+        transfer.add_received_data("错:private-input\n#OTHER:private-input\n".as_bytes());
+        for _ in 0..2 {
+            let error = transfer.recv_check("DATA", false).unwrap_err();
+            assert!(!error.to_string().contains("private-input"));
+        }
+        transfer
+            .client_error(&TrzszError::InvalidPath("private-path".into()))
+            .unwrap();
+        let sent = writes.lock().unwrap();
+        let fail = std::str::from_utf8(&sent[0])
+            .unwrap()
+            .trim()
+            .strip_prefix("#FAIL:")
+            .unwrap();
+        assert_eq!(decode_buffer(fail, 128).unwrap(), b"invalid_path");
+    }
+
+    #[test]
+    fn limits_data_on_wire_and_after_decoding_before_ack() {
+        let mut transfer =
+            TrzszTransfer::new(|_| panic!("unexpected acknowledgement"), false, 1024);
+        transfer.add_received_data(b"#NUM:3\n#SIZE:8\n");
+        assert!(matches!(
+            transfer.recv_file_num(Some(2), None),
+            Err(TrzszError::MaxFileCountExceeded {
+                selected: 3,
+                max: 2
+            })
+        ));
+        assert!(matches!(
+            transfer.recv_file_size(7, None),
+            Err(TrzszError::MaxTotalBytesExceeded {
+                selected: 8,
+                max: 7
+            })
+        ));
+        transfer.add_received_data(b"#DATA:999999999\n#DATA:0\n#DATA:4\n!x!x#DATA:3\nabc");
+        assert!(matches!(
+            transfer.recv_data(true, &[], 10),
+            Err(TrzszError::ChunkTooLarge { max: 10, .. })
+        ));
+        assert!(matches!(
+            transfer.recv_data(true, &[], 10),
+            Err(TrzszError::InvalidState(_))
+        ));
+        let escapes = [[b'a', b'!', b'x']];
+        assert_eq!(transfer.recv_data(true, &escapes, 2).unwrap(), b"aa");
+        assert!(matches!(
+            transfer.recv_data(true, &escapes, 2),
+            Err(TrzszError::ChunkTooLarge { max: 2, .. })
+        ));
+        transfer.add_received_data(b"#DATA:eJzLSy1XSMssyi1PLEoFAB51BMg=\n");
+        assert!(matches!(
+            transfer.recv_data(false, &[], 3),
+            Err(TrzszError::ChunkTooLarge { max: 3, .. })
+        ));
     }
 
     #[test]

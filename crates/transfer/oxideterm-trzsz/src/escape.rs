@@ -38,11 +38,15 @@ pub fn escape_data(data: &[u8], escape_codes: &[EscapeCode]) -> Vec<u8> {
 }
 
 pub fn unescape_data(data: &[u8], escape_codes: &[EscapeCode]) -> Vec<u8> {
-    if escape_codes.is_empty() {
-        return data.to_vec();
-    }
+    unescape_owned(data.to_vec(), escape_codes)
+}
 
-    let mut buffer = Vec::with_capacity(data.len());
+pub(crate) fn unescape_owned(mut data: Vec<u8>, escape_codes: &[EscapeCode]) -> Vec<u8> {
+    if escape_codes.is_empty() {
+        return data;
+    }
+    // Each escape collapses two input bytes to one; the write cursor never overtakes the read cursor.
+    let mut dest = 0;
     let mut source_index = 0;
     while source_index < data.len() {
         let escape_code = if source_index < data.len() - 1 {
@@ -54,12 +58,14 @@ pub fn unescape_data(data: &[u8], escape_codes: &[EscapeCode]) -> Vec<u8> {
         };
 
         if let Some(escape_code) = escape_code {
-            buffer.push(escape_code[0]);
+            data[dest] = escape_code[0];
             source_index += 2;
         } else {
-            buffer.push(data[source_index]);
+            data[dest] = data[source_index];
             source_index += 1;
         }
+        dest += 1;
     }
-    buffer
+    data.truncate(dest);
+    data
 }

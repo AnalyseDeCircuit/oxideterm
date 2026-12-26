@@ -16,7 +16,7 @@ pub fn build_upload_entries(
     owner_id: &str,
     api_version: u32,
     paths: Vec<String>,
-    allow_directory: bool,
+    policy: &crate::TrzszTransferPolicy,
 ) -> Result<Vec<TrzszUploadEntryDto>, TrzszError> {
     validate_api_version(api_version)?;
     validate_owner_id(owner_id)?;
@@ -29,6 +29,25 @@ pub fn build_upload_entries(
 
     let mut entries = Vec::new();
     let mut authorized_paths = HashSet::new();
+    let mut file_count = 0;
+    let mut total = 0u64;
+    let mut account_file = |size: u64| -> Result<(), TrzszError> {
+        file_count += 1;
+        if file_count > policy.max_file_count {
+            return Err(TrzszError::MaxFileCountExceeded {
+                selected: file_count,
+                max: policy.max_file_count,
+            });
+        }
+        if size > policy.max_total_bytes - total {
+            return Err(TrzszError::MaxTotalBytesExceeded {
+                selected: total.saturating_add(size),
+                max: policy.max_total_bytes,
+            });
+        }
+        total += size;
+        Ok(())
+    };
 
     for (index, raw_path) in paths.iter().enumerate() {
         let root = PathBuf::from(raw_path);
@@ -36,7 +55,7 @@ pub fn build_upload_entries(
         if root_metadata.file_type().is_symlink() {
             return Err(TrzszError::SymlinkNotAllowed(root.display().to_string()));
         }
-        if root_metadata.is_dir() && !allow_directory {
+        if root_metadata.is_dir() && !policy.allow_directory {
             return Err(TrzszError::DirectoryNotAllowed(root.display().to_string()));
         }
 
@@ -48,6 +67,7 @@ pub fn build_upload_entries(
         )?;
 
         if root_metadata.is_file() {
+            account_file(root_metadata.len())?;
             authorized_paths.insert(canonical_root.clone());
             entries.push(TrzszUploadEntryDto {
                 path_id: (index + 1) as u64,
@@ -69,6 +89,19 @@ pub fn build_upload_entries(
                 ));
             }
 
+            if metadata.is_dir() {
+                if !policy.allow_directory {
+                    return Err(TrzszError::DirectoryNotAllowed(
+                        entry.path().display().to_string(),
+                    ));
+                }
+            } else {
+                account_file(if metadata.is_file() {
+                    metadata.len()
+                } else {
+                    0
+                })?;
+            }
             let relative = entry
                 .path()
                 .strip_prefix(&canonical_root)
@@ -186,7 +219,10 @@ mod tests {
             "owner-1",
             TRZSZ_API_VERSION,
             vec![file_path.to_string_lossy().to_string()],
-            false,
+            &crate::TrzszTransferPolicy {
+                allow_directory: false,
+                ..Default::default()
+            },
         )
         .expect("build entries");
 
@@ -211,6 +247,21 @@ mod tests {
         )
         .expect("read chunk");
         assert_eq!(chunk, b"hello");
+        fs::write(&file_path, b"hello world appended").unwrap();
+        let read = |offset| {
+            read_upload_chunk(
+                &state,
+                "owner-1",
+                TRZSZ_API_VERSION,
+                &handle.handle_id,
+                offset,
+                64,
+            )
+            .unwrap()
+        };
+        assert_eq!(read(5), b" world");
+        assert_eq!(read(11), b"");
+        assert_eq!(read(1), b"ello world");
 
         close_upload_file(
             state.as_ref(),
@@ -219,6 +270,42 @@ mod tests {
             &handle.handle_id,
         )
         .expect("close handle");
+    }
+
+    #[test]
+    fn over_limit_scan_stops_before_next_path_and_grants_nothing() {
+        let temp = tempdir().unwrap();
+        let selected = temp.path().join("selected");
+        fs::write(&selected, b"123").unwrap();
+        let state = TrzszState::new_for_tests(Duration::from_secs(60));
+        let path = selected.to_string_lossy().into_owned();
+        for (count, bytes, expected) in [
+            (1, 6, "max_file_count_exceeded"),
+            (2, 5, "max_total_bytes_exceeded"),
+        ] {
+            let policy = crate::TrzszTransferPolicy {
+                max_file_count: count,
+                max_total_bytes: bytes,
+                ..Default::default()
+            };
+            let error = build_upload_entries(
+                &state,
+                "owner",
+                TRZSZ_API_VERSION,
+                vec![
+                    path.clone(),
+                    path.clone(),
+                    temp.path().join("missing").to_string_lossy().into_owned(),
+                ],
+                &policy,
+            )
+            .unwrap_err();
+            assert_eq!(error.code().as_str(), expected);
+            assert!(matches!(
+                open_upload_file(&state, "owner", TRZSZ_API_VERSION, path.clone()),
+                Err(crate::TrzszError::UnauthorizedPath(_))
+            ));
+        }
     }
 
     #[test]
@@ -256,7 +343,7 @@ mod tests {
             "owner-1",
             TRZSZ_API_VERSION,
             vec![root.to_string_lossy().to_string()],
-            true,
+            &crate::TrzszTransferPolicy::default(),
         )
         .expect_err("symlink should be rejected");
 

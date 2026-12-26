@@ -191,10 +191,8 @@ impl TrzszConsumer {
                     events.push(TrzszConsumerEvent::SendServer(bytes));
                 }
                 TrzszFilterOutput::TransferData(bytes) => {
-                    if let Some(transfer) = self.transfer.as_mut() {
-                        transfer.add_received_data(&bytes);
-                    } else if let Some(input) = self.transfer_input.as_ref() {
-                        input.add_received_data(&bytes);
+                    if let Some(input) = self.transfer_input.as_ref() {
+                        input.push_owned(bytes);
                     }
                     events.push(TrzszConsumerEvent::TransferDataQueued);
                 }

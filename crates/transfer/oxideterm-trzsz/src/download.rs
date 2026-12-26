@@ -299,17 +299,18 @@ pub fn write_download_chunk(
     owner_id: &str,
     api_version: u32,
     writer_id: &str,
-    data: Vec<u8>,
+    data: impl AsRef<[u8]>,
 ) -> Result<(), TrzszError> {
     validate_api_version(api_version)?;
     validate_owner_id(owner_id)?;
+    let data = data.as_ref();
     if data.len() > MAX_TRANSFER_CHUNK_SIZE {
         return Err(TrzszError::ChunkTooLarge {
             requested: data.len(),
             max: MAX_TRANSFER_CHUNK_SIZE,
         });
     }
-    state.write_download_chunk(owner_id, writer_id, &data)
+    state.write_download_chunk(owner_id, writer_id, data)
 }
 
 pub fn finish_download_file(
@@ -404,6 +405,32 @@ mod tests {
             b"hello"
         );
         assert!(!PathBuf::from(open.temp_path).exists());
+    }
+
+    #[test]
+    fn failed_replacement_preserves_previous_download() {
+        let temp = tempdir().unwrap();
+        let root = temp.path().to_string_lossy().into_owned();
+        let state = TrzszState::new_for_tests(Duration::from_secs(60));
+        prepare_download_root(&state, "owner", TRZSZ_API_VERSION, root.clone()).unwrap();
+        let target = temp.path().join("keep.txt");
+        fs::write(&target, b"original").unwrap();
+        let pending = open_save_file(
+            &state,
+            "owner",
+            TRZSZ_API_VERSION,
+            root,
+            "keep.txt".into(),
+            false,
+            true,
+        )
+        .unwrap();
+        // Simulate a staging file lost before publication, after the destination was checked.
+        fs::remove_file(pending.temp_path).unwrap();
+        assert!(
+            finish_download_file(&state, "owner", TRZSZ_API_VERSION, &pending.writer_id).is_err()
+        );
+        assert_eq!(fs::read(target).unwrap(), b"original");
     }
 
     #[test]

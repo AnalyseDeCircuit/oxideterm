@@ -4,7 +4,15 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
 
-use crate::TrzszError;
+use std::time::{Duration, Instant};
+
+use crate::{MAX_TRANSFER_CHUNK_SIZE, TrzszError};
+
+pub(crate) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(100);
+// Binary escaping can double the payload. Text mode also has to allow for
+// compression overhead, base64, and terminal decoration around the record.
+pub(crate) const MAX_BINARY: usize = 2 * MAX_TRANSFER_CHUNK_SIZE;
+pub(crate) const MAX_LINE: usize = 4 * MAX_TRANSFER_CHUNK_SIZE;
 
 #[derive(Clone, Default)]
 pub struct TrzszBuffer {
@@ -55,12 +63,17 @@ impl TrzszBuffer {
     }
 
     pub fn add_buffer(&self, buffer: impl AsRef<[u8]>) {
+        self.push_owned(buffer.as_ref().to_vec());
+    }
+
+    pub(crate) fn push_owned(&self, mut buffer: Vec<u8>) {
         let mut state = self.inner.state.lock().expect("trzsz buffer mutex");
         if state.stopped {
+            zeroize::Zeroize::zeroize(&mut buffer);
             return;
         }
-        state.buffered_bytes += buffer.as_ref().len();
-        state.queue.push_back(buffer.as_ref().to_vec());
+        state.buffered_bytes += buffer.len();
+        state.queue.push_back(buffer);
         self.inner.notify.notify_all();
     }
 
@@ -91,43 +104,50 @@ impl TrzszBuffer {
     }
 
     pub fn read_line(&self) -> Result<String, TrzszError> {
-        let mut buffer = Vec::new();
-        loop {
-            let mut next = self.next_buffer()?;
-            if let Some(newline_index) = next.iter().position(|value| *value == b'\n') {
-                self.consume(newline_index + 1);
-                next.truncate(newline_index);
-            } else {
-                let len = next.len();
-                self.consume(len);
-            }
+        self.read_line_until(Instant::now() + DEFAULT_TIMEOUT, MAX_LINE)
+    }
 
-            if next.contains(&0x03) {
-                return Err(TrzszError::InvalidState("Interrupted".to_string()));
-            }
-            buffer.extend_from_slice(&next);
-            if self.previous_chunk_had_newline() {
-                return Ok(String::from_utf8_lossy(&buffer).into_owned());
-            }
-        }
+    pub(crate) fn read_line_until(
+        &self,
+        deadline: Instant,
+        limit: usize,
+    ) -> Result<String, TrzszError> {
+        let mut buffer = Vec::new();
+        while !self.take_chunk(&mut buffer, Some(b'\n'), limit, deadline)? {}
+        Ok(String::from_utf8(buffer)
+            .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned()))
     }
 
     pub fn read_binary(&self, length: usize) -> Result<Vec<u8>, TrzszError> {
-        let mut buffer = Vec::with_capacity(length);
+        self.read_binary_until(length, Instant::now() + DEFAULT_TIMEOUT)
+    }
+
+    pub(crate) fn read_binary_until(
+        &self,
+        length: usize,
+        deadline: Instant,
+    ) -> Result<Vec<u8>, TrzszError> {
+        if length > MAX_BINARY {
+            return Err(TrzszError::ChunkTooLarge {
+                requested: length,
+                max: MAX_BINARY,
+            });
+        }
+        let mut buffer = Vec::new();
         while buffer.len() < length {
-            let remaining = length - buffer.len();
-            let mut next = self.next_buffer()?;
-            if next.len() > remaining {
-                next.truncate(remaining);
-            }
-            self.consume(next.len());
-            buffer.extend_from_slice(&next);
+            self.take_chunk(&mut buffer, None, length, deadline)?;
         }
         Ok(buffer)
     }
 
     pub fn read_line_on_windows(&self) -> Result<String, TrzszError> {
+        self.read_windows_until(Instant::now() + DEFAULT_TIMEOUT)
+    }
+
+    pub(crate) fn read_windows_until(&self, deadline: Instant) -> Result<String, TrzszError> {
         let mut buffer = Vec::new();
+        let mut next = Vec::new();
+        let mut remaining = MAX_LINE;
         let mut last_byte: u8 = 0x1b;
         let mut skip_vt100 = false;
         let mut has_newline = false;
@@ -136,22 +156,10 @@ impl TrzszBuffer {
         let mut previous_has_cursor_home = false;
 
         loop {
-            let mut next = self.next_buffer()?;
-            let had_bang = if let Some(newline_index) = next.iter().position(|value| *value == b'!')
-            {
-                self.consume(newline_index + 1);
-                next.truncate(newline_index);
-                true
-            } else {
-                let len = next.len();
-                self.consume(len);
-                false
-            };
-
-            for char_code in next {
-                if char_code == 0x03 {
-                    return Err(TrzszError::InvalidState("Interrupted".to_string()));
-                }
+            next.clear();
+            let had_bang = self.take_chunk(&mut next, Some(b'!'), remaining, deadline)?;
+            remaining -= next.len();
+            for &char_code in &next {
                 if char_code == b'\n' {
                     has_newline = true;
                 }
@@ -199,47 +207,75 @@ impl TrzszBuffer {
             }
 
             if had_bang && !buffer.is_empty() && !skip_vt100 {
-                return Ok(String::from_utf8_lossy(&buffer).into_owned());
+                return Ok(String::from_utf8(buffer).expect("filtered ASCII"));
             }
         }
     }
 
-    fn next_buffer(&self) -> Result<Vec<u8>, TrzszError> {
+    // Consume exactly one contiguous prefix under the lock. Never clone the unread
+    // suffix: a single SSH packet may contain many short protocol records.
+    fn take_chunk(
+        &self,
+        out: &mut Vec<u8>,
+        delimiter: Option<u8>,
+        limit: usize,
+        deadline: Instant,
+    ) -> Result<bool, TrzszError> {
         let mut state = self.inner.state.lock().expect("trzsz buffer mutex");
         loop {
-            if state.next_index < state.next_buffer.len() {
-                return Ok(state.next_buffer[state.next_index..].to_vec());
-            }
-
             if state.stopped {
                 return Err(TrzszError::InvalidState("Stopped".to_string()));
             }
-
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                return Err(TrzszError::InvalidState("Transfer timed out".into()));
+            };
+            if state.next_index < state.next_buffer.len() {
+                break;
+            }
             if let Some(next) = state.queue.pop_front() {
                 state.next_buffer = next;
                 state.next_index = 0;
                 continue;
             }
-
-            state = self.inner.notify.wait(state).expect("trzsz buffer condvar");
+            (state, _) = self
+                .inner
+                .notify
+                .wait_timeout(state, left)
+                .expect("trzsz buffer condvar");
         }
-    }
 
-    fn consume(&self, length: usize) {
-        let mut state = self.inner.state.lock().expect("trzsz buffer mutex");
-        state.next_index = state.next_index.saturating_add(length);
-        state.buffered_bytes = state.buffered_bytes.saturating_sub(length);
+        let bytes = &state.next_buffer[state.next_index..];
+        let remaining = limit - out.len();
+        let end = delimiter.and_then(|d| memchr::memchr(d, bytes));
+        let len = match delimiter {
+            Some(_) => end.unwrap_or(bytes.len()),
+            None => bytes.len().min(remaining),
+        };
+        if len > remaining {
+            return Err(TrzszError::ChunkTooLarge {
+                requested: out.len().saturating_add(len),
+                max: limit,
+            });
+        }
+        let consumed = len + usize::from(end.is_some());
+        let interrupted = delimiter.is_some() && memchr::memchr(0x03, &bytes[..len]).is_some();
+        if out.is_empty() && state.next_index == 0 && consumed == bytes.len() {
+            *out = std::mem::take(&mut state.next_buffer);
+            out.truncate(len);
+        } else {
+            if delimiter.is_none() && out.is_empty() {
+                out.reserve_exact(limit);
+            }
+            out.extend_from_slice(&bytes[..len]);
+            state.next_index += consumed;
+        }
+        state.buffered_bytes -= consumed;
         drop(state);
         self.wake_host();
-    }
-
-    fn previous_chunk_had_newline(&self) -> bool {
-        let state = self.inner.state.lock().expect("trzsz buffer mutex");
-        state.next_index > 0
-            && state
-                .next_buffer
-                .get(state.next_index.saturating_sub(1))
-                .is_some_and(|value| *value == b'\n')
+        if interrupted {
+            return Err(TrzszError::InvalidState("Interrupted".to_string()));
+        }
+        Ok(end.is_some())
     }
 }
 
@@ -270,6 +306,29 @@ mod tests {
         buffer.add_buffer(b"abcdef");
         assert_eq!(buffer.read_binary(4).unwrap(), b"abcd");
         assert_eq!(buffer.read_binary(2).unwrap(), b"ef");
+    }
+
+    #[test]
+    fn partial_records_do_not_extend_deadlines_or_exceed_limits() {
+        let buffer = TrzszBuffer::default();
+        buffer.add_buffer(b"abc");
+        assert!(
+            matches!(buffer.read_line_until(Instant::now() + Duration::from_millis(20), 8),
+            Err(TrzszError::InvalidState(msg)) if msg == "Transfer timed out")
+        );
+        buffer.add_buffer(b"ab");
+        buffer.add_buffer(b"cd\n");
+        assert!(matches!(
+            buffer.read_line_until(Instant::now() + DEFAULT_TIMEOUT, 3),
+            Err(TrzszError::ChunkTooLarge {
+                requested: 4,
+                max: 3
+            })
+        ));
+        assert!(matches!(
+            buffer.read_binary(usize::MAX),
+            Err(TrzszError::ChunkTooLarge { .. })
+        ));
     }
 
     #[test]

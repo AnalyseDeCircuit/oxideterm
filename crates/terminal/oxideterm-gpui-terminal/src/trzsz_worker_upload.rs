@@ -4,42 +4,7 @@ fn build_upload_readers(
     paths: Vec<String>,
     policy: &TrzszTransferPolicy,
 ) -> Result<Vec<Box<dyn TrzszFileReader>>, TrzszError> {
-    let entries = upload::build_upload_entries(
-        &state,
-        owner_id,
-        TRZSZ_API_VERSION,
-        paths,
-        policy.allow_directory,
-    )?;
-    if !policy.allow_directory
-        && entries
-            .iter()
-            .any(|entry| entry.is_dir || entry.rel_path.len() > 1)
-    {
-        return Err(TrzszError::DirectoryNotAllowed(
-            "terminal settings".to_string(),
-        ));
-    }
-
-    let file_count = entries.iter().filter(|entry| !entry.is_dir).count();
-    if file_count > policy.max_file_count {
-        return Err(TrzszError::MaxFileCountExceeded {
-            selected: file_count,
-            max: policy.max_file_count,
-        });
-    }
-
-    let total_bytes = entries
-        .iter()
-        .filter(|entry| !entry.is_dir)
-        .map(|entry| entry.size)
-        .sum::<u64>();
-    if total_bytes > policy.max_total_bytes {
-        return Err(TrzszError::MaxTotalBytesExceeded {
-            selected: total_bytes,
-            max: policy.max_total_bytes,
-        });
-    }
+    let entries = upload::build_upload_entries(&state, owner_id, TRZSZ_API_VERSION, paths, policy)?;
 
     Ok(entries
         .into_iter()
