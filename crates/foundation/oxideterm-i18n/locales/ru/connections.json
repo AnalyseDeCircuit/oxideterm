@@ -1,0 +1,93 @@
+{
+  "connections": {
+    "state": {
+      "connecting": "Подключение...",
+      "active": "Активно",
+      "idle": "Ожидание",
+      "disconnecting": "Отключение...",
+      "disconnected": "Отключено",
+      "error": "Ошибка: {{error}}"
+    },
+    "events": {
+      "connection_lost_reconnecting": "Подключение потеряно — переподключение...",
+      "connection_closed": "Подключение закрыто"
+    },
+    "time": {
+      "just_now": "Только что",
+      "mins_ago": "{{count}} мин. назад",
+      "hrs_ago": "{{count}} ч. назад"
+    },
+    "panel": {
+      "title": "Фоновые подключения SSH",
+      "description": "Управление активными подключениями SSH и параметрами Keep-Alive",
+      "refresh": "Обновить",
+      "no_connections": "Нет активных подключений SSH",
+      "no_connections_hint": "Новые подключения появятся здесь",
+      "terminals": "Терминалы: {{count}}",
+      "sftp": "SFTP: {{count}}",
+      "forwards": "Пробросы: {{count}}",
+      "created": "Создано: {{time}}",
+      "idle_hint": "Ожидание — {{keepAlive}}",
+      "keep_alive_enabled": "Keep-Alive",
+      "disconnect_in": "Отключение через {{min}} мин"
+    },
+    "keep_alive": {
+      "enable_tooltip": "Включить Keep-Alive (не отключать)",
+      "disable_tooltip": "Отключить Keep-Alive (отключать через {{min}} м. простоя)",
+      "legend_enabled": "Keep-Alive: без автоотключения",
+      "legend_disabled": "Стандартный: автоотключение через {{min}} мин. простоя",
+      "global_never_tooltip": "Глобальная настройка: без тайм-аута"
+    },
+    "monitor": {
+      "title": "Пул подключений",
+      "loading": "Загрузка статистики...",
+      "idle_timeout": "Простой: {{min}} мин.",
+      "idle_timeout_immediate": "Простой: отключать сразу",
+      "idle_timeout_never": "Простой: никогда",
+      "active": "Активно",
+      "idle": "Ожидание",
+      "reconnecting": "Переподключение",
+      "link_down": "Связь потеряна",
+      "terminals": "Терминалы",
+      "sftp": "SFTP",
+      "forwards": "Пробросы",
+      "summary": "Всего: {{total}} подключений • Ссылок: {{refs}}",
+      "live": "Онлайн",
+      "overview_pool_usage": "Использование пула",
+      "overview_consumers": "Потребители",
+      "overview_attention": "Требует внимания",
+      "overview_healthy": "Нет переподключаемых или разорванных подключений",
+      "overview_error": "Ошибка",
+      "overview_refresh_interval": "Обновление каждые {{seconds}} сек.",
+      "topology_nodes_edges": "Узлы: {{nodes}} • Связи: {{edges}}",
+      "topology_roots_children": "Корневые: {{roots}} / дочерние: {{children}}",
+      "ide": "IDE"
+    },
+    "status": {
+      "reconnecting_title": "Переподключение",
+      "reconnecting_wait": "Подключение восстанавливается. Подождите и повторите попытку.",
+      "reconnect_unstable": "Нестабильное подключение",
+      "try_again_later": "Подключение не стабилизировалось. Повторите попытку позже.",
+      "connection_failed": "Ошибка подключения",
+      "no_connection_id": "После переподключения не назначен идентификатор подключения."
+    },
+    "failedFetchStats": "Не удалось получить статистику",
+    "ble": {
+      "resolve": {
+        "no_adapters": "нет доступных адаптеров Bluetooth",
+        "adapter_open_failed": "не удалось открыть адаптер BLE: {error}",
+        "device_enumeration_failed": "не удалось получить список устройств BLE: {error}",
+        "scan_failed": "ошибка сканирования BLE: {error}",
+        "no_device_matched": "в радиусе действия нет устройства BLE для профиля ({identity})",
+        "ambiguous_device": "Несколько устройств BLE соответствуют {identity}; выберите устройство после нового сканирования.",
+        "device_busy": "Это устройство BLE ({device}) уже открыто; закройте его терминал перед повторным открытием.",
+        "cancelled": "Подключение BLE отменено",
+        "connect_failed": "ошибка подключения BLE: {error}",
+        "service_discovery_failed": "ошибка обнаружения сервисов: {error}",
+        "service_mismatch": "устройство найдено, но не объявляет целевой сервис {uuid}",
+        "direct_connect_failed": "Прямое подключение к {identity} не удалось: {reason}. Повторите попытку или найдите устройство через новое подключение.",
+        "invalid_service_uuid": "некорректный UUID сервиса: {uuid}"
+      }
+    }
+  }
+}
