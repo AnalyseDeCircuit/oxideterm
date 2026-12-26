@@ -179,6 +179,10 @@ impl StoredTransferProgress {
         matches!(self.status, TransferStatus::Paused | TransferStatus::Failed)
     }
 
+    pub fn can_recover_interrupted(&self) -> bool {
+        self.status == TransferStatus::Failed
+    }
+
     pub fn is_active(&self) -> bool {
         self.status == TransferStatus::Active
     }

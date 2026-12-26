@@ -75,6 +75,58 @@ impl WorkspaceApp {
         }
     }
 
+    pub(in crate::workspace) fn sync_standalone_consoles(&mut self) {
+        for console in self.sftp_consoles.values_mut() {
+            let SftpRemoteId::Standalone(id) = &console.remote_id else {
+                continue;
+            };
+            let live = self.standalone_sftp_sessions.get(id).filter(|s| {
+                s.handle.has_open_transport()
+                    && matches!(
+                        s.handle.state(),
+                        oxideterm_ssh::ConnectionState::Idle
+                            | oxideterm_ssh::ConnectionState::Active
+                    )
+            });
+            let mut connected = false;
+            if let Some(endpoint) = live {
+                let same = matches!(
+                    &*console.backend.read(),
+                    oxideterm_gpui_sftp::native::SftpRemoteBackend::Standalone { handle }
+                        if handle.connection_id() == endpoint.connection_id
+                            && handle.transport_identity() == endpoint.handle.transport_identity()
+                );
+                if same && console._standalone_lease.is_some() {
+                    connected = true;
+                } else if let Some(lease) = self.ssh_registry.lease_consumer(
+                    &endpoint.connection_id,
+                    oxideterm_ssh::ConnectionConsumer::Sftp(format!(
+                        "standalone-console:{id}:{}",
+                        uuid::Uuid::new_v4()
+                    )),
+                ) {
+                    if console.connected {
+                        console.controller.connection_state_changed(false);
+                        console.connected = false;
+                    }
+                    *console.backend.write() =
+                        oxideterm_gpui_sftp::native::SftpRemoteBackend::Standalone {
+                            handle: endpoint.handle.clone(),
+                        };
+                    console._standalone_lease = Some(lease);
+                    connected = true;
+                }
+            }
+            if !connected {
+                console._standalone_lease = None;
+            }
+            if console.connected != connected {
+                console.connected = connected;
+                console.controller.connection_state_changed(connected);
+            }
+        }
+    }
+
     pub(in crate::workspace) fn close_sftp_console_for_session(
         &mut self,
         session_id: TerminalSessionId,
@@ -340,10 +392,11 @@ impl WorkspaceApp {
         );
         terminal.set_unicode_width_policy(unicode_width_policy);
         let shared_session = Arc::new(parking_lot::Mutex::new(terminal));
+        let backend = Arc::new(parking_lot::RwLock::new(backend));
         let host: Arc<dyn SftpConsoleHost> = Arc::new(WorkspaceSftpConsoleHost {
             remote_id: remote_id.clone(),
             worker: self.sftp_view().read(cx).worker_sender(),
-            backend,
+            backend: backend.clone(),
             transfer_manager: self.sftp_transfer_manager.clone(),
             label: title.clone(),
             unicode_width_policy,
@@ -367,6 +420,8 @@ impl WorkspaceApp {
                 remote_id,
                 title,
                 controller,
+                backend,
+                connected: true,
                 _standalone_lease: standalone_lease,
             },
         );

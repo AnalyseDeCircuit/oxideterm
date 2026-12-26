@@ -10,13 +10,15 @@ pub struct SftpConsoleRuntime {
     pub controller: SftpConsoleController,
     // Keeps a standalone SFTP endpoint's SSH connection registered while this
     // console is open, independent of any GUI SFTP browser tab.
+    pub backend: Arc<parking_lot::RwLock<SftpRemoteBackend>>,
+    pub connected: bool,
     pub _standalone_lease: Option<ConnectionConsumerLease>,
 }
 
 pub struct WorkspaceSftpConsoleHost {
     pub remote_id: SftpRemoteId,
     pub worker: delivery::ActiveDeliverySender<SftpWorkerResult>,
-    pub backend: SftpRemoteBackend,
+    pub backend: Arc<parking_lot::RwLock<SftpRemoteBackend>>,
     pub transfer_manager: Arc<SftpTransferManager>,
     pub label: String,
     pub unicode_width_policy: UnicodeWidthPolicy,
@@ -25,12 +27,13 @@ pub struct WorkspaceSftpConsoleHost {
 impl SftpConsoleHost for WorkspaceSftpConsoleHost {
     fn acquire_session(&self) -> BoxFuture<'_, Result<ConsoleSession, String>> {
         Box::pin(async move {
-            if self.backend.is_elevated() {
+            let backend = self.backend.read().clone();
+            if backend.is_elevated() {
                 return Err(
                     "Elevated SFTP sessions do not expose the shared normal SFTP channel".into(),
                 );
             }
-            let connection = self.backend.resolve_connection().await?;
+            let connection = backend.resolve_connection().await?;
             let shared = connection
                 .acquire_sftp_with_meta()
                 .await
@@ -57,7 +60,9 @@ impl SftpConsoleHost for WorkspaceSftpConsoleHost {
     fn notify_remote_changed(&self, paths: Vec<String>) {
         let changes = paths
             .into_iter()
-            .map(|path| SftpDirectoryChange::remote(self.remote_id.clone(), path, &self.backend))
+            .map(|path| {
+                SftpDirectoryChange::remote(self.remote_id.clone(), path, &self.backend.read())
+            })
             .collect();
         // The console reports its own result. Only invalidate matching browser surfaces.
         let _ = self.worker.send(SftpWorkerResult::RemoteMutationComplete {

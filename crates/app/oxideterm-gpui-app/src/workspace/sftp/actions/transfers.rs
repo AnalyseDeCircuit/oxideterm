@@ -86,7 +86,7 @@ impl WorkspaceApp {
                     return None;
                 }
                 let item = store.load(&key).await.ok()??;
-                if item.transfer_id != key || !item.is_incomplete() {
+                if item.transfer_id != key || !item.can_recover_interrupted() {
                     return None;
                 }
                 let _ = router.acquire_sftp(&owner).await;

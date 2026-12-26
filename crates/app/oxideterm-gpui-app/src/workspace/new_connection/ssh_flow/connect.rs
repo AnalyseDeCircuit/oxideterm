@@ -134,7 +134,14 @@ impl WorkspaceApp {
             if self
                 .standalone_sftp_sessions
                 .get(&endpoint.id)
-                .is_some_and(|ep| ep.handle.has_open_transport())
+                .is_some_and(|ep| {
+                    ep.handle.has_open_transport()
+                        && matches!(
+                            ep.handle.state(),
+                            oxideterm_ssh::ConnectionState::Active
+                                | oxideterm_ssh::ConnectionState::Idle
+                        )
+                })
             {
                 self.ssh_registry
                     .release(endpoint.handle.connection_id(), &endpoint.consumer);
@@ -157,6 +164,7 @@ impl WorkspaceApp {
         };
         let (primary, primary_path) = adopt(sftp.primary);
         let secondary = sftp.secondary.map(adopt);
+        self.sync_standalone_consoles();
         if let Some(profile_id) = sftp.saved_profile_id {
             self.record_profile_usage(oxideterm_connections::UsageKind::Sftp, profile_id, cx);
         }

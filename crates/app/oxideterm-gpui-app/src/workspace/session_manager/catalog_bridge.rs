@@ -317,7 +317,16 @@ impl WorkspaceApp {
             &self.i18n,
             group,
             &known_hosts,
-            &|id| self.standalone_sftp_sessions.contains_key(id),
+            &|id| {
+                self.standalone_sftp_sessions.get(id).is_some_and(|s| {
+                    s.handle.has_open_transport()
+                        && matches!(
+                            s.handle.state(),
+                            oxideterm_ssh::ConnectionState::Active
+                                | oxideterm_ssh::ConnectionState::Idle
+                        )
+                })
+            },
         );
         let mut skipped: Vec<String> = Vec::new();
         for decision in decisions {

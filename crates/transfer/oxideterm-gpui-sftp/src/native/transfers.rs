@@ -583,7 +583,15 @@ impl SftpWorkers<'_> {
             .await;
             manager.finish_recovery_owner(
                 &transfer_id,
-                matches!(&transfer, Err(SshTransferError::Transfer(_))),
+                matches!(&transfer, Err(SshTransferError::Transfer(_)))
+                    && !_control.is_paused()
+                    && !_control.is_cancelled()
+                    && (_control.interrupt_reason().is_some()
+                        || !resolved_handle.has_open_transport()
+                        || matches!(
+                            resolved_handle.state(),
+                            oxideterm_ssh::ConnectionState::LinkDown
+                        )),
             );
             let started = matches!(transfer, Ok(()) | Err(SshTransferError::Transfer(_)));
             let result = match transfer {

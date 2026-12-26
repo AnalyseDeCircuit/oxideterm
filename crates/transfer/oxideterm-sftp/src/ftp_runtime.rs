@@ -19,6 +19,7 @@ use tokio_util::sync::CancellationToken;
 pub struct FtpRuntime {
     pub options: Arc<ConnectOptions>,
     pub cancel: CancellationToken,
+    browse_stale: std::sync::atomic::AtomicBool,
     browse: tokio::sync::Mutex<Option<FtpSession>>,
     connection_error: Box<dyn Fn(&oxideterm_ftp::Error) -> String + Send + Sync>,
 }
@@ -140,12 +141,25 @@ impl FtpRuntime {
             connection_error: Box::new(connection_error),
             options: Arc::new(options),
             cancel: CancellationToken::new(),
+            browse_stale: Default::default(),
             browse: tokio::sync::Mutex::new(Some(session)),
         }
     }
 
+    // Leave in-flight transfers alone. Never replay a mutation on a new socket.
+    pub fn invalidate_browse_socket(&self) {
+        self.browse_stale
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
     async fn browsing(&self) -> Result<tokio::sync::MappedMutexGuard<'_, FtpSession>, String> {
         let mut slot = self.browse.lock().await;
+        if self
+            .browse_stale
+            .swap(false, std::sync::atomic::Ordering::AcqRel)
+        {
+            slot.take();
+        }
         if !slot.as_ref().is_some_and(FtpSession::is_reusable) {
             *slot = Some(
                 FtpSession::connect(&self.options, &self.cancel)
