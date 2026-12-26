@@ -418,11 +418,21 @@ impl TabStripState {
         window: &Window,
     ) -> f32 {
         let metrics = tokens.metrics;
+        let modern = tokens.is_modern_shell();
+        let padding_x = if modern {
+            metrics.tab_padding_x.max(10.0)
+        } else {
+            metrics.tab_padding_x
+        };
+        // Account for Modern slot margins (4px), 1px side borders (2px), and
+        // active semibold glyph advance so IP/host titles do not clip early.
+        let modern_extra = if modern { 8.0 } else { 0.0 };
         (self.text_width(title, metrics.tab_font_size, font, window)
-            + metrics.tab_padding_x * 2.0
+            + padding_x * 2.0
             + metrics.tab_icon_size
             + metrics.tab_gap * 2.0
             + controls
+            + modern_extra
             + 1.0)
             .ceil()
     }

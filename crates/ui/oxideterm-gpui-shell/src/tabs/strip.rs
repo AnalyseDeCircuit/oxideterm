@@ -482,7 +482,7 @@ impl Render for MeasuredTabStrip {
             .flex_row()
             .items_center()
             .pl(px(if modern {
-                tokens.metrics.tabbar_leading_offset.max(8.0)
+                tokens.metrics.tabbar_leading_offset.max(10.0)
             } else {
                 tokens.metrics.tabbar_leading_offset
             }))
@@ -929,7 +929,7 @@ impl Render for MeasuredTabStrip {
                     .relative()
                     .flex()
                     .items_center()
-                    .when(modern, |slot| slot.px(px(2.0)))
+                    .when(modern, |slot| slot.px(px(2.0)).pt(px(3.0)))
                     .when(
                         insertion_slot == Some(current_visible_index) || after_last,
                         |slot| {
@@ -1025,7 +1025,7 @@ fn return_placeholder(
         .w(px(tab_width))
         .h_full()
         .flex_none()
-        .when(modern, |slot| slot.px(px(2.0)))
+        .when(modern, |slot| slot.px(px(2.0)).pt(px(3.0)))
         .flex()
         .items_center()
         .child(placeholder)
@@ -1116,7 +1116,7 @@ fn exit_visual(
         .flex_none()
         .flex()
         .items_center()
-        .when(modern, |slot| slot.px(px(2.0)))
+        .when(modern, |slot| slot.px(px(2.0)).pt(px(3.0)))
         .overflow_hidden()
         .opacity(visibility)
         .child(tab.opacity(content_opacity))

@@ -192,25 +192,20 @@ impl WorkspaceTitlebar {
             + right_toggle_width
             + if actions_on_left { 0.0 } else { actions_width };
         let side_min_width = left_min_width.max(right_min_width);
-        // Align the merged tab strip with the docked workbench left edge only
-        // when the viewport has room for a full left navigation column + tabs.
+        // Align the merged tab strip past the docked workbench's 12px top-left
+        // corner so the active folder-tab sits cleanly on the flat top rim.
         const MIN_ALIGNED_VIEWPORT_WIDTH: f32 = 960.0;
         const MIN_ALIGNED_SCOPE_WIDTH: f32 = 72.0;
-        let tab_inner_leading = tokens.metrics.tabbar_leading_offset.max(8.0);
         let min_aligned_leading = if actions_in_merged_left {
             left_controls_width + left_toggle_width + MIN_ALIGNED_SCOPE_WIDTH + actions_width + 16.0
         } else {
             0.0
         };
-        let aligned_leading_width = self
-            .center_tabs_leading_align
-            .filter(|&edge| {
-                merged_tabs.is_some()
-                    && viewport_width >= MIN_ALIGNED_VIEWPORT_WIDTH
-                    && edge > tab_inner_leading
-            })
-            .map(|edge| (edge - tab_inner_leading).max(0.0))
-            .filter(|&leading_w| leading_w >= min_aligned_leading);
+        let aligned_leading_width = self.center_tabs_leading_align.filter(|&edge| {
+            merged_tabs.is_some()
+                && viewport_width >= MIN_ALIGNED_VIEWPORT_WIDTH
+                && edge >= min_aligned_leading
+        });
         let scope_available_width = if let Some(leading_w) = aligned_leading_width {
             let reserved = left_controls_width
                 + left_toggle_width
@@ -318,8 +313,16 @@ impl WorkspaceTitlebar {
                 4.0
             };
             let left_cluster = if let Some(leading_w) = aligned_leading_width {
-                // Match the docked left navigation column so the first tab pill
-                // starts flush with the rounded workbench sheet's left edge.
+                // Match the docked left navigation column so the first tab starts
+                // past the workbench sheet's 12px top-left corner. When no scope
+                // trigger is shown (0 tabs), anchor Windows actions to the left
+                // instead of floating them at the far end of an empty bar.
+                let has_trigger = trigger.is_some();
+                let (leading_actions, trailing_actions) = if has_trigger {
+                    (None, left_actions)
+                } else {
+                    (left_actions, None)
+                };
                 div()
                     .flex_none()
                     .w(px(leading_w))
@@ -332,6 +335,14 @@ impl WorkspaceTitlebar {
                     .when_some(trigger, |row, scope_el| {
                         row.child(div().flex_none().pl(px(scope_leading_pad)).child(scope_el))
                     })
+                    .when_some(leading_actions, |row, actions_el| {
+                        row.child(
+                            div()
+                                .flex_none()
+                                .pl(px(scope_leading_pad))
+                                .child(actions_el),
+                        )
+                    })
                     .child(
                         div()
                             .flex_1()
@@ -340,7 +351,7 @@ impl WorkspaceTitlebar {
                             .flex()
                             .child(self.left_fill),
                     )
-                    .children(left_actions)
+                    .children(trailing_actions)
             } else {
                 let has_left_actions = left_actions.is_some();
                 div()
