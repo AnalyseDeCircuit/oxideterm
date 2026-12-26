@@ -84,15 +84,22 @@ pub struct TemporarySshLaunch {
     pub password: Option<Zeroizing<String>>,
 }
 
+/// Check the original input so trimming cannot hide a control character
+/// or turn an oversized label into a valid one.
+pub fn normalize_ssh_display_name(raw: &str) -> Option<String> {
+    const MAX_NAME_BYTES: usize = 512;
+    if raw.len() > MAX_NAME_BYTES || raw.chars().any(char::is_control) {
+        return None;
+    }
+    let name = raw.trim();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
 impl TemporarySshLaunch {
     pub fn title(&self) -> String {
         self.name
             .as_deref()
-            .map(str::trim)
-            .filter(|name| {
-                !name.is_empty() && name.len() <= 512 && !name.chars().any(char::is_control)
-            })
-            .map(str::to_owned)
+            .and_then(normalize_ssh_display_name)
             .unwrap_or_else(|| format!("{}@{}", self.username, self.host))
     }
 }
@@ -102,10 +109,17 @@ fn ssh_display_name_survives_handoff_without_changing_destination() {
     let legacy = r#"{"username":"alice","host":"gateway.invalid","port":2222}"#;
     let mut launch: TemporarySshLaunch = serde_json::from_str(legacy).unwrap();
     assert_eq!(launch.title(), "alice@gateway.invalid");
-    for invalid in ["", "  ", "a\nb"] {
+    for invalid in ["", "  ", "a\nb", "\nprod", "prod\r", "\tprod"] {
         launch.name = Some(invalid.into());
         assert_eq!(launch.title(), "alice@gateway.invalid");
     }
+    let limit = format!("{}ab", "界".repeat(170));
+    launch.name = Some(limit.clone());
+    assert_eq!(launch.title(), limit);
+    launch.name = Some(format!("{limit} "));
+    assert_eq!(launch.title(), "alice@gateway.invalid");
+    launch.name = Some("界".repeat(171));
+    assert_eq!(launch.title(), "alice@gateway.invalid");
     launch.name = Some("  root@192.0.2.1  ".into());
     let wire = serde_json::to_vec(&launch).unwrap();
     let received: TemporarySshLaunch = serde_json::from_slice(&wire).unwrap();
