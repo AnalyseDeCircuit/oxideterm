@@ -10,7 +10,7 @@ impl WorkspaceRuntimeEntity {
         managed_key_resolver: ManagedKeyResolver,
         i18n: oxideterm_i18n::I18n,
     ) -> Result<(), NodeTransportStartError> {
-        self.start_node_transport_attempt(node_id, managed_key_resolver, i18n, None)
+        self.start_node_transport_attempt(node_id, managed_key_resolver, i18n, None, None)
     }
 
     pub fn start_node_transport_attempt(
@@ -19,6 +19,7 @@ impl WorkspaceRuntimeEntity {
         managed_key_resolver: ManagedKeyResolver,
         i18n: oxideterm_i18n::I18n,
         replacement: Option<(SshConfig, ReconnectSnapshot)>,
+        store: Option<&oxideterm_connections::ConnectionStore>,
     ) -> Result<(), NodeTransportStartError> {
         // Release the old attempt before reacquiring the same logical consumer.
         self.cancel_node_transport_attempt(node_id);
@@ -83,9 +84,12 @@ impl WorkspaceRuntimeEntity {
             self.node_router.clear_pre_connect_completed(node_id);
         }
         let mut config = runtime_snapshot.config;
-        config
-            .refresh_shared_login_revisions()
-            .map_err(|error| NodeTransportStartError::Route(error.to_string()))?;
+        if let Some(store) = store {
+            config.refresh_shared_login_from(store)
+        } else {
+            config.refresh_shared_login_revisions()
+        }
+        .map_err(|error| NodeTransportStartError::Route(error.to_string()))?;
         self.node_router
             .runtime_store()
             .update_shared_login_revision(node_id, &config.auth);
@@ -151,6 +155,17 @@ impl WorkspaceRuntimeEntity {
         });
         let task = self.task_runtime.spawn(async move {
             let connect = async move {
+                if let Err(error) = config.validate_shared_admission().await {
+                    let _ = reconnect_tx.send(ReconnectWorkerResult::NodeConnectFailed {
+                        diagnostic: None,
+                        node_id: worker_node_id,
+                        connection_id: worker_connection_id,
+                        error: error.to_string(),
+                        attempt_id,
+                        job_id: worker_job_id,
+                    });
+                    return;
+                }
                 // This task owns the node transport independently from terminal panes and pages.
                 if !pre_connect_completed
                     && let Some(command) = pre_connect_command
@@ -347,9 +362,7 @@ impl WorkspaceRuntimeEntity {
     }
 
     fn has_other_connection_work(&self, id: &NodeId) -> bool {
-        self.pending_ssh_terminal_opens
-            .iter()
-            .any(|open| &open.node_id == id)
+        self.pending_ssh_terminal_opens.contains_key(id)
             || self.has_active_reconnect_job(id)
             || self
                 .node_transport_attempts

@@ -29,9 +29,7 @@ pub fn resolve_ssh_node_post_connect_command(
     }
     // Temporary nodes have no saved profile. Read their zeroizing config only
     // for an explicit terminal open or reconnect and move the command into the request.
-    node_router
-        .node_runtime_snapshot(node_id)
-        .and_then(|mut snapshot| snapshot.config.post_connect_command.take())
+    node_router.runtime_store().post_connect_command(node_id)
 }
 
 /// Whether the whole subtree under `node_id` is safe to drop: every node must

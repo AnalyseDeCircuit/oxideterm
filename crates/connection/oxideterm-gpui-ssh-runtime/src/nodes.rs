@@ -213,7 +213,12 @@ pub fn indexed_saved_node_matches_saved_connection(
     connection: &oxideterm_connections::SavedConnection,
     saved_connection_id: &str,
 ) -> bool {
-    if connection.id != saved_connection_id {
+    if connection.id != saved_connection_id
+        || node.saved_connection_id.as_deref() != Some(saved_connection_id)
+        || node.endpoint.host != connection.host
+        || node.endpoint.port != connection.port
+        || node.endpoint.username != connection.username
+    {
         return false;
     }
     let Some(proxy_hops) = saved_connection_proxy_route(store, connection) else {
@@ -254,10 +259,6 @@ pub fn indexed_saved_node_matches_saved_connection(
             connection.username.as_str(),
         ),
     ) && saved_node_owner_matches_connection(node_router, node_id, saved_connection_id)
-        && node.saved_connection_id.as_deref() == Some(saved_connection_id)
-        && node.endpoint.host == connection.host
-        && node.endpoint.port == connection.port
-        && node.endpoint.username == connection.username
 }
 
 pub fn saved_tree_node_title(

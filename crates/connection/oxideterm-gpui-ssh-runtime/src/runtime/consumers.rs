@@ -12,8 +12,26 @@ impl WorkspaceRuntimeEntity {
         if self.lifecycle != WorkspaceRuntimeLifecycle::Running {
             return false;
         }
-        self.terminal_ssh_nodes.insert(session_id, node_id);
+        if let Some(previous) = self.terminal_ssh_nodes.insert(session_id, node_id.clone())
+            && previous != node_id
+        {
+            self.detach_session_index(&previous, session_id);
+        }
+        self.sessions_by_node
+            .entry(node_id)
+            .or_default()
+            .insert(session_id.0);
         true
+    }
+
+    fn detach_session_index(&mut self, node: &NodeId, session: TerminalSessionId) {
+        self.remove_pending_ssh_terminal_reconnect(node, session);
+        if let Some(ids) = self.sessions_by_node.get_mut(node) {
+            ids.remove(&session.0);
+            if ids.is_empty() {
+                self.sessions_by_node.remove(node);
+            }
+        }
     }
 
     pub fn unregister_ssh_terminal_session(
@@ -22,9 +40,8 @@ impl WorkspaceRuntimeEntity {
     ) -> Option<NodeId> {
         // Removing a terminal consumer never changes node or transport ownership.
         self.terminal_endpoint_sessions.remove(&session_id);
-        self.pending_ssh_terminal_opens
-            .retain(|request| request.reconnect_session_id != Some(session_id));
         let node_id = self.terminal_ssh_nodes.remove(&session_id)?;
+        self.detach_session_index(&node_id, session_id);
         let endpoint_session_id = session_id.0.to_string();
         let _ = self
             .node_router
@@ -72,21 +89,23 @@ impl WorkspaceRuntimeEntity {
     }
 
     pub fn has_ssh_terminal_for_node(&self, node_id: &NodeId) -> bool {
-        self.terminal_ssh_nodes.values().any(|id| id == node_id)
+        self.sessions_by_node.contains_key(node_id)
     }
 
     pub fn ssh_terminal_session_ids_for_node(&self, node_id: &NodeId) -> Vec<TerminalSessionId> {
-        let mut session_ids = self
-            .terminal_ssh_nodes
-            .iter()
-            .filter_map(|(session_id, session_node_id)| {
-                (session_node_id == node_id).then_some(*session_id)
-            })
-            .collect::<Vec<_>>();
-        // Session ids are monotonic, preserving the previous projection's
-        // stable oldest-terminal focus behavior despite HashMap storage.
-        session_ids.sort_unstable_by_key(|session_id| session_id.0);
-        session_ids
+        self.session_ids_for_node(node_id).collect()
+    }
+
+    pub fn session_ids_for_node(
+        &self,
+        node: &NodeId,
+    ) -> impl Iterator<Item = TerminalSessionId> + '_ {
+        self.sessions_by_node
+            .get(node)
+            .into_iter()
+            .flatten()
+            .copied()
+            .map(TerminalSessionId)
     }
 
     pub fn ssh_terminal_session_belongs_to_node(
@@ -105,11 +124,12 @@ impl WorkspaceRuntimeEntity {
         if self.lifecycle != WorkspaceRuntimeLifecycle::Running {
             return QueueSshTerminalOpenOutcome::WorkspaceShuttingDown;
         }
-        let outcome = if let Some(existing) =
-            self.pending_ssh_terminal_opens.iter_mut().find(|pending| {
-                pending.node_id == request.node_id
-                    && pending.reconnect_session_id == request.reconnect_session_id
-            }) {
+        let node = request.node_id.clone();
+        let bucket = self
+            .pending_ssh_terminal_opens
+            .entry(node.clone())
+            .or_default();
+        let outcome = if let Some(existing) = bucket.get_mut(&request.reconnect_session_id) {
             // Preserve the first visible terminal request while adopting later
             // one-shot side effects without cloning secret-bearing save state.
             if existing.mark_used_connection_id.is_none() {
@@ -126,15 +146,19 @@ impl WorkspaceRuntimeEntity {
             existing.open_sftp_on_connect |= request.open_sftp_on_connect;
             QueueSshTerminalOpenOutcome::Coalesced
         } else {
-            self.pending_ssh_terminal_opens.push_back(request);
+            bucket.insert(request.reconnect_session_id, request);
             QueueSshTerminalOpenOutcome::Queued
         };
-        let requests = self.take_ready_ssh_terminal_opens();
-        if requests.is_empty() {
-            outcome
-        } else {
-            self.publish_ready_terminal_requests(requests, cx);
+        // Readiness belongs to this request's node, not to another queued connection.
+        if self
+            .node_router
+            .node_state(&node)
+            .is_ok_and(|s| s.state.readiness == NodeReadiness::Ready)
+        {
+            self.publish_ssh_terminal_opens_for_connected_node(&node, cx);
             QueueSshTerminalOpenOutcome::Ready
+        } else {
+            outcome
         }
     }
 
@@ -145,8 +169,8 @@ impl WorkspaceRuntimeEntity {
     ) {
         if let Some(pending) = self
             .pending_ssh_terminal_opens
-            .iter_mut()
-            .find(|pending| pending.node_id == *node_id && pending.reconnect_session_id.is_none())
+            .get_mut(node_id)
+            .and_then(|bucket| bucket.get_mut(&None))
         {
             // Only newly materialized direct roots are removed after failure.
             pending.cleanup_node_id = Some(cleanup_node_id);
@@ -155,16 +179,13 @@ impl WorkspaceRuntimeEntity {
 
     pub fn pending_ssh_terminal_open_cleanup_for_node(&self, node_id: &NodeId) -> Option<NodeId> {
         self.pending_ssh_terminal_opens
-            .iter()
-            .find(|pending| pending.node_id == *node_id && pending.reconnect_session_id.is_none())
+            .get(node_id)
+            .and_then(|bucket| bucket.get(&None))
             .and_then(|pending| pending.cleanup_node_id.clone())
     }
 
     pub fn remove_pending_ssh_terminal_opens_for_node(&mut self, node_id: &NodeId) -> bool {
-        let before = self.pending_ssh_terminal_opens.len();
-        self.pending_ssh_terminal_opens
-            .retain(|pending| pending.node_id != *node_id);
-        self.pending_ssh_terminal_opens.len() != before
+        self.pending_ssh_terminal_opens.remove(node_id).is_some()
     }
 
     pub fn remove_pending_ssh_terminal_reconnect(
@@ -172,29 +193,14 @@ impl WorkspaceRuntimeEntity {
         node_id: &NodeId,
         session_id: TerminalSessionId,
     ) -> bool {
-        let before = self.pending_ssh_terminal_opens.len();
-        self.pending_ssh_terminal_opens.retain(|pending| {
-            !(pending.node_id == *node_id && pending.reconnect_session_id == Some(session_id))
-        });
-        self.pending_ssh_terminal_opens.len() != before
-    }
-
-    fn take_ready_ssh_terminal_opens(&mut self) -> Vec<PendingSshTerminalOpen> {
-        let mut remaining = VecDeque::new();
-        let mut ready = Vec::new();
-        while let Some(request) = self.pending_ssh_terminal_opens.pop_front() {
-            let node_is_ready = self
-                .node_router
-                .node_state(&request.node_id)
-                .is_ok_and(|snapshot| snapshot.state.readiness == NodeReadiness::Ready);
-            if node_is_ready {
-                ready.push(request);
-            } else {
-                remaining.push_back(request);
-            }
+        let Some(bucket) = self.pending_ssh_terminal_opens.get_mut(node_id) else {
+            return false;
+        };
+        let removed = bucket.shift_remove(&Some(session_id)).is_some();
+        if bucket.is_empty() {
+            self.pending_ssh_terminal_opens.remove(node_id);
         }
-        self.pending_ssh_terminal_opens = remaining;
-        ready
+        removed
     }
 
     pub fn publish_ssh_terminal_opens_for_connected_node(
@@ -202,18 +208,8 @@ impl WorkspaceRuntimeEntity {
         node_id: &NodeId,
         cx: &mut Context<Self>,
     ) {
-        let mut remaining = VecDeque::new();
-        let mut ready = Vec::new();
-        while let Some(request) = self.pending_ssh_terminal_opens.pop_front() {
-            if request.node_id == *node_id {
-                ready.push(request);
-            } else {
-                remaining.push_back(request);
-            }
-        }
-        self.pending_ssh_terminal_opens = remaining;
-        if !ready.is_empty() {
-            self.publish_ready_terminal_requests(ready, cx);
+        if let Some(bucket) = self.pending_ssh_terminal_opens.remove(node_id) {
+            self.publish_ready_terminal_requests(bucket.into_values().collect(), cx);
         }
     }
 
@@ -238,10 +234,7 @@ impl WorkspaceRuntimeEntity {
     pub fn has_session_connection_work(&self, id: &NodeId) -> bool {
         self.connecting_node_locks.contains(id)
             || self.node_transport_attempts.contains_key(id)
-            || self
-                .pending_ssh_terminal_opens
-                .iter()
-                .any(|open| open.node_id == *id)
+            || self.pending_ssh_terminal_opens.contains_key(id)
             || self.connection_chain_contains(id)
             || self.has_active_reconnect_job(id)
             || self.pending_reconnect_node_ids.contains(id)

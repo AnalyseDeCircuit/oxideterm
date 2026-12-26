@@ -11,6 +11,7 @@ version = "0.1.0"
 anyhow.workspace = true
 futures-util.workspace = true
 gpui.workspace = true
+indexmap = "2"
 oxideterm-ai.workspace = true
 oxideterm-connections.workspace = true
 oxideterm-forwarding = { workspace = true, default-features = true }

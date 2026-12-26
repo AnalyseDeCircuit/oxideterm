@@ -110,6 +110,7 @@ impl WorkspaceApp {
                 resolver,
                 self.i18n.clone(),
                 Some((config, snapshot)),
+                Some(&self.connection_store),
             )
         });
         match result {
@@ -250,11 +251,10 @@ impl WorkspaceApp {
                 // A directory click after rotation must start under the new authentication revision.
                 continue;
             }
-            let sessions = runtime.ssh_terminal_session_ids_for_node(node_id);
-            let local_sessions: Vec<_> = sessions
-                .iter()
+            let local_sessions: Vec<_> = runtime
+                .session_ids_for_node(node_id)
                 .filter_map(|id| {
-                    let location = tabs.terminal_location(*id)?;
+                    let location = tabs.terminal_location(id)?;
                     let owner = tabs.detached_window_handle(location.tab_id).or_else(|| {
                         self.window_registry
                             .handle_for_role(window_registry::WindowRole::Main)
@@ -264,10 +264,10 @@ impl WorkspaceApp {
                     }) {
                         return None;
                     }
-                    Some((*id, tabs.panes().get(&location.pane_id)?))
+                    Some((id, tabs.panes().get(&location.pane_id)?))
                 })
                 .collect();
-            if !sessions.is_empty() && local_sessions.is_empty() {
+            if runtime.has_ssh_terminal_for_node(node_id) && local_sessions.is_empty() {
                 continue;
             }
             if username

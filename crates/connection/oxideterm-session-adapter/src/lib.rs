@@ -34,7 +34,7 @@ pub use ssh::{
     ssh_config_from_saved_connection, ssh_config_from_saved_connection_with_auth,
     ssh_config_from_saved_connection_with_runtime_secrets,
     ssh_config_from_standalone_sftp_endpoint_with_runtime_secrets,
-    ssh_config_from_standalone_sftp_profile_with_runtime_secrets,
+    ssh_config_from_standalone_sftp_profile_with_runtime_secrets, terminal_open_identity,
 };
 
 #[cfg(test)]

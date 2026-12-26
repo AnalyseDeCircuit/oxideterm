@@ -6,6 +6,15 @@ pub struct NodeRuntimeStore {
     host_tool_defaults: Arc<parking_lot::RwLock<oxideterm_settings::HostToolsSettings>>,
 }
 
+pub struct NodePreflightOptions {
+    pub parent_id: Option<NodeId>,
+    pub timeout: u64,
+    pub legacy: bool,
+    pub algorithms: oxideterm_connections::SshAlgorithmPreferences,
+    pub proxy: Option<crate::ProxyCommandConfig>,
+    pub gate: Option<Zeroizing<String>>,
+}
+
 impl NodeRuntimeEntry {
     fn available_ssh_tools(&self) -> oxideterm_connections::ConnectionSshTools {
         let mut tools = self
@@ -31,6 +40,53 @@ impl NodeRuntimeStore {
 
     fn entries(&self) -> impl Iterator<Item = RefMulti<'_, NodeId, NodeRuntimeEntry>> {
         LazyLock::get(&self.nodes).into_iter().flatten()
+    }
+
+    pub fn post_connect_command(&self, node: &NodeId) -> Option<String> {
+        self.node_ref(node)?.config.post_connect_command.clone()
+    }
+    pub fn default_project_directory(&self, node: &NodeId) -> Option<String> {
+        self.node_ref(node)?
+            .config
+            .default_project_directory
+            .clone()
+    }
+    pub fn shell_integration_route(&self, node: &NodeId) -> Option<Vec<(String, u16, String)>> {
+        let path = self.path_to_node(node).ok()?;
+        let mut route = Vec::with_capacity(path.len());
+        for id in path {
+            let entry = self.node_ref(&id)?;
+            let config = &entry.config;
+            for hop in config.proxy_chain.iter().flatten() {
+                route.push((hop.host.clone(), hop.port, hop.username.clone()));
+            }
+            route.push((config.host.clone(), config.port, config.username.clone()));
+        }
+        Some(route)
+    }
+
+    pub fn preflight_options(&self, node: &NodeId) -> Option<NodePreflightOptions> {
+        let entry = self.node_ref(node)?;
+        let config = &entry.config;
+        Some(NodePreflightOptions {
+            parent_id: entry.parent_id.clone(),
+            timeout: config.timeout_secs,
+            legacy: config.legacy_ssh_compatibility,
+            algorithms: config.ssh_algorithms.clone(),
+            proxy: config.proxy_command.clone(),
+            gate: if entry.parent_id.is_none() && !config.pre_connect_completed {
+                config.pre_connect_command.clone().map(Zeroizing::new)
+            } else {
+                None
+            },
+        })
+    }
+
+    pub fn saved_open_identity(
+        &self,
+        node: &NodeId,
+    ) -> Option<oxideterm_connections::SavedSshIdentity> {
+        self.node_ref(node)?.config.saved_open_identity
     }
 
     pub fn shared_login_credential(&self, node_id: &NodeId) -> Option<crate::SharedLoginAuth> {
@@ -75,7 +131,7 @@ impl NodeRuntimeStore {
                     origin,
                     connection_id: None,
                     terminal_session_id: None,
-                    terminal_endpoints: Vec::new(),
+                    terminal_endpoints: Default::default(),
                     sftp_session_id: None,
                     state: NodeState::default(),
                     created_at_ms: now_ms(),
@@ -199,7 +255,7 @@ impl NodeRuntimeStore {
                     origin,
                     connection_id: None,
                     terminal_session_id: None,
-                    terminal_endpoints: Vec::new(),
+                    terminal_endpoints: Default::default(),
                     sftp_session_id: None,
                     state: NodeState::default(),
                     created_at_ms: now_ms(),
@@ -298,11 +354,13 @@ impl NodeRuntimeStore {
         }
 
         let root_id = generated_tree_node_id("hop");
-        self.upsert_node_with_origin(root_id.clone(), hops[0].clone(), origin_for_hop(0));
+        let mut hops = hops.into_iter().enumerate();
+        let (_, first) = hops.next().expect("nonempty chain");
+        self.upsert_node_with_origin(root_id.clone(), first, origin_for_hop(0));
         let mut path_node_ids = vec![root_id.clone()];
         let mut current_id = root_id;
 
-        for (index, hop) in hops.into_iter().enumerate().skip(1) {
+        for (index, hop) in hops {
             let hop_index = index as u32;
             let node_id = generated_tree_node_id("hop");
             self.upsert_child_node_with_origin(
@@ -421,7 +479,7 @@ impl NodeRuntimeStore {
                     state: route.state.clone(),
                     connection_id: route.connection_id.clone(),
                     terminal_session_id: route.terminal_session_id.clone(),
-                    terminal_endpoints: route.terminal_endpoints.clone(),
+                    terminal_endpoints: route.terminal_endpoints.values().cloned().collect(),
                     sftp_session_id: route.sftp_session_id.clone(),
                     created_at_ms: route.created_at_ms,
                     generation: route.generation,
@@ -469,32 +527,21 @@ impl NodeRuntimeStore {
                 })
             })
             .collect::<Vec<_>>();
-        // A child cannot be restored when a secret-bearing unsaved ancestor
-        // was excluded, so prune such descendants before writing the tree.
-        loop {
-            let candidate_ids = nodes
-                .iter()
-                .map(|node| node.id.clone())
-                .collect::<HashSet<_>>();
-            let previous_len = nodes.len();
-            nodes.retain(|node| {
-                node.parent_id
-                    .as_ref()
-                    .is_none_or(|parent_id| candidate_ids.contains(parent_id))
-            });
-            if nodes.len() == previous_len {
-                break;
-            }
-        }
-        let retained_ids = nodes
-            .iter()
-            .map(|node| node.id.clone())
-            .collect::<HashSet<_>>();
+        // Parents precede children by construction. Excluding an unsafe ancestor
+        // therefore excludes its entire subtree in the same pass.
+        nodes.sort_unstable_by(|a, b| {
+            (a.depth, a.created_at_ms, &a.id.0).cmp(&(b.depth, b.created_at_ms, &b.id.0))
+        });
+        let mut retained_ids = HashSet::with_capacity(nodes.len());
+        nodes.retain(|node| {
+            node.parent_id
+                .as_ref()
+                .is_none_or(|id| retained_ids.contains(id))
+                && retained_ids.insert(node.id.clone())
+        });
         for node in &mut nodes {
-            node.children_ids
-                .retain(|child_id| retained_ids.contains(child_id));
+            node.children_ids.retain(|id| retained_ids.contains(id));
         }
-        nodes.sort_by_key(|node| (node.depth, node.created_at_ms, node.id.0.clone()));
 
         NodeTreePersistenceSnapshot {
             version: 1,
@@ -838,7 +885,10 @@ impl NodeRuntimeStore {
                     origin: node.origin,
                     connection_id: node.connection_id,
                     terminal_session_id: node.terminal_session_id,
-                    terminal_endpoints,
+                    terminal_endpoints: terminal_endpoints
+                        .into_iter()
+                        .map(|e| (e.session_id.clone(), e))
+                        .collect(),
                     sftp_session_id: node.sftp_session_id,
                     state,
                     created_at_ms: node.created_at_ms,
@@ -1168,15 +1218,9 @@ impl NodeRuntimeStore {
             .get_mut(node_id)
             .ok_or_else(|| RouteError::NodeNotFound(node_id.0.clone()))?;
         let endpoint_session_id = endpoint.session_id.clone();
-        if let Some(existing) = route
+        route
             .terminal_endpoints
-            .iter_mut()
-            .find(|existing| existing.session_id == endpoint.session_id)
-        {
-            *existing = endpoint;
-        } else {
-            route.terminal_endpoints.push(endpoint);
-        }
+            .insert(endpoint_session_id.clone(), endpoint);
         if route.terminal_session_id.is_none()
             || route.terminal_session_id.as_deref() == Some(endpoint_session_id.as_str())
         {
@@ -1205,14 +1249,12 @@ impl NodeRuntimeStore {
             .get_mut(node_id)
             .ok_or_else(|| RouteError::NodeNotFound(node_id.0.clone()))?;
         let before = route.terminal_endpoints.len();
-        route
-            .terminal_endpoints
-            .retain(|endpoint| endpoint.session_id != session_id);
+        route.terminal_endpoints.shift_remove(session_id);
         if route.terminal_session_id.as_deref() == Some(session_id) {
             route.terminal_session_id = route
                 .terminal_endpoints
                 .first()
-                .map(|endpoint| endpoint.session_id.clone());
+                .map(|(_, endpoint)| endpoint.session_id.clone());
             route.state.ws_endpoint = None;
             route.generation += 1;
         } else if route.terminal_endpoints.len() != before {
@@ -1232,11 +1274,7 @@ impl NodeRuntimeStore {
         let Some(primary_session_id) = route.terminal_session_id.as_deref() else {
             return Ok(None);
         };
-        Ok(route
-            .terminal_endpoints
-            .iter()
-            .find(|endpoint| endpoint.session_id == primary_session_id)
-            .cloned())
+        Ok(route.terminal_endpoints.get(primary_session_id).cloned())
     }
 
     fn bind_sftp_session(

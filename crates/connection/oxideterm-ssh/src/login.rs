@@ -56,7 +56,7 @@ impl ShellLogin {
         field(encoding.label().as_bytes());
         field(&timeout.as_secs().to_be_bytes());
         for step in steps.iter().flatten() {
-            field(step.pattern.as_str().as_bytes());
+            field(step.pattern.matcher.as_str().as_bytes());
             field(&[step.enter as u8]);
             match &step.reply {
                 Reply::Text(text) => {
@@ -109,8 +109,56 @@ pub enum Reply {
     Credential(Credential),
 }
 
+struct PromptPattern {
+    source: String,
+    regex: bool,
+    matcher: regex::Regex,
+}
+
+impl PromptPattern {
+    fn compile(expect: &str, regex: bool) -> Option<std::sync::Arc<Self>> {
+        use std::sync::{Arc, Weak};
+        // Only share the matcher while a real plan owns it. Never cache replies,
+        // credential references, timeouts or the stream position of a session.
+        static RECENT: parking_lot::Mutex<VecDeque<Weak<PromptPattern>>> =
+            parking_lot::Mutex::new(VecDeque::new());
+        let existing = RECENT
+            .lock()
+            .iter()
+            .rev()
+            .filter_map(Weak::upgrade)
+            .find(|p| p.regex == regex && p.source == expect);
+        if existing.is_some() {
+            return existing;
+        }
+        let rule = TerminalTriggerMatch {
+            pattern: expect.to_owned(),
+            mode: if regex {
+                TerminalTriggerMatchMode::Regex
+            } else {
+                TerminalTriggerMatchMode::Literal
+            },
+            case_sensitive: true,
+            whole_word: false,
+        };
+        let matcher = compile_output_pattern(&rule).ok()?;
+        let result = Arc::new(Self {
+            source: rule.pattern,
+            regex,
+            matcher,
+        });
+        let mut recent = RECENT.lock();
+        recent.retain(|entry| entry.strong_count() != 0);
+        if recent.len() >= 64 {
+            recent.pop_front();
+        }
+        recent.push_back(Arc::downgrade(&result));
+        Some(result)
+    }
+}
+
 pub struct Step {
-    pattern: regex::Regex,
+    pattern: std::sync::Arc<PromptPattern>,
     reply: Reply,
     enter: bool,
 }
@@ -124,17 +172,7 @@ impl Step {
         {
             return None;
         }
-        let pattern = compile_output_pattern(&TerminalTriggerMatch {
-            pattern: expect.to_owned(),
-            mode: if regex {
-                TerminalTriggerMatchMode::Regex
-            } else {
-                TerminalTriggerMatchMode::Literal
-            },
-            case_sensitive: true,
-            whole_word: false,
-        })
-        .ok()?;
+        let pattern = PromptPattern::compile(expect, regex)?;
         Some(Self {
             pattern,
             reply,
@@ -178,7 +216,12 @@ impl PromptMatcher {
                 return PromptMatch::Overflow;
             }
             self.line.push_str(line);
-            if step.pattern.find(&self.line).is_some_and(|m| !m.is_empty()) {
+            if step
+                .pattern
+                .matcher
+                .find(&self.line)
+                .is_some_and(|m| !m.is_empty())
+            {
                 self.line.zeroize();
                 return PromptMatch::Matched;
             }

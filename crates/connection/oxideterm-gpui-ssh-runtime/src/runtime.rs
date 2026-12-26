@@ -358,7 +358,9 @@ pub struct WorkspaceRuntimeEntity {
     lifecycle: WorkspaceRuntimeLifecycle,
     terminal_ssh_nodes: HashMap<TerminalSessionId, NodeId>,
     terminal_endpoint_sessions: HashMap<TerminalSessionId, SharedTerminalSession>,
-    pending_ssh_terminal_opens: VecDeque<PendingSshTerminalOpen>,
+    pending_ssh_terminal_opens:
+        HashMap<NodeId, indexmap::IndexMap<Option<TerminalSessionId>, PendingSshTerminalOpen>>,
+    sessions_by_node: HashMap<NodeId, std::collections::BTreeSet<u64>>,
     node_transport_attempts: HashMap<NodeId, NodeTransportAttempt>,
     discovery_preparations:
         HashMap<NodeId, (std::sync::Weak<()>, tokio_util::sync::CancellationToken)>,
@@ -545,7 +547,8 @@ impl WorkspaceRuntimeEntity {
             lifecycle: WorkspaceRuntimeLifecycle::Running,
             terminal_ssh_nodes: HashMap::new(),
             terminal_endpoint_sessions: HashMap::new(),
-            pending_ssh_terminal_opens: VecDeque::new(),
+            pending_ssh_terminal_opens: HashMap::new(),
+            sessions_by_node: HashMap::new(),
             node_transport_attempts: HashMap::new(),
             discovery_preparations: HashMap::new(),
             next_node_transport_attempt_id: 0,
@@ -689,6 +692,7 @@ impl WorkspaceRuntimeEntity {
         self.pending_ssh_terminal_opens.clear();
         self.terminal_endpoint_sessions.clear();
         self.terminal_ssh_nodes.clear();
+        self.sessions_by_node.clear();
 
         // Nodes are disconnected child-first so jump-host ancestors outlive
         // every dependent route. Registry entries are retired only afterward.

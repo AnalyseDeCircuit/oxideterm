@@ -203,6 +203,9 @@ pub struct SshConfig {
     /// One-shot, unauthenticated transport. Never part of a persisted profile or pool identity.
     #[serde(skip)]
     pub direct_preflight: crate::transport::DirectPreflight,
+    /// Only for focusing a live session; never authorizes a new transport.
+    #[serde(skip)]
+    pub saved_open_identity: Option<oxideterm_connections::SavedSshIdentity>,
 }
 
 impl fmt::Debug for SshConfig {
@@ -770,6 +773,7 @@ impl Default for SshConfig {
             disable_remote_env_detection: false,
             pre_connect_completed: false,
             direct_preflight: Default::default(),
+            saved_open_identity: None,
         }
     }
 }

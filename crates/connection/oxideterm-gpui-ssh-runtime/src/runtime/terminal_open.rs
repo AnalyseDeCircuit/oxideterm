@@ -285,8 +285,7 @@ impl WorkspaceRuntimeEntity {
         gpui::Entity<oxideterm_gpui_terminal::TerminalPane>,
     )> {
         // The route is already selected. Rank its consumers, not the health of the transport.
-        self.ssh_terminal_session_ids_for_node(node_id)
-            .into_iter()
+        self.session_ids_for_node(node_id)
             .filter_map(|id| lookup(id).map(|pane| (id, pane)))
             .min_by_key(|(_, pane)| {
                 let pane = pane.read(cx);

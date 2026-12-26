@@ -16,6 +16,20 @@ use oxideterm_ssh::{
 
 use crate::{auth_method_from_saved_auth, upstream_proxy_config_from_saved_policy};
 
+pub fn terminal_open_identity(
+    store: &ConnectionStore,
+    settings: &PersistedSettings,
+    conn: &SavedConnection,
+) -> Option<oxideterm_connections::SavedSshIdentity> {
+    store.terminal_open_identity(
+        conn,
+        (
+            &settings.network.upstream_proxy,
+            settings.ssh_config.allow_proxy_command,
+        ),
+    )
+}
+
 pub fn ssh_config_from_saved_connection(
     store: &ConnectionStore,
     settings: &PersistedSettings,
@@ -87,6 +101,7 @@ pub fn ssh_config_from_saved_connection_with_auth(
         disable_remote_env_detection: conn.options.disable_remote_env_detection,
         ..SshConfig::default()
     };
+    config.saved_open_identity = terminal_open_identity(store, settings, conn);
     crate::login::bind_shell_login(&mut config, conn, settings);
     Some(config.bind_shared_login_route(store, conn))
 }
@@ -198,6 +213,7 @@ pub fn ssh_config_from_saved_connection_with_runtime_secrets(
         disable_remote_env_detection: conn.options.disable_remote_env_detection,
         ..SshConfig::default()
     };
+    config.saved_open_identity = terminal_open_identity(store, settings, conn);
     crate::login::bind_shell_login(&mut config, conn, settings);
     Some(config.bind_shared_login_route(store, conn))
 }

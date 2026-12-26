@@ -259,6 +259,25 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let [id] = ids {
+            if !self.ssh_tunnels.pending_stops.contains_key(id)
+                && let Some(host) = self
+                    .forwarding_service
+                    .registry()
+                    .saved_store()
+                    .and_then(|store| store.tunnel_owner(id))
+                && !super::session_manager::TunnelDisplayStatus::from(self.ssh_tunnel_status(id))
+                    .can_stop()
+            {
+                self.start_tunnel_groups(
+                    VecDeque::from([(host, vec![id.clone()])]),
+                    automatic,
+                    window,
+                    cx,
+                );
+            }
+            return;
+        }
         let statuses = (ids.len() > 1).then(|| self.catalog_tunnel_statuses());
         let ids: HashSet<_> = ids.iter().collect();
         let candidates = self
@@ -630,9 +649,8 @@ impl WorkspaceApp {
             .session_ids()
             .into_iter()
             .filter_map(|session| self.forwarding_service.registry().get(&session))
-            .flat_map(|manager| manager.list_forwards())
-            .find(|rule| rule.id == id)
-            .map_or(ForwardStatus::Stopped, |rule| rule.status)
+            .find_map(|manager| manager.rule_status(id))
+            .unwrap_or(ForwardStatus::Stopped)
     }
 
     pub(in crate::workspace) fn stop_ssh_tunnel(

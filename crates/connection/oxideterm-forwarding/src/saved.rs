@@ -497,6 +497,15 @@ impl SavedForwardStore {
         self.sorted_forwards(|_| true)
     }
 
+    pub fn tunnel_owner(&self, id: &str) -> Option<String> {
+        self.lock_data()
+            .forwards
+            .iter()
+            .find(|row| row.id == id && row.tunnel.is_some())?
+            .owner_connection_id
+            .clone()
+    }
+
     pub fn load_saved_tunnels(&self) -> Vec<PersistedForward> {
         self.sorted_forwards(|forward| {
             forward.owner_connection_id.is_some() && forward.tunnel.is_some()

@@ -176,10 +176,7 @@ impl WorkspaceRuntimeEntity {
                 }
                 // A queued terminal has not acquired its registry consumer yet. Preserve its
                 // first login output; transport-only ancestors need no command session.
-                let mut terminal_pending = self
-                    .pending_ssh_terminal_opens
-                    .iter()
-                    .any(|request| request.node_id == node_id);
+                let mut terminal_pending = self.pending_ssh_terminal_opens.contains_key(&node_id);
                 if let Some(snapshot) = restore {
                     if let Some(origin) =
                         self.node_router.runtime_store().discovery_origin(&node_id)

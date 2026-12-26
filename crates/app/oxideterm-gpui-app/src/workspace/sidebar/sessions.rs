@@ -311,8 +311,8 @@ impl WorkspaceApp {
                 .map(str::to_owned);
         }
         self.node_router
-            .node_runtime_snapshot(node_id)
-            .and_then(|mut snapshot| snapshot.config.default_project_directory.take())
+            .runtime_store()
+            .default_project_directory(node_id)
     }
 
     /// Ctrl-clicking "New Terminal" forces the same SFTP-alongside-terminal

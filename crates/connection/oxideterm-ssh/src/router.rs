@@ -385,7 +385,7 @@ struct NodeRuntimeEntry {
     origin: NodeOrigin,
     connection_id: Option<String>,
     terminal_session_id: Option<String>,
-    terminal_endpoints: Vec<TerminalEndpoint>,
+    terminal_endpoints: indexmap::IndexMap<String, TerminalEndpoint>,
     sftp_session_id: Option<String>,
     state: NodeState,
     created_at_ms: u64,

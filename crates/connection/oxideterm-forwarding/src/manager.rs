@@ -586,6 +586,27 @@ impl ForwardingManager {
         self.rules_revision.load(Ordering::Acquire)
     }
 
+    pub fn rule_status(&self, id: &str) -> Option<ForwardStatus> {
+        self.local_forwards
+            .get(id)
+            .map(|entry| entry.rule().status)
+            .or_else(|| {
+                self.remote_forwards
+                    .get(id)
+                    .map(|entry| entry.rule().status)
+            })
+            .or_else(|| {
+                self.dynamic_forwards
+                    .get(id)
+                    .map(|entry| entry.rule().status)
+            })
+            .or_else(|| {
+                self.stopped_forwards
+                    .get(id)
+                    .map(|entry| entry.status.clone())
+            })
+    }
+
     pub fn list_forwards(&self) -> Vec<ForwardRule> {
         let mut rules = self.unsorted_forwards();
         rules.sort_by(|left, right| left.id.cmp(&right.id));

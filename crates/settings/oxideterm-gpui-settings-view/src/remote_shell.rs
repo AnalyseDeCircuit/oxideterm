@@ -193,12 +193,15 @@ impl RemoteShellIntegrationRuntimeState {
         }
     }
 
+    pub fn needs_terminal_gate(&self, node_id: &NodeId) -> bool {
+        self.awareness_enabled
+            && self.mode != RemoteShellIntegrationMode::Disabled
+            && !self.terminal_ready_nodes.contains(node_id)
+            && !self.terminal_checking_nodes.contains_key(node_id)
+    }
+
     pub fn begin_terminal_gate(&mut self, node_id: &NodeId, force_install: bool) -> Option<u64> {
-        if !self.awareness_enabled
-            || self.mode == RemoteShellIntegrationMode::Disabled
-            || self.terminal_ready_nodes.contains(node_id)
-            || self.terminal_checking_nodes.contains_key(node_id)
-        {
+        if !self.needs_terminal_gate(node_id) {
             return None;
         }
         let generation = self.next_generation();

@@ -30,6 +30,7 @@ oxideterm-topology.workspace = true
 oxideterm-x11-forwarding.workspace = true
 parking_lot.workspace = true
 futures-util.workspace = true
+indexmap = "2"
 bytes.workspace = true
 regex.workspace = true
 russh.workspace = true

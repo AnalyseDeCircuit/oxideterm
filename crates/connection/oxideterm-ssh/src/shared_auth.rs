@@ -59,8 +59,22 @@ impl SharedLoginAuth {
     fn latest(&self) -> Result<(ConnectionStore, SshLoginCredential), SshTransportError> {
         let store =
             ConnectionStore::load_read_only(&self.store_path).map_err(|_| Self::unavailable())?;
-        if let Some((kind, owner, expected)) = &self.saved_route
-            && (expected.is_none() || store.saved_login_route_identity(*kind, owner) != *expected)
+        let credential = self.checked_credential(&store)?.clone();
+        Ok((store, credential))
+    }
+
+    fn checked_credential<'a>(
+        &self,
+        store: &'a ConnectionStore,
+    ) -> Result<&'a SshLoginCredential, SshTransportError> {
+        if store.path() != self.store_path
+            || self
+                .saved_route
+                .as_ref()
+                .is_some_and(|(kind, owner, expected)| {
+                    expected.is_none()
+                        || store.saved_login_route_identity(*kind, owner) != *expected
+                })
         {
             return Err(SshTransportError::AuthenticationFailed(
                 "SSH login credential binding changed before authentication".into(),
@@ -70,8 +84,7 @@ impl SharedLoginAuth {
             .ssh_login_credential(&self.credential_id)
             .ok_or_else(Self::unavailable)?;
         credential.validate().map_err(|_| Self::unavailable())?;
-        let credential = credential.clone();
-        Ok((store, credential))
+        Ok(credential)
     }
 
     fn resolve(&self) -> Result<AuthMethod, SshTransportError> {
@@ -154,19 +167,6 @@ impl AuthMethod {
             _ => None,
         }
     }
-
-    fn refresh_shared_revision(&mut self) -> Result<(), SshTransportError> {
-        match self {
-            Self::Shared(binding) => {
-                let (_, credential) = binding.latest()?;
-                binding.revision = credential.revision;
-                binding.identity_agent = credential.identity_agent;
-            }
-            Self::KerberosPreferred { fallback, .. } => fallback.refresh_shared_revision()?,
-            _ => {}
-        }
-        Ok(())
-    }
 }
 
 impl SshConfig {
@@ -245,12 +245,66 @@ impl SshConfig {
     }
 
     /// Fresh transports may originate from a long-lived node or a dedicated consumer's snapshot.
-    pub fn refresh_shared_login_revisions(&mut self) -> Result<(), SshTransportError> {
-        self.auth.refresh_shared_revision()?;
-        for hop in self.proxy_chain.iter_mut().flatten() {
-            hop.auth.refresh_shared_revision()?;
+    pub fn refresh_shared_login_from(
+        &mut self,
+        store: &ConnectionStore,
+    ) -> Result<(), SshTransportError> {
+        for auth in std::iter::once(&mut self.auth).chain(
+            self.proxy_chain
+                .iter_mut()
+                .flatten()
+                .map(|hop| &mut hop.auth),
+        ) {
+            if let Some(binding) = auth.shared_login_credential_mut() {
+                let credential = binding.checked_credential(store)?;
+                binding.revision.clone_from(&credential.revision);
+                binding
+                    .identity_agent
+                    .clone_from(&credential.identity_agent);
+            }
         }
         Ok(())
+    }
+
+    pub fn refresh_shared_login_revisions(&mut self) -> Result<(), SshTransportError> {
+        let Some(binding) = self.auth.shared_login_credential().or_else(|| {
+            self.proxy_chain
+                .iter()
+                .flatten()
+                .find_map(|h| h.auth.shared_login_credential())
+        }) else {
+            return Ok(());
+        };
+        let store = ConnectionStore::load_read_only(&binding.store_path)
+            .map_err(|_| SharedLoginAuth::unavailable())?;
+        self.refresh_shared_login_from(&store)
+    }
+
+    /// Verify the admitted pool identity on a blocking thread before a live
+    /// transport can be reused. New handshakes still resolve credentials afresh.
+    pub async fn validate_shared_admission(&self) -> Result<(), SshTransportError> {
+        let bindings = std::iter::once(&self.auth)
+            .chain(self.proxy_chain.iter().flatten().map(|hop| &hop.auth))
+            .filter_map(|a| a.shared_login_credential().cloned())
+            .collect::<Vec<_>>();
+        if bindings.is_empty() {
+            return Ok(());
+        }
+        tokio::task::spawn_blocking(move || {
+            let store = ConnectionStore::load_read_only(&bindings[0].store_path)
+                .map_err(|_| SharedLoginAuth::unavailable())?;
+            for binding in bindings {
+                let current = binding.checked_credential(&store)?;
+                if current.revision != binding.revision
+                    || current.identity_agent != binding.identity_agent
+                {
+                    return Err(SharedLoginAuth::unavailable());
+                }
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|_| SharedLoginAuth::unavailable())?
     }
 }
 

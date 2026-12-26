@@ -232,6 +232,7 @@ fn refresh_saved_node_credentials(
         .clone_from(&requested.pre_connect_command);
     config.disable_remote_env_detection = requested.disable_remote_env_detection;
     config.pre_connect_completed = requested.pre_connect_completed;
+    config.saved_open_identity = requested.saved_open_identity;
     config
         .direct_preflight
         .clone_from(&requested.direct_preflight);

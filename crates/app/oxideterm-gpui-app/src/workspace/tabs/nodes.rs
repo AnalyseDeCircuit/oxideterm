@@ -1753,7 +1753,13 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
             oxideterm_session_adapter::managed_key_resolver_from_store(&self.connection_store);
         let i18n = self.i18n.clone();
         let start_result = self.workspace_runtime.update(cx, |runtime, _cx| {
-            runtime.start_node_transport(node_id, managed_key_resolver, i18n)
+            runtime.start_node_transport_attempt(
+                node_id,
+                managed_key_resolver,
+                i18n,
+                None,
+                Some(&self.connection_store),
+            )
         });
         if let Err(error) = start_result {
             let detail = match error {
