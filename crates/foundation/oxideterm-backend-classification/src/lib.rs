@@ -40,20 +40,35 @@ pub fn classify_io_error_kind(kind: io::ErrorKind) -> Option<BackendErrorClass> 
 }
 
 pub fn classify_message(message: &str) -> BackendErrorClass {
-    let normalized = message.to_ascii_lowercase();
+    classify_normalized_message(&message.to_ascii_lowercase())
+}
+
+/// Reuse an ASCII-lowercased diagnostic when the caller also checks transport details.
+pub fn classify_normalized_message(normalized: &str) -> BackendErrorClass {
     if contains_any(
-        &normalized,
+        normalized,
         &[
             "cancelled",
             "canceled",
-            "user_cancelled",
             "manual disconnect",
             "explicit disconnect",
         ],
     ) {
         BackendErrorClass::Cancelled
     } else if contains_any(
-        &normalized,
+        normalized,
+        &[
+            "authentication failed",
+            "auth failed",
+            "permission denied (publickey",
+            "permission denied (password",
+            "permission denied (keyboard-interactive",
+            "too many authentication failures",
+        ],
+    ) {
+        BackendErrorClass::Auth
+    } else if contains_any(
+        normalized,
         &[
             "permission denied",
             "eacces",
@@ -63,9 +78,11 @@ pub fn classify_message(message: &str) -> BackendErrorClass {
     ) {
         BackendErrorClass::PermissionDenied
     } else if contains_any(
-        &normalized,
+        normalized,
         &[
             "session not found",
+            "node not found",
+            "connection not found",
             "not initialized",
             "no active ssh connection",
             "transport is closed",
@@ -76,14 +93,14 @@ pub fn classify_message(message: &str) -> BackendErrorClass {
     ) {
         BackendErrorClass::Disconnected
     } else if contains_any(
-        &normalized,
+        normalized,
         &["not found", "no such file", "enoent", "does not exist"],
     ) {
         BackendErrorClass::NotFound
-    } else if contains_any(&normalized, &["timeout", "timed out"]) {
+    } else if contains_any(normalized, &["timeout", "timed out"]) {
         BackendErrorClass::Timeout
     } else if contains_any(
-        &normalized,
+        normalized,
         &[
             "host key",
             "known_hosts",
@@ -93,17 +110,7 @@ pub fn classify_message(message: &str) -> BackendErrorClass {
     ) {
         BackendErrorClass::HostKey
     } else if contains_any(
-        &normalized,
-        &[
-            "authentication failed",
-            "auth failed",
-            "permission denied (publickey",
-            "too many authentication failures",
-        ],
-    ) {
-        BackendErrorClass::Auth
-    } else if contains_any(
-        &normalized,
+        normalized,
         &[
             "address already in use",
             "addrinuse",
@@ -113,7 +120,7 @@ pub fn classify_message(message: &str) -> BackendErrorClass {
     ) {
         BackendErrorClass::PortInUse
     } else if contains_any(
-        &normalized,
+        normalized,
         &[
             "network",
             "connection",
@@ -122,17 +129,12 @@ pub fn classify_message(message: &str) -> BackendErrorClass {
             "broken pipe",
             "reset by peer",
             "channel closed",
-            "transport is closed",
-            "transport is missing",
             "stale",
             "not connected",
         ],
     ) {
         BackendErrorClass::Disconnected
-    } else if contains_any(
-        &normalized,
-        &["unsupported", "not supported", "unavailable"],
-    ) {
+    } else if contains_any(normalized, &["unsupported", "not supported", "unavailable"]) {
         BackendErrorClass::Unsupported
     } else {
         BackendErrorClass::Other
@@ -149,6 +151,24 @@ mod tests {
 
     #[test]
     fn classifies_shared_backend_messages() {
+        for message in [
+            "Permission denied (publickey,password).",
+            "Permission denied (password)",
+            "Permission denied (keyboard-interactive)",
+        ] {
+            assert_eq!(classify_message(message), BackendErrorClass::Auth);
+        }
+        for message in [
+            "Connection not found",
+            "Node not found",
+            "Session not found",
+        ] {
+            assert_eq!(classify_message(message), BackendErrorClass::Disconnected);
+        }
+        assert_eq!(
+            classify_message("File not found: /srv/app"),
+            BackendErrorClass::NotFound
+        );
         assert_eq!(
             classify_message("Permission denied: /srv/app"),
             BackendErrorClass::PermissionDenied

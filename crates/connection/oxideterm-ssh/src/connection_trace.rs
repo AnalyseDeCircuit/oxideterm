@@ -1,6 +1,6 @@
 use std::{collections::HashMap, fmt, sync::Arc};
 
-use oxideterm_backend_classification::{BackendErrorClass, classify_message};
+use oxideterm_backend_classification::{BackendErrorClass, classify_normalized_message};
 
 use crate::NodeId;
 
@@ -271,7 +271,7 @@ pub fn connection_trace_failure_stage(error: Option<&str>) -> ConnectionTraceSta
         return ConnectionTraceStage::SshHandshake;
     }
 
-    match classify_message(&error) {
+    match classify_normalized_message(&error) {
         BackendErrorClass::Disconnected
         | BackendErrorClass::PortInUse
         | BackendErrorClass::Timeout => ConnectionTraceStage::OpeningTransport,
