@@ -97,13 +97,16 @@ pub use state::{
     state_icon_box, state_notice, state_primary_action, state_shell, state_title,
 };
 pub use surface::{
-    MaterialRole, SurfaceChrome, SurfaceKind, SurfaceOptions, SurfacePadding, color_for_background,
-    color_for_background_or_alpha, color_with_alpha, color_with_background_scaled_alpha,
-    material_surface, opaque_control_surface, scale_alpha_byte, semantic_surface, surface_chrome,
-    surface_padding_px, tab_base_background, tab_canvas_surface, tauri_card_shadow,
-    tauri_card_surface, tauri_glass_surface_shadow, theme_card_shadow, theme_card_surface,
-    theme_card_surface_shadow, theme_glass_card_background_alpha, theme_overlay_shadow,
-    theme_overlay_surface_shadow,
+    CHROME_SEAM_ALPHA, CONTROL_BORDER_ALPHA, CONTROL_HOVER_BORDER_ALPHA, HAIRLINE_DIVIDER_ALPHA,
+    MaterialRole, SurfaceChrome, SurfaceKind, SurfaceOptions, SurfacePadding, chrome_seam_color,
+    color_for_background, color_for_background_or_alpha, color_with_alpha,
+    color_with_background_scaled_alpha, control_border_color, control_field_fill_color,
+    control_hover_border_color, control_soft_fill_color, control_soft_hover_color,
+    hairline_divider_color, material_surface, opaque_control_surface, scale_alpha_byte,
+    semantic_surface, surface_chrome, surface_padding_px, tab_base_background, tab_canvas_surface,
+    tauri_card_shadow, tauri_card_surface, tauri_glass_surface_shadow, theme_card_shadow,
+    theme_card_surface, theme_card_surface_shadow, theme_glass_card_background_alpha,
+    theme_overlay_shadow, theme_overlay_surface_shadow,
 };
 pub use switch::{SwitchOptions, switch, switch_with};
 pub use table::{

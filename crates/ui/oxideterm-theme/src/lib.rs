@@ -659,6 +659,20 @@ impl UiSpacing {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UiShellStyle {
+    #[default]
+    Classic,
+    Modern,
+}
+
+impl UiShellStyle {
+    pub fn is_modern(self) -> bool {
+        self == Self::Modern
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThemeTokens {
@@ -669,6 +683,7 @@ pub struct ThemeTokens {
     pub spacing: UiSpacing,
     pub density: UiDensityProfile,
     pub motion: UiMotion,
+    pub shell_style: UiShellStyle,
 }
 
 impl ThemeTokens {
@@ -729,9 +744,14 @@ impl ThemeTokens {
             spacing: UiSpacing::tauri_default(),
             density: UiDensityProfile::Comfortable,
             motion: UiMotion::normal(),
+            shell_style: UiShellStyle::Classic,
         };
         tokens.refresh_palette_metrics();
         tokens
+    }
+
+    pub fn is_modern_shell(&self) -> bool {
+        self.shell_style.is_modern()
     }
 
     /// Recompute image-background tint strength after a built-in or custom
@@ -898,17 +918,18 @@ pub fn derive_ui_colors_from_terminal(theme: TerminalTheme) -> AppUiColors {
     let is_light = color_relative_luminance(theme.background) >= 0.55;
     let accent = theme.cursor;
     if is_light {
-        // Light backgrounds saturate to white when shifted positively, so step
-        // auxiliary surfaces downward along the neutral ramp instead.
+        // Recess outer chrome (`bg_panel`) below the canvas while lifting cards
+        // and floating popovers toward pure white; pure-white terminals stay
+        // framed by the recessed shell and card shadows.
         AppUiColors {
             bg: theme.background,
-            bg_panel: shift(theme.background, -8),
-            bg_card: shift(theme.background, -3),
+            bg_panel: shift(theme.background, -10),
+            bg_card: shift(theme.background, 8),
             bg_hover: shift(theme.background, -14),
             bg_active: shift(theme.background, -22),
             bg_secondary: shift(theme.background, -6),
-            bg_elevated: shift(theme.background, 6),
-            bg_sunken: shift(theme.background, -12),
+            bg_elevated: shift(theme.background, 12),
+            bg_sunken: shift(theme.background, -14),
             text: theme.foreground,
             text_muted: ensure_minimum_contrast(theme.bright_black, theme.background, 4.5),
             text_secondary: mix(theme.foreground, theme.bright_black, 0.5),
@@ -926,19 +947,28 @@ pub fn derive_ui_colors_from_terminal(theme: TerminalTheme) -> AppUiColors {
             info: theme.blue,
         }
     } else {
-        let bg_panel = shift(theme.background, 9);
-        let bg_card = shift(theme.background, 16);
-        let bg_elevated = shift(theme.background, 24);
+        // Recess outer shell chrome (`bg_panel`) slightly below the canvas when
+        // headroom exists so custom dark themes share the flagship 4-step depth
+        // ladder (`bg_panel < bg < bg_card < bg_elevated`), falling back to a
+        // gentle upward step only for pitch-black backgrounds.
+        let recessed_panel = shift(theme.background, -6);
+        let bg_panel = if recessed_panel != theme.background {
+            recessed_panel
+        } else {
+            shift(theme.background, 7)
+        };
+        let bg_card = shift(theme.background, 12);
+        let bg_elevated = shift(theme.background, 20);
         let surfaces = [theme.background, bg_panel, bg_card, bg_elevated];
         AppUiColors {
             bg: theme.background,
             bg_panel,
             bg_card,
-            bg_hover: shift(theme.background, 29),
-            bg_active: shift(theme.background, 35),
+            bg_hover: shift(theme.background, 26),
+            bg_active: shift(theme.background, 32),
             bg_secondary: shift(theme.background, 6),
             bg_elevated,
-            bg_sunken: shift(theme.background, -7),
+            bg_sunken: shift(theme.background, -10),
             text: theme.foreground,
             text_muted: ensure_minimum_contrast_toward(
                 theme.bright_black,

@@ -10,7 +10,7 @@ use crate::{
 };
 
 pub fn search_panel(tokens: &ThemeTokens) -> Div {
-    div()
+    crate::surface::material_surface(tokens, div(), crate::surface::MaterialRole::Popover)
         .absolute()
         .top(px(12.0))
         .right(px(12.0))
@@ -19,10 +19,9 @@ pub fn search_panel(tokens: &ThemeTokens) -> Div {
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(px(tokens.radii.md))
+        .rounded(px(tokens.radii.lg))
         .border_1()
-        .border_color(rgba((tokens.ui.border << 8) | 0xcc))
-        .bg(rgba((tokens.ui.bg_elevated << 8) | 0xf5))
+        .border_color(crate::surface::control_hover_border_color(tokens))
         .shadow(crate::surface::theme_overlay_shadow(tokens))
         .occlude()
         .text_size(px(tokens.metrics.ui_text_sm))
@@ -64,8 +63,8 @@ pub fn search_mode_button(tokens: &ThemeTokens, text: &'static str, selected: bo
             } else {
                 rgba(0x00000000)
             }),
-            idle_opacity: if selected { 1.0 } else { 0.5 },
-            ..IconButtonOptions::compact(24.0)
+            idle_opacity: if selected { 1.0 } else { 0.6 },
+            ..IconButtonOptions::compact(26.0)
         },
     )
     .flex_none()
@@ -92,7 +91,7 @@ pub fn search_action_button(
             .into_any_element(),
         IconButtonOptions {
             disabled,
-            ..IconButtonOptions::compact(28.0)
+            ..IconButtonOptions::compact(26.0)
         },
     )
     .id(id)

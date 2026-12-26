@@ -79,6 +79,14 @@ pub enum CornerStyle {
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UiStyle {
+    #[default]
+    Classic,
+    Modern,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub enum GpuBackendPreference {
     #[default]
     #[serde(rename = "auto")]
@@ -153,6 +161,8 @@ pub struct AppearanceSettings {
     #[serde(default)]
     pub app_icon: AppIconVariant,
     pub sidebar_collapsed_default: bool,
+    #[serde(default)]
+    pub ui_style: UiStyle,
     pub ui_density: UiDensity,
     pub border_radius: i64,
     #[serde(default)]
@@ -194,6 +204,7 @@ impl Default for AppearanceSettings {
             system_themes: SystemThemeSettings::default(),
             app_icon: AppIconVariant::default(),
             sidebar_collapsed_default: false,
+            ui_style: UiStyle::default(),
             ui_density: UiDensity::Comfortable,
             border_radius: 6,
             corner_style: CornerStyle::default(),

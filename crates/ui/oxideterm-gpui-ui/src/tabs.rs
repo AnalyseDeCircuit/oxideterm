@@ -18,8 +18,8 @@ pub fn tabs_list(tokens: &ThemeTokens) -> Div {
         .p(px(2.0))
         .rounded(px(tokens.radii.md))
         .border_1()
-        .border_color(rgba((tokens.ui.border << 8) | 0x80))
-        .bg(rgba((tokens.ui.bg_sunken << 8) | 0xd9))
+        .border_color(crate::surface::control_border_color(tokens))
+        .bg(crate::surface::control_soft_fill_color(tokens))
         .text_color(rgb(tokens.ui.text_muted))
 }
 
@@ -30,6 +30,11 @@ pub fn segmented_tab(tokens: &ThemeTokens, label: String, selected: bool) -> Div
 pub fn tabs_trigger(tokens: &ThemeTokens, label: String, selected: bool) -> Div {
     let theme = tokens.ui;
     let focus_ring = crate::button::tauri_focus_visible_ring(tokens);
+    let active_pill_bg = if theme.is_light() {
+        theme.bg_card
+    } else {
+        theme.bg_elevated
+    };
     let active_pill = selected.then(|| {
         // Exempt the selected pill from enclosing TabSurface tint budgets so
         // segmented controls never dissolve into floating text over wallpapers.
@@ -39,8 +44,8 @@ pub fn tabs_trigger(tokens: &ThemeTokens, label: String, selected: bool) -> Div 
                 .inset_0()
                 .rounded(px(tokens.radii.sm))
                 .border_1()
-                .border_color(rgba((theme.border << 8) | 0xb3))
-                .bg(rgb(theme.bg_card))
+                .border_color(crate::surface::control_border_color(tokens))
+                .bg(rgb(active_pill_bg))
                 .shadow(crate::surface::theme_card_shadow(tokens)),
         )
     });

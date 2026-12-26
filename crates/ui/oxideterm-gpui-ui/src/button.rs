@@ -4,7 +4,7 @@ use gpui::{
 };
 use oxideterm_theme::ThemeTokens;
 
-use crate::surface::{color_for_background, color_with_alpha};
+use crate::surface::{color_for_background, color_for_background_or_alpha, color_with_alpha};
 
 const BUTTON_FOCUS_RING_ALPHA: u32 = 0xb3; // Tauri focus-visible:ring-theme-accent/70
 const BUTTON_FOCUS_RING_WIDTH: f32 = 2.0; // Tauri focus-visible:ring-2
@@ -797,6 +797,7 @@ fn toolbar_hover_background(
             mix_toward(tokens.ui.error, tokens.ui.bg_panel, BUTTON_FILLED_HOVER_MIX),
             BUTTON_DESTRUCTIVE_FILL_ALPHA,
         ),
+        ButtonVariant::Secondary => crate::surface::control_soft_hover_color(tokens),
         _ => color_for_background(
             tokens.ui.bg_hover,
             has_background,
@@ -968,17 +969,18 @@ fn button_base(tokens: &ThemeTokens, options: ButtonOptions, has_background: boo
     let (bg, border, text) = match options.variant {
         ButtonVariant::Default => (rgb(theme.text), rgba(0x00000000), rgb(theme.bg)),
         ButtonVariant::Secondary => (
-            color_for_background(
-                theme.bg_panel,
-                has_background,
-                BUTTON_ACTIVE_BACKGROUND_ALPHA,
-            ),
-            color_for_background(theme.border, has_background, BUTTON_ACTIVE_BORDER_ALPHA),
+            crate::surface::control_soft_fill_color(tokens),
+            crate::surface::control_border_color(tokens),
             rgb(theme.text),
         ),
         ButtonVariant::Outline => (
             rgba(0x00000000),
-            color_for_background(theme.border, has_background, BUTTON_ACTIVE_BORDER_ALPHA),
+            color_for_background_or_alpha(
+                theme.border,
+                has_background,
+                BUTTON_ACTIVE_BORDER_ALPHA,
+                crate::surface::CONTROL_HOVER_BORDER_ALPHA,
+            ),
             rgb(theme.text),
         ),
         ButtonVariant::Ghost | ButtonVariant::Link => {

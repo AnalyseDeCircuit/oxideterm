@@ -4,17 +4,24 @@
 pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) -> AppUiColors {
     match theme_id {
         "neutral" => {
-            ui.bg = 0x09090b;
-            ui.bg_panel = 0x16161a;
-            ui.bg_card = 0x1f1f24;
-            ui.bg_hover = 0x2e2e36;
-            ui.bg_elevated = 0x28282f;
-            ui.bg_sunken = 0x050506;
-            ui.border = 0x2e2e33;
-            ui.border_strong = 0x3f3f46;
-            ui.text = 0xf4f4f5;
-            ui.text_muted = 0xa1a1aa;
-            ui.text_heading = 0xfafafa;
+            // Flagship dark graphite ladder: recessed outer shell (`bg_panel`)
+            // steps up to the main canvas (`bg`), then cards (`bg_card`)
+            // and floating popovers (`bg_elevated`).
+            ui.bg = 0x16171b;
+            ui.bg_panel = 0x111215;
+            ui.bg_card = 0x1d1f24;
+            ui.bg_hover = 0x2a2d35;
+            ui.bg_active = 0x30333d;
+            ui.bg_secondary = 0x191a1f;
+            ui.bg_elevated = 0x24262d;
+            ui.bg_sunken = 0x0d0e11;
+            ui.border = 0x2c2f37;
+            ui.border_strong = 0x3e424e;
+            ui.divider = 0x23252c;
+            ui.text = 0xe5e7ec;
+            ui.text_secondary = 0xa0a6b3;
+            ui.text_muted = 0x7a808e;
+            ui.text_heading = 0xf4f5f7;
             ui.accent = 0xea580c;
             ui.accent_hover = 0xc2410c;
             ui.success = 0x22c55e;
@@ -23,11 +30,11 @@ pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) ->
         }
         "github-dark" => {
             ui.bg = 0x0d1117;
-            ui.bg_panel = 0x161b22;
-            ui.bg_card = 0x1c2129;
-            ui.bg_hover = 0x2a313d;
-            ui.bg_elevated = 0x242b36;
-            ui.bg_sunken = 0x080c12;
+            ui.bg_panel = 0x090c10;
+            ui.bg_card = 0x161b22;
+            ui.bg_hover = 0x262d38;
+            ui.bg_elevated = 0x1e242e;
+            ui.bg_sunken = 0x06080c;
             ui.border = 0x2d333b;
             ui.border_strong = 0x363b42;
             ui.text = 0xf0f6fc;
@@ -41,11 +48,11 @@ pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) ->
         }
         "verdigris" => {
             ui.bg = 0x10201d;
-            ui.bg_panel = 0x172b27;
-            ui.bg_card = 0x1d3430;
-            ui.bg_hover = 0x263f39;
-            ui.bg_elevated = 0x213a35;
-            ui.bg_sunken = 0x0a1715;
+            ui.bg_panel = 0x0b1815;
+            ui.bg_card = 0x172b27;
+            ui.bg_hover = 0x243d37;
+            ui.bg_elevated = 0x1f3631;
+            ui.bg_sunken = 0x081210;
             ui.border = 0x2e4841;
             ui.border_strong = 0x3a5a51;
             ui.text = 0xcedbd6;
@@ -59,11 +66,11 @@ pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) ->
         }
         "silver-oxide" => {
             ui.bg = 0x191a1b;
-            ui.bg_panel = 0x222425;
-            ui.bg_card = 0x292b2c;
-            ui.bg_hover = 0x323536;
-            ui.bg_elevated = 0x2d3031;
-            ui.bg_sunken = 0x111213;
+            ui.bg_panel = 0x131415;
+            ui.bg_card = 0x222425;
+            ui.bg_hover = 0x303334;
+            ui.bg_elevated = 0x2b2d2f;
+            ui.bg_sunken = 0x0e0f10;
             ui.border = 0x3a3d3e;
             ui.border_strong = 0x4a4e4f;
             ui.text = 0xd4d5d2;
@@ -77,11 +84,11 @@ pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) ->
         }
         "cuprite" => {
             ui.bg = 0x211313;
-            ui.bg_panel = 0x2c1a19;
-            ui.bg_card = 0x35201f;
-            ui.bg_hover = 0x402927;
-            ui.bg_elevated = 0x3a2422;
-            ui.bg_sunken = 0x160c0c;
+            ui.bg_panel = 0x190e0e;
+            ui.bg_card = 0x2c1a19;
+            ui.bg_hover = 0x3d2624;
+            ui.bg_elevated = 0x362120;
+            ui.bg_sunken = 0x120a0a;
             ui.border = 0x4a302d;
             ui.border_strong = 0x5c3b37;
             ui.text = 0xdfd0cc;
@@ -95,11 +102,11 @@ pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) ->
         }
         "chromium-oxide" => {
             ui.bg = 0x111b13;
-            ui.bg_panel = 0x19251b;
-            ui.bg_card = 0x202e22;
-            ui.bg_hover = 0x293a2b;
-            ui.bg_elevated = 0x243425;
-            ui.bg_sunken = 0x0b120d;
+            ui.bg_panel = 0x0c140e;
+            ui.bg_card = 0x19251b;
+            ui.bg_hover = 0x273829;
+            ui.bg_elevated = 0x223124;
+            ui.bg_sunken = 0x080e09;
             ui.border = 0x304333;
             ui.border_strong = 0x3c5540;
             ui.text = 0xd0dacf;
@@ -131,11 +138,11 @@ pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) ->
         }
         "oxide" => {
             ui.bg = 0x1d1410;
-            ui.bg_panel = 0x291c16;
-            ui.bg_card = 0x33231b;
-            ui.bg_hover = 0x3e2b21;
-            ui.bg_elevated = 0x38261d;
-            ui.bg_sunken = 0x130d0a;
+            ui.bg_panel = 0x160f0c;
+            ui.bg_card = 0x291c16;
+            ui.bg_hover = 0x3b281f;
+            ui.bg_elevated = 0x34241c;
+            ui.bg_sunken = 0x100b08;
             ui.border = 0x493126;
             ui.border_strong = 0x5d3e2f;
             ui.text = 0xded4cc;
@@ -167,15 +174,15 @@ pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) ->
         }
         "nord" => {
             ui.bg = 0x2e3440;
-            ui.bg_panel = 0x383f4e;
-            ui.bg_card = 0x3f4759;
-            ui.bg_hover = 0x4e586e;
-            ui.bg_elevated = 0x475166;
-            ui.bg_sunken = 0x272d38;
+            ui.bg_panel = 0x252a34;
+            ui.bg_card = 0x373e4d;
+            ui.bg_hover = 0x485164;
+            ui.bg_elevated = 0x404859;
+            ui.bg_sunken = 0x1f242d;
             ui.border = 0x4a5366;
-            ui.border_strong = 0x4c566a;
+            ui.border_strong = 0x5c677d;
             ui.text = 0xd8dee9;
-            ui.text_muted = 0x4c566a;
+            ui.text_muted = 0x8c97ab;
             ui.text_heading = 0xeceff4;
             ui.accent = 0x88c0d0;
             ui.accent_hover = 0x81a1c1;
@@ -185,11 +192,11 @@ pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) ->
         }
         "solarized-dark" => {
             ui.bg = 0x002b36;
-            ui.bg_panel = 0x073642;
-            ui.bg_card = 0x0c3d4a;
-            ui.bg_hover = 0x586e75;
-            ui.bg_elevated = 0x0a4050;
-            ui.bg_sunken = 0x001f28;
+            ui.bg_panel = 0x00212b;
+            ui.bg_card = 0x073642;
+            ui.bg_hover = 0x164c5a;
+            ui.bg_elevated = 0x0d4250;
+            ui.bg_sunken = 0x001920;
             ui.border = 0x1a5260;
             ui.border_strong = 0x2aa198;
             ui.text = 0x839496;
@@ -257,11 +264,11 @@ pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) ->
         }
         "magnetite" => {
             ui.bg = 0x17191a;
-            ui.bg_panel = 0x202324;
-            ui.bg_card = 0x272a2b;
-            ui.bg_hover = 0x303536;
-            ui.bg_elevated = 0x2b2f30;
-            ui.bg_sunken = 0x0f1112;
+            ui.bg_panel = 0x111314;
+            ui.bg_card = 0x202324;
+            ui.bg_hover = 0x2e3334;
+            ui.bg_elevated = 0x282c2d;
+            ui.bg_sunken = 0x0c0d0e;
             ui.border = 0x383d3e;
             ui.border_strong = 0x485052;
             ui.text = 0xd3d7d6;
@@ -275,11 +282,11 @@ pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) ->
         }
         "cobalt" => {
             ui.bg = 0x101825;
-            ui.bg_panel = 0x172235;
-            ui.bg_card = 0x1d2b40;
-            ui.bg_hover = 0x263750;
-            ui.bg_elevated = 0x213149;
-            ui.bg_sunken = 0x0a101a;
+            ui.bg_panel = 0x0b111b;
+            ui.bg_card = 0x172235;
+            ui.bg_hover = 0x24344c;
+            ui.bg_elevated = 0x1f2d44;
+            ui.bg_sunken = 0x070c14;
             ui.border = 0x30425b;
             ui.border_strong = 0x3d5270;
             ui.text = 0xd2d9e2;
@@ -293,11 +300,11 @@ pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) ->
         }
         "ochre" => {
             ui.bg = 0x1d1811;
-            ui.bg_panel = 0x292219;
-            ui.bg_card = 0x332a1e;
-            ui.bg_hover = 0x403526;
-            ui.bg_elevated = 0x392f22;
-            ui.bg_sunken = 0x130f0a;
+            ui.bg_panel = 0x16120c;
+            ui.bg_card = 0x292219;
+            ui.bg_hover = 0x3c3224;
+            ui.bg_elevated = 0x352b1f;
+            ui.bg_sunken = 0x100d08;
             ui.border = 0x4a3e2e;
             ui.border_strong = 0x5c4e39;
             ui.text = 0xddd5c7;
@@ -347,11 +354,11 @@ pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) ->
         }
         "rose-pine" => {
             ui.bg = 0x191724;
-            ui.bg_panel = 0x1f1d2e;
-            ui.bg_card = 0x242234;
-            ui.bg_hover = 0x26233a;
-            ui.bg_elevated = 0x2a2740;
-            ui.bg_sunken = 0x13111d;
+            ui.bg_panel = 0x13111c;
+            ui.bg_card = 0x211e30;
+            ui.bg_hover = 0x2f2b44;
+            ui.bg_elevated = 0x29263c;
+            ui.bg_sunken = 0x0e0d16;
             ui.border = 0x302d44;
             ui.border_strong = 0x3e3a52;
             ui.text = 0xe0def4;
@@ -401,11 +408,11 @@ pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) ->
         }
         "azurite" => {
             ui.bg = 0x0c1926;
-            ui.bg_panel = 0x122335;
-            ui.bg_card = 0x182c40;
-            ui.bg_hover = 0x20384f;
-            ui.bg_elevated = 0x1b3248;
-            ui.bg_sunken = 0x07111a;
+            ui.bg_panel = 0x08121c;
+            ui.bg_card = 0x122335;
+            ui.bg_hover = 0x1e354b;
+            ui.bg_elevated = 0x192e44;
+            ui.bg_sunken = 0x050d14;
             ui.border = 0x29445c;
             ui.border_strong = 0x345672;
             ui.text = 0xd0d9e0;
@@ -419,11 +426,11 @@ pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) ->
         }
         "malachite" => {
             ui.bg = 0x102019;
-            ui.bg_panel = 0x172b22;
-            ui.bg_card = 0x1d352a;
-            ui.bg_hover = 0x274236;
-            ui.bg_elevated = 0x223b30;
-            ui.bg_sunken = 0x0a1611;
+            ui.bg_panel = 0x0b1712;
+            ui.bg_card = 0x172b22;
+            ui.bg_hover = 0x243e32;
+            ui.bg_elevated = 0x1f362c;
+            ui.bg_sunken = 0x07110d;
             ui.border = 0x304c3e;
             ui.border_strong = 0x3b604d;
             ui.text = 0xd2ddd7;
@@ -437,11 +444,11 @@ pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) ->
         }
         "hematite" => {
             ui.bg = 0x1b191a;
-            ui.bg_panel = 0x252223;
-            ui.bg_card = 0x2d292b;
-            ui.bg_hover = 0x373234;
-            ui.bg_elevated = 0x312d2f;
-            ui.bg_sunken = 0x121011;
+            ui.bg_panel = 0x141213;
+            ui.bg_card = 0x252223;
+            ui.bg_hover = 0x342f31;
+            ui.bg_elevated = 0x2e2a2c;
+            ui.bg_sunken = 0x0e0d0d;
             ui.border = 0x403a3c;
             ui.border_strong = 0x51494c;
             ui.text = 0xd7d2d2;
@@ -455,11 +462,11 @@ pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) ->
         }
         "bismuth" => {
             ui.bg = 0x18151d;
-            ui.bg_panel = 0x221e28;
-            ui.bg_card = 0x2a2531;
-            ui.bg_hover = 0x352f3e;
-            ui.bg_elevated = 0x302a38;
-            ui.bg_sunken = 0x100e14;
+            ui.bg_panel = 0x120f16;
+            ui.bg_card = 0x221e28;
+            ui.bg_hover = 0x322c3b;
+            ui.bg_elevated = 0x2c2734;
+            ui.bg_sunken = 0x0c0a0f;
             ui.border = 0x403849;
             ui.border_strong = 0x51465d;
             ui.text = 0xd9d4dc;
@@ -472,12 +479,12 @@ pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) ->
             ui.error = 0xba666f;
         }
         "fairy-floss" => {
-            ui.bg = 0x5a5475;
+            ui.bg = 0x524b6b;
             ui.bg_panel = 0x463c57;
-            ui.bg_card = 0x504868;
-            ui.bg_hover = 0x605770;
-            ui.bg_elevated = 0x564d6a;
-            ui.bg_sunken = 0x3e3858;
+            ui.bg_card = 0x5d5678;
+            ui.bg_hover = 0x6c6387;
+            ui.bg_elevated = 0x676085;
+            ui.bg_sunken = 0x3b334b;
             ui.border = 0x6a6080;
             ui.border_strong = 0x7a7090;
             ui.text = 0xf8f8f2;
@@ -491,11 +498,11 @@ pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) ->
         }
         "sakura" => {
             ui.bg = 0x2c242a;
-            ui.bg_panel = 0x3f3238;
-            ui.bg_card = 0x453840;
-            ui.bg_hover = 0x5c434f;
-            ui.bg_elevated = 0x4a3a42;
-            ui.bg_sunken = 0x201a1e;
+            ui.bg_panel = 0x221b20;
+            ui.bg_card = 0x372d34;
+            ui.bg_hover = 0x4d3c47;
+            ui.bg_elevated = 0x42353e;
+            ui.bg_sunken = 0x1a1418;
             ui.border = 0x664d5a;
             ui.border_strong = 0x755868;
             ui.text = 0xe6d2d9;
@@ -508,16 +515,16 @@ pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) ->
             ui.error = 0xf38ba8;
         }
         "hot-pink" => {
-            ui.bg = 0xefdfe5;
-            ui.bg_panel = 0xfcebf1;
-            ui.bg_card = 0xf6e4ec;
-            ui.bg_hover = 0xebcbd6;
-            ui.bg_elevated = 0xfef0f5;
-            ui.bg_sunken = 0xe5d5db;
-            ui.border = 0xdcbcc6;
-            ui.border_strong = 0xc8a0b0;
+            ui.bg = 0xf3e4ea;
+            ui.bg_panel = 0xe9d4dc;
+            ui.bg_card = 0xfbf2f6;
+            ui.bg_hover = 0xe9c9d5;
+            ui.bg_elevated = 0xfff8fb;
+            ui.bg_sunken = 0xe3ced6;
+            ui.border = 0xd8b8c3;
+            ui.border_strong = 0xc59dad;
             ui.text = 0x8a3a5b;
-            ui.text_muted = 0xb0708a;
+            ui.text_muted = 0x995874;
             ui.text_heading = 0x6e1e42;
             ui.accent = 0xe60073;
             ui.accent_hover = 0xc20061;
@@ -526,17 +533,17 @@ pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) ->
             ui.error = 0xdc2626;
         }
         "spring-rice" => {
-            ui.bg = 0xe8ead0;
-            ui.bg_panel = 0xe6e8b8;
-            ui.bg_card = 0xe2e4c0;
-            ui.bg_secondary = 0xdce8e0;
-            ui.bg_hover = 0xe8dd98;
-            ui.bg_elevated = 0xf0f0d8;
-            ui.bg_sunken = 0xd8dcc0;
+            ui.bg = 0xeaeccf;
+            ui.bg_panel = 0xdfe2bd;
+            ui.bg_card = 0xf5f6e4;
+            ui.bg_secondary = 0xe2e8d4;
+            ui.bg_hover = 0xe5dc9f;
+            ui.bg_elevated = 0xfcfcf0;
+            ui.bg_sunken = 0xd6d9b6;
             ui.bg_active = 0xd8e6f0;
             ui.text = 0x1e2350;
             ui.text_secondary = 0x3a4080;
-            ui.text_muted = 0x8ca0b4;
+            ui.text_muted = 0x5b6e82;
             ui.text_heading = 0x0e1340;
             ui.accent = 0xdcde78;
             ui.accent_hover = 0xd4c86e;
@@ -551,13 +558,13 @@ pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) ->
             ui.info = 0x191978;
         }
         "spring-green" => {
-            ui.bg = 0xe2f5e9;
-            ui.bg_panel = 0xd1efdb;
-            ui.bg_card = 0xd8f0e0;
-            ui.bg_hover = 0xbfe9cc;
-            ui.bg_elevated = 0xe8f8ee;
-            ui.bg_sunken = 0xd4eadc;
-            ui.border = 0xa3d9b5;
+            ui.bg = 0xe4f6eb;
+            ui.bg_panel = 0xd2eedb;
+            ui.bg_card = 0xf2fbf5;
+            ui.bg_hover = 0xc4ebd0;
+            ui.bg_elevated = 0xf9fefb;
+            ui.bg_sunken = 0xcce8d5;
+            ui.border = 0xa7dab8;
             ui.border_strong = 0x7cc99a;
             ui.text = 0x1a4d33;
             ui.text_muted = 0x3b7a5a;
@@ -569,41 +576,44 @@ pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) ->
             ui.error = 0xdc2626;
         }
         "code-light" => {
-            // Neutral surfaces preserve a calm light monochrome canvas with explicit hover, active, and sunken steps.
-            ui.bg = 0xffffff;
-            ui.bg_panel = 0xf7f8fa;
-            ui.bg_card = 0xfafbfc;
-            ui.bg_hover = 0xf1f3f5;
-            ui.bg_active = 0xe9ecef;
-            ui.bg_secondary = 0xf4f5f7;
+            // Flagship light alabaster ladder: cool graphite-mist outer shell
+            // (`bg_panel`) frames an alabaster canvas (`bg`) topped by
+            // crisp white cards (`bg_card`) and recessed tracks (`bg_sunken`).
+            ui.bg = 0xf8f9fb;
+            ui.bg_panel = 0xedeff2;
+            ui.bg_card = 0xffffff;
+            ui.bg_hover = 0xeef0f4;
+            ui.bg_active = 0xe5e8ee;
+            ui.bg_secondary = 0xf3f4f7;
             ui.bg_elevated = 0xffffff;
-            ui.bg_sunken = 0xf3f4f6;
-            ui.text = 0x24292f;
-            ui.text_muted = 0x6b7280;
-            ui.text_secondary = 0x4b5563;
-            ui.text_heading = 0x0f1419;
-            ui.border = 0xe1e4e8;
-            ui.border_strong = 0xc6cbd1;
-            ui.divider = 0xebedf0;
+            ui.bg_sunken = 0xf0f2f5;
+            ui.text = 0x1f242c;
+            ui.text_muted = 0x6f7685;
+            ui.text_secondary = 0x525866;
+            ui.text_heading = 0x111418;
+            ui.border = 0xdce0e6;
+            ui.border_strong = 0xc4cbd4;
+            ui.divider = 0xe6e9ef;
             ui.accent = 0x007acc;
             ui.accent_hover = 0x0062a3;
             ui.accent_text = 0xffffff;
-            ui.accent_secondary = 0x6b7280;
+            ui.accent_secondary = 0x6f7685;
             ui.success = 0x107c10;
             ui.warning = 0x7a6f00;
             ui.error = 0xcd3131;
             ui.info = 0x0451a5;
         }
         "solarized-light" => {
-            // Darker base tones retain Solarized's character while meeting UI contrast requirements.
-            ui.bg = 0xfdf6e3;
-            ui.bg_panel = 0xeee8d5;
-            ui.bg_card = 0xf8f1de;
+            // Warm cream ladder: recessed shell (`bg_panel`) frames the canvas
+            // (`bg`) topped by crisp ivory cards (`bg_card`) and popovers.
+            ui.bg = 0xf8f1dc;
+            ui.bg_panel = 0xede6d1;
+            ui.bg_card = 0xfef9eb;
             ui.bg_hover = 0xe5decb;
             ui.bg_active = 0xded7c4;
             ui.bg_secondary = 0xf4edda;
-            ui.bg_elevated = 0xfffbeb;
-            ui.bg_sunken = 0xe7e0cd;
+            ui.bg_elevated = 0xfffdf5;
+            ui.bg_sunken = 0xe5dec8;
             ui.text = 0x586e75;
             ui.text_muted = 0x657b83;
             ui.text_secondary = 0x657b83;

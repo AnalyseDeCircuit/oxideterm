@@ -97,7 +97,6 @@ pub fn open_select_key(key: &str, current: usize, len: usize) -> Option<OpenSele
     })
 }
 
-const TAURI_SELECT_TRIGGER_BG_ALPHA: u32 = 0x80;
 const TAURI_INLINE_SELECT_SELECTED_BG_ALPHA: u32 = 0x1f;
 const TAURI_INLINE_SELECT_HIGHLIGHT_BG_ALPHA: u32 = 0x26;
 const SELECT_OPTION_SURFACE_INSET_RATIO: f32 = 0.5;
@@ -697,9 +696,9 @@ pub fn select_inline_trigger_chrome(
         .border_color(if open || focused {
             rgb(tokens.ui.accent)
         } else {
-            rgba((tokens.ui.border << 8) | TAURI_SELECT_TRIGGER_BG_ALPHA)
+            crate::surface::control_border_color(tokens)
         })
-        .bg(rgba((tokens.ui.bg_sunken << 8) | 0xd9))
+        .bg(crate::surface::control_soft_fill_color(tokens))
         .px(px(tokens.metrics.ui_control_padding_x))
         .flex()
         .items_center()
@@ -707,7 +706,16 @@ pub fn select_inline_trigger_chrome(
         .overflow_hidden()
         .text_size(px(tokens.metrics.ui_text_sm))
         .text_color(rgb(tokens.ui.text))
-        .cursor_pointer();
+        .cursor_pointer()
+        .hover({
+            let hover_bg = crate::surface::control_soft_hover_color(tokens);
+            let hover_border = if open || focused {
+                rgb(tokens.ui.accent)
+            } else {
+                crate::surface::control_hover_border_color(tokens)
+            };
+            move |style| style.bg(hover_bg).border_color(hover_border)
+        });
 
     select_trigger_focus_visible(tokens, trigger, focus_visible)
 }
@@ -771,10 +779,8 @@ fn select_trigger_chrome(
         .overflow_hidden()
         .rounded(px(tokens.radii.md))
         .border_1()
-        .border_color(rgba(
-            (tokens.ui.border << 8) | TAURI_SELECT_TRIGGER_BG_ALPHA,
-        ))
-        .bg(rgba((tokens.ui.bg_sunken << 8) | 0xd9))
+        .border_color(crate::surface::control_border_color(tokens))
+        .bg(crate::surface::control_soft_fill_color(tokens))
         .px(px(tokens.metrics.ui_control_padding_x))
         .text_size(px(tokens.metrics.ui_text_sm))
         .text_color(rgb(if placeholder {
@@ -787,8 +793,8 @@ fn select_trigger_chrome(
         // whether this is an interactive select cursor or a read-only display.
         .cursor(cursor)
         .when(cursor == CursorStyle::PointingHand, |trigger| {
-            let hover_bg = rgb(tokens.ui.bg_hover);
-            let hover_border = rgb(tokens.ui.border_strong);
+            let hover_bg = crate::surface::control_soft_hover_color(tokens);
+            let hover_border = crate::surface::control_hover_border_color(tokens);
             trigger.hover(move |style| style.bg(hover_bg).border_color(hover_border))
         })
         .child(div().flex_1().min_w(px(0.0)).truncate().child(value))
@@ -802,7 +808,7 @@ fn select_trigger_chrome(
                     .items_center()
                     .justify_center()
                     .text_color(rgb(tokens.ui.text_muted))
-                    .opacity(0.5)
+                    .opacity(0.72)
                     // Use the shared Lucide asset instead of a font glyph so
                     // select affordances render consistently across locales.
                     .child(

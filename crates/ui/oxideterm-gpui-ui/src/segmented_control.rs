@@ -116,26 +116,38 @@ pub fn segmented_control(
                 .h(px(2.0))
                 .rounded_none()
                 .bg(rgb(tokens.ui.accent)),
-            SegmentedControlLayout::Sunken => indicator.rounded(px(tokens.radii.sm)).child(
-                crate::surface::opaque_control_surface(
-                    div()
-                        .size_full()
-                        .rounded(px(tokens.radii.sm))
-                        .bg(rgb(tokens.ui.bg_card))
-                        .border_1()
-                        .border_color(rgba((tokens.ui.border << 8) | 0xb3))
-                        .shadow(theme_card_shadow(tokens)),
-                ),
-            ),
+            SegmentedControlLayout::Sunken => {
+                let active_pill_bg = if tokens.ui.is_light() {
+                    tokens.ui.bg_card
+                } else {
+                    tokens.ui.bg_elevated
+                };
+                indicator.rounded(px(tokens.radii.sm)).child(
+                    crate::surface::opaque_control_surface(
+                        div()
+                            .size_full()
+                            .rounded(px(tokens.radii.sm))
+                            .bg(rgb(active_pill_bg))
+                            .border_1()
+                            .border_color(crate::surface::control_border_color(tokens))
+                            .shadow(theme_card_shadow(tokens)),
+                    ),
+                )
+            }
             SegmentedControlLayout::Fill => indicator.bg(rgba((tokens.ui.accent << 8) | 0x26)),
             SegmentedControlLayout::Compact { .. } => {
+                let active_pill_bg = if tokens.ui.is_light() {
+                    tokens.ui.bg_card
+                } else {
+                    tokens.ui.bg_elevated
+                };
                 indicator.child(crate::surface::opaque_control_surface(
                     div()
                         .size_full()
                         .rounded(px(tokens.radii.md))
                         .border_1()
-                        .border_color(rgba((tokens.ui.border << 8) | 0xb3))
-                        .bg(rgb(tokens.ui.bg_card))
+                        .border_color(crate::surface::control_border_color(tokens))
+                        .bg(rgb(active_pill_bg))
                         .shadow(theme_card_shadow(tokens)),
                 ))
             }
@@ -265,12 +277,6 @@ pub fn estimate_segmented_control_width<'a>(
 
 pub fn sunken_segmented_track(tokens: &ThemeTokens) -> Div {
     crate::segmented_tabs(tokens)
-        .h(px(tokens.metrics.ui_tabs_list_height + 2.0))
-        .rounded(px(tokens.radii.md))
-        .bg(rgba((tokens.ui.bg_sunken << 8) | 0xd9))
-        .border_1()
-        .border_color(rgba((tokens.ui.border << 8) | 0x80))
-        .p(px(2.0))
 }
 
 pub fn sunken_segmented_item(tokens: &ThemeTokens, label: String, selected: bool) -> Div {

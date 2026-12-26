@@ -147,6 +147,65 @@ const SEMANTIC_SURFACE_BORDER_ALPHA: u32 = 0x80;
 const SEMANTIC_SURFACE_STRONG_BORDER_ALPHA: u32 = 0x99;
 const SEMANTIC_SURFACE_ACTIVE_ALPHA: u32 = 0x33;
 
+/// Shared 3-tier border/divider alpha vocabulary across crates:
+/// - `HAIRLINE_DIVIDER_ALPHA`: subtle in-card / list row hairlines
+/// - `CHROME_SEAM_ALPHA`: structural panel / tabbar / sidebar seams
+/// - `CONTROL_BORDER_ALPHA`: whisper silhouette on soft-fill controls
+pub const HAIRLINE_DIVIDER_ALPHA: u32 = 0x2e;
+pub const CHROME_SEAM_ALPHA: u32 = 0x45;
+pub const CONTROL_BORDER_ALPHA: u32 = 0x4d;
+pub const CONTROL_HOVER_BORDER_ALPHA: u32 = 0x80;
+
+pub fn hairline_divider_color(tokens: &ThemeTokens, has_background: bool) -> Rgba {
+    let alpha = if has_background {
+        0x1c
+    } else {
+        HAIRLINE_DIVIDER_ALPHA
+    };
+    color_with_alpha(tokens.ui.border, alpha)
+}
+
+pub fn chrome_seam_color(tokens: &ThemeTokens, has_background: bool) -> Rgba {
+    let alpha = if has_background {
+        0x20
+    } else {
+        CHROME_SEAM_ALPHA
+    };
+    color_with_alpha(tokens.ui.border, alpha)
+}
+
+pub fn control_border_color(tokens: &ThemeTokens) -> Rgba {
+    color_with_alpha(tokens.ui.border, CONTROL_BORDER_ALPHA)
+}
+
+pub fn control_hover_border_color(tokens: &ThemeTokens) -> Rgba {
+    color_with_alpha(tokens.ui.border_strong, CONTROL_HOVER_BORDER_ALPHA)
+}
+
+/// Soft ink-tinted fill for routine controls (select triggers, secondary/field
+/// buttons, segmented tracks). Using foreground ink at low alpha lifts subtly
+/// above any card or panel surface and stays exempt from `TabSurface` clamping.
+pub fn control_soft_fill_color(tokens: &ThemeTokens) -> Rgba {
+    let alpha = if tokens.ui.is_light() { 0x0e } else { 0x10 };
+    color_with_alpha(tokens.ui.text, alpha)
+}
+
+pub fn control_soft_hover_color(tokens: &ThemeTokens) -> Rgba {
+    let alpha = if tokens.ui.is_light() { 0x17 } else { 0x1a };
+    color_with_alpha(tokens.ui.text, alpha)
+}
+
+/// Recessed field fill for editable text inputs: subtle dark ink wash on
+/// light themes and pure-black scrim on dark themes so `TabSurface` panel tint
+/// clamping never turns inputs transparent beside `control_soft_fill_color`.
+pub fn control_field_fill_color(tokens: &ThemeTokens) -> Rgba {
+    if tokens.ui.is_light() {
+        color_with_alpha(tokens.ui.text, 0x0d)
+    } else {
+        rgba(0x00000038)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MaterialRole {
     StickyHeader,
@@ -532,14 +591,25 @@ pub fn theme_card_shadow(tokens: &ThemeTokens) -> Vec<BoxShadow> {
 
 pub fn theme_overlay_shadow(tokens: &ThemeTokens) -> Vec<BoxShadow> {
     let elevation = theme_elevation_spec(tokens);
-    // Floating surfaces must remain visibly above cards in every palette.
-    shadows_with_alpha(
+    let light = tokens.ui.is_light();
+    // Floating surfaces combine a crisp top-edge specular rim (`inset`) with
+    // soft two-stop elevation shadows so popovers, menus, and dialogs read as
+    // crafted glass layers above cards in every palette.
+    let mut shadows = shadows_with_alpha(
         elevation.overlay_near_shadow_alpha,
         elevation.overlay_far_shadow_alpha,
         5.0,
         18.0,
         4.0,
-    )
+    );
+    shadows.push(BoxShadow {
+        color: rgba(if light { 0xffffffcc } else { 0xffffff1c }).into(),
+        offset: point(px(0.0), px(1.0)),
+        blur_radius: px(0.0),
+        spread_radius: px(0.0),
+        inset: true,
+    });
+    shadows
 }
 
 /// Overlay shadow calibrated from a surface background RGB hex when full
@@ -605,21 +675,21 @@ fn theme_elevation_spec(tokens: &ThemeTokens) -> ThemeElevationSpec {
 
     let (card_border_alpha, panel_border_alpha) = if light {
         if card_separation < LOW_SURFACE_SEPARATION {
-            (0x59, 0x4d)
+            (0x48, 0x3d)
         } else if card_separation < MEDIUM_SURFACE_SEPARATION {
-            (0x4d, 0x40)
+            (0x3d, 0x33)
         } else {
-            (0x40, 0x38)
+            (0x33, 0x29)
         }
     } else if card_separation < LOW_SURFACE_SEPARATION {
-        (0xb3, 0x8f)
+        (0x8c, 0x70)
     } else if card_separation < MEDIUM_SURFACE_SEPARATION {
-        (0x99, 0x73)
+        (0x73, 0x5c)
     } else {
-        (0x80, 0x66)
+        (0x5c, 0x48)
     };
     let panel_border_alpha = if !light && panel_separation < LOW_SURFACE_SEPARATION {
-        panel_border_alpha.max(0x80)
+        panel_border_alpha.max(0x66)
     } else {
         panel_border_alpha
     };

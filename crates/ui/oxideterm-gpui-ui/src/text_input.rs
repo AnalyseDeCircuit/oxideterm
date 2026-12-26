@@ -391,12 +391,12 @@ fn text_input_with_content_align_and_viewport(
         .flex()
         .items_center()
         .rounded(px(tokens.radii.md))
-        .bg(rgba((theme.bg_sunken << 8) | 0xd9))
+        .bg(crate::surface::control_field_fill_color(tokens))
         .border_1()
         .border_color(if view.focused {
             rgba((theme.accent << 8) | 0xff)
         } else {
-            rgba((theme.border << 8) | 0x80)
+            crate::surface::control_border_color(tokens)
         })
         .text_size(px(tokens.metrics.ui_text_sm))
         .text_color(if visually_empty {

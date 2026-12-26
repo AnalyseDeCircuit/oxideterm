@@ -120,6 +120,8 @@ struct Appearance {
     manual_scheme: Option<AppearanceScheme>,
     follow_system_appearance: bool,
     system_themes: SystemThemeSettings,
+    #[serde(default)]
+    ui_style: UiStyle,
     ui_density: UiDensity,
     ui_font_family: String,
     ui_font_size: i64,
@@ -271,6 +273,7 @@ impl BrowserPreferences {
                 manual_scheme: settings.appearance.manual_scheme,
                 follow_system_appearance: settings.appearance.follow_system_appearance,
                 system_themes: settings.appearance.system_themes.clone(),
+                ui_style: settings.appearance.ui_style,
                 ui_density: settings.appearance.ui_density,
                 ui_font_family: settings.appearance.ui_font_family.clone(),
                 ui_font_size: settings.appearance.ui_font_size,
@@ -348,6 +351,7 @@ impl BrowserPreferences {
         settings.appearance.manual_scheme = self.appearance.manual_scheme;
         settings.appearance.follow_system_appearance = self.appearance.follow_system_appearance;
         settings.appearance.system_themes = self.appearance.system_themes;
+        settings.appearance.ui_style = self.appearance.ui_style;
         settings.appearance.ui_density = self.appearance.ui_density;
         settings.appearance.ui_font_family = self.appearance.ui_font_family;
         settings.appearance.ui_font_size = self.appearance.ui_font_size;

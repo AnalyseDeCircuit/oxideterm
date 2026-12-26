@@ -9,6 +9,20 @@ pub fn sidebar_resize_hotzone_chrome(
     line_color: gpui::Rgba,
     divider_at_right: bool,
 ) -> gpui::Stateful<Div> {
+    sidebar_resize_hotzone_chrome_with_idle(
+        element_id,
+        line_color,
+        line_color.alpha(1.0),
+        divider_at_right,
+    )
+}
+
+pub fn sidebar_resize_hotzone_chrome_with_idle(
+    element_id: &'static str,
+    idle_color: gpui::Rgba,
+    hover_color: gpui::Rgba,
+    divider_at_right: bool,
+) -> gpui::Stateful<Div> {
     div()
         .id(element_id)
         .group(element_id)
@@ -29,8 +43,8 @@ pub fn sidebar_resize_hotzone_chrome(
                 .w(px(SIDEBAR_RESIZE_DIVIDER_WIDTH))
                 // Keep the resize cursor when the pointer lands on the painted line itself.
                 .cursor_col_resize()
-                .bg(line_color)
-                .group_hover(element_id, move |style| style.bg(line_color.alpha(1.0))),
+                .bg(idle_color)
+                .group_hover(element_id, move |style| style.bg(hover_color)),
         )
 }
 
