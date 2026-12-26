@@ -18,7 +18,6 @@ use oxideterm_gpui_ui::{
         dialog_content, dialog_footer, dialog_header, dialog_title, dismissible_dialog_backdrop,
         overlay_content_boundary,
     },
-    tabs::{segmented_tab, segmented_tabs},
 };
 use oxideterm_i18n::I18n;
 use oxideterm_settings::UpdateSource;
@@ -103,40 +102,50 @@ impl Render for ReleaseHistoryDialog {
         let tokens = &frame.tokens;
         let i18n = &frame.i18n;
         let busy = history.loading || history.loading_more;
-        let source_switcher = segmented_tabs(tokens)
-            .h(px(28.0))
-            .p(px(2.0))
-            .gap(px(2.0))
-            .rounded(px(tokens.radii.md))
-            .border_1()
-            .border_color(rgba((tokens.ui.border << 8) | 0x80))
-            .children(
-                [
-                    (
-                        UpdateSource::Github,
-                        i18n.t("settings_view.help.source_github"),
-                    ),
-                    (
-                        UpdateSource::Atomgit,
-                        i18n.t("settings_view.help.release_history_source_atomgit"),
-                    ),
-                ]
+        let source_specs = [
+            (
+                UpdateSource::Github,
+                i18n.t("settings_view.help.source_github"),
+            ),
+            (
+                UpdateSource::Atomgit,
+                i18n.t("settings_view.help.release_history_source_atomgit"),
+            ),
+        ];
+        let active_source = source_specs
+            .iter()
+            .position(|(source, _)| history.source == *source);
+        let source_width = oxideterm_gpui_ui::tabs::spring_tabs_width(
+            tokens,
+            144.0,
+            240.0,
+            source_specs.iter().map(|(_, label)| label.as_str()),
+        );
+        let source_switcher = oxideterm_gpui_ui::tabs::spring_tabs_list(
+            tokens,
+            "release-history-source-tabs",
+            active_source,
+            source_width,
+            source_specs
                 .into_iter()
                 .map(|(source, label)| {
                     let active = history.source == source;
                     let dispatch = self.dispatch.clone();
-                    segmented_tab(tokens, label, active)
+                    oxideterm_gpui_ui::tabs::spring_tabs_trigger(tokens, label, active)
                         .h_full()
                         .px(px(10.0))
                         .py(px(0.0))
-                        .rounded(px(tokens.radii.sm))
                         .text_size(px(tokens.metrics.ui_text_xs))
                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                             dispatch(ReleaseHistoryRequest::SwitchSource(source), cx);
                             cx.stop_propagation();
                         })
-                }),
-            );
+                        .into_any_element()
+                })
+                .collect(),
+        )
+        .h(px(28.0))
+        .p(px(2.0));
 
         let header = dialog_header(tokens).child(
             div()

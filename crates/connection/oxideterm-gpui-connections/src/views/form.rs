@@ -76,7 +76,7 @@ use oxideterm_gpui_ui::{
 use oxideterm_gpui_ui::{
     CheckboxOptions,
     button::{ActionChipOptions, ActionChipTextTone, action_chip, action_chip_foreground},
-    checkbox_with, segmented_tabs,
+    checkbox_with,
     select::select_option_element,
 };
 use oxideterm_remote_desktop::{

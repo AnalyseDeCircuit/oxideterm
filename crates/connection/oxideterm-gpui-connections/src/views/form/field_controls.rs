@@ -7383,12 +7383,22 @@ impl ConnectionFormView {
                 "modals.new_connection.container_launch_mode_debug",
             ));
         }
-        let build_row = |items: &[(crate::form_state::ContainerFormLaunchMode, &str)],
+        let build_row = |row_id: &'static str,
+                         items: &[(crate::form_state::ContainerFormLaunchMode, &str)],
                          cx: &mut Context<Self>| {
-            let mut row = segmented_tabs(&self.tokens);
-            for &(mode, label_key) in items {
-                row = row.child(
-                    segmented_tab(&self.tokens, self.i18n.t(label_key), mode == active_mode)
+            let active_index = items.iter().position(|&(mode, _)| mode == active_mode);
+            oxideterm_gpui_ui::tabs::spring_tabs_list_fill(
+                &self.tokens,
+                row_id,
+                active_index,
+                items
+                    .iter()
+                    .map(|&(mode, label_key)| {
+                        oxideterm_gpui_ui::tabs::spring_tabs_trigger(
+                            &self.tokens,
+                            self.i18n.t(label_key),
+                            mode == active_mode,
+                        )
                         .min_w_0()
                         .overflow_hidden()
                         .px(px(6.0))
@@ -7398,15 +7408,16 @@ impl ConnectionFormView {
                                 this.set_new_connection_container_launch_mode(mode, cx);
                                 cx.stop_propagation();
                             }),
-                        ),
-                );
-            }
-            row
+                        )
+                        .into_any_element()
+                    })
+                    .collect(),
+            )
         };
         let selector: AnyElement = if narrow_content && choices.len() > 4 {
             let split = choices.len().div_ceil(2);
-            let top = build_row(&choices[..split], cx);
-            let bottom = build_row(&choices[split..], cx);
+            let top = build_row("container-launch-mode-top-tabs", &choices[..split], cx);
+            let bottom = build_row("container-launch-mode-bottom-tabs", &choices[split..], cx);
             div()
                 .flex()
                 .flex_col()
@@ -7415,7 +7426,7 @@ impl ConnectionFormView {
                 .child(bottom)
                 .into_any_element()
         } else {
-            build_row(&choices, cx).into_any_element()
+            build_row("container-launch-mode-tabs", &choices, cx).into_any_element()
         };
         form_field(
             &self.tokens,

@@ -468,12 +468,23 @@ impl ConnectionFormView {
             .t("ssh.login_actions.progress")
             .replace("{{step}}", &(selected_index + 1).to_string())
             .replace("{{total}}", &step_count.to_string());
-        let mode_tabs = oxideterm_gpui_ui::tabs::tabs_list(&self.tokens)
-            .flex_none()
-            .child(
-                oxideterm_gpui_ui::tabs::tabs_trigger(
+        let text_label = self.i18n.t("ssh.login_actions.text");
+        let cred_label = self.i18n.t("ssh.login_actions.credential");
+        let mode_width = oxideterm_gpui_ui::tabs::spring_tabs_width(
+            &self.tokens,
+            132.0,
+            220.0,
+            [text_label.as_str(), cred_label.as_str()],
+        );
+        let mode_tabs = oxideterm_gpui_ui::tabs::spring_tabs_list(
+            &self.tokens,
+            ("ssh-login-action-mode-tabs", selected_index),
+            Some(usize::from(step.credential_id.is_some())),
+            mode_width,
+            vec![
+                oxideterm_gpui_ui::tabs::spring_tabs_trigger(
                     &self.tokens,
-                    self.i18n.t("ssh.login_actions.text"),
+                    text_label,
                     step.credential_id.is_none(),
                 )
                 .px(px(10.0))
@@ -487,12 +498,11 @@ impl ConnectionFormView {
                         },
                         cx,
                     ),
-                ),
-            )
-            .child(
-                oxideterm_gpui_ui::tabs::tabs_trigger(
+                )
+                .into_any_element(),
+                oxideterm_gpui_ui::tabs::spring_tabs_trigger(
                     &self.tokens,
-                    self.i18n.t("ssh.login_actions.credential"),
+                    cred_label,
                     step.credential_id.is_some(),
                 )
                 .px(px(10.0))
@@ -509,8 +519,11 @@ impl ConnectionFormView {
                         },
                         cx,
                     ),
-                ),
-            );
+                )
+                .into_any_element(),
+            ],
+        )
+        .flex_none();
 
         let mut editor_card = div()
             .flex_shrink_0()

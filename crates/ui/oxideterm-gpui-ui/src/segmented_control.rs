@@ -235,8 +235,7 @@ pub fn selection_indicator(
     animate: bool,
 ) -> AnyElement {
     let id = id.into();
-    let mut policy =
-        crate::motion::spatial_spring(tokens, crate::motion::MotionDuration::Control, active_left);
+    let mut policy = crate::motion::glide_spring(tokens, active_left);
     if !animate {
         policy = policy.playback(gpui::SpringPlayback::Completed);
     }

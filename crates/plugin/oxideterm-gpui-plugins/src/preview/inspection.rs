@@ -119,28 +119,39 @@ impl PluginFilePreview {
         } else {
             vec!["overview", "sections", "hex"]
         };
-        let mut tabs = oxideterm_gpui_ui::tabs::tabs_list(&self.tokens);
-        for (index, key) in labels.iter().enumerate() {
-            tabs = tabs.child(
-                oxideterm_gpui_ui::tabs::tabs_trigger(
-                    &self.tokens,
-                    self.i18n.t(&format!("file_preview.{key}")),
-                    self.inspection_tab == index,
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
-                        if !this.loading {
-                            this.inspection_tab = index;
-                            if index == 2 {
-                                this.load_inspection_hex(this.hex_offset, cx);
+        let tabs = oxideterm_gpui_ui::tabs::spring_tabs_list_fill(
+            &self.tokens,
+            if certificate {
+                "plugin-inspection-cert-tabs"
+            } else {
+                "plugin-inspection-binary-tabs"
+            },
+            Some(self.inspection_tab.min(labels.len().saturating_sub(1))),
+            labels
+                .iter()
+                .enumerate()
+                .map(|(index, key)| {
+                    oxideterm_gpui_ui::tabs::spring_tabs_trigger(
+                        &self.tokens,
+                        self.i18n.t(&format!("file_preview.{key}")),
+                        self.inspection_tab == index,
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            if !this.loading {
+                                this.inspection_tab = index;
+                                if index == 2 {
+                                    this.load_inspection_hex(this.hex_offset, cx);
+                                }
+                                cx.notify();
                             }
-                            cx.notify();
-                        }
-                    }),
-                ),
-            );
-        }
+                        }),
+                    )
+                    .into_any_element()
+                })
+                .collect(),
+        );
         let mut content = div()
             .flex_1()
             .min_w_0()

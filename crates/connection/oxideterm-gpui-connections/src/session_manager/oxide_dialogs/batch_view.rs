@@ -7,7 +7,6 @@ use oxideterm_gpui_ui::{
     select::{
         OverlayAnchor, SelectAnchorId, select_anchor_probe, select_overlay_popup_with_max_height,
     },
-    tabs::{segmented_tab, segmented_tabs},
 };
 
 const BATCH_ADD_DIALOG_WIDTH: f32 = 960.0;
@@ -1329,32 +1328,18 @@ impl OxideDialogs {
             .into_any_element()
     }
 
-    fn render_batch_segmented_track(&self) -> Div {
-        let theme = self.tokens.ui;
-        segmented_tabs(&self.tokens)
-            .h(px(26.0))
-            .rounded(px(self.tokens.radii.md))
-            .bg(rgba((theme.bg_sunken << 8) | 0xc8))
-            .border_1()
-            .border_color(rgba((theme.border << 8) | 0x66))
-            .p(px(2.0))
-            .gap(px(2.0))
-    }
-
     fn render_batch_segmented_tab(
         &self,
         id: &'static str,
         label: String,
         selected: bool,
     ) -> gpui::Stateful<Div> {
-        segmented_tab(&self.tokens, label, selected)
+        oxideterm_gpui_ui::tabs::spring_tabs_trigger(&self.tokens, label, selected)
             .id(id)
-            .flex_none()
             .h_full()
             .min_h_0()
             .py_0()
             .px(px(10.0))
-            .rounded(px(self.tokens.radii.sm))
             .text_size(px(self.tokens.metrics.ui_text_xs))
     }
 
@@ -1366,32 +1351,50 @@ impl OxideDialogs {
         let options = [
             (
                 BatchDuplicateNamePolicy::Skip,
-                "sessionManager.batchAdd.duplicate_skip",
+                self.i18n.t("sessionManager.batchAdd.duplicate_skip"),
                 "batch-add-duplicate-skip",
             ),
             (
                 BatchDuplicateNamePolicy::Rename,
-                "sessionManager.batchAdd.duplicate_rename",
+                self.i18n.t("sessionManager.batchAdd.duplicate_rename"),
                 "batch-add-duplicate-rename",
             ),
         ];
-        let mut group = self.render_batch_segmented_track();
-        for (policy, key, id) in options {
-            let selected = snapshot.duplicate == policy;
-            group = group.child(
-                self.render_batch_segmented_tab(id, self.i18n.t(key), selected)
-                    .debug_selector(move || id.to_owned())
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _event, _window, cx| {
-                            this.session_manager.update(cx, |manager, cx| {
-                                manager.set_batch_duplicate_policy(policy, cx)
-                            });
-                            cx.stop_propagation();
-                        }),
-                    ),
-            );
-        }
+        let active_index = options
+            .iter()
+            .position(|(policy, _, _)| snapshot.duplicate == *policy);
+        let width = oxideterm_gpui_ui::tabs::spring_tabs_width(
+            &self.tokens,
+            136.0,
+            240.0,
+            options.iter().map(|(_, label, _)| label.as_str()),
+        );
+        let group = oxideterm_gpui_ui::tabs::spring_tabs_list(
+            &self.tokens,
+            "batch-add-duplicate-policy-tabs",
+            active_index,
+            width,
+            options
+                .into_iter()
+                .map(|(policy, label, id)| {
+                    let selected = snapshot.duplicate == policy;
+                    self.render_batch_segmented_tab(id, label, selected)
+                        .debug_selector(move || id.to_owned())
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _event, _window, cx| {
+                                this.session_manager.update(cx, |manager, cx| {
+                                    manager.set_batch_duplicate_policy(policy, cx)
+                                });
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .into_any_element()
+                })
+                .collect(),
+        )
+        .h(px(26.0))
+        .p(px(2.0));
         div()
             .flex()
             .items_center()
@@ -1414,30 +1417,49 @@ impl OxideDialogs {
         let kinds = [
             (
                 BatchAddAuthKind::Password,
-                "sessionManager.batchAdd.auth_password",
+                self.i18n.t("sessionManager.batchAdd.auth_password"),
                 "batch-add-auth-password",
             ),
             (
                 BatchAddAuthKind::Key,
-                "sessionManager.batchAdd.auth_key",
+                self.i18n.t("sessionManager.batchAdd.auth_key"),
                 "batch-add-auth-key",
             ),
         ];
-        let mut group = self.render_batch_segmented_track();
-        for (kind, key, id) in kinds {
-            let selected = snapshot.auth_kind == kind;
-            group = group.child(
-                self.render_batch_segmented_tab(id, self.i18n.t(key), selected)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _event, _window, cx| {
-                            this.session_manager
-                                .update(cx, |manager, cx| manager.set_batch_auth_kind(kind, cx));
-                            cx.stop_propagation();
-                        }),
-                    ),
-            );
-        }
+        let active_index = kinds
+            .iter()
+            .position(|(kind, _, _)| snapshot.auth_kind == *kind);
+        let width = oxideterm_gpui_ui::tabs::spring_tabs_width(
+            &self.tokens,
+            136.0,
+            240.0,
+            kinds.iter().map(|(_, label, _)| label.as_str()),
+        );
+        let group = oxideterm_gpui_ui::tabs::spring_tabs_list(
+            &self.tokens,
+            "batch-add-auth-kind-tabs",
+            active_index,
+            width,
+            kinds
+                .into_iter()
+                .map(|(kind, label, id)| {
+                    let selected = snapshot.auth_kind == kind;
+                    self.render_batch_segmented_tab(id, label, selected)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _event, _window, cx| {
+                                this.session_manager.update(cx, |manager, cx| {
+                                    manager.set_batch_auth_kind(kind, cx)
+                                });
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .into_any_element()
+                })
+                .collect(),
+        )
+        .h(px(26.0))
+        .p(px(2.0));
         let row = div()
             .flex()
             .items_center()

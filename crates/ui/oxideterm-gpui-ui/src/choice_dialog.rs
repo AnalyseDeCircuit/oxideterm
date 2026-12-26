@@ -12,7 +12,7 @@ use crate::modal::{
     MODAL_KEY_CONTEXT, TauriBackdropRole, dialog_content, dialog_title, staged_overlay_root,
     staged_overlay_scrim,
 };
-use crate::radio_group::{radio_group, radio_group_item};
+use crate::radio_group::{radio_group, radio_group_item_animated};
 
 const CHOICE_DIALOG_WIDTH: f32 = 400.0;
 
@@ -339,7 +339,15 @@ impl Render for ChoiceDialogView {
                             row.hover(move |row| row.bg(hover_bg).border_color(hover_border))
                         })
                 })
-                .child(radio_group_item(tokens, selected, disabled).flex_none())
+                .child(
+                    radio_group_item_animated(
+                        tokens,
+                        ("choice-dialog-radio", index),
+                        selected,
+                        disabled,
+                    )
+                    .flex_none(),
+                )
                 .child(
                     div()
                         .when(!disabled, |label| label.flex_1())

@@ -12,7 +12,6 @@ use oxideterm_gpui_ui::{
     button::{IconButtonOptions, icon_button},
     icons::LucideIcon,
     motion::animated_chevron,
-    segmented_tab, segmented_tabs,
     switch::{SwitchOptions, switch_with},
     tooltip::tooltip_view,
     virtual_list::{
@@ -123,35 +122,43 @@ fn render_compaction_settings(controls: &SettingsControls<'_>, cx: &App) -> AnyE
     const THRESHOLD_PRESETS: [u8; 4] = [70, 80, 85, 90];
     let compaction = controls.settings.ai.compaction;
     let active_threshold = compaction.normalized_threshold_percent();
-    let mut threshold_tabs =
-        segmented_tabs(controls.tokens).w(px(controls.tokens.metrics.settings_select_width));
+    let active_threshold_index = THRESHOLD_PRESETS
+        .iter()
+        .position(|&preset| preset == active_threshold);
+    let mut threshold_tabs = oxideterm_gpui_ui::tabs::spring_tabs_list(
+        controls.tokens,
+        "ai-compaction-threshold-tabs",
+        active_threshold_index,
+        controls.tokens.metrics.settings_select_width,
+        THRESHOLD_PRESETS
+            .into_iter()
+            .map(|preset| {
+                let dispatch = controls.dispatch.clone();
+                let enabled = compaction.auto_compact;
+                oxideterm_gpui_ui::tabs::spring_tabs_trigger(
+                    controls.tokens,
+                    format!("{preset}%"),
+                    active_threshold == preset,
+                )
+                .px(px(6.0))
+                .when(enabled, |tab| {
+                    tab.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        dispatch(
+                            SettingsWindowRequest::Edit(Box::new(move |settings| {
+                                settings.ai.compaction.auto_compact_threshold_percent = preset;
+                            })),
+                            window,
+                            cx,
+                        );
+                        cx.stop_propagation();
+                    })
+                })
+                .into_any_element()
+            })
+            .collect(),
+    );
     if !compaction.auto_compact {
         threshold_tabs = threshold_tabs.opacity(0.45);
-    }
-    for preset in THRESHOLD_PRESETS {
-        let dispatch = controls.dispatch.clone();
-        let enabled = compaction.auto_compact;
-        threshold_tabs = threshold_tabs.child(
-            segmented_tab(
-                controls.tokens,
-                format!("{preset}%"),
-                active_threshold == preset,
-            )
-            .min_w_0()
-            .px(px(6.0))
-            .when(enabled, |tab| {
-                tab.on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    dispatch(
-                        SettingsWindowRequest::Edit(Box::new(move |settings| {
-                            settings.ai.compaction.auto_compact_threshold_percent = preset;
-                        })),
-                        window,
-                        cx,
-                    );
-                    cx.stop_propagation();
-                })
-            }),
-        );
     }
     controls.settings_card(
         "settings_view.ai.compaction_title",
@@ -301,11 +308,22 @@ fn render_filter_bar(
     } else {
         controls.i18n.t("settings_view.ai.ctx_filter_customized")
     };
-    let scope_tabs = segmented_tabs(controls.tokens)
-        .child(
-            segmented_tab(
+    let all_label = controls.i18n.t("settings_view.ai.ctx_filter_all");
+    let scope_width = oxideterm_gpui_ui::tabs::spring_tabs_width(
+        controls.tokens,
+        156.0,
+        260.0,
+        [all_label.as_str(), customized_label.as_str()],
+    );
+    let scope_tabs = oxideterm_gpui_ui::tabs::spring_tabs_list(
+        controls.tokens,
+        "ai-context-windows-scope-tabs",
+        Some(usize::from(customized_only)),
+        scope_width,
+        vec![
+            oxideterm_gpui_ui::tabs::spring_tabs_trigger(
                 controls.tokens,
-                controls.i18n.t("settings_view.ai.ctx_filter_all"),
+                all_label,
                 !customized_only,
             )
             .px(px(10.0))
@@ -320,24 +338,29 @@ fn render_filter_bar(
                     });
                     cx.stop_propagation();
                 }
-            }),
-        )
-        .child(
-            segmented_tab(controls.tokens, customized_label, customized_only)
-                .px(px(10.0))
-                .on_mouse_down(MouseButton::Left, {
-                    let owner = owner.downgrade();
-                    move |_, _, cx| {
-                        let _ = owner.update(cx, |state, cx| {
-                            if !state.context_windows().customized_only {
-                                state.context_windows_mut().customized_only = true;
-                                cx.notify();
-                            }
-                        });
-                        cx.stop_propagation();
-                    }
-                }),
-        );
+            })
+            .into_any_element(),
+            oxideterm_gpui_ui::tabs::spring_tabs_trigger(
+                controls.tokens,
+                customized_label,
+                customized_only,
+            )
+            .px(px(10.0))
+            .on_mouse_down(MouseButton::Left, {
+                let owner = owner.downgrade();
+                move |_, _, cx| {
+                    let _ = owner.update(cx, |state, cx| {
+                        if !state.context_windows().customized_only {
+                            state.context_windows_mut().customized_only = true;
+                            cx.notify();
+                        }
+                    });
+                    cx.stop_propagation();
+                }
+            })
+            .into_any_element(),
+        ],
+    );
 
     div()
         .w_full()

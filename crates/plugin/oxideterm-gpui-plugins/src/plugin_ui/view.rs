@@ -628,15 +628,22 @@ impl ControlPanel {
             (key, ui.value(key).unwrap_or(serde_json::Value::Null))
         });
         let mut group = oxideterm_gpui_ui::radio_group::radio_group(&self.tokens);
-        for option in control.options.clone().unwrap_or_default() {
+        for (option_idx, option) in control
+            .options
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .enumerate()
+        {
             let selected = option.value == value;
             let option_value = option.value.clone();
             let row = div()
                 .flex()
                 .items_center()
                 .gap(px(self.tokens.spacing.two))
-                .child(oxideterm_gpui_ui::radio_group::radio_group_item(
+                .child(oxideterm_gpui_ui::radio_group::radio_group_item_animated(
                     &self.tokens,
+                    ("plugin-ui-radio", (key << 16) | option_idx as u64),
                     selected,
                     control.disabled,
                 ))

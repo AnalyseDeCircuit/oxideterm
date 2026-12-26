@@ -932,28 +932,44 @@ impl BackgroundPage<'_> {
                         ),
                     ),
                 ];
-                container.child(div().w_full().flex().flex_row().items_center().child(
-                    oxideterm_gpui_ui::tabs::tabs_list(&self.tokens).children(
-                        filters.into_iter().map(|(filter, label)| {
-                            let state = state.clone();
-                            oxideterm_gpui_ui::tabs::tabs_trigger(
-                                &self.tokens,
-                                label,
-                                active_filter == filter,
-                            )
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                move |_, _, cx| {
-                                    let _ = state.update(cx, |entity, cx| {
-                                        entity.background_gallery_filter = filter;
-                                        cx.notify();
-                                    });
-                                    cx.stop_propagation();
-                                },
-                            )
-                        }),
+                let active_index = filters
+                    .iter()
+                    .position(|(filter, _)| *filter == active_filter);
+                let filter_width = oxideterm_gpui_ui::tabs::spring_tabs_width(
+                    &self.tokens,
+                    210.0,
+                    360.0,
+                    filters.iter().map(|(_, label)| label.as_str()),
+                );
+                container.child(
+                    div().w_full().flex().flex_row().items_center().child(
+                        oxideterm_gpui_ui::tabs::spring_tabs_list(
+                            &self.tokens,
+                            "settings-background-gallery-filter-tabs",
+                            active_index,
+                            filter_width,
+                            filters
+                                .into_iter()
+                                .map(|(filter, label)| {
+                                    let state = state.clone();
+                                    oxideterm_gpui_ui::tabs::spring_tabs_trigger(
+                                        &self.tokens,
+                                        label,
+                                        active_filter == filter,
+                                    )
+                                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                        let _ = state.update(cx, |entity, cx| {
+                                            entity.background_gallery_filter = filter;
+                                            cx.notify();
+                                        });
+                                        cx.stop_propagation();
+                                    })
+                                    .into_any_element()
+                                })
+                                .collect(),
+                        ),
                     ),
-                ))
+                )
             })
             .child(settings_background_thumbnails_layout(thumbnails))
             .when(can_expand, |container| {

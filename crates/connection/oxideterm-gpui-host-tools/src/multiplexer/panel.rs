@@ -101,40 +101,51 @@ impl HostToolsEntity {
         cx: &mut Context<Self>,
         tokens: &ThemeTokens,
     ) -> AnyElement {
-        let mut tabs = oxideterm_gpui_ui::tabs::tabs_list(tokens);
-        for provider in [None, Some(Multiplexer::Zellij), Some(Multiplexer::Herdr)] {
-            let label = match provider {
-                // The tab bar labels each provider by its display name, which
-                // starts with a capital like the sidebar entry; the tool itself
-                // keeps the collective name.
-                None => "Tmux",
-                Some(provider) => provider.name(),
-            };
-            tabs = tabs.child(
-                oxideterm_gpui_ui::tabs::tabs_trigger(
-                    tokens,
-                    label.into(),
-                    self.host_tmux.mux.provider == provider,
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |tools, _, _, cx| {
-                        if tools.host_tmux.mux.provider != provider {
-                            tools.cancel_page_reads(cx);
-                            tools.cancel_page_prompts(cx);
-                            tools.resume_read = None;
-                            tools.resumed_read = false;
-                            tools.host_tmux.mux.clear_host();
-                            tools.host_tmux.mux.provider = provider;
-                            tools.request_active_tool_snapshot(HostSnapshotFeedback::Silent, cx);
-                            cx.notify();
-                        }
-                        cx.stop_propagation();
-                    }),
-                ),
-            );
-        }
-        tabs.into_any_element()
+        let providers = [None, Some(Multiplexer::Zellij), Some(Multiplexer::Herdr)];
+        let active_index = providers
+            .iter()
+            .position(|provider| self.host_tmux.mux.provider == *provider);
+        oxideterm_gpui_ui::tabs::spring_tabs_list_fill(
+            tokens,
+            "host-tools-mux-provider-tabs",
+            active_index,
+            providers
+                .into_iter()
+                .map(|provider| {
+                    let label = match provider {
+                        // The tab bar labels each provider by its display name, which
+                        // starts with a capital like the sidebar entry; the tool itself
+                        // keeps the collective name.
+                        None => "Tmux",
+                        Some(provider) => provider.name(),
+                    };
+                    oxideterm_gpui_ui::tabs::spring_tabs_trigger(
+                        tokens,
+                        label.into(),
+                        self.host_tmux.mux.provider == provider,
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |tools, _, _, cx| {
+                            if tools.host_tmux.mux.provider != provider {
+                                tools.cancel_page_reads(cx);
+                                tools.cancel_page_prompts(cx);
+                                tools.resume_read = None;
+                                tools.resumed_read = false;
+                                tools.host_tmux.mux.clear_host();
+                                tools.host_tmux.mux.provider = provider;
+                                tools
+                                    .request_active_tool_snapshot(HostSnapshotFeedback::Silent, cx);
+                                cx.notify();
+                            }
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .into_any_element()
+                })
+                .collect(),
+        )
+        .into_any_element()
     }
 
     #[allow(clippy::too_many_arguments)]

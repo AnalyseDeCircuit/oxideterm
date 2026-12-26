@@ -897,42 +897,53 @@ impl HostToolsEntity {
     ) -> AnyElement {
         let theme = tokens.ui;
         let selector: AnyElement = if panel.instances.len() > 1 {
-            let mut switcher = oxideterm_gpui_ui::tabs::tabs_list(tokens)
-                .w_full()
-                .min_w_0()
-                .h(px(26.0))
-                .p(px(2.0))
-                .rounded(px(tokens.radii.sm));
-            for instance in panel.instances.iter() {
-                let mut label = i18n.t(instance.engine.label_key());
-                if let Some(version) = instance.server_version.as_deref() {
-                    label.push_str(" · ");
-                    label.push_str(version);
-                }
-                let active = panel
+            let active_instance = panel.instances.iter().position(|instance| {
+                panel
                     .instance
                     .as_ref()
-                    .is_some_and(|selected| selected.id() == instance.id());
-                let instance_id = instance.id();
-                switcher = switcher.child(
-                    oxideterm_gpui_ui::tabs::tabs_trigger(tokens, label, active)
-                        .min_w_0()
-                        .h_full()
-                        .overflow_hidden()
-                        .px(px(6.0))
-                        .py_0()
-                        .text_size(px(tokens.metrics.ui_text_2xs))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |host_tools, _event, _window, cx| {
-                                host_tools.select_container_instance(instance_id.clone(), cx);
-                                cx.stop_propagation();
-                                cx.notify();
-                            }),
-                        ),
-                );
-            }
-            switcher.into_any_element()
+                    .is_some_and(|selected| selected.id() == instance.id())
+            });
+            oxideterm_gpui_ui::tabs::spring_tabs_list_fill(
+                tokens,
+                "host-container-instance-tabs",
+                active_instance,
+                panel
+                    .instances
+                    .iter()
+                    .map(|instance| {
+                        let mut label = i18n.t(instance.engine.label_key());
+                        if let Some(version) = instance.server_version.as_deref() {
+                            label.push_str(" · ");
+                            label.push_str(version);
+                        }
+                        let active = panel
+                            .instance
+                            .as_ref()
+                            .is_some_and(|selected| selected.id() == instance.id());
+                        let instance_id = instance.id();
+                        oxideterm_gpui_ui::tabs::spring_tabs_trigger(tokens, label, active)
+                            .min_w_0()
+                            .h_full()
+                            .overflow_hidden()
+                            .px(px(6.0))
+                            .py_0()
+                            .text_size(px(tokens.metrics.ui_text_2xs))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |host_tools, _event, _window, cx| {
+                                    host_tools.select_container_instance(instance_id.clone(), cx);
+                                    cx.stop_propagation();
+                                    cx.notify();
+                                }),
+                            )
+                            .into_any_element()
+                    })
+                    .collect(),
+            )
+            .h(px(26.0))
+            .p(px(2.0))
+            .rounded(px(tokens.radii.sm))
+            .into_any_element()
         } else {
             let label = match panel.instance.as_ref() {
                 Some(instance) => {
@@ -1012,33 +1023,37 @@ impl HostToolsEntity {
         // Reuse the compact tabs rail used by sibling host-tools panels rather
         // than the card-bordered Fill segmented control, and trim horizontal
         // padding so up to six tabs share the sidebar width cleanly.
-        let mut bar = oxideterm_gpui_ui::tabs::tabs_list(tokens)
-            .w_full()
-            .min_w_0()
-            .h(px(28.0))
-            .p(px(2.0))
-            .rounded(px(tokens.radii.sm));
-        for (tab, label_key) in tabs {
-            let active = tab == panel.tab;
-            bar = bar.child(
-                oxideterm_gpui_ui::tabs::tabs_trigger(tokens, i18n.t(label_key), active)
-                    .min_w_0()
-                    .h_full()
-                    .overflow_hidden()
-                    .px(px(4.0))
-                    .py_0()
-                    .text_size(px(tokens.metrics.ui_text_2xs))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |host_tools, _event, _window, cx| {
-                            host_tools.select_container_tab(tab, cx);
-                            cx.stop_propagation();
-                            cx.notify();
-                        }),
-                    ),
-            );
-        }
-        bar.into_any_element()
+        let active_tab_index = tabs.iter().position(|(tab, _)| *tab == panel.tab);
+        oxideterm_gpui_ui::tabs::spring_tabs_list_fill(
+            tokens,
+            "host-container-section-tabs",
+            active_tab_index,
+            tabs.into_iter()
+                .map(|(tab, label_key)| {
+                    let active = tab == panel.tab;
+                    oxideterm_gpui_ui::tabs::spring_tabs_trigger(tokens, i18n.t(label_key), active)
+                        .min_w_0()
+                        .h_full()
+                        .overflow_hidden()
+                        .px(px(4.0))
+                        .py_0()
+                        .text_size(px(tokens.metrics.ui_text_2xs))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |host_tools, _event, _window, cx| {
+                                host_tools.select_container_tab(tab, cx);
+                                cx.stop_propagation();
+                                cx.notify();
+                            }),
+                        )
+                        .into_any_element()
+                })
+                .collect(),
+        )
+        .h(px(28.0))
+        .p(px(2.0))
+        .rounded(px(tokens.radii.sm))
+        .into_any_element()
     }
 
     #[allow(clippy::too_many_arguments)]

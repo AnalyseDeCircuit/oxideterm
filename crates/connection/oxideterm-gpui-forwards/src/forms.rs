@@ -466,8 +466,9 @@ impl ForwardsView {
             .cursor_pointer()
             .text_size(px(self.tokens.metrics.ui_text_sm))
             .text_color(rgb(theme.text))
-            .child(oxideterm_gpui_ui::radio_group::radio_group_item(
+            .child(oxideterm_gpui_ui::radio_group::radio_group_item_animated(
                 &self.tokens,
+                gpui::SharedString::from(format!("forward-type-radio-{label_key}")),
                 selected,
                 false,
             ))

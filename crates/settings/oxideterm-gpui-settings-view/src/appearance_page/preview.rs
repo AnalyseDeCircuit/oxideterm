@@ -154,32 +154,49 @@ impl AppearancePreview<'_> {
 
     fn daylight_controls(&self, preview: Entity<BackgroundPreview>, cx: &App) -> AnyElement {
         let selected = preview.read(cx).preview_hour();
-        let switcher = oxideterm_gpui_ui::tabs::tabs_list(&self.tokens).children(
-            [
-                (None, "bg_auto"),
-                (Some(6.0), "bg_morning"),
-                (Some(12.0), "bg_afternoon"),
-                (Some(18.0), "bg_evening"),
-                (Some(0.0), "bg_night"),
-            ]
-            .into_iter()
-            .map(|(hour, key)| {
-                let preview = preview.clone();
-                let settings = self.state.downgrade();
-                oxideterm_gpui_ui::tabs::tabs_trigger(
-                    &self.tokens,
-                    self.i18n.t(&format!("settings_view.terminal.{key}")),
-                    selected == hour,
-                )
-                .px(px(10.0))
-                .py(px(3.0))
-                .text_size(px(self.tokens.metrics.ui_text_xs))
-                .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
-                    preview.update(cx, |preview, cx| preview.set_preview_hour(hour, cx));
-                    let _ = settings.update(cx, |_, cx| cx.notify());
-                    cx.stop_propagation();
+        let specs = [
+            (None, self.i18n.t("settings_view.terminal.bg_auto")),
+            (Some(6.0), self.i18n.t("settings_view.terminal.bg_morning")),
+            (
+                Some(12.0),
+                self.i18n.t("settings_view.terminal.bg_afternoon"),
+            ),
+            (Some(18.0), self.i18n.t("settings_view.terminal.bg_evening")),
+            (Some(0.0), self.i18n.t("settings_view.terminal.bg_night")),
+        ];
+        let active_index = specs.iter().position(|(hour, _)| *hour == selected);
+        let width = oxideterm_gpui_ui::tabs::spring_tabs_width(
+            &self.tokens,
+            240.0,
+            400.0,
+            specs.iter().map(|(_, label)| label.as_str()),
+        );
+        let switcher = oxideterm_gpui_ui::tabs::spring_tabs_list(
+            &self.tokens,
+            "appearance-daylight-preview-tabs",
+            active_index,
+            width,
+            specs
+                .into_iter()
+                .map(|(hour, label)| {
+                    let preview = preview.clone();
+                    let settings = self.state.downgrade();
+                    oxideterm_gpui_ui::tabs::spring_tabs_trigger(
+                        &self.tokens,
+                        label,
+                        selected == hour,
+                    )
+                    .px(px(8.0))
+                    .py(px(3.0))
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
+                        preview.update(cx, |preview, cx| preview.set_preview_hour(hour, cx));
+                        let _ = settings.update(cx, |_, cx| cx.notify());
+                        cx.stop_propagation();
+                    })
+                    .into_any_element()
                 })
-            }),
+                .collect(),
         );
         div()
             .flex()

@@ -42,6 +42,12 @@ pub enum ExitPhase {
 const FORM_ENTER_OFFSET_Y: f32 = 12.0;
 // Six time constants distribute acceleration and deceleration cleanly over the tier window.
 const SETTLE_RESPONSE: f32 = 6.0;
+// Spatial pill/thumb glides need a slightly longer response (~190ms) and gentle
+// underdamping (zeta = 0.92) so the motion reads as a smooth physical glide
+// rather than a 5-frame snap.
+const GLIDE_BASELINE_MS: u64 = 190;
+const GLIDE_SETTLE_RESPONSE: f32 = 5.2;
+const GLIDE_DAMPING_RATIO: f32 = 0.92;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ExitPresence {
@@ -183,6 +189,28 @@ pub fn phase_spatial_spring(
     target: f32,
 ) -> SpringAnimation<f32> {
     phase_spring(tokens, tier, phase, target).playback(
+        if tokens.motion.enabled && tokens.motion.spatial_enabled {
+            SpringPlayback::Running
+        } else {
+            SpringPlayback::Completed
+        },
+    )
+}
+
+/// Physical spring tuned for sliding thumbs and active selection pills (switches,
+/// segmented controls, and rail indicators). Retains velocity across rapid
+/// clicks and collapses to an instant settle when spatial motion is disabled.
+pub fn glide_spring(tokens: &ThemeTokens, target: f32) -> SpringAnimation<f32> {
+    let seconds = scaled_duration(tokens, GLIDE_BASELINE_MS)
+        .as_secs_f32()
+        .max(0.001);
+    let frequency = GLIDE_SETTLE_RESPONSE / seconds;
+    let config = SpringConfig::new(
+        frequency * frequency,
+        2.0 * GLIDE_DAMPING_RATIO * frequency,
+        1.0,
+    );
+    SpringAnimation::new(config).to(target).playback(
         if tokens.motion.enabled && tokens.motion.spatial_enabled {
             SpringPlayback::Running
         } else {

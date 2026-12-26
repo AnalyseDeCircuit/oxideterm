@@ -10,7 +10,7 @@ use oxideterm_gpui_ui::{
         ButtonOptions, ButtonRadius, ButtonSize, ButtonVariant, ToolbarButtonOptions,
         toolbar_action_button,
     },
-    segmented_tab, segmented_tabs, status_pill,
+    status_pill,
 };
 use oxideterm_i18n::I18n;
 use oxideterm_theme::ThemeTokens;
@@ -304,64 +304,58 @@ impl<'a> SshAlgorithmEditor<'a> {
 
         // Compact mode toggle bar: Follow Preset vs Custom. Any direct edit on a row
         // automatically promotes the category to Custom, so users never hit dead controls.
-        let mode_toggle = segmented_tabs(self.tokens)
-            .h(px(self.tokens.metrics.ui_tabs_list_height + 2.0))
-            .rounded(px(self.tokens.radii.md))
-            .bg(rgba((theme.bg_sunken << 8) | 0xc8))
-            .border_1()
-            .border_color(rgba((theme.border << 8) | 0x66))
-            .p(px(2.0))
-            .children([true, false].into_iter().map(|follow| {
-                let selected = inherited == follow;
-                segmented_tab(
-                    self.tokens,
-                    self.i18n.t(if follow {
-                        "ssh.form.ssh_algorithms_follow_preset"
+        let mode_toggle = oxideterm_gpui_ui::tabs::spring_tabs_list_fill(
+            self.tokens,
+            ("ssh-algorithm-mode-tabs", category as usize),
+            Some(usize::from(!inherited)),
+            [true, false]
+                .into_iter()
+                .map(|follow| {
+                    let selected = inherited == follow;
+                    oxideterm_gpui_ui::tabs::spring_tabs_trigger(
+                        self.tokens,
+                        self.i18n.t(if follow {
+                            "ssh.form.ssh_algorithms_follow_preset"
+                        } else {
+                            "ssh.form.ssh_algorithms_custom"
+                        }),
+                        selected,
+                    )
+                    .id(SharedString::from(if follow {
+                        "ssh-algorithm-mode-preset"
                     } else {
-                        "ssh.form.ssh_algorithms_custom"
-                    }),
-                    selected,
-                )
-                .id(SharedString::from(if follow {
-                    "ssh-algorithm-mode-preset"
-                } else {
-                    "ssh-algorithm-mode-custom"
-                }))
-                .h_full()
-                .min_h_0()
-                .py_0()
-                .rounded(px(self.tokens.radii.sm))
-                .bg(if selected {
-                    rgb(theme.bg_card)
-                } else {
-                    rgba(0x00000000)
-                })
-                .when(selected, |el| {
-                    el.border_1().border_color(rgba((theme.border << 8) | 0xc0))
-                })
-                .on_mouse_down(
-                    MouseButton::Left,
-                    self.listener(move |this, _, _, cx| {
-                        if let Some(form) = this.form.form.as_mut() {
-                            let baseline = baseline_algorithms(
-                                this.report,
-                                form.legacy_ssh_compatibility,
-                                category,
-                            );
-                            let algorithms =
-                                preference_algorithms_mut(&mut form.ssh_algorithms, category);
-                            if follow {
-                                algorithms.clear();
-                            } else if algorithms.is_empty() {
-                                *algorithms = baseline;
+                        "ssh-algorithm-mode-custom"
+                    }))
+                    .h_full()
+                    .min_h_0()
+                    .py_0()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        self.listener(move |this, _, _, cx| {
+                            if let Some(form) = this.form.form.as_mut() {
+                                let baseline = baseline_algorithms(
+                                    this.report,
+                                    form.legacy_ssh_compatibility,
+                                    category,
+                                );
+                                let algorithms =
+                                    preference_algorithms_mut(&mut form.ssh_algorithms, category);
+                                if follow {
+                                    algorithms.clear();
+                                } else if algorithms.is_empty() {
+                                    *algorithms = baseline;
+                                }
+                                form.field_focused = false;
+                                form.ssh_algorithm_menu = None;
                             }
-                            form.field_focused = false;
-                            form.ssh_algorithm_menu = None;
-                        }
-                        cx.stop_propagation();
-                    }),
-                )
-            }));
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .into_any_element()
+                })
+                .collect(),
+        )
+        .h(px(self.tokens.metrics.ui_tabs_list_height + 2.0));
 
         let toolbar = div()
             .w_full()
