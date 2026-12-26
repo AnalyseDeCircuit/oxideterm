@@ -44,6 +44,7 @@ pub trait CompactHost: Sized + 'static {
         window: &mut Window,
         cx: &mut Context<Self>,
     );
+    fn submit_compact(&mut self, window: &mut Window, cx: &mut Context<Self>);
 }
 
 struct CompactView<H: 'static> {
@@ -124,6 +125,14 @@ impl<H: CompactHost> Render for CompactView<H> {
         let drag = self.owner.clone();
         let anchor_owner = self.owner.clone();
         let quick_owner = self.owner.clone();
+        let submit_owner = self.owner.clone();
+        let has_draft = !sender.active_compact_draft().unwrap_or_default().is_empty();
+        let submit_button = frame.tokens.is_modern_shell().then(|| {
+            dock::compact_submit_button(&frame.tokens, has_draft, false, move |_, window, cx| {
+                let _ = submit_owner.update(cx, |host, cx| host.submit_compact(window, cx));
+                cx.stop_propagation();
+            })
+        });
         let input = text_input_anchor_probe(
             frame.anchor_id,
             text_input_with_viewport_and_ghost_text(
@@ -169,7 +178,7 @@ impl<H: CompactHost> Render for CompactView<H> {
                     host.compact_toolbar_action(action, window, cx)
                 });
             },
-            None,
+            submit_button,
         )
     }
 }

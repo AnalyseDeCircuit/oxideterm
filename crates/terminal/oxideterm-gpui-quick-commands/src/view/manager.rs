@@ -8,6 +8,12 @@ impl QuickCommandsView {
     ) -> AnyElement {
         let snapshot = self.quick_commands_render_snapshot(target, cx);
         let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
+        let seam = if modern {
+            oxideterm_gpui_ui::hairline_divider_color(&self.tokens, false)
+        } else {
+            rgba((theme.border << 8) | 0x99)
+        };
         let manager = oxideterm_gpui_ui::modal_container(&self.tokens)
             .w(px(QUICK_COMMANDS_MANAGER_WIDTH))
             .max_w_full()
@@ -89,7 +95,7 @@ impl QuickCommandsView {
                     .flex()
                     .overflow_hidden()
                     .border_t_1()
-                    .border_color(rgba((theme.border << 8) | 0x99))
+                    .border_color(seam)
                     .child(self.render_quick_command_category_sidebar(&snapshot, cx))
                     .child(self.render_quick_command_manager_list(&snapshot, cx))
                     .child(self.render_quick_command_manager_inspector(&snapshot, cx)),
@@ -304,6 +310,7 @@ impl QuickCommandsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
         div()
             .w(px(QUICK_COMMANDS_MANAGER_COMMAND_LIST_WIDTH))
             .h_full()
@@ -312,7 +319,11 @@ impl QuickCommandsView {
             .flex()
             .flex_col()
             .border_r_1()
-            .border_color(rgba((theme.border << 8) | 0x99))
+            .border_color(if modern {
+                oxideterm_gpui_ui::hairline_divider_color(&self.tokens, false)
+            } else {
+                rgba((theme.border << 8) | 0x99)
+            })
             .child(self.render_quick_command_toolbar(snapshot, cx))
             .child(self.render_quick_command_rows(snapshot, cx))
             .into_any_element()
@@ -324,6 +335,7 @@ impl QuickCommandsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
         let content = if snapshot.category_editor.is_some() {
             self.render_quick_command_category_editor(snapshot, cx)
         } else if snapshot.command_editor.is_some() {
@@ -337,11 +349,23 @@ impl QuickCommandsView {
                 .justify_center()
                 .gap(px(10.0))
                 .text_color(rgb(theme.text_muted))
-                .child(Self::render_lucide_icon(
-                    LucideIcon::Pencil,
-                    22.0,
-                    rgb(theme.text_muted),
-                ))
+                .child(if modern {
+                    div()
+                        .size(px(40.0))
+                        .rounded(px(12.0))
+                        .bg(oxideterm_gpui_ui::control_soft_fill_color(&self.tokens))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(Self::render_lucide_icon(
+                            LucideIcon::Pencil,
+                            18.0,
+                            rgb(theme.text_muted),
+                        ))
+                        .into_any_element()
+                } else {
+                    Self::render_lucide_icon(LucideIcon::Pencil, 22.0, rgb(theme.text_muted))
+                })
                 .child(
                     div()
                         .max_w(px(280.0))
@@ -356,7 +380,11 @@ impl QuickCommandsView {
             .h_full()
             .min_w(px(0.0))
             .min_h(px(0.0))
-            .bg(rgba((theme.bg << 8) | 0x40))
+            .bg(if modern {
+                rgba((theme.bg_sunken << 8) | if theme.is_light() { 0x66 } else { 0x40 })
+            } else {
+                rgba((theme.bg << 8) | 0x40)
+            })
             .child(content)
             .into_any_element()
     }
@@ -367,16 +395,24 @@ impl QuickCommandsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
+        let hover_bg = self.quick_command_hover_bg();
         let sidebar = div()
             .w(px(if snapshot.managing { 220.0 } else { 192.0 }))
             .h_full()
             .flex_none()
             .overflow_hidden()
             .border_r_1()
-            .border_color(rgba((theme.border << 8) | 0x99))
+            .border_color(if modern {
+                oxideterm_gpui_ui::hairline_divider_color(&self.tokens, false)
+            } else {
+                rgba((theme.border << 8) | 0x99)
+            })
             .bg(if !snapshot.managing && self.has_background {
                 // The dock owns the background; categories share its tint budget with controls.
                 rgba(0x00000000)
+            } else if modern {
+                rgba((theme.bg_panel << 8) | 0xb3)
             } else {
                 rgba((theme.bg << 8) | 0x73)
             })
@@ -466,7 +502,24 @@ impl QuickCommandsView {
                     ),
             );
 
-        let mut category_list = div().flex().flex_col().gap(px(6.0));
+        let mut category_list = div()
+            .flex()
+            .flex_col()
+            .gap(px(if modern { 4.0 } else { 6.0 }));
+        let active_pill_bg = if modern {
+            if theme.is_light() {
+                rgb(theme.bg_card)
+            } else {
+                rgba(0xffffff14)
+            }
+        } else {
+            rgba((theme.accent << 8) | 0x1f)
+        };
+        let active_label_color = if modern {
+            theme.text_heading
+        } else {
+            theme.accent
+        };
         for category in &snapshot.data.categories {
             let category_id = category.id.clone();
             let active = category.id == snapshot.active_category;
@@ -484,23 +537,36 @@ impl QuickCommandsView {
                     ))
                     .group("quick-command-category")
                     .cursor_pointer()
-                    .rounded(px(self.tokens.radii.md))
-                    .px(px(8.0))
-                    .py(px(6.0))
+                    .rounded(px(if modern {
+                        self.tokens.radii.md.max(10.0)
+                    } else {
+                        self.tokens.radii.md
+                    }))
+                    .px(px(if modern { 10.0 } else { 8.0 }))
+                    .py(px(if modern { 7.0 } else { 6.0 }))
                     .flex()
                     .items_center()
                     .gap(px(4.0))
                     .bg(if active {
-                        rgba((theme.accent << 8) | 0x1f)
+                        active_pill_bg
                     } else {
                         rgba(0x00000000)
                     })
+                    .when(modern && active, |row| {
+                        row.shadow(oxideterm_gpui_ui::modern_pill_shadow(&self.tokens))
+                    })
                     .text_color(if active {
-                        rgb(theme.accent)
+                        rgb(active_label_color)
                     } else {
                         rgb(theme.text_muted)
                     })
-                    .hover(move |style| style.bg(rgb(theme.bg_hover)).text_color(rgb(theme.text)))
+                    .hover(move |style| {
+                        if modern && active {
+                            style
+                        } else {
+                            style.bg(hover_bg).text_color(rgb(theme.text))
+                        }
+                    })
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener({
@@ -554,7 +620,7 @@ impl QuickCommandsView {
                                 .justify_center()
                                 .rounded(px(self.tokens.radii.sm))
                                 .cursor(gpui::CursorStyle::OpenHand)
-                                .hover(move |handle| handle.bg(rgb(theme.bg_hover)))
+                                .hover(move |handle| handle.bg(hover_bg))
                                 .child(div().w(px(6.0)).flex().flex_wrap().gap(px(2.0)).children(
                                     (0..6).map(move |_| {
                                         div()
@@ -607,7 +673,7 @@ impl QuickCommandsView {
                                     ("name", category.id.as_str()),
                                     category.name.clone(),
                                     if active {
-                                        theme.accent
+                                        active_label_color
                                     } else {
                                         theme.text_muted
                                     },

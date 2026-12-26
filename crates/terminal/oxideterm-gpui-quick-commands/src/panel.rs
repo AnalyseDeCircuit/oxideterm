@@ -72,6 +72,7 @@ fn panel_frame(
     height: f32,
     body: AnyElement,
 ) -> gpui::Stateful<gpui::Div> {
+    let modern = tokens.is_modern_shell();
     div()
         .id("terminal-quick-commands-panel")
         .relative()
@@ -83,7 +84,11 @@ fn panel_frame(
         .flex_col()
         .overflow_hidden()
         .border_t_1()
-        .border_color(rgb(tokens.ui.border))
+        .border_color(if modern {
+            oxideterm_gpui_ui::hairline_divider_color(tokens, has_background)
+        } else {
+            rgb(tokens.ui.border)
+        })
         .bg(if has_background {
             rgba((tokens.ui.bg << 8) | oxideterm_gpui_ui::theme_glass_card_background_alpha(tokens))
         } else {

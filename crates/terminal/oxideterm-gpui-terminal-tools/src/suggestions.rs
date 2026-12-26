@@ -47,6 +47,14 @@ impl SuggestionMenu<'_> {
         const SUGGESTIONS_ROW_HOVER_ALPHA: u32 = 0x99;
 
         let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
+        let border_color = if modern && !theme.is_light() {
+            rgba(0xffffff22)
+        } else if modern {
+            oxideterm_gpui_ui::control_border_color(&self.tokens)
+        } else {
+            oxideterm_gpui_ui::control_hover_border_color(&self.tokens)
+        };
         let mut menu = oxideterm_gpui_ui::material_surface(
             &self.tokens,
             div(),
@@ -54,14 +62,19 @@ impl SuggestionMenu<'_> {
         )
         .absolute()
         .bottom_full()
-        .mb(px(4.0))
+        .mb(px(if modern { 6.0 } else { 4.0 }))
         .left(px(12.0))
         .w(px(720.0))
         .max_w(relative(0.96))
         .overflow_hidden()
-        .rounded(px(self.tokens.radii.lg))
+        .rounded(px(if modern {
+            self.tokens.radii.lg.max(14.0)
+        } else {
+            self.tokens.radii.lg
+        }))
+        .when(modern, |menu| menu.clip_rounded())
         .border_1()
-        .border_color(oxideterm_gpui_ui::control_hover_border_color(&self.tokens))
+        .border_color(border_color)
         .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
             &self.tokens,
         ))

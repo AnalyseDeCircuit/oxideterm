@@ -7,13 +7,34 @@ impl QuickCommandsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
+        let hover_bg = self.quick_command_hover_bg();
+        let chip_idle_bg = if modern {
+            oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
+        } else {
+            rgba(0x00000000)
+        };
+        let chip_idle_border = if modern {
+            oxideterm_gpui_ui::control_border_color(&self.tokens)
+        } else {
+            rgba((theme.border << 8) | 0x80)
+        };
+        let chip_radius = if modern {
+            self.tokens.radii.md.max(8.0)
+        } else {
+            self.tokens.radii.md
+        };
         let Some(draft) = snapshot.category_editor.as_ref() else {
             return div().into_any_element();
         };
         let can_save = quick_command_category_draft_can_save(draft);
         let parsed_color = oxideterm_quick_commands::parse_icon_color(&draft.icon_color);
         let invalid_color = !draft.icon_color.trim().is_empty() && parsed_color.is_none();
-        let mut icon_options = div().flex().items_center().gap(px(4.0));
+        let mut icon_options = div()
+            .flex()
+            .items_center()
+            .gap(px(if modern { 6.0 } else { 4.0 }))
+            .flex_wrap();
         for icon in [
             QuickCommandIcon::Terminal,
             QuickCommandIcon::Server,
@@ -25,27 +46,44 @@ impl QuickCommandsView {
             icon_options = icon_options.child(
                 div()
                     .h(px(30.0))
-                    .px(px(8.0))
+                    .px(px(if modern { 10.0 } else { 8.0 }))
                     .flex()
                     .items_center()
-                    .gap(px(4.0))
-                    .rounded(px(self.tokens.radii.md))
+                    .gap(px(5.0))
+                    .rounded(px(chip_radius))
                     .border_1()
                     .border_color(if active {
-                        rgb(theme.accent)
+                        if modern {
+                            rgba((theme.accent << 8) | 0x70)
+                        } else {
+                            rgb(theme.accent)
+                        }
                     } else {
-                        rgba((theme.border << 8) | 0x80)
+                        chip_idle_border
                     })
                     .bg(if active {
-                        rgba((theme.accent << 8) | 0x1a)
+                        rgba(
+                            (theme.accent << 8)
+                                | if modern && !theme.is_light() {
+                                    0x24
+                                } else {
+                                    0x1a
+                                },
+                        )
                     } else {
-                        rgba(0x00000000)
+                        chip_idle_bg
+                    })
+                    .when(modern && active, |chip| {
+                        chip.shadow(oxideterm_gpui_ui::modern_pill_shadow(&self.tokens))
                     })
                     .cursor_pointer()
                     .text_color(if active {
                         rgb(theme.accent)
                     } else {
                         rgb(theme.text_muted)
+                    })
+                    .when(!active && modern, |chip| {
+                        chip.hover(move |style| style.bg(hover_bg).text_color(rgb(theme.text)))
                     })
                     .on_mouse_down(
                         MouseButton::Left,
@@ -82,17 +120,25 @@ impl QuickCommandsView {
             );
         }
         div()
-            .bg(rgba((theme.bg << 8) | 0x59))
+            .bg(if modern {
+                rgba(0x00000000)
+            } else {
+                rgba((theme.bg << 8) | 0x59)
+            })
             .flex()
             .flex_col()
-            .gap(px(8.0))
+            .gap(px(if modern { 10.0 } else { 8.0 }))
             .when(snapshot.managing, |editor| {
                 editor.h_full().min_h(px(0.0)).p(px(16.0))
             })
             .when(!snapshot.managing, |editor| {
                 editor
                     .border_b_1()
-                    .border_color(rgba((theme.border << 8) | 0x99))
+                    .border_color(if modern {
+                        oxideterm_gpui_ui::hairline_divider_color(&self.tokens, false)
+                    } else {
+                        rgba((theme.border << 8) | 0x99)
+                    })
                     .p(px(8.0))
             })
             .overflow_y_scrollbar()
@@ -137,11 +183,15 @@ impl QuickCommandsView {
                             .gap(px(8.0))
                             .child(
                                 div()
-                                    .size(px(28.0))
+                                    .size(px(if modern { 32.0 } else { 28.0 }))
                                     .flex_none()
-                                    .rounded(px(self.tokens.radii.md))
+                                    .rounded(px(chip_radius))
                                     .border_1()
-                                    .border_color(rgb(theme.border))
+                                    .border_color(if modern {
+                                        oxideterm_gpui_ui::control_border_color(&self.tokens)
+                                    } else {
+                                        rgb(theme.border)
+                                    })
                                     .bg(rgb(parsed_color.unwrap_or(theme.text_muted))),
                             )
                             .child(div().flex_1().min_w_0().child(
@@ -193,26 +243,51 @@ impl QuickCommandsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
+        let hover_bg = self.quick_command_hover_bg();
+        let chip_idle_bg = if modern {
+            oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
+        } else {
+            rgba(0x00000000)
+        };
+        let chip_idle_border = if modern {
+            oxideterm_gpui_ui::control_border_color(&self.tokens)
+        } else {
+            rgba((theme.border << 8) | 0x80)
+        };
+        let chip_radius = if modern {
+            self.tokens.radii.md.max(8.0)
+        } else {
+            self.tokens.radii.md
+        };
         let Some(draft) = snapshot.command_editor.as_ref() else {
             return div().into_any_element();
         };
         let can_save = quick_command_editor_can_save(draft);
-        let mut categories = div().flex().items_center().gap(px(4.0)).flex_wrap();
+        let mut categories = div()
+            .flex()
+            .items_center()
+            .gap(px(if modern { 6.0 } else { 4.0 }))
+            .flex_wrap();
         for category in &snapshot.data.categories {
             let category_id = category.id.clone();
             let active = draft.category == category.id;
             categories = categories.child(
                 div()
                     .h(px(28.0))
-                    .px(px(8.0))
+                    .px(px(if modern { 10.0 } else { 8.0 }))
                     .flex()
                     .items_center()
-                    .rounded(px(self.tokens.radii.md))
+                    .rounded(px(chip_radius))
                     .border_1()
                     .border_color(if active {
-                        rgb(theme.accent)
+                        if modern {
+                            rgba((theme.accent << 8) | 0x70)
+                        } else {
+                            rgb(theme.accent)
+                        }
                     } else {
-                        rgba((theme.border << 8) | 0x80)
+                        chip_idle_border
                     })
                     .text_color(if active {
                         rgb(theme.accent)
@@ -220,11 +295,24 @@ impl QuickCommandsView {
                         rgb(theme.text_muted)
                     })
                     .bg(if active {
-                        rgba((theme.accent << 8) | 0x1a)
+                        rgba(
+                            (theme.accent << 8)
+                                | if modern && !theme.is_light() {
+                                    0x24
+                                } else {
+                                    0x1a
+                                },
+                        )
                     } else {
-                        rgba(0x00000000)
+                        chip_idle_bg
+                    })
+                    .when(modern && active, |chip| {
+                        chip.shadow(oxideterm_gpui_ui::modern_pill_shadow(&self.tokens))
                     })
                     .cursor_pointer()
+                    .when(!active && modern, |chip| {
+                        chip.hover(move |style| style.bg(hover_bg).text_color(rgb(theme.text)))
+                    })
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _event, _window, cx| {
@@ -250,7 +338,29 @@ impl QuickCommandsView {
             );
         }
 
-        let mut protocols = div().flex().items_center().gap(px(4.0)).flex_wrap();
+        let active_chip_border = if modern {
+            rgba((theme.accent << 8) | 0x70)
+        } else {
+            rgb(theme.accent)
+        };
+        let active_chip_bg = rgba(
+            (theme.accent << 8)
+                | if modern && !theme.is_light() {
+                    0x24
+                } else {
+                    0x1a
+                },
+        );
+        let idle_toggle_border = if modern {
+            chip_idle_border
+        } else {
+            rgba((theme.border << 8) | 0x99)
+        };
+        let mut protocols = div()
+            .flex()
+            .items_center()
+            .gap(px(if modern { 6.0 } else { 4.0 }))
+            .flex_wrap();
         for (protocol, label_key) in [
             (
                 QuickCommandTargetProtocol::Local,
@@ -295,18 +405,22 @@ impl QuickCommandsView {
                     }),
                 )
                 .border_color(if active {
-                    rgb(theme.accent)
+                    active_chip_border
                 } else {
-                    rgba((theme.border << 8) | 0x99)
+                    idle_toggle_border
                 })
-                .bg(if active {
-                    rgba((theme.accent << 8) | 0x1a)
-                } else {
-                    rgba(0x00000000)
+                .bg(if active { active_chip_bg } else { chip_idle_bg })
+                .when(modern && active, |chip| {
+                    chip.text_color(rgb(theme.accent))
+                        .shadow(oxideterm_gpui_ui::modern_pill_shadow(&self.tokens))
                 }),
             );
         }
-        let mut match_fields = div().flex().items_center().gap(px(4.0)).flex_wrap();
+        let mut match_fields = div()
+            .flex()
+            .items_center()
+            .gap(px(if modern { 6.0 } else { 4.0 }))
+            .flex_wrap();
         for (field, label) in [
             (
                 QuickCommandMatchField::Host,
@@ -337,14 +451,14 @@ impl QuickCommandsView {
                     }),
                 )
                 .border_color(if active {
-                    rgb(theme.accent)
+                    active_chip_border
                 } else {
-                    rgba((theme.border << 8) | 0x99)
+                    idle_toggle_border
                 })
-                .bg(if active {
-                    rgba((theme.accent << 8) | 0x1a)
-                } else {
-                    rgba(0x00000000)
+                .bg(if active { active_chip_bg } else { chip_idle_bg })
+                .when(modern && active, |chip| {
+                    chip.text_color(rgb(theme.accent))
+                        .shadow(oxideterm_gpui_ui::modern_pill_shadow(&self.tokens))
                 }),
             );
         }
@@ -493,9 +607,12 @@ impl QuickCommandsView {
                             }),
                         )
                         .border_color(if send_enter {
-                            rgba((theme.border << 8) | 0x99)
+                            idle_toggle_border
                         } else {
-                            rgb(theme.accent)
+                            active_chip_border
+                        })
+                        .when(modern && !send_enter, |button| {
+                            button.bg(active_chip_bg).text_color(rgb(theme.accent))
                         }),
                     )
                     .child(
@@ -515,9 +632,18 @@ impl QuickCommandsView {
                             }),
                         )
                         .border_color(if confirmation_always {
-                            rgb(theme.warning)
+                            if modern {
+                                rgba((theme.warning << 8) | 0x88)
+                            } else {
+                                rgb(theme.warning)
+                            }
                         } else {
-                            rgba((theme.border << 8) | 0x99)
+                            idle_toggle_border
+                        })
+                        .when(modern && confirmation_always, |button| {
+                            button
+                                .bg(rgba((theme.warning << 8) | 0x1a))
+                                .text_color(rgb(theme.warning))
                         }),
                     ),
             );
@@ -547,16 +673,31 @@ impl QuickCommandsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
-        let mut rows = div().flex().flex_col().gap(px(6.0));
+        let modern = self.tokens.is_modern_shell();
+        let mut rows = div()
+            .flex()
+            .flex_col()
+            .gap(px(if modern { 8.0 } else { 6.0 }));
         for (index, parameter) in draft.parameters.iter().enumerate() {
             let kind = parameter.kind;
             let required = parameter.required;
             rows = rows.child(
                 div()
-                    .rounded(px(self.tokens.radii.md))
+                    .rounded(px(if modern {
+                        self.tokens.radii.md.max(10.0)
+                    } else {
+                        self.tokens.radii.md
+                    }))
                     .border_1()
-                    .border_color(rgba((theme.border << 8) | 0x99))
-                    .p(px(6.0))
+                    .border_color(if modern {
+                        oxideterm_gpui_ui::hairline_divider_color(&self.tokens, false)
+                    } else {
+                        rgba((theme.border << 8) | 0x99)
+                    })
+                    .when(modern, |card| {
+                        card.bg(oxideterm_gpui_ui::control_soft_fill_color(&self.tokens))
+                    })
+                    .p(px(if modern { 10.0 } else { 6.0 }))
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
@@ -700,7 +841,6 @@ impl QuickCommandsView {
         save: fn(&mut QuickCommandsView, &mut Context<QuickCommandsView>),
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = self.tokens.ui;
         div()
             .flex()
             .justify_end()
@@ -715,21 +855,14 @@ impl QuickCommandsView {
                     cx.notify();
                 }),
             ))
-            .child(
-                self.quick_command_text_button(
-                    self.i18n.t(save_key),
-                    can_save,
-                    cx.listener(move |this, _event, _window, cx| {
-                        save(this, cx);
-                        cx.stop_propagation();
-                    }),
-                )
-                .bg(if can_save {
-                    rgba((theme.accent << 8) | 0x26)
-                } else {
-                    rgba(0x00000000)
+            .child(self.quick_command_primary_button(
+                self.i18n.t(save_key),
+                can_save,
+                cx.listener(move |this, _event, _window, cx| {
+                    save(this, cx);
+                    cx.stop_propagation();
                 }),
-            )
+            ))
             .into_any_element()
     }
 
@@ -768,7 +901,11 @@ impl QuickCommandsView {
             focused_input,
             placeholder,
             false,
-            26.0,
+            if self.tokens.is_modern_shell() {
+                28.0
+            } else {
+                26.0
+            },
             cx,
         )
     }
@@ -779,6 +916,8 @@ impl QuickCommandsView {
         focused_input: Option<QuickCommandInput>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let modern = self.tokens.is_modern_shell();
+        let focused = focused_input == Some(input);
         let editor = self.state.read(cx).command_input.clone();
         let focus = editor
             .as_ref()
@@ -790,14 +929,33 @@ impl QuickCommandsView {
             .h(px(QUICK_COMMAND_TEXTAREA_MIN_HEIGHT))
             .flex_none()
             .p(px(QUICK_COMMAND_TEXTAREA_VERTICAL_PADDING))
-            .rounded(px(self.tokens.radii.md))
-            .border_1()
-            .border_color(rgb(if focused_input == Some(input) {
-                self.tokens.ui.accent
+            .rounded(px(if modern {
+                self.tokens.radii.md.max(10.0)
             } else {
-                self.tokens.ui.border
+                self.tokens.radii.md
             }))
-            .bg(rgba((self.tokens.ui.bg << 8) | 0x80))
+            .border_1()
+            .border_color(if focused {
+                rgb(self.tokens.ui.accent)
+            } else if modern {
+                oxideterm_gpui_ui::control_border_color(&self.tokens)
+            } else {
+                rgb(self.tokens.ui.border)
+            })
+            .bg(if modern {
+                oxideterm_gpui_ui::control_field_fill_color(&self.tokens)
+            } else {
+                rgba((self.tokens.ui.bg << 8) | 0x80)
+            })
+            .when(modern && focused, |box_el| {
+                box_el.shadow(vec![gpui::BoxShadow {
+                    color: rgba((self.tokens.ui.accent << 8) | 0x33).into(),
+                    offset: gpui::point(px(0.0), px(0.0)),
+                    blur_radius: px(0.0),
+                    spread_radius: px(2.5),
+                    inset: false,
+                }])
+            })
             .overflow_hidden()
             .capture_any_mouse_down(cx.listener(move |this, _, window, cx| {
                 this.state.update(cx, |terminal, _| {

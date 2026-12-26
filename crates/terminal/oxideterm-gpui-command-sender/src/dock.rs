@@ -9,10 +9,10 @@ use oxideterm_gpui_ui::{
 };
 use oxideterm_theme::ThemeTokens;
 use std::{cell::Cell, rc::Rc};
-pub const TERMINAL_SENDER_MODERN_COMPACT_HEIGHT: f32 = 44.0;
-const TERMINAL_SENDER_COMPACT_CAPSULE_HEIGHT: f32 = 34.0;
+pub const TERMINAL_SENDER_MODERN_COMPACT_HEIGHT: f32 = 48.0;
+const TERMINAL_SENDER_COMPACT_CAPSULE_HEIGHT: f32 = 36.0;
 const TERMINAL_SENDER_CLASSIC_HORIZONTAL_PADDING: f32 = 12.0;
-const TERMINAL_SENDER_MODERN_HORIZONTAL_PADDING: f32 = 8.0;
+const TERMINAL_SENDER_MODERN_HORIZONTAL_PADDING: f32 = 10.0;
 pub const TERMINAL_SENDER_COMPACT_EDITOR_HEIGHT: f32 = 24.0;
 pub const TERMINAL_SENDER_COMPACT_BACKGROUND_ALPHA: u32 = 0xf2;
 const TERMINAL_SENDER_COMPACT_BORDER_ALPHA: u32 = 0x36;
@@ -23,6 +23,53 @@ pub fn compact_sender_height(tokens: &ThemeTokens) -> f32 {
     } else {
         TERMINAL_SENDER_CLASSIC_COMPACT_HEIGHT
     }
+}
+
+/// High-contrast rounded Enter/Send action button placed at the trailing edge
+/// of the Modern compact command capsule.
+pub fn compact_submit_button(
+    tokens: &ThemeTokens,
+    emphasized: bool,
+    running: bool,
+    on_press: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let theme = tokens.ui;
+    let light = theme.is_light();
+    let (bg_hex, fg_hex) = if running {
+        (theme.error, theme.accent_text)
+    } else if light {
+        (theme.text_heading, theme.bg_card)
+    } else {
+        (theme.text_heading, theme.bg_panel)
+    };
+    let hover_bg = if running {
+        rgba((theme.error << 8) | 0xd9)
+    } else {
+        rgba((bg_hex << 8) | 0xd9)
+    };
+    div()
+        .id("terminal-command-submit-compact")
+        .flex_none()
+        .size(px(28.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(10.0))
+        .cursor_pointer()
+        .bg(rgb(bg_hex))
+        .opacity(if emphasized || running { 1.0 } else { 0.88 })
+        .hover(move |style| style.bg(hover_bg).opacity(1.0))
+        .on_mouse_down(MouseButton::Left, on_press)
+        .child(icon(
+            if running {
+                LucideIcon::Square
+            } else {
+                LucideIcon::CornerDownLeft
+            },
+            14.0,
+            rgb(fg_hex),
+        ))
+        .into_any_element()
 }
 
 #[derive(Clone)]
@@ -354,13 +401,22 @@ pub fn compact_sender(
             ))
     });
     if modern {
+        let capsule_bg = if theme.is_light() {
+            rgb(theme.bg_card)
+        } else {
+            rgb(theme.bg_elevated)
+        };
+        let capsule_border =
+            rgba((theme.border_strong << 8) | if theme.is_light() { 0x99 } else { 0x80 });
+        let capsule_radius =
+            (oxideterm_gpui_ui::surface::modern_workspace_sheet_radius(tokens) - 6.0).max(14.0);
         div()
             .relative()
             .flex_none()
             .h(px(TERMINAL_SENDER_MODERN_COMPACT_HEIGHT))
             .px(px(TERMINAL_SENDER_MODERN_HORIZONTAL_PADDING))
             .pt(px(4.0))
-            .pb(px(6.0))
+            .pb(px(8.0))
             .flex()
             .items_center()
             .bg(background)
@@ -370,14 +426,15 @@ pub fn compact_sender(
                     .flex_1()
                     .min_w(px(0.0))
                     .h(px(TERMINAL_SENDER_COMPACT_CAPSULE_HEIGHT))
-                    .px(px(8.0))
+                    .px(px(10.0))
                     .flex()
                     .items_center()
                     .gap(px(6.0))
-                    .rounded(px(tokens.radii.lg))
+                    .rounded(px(capsule_radius))
                     .border_1()
-                    .border_color(oxideterm_gpui_ui::control_border_color(tokens))
-                    .bg(oxideterm_gpui_ui::control_field_fill_color(tokens))
+                    .border_color(capsule_border)
+                    .bg(capsule_bg)
+                    .shadow(oxideterm_gpui_ui::surface::modern_pill_shadow(tokens))
                     .child(input_row)
                     .children(quick_button)
                     .children(pointer_action),

@@ -66,16 +66,25 @@ struct QuickCommandCategoryDrag {
 impl gpui::Render for QuickCommandCategoryDrag {
     fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
         let tokens = self.tokens;
+        let modern = tokens.is_modern_shell();
         div().pl(self.position.x).pt(self.position.y).child(
             div()
                 .px_3()
                 .py_2()
                 .max_w(px(220.0))
                 .truncate()
-                .rounded(px(tokens.radii.md))
+                .rounded(px(if modern {
+                    tokens.radii.md.max(10.0)
+                } else {
+                    tokens.radii.md
+                }))
                 .border_1()
                 .border_color(rgb(tokens.ui.accent))
-                .bg(rgb(tokens.ui.bg_panel))
+                .bg(rgb(if modern {
+                    tokens.ui.bg_elevated
+                } else {
+                    tokens.ui.bg_panel
+                }))
                 .text_color(rgb(tokens.ui.text))
                 .font_family(tokens.metrics.font_family)
                 .text_size(px(tokens.metrics.ui_text_sm))
@@ -98,6 +107,7 @@ fn quick_command_editor_frame(
     scroll: &gpui::ScrollHandle,
     tokens: &oxideterm_theme::ThemeTokens,
 ) -> gpui::Stateful<gpui::Div> {
+    let modern = tokens.is_modern_shell();
     div()
         .id("quick-command-editor")
         .w_full()
@@ -107,7 +117,11 @@ fn quick_command_editor_frame(
         .overflow_hidden()
         .flex()
         .flex_col()
-        .bg(rgba((tokens.ui.bg << 8) | 0x59))
+        .bg(if modern {
+            rgba(0x00000000)
+        } else {
+            rgba((tokens.ui.bg << 8) | 0x59)
+        })
         .child(
             div()
                 .relative()
@@ -133,7 +147,11 @@ fn quick_command_editor_frame(
                 .id("quick-command-editor-footer")
                 .flex_none()
                 .border_t_1()
-                .border_color(rgb(tokens.ui.border))
+                .border_color(if modern {
+                    oxideterm_gpui_ui::hairline_divider_color(tokens, false)
+                } else {
+                    rgb(tokens.ui.border)
+                })
                 .child(footer),
         )
 }

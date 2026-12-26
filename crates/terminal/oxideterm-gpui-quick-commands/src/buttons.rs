@@ -1,6 +1,6 @@
 use gpui::{
     App, Context, InteractiveElement, MouseDownEvent, MouseMoveEvent, StatefulInteractiveElement,
-    Window, rgb, rgba,
+    Styled, Window, rgb, rgba,
 };
 use oxideterm_gpui_ui::button::{
     ButtonOptions, ButtonRadius, ButtonSize, ButtonVariant, IconButtonOptions, ToolbarButtonOptions,
@@ -11,12 +11,21 @@ use crate::view::QuickCommandsView;
 use oxideterm_gpui_ui::icons::LucideIcon;
 
 impl QuickCommandsView {
+    pub(super) fn quick_command_hover_bg(&self) -> gpui::Rgba {
+        if self.tokens.is_modern_shell() {
+            oxideterm_gpui_ui::control_soft_hover_color(&self.tokens)
+        } else {
+            rgb(self.tokens.ui.bg_hover)
+        }
+    }
+
     pub(super) fn quick_command_icon_button(
         &self,
         icon: LucideIcon,
         listener: impl Fn(&mut Self, &MouseDownEvent, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        let modern = self.tokens.is_modern_shell();
         // Quick command chrome mirrors Tauri icon buttons, but activation must
         // share the workspace guard so disabled/loading behavior stays browser-like.
         self.workspace_icon_action_button(
@@ -24,8 +33,15 @@ impl QuickCommandsView {
             14.0,
             rgb(self.tokens.ui.text_muted),
             IconButtonOptions {
-                hover_background: Some(rgb(self.tokens.ui.bg_hover)),
-                ..IconButtonOptions::opaque_toolbar(22.0, ButtonRadius::Sm)
+                hover_background: Some(self.quick_command_hover_bg()),
+                ..IconButtonOptions::opaque_toolbar(
+                    if modern { 24.0 } else { 22.0 },
+                    if modern {
+                        ButtonRadius::Md
+                    } else {
+                        ButtonRadius::Sm
+                    },
+                )
             },
             listener,
             cx,
@@ -75,7 +91,7 @@ impl QuickCommandsView {
             12.0,
             rgb(self.tokens.ui.text_muted),
             IconButtonOptions {
-                hover_background: Some(rgb(self.tokens.ui.bg_hover)),
+                hover_background: Some(self.quick_command_hover_bg()),
                 ..IconButtonOptions::opaque_toolbar(18.0, ButtonRadius::Sm)
             },
             listener,
@@ -89,6 +105,7 @@ impl QuickCommandsView {
         listener: impl Fn(&mut Self, &MouseDownEvent, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        let modern = self.tokens.is_modern_shell();
         let theme = self.tokens.ui;
         self.workspace_icon_action_button(
             LucideIcon::Pin,
@@ -99,9 +116,17 @@ impl QuickCommandsView {
                 rgb(theme.text_muted)
             },
             IconButtonOptions {
-                background: active.then(|| rgba((theme.accent << 8) | 0x1a)),
-                hover_background: Some(rgb(theme.bg_hover)),
-                ..IconButtonOptions::opaque_toolbar(22.0, ButtonRadius::Sm)
+                background: active
+                    .then(|| rgba((theme.accent << 8) | if modern { 0x1f } else { 0x1a })),
+                hover_background: Some(self.quick_command_hover_bg()),
+                ..IconButtonOptions::opaque_toolbar(
+                    if modern { 24.0 } else { 22.0 },
+                    if modern {
+                        ButtonRadius::Md
+                    } else {
+                        ButtonRadius::Sm
+                    },
+                )
             },
             listener,
             cx,
@@ -114,13 +139,20 @@ impl QuickCommandsView {
         listener: impl Fn(&mut Self, &MouseDownEvent, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        let modern = self.tokens.is_modern_shell();
         self.workspace_icon_action_button(
             icon,
             14.0,
             rgb(self.tokens.ui.text_muted),
             IconButtonOptions {
-                border: Some(rgb(self.tokens.ui.border)),
-                hover_background: Some(rgb(self.tokens.ui.bg_hover)),
+                background: modern
+                    .then(|| oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)),
+                border: Some(if modern {
+                    oxideterm_gpui_ui::control_border_color(&self.tokens)
+                } else {
+                    rgb(self.tokens.ui.border)
+                }),
+                hover_background: Some(self.quick_command_hover_bg()),
                 ..IconButtonOptions::opaque_toolbar(26.0, ButtonRadius::Md)
             },
             listener,
@@ -135,6 +167,7 @@ impl QuickCommandsView {
         listener: impl Fn(&mut Self, &MouseDownEvent, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        let modern = self.tokens.is_modern_shell();
         let theme = self.tokens.ui;
         self.workspace_icon_action_button(
             icon,
@@ -145,8 +178,16 @@ impl QuickCommandsView {
                 rgba((theme.text_muted << 8) | 0x80)
             },
             IconButtonOptions {
-                hover_background: Some(rgb(theme.bg_hover)),
-                ..IconButtonOptions::opaque_toolbar(22.0, ButtonRadius::Sm)
+                background: (modern && highlighted).then(|| rgba((theme.accent << 8) | 0x18)),
+                hover_background: Some(self.quick_command_hover_bg()),
+                ..IconButtonOptions::opaque_toolbar(
+                    if modern { 24.0 } else { 22.0 },
+                    if modern {
+                        ButtonRadius::Md
+                    } else {
+                        ButtonRadius::Sm
+                    },
+                )
             },
             listener,
             cx,
@@ -180,10 +221,48 @@ impl QuickCommandsView {
                 } else {
                     rgba((self.tokens.ui.text_muted << 8) | 0x80)
                 }),
-                hover_background: Some(rgb(self.tokens.ui.bg_hover)),
+                hover_background: Some(self.quick_command_hover_bg()),
                 ..ToolbarButtonOptions::default()
             },
             listener,
         )
+    }
+
+    pub(super) fn quick_command_primary_button(
+        &self,
+        label: String,
+        enabled: bool,
+        listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> gpui::Div {
+        let theme = self.tokens.ui;
+        if self.tokens.is_modern_shell() {
+            return oxideterm_gpui_ui::button::toolbar_action_button(
+                &self.tokens,
+                label,
+                None,
+                ToolbarButtonOptions {
+                    button: ButtonOptions {
+                        variant: if enabled {
+                            ButtonVariant::Default
+                        } else {
+                            ButtonVariant::Outline
+                        },
+                        size: ButtonSize::Sm,
+                        radius: ButtonRadius::Md,
+                        disabled: !enabled,
+                    },
+                    height: Some(30.0),
+                    padding_x: Some(14.0),
+                    ..ToolbarButtonOptions::default()
+                },
+                listener,
+            );
+        }
+        self.quick_command_text_button(label, enabled, listener)
+            .bg(if enabled {
+                rgba((theme.accent << 8) | 0x26)
+            } else {
+                rgba(0x00000000)
+            })
     }
 }

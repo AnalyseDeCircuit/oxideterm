@@ -12,6 +12,7 @@ impl ExpandedView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         use oxideterm_gpui_ui::button::{IconButtonOptions, icon_button_with_tooltip};
+        let modern = self.frame.tokens.is_modern_shell();
         icon_button_with_tooltip(
             &self.frame.tokens,
             icon.path(),
@@ -20,7 +21,11 @@ impl ExpandedView {
             IconButtonOptions {
                 disabled,
                 background,
-                hover_background: Some(rgb(self.frame.tokens.ui.bg_hover)),
+                hover_background: Some(if modern {
+                    oxideterm_gpui_ui::control_soft_hover_color(&self.frame.tokens)
+                } else {
+                    rgb(self.frame.tokens.ui.bg_hover)
+                }),
                 ..IconButtonOptions::opaque_toolbar(24., ButtonRadius::Md)
             },
             title,
@@ -37,6 +42,12 @@ impl ExpandedView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.frame.tokens.ui;
+        let modern = self.frame.tokens.is_modern_shell();
+        let tab_hover_bg = if modern {
+            oxideterm_gpui_ui::control_soft_hover_color(&self.frame.tokens)
+        } else {
+            rgb(theme.bg_hover)
+        };
         let mut tab_row = div().h_full().flex_none().flex().flex_row().items_stretch();
         for (index, document) in documents.iter().enumerate() {
             let sender_id = document.id;
@@ -90,7 +101,7 @@ impl ExpandedView {
                         gpui::FontWeight::NORMAL
                     })
                     .text_color(text_color)
-                    .hover(move |tab| tab.bg(rgb(theme.bg_hover)).text_color(rgb(theme.text)))
+                    .hover(move |tab| tab.bg(tab_hover_bg).text_color(rgb(theme.text)))
                     .child(if document.status == TerminalCommandSenderStatus::Running {
                         oxideterm_gpui_ui::motion::animated_spinner(
                             &self.frame.tokens,

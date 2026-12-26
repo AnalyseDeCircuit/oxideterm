@@ -48,6 +48,7 @@ impl QuickCommandsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
         let active_category = snapshot
             .data
             .categories
@@ -93,7 +94,8 @@ impl QuickCommandsView {
                 )
                 .id("quick-commands-launcher-category")
                 .w(px(trigger_width))
-                .h(px(26.0))
+                .h(px(if modern { 28.0 } else { 26.0 }))
+                .when(modern, |trigger| trigger.rounded(px(8.0)))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _event, _window, cx| {
@@ -113,11 +115,15 @@ impl QuickCommandsView {
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(6.0))
+            .gap(px(if modern { 8.0 } else { 6.0 }))
             .border_b_1()
-            .border_color(rgba((theme.border << 8) | 0x80))
+            .border_color(if modern {
+                oxideterm_gpui_ui::hairline_divider_color(&self.tokens, self.has_background)
+            } else {
+                rgba((theme.border << 8) | 0x80)
+            })
             .px(px(10.0))
-            .py(px(4.0))
+            .py(px(if modern { 6.0 } else { 4.0 }))
             .child(category_trigger)
             .child(div().flex_1().min_w(px(0.0)).child(
                 self.render_quick_command_compact_search_input(
@@ -277,7 +283,14 @@ impl QuickCommandsView {
                     anchored()
                         .anchor(Corner::TopLeft)
                         .position(bounds.bottom_left())
-                        .offset(point(px(0.0), px(4.0)))
+                        .offset(point(
+                            px(0.0),
+                            px(if self.tokens.is_modern_shell() {
+                                6.0
+                            } else {
+                                4.0
+                            }),
+                        ))
                         .position_mode(AnchoredPositionMode::Window)
                         .snap_to_window_with_margin(px(8.0))
                         .child(overlay_content_boundary(popup)),
@@ -293,14 +306,20 @@ impl QuickCommandsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
+        let hover_bg = self.quick_command_hover_bg();
         div()
             .flex_none()
             .flex()
             .items_center()
             .gap(px(8.0))
             .border_b_1()
-            .border_color(rgba((theme.border << 8) | 0x99))
-            .p(px(8.0))
+            .border_color(if modern {
+                oxideterm_gpui_ui::hairline_divider_color(&self.tokens, self.has_background)
+            } else {
+                rgba((theme.border << 8) | 0x99)
+            })
+            .p(px(if modern { 10.0 } else { 8.0 }))
             .child(
                 div()
                     .flex_1()
@@ -316,16 +335,29 @@ impl QuickCommandsView {
             .child(
                 div()
                     .h(px(32.0))
-                    .px(px(8.0))
+                    .px(px(if modern { 10.0 } else { 8.0 }))
                     .flex()
                     .items_center()
-                    .gap(px(4.0))
-                    .rounded(px(self.tokens.radii.md))
+                    .gap(px(5.0))
+                    .rounded(px(if modern {
+                        self.tokens.radii.md.max(8.0)
+                    } else {
+                        self.tokens.radii.md
+                    }))
                     .border_1()
-                    .border_color(rgba((theme.border << 8) | 0x99))
+                    .border_color(if modern {
+                        oxideterm_gpui_ui::control_border_color(&self.tokens)
+                    } else {
+                        rgba((theme.border << 8) | 0x99)
+                    })
+                    .when(modern, |button| {
+                        button
+                            .bg(oxideterm_gpui_ui::control_soft_fill_color(&self.tokens))
+                            .shadow(oxideterm_gpui_ui::modern_control_shadow(&self.tokens))
+                    })
                     .cursor_pointer()
-                    .text_color(rgb(theme.text_muted))
-                    .hover(move |style| style.bg(rgb(theme.bg_hover)).text_color(rgb(theme.text)))
+                    .text_color(rgb(if modern { theme.text } else { theme.text_muted }))
+                    .hover(move |style| style.bg(hover_bg).text_color(rgb(theme.text)))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _event, window, cx| {
@@ -417,7 +449,12 @@ impl QuickCommandsView {
                 )
                 .child(input);
             if parameter.kind == QuickCommandParameterKind::Choice {
-                let mut choices = div().flex().items_center().gap(px(4.0)).flex_wrap();
+                let modern = self.tokens.is_modern_shell();
+                let mut choices = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(if modern { 6.0 } else { 4.0 }))
+                    .flex_wrap();
                 for choice in &parameter.choices {
                     let choice_for_click = choice.clone();
                     let selected = choice == value.as_str();
@@ -437,9 +474,24 @@ impl QuickCommandsView {
                             }),
                         )
                         .border_color(if selected {
-                            rgb(theme.accent)
+                            if modern {
+                                rgba((theme.accent << 8) | 0x70)
+                            } else {
+                                rgb(theme.accent)
+                            }
+                        } else if modern {
+                            oxideterm_gpui_ui::control_border_color(&self.tokens)
                         } else {
                             rgba((theme.border << 8) | 0x99)
+                        })
+                        .when(modern && selected, |button| {
+                            button
+                                .bg(rgba(
+                                    (theme.accent << 8)
+                                        | if theme.is_light() { 0x16 } else { 0x24 },
+                                ))
+                                .text_color(rgb(theme.accent))
+                                .shadow(oxideterm_gpui_ui::modern_pill_shadow(&self.tokens))
                         }),
                     );
                 }
@@ -462,10 +514,28 @@ impl QuickCommandsView {
                     let risk = target.risk;
                     rows = rows.child(
                         div()
-                            .rounded(px(self.tokens.radii.md))
+                            .rounded(px(if self.tokens.is_modern_shell() {
+                                self.tokens.radii.md.max(10.0)
+                            } else {
+                                self.tokens.radii.md
+                            }))
                             .border_1()
-                            .border_color(rgba((theme.border << 8) | 0x99))
-                            .p(px(7.0))
+                            .border_color(if self.tokens.is_modern_shell() {
+                                oxideterm_gpui_ui::hairline_divider_color(
+                                    &self.tokens,
+                                    self.has_background,
+                                )
+                            } else {
+                                rgba((theme.border << 8) | 0x99)
+                            })
+                            .when(self.tokens.is_modern_shell(), |card| {
+                                card.bg(oxideterm_gpui_ui::control_soft_fill_color(&self.tokens))
+                            })
+                            .p(px(if self.tokens.is_modern_shell() {
+                                9.0
+                            } else {
+                                7.0
+                            }))
                             .flex()
                             .flex_col()
                             .gap(px(3.0))
@@ -581,25 +651,18 @@ impl QuickCommandsView {
                     cx.stop_propagation();
                 }),
             ))
-            .child(
-                self.quick_command_text_button(
-                    self.i18n.t(if execution.command.send_enter {
-                        "terminal.quick_commands.run"
-                    } else {
-                        "terminal.quick_commands.send_text"
-                    }),
-                    can_run,
-                    cx.listener(|this, _event, window, cx| {
-                        this.dispatch(QuickCommandsRequest::ConfirmExecution, Some(window), cx);
-                        cx.stop_propagation();
-                    }),
-                )
-                .bg(if can_run {
-                    rgba((theme.accent << 8) | 0x26)
+            .child(self.quick_command_primary_button(
+                self.i18n.t(if execution.command.send_enter {
+                    "terminal.quick_commands.run"
                 } else {
-                    rgba(0x00000000)
+                    "terminal.quick_commands.send_text"
                 }),
-            )
+                can_run,
+                cx.listener(|this, _event, window, cx| {
+                    this.dispatch(QuickCommandsRequest::ConfirmExecution, Some(window), cx);
+                    cx.stop_propagation();
+                }),
+            ))
             .p(px(12.0))
             .into_any_element();
         let scroll = self.state.read(cx).editor_scroll.clone();
@@ -752,20 +815,30 @@ impl QuickCommandsView {
             .map(str::trim)
             .filter(|desc| !desc.is_empty())
             .map(str::to_owned);
+        let modern = self.tokens.is_modern_shell();
+        let row_hover_bg = if modern {
+            oxideterm_gpui_ui::control_soft_hover_color(&self.tokens)
+        } else {
+            rgba((theme.bg_hover << 8) | 0xb3)
+        };
         div()
             .w_full()
-            .rounded(px(self.tokens.radii.sm))
-            .px(px(8.0))
-            .py(px(5.0))
+            .rounded(px(if modern {
+                self.tokens.radii.md.max(8.0)
+            } else {
+                self.tokens.radii.sm
+            }))
+            .px(px(if modern { 10.0 } else { 8.0 }))
+            .py(px(if modern { 6.0 } else { 5.0 }))
             .flex()
             .items_center()
             .gap(px(8.0))
             .bg(if highlighted {
-                rgba((theme.bg_hover << 8) | 0xb3)
+                row_hover_bg
             } else {
                 rgba(0x00000000)
             })
-            .hover(move |style| style.bg(rgba((theme.bg_hover << 8) | 0xb3)))
+            .hover(move |style| style.bg(row_hover_bg))
             .on_mouse_move(
                 cx.listener(move |this, _event: &gpui::MouseMoveEvent, _window, cx| {
                     if this.state.update(cx, |terminal, _cx| {
@@ -956,22 +1029,32 @@ impl QuickCommandsView {
         let keep_open_for_insert = pinned;
         let highlighted = highlighted_command == Some(command.id.as_str());
         let selection_group_id = selection_id("quick-command-row", command.id.as_str());
+        let modern = self.tokens.is_modern_shell();
+        let row_hover_bg = if modern {
+            oxideterm_gpui_ui::control_soft_hover_color(&self.tokens)
+        } else {
+            rgba((theme.bg_hover << 8) | 0xb3)
+        };
         div()
-            .rounded(px(self.tokens.radii.md))
-            .px(px(8.0))
-            .py(px(8.0))
+            .rounded(px(if modern {
+                self.tokens.radii.md.max(10.0)
+            } else {
+                self.tokens.radii.md
+            }))
+            .px(px(if modern { 10.0 } else { 8.0 }))
+            .py(px(if modern { 9.0 } else { 8.0 }))
             .flex()
             .items_center()
             .gap(px(8.0))
             .text_color(rgb(theme.text_muted))
             .bg(if highlighted {
-                rgba((theme.bg_hover << 8) | 0xb3)
+                row_hover_bg
             } else {
                 rgba(0x00000000)
             })
             .hover(move |style| {
                 style
-                    .bg(rgba((theme.bg_hover << 8) | 0xb3))
+                    .bg(row_hover_bg)
                     .text_color(rgb(theme.text))
             })
             .on_mouse_move(

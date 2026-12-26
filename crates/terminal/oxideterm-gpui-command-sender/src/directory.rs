@@ -126,13 +126,18 @@ pub fn context_row(
     trailing: Vec<AnyElement>,
 ) -> AnyElement {
     let theme = tokens.ui;
+    let modern = tokens.is_modern_shell();
     div()
         .w_full()
         .min_w_0()
         .px(px(6.0))
         .pb(px(6.0))
         .border_b_1()
-        .border_color(rgba((theme.border << 8) | 0x66))
+        .border_color(if modern {
+            oxideterm_gpui_ui::hairline_divider_color(tokens, false)
+        } else {
+            rgba((theme.border << 8) | 0x66)
+        })
         .flex()
         .items_center()
         .gap(px(6.0))
@@ -276,21 +281,31 @@ pub fn directory_entry<H: 'static>(
     let switch_tooltip_label = i18n.t("terminal.cwd.switch_to_directory");
     let switch_element_id = terminal_cwd_browse_element_id(&switch_path);
 
+    let modern = tokens.is_modern_shell();
+    let row_hover_bg = if modern {
+        oxideterm_gpui_ui::control_soft_hover_color(tokens)
+    } else {
+        rgba((theme.bg_hover << 8) | 0xb3)
+    };
     div()
         .w_full()
         .h(px(30.0))
-        .rounded(px(tokens.radii.sm))
+        .rounded(px(if modern {
+            tokens.radii.md.max(8.0)
+        } else {
+            tokens.radii.sm
+        }))
         .px(px(8.0))
         .flex()
         .items_center()
         .gap(px(8.0))
         .cursor_pointer()
         .bg(if active {
-            rgba((theme.bg_hover << 8) | 0xb3)
+            row_hover_bg
         } else {
             rgba(0x00000000)
         })
-        .hover(move |style| style.bg(rgba((theme.bg_hover << 8) | 0xb3)))
+        .hover(move |style| style.bg(row_hover_bg))
         .on_mouse_move(cx.listener({
             let path = path.clone();
             move |this, _event: &gpui::MouseMoveEvent, window, cx| {
@@ -420,12 +435,25 @@ pub fn directory_entry<H: 'static>(
 }
 
 pub fn directory_message(tokens: &ThemeTokens, icon: AnyElement, message: String) -> AnyElement {
+    let modern = tokens.is_modern_shell();
     div()
         .min_h(px(72.0))
-        .rounded(px(tokens.radii.md))
+        .rounded(px(if modern {
+            tokens.radii.md.max(10.0)
+        } else {
+            tokens.radii.md
+        }))
         .border_1()
-        .border_color(rgba((tokens.ui.border << 8) | 0x66))
-        .bg(rgba((tokens.ui.bg_panel << 8) | 0x4d))
+        .border_color(if modern {
+            oxideterm_gpui_ui::hairline_divider_color(tokens, false)
+        } else {
+            rgba((tokens.ui.border << 8) | 0x66)
+        })
+        .bg(if modern {
+            oxideterm_gpui_ui::control_soft_fill_color(tokens)
+        } else {
+            rgba((tokens.ui.bg_panel << 8) | 0x4d)
+        })
         .p(px(10.0))
         .flex()
         .items_center()

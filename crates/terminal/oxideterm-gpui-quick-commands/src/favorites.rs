@@ -88,11 +88,13 @@ impl Favorites<'_> {
             260.0,
             [label.as_str()],
         );
+        let modern = self.tokens.is_modern_shell();
         let selector =
             oxideterm_gpui_ui::select::select_trigger(&self.tokens, label.clone(), false, false)
                 .id("quick-bar-category")
                 .w(px(selector_width))
                 .h(px(28.0))
+                .when(modern, |trigger| trigger.rounded(px(8.0)))
                 .flex_none()
                 .role(gpui::Role::Button)
                 .aria_label(label)
@@ -141,8 +143,19 @@ impl Favorites<'_> {
                         .flex_none()
                         .flex()
                         .items_center()
-                        .gap(px(3.0))
+                        .gap(px(4.0))
+                        .when(modern, |tag| {
+                            tag.px(px(6.0))
+                                .h(px(22.0))
+                                .rounded(px(6.0))
+                                .bg(oxideterm_gpui_ui::control_soft_fill_color(&self.tokens))
+                        })
                         .text_size(px(10.0))
+                        .font_weight(if modern {
+                            FontWeight::MEDIUM
+                        } else {
+                            FontWeight::NORMAL
+                        })
                         .text_color(rgb(self.tokens.ui.text_muted))
                         .child(icon(category_icon, 11.0, rgb(icon_color)))
                         .child(category.name.clone()),
@@ -183,7 +196,7 @@ impl Favorites<'_> {
         // content row must remain a child to preserve horizontal flex layout.
         div()
             .flex_none()
-            .h(px(34.0))
+            .h(px(if modern { 38.0 } else { 34.0 }))
             .min_w_0()
             .flex()
             .items_center()
@@ -193,7 +206,11 @@ impl Favorites<'_> {
                 |bar, radius| bar.backdrop_blur(radius),
             )
             .border_t_1()
-            .border_color(self.border)
+            .border_color(if modern {
+                oxideterm_gpui_ui::hairline_divider_color(&self.tokens, false)
+            } else {
+                self.border
+            })
             .bg(self.background)
             .child(selector)
             .child(

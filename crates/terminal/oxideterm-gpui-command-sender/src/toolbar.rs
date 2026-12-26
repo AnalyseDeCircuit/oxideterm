@@ -48,10 +48,15 @@ pub fn action_button<H: 'static>(
     hint: Hint<H>,
     cx: &Context<H>,
 ) -> Stateful<Div> {
+    let modern = tokens.is_modern_shell();
     let options = IconButtonOptions {
         disabled,
         background,
-        hover_background: Some(rgb(tokens.ui.bg_hover)),
+        hover_background: Some(if modern {
+            oxideterm_gpui_ui::control_soft_hover_color(tokens)
+        } else {
+            rgb(tokens.ui.bg_hover)
+        }),
         ..IconButtonOptions::opaque_toolbar(24.0, ButtonRadius::Md)
     };
     let button = icon_button(tokens, icon(glyph, 14., icon_color), options);

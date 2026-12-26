@@ -205,14 +205,30 @@ impl ExpandedView {
     }
 
     fn render_terminal_sender_segmented_group(&self, items: Vec<AnyElement>) -> AnyElement {
+        let modern = self.frame.tokens.is_modern_shell();
         div()
             .flex_none()
             .h(px(TERMINAL_SENDER_CONTROL_HEIGHT))
             .p(px(2.0))
-            .rounded(px(self.frame.tokens.radii.sm))
+            .rounded(px(if modern {
+                self.frame.tokens.radii.md.max(8.0)
+            } else {
+                self.frame.tokens.radii.sm
+            }))
             .border_1()
-            .border_color(self.frame.divider)
-            .bg(rgba((self.frame.tokens.ui.bg_sunken << 8) | 0xa6))
+            .border_color(if modern {
+                oxideterm_gpui_ui::hairline_divider_color(
+                    &self.frame.tokens,
+                    self.frame.has_background,
+                )
+            } else {
+                self.frame.divider
+            })
+            .bg(if modern {
+                oxideterm_gpui_ui::control_soft_fill_color(&self.frame.tokens)
+            } else {
+                rgba((self.frame.tokens.ui.bg_sunken << 8) | 0xa6)
+            })
             .flex()
             .items_center()
             .gap(px(2.0))
@@ -222,10 +238,29 @@ impl ExpandedView {
 
     fn terminal_sender_segment_item(&self, label: String, active: bool) -> gpui::Div {
         let theme = self.frame.tokens.ui;
+        let modern = self.frame.tokens.is_modern_shell();
+        let hover_bg = if modern {
+            oxideterm_gpui_ui::control_soft_hover_color(&self.frame.tokens)
+        } else {
+            rgb(theme.bg_hover)
+        };
+        let active_bg = if modern {
+            if theme.is_light() {
+                rgb(theme.bg_card)
+            } else {
+                rgba(0xffffff16)
+            }
+        } else {
+            rgba((theme.accent << 8) | 0x1e)
+        };
         div()
             .h_full()
             .px(px(10.0))
-            .rounded(px((self.frame.tokens.radii.sm - 1.0).max(2.0)))
+            .rounded(px(if modern {
+                6.0
+            } else {
+                (self.frame.tokens.radii.sm - 1.0).max(2.0)
+            }))
             .flex()
             .items_center()
             .justify_center()
@@ -236,19 +271,22 @@ impl ExpandedView {
             } else {
                 gpui::FontWeight::NORMAL
             })
-            .bg(if active {
-                rgba((theme.accent << 8) | 0x1e)
-            } else {
-                rgba(0x00000000)
+            .bg(if active { active_bg } else { rgba(0x00000000) })
+            .when(modern && active, |item| {
+                item.shadow(oxideterm_gpui_ui::modern_pill_shadow(&self.frame.tokens))
             })
             .text_color(if active {
-                rgb(theme.accent)
+                rgb(if modern {
+                    theme.text_heading
+                } else {
+                    theme.accent
+                })
             } else {
                 rgb(theme.text_muted)
             })
             .cursor_pointer()
             .when(!active, |item| {
-                item.hover(move |style| style.bg(rgb(theme.bg_hover)).text_color(rgb(theme.text)))
+                item.hover(move |style| style.bg(hover_bg).text_color(rgb(theme.text)))
             })
             .child(label)
     }
@@ -485,7 +523,17 @@ impl ExpandedView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.frame.tokens.ui;
-        let divider = self.frame.divider;
+        let modern = self.frame.tokens.is_modern_shell();
+        let divider = if modern {
+            oxideterm_gpui_ui::hairline_divider_color(&self.frame.tokens, self.frame.has_background)
+        } else {
+            self.frame.divider
+        };
+        let hover_bg = if modern {
+            oxideterm_gpui_ui::control_soft_hover_color(&self.frame.tokens)
+        } else {
+            rgb(theme.bg_hover)
+        };
         div()
             .flex_none()
             .flex()
@@ -500,10 +548,22 @@ impl ExpandedView {
             .child(
                 div()
                     .h(px(TERMINAL_SENDER_CONTROL_HEIGHT))
-                    .rounded(px(self.frame.tokens.radii.sm))
+                    .rounded(px(if modern {
+                        self.frame.tokens.radii.md.max(8.0)
+                    } else {
+                        self.frame.tokens.radii.sm
+                    }))
                     .border_1()
-                    .border_color(divider)
-                    .bg(rgba((theme.bg_sunken << 8) | 0xa6))
+                    .border_color(if modern {
+                        oxideterm_gpui_ui::control_border_color(&self.frame.tokens)
+                    } else {
+                        divider
+                    })
+                    .bg(if modern {
+                        oxideterm_gpui_ui::control_field_fill_color(&self.frame.tokens)
+                    } else {
+                        rgba((theme.bg_sunken << 8) | 0xa6)
+                    })
                     .flex()
                     .items_center()
                     .overflow_hidden()
@@ -519,7 +579,7 @@ impl ExpandedView {
                             .text_size(px(self.frame.tokens.metrics.ui_text_xs))
                             .text_color(rgb(theme.text_secondary))
                             .cursor_pointer()
-                            .hover(move |button| button.bg(rgb(theme.bg_hover)))
+                            .hover(move |button| button.bg(hover_bg))
                             .child("−")
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -554,7 +614,7 @@ impl ExpandedView {
                             .text_size(px(self.frame.tokens.metrics.ui_text_xs))
                             .text_color(rgb(theme.text_secondary))
                             .cursor_pointer()
-                            .hover(move |button| button.bg(rgb(theme.bg_hover)))
+                            .hover(move |button| button.bg(hover_bg))
                             .child("+")
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -575,6 +635,7 @@ impl ExpandedView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.frame.tokens.ui;
+        let modern = self.frame.tokens.is_modern_shell();
         let label = if running {
             self.i18n.t("terminal.sender.stop")
         } else {
@@ -582,19 +643,33 @@ impl ExpandedView {
         };
         let tone_hex = if running { theme.error } else { theme.accent };
         let mut options = oxideterm_gpui_ui::button::ToolbarButtonOptions::compact_text_min_width(
-            oxideterm_gpui_ui::button::ButtonVariant::Outline,
-            oxideterm_gpui_ui::button::ButtonRadius::Sm,
+            if modern {
+                if running {
+                    oxideterm_gpui_ui::button::ButtonVariant::Destructive
+                } else {
+                    oxideterm_gpui_ui::button::ButtonVariant::Default
+                }
+            } else {
+                oxideterm_gpui_ui::button::ButtonVariant::Outline
+            },
+            if modern {
+                oxideterm_gpui_ui::button::ButtonRadius::Md
+            } else {
+                oxideterm_gpui_ui::button::ButtonRadius::Sm
+            },
             TERMINAL_SENDER_CONTROL_HEIGHT,
             64.0,
             12.0,
             self.frame.tokens.metrics.ui_text_xs,
         );
-        options.background = Some(rgba((tone_hex << 8) | 0x1a));
-        options.border = Some(rgba((tone_hex << 8) | 0x66));
-        options.text_color = Some(rgb(tone_hex));
-        options.hover_background = Some(rgba((tone_hex << 8) | 0x28));
-        options.hover_border = Some(rgb(tone_hex));
-        options.hover_text_color = Some(rgb(tone_hex));
+        if !modern {
+            options.background = Some(rgba((tone_hex << 8) | 0x1a));
+            options.border = Some(rgba((tone_hex << 8) | 0x66));
+            options.text_color = Some(rgb(tone_hex));
+            options.hover_background = Some(rgba((tone_hex << 8) | 0x28));
+            options.hover_border = Some(rgb(tone_hex));
+            options.hover_text_color = Some(rgb(tone_hex));
+        }
         oxideterm_gpui_ui::button::toolbar_button(&self.frame.tokens, label, None, options)
             .debug_selector(|| "sender-run-action".to_owned())
             .font_weight(gpui::FontWeight::MEDIUM)
