@@ -22,7 +22,21 @@ pub const TERMINAL_TIMESTAMP_GUTTER_GAP_CELLS: f32 = 1.0;
 pub const TERMINAL_FONT_LIGATURES: bool = false;
 
 /// Optional desktop hook. Standalone and web views keep their own font sources.
-pub struct TerminalCjkLoader(pub fn(&TextSystem));
+pub struct TerminalCjkLoader {
+    load: fn(&TextSystem, bool, bool),
+    explicit_fallback: bool,
+    loaded: std::cell::Cell<u8>,
+}
+
+impl TerminalCjkLoader {
+    pub fn new(explicit_fallback: bool, load: fn(&TextSystem, bool, bool)) -> Self {
+        Self {
+            load,
+            explicit_fallback,
+            loaded: Default::default(),
+        }
+    }
+}
 impl gpui::Global for TerminalCjkLoader {}
 
 fn uses_bundled_cjk(font: &Font) -> bool {
@@ -49,24 +63,34 @@ fn uses_bundled_cjk(font: &Font) -> bool {
 
 pub(crate) fn prepare_terminal_cjk(text: &str, font: &Font, cx: &mut gpui::App) {
     // Run only on newly shaped text, never scan snapshots on a render tick.
-    if text.is_ascii() || !cx.has_global::<TerminalCjkLoader>() {
+    let primary = font.family.as_ref() == oxideterm_settings::MAPLE_MONO_SUBSET_FAMILY;
+    if !primary && text.is_ascii() {
         return;
     }
-    if !uses_bundled_cjk(font) {
+    let Some(loader) = cx.try_global::<TerminalCjkLoader>() else {
+        return;
+    };
+    let styled = primary || loader.explicit_fallback;
+    let bold = styled && font.weight.0 >= 600.;
+    let italic = styled && font.style != FontStyle::Normal;
+    let mask = 1u8 << (u8::from(bold) + 2 * u8::from(italic));
+    if loader.loaded.get() & mask != 0 || (!primary && !uses_bundled_cjk(font)) {
         return;
     }
     // Shell prompts often contain powerline, braille or other non-CJK symbols.
-    if text.chars().any(|c| {
-        matches!(c,
-            '\u{1100}'..='\u{11ff}' | '\u{2e80}'..='\u{a4cf}' |
-            '\u{a960}'..='\u{a97f}' | '\u{ac00}'..='\u{d7ff}' |
-            '\u{f900}'..='\u{faff}' | '\u{fe10}'..='\u{fe4f}' |
-            '\u{ff01}'..='\u{ffef}' | '\u{1b000}'..='\u{1b2ff}' |
-            '\u{20000}'..='\u{323af}'
-        )
-    }) {
-        let TerminalCjkLoader(load) = cx.remove_global::<TerminalCjkLoader>();
-        load(cx.text_system());
+    if primary
+        || text.chars().any(|c| {
+            matches!(c,
+                '\u{1100}'..='\u{11ff}' | '\u{2e80}'..='\u{a4cf}' |
+                '\u{a960}'..='\u{a97f}' | '\u{ac00}'..='\u{d7ff}' |
+                '\u{f900}'..='\u{faff}' | '\u{fe10}'..='\u{fe4f}' |
+                '\u{ff01}'..='\u{ffef}' | '\u{1b000}'..='\u{1b2ff}' |
+                '\u{20000}'..='\u{323af}'
+            )
+        })
+    {
+        loader.loaded.set(loader.loaded.get() | mask);
+        (loader.load)(cx.text_system(), bold, italic);
     }
 }
 
@@ -259,31 +283,35 @@ pub fn resolve_terminal_font(
     font_ligatures: bool,
     font_weight: f32,
 ) -> ResolvedTerminalFont {
-    let mut font =
-        terminal_font_with_family_and_cjk(family, cjk_family, font_ligatures, font_weight);
     let configured = oxideterm_gpui_ui::css_font_family_stack(family);
+    let mut font = font_from_stack(&configured, cjk_family, font_ligatures, font_weight);
     let available = |family: &str| {
         // A glyph fallback must not disguise an unavailable configured family.
         text_system
             .font_id(&Font {
                 family: terminal_font_family_name(family),
+                // CoreText selects the requested family before applying its cascade.
+                // Use the final key here so measurement reuses those native font IDs.
+                #[cfg(not(target_os = "macos"))]
                 fallbacks: None,
                 ..font.clone()
             })
             .is_ok()
     };
+    let mut primary = None;
     let mut unavailable_families = Vec::new();
     for name in configured.iter().map(|name| name.as_ref()) {
         let name = name.trim();
-        if !name.is_empty() && !available(name) {
+        if name.is_empty() {
+            continue;
+        }
+        if available(name) {
+            primary.get_or_insert_with(|| terminal_font_family_name(name));
+        } else {
             push_font_fallback(&mut unavailable_families, name);
         }
     }
-    let primary = configured
-        .iter()
-        .find(|family| available(family))
-        .map(|family| terminal_font_family_name(family))
-        .unwrap_or_else(|| TERMINAL_FONT.into());
+    let primary = primary.unwrap_or_else(|| TERMINAL_FONT.into());
     // Keep glyph fallbacks intact: CJK and symbol-only fonts need not be usable as a primary.
     font.family = primary;
     ResolvedTerminalFont {
@@ -307,10 +335,57 @@ pub fn terminal_font_with_family_and_cjk(
     font_weight: f32,
 ) -> Font {
     let configured_families = oxideterm_gpui_ui::css_font_family_stack(family);
+    font_from_stack(
+        &configured_families,
+        cjk_family,
+        font_ligatures,
+        font_weight,
+    )
+}
+
+fn font_from_stack(
+    configured_families: &[SharedString],
+    cjk_family: Option<&str>,
+    font_ligatures: bool,
+    font_weight: f32,
+) -> Font {
     let primary_family = configured_families
         .first()
         .cloned()
         .unwrap_or_else(|| SharedString::from(TERMINAL_FONT));
+    // Share the cascade, not the user's font or any window-specific measurements.
+    type Stack = (
+        Vec<SharedString>,
+        Option<String>,
+        std::sync::Weak<Vec<String>>,
+    );
+    thread_local! { static LAST_STACK: std::cell::RefCell<Option<Stack>> = const {std::cell::RefCell::new(None)}; }
+    let fallbacks = LAST_STACK.with_borrow_mut(|slot| {
+        if let Some((families, cjk, stack)) = slot
+            && families.as_slice() == configured_families
+            && cjk.as_deref() == cjk_family
+            && let Some(stack) = stack.upgrade()
+        {
+            return FontFallbacks(stack);
+        }
+        let stack = fallback_stack(configured_families, cjk_family);
+        *slot = Some((
+            configured_families.to_vec(),
+            cjk_family.map(str::to_owned),
+            Arc::downgrade(&stack.0),
+        ));
+        stack
+    });
+    Font {
+        family: primary_family,
+        features: terminal_font_features(font_ligatures),
+        fallbacks: Some(fallbacks),
+        weight: FontWeight(font_weight.clamp(100.0, 900.0)),
+        style: FontStyle::Normal,
+    }
+}
+
+fn fallback_stack(configured_families: &[SharedString], cjk_family: Option<&str>) -> FontFallbacks {
     let mut fallback_families = Vec::new();
     // Preserve the user-defined stack before appending built-in recovery fonts.
     for configured_fallback in configured_families.iter().skip(1) {
@@ -362,13 +437,7 @@ pub fn terminal_font_with_family_and_cjk(
         push_font_fallback(&mut fallback_families, fallback);
     }
 
-    Font {
-        family: primary_family,
-        features: terminal_font_features(font_ligatures),
-        fallbacks: Some(FontFallbacks::from_fonts(fallback_families)),
-        weight: FontWeight(font_weight.clamp(100.0, 900.0)),
-        style: FontStyle::Normal,
-    }
+    FontFallbacks::from_fonts(fallback_families)
 }
 
 fn push_font_fallback(fallbacks: &mut Vec<String>, family: &str) {

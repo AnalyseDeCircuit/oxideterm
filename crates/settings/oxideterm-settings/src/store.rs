@@ -4,6 +4,7 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -55,9 +56,9 @@ pub struct DataDirectoryCheck {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SettingsEnvelope {
+pub struct SettingsEnvelope<T = PersistedSettings> {
     pub version: u32,
-    pub settings: PersistedSettings,
+    pub settings: T,
     pub updated_at: u64,
 }
 
@@ -82,7 +83,7 @@ pub struct SettingsSaveResult {
 #[derive(Clone, Debug)]
 pub struct SettingsStore {
     path: PathBuf,
-    settings: PersistedSettings,
+    settings: Arc<PersistedSettings>,
     updated_at: u64,
     writes_blocked: bool,
 }
@@ -498,7 +499,7 @@ fn write_envelope(
 ) -> Result<()> {
     let envelope = SettingsEnvelope {
         version: SETTINGS_SCHEMA_VERSION,
-        settings: settings.clone(),
+        settings,
         updated_at,
     };
     let json = serde_json::to_vec_pretty(&envelope).context("failed to serialize settings")?;
@@ -551,7 +552,7 @@ impl SettingsStore {
         // migrations or envelope rewrites in the user's settings directory.
         Self {
             path: path.into(),
-            settings,
+            settings: Arc::new(settings),
             updated_at: 0,
             writes_blocked: true,
         }
@@ -566,7 +567,7 @@ impl SettingsStore {
         let load = load_settings_from_path(&path)?;
         Ok(Self {
             path,
-            settings: load.settings,
+            settings: Arc::new(load.settings),
             updated_at: load.updated_at,
             writes_blocked: load.recovered_from_corrupt_file,
         })
@@ -577,7 +578,11 @@ impl SettingsStore {
     }
 
     pub fn settings_mut(&mut self) -> &mut PersistedSettings {
-        &mut self.settings
+        Arc::make_mut(&mut self.settings)
+    }
+
+    pub fn snapshot(&self) -> Arc<PersistedSettings> {
+        self.settings.clone()
     }
 
     pub fn updated_at(&self) -> u64 {
@@ -598,7 +603,7 @@ impl SettingsStore {
         };
         Ok(SettingsStoreCheckpoint {
             path: self.path.clone(),
-            settings: self.settings.clone(),
+            settings: self.settings.as_ref().clone(),
             updated_at: self.updated_at,
             writes_blocked: self.writes_blocked,
             file,
@@ -621,14 +626,23 @@ impl SettingsStore {
                 atomic_write_file(&self.path, bytes).context("failed to restore settings file")?;
             }
         }
-        self.settings = checkpoint.settings.clone();
+        self.settings = Arc::new(checkpoint.settings.clone());
         self.updated_at = checkpoint.updated_at;
         self.writes_blocked = checkpoint.writes_blocked;
         Ok(())
     }
 
     pub fn save(&mut self) -> Result<SettingsSaveResult> {
-        self.replace_and_save(self.settings.clone())
+        let current = self.snapshot();
+        self.persist(SettingsUpdate::Preferences(&current))
+    }
+
+    /// Commit the normalized preferences without retaining a second owned result.
+    pub fn save_current(&mut self) -> Result<()> {
+        let saved = self.write(SettingsUpdate::Preferences(&self.settings))?;
+        self.settings = Arc::new(saved.settings);
+        self.updated_at = saved.updated_at;
+        Ok(())
     }
 
     pub fn replace_and_save(&mut self, settings: PersistedSettings) -> Result<SettingsSaveResult> {
@@ -672,15 +686,19 @@ impl SettingsStore {
         self.persist(SettingsUpdate::DiscoverySources(&sources))
     }
 
-    fn persist(&mut self, update: SettingsUpdate<'_>) -> Result<SettingsSaveResult> {
+    fn write(&self, update: SettingsUpdate<'_>) -> Result<SettingsSaveResult> {
         if self.writes_blocked {
             return Err(anyhow!(
                 "refusing to overwrite an unreadable or newer settings file"
             ));
         }
-        // Commit the in-memory replacement only after the durable file swap succeeds.
-        let saved = write_settings(&self.path, update)?;
-        self.settings = saved.settings.clone();
+        write_settings(&self.path, update)
+    }
+
+    fn persist(&mut self, update: SettingsUpdate<'_>) -> Result<SettingsSaveResult> {
+        // Callers of the original API also own a complete, normalized result.
+        let saved = self.write(update)?;
+        self.settings = Arc::new(saved.settings.clone());
         self.updated_at = saved.updated_at;
         Ok(saved)
     }
@@ -1154,7 +1172,7 @@ mod tests {
         assert_eq!(store.updated_at(), original_updated_at);
         assert_eq!(
             store.settings(),
-            &SettingsStore::load_from_path(&path).unwrap().settings
+            SettingsStore::load_from_path(&path).unwrap().settings()
         );
     }
 
