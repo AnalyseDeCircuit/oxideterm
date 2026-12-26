@@ -10,6 +10,29 @@ use tokio::{
     time::MissedTickBehavior,
 };
 
+// A complete 8K desktop fits, but neither the desktop nor an update batch
+// can claim arbitrary memory from wire lengths.
+const MAX_FRAME_BYTES: usize = 128 * 1024 * 1024;
+const MAX_TEXT_BYTES: usize = 1024 * 1024;
+fn frame_bytes(width: u16, height: u16) -> Result<usize, String> {
+    usize::from(width)
+        .checked_mul(usize::from(height))
+        .and_then(|n| n.checked_mul(4))
+        .filter(|&n| n > 0 && n <= MAX_FRAME_BYTES)
+        .ok_or_else(|| "Invalid VNC framebuffer dimensions".to_string())
+}
+async fn discard(reader: &mut (impl AsyncRead + Unpin), len: usize) -> Result<(), String> {
+    if len > MAX_TEXT_BYTES {
+        return Err("VNC message too large".into());
+    }
+    let n = tokio::io::copy(&mut reader.take(len as u64), &mut tokio::io::sink())
+        .await
+        .map_err(|e| e.to_string())?;
+    if n != len as u64 {
+        return Err("Incomplete VNC message".into());
+    }
+    Ok(())
+}
 const VNC_FRAME_TICK: Duration = Duration::from_millis(33);
 const VNC_PROTOCOL_VERSION: &[u8; 12] = b"RFB 003.008\n";
 const VNC_SECURITY_NONE: u8 = 1;
@@ -46,11 +69,16 @@ pub enum GraphicsVncInput {
 pub async fn run_graphics_vnc_worker(
     session_id: String,
     vnc_port: u16,
-    mut input_rx: mpsc::UnboundedReceiver<GraphicsVncInput>,
+    mut input_rx: mpsc::Receiver<GraphicsVncInput>,
+    frame_requested: impl Fn() -> bool + Send,
     mut stop_rx: oneshot::Receiver<()>,
-    event_sink: impl Fn(GraphicsVncWorkerEvent) + Send + 'static,
+    event_sink: impl Fn(GraphicsVncWorkerEvent) + Send + Sync + 'static,
 ) {
-    let (mut client, mut server_rx) = match connect_graphics_vnc(vnc_port).await {
+    let connected = tokio::select! {
+        _ = &mut stop_rx => return,
+        r = connect_graphics_vnc(vnc_port) => r
+    };
+    let (mut client, mut server_rx) = match connected {
         Ok(client) => client,
         Err(error) => {
             event_sink(GraphicsVncWorkerEvent::Disconnected {
@@ -68,54 +96,49 @@ pub async fn run_graphics_vnc_worker(
 
     let mut ticker = tokio::time::interval(VNC_FRAME_TICK);
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
-    let _ = client.request_framebuffer_update(false).await;
+    let mut dirty = false;
+    let mut pending = false;
+    let mut initial = true;
 
-    loop {
-        tokio::select! {
-            _ = &mut stop_rx => {
-                let _ = client.shutdown().await;
-                return;
-            }
-            Some(input) = input_rx.recv() => {
-                if let Err(error) = client.send_input(input).await {
-                    event_sink(GraphicsVncWorkerEvent::Disconnected {
-                        session_id,
-                        reason: Some(error),
-                    });
-                    return;
+    let stream = async {
+        loop {
+            tokio::select! {
+                input = input_rx.recv() => {
+                    let Some(first) = input else { return Ok::<(), String>(()); };
+                    client.flush_inputs(first, &mut input_rx).await?;
                 }
-            }
-            Some(server_event) = server_rx.recv() => {
-                match server_event {
-                    Ok(event) => {
-                        if framebuffer.apply(event) {
-                            if let Some(frame) = framebuffer.frame() {
-                                event_sink(GraphicsVncWorkerEvent::Frame {
-                                    session_id: session_id.clone(),
-                                    frame,
-                                });
-                            }
-                        }
+                update = server_rx.recv() => {
+                    let event = update.ok_or_else(|| "VNC reader stopped".to_owned())??;
+                    if matches!(event, VncServerEvent::Batch(_)) {
+                        pending = false;
                     }
-                    Err(error) => {
-                        event_sink(GraphicsVncWorkerEvent::Disconnected {
-                            session_id,
-                            reason: Some(error),
+                    dirty |= framebuffer.apply(event);
+                    client.width = framebuffer.width as u16;
+                    client.height = framebuffer.height as u16;
+                }
+                _ = ticker.tick() => {
+                    // Do not allocate a frame while hidden or waiting for the previous upload.
+                    if dirty && frame_requested() && let Some(frame) = framebuffer.frame() {
+                        dirty = false;
+                        event_sink(GraphicsVncWorkerEvent::Frame {
+                            session_id: session_id.clone(),
+                            frame
                         });
-                        return;
                     }
-                }
-            }
-            _ = ticker.tick() => {
-                if let Err(error) = client.request_framebuffer_update(true).await {
-                    event_sink(GraphicsVncWorkerEvent::Disconnected {
-                        session_id,
-                        reason: Some(error),
-                    });
-                    return;
+                    if !pending {
+                        pending = true;
+                        client.request_framebuffer_update(!std::mem::take(&mut initial)).await?;
+                    }
                 }
             }
         }
+    };
+    tokio::select! {
+        _ = &mut stop_rx => { let _ = client.shutdown().await; }
+        result = stream => event_sink(GraphicsVncWorkerEvent::Disconnected {
+            session_id,
+            reason: result.err()
+        }),
     }
 }
 
@@ -124,7 +147,7 @@ async fn connect_graphics_vnc(
 ) -> Result<
     (
         GraphicsVncClient,
-        mpsc::UnboundedReceiver<Result<VncServerEvent, String>>,
+        mpsc::Receiver<Result<VncServerEvent, String>>,
     ),
     String,
 > {
@@ -138,7 +161,7 @@ async fn connect_graphics_vnc(
     write_encodings(&mut stream).await?;
 
     let (reader, writer) = stream.into_split();
-    let (event_tx, event_rx) = mpsc::unbounded_channel();
+    let (event_tx, event_rx) = mpsc::channel(1);
     tokio::spawn(async move {
         read_vnc_events(reader, event_tx).await;
     });
@@ -160,6 +183,27 @@ struct GraphicsVncClient {
 }
 
 impl GraphicsVncClient {
+    async fn flush_inputs(
+        &mut self,
+        mut pending: GraphicsVncInput,
+        rx: &mut mpsc::Receiver<GraphicsVncInput>,
+    ) -> Result<(), String> {
+        for _ in 0..63 {
+            let Ok(next) = rx.try_recv() else {
+                break;
+            };
+            // Only consecutive motion at unchanged button state is replaceable.
+            if !matches!(
+                (&pending, &next),
+                (GraphicsVncInput::Pointer { buttons: a, .. }, GraphicsVncInput::Pointer { buttons: b, .. })
+                    if a == b
+            ) {
+                self.send_input(pending).await?;
+            }
+            pending = next;
+        }
+        self.send_input(pending).await
+    }
     async fn send_input(&mut self, input: GraphicsVncInput) -> Result<(), String> {
         match input {
             GraphicsVncInput::Pointer { x, y, buttons } => {
@@ -267,13 +311,8 @@ async fn read_server_init(stream: &mut TcpStream) -> Result<(u16, u16), String> 
     let width = be_u16(&init[0..2]);
     let height = be_u16(&init[2..4]);
     let name_len = be_u32(&init[20..24]) as usize;
-    if name_len > 0 {
-        let mut name = vec![0; name_len];
-        stream
-            .read_exact(&mut name)
-            .await
-            .map_err(|error| error.to_string())?;
-    }
+    frame_bytes(width, height)?;
+    discard(stream, name_len).await?;
     Ok((width, height))
 }
 
@@ -307,12 +346,19 @@ async fn write_encodings(stream: &mut TcpStream) -> Result<(), String> {
 
 async fn read_vnc_events(
     mut reader: OwnedReadHalf,
-    event_tx: mpsc::UnboundedSender<Result<VncServerEvent, String>>,
+    event_tx: mpsc::Sender<Result<VncServerEvent, String>>,
 ) {
     loop {
-        let result = read_vnc_event(&mut reader).await;
+        let Ok(permit) = event_tx.reserve().await else {
+            return;
+        };
+        let result = tokio::select! {
+            _ = event_tx.closed() => return,
+            event = read_vnc_event(&mut reader) => event
+        };
         let should_stop = result.is_err();
-        if event_tx.send(result).is_err() || should_stop {
+        permit.send(result);
+        if should_stop {
             return;
         }
     }
@@ -340,6 +386,7 @@ async fn read_framebuffer_update(reader: &mut OwnedReadHalf) -> Result<VncServer
     let rect_count = read_be_u16(reader)
         .await
         .map_err(|error| error.to_string())?;
+    let mut remaining = MAX_FRAME_BYTES;
     let mut events = Vec::with_capacity(rect_count as usize);
 
     for _ in 0..rect_count {
@@ -355,7 +402,10 @@ async fn read_framebuffer_update(reader: &mut OwnedReadHalf) -> Result<VncServer
         let encoding = be_i32(&header[8..12]);
         match encoding {
             VNC_ENCODING_RAW => {
-                let byte_len = rect.width as usize * rect.height as usize * 4;
+                let byte_len = frame_bytes(rect.width, rect.height)?;
+                remaining = remaining
+                    .checked_sub(byte_len)
+                    .ok_or_else(|| "VNC update too large".to_owned())?;
                 let mut data = vec![0; byte_len];
                 reader
                     .read_exact(&mut data)
@@ -374,6 +424,7 @@ async fn read_framebuffer_update(reader: &mut OwnedReadHalf) -> Result<VncServer
                 });
             }
             VNC_ENCODING_DESKTOP_SIZE => {
+                frame_bytes(rect.width, rect.height)?;
                 events.push(VncServerEvent::SetResolution {
                     width: rect.width,
                     height: rect.height,
@@ -409,16 +460,14 @@ async fn skip_server_cut_text(reader: &mut OwnedReadHalf) -> Result<(), String> 
     let len = read_be_u32(reader)
         .await
         .map_err(|error| error.to_string())? as usize;
-    let mut skip = vec![0; len];
-    reader
-        .read_exact(&mut skip)
-        .await
-        .map(|_| ())
-        .map_err(|error| error.to_string())
+    discard(reader, len).await
 }
 
 async fn read_reason(stream: &mut TcpStream) -> std::io::Result<String> {
     let len = read_be_u32(stream).await? as usize;
+    if len > MAX_TEXT_BYTES {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
     let mut data = vec![0; len];
     stream.read_exact(&mut data).await?;
     Ok(String::from_utf8_lossy(&data).into_owned())
@@ -592,20 +641,11 @@ impl GraphicsVncFramebuffer {
         }
         let copy_w = copy_w.min(self.width - src_x).min(self.width - dst_x);
         let copy_h = copy_h.min(self.height - src_y).min(self.height - dst_y);
-        let mut scratch = vec![0; copy_w as usize * copy_h as usize * 4];
-        for y in 0..copy_h {
-            let src_start = (((src_y + y) * self.width + src_x) * 4) as usize;
-            let src_end = src_start + (copy_w * 4) as usize;
-            let tmp_start = (y * copy_w * 4) as usize;
-            let tmp_end = tmp_start + (copy_w * 4) as usize;
-            scratch[tmp_start..tmp_end].copy_from_slice(&self.bgra[src_start..src_end]);
-        }
-        for y in 0..copy_h {
-            let tmp_start = (y * copy_w * 4) as usize;
-            let tmp_end = tmp_start + (copy_w * 4) as usize;
-            let dst_start = (((dst_y + y) * self.width + dst_x) * 4) as usize;
-            let dst_end = dst_start + (copy_w * 4) as usize;
-            self.bgra[dst_start..dst_end].copy_from_slice(&scratch[tmp_start..tmp_end]);
+        for row in 0..copy_h {
+            let y = if dst_y > src_y { copy_h - 1 - row } else { row };
+            let src = (((src_y + y) * self.width + src_x) * 4) as usize;
+            let dst = (((dst_y + y) * self.width + dst_x) * 4) as usize;
+            self.bgra.copy_within(src..src + copy_w as usize * 4, dst);
         }
         true
     }
@@ -636,6 +676,21 @@ mod tests {
 
     #[test]
     fn framebuffer_copies_rect_without_overlapping_corruption() {
+        assert!(frame_bytes(u16::MAX, u16::MAX).is_err());
+        assert_eq!(frame_bytes(3840, 2160).unwrap(), 33_177_600);
+        let mut vertical = GraphicsVncFramebuffer::new(1, 3);
+        vertical.bgra = vec![1, 0, 0, 255, 2, 0, 0, 255, 3, 0, 0, 255];
+        assert!(vertical.copy_rect(
+            RfbRect {
+                x: 0,
+                y: 1,
+                width: 1,
+                height: 2
+            },
+            0,
+            0
+        ));
+        assert_eq!(vertical.bgra, [1, 0, 0, 255, 1, 0, 0, 255, 2, 0, 0, 255]);
         let mut fb = GraphicsVncFramebuffer::new(3, 1);
         fb.apply(VncServerEvent::RawImage(
             RfbRect {

@@ -40,23 +40,25 @@ pub async fn check_vnc_available(distro: &str) -> Result<(), WslGraphicsError> {
 
 pub async fn start_session(
     distro: &str,
+    session: uuid::Uuid,
     desktop_cmd: &str,
     dbus_cmd: &str,
     extra_env: &str,
 ) -> Result<(u16, Child, Option<Child>), WslGraphicsError> {
-    start_session_impl(distro, desktop_cmd, dbus_cmd, extra_env).await
+    start_session_impl(distro, session, desktop_cmd, dbus_cmd, extra_env).await
 }
 
 pub async fn start_app_session(
     distro: &str,
+    session: uuid::Uuid,
     argv: &[String],
     geometry: Option<&str>,
 ) -> Result<(u16, String, Child, Child), WslGraphicsError> {
-    start_app_session_impl(distro, argv, geometry).await
+    start_app_session_impl(distro, session, argv, geometry).await
 }
 
-pub async fn cleanup_wsl_session(distro: &str) {
-    cleanup_wsl_session_impl(distro).await;
+pub(crate) async fn cleanup_wsl_session(distro: &str, session: uuid::Uuid) {
+    cleanup_wsl_session_impl(distro, session).await;
 }
 
 pub fn decode_wsl_output(raw: &[u8]) -> String {
@@ -325,6 +327,7 @@ async fn check_vnc_available_impl(_distro: &str) -> Result<(), WslGraphicsError>
 #[cfg(target_os = "windows")]
 async fn start_session_impl(
     distro: &str,
+    session: uuid::Uuid,
     desktop_cmd: &str,
     dbus_cmd: &str,
     extra_env: &str,
@@ -362,14 +365,22 @@ async fn start_session_impl(
     );
 
     wait_for_vnc_ready(port, Duration::from_secs(10)).await?;
-    let desktop_child =
-        start_desktop_session(distro, &x_display, desktop_cmd, dbus_cmd, extra_env).await;
+    let desktop_child = start_desktop_session(
+        distro,
+        session,
+        &x_display,
+        desktop_cmd,
+        dbus_cmd,
+        extra_env,
+    )
+    .await;
     Ok((port, vnc_child, desktop_child))
 }
 
 #[cfg(not(target_os = "windows"))]
 async fn start_session_impl(
     _distro: &str,
+    _session: uuid::Uuid,
     _desktop_cmd: &str,
     _dbus_cmd: &str,
     _extra_env: &str,
@@ -380,6 +391,7 @@ async fn start_session_impl(
 #[cfg(target_os = "windows")]
 async fn start_app_session_impl(
     distro: &str,
+    session: uuid::Uuid,
     argv: &[String],
     geometry: Option<&str>,
 ) -> Result<(u16, String, Child, Child), WslGraphicsError> {
@@ -418,13 +430,14 @@ async fn start_app_session_impl(
     );
 
     wait_for_vnc_ready(port, Duration::from_secs(10)).await?;
-    let app_child = start_app_process(distro, &x_display, argv).await?;
+    let app_child = start_app_process(distro, session, &x_display, argv).await?;
     Ok((port, x_display, vnc_child, app_child))
 }
 
 #[cfg(not(target_os = "windows"))]
 async fn start_app_session_impl(
     _distro: &str,
+    _session: uuid::Uuid,
     _argv: &[String],
     _geometry: Option<&str>,
 ) -> Result<(u16, String, Child, Child), WslGraphicsError> {
@@ -432,16 +445,28 @@ async fn start_app_session_impl(
 }
 
 #[cfg(target_os = "windows")]
-async fn cleanup_wsl_session_impl(distro: &str) {
-    let _ = wsl_command_async()
-        .args(["-d", distro, "--", "bash", "-c", &cleanup_script()])
-        .output()
-        .await;
-    tracing::info!("WSL Graphics: session cleanup executed for '{}'", distro);
+async fn cleanup_wsl_session_impl(distro: &str, session: uuid::Uuid) {
+    let mut command = wsl_command_async();
+    command
+        .args([
+            "-d",
+            distro,
+            "--",
+            "bash",
+            "-c",
+            CLEANUP,
+            "--",
+            &session.to_string(),
+        ])
+        .kill_on_drop(true);
+    match tokio::time::timeout(Duration::from_secs(5), command.output()).await {
+        Ok(Ok(output)) if output.status.success() => {}
+        _ => tracing::warn!("WSL Graphics: failed to clean up session {session}"),
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
-async fn cleanup_wsl_session_impl(_distro: &str) {}
+async fn cleanup_wsl_session_impl(_distro: &str, _session: uuid::Uuid) {}
 
 pub fn build_desktop_bootstrap_script(
     x_display: &str,
@@ -466,18 +491,18 @@ set -e
 unset WAYLAND_DISPLAY XDG_SESSION_TYPE
 
 export DISPLAY={display}
-export XDG_RUNTIME_DIR="/tmp/oxideterm-xdg-$$"
-mkdir -p "$XDG_RUNTIME_DIR"
-chmod 700 "$XDG_RUNTIME_DIR"
+export XDG_RUNTIME_DIR="/tmp/oxideterm-$1"
+shift
+mkdir -m 700 -- "$XDG_RUNTIME_DIR"
 
 {extra_env}
 
 # Write PID file for session cleanup
-echo $$ > {pid_file}
+echo $$ > "$XDG_RUNTIME_DIR/main.pid"
 
 # Cleanup on exit
 cleanup() {{
-    rm -f {pid_file}
+    rm -f "$XDG_RUNTIME_DIR/main.pid"
     rm -rf "$XDG_RUNTIME_DIR"
 }}
 trap cleanup EXIT
@@ -486,7 +511,6 @@ trap cleanup EXIT
 {dbus_wrapper}
 "#,
         display = x_display,
-        pid_file = PID_FILE,
         extra_env = extra_env,
         dbus_wrapper = dbus_wrapper,
     )
@@ -505,20 +529,21 @@ unset LD_PRELOAD LD_LIBRARY_PATH PYTHONPATH PYTHONSTARTUP NODE_OPTIONS
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin:$HOME/.local/bin"
 
 export DISPLAY={display}
-export XDG_RUNTIME_DIR="/tmp/oxideterm-app-xdg-$$"
-mkdir -p "$XDG_RUNTIME_DIR"
-chmod 700 "$XDG_RUNTIME_DIR"
+export XDG_RUNTIME_DIR="/tmp/oxideterm-$1"
+shift
+mkdir -m 700 -- "$XDG_RUNTIME_DIR"
 
 # Optional: start lightweight window manager for window decorations
 if command -v openbox-session &>/dev/null; then
     openbox --config-file /dev/null &
+    echo $! > "$XDG_RUNTIME_DIR/wm.pid"
     sleep 0.3
 fi
 
-echo $$ > /tmp/oxideterm-app-$$.pid
+echo $$ > "$XDG_RUNTIME_DIR/main.pid"
 
 cleanup() {{
-    rm -f /tmp/oxideterm-app-$$.pid
+    rm -f "$XDG_RUNTIME_DIR/main.pid"
     rm -rf "$XDG_RUNTIME_DIR"
 }}
 trap cleanup EXIT
@@ -529,8 +554,6 @@ exec "$@"
         display = x_display,
     )
 }
-
-const PID_FILE: &str = "/tmp/oxideterm-desktop.pid";
 
 #[cfg(target_os = "windows")]
 async fn wsl_has_command_async(distro: &str, command_name: &str) -> bool {
@@ -571,6 +594,7 @@ async fn find_free_display(distro: &str) -> String {
 #[cfg(target_os = "windows")]
 async fn start_desktop_session(
     distro: &str,
+    session: uuid::Uuid,
     x_display: &str,
     desktop_cmd: &str,
     dbus_cmd: &str,
@@ -578,7 +602,7 @@ async fn start_desktop_session(
 ) -> Option<Child> {
     let script = build_desktop_bootstrap_script(x_display, desktop_cmd, dbus_cmd, extra_env);
     let child = wsl_command_async()
-        .args(["-d", distro, "--", "bash", "-s"])
+        .args(["-d", distro, "--", "bash", "-s", "--", &session.to_string()])
         .env_remove("WAYLAND_DISPLAY")
         .kill_on_drop(true)
         .stdin(std::process::Stdio::piped())
@@ -613,12 +637,13 @@ async fn start_desktop_session(
 #[cfg(target_os = "windows")]
 async fn start_app_process(
     distro: &str,
+    session: uuid::Uuid,
     x_display: &str,
     argv: &[String],
 ) -> Result<Child, WslGraphicsError> {
     let script = build_app_bootstrap_script(x_display);
     let mut child = wsl_command_async()
-        .args(["-d", distro, "--", "bash", "-s", "--"])
+        .args(["-d", distro, "--", "bash", "-s", "--", &session.to_string()])
         .args(argv)
         .env_clear()
         .env(
@@ -637,7 +662,7 @@ async fn start_app_process(
         .kill_on_drop(true)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
         .spawn()?;
 
     if let Some(mut stdin) = child.stdin.take() {
@@ -702,48 +727,18 @@ async fn wait_for_vnc_ready(port: u16, max_wait: Duration) -> Result<(), WslGrap
 }
 
 #[cfg(target_os = "windows")]
-fn cleanup_script() -> String {
-    format!(
-        r#"# Recursive process tree killer
-kill_tree() {{
-    local pid=$1
-    local children
-    children=$(pgrep -P "$pid" 2>/dev/null) || true
-    for child in $children; do
-        kill_tree "$child"
-    done
+const CLEANUP: &str = r#"
+dir="/tmp/oxideterm-$1"
+[ -d "$dir" ] && [ ! -L "$dir" ] || exit 0
+for file in "$dir/main.pid" "$dir/wm.pid"; do
+    read -r pid < "$file" 2>/dev/null || continue
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] || continue
+    # Never target a recycled pid outside this session.
+    grep -Fzxq "XDG_RUNTIME_DIR=$dir" "/proc/$pid/environ" 2>/dev/null || continue
     kill -TERM "$pid" 2>/dev/null || true
-}}
-
-if [ -f {pid} ]; then
-    PID=$(cat {pid})
-    if kill -0 "$PID" 2>/dev/null; then
-        kill_tree "$PID"
-        sleep 0.5
-        children=$(pgrep -P "$PID" 2>/dev/null) || true
-        for child in $children; do
-            kill -KILL "$child" 2>/dev/null || true
-        done
-        kill -KILL "$PID" 2>/dev/null || true
-    fi
-    rm -f {pid}
-fi
-rm -rf /tmp/oxideterm-xdg-* 2>/dev/null || true
-rm -rf /tmp/oxideterm-app-xdg-* 2>/dev/null || true
-
-for pidfile in /tmp/oxideterm-app-*.pid; do
-    [ -f "$pidfile" ] || continue
-    APP_PID=$(cat "$pidfile" 2>/dev/null) || continue
-    if kill -0 "$APP_PID" 2>/dev/null; then
-        kill_tree "$APP_PID"
-        sleep 0.3
-        kill -KILL "$APP_PID" 2>/dev/null || true
-    fi
-    rm -f "$pidfile"
-done"#,
-        pid = PID_FILE,
-    )
-}
+done
+rm -rf -- "$dir"
+"#;
 
 #[cfg(test)]
 mod tests {
@@ -774,7 +769,7 @@ mod tests {
                 [
                     "unset WAYLAND_DISPLAY XDG_SESSION_TYPE",
                     "export DISPLAY=:10",
-                    "echo $$ > /tmp/oxideterm-desktop.pid",
+                    r#"echo $$ > "$XDG_RUNTIME_DIR/main.pid""#,
                     "exec dbus-run-session xfce4-session",
                 ],
             ),

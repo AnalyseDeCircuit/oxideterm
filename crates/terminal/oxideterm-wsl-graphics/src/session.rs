@@ -18,16 +18,97 @@ pub const MAX_APP_SESSIONS_PER_DISTRO: usize = 4;
 pub const MAX_APP_SESSIONS_GLOBAL: usize = 8;
 pub const MAX_DESKTOP_SESSIONS_PER_DISTRO: usize = 1;
 
+// Every window has its own registry. Reservations must span windows and cover
+// the asynchronous launch interval, including cancellation before publication.
+static RESERVED: std::sync::Mutex<Vec<(uuid::Uuid, String, bool)>> =
+    std::sync::Mutex::new(Vec::new());
+struct Reservation {
+    id: uuid::Uuid,
+    cleanup_distro: Option<String>,
+}
+impl Reservation {
+    fn acquire(distro: &str, desktop: bool) -> Result<Self, WslGraphicsError> {
+        let mut slots = RESERVED.lock().unwrap();
+        let same = slots
+            .iter()
+            .filter(|(_, name, kind)| *kind == desktop && name.eq_ignore_ascii_case(distro))
+            .count();
+        if desktop && same >= MAX_DESKTOP_SESSIONS_PER_DISTRO {
+            return Err(WslGraphicsError::SessionLimit(format!(
+                "A graphics session is already active for '{distro}'. Stop it first."
+            )));
+        }
+        if !desktop {
+            if slots.iter().filter(|(_, _, kind)| !*kind).count() >= MAX_APP_SESSIONS_GLOBAL {
+                return Err(WslGraphicsError::SessionLimit(format!(
+                    "Global app session limit reached (max {MAX_APP_SESSIONS_GLOBAL}). Stop an existing session first."
+                )));
+            }
+            if same >= MAX_APP_SESSIONS_PER_DISTRO {
+                return Err(WslGraphicsError::SessionLimit(format!(
+                    "App session limit reached for '{distro}' (max {MAX_APP_SESSIONS_PER_DISTRO}). Stop an existing session first."
+                )));
+            }
+        }
+        let id = uuid::Uuid::new_v4();
+        slots.push((id, distro.to_owned(), desktop));
+        Ok(Self {
+            id,
+            cleanup_distro: None,
+        })
+    }
+
+    async fn cleanup(&mut self) {
+        if let Some(distro) = &self.cleanup_distro {
+            wsl::cleanup_wsl_session(distro, self.id).await;
+            self.cleanup_distro = None;
+        }
+    }
+}
+#[cfg(test)]
+#[test]
+fn desktop_reservation_excludes_a_concurrent_window_until_cancelled() {
+    let name = uuid::Uuid::new_v4().to_string();
+    let first = Reservation::acquire(&name, true).unwrap();
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                assert!(matches!(
+                    Reservation::acquire(&name, true),
+                    Err(WslGraphicsError::SessionLimit(_))
+                ))
+            })
+            .join()
+            .unwrap();
+    });
+    let old_id = first.id;
+    drop(first);
+    assert_ne!(old_id, Reservation::acquire(&name, true).unwrap().id);
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        RESERVED.lock().unwrap().retain(|(id, _, _)| *id != self.id);
+        // A launch or stop future can be cancelled while WSL owns Linux children.
+        if let Some(distro) = self.cleanup_distro.take()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            let id = self.id;
+            runtime.spawn(async move { wsl::cleanup_wsl_session(&distro, id).await });
+        }
+    }
+}
+
 pub struct WslGraphicsState {
+    launch: tokio::sync::Mutex<()>,
     sessions: Arc<RwLock<HashMap<String, WslGraphicsHandle>>>,
 }
 
 struct WslGraphicsHandle {
+    reservation: Reservation,
     info: WslGraphicsSession,
     vnc_child: Child,
     desktop_child: Option<Child>,
-    app_child: Option<Child>,
-    distro: String,
     vnc_port: u16,
     stop_tx: Option<tokio::sync::oneshot::Sender<()>>,
 }
@@ -35,6 +116,7 @@ struct WslGraphicsHandle {
 impl WslGraphicsState {
     pub fn new() -> Self {
         Self {
+            launch: Default::default(),
             sessions: Arc::new(RwLock::new(HashMap::new())),
         }
     }
@@ -43,26 +125,14 @@ impl WslGraphicsState {
         &self,
         distro: String,
     ) -> Result<WslGraphicsSession, WslGraphicsError> {
-        {
-            let sessions = self.sessions.read().await;
-            let desktop_count = sessions
-                .values()
-                .filter(|handle| {
-                    handle.distro == distro
-                        && matches!(handle.info.mode, GraphicsSessionMode::Desktop)
-                })
-                .count();
-            if desktop_count >= MAX_DESKTOP_SESSIONS_PER_DISTRO {
-                return Err(WslGraphicsError::SessionLimit(format!(
-                    "A graphics session is already active for '{}'. Stop it first.",
-                    distro
-                )));
-            }
-        }
-
+        let mut reservation = Reservation::acquire(&distro, true)?;
+        let _launch = self.launch.lock().await;
+        let session_id = reservation.id.to_string();
         let prerequisites = wsl::check_prerequisites_async(&distro).await?;
+        reservation.cleanup_distro = Some(distro.clone());
         let (vnc_port, vnc_child, desktop_child) = match wsl::start_session(
             &distro,
+            reservation.id,
             prerequisites.desktop.launch_cmd,
             &prerequisites.dbus_cmd,
             prerequisites.desktop.extra_env,
@@ -71,12 +141,11 @@ impl WslGraphicsState {
         {
             Ok(result) => result,
             Err(error) => {
-                wsl::cleanup_wsl_session(&distro).await;
+                reservation.cleanup().await;
                 return Err(error);
             }
         };
 
-        let session_id = uuid::Uuid::new_v4().to_string();
         let session = WslGraphicsSession {
             id: session_id.clone(),
             vnc_port,
@@ -85,11 +154,10 @@ impl WslGraphicsState {
             mode: GraphicsSessionMode::Desktop,
         };
         let handle = WslGraphicsHandle {
+            reservation,
             info: session.clone(),
             vnc_child,
             desktop_child,
-            app_child: None,
-            distro,
             vnc_port,
             stop_tx: None,
         };
@@ -105,43 +173,25 @@ impl WslGraphicsState {
         geometry: Option<String>,
     ) -> Result<WslGraphicsSession, WslGraphicsError> {
         validate_argv(&argv)?;
-        {
-            let sessions = self.sessions.read().await;
-            let app_count = sessions
-                .values()
-                .filter(|handle| matches!(handle.info.mode, GraphicsSessionMode::App { .. }))
-                .count();
-            if app_count >= MAX_APP_SESSIONS_GLOBAL {
-                return Err(WslGraphicsError::SessionLimit(format!(
-                    "Global app session limit reached (max {}). Stop an existing session first.",
-                    MAX_APP_SESSIONS_GLOBAL
-                )));
-            }
-
-            let distro_count = sessions
-                .values()
-                .filter(|handle| {
-                    handle.distro == distro
-                        && matches!(handle.info.mode, GraphicsSessionMode::App { .. })
-                })
-                .count();
-            if distro_count >= MAX_APP_SESSIONS_PER_DISTRO {
-                return Err(WslGraphicsError::SessionLimit(format!(
-                    "App session limit reached for '{}' (max {}). Stop an existing session first.",
-                    distro, MAX_APP_SESSIONS_PER_DISTRO
-                )));
-            }
-        }
-
+        let mut reservation = Reservation::acquire(&distro, false)?;
+        let _launch = self.launch.lock().await;
+        let session_id = reservation.id.to_string();
         wsl::check_vnc_available(&distro).await?;
+        reservation.cleanup_distro = Some(distro.clone());
         let (vnc_port, _x_display, vnc_child, app_child) =
-            wsl::start_app_session(&distro, &argv, geometry.as_deref()).await?;
+            match wsl::start_app_session(&distro, reservation.id, &argv, geometry.as_deref()).await
+            {
+                Ok(app) => app,
+                Err(e) => {
+                    reservation.cleanup().await;
+                    return Err(e);
+                }
+            };
 
         // Tauri gives app sessions a short grace point before relying on the
         // exit watcher. Keep the same observable ordering before returning.
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
 
-        let session_id = uuid::Uuid::new_v4().to_string();
         let app_title = title.clone().unwrap_or_else(|| argv[0].clone());
         let session = WslGraphicsSession {
             id: session_id.clone(),
@@ -152,11 +202,10 @@ impl WslGraphicsState {
         };
         let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
         let handle = WslGraphicsHandle {
+            reservation,
             info: session.clone(),
             vnc_child,
             desktop_child: None,
-            app_child: Some(app_child),
-            distro: distro.clone(),
             vnc_port,
             stop_tx: Some(stop_tx),
         };
@@ -165,8 +214,7 @@ impl WslGraphicsState {
             .await
             .insert(session_id.clone(), handle);
 
-        self.spawn_app_exit_watcher(session_id, distro, stop_rx)
-            .await;
+        self.spawn_app_exit_watcher(session_id, app_child, stop_rx);
         Ok(session)
     }
 
@@ -174,6 +222,7 @@ impl WslGraphicsState {
         let mut sessions = self.sessions.write().await;
         match sessions.remove(session_id) {
             Some(mut handle) => {
+                drop(sessions);
                 tracing::info!("WSL Graphics: stopping session {}", session_id);
                 if let Some(tx) = handle.stop_tx.take() {
                     let _ = tx.send(());
@@ -182,11 +231,7 @@ impl WslGraphicsState {
                 if let Some(desktop) = handle.desktop_child.as_mut() {
                     let _ = desktop.kill().await;
                 }
-                if let Some(app) = handle.app_child.as_mut() {
-                    let _ = app.kill().await;
-                }
-                drop(sessions);
-                wsl::cleanup_wsl_session(&handle.distro).await;
+                handle.reservation.cleanup().await;
                 Ok(())
             }
             None => {
@@ -230,6 +275,7 @@ impl WslGraphicsState {
     }
 
     pub async fn shutdown(&self) {
+        let _launch = self.launch.lock().await;
         let sessions = self.list_session_ids().await;
         for session_id in sessions {
             let _ = self.stop(&session_id).await;
@@ -240,66 +286,33 @@ impl WslGraphicsState {
         self.sessions.read().await.keys().cloned().collect()
     }
 
-    async fn spawn_app_exit_watcher(
+    fn spawn_app_exit_watcher(
         &self,
         session_id: String,
-        distro: String,
-        mut stop_rx: tokio::sync::oneshot::Receiver<()>,
+        mut app_child: Child,
+        stop_rx: tokio::sync::oneshot::Receiver<()>,
     ) {
-        // The watcher takes ownership of app_child like Tauri, so natural app
-        // exit can tear down VNC without holding the registry lock.
-        let app_child = {
-            let mut sessions = self.sessions.write().await;
-            let Some(handle) = sessions.get_mut(&session_id) else {
-                return;
-            };
-            handle.app_child.take()
-        };
-        let Some(mut app_child) = app_child else {
-            return;
-        };
-
-        let state = self.clone_handle();
+        // The registry owns the stop sender. A strong reference here would
+        // keep every session alive when its last window closes.
+        let sessions = Arc::downgrade(&self.sessions);
         tokio::spawn(async move {
             tokio::select! {
                 status = app_child.wait() => {
-                    match status {
-                        Ok(exit) => tracing::info!(
-                            "WSL Graphics App: process exited for session {} (status: {:?})",
-                            session_id,
-                            exit
-                        ),
-                        Err(error) => tracing::warn!(
-                            "WSL Graphics App: error waiting for process in session {}: {}",
-                            session_id,
-                            error
-                        ),
+                    if let Err(error) = status {
+                        tracing::warn!("WSL Graphics App: error waiting for session {session_id}: {error}");
                     }
-                    let mut sessions = state.sessions.write().await;
-                    if let Some(mut handle) = sessions.remove(&session_id) {
+                    let Some(sessions) = sessions.upgrade() else { return };
+                    let handle = sessions.write().await.remove(&session_id);
+                    if let Some(mut handle) = handle {
                         let _ = handle.vnc_child.kill().await;
-                        if let Some(desktop) = handle.desktop_child.as_mut() {
-                            let _ = desktop.kill().await;
-                        }
-                        drop(sessions);
-                        wsl::cleanup_wsl_session(&distro).await;
+                        handle.reservation.cleanup().await;
                     }
                 }
-                _ = &mut stop_rx => {
-                    tracing::info!(
-                        "WSL Graphics App: stop signal received for session {}, killing app process",
-                        session_id
-                    );
+                _ = stop_rx => {
                     let _ = app_child.kill().await;
                 }
             }
         });
-    }
-
-    fn clone_handle(&self) -> WslGraphicsStateHandle {
-        WslGraphicsStateHandle {
-            sessions: self.sessions.clone(),
-        }
     }
 }
 
@@ -307,11 +320,6 @@ impl Default for WslGraphicsState {
     fn default() -> Self {
         Self::new()
     }
-}
-
-#[derive(Clone)]
-struct WslGraphicsStateHandle {
-    sessions: Arc<RwLock<HashMap<String, WslGraphicsHandle>>>,
 }
 
 fn validate_argv(argv: &[String]) -> Result<(), WslGraphicsError> {

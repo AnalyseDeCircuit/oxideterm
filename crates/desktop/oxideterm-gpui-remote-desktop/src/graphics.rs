@@ -299,7 +299,7 @@ pub struct GraphicsWorkspaceEntity {
     focused_input: Option<GraphicsInput>,
     session: Option<WslGraphicsSession>,
     vnc_session_id: Option<String>,
-    vnc_input: Option<tokio::sync::mpsc::UnboundedSender<GraphicsVncInput>>,
+    vnc_input: Option<tokio::sync::mpsc::Sender<GraphicsVncInput>>,
     vnc_stop: Option<tokio::sync::oneshot::Sender<()>>,
     vnc_size: Option<(u32, u32)>,
     vnc_render_image: Option<Arc<RenderImage>>,
@@ -879,7 +879,7 @@ impl GraphicsWorkspaceEntity {
         }
 
         self.reset_vnc_viewer(true);
-        let (input_tx, input_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (input_tx, input_rx) = tokio::sync::mpsc::channel(512);
         let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
         let event_delivery = self.worker_delivery.clone();
         let session_id = session.id.clone();
@@ -888,17 +888,36 @@ impl GraphicsWorkspaceEntity {
         self.vnc_input = Some(input_tx);
         self.vnc_stop = Some(stop_tx);
         self.runtime.spawn(async move {
-            run_graphics_vnc_worker(session_id, vnc_port, input_rx, stop_rx, move |event| {
-                event_delivery.send(GraphicsWorkerResult::VncEvent(event));
-            })
+            let demand = event_delivery.frame_slot.clone();
+            run_graphics_vnc_worker(
+                session_id,
+                vnc_port,
+                input_rx,
+                move || {
+                    demand
+                        .state
+                        .lock()
+                        .is_ok_and(|s| s.visible && s.latest.is_none())
+                },
+                stop_rx,
+                move |event| {
+                    event_delivery.send(GraphicsWorkerResult::VncEvent(event));
+                },
+            )
             .await;
         });
     }
 
     fn send_vnc_input(&mut self, input: GraphicsVncInput) -> bool {
-        self.vnc_input
-            .as_ref()
-            .is_some_and(|sender| sender.send(input).is_ok())
+        let Some(sender) = &self.vnc_input else {
+            return false;
+        };
+        if sender.try_send(input).is_ok() {
+            return true;
+        }
+        // Do not continue a session after losing a key-up or button transition.
+        self.vnc_input.take();
+        false
     }
 
     fn send_vnc_pointer(

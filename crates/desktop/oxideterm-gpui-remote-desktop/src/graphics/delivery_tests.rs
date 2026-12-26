@@ -86,7 +86,7 @@ fn visible_hidden_frames_resume_only_the_latest_frame(cx: &mut TestAppContext) {
             cx,
         )
     });
-    let (input_tx, _input_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (input_tx, _input_rx) = tokio::sync::mpsc::channel(512);
     let frame = GraphicsVncFrame {
         width: 2,
         height: 2,
@@ -212,7 +212,7 @@ fn hidden_surface_delivery_and_release_lifecycle_are_entity_owned(cx: &mut TestA
         assert_eq!(graphics.error.as_deref(), Some("test graphics failure"));
     });
 
-    let (input_tx, mut input_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (input_tx, mut input_rx) = tokio::sync::mpsc::channel(512);
     graphics.update(cx, |graphics, cx| {
         graphics.session = Some(test_graphics_session("hidden-session"));
         graphics.vnc_session_id = Some("hidden-session".to_string());
