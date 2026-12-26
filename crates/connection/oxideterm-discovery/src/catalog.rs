@@ -149,6 +149,7 @@ struct VisibleRows {
     entries: Rows,
 }
 struct Slot {
+    saved_copy: Option<(Weak<[DiscoveryTarget]>, Uuid, String)>,
     rows: SourceRows,
     bindings: Option<Arc<[DiscoveredTargetBinding]>>,
     source: DiscoverySource,
@@ -549,12 +550,19 @@ impl DiscoveryService {
     }
 
     pub fn visible_entries(&self) -> Arc<[Arc<CatalogEntry>]> {
-        let sources: Vec<_> = self
-            .sources
-            .lock()
-            .unwrap()
+        let mut cached = self.visible.lock().unwrap();
+        let slots = self.sources.lock().unwrap();
+        let visible = slots
             .values()
-            .filter(|s| s.source.enabled && !s.suspended && s.provider.is_some())
+            .filter(|s| s.source.enabled && !s.suspended && s.provider.is_some());
+        if visible
+            .clone()
+            .map(|slot| Arc::as_ptr(&slot.rows))
+            .eq(cached.sources.iter().map(Weak::as_ptr))
+        {
+            return cached.entries.clone();
+        }
+        let sources: Vec<_> = visible
             .map(|s| {
                 (
                     s.source.id.clone(),
@@ -564,15 +572,7 @@ impl DiscoveryService {
                 )
             })
             .collect();
-        let mut cached = self.visible.lock().unwrap();
-        if sources.len() == cached.sources.len()
-            && sources
-                .iter()
-                .zip(&cached.sources)
-                .all(|((_, _, _, rows), old)| old.ptr_eq(&Arc::downgrade(rows)))
-        {
-            return cached.entries.clone();
-        }
+        drop(slots);
         cached.sources = sources
             .iter()
             .map(|(_, _, _, r)| Arc::downgrade(r))
@@ -748,6 +748,7 @@ impl DiscoveryService {
                     if !slot.source.persist_catalog {
                         // A read started for a copy this source no longer keeps must not
                         // publish it, even if the source is opted back in before it returns.
+                        slot.saved_copy = None;
                         slot.abandon_catalog_restore();
                     }
                     if changed_config || changed_open_preferences {
@@ -798,6 +799,7 @@ impl DiscoveryService {
                 .filter(|old| old.suspended)
                 .and_then(|old| old.snapshot.failure.clone());
             let mut slot = Slot {
+                saved_copy: None,
                 rows: Default::default(),
                 bindings: None,
                 source,

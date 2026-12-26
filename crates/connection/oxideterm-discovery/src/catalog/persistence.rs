@@ -216,6 +216,11 @@ impl DiscoveryService {
                         })
                         .collect();
                     slot.snapshot.targets = record.targets.into();
+                    slot.saved_copy = Some((
+                        Arc::downgrade(&slot.snapshot.targets),
+                        record.generation,
+                        record.identity,
+                    ));
                     slot.rows = Default::default();
                     slot.bindings = None;
                     slot.snapshot.complete = true;
@@ -319,16 +324,44 @@ fn store(host: &DiscoveryService, path: &Path, grant: &Path, listing: &Store) ->
     if !current() {
         return Ok(());
     }
+    let identity = catalog_identity(&listing.source, &listing.provider);
+    let refreshed_at = listing.refreshed_at.and_then(|time| {
+        time.duration_since(SystemTime::UNIX_EPOCH)
+            .ok()
+            .map(|since| since.as_secs())
+    });
+    let saved_generation = host
+        .sources
+        .lock()
+        .unwrap()
+        .get(&listing.source.id)
+        .and_then(|slot| slot.saved_copy.as_ref())
+        .filter(|(targets, _, saved_identity)| {
+            targets.ptr_eq(&Arc::downgrade(&listing.targets)) && saved_identity == &identity
+        })
+        .map(|(_, generation, _)| *generation);
+
+    // A timestamp is presentation data, never a grant. Keep the v1 JSON and
+    // generation grant untouched on identical live listings.
+    if let (Some(generation), Some(seconds)) = (saved_generation, refreshed_at)
+        && check_directory(path.parent().unwrap()).is_ok()
+        && regular_file(path)?.is_some()
+        && read_bytes(grant, 16).is_ok_and(|bytes| bytes.as_slice() == generation.as_bytes())
+    {
+        let mut stamp = [0u8; 24];
+        stamp[..16].copy_from_slice(generation.as_bytes());
+        stamp[16..].copy_from_slice(&seconds.to_be_bytes());
+        if current() {
+            private_write(&grant.with_extension("refreshed"), &stamp, &current)?;
+        }
+        return Ok(());
+    }
     let record = PersistedCatalog {
         version: PERSISTED_CATALOG_VERSION,
         source_id: listing.source.id.clone(),
-        identity: catalog_identity(&listing.source, &listing.provider),
+        identity,
         generation: Uuid::new_v4(),
-        refreshed_at: listing.refreshed_at.and_then(|time| {
-            time.duration_since(SystemTime::UNIX_EPOCH)
-                .ok()
-                .map(|since| since.as_secs())
-        }),
+        refreshed_at,
         targets: listing.targets.as_ref(),
     };
     let mut bytes = CappedBytes::default();
@@ -351,6 +384,17 @@ fn store(host: &DiscoveryService, path: &Path, grant: &Path, listing: &Store) ->
     // replacements leaves mismatched generations and therefore a cache miss.
     if current() {
         private_write(grant, record.generation.as_bytes(), &current)?;
+        if let Some(slot) = host.sources.lock().unwrap().get_mut(&listing.source.id)
+            && slot.epoch == listing.epoch
+            && slot.keep_copy
+            && !slot.suspended
+        {
+            slot.saved_copy = Some((
+                Arc::downgrade(&listing.targets),
+                record.generation,
+                record.identity,
+            ));
+        }
     }
     Ok(())
 }
@@ -443,6 +487,18 @@ fn read_catalog(
     {
         return Err(io::Error::other("unverified catalog copy"));
     }
+    if let Ok(stamp) = read_bytes(&grant.with_extension("refreshed"), 24)
+        && stamp.len() == 24
+        && stamp[..16] == generation[..]
+    {
+        let seconds = u64::from_be_bytes(stamp[16..].try_into().unwrap());
+        if SystemTime::UNIX_EPOCH
+            .checked_add(Duration::from_secs(seconds))
+            .is_some()
+        {
+            record.refreshed_at = Some(seconds);
+        }
+    }
     let mut targets = BTreeMap::new();
     validate_targets(&mut targets, record.targets)
         .map_err(|_| io::Error::other("invalid catalog targets"))?;
@@ -455,7 +511,8 @@ fn discard(path: &Path, grant: &Path) -> bool {
     // contents but does not count as completed source deletion.
     let revoked = remove_file(grant);
     let removed = check_directory(path.parent().unwrap()).and_then(|()| remove_file(path));
-    if let Err(error) = revoked.and(removed) {
+    let timestamp = remove_file(&grant.with_extension("refreshed"));
+    if let Err(error) = revoked.and(removed).and(timestamp) {
         tracing::warn!(%error, "local catalog cleanup incomplete");
         return false;
     }

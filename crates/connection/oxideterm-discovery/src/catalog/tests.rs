@@ -913,6 +913,14 @@ fn local_catalog_copy_restores_without_a_request_and_tracks_the_latest_complete_
     let latest = wait_for_copy(&runtime, &cache_dir, "replacement");
     assert!(!String::from_utf8_lossy(&latest).contains("Build host"));
 
+    // A successful but identical refresh must preserve the committed generation.
+    runtime.block_on(refresh_with(
+        &restarted,
+        &mut endpoint,
+        Ok(page("replacement", None)),
+    ));
+    assert_eq!(wait_for_copy(&runtime, &cache_dir, "replacement"), latest);
+
     // A transient failure keeps the in-memory catalog and the stored copy.
     runtime.block_on(async {
         let mut changes = restarted.subscribe();
