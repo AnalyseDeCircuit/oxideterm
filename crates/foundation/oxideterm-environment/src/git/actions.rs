@@ -175,8 +175,10 @@ fn checkout_command(branch: &str) -> String {
 }
 
 fn path_action_command(action: GitPathAction, path: &str) -> String {
+    // Shell quoting protects argument boundaries, not Git pathspec syntax.
+    let literal = path.starts_with(':') || path.contains(['*', '?', '[', '\\']);
     let path = shell_quote(path);
-    match action {
+    let command = match action {
         GitPathAction::Stage => format!("git add -- {path}"),
         GitPathAction::Unstage => format!("git restore --staged -- {path}"),
         GitPathAction::Diff => format!("git diff -- {path}"),
@@ -184,6 +186,11 @@ fn path_action_command(action: GitPathAction, path: &str) -> String {
         GitPathAction::Open => format!("${{EDITOR:-vi}} -- {path}"),
         GitPathAction::Ours => format!("git checkout --ours -- {path}"),
         GitPathAction::Theirs => format!("git checkout --theirs -- {path}"),
+    };
+    if literal && !matches!(action, GitPathAction::Open) {
+        command.replacen("git ", "git --literal-pathspecs ", 1)
+    } else {
+        command
     }
 }
 
@@ -335,6 +342,12 @@ mod tests {
             "${EDITOR:-vi} -- 'notes.txt'"
         );
         assert!(GitActionPlan::path_action(GitPathAction::Open, "bad\npath").is_none());
+        assert_eq!(
+            GitActionPlan::path_action(GitPathAction::Stage, "a[0] ")
+                .unwrap()
+                .command(),
+            "git --literal-pathspecs add -- 'a[0] '"
+        );
     }
 
     #[test]

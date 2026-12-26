@@ -98,7 +98,15 @@ pub struct ToolPanel {
     pub host: Box<dyn PanelHost>,
 }
 
+pub(crate) fn panel_list_state(len: usize) -> ListState {
+    oxideterm_gpui_ui::virtual_list::tauri_virtual_list_state(
+        len,
+        ListAlignment::Top,
+        directory::list_spec(),
+    )
+}
 struct PanelView {
+    paths: std::cell::RefCell<Option<git::PathRows>>,
     panel: ToolPanel,
     _changes: Subscription,
 }
@@ -121,6 +129,7 @@ impl RenderOnce for ToolPanel {
                 } else {
                     cx.new(|cx| PanelView {
                         _changes: cx.observe(&self.terminal, |_, _, cx| cx.notify()),
+                        paths: Default::default(),
                         panel: self,
                     })
                 };

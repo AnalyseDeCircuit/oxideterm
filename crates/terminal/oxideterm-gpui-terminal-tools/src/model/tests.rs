@@ -227,6 +227,8 @@ fn git_panel_delivery_and_reopen_generation_are_entity_owned(cx: &mut TestAppCon
             generation: 1,
             outcome: GitBranchListOutcome::Ready(vec![
                 GitBranchReference::new("main", true).expect("branch"),
+                GitBranchReference::new("feature/one", false).unwrap(),
+                GitBranchReference::new("feature/two", false).unwrap(),
             ]),
         })
         .expect("branch delivery");
@@ -237,6 +239,12 @@ fn git_panel_delivery_and_reopen_generation_are_entity_owned(cx: &mut TestAppCon
     });
 
     terminal.update(cx, |terminal, cx| {
+        terminal.replace_git_panel_query(None, "FEATURE");
+        terminal.step_git_branch_highlight(true);
+        assert_eq!(
+            terminal.selected_git_branch().unwrap().name(),
+            "feature/two"
+        );
         assert!(terminal.close_git_panel());
         terminal.open_git_panel(key.clone(), TerminalGitPanelSection::Branches, cx);
     });

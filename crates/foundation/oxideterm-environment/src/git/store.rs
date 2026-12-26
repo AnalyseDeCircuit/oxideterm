@@ -129,7 +129,7 @@ impl GitStatusStore {
         let changed = !entry.completed
             || match &outcome {
                 GitProbeOutcome::Ready(snapshot) => entry.snapshot() != Some(snapshot),
-                GitProbeOutcome::Error(_) => false,
+                GitProbeOutcome::Error(_) => entry.snapshot.is_some(),
                 _ => entry.snapshot.is_some(),
             };
         match outcome {
@@ -152,6 +152,7 @@ impl GitStatusStore {
                 entry.snapshot = None;
             }
             GitProbeOutcome::Error(error) => {
+                entry.snapshot = None;
                 entry.state = GitProbeState::Error(error);
             }
         }

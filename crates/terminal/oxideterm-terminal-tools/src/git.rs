@@ -11,26 +11,45 @@ pub const TERMINAL_GIT_PROBE_TIMEOUT: Duration = Duration::from_secs(4);
 pub const TERMINAL_GIT_BRANCH_LIST_TIMEOUT: Duration = Duration::from_secs(4);
 pub const TERMINAL_GIT_AI_DIFF_TIMEOUT: Duration = Duration::from_secs(6);
 pub async fn run_local_git_probe(cwd: &str) -> GitProbeOutcome {
-    let root = match run_local_git_command(cwd, git_repo_root_args()).await {
-        Ok(output) => output,
-        Err(LocalGitProbeError::GitMissing) => return GitProbeOutcome::GitUnavailable,
-        Err(LocalGitProbeError::Timeout) => {
-            return GitProbeOutcome::Error(oxideterm_environment::GitProbeError::new(
-                "local git probe timed out",
-            ));
-        }
-        Err(LocalGitProbeError::Io) => {
-            return GitProbeOutcome::Error(oxideterm_environment::GitProbeError::new(
-                "local git probe failed",
-            ));
-        }
-    };
+    tokio::time::timeout(TERMINAL_GIT_PROBE_TIMEOUT, local_probe(cwd))
+        .await
+        .unwrap_or_else(|_| GitProbeOutcome::Error(GitProbeError::new("local git probe timed out")))
+}
+async fn local_probe(cwd: &str) -> GitProbeOutcome {
+    let root =
+        match run_local_git_command(cwd, &["rev-parse", "--show-toplevel", "--absolute-git-dir"])
+            .await
+        {
+            Ok(output) => output,
+            Err(LocalGitProbeError::GitMissing) => return GitProbeOutcome::GitUnavailable,
+            Err(LocalGitProbeError::Timeout) => {
+                return GitProbeOutcome::Error(oxideterm_environment::GitProbeError::new(
+                    "local git probe timed out",
+                ));
+            }
+            Err(LocalGitProbeError::Io) => {
+                return GitProbeOutcome::Error(oxideterm_environment::GitProbeError::new(
+                    "local git probe failed",
+                ));
+            }
+        };
     if !root.success {
         return GitProbeOutcome::NotRepository;
     }
-    let status = run_local_git_command(cwd, git_status_args())
-        .await
-        .unwrap_or_else(|_| GitCommandOutput::failure(""));
+    let Some((root_path, git_dir)) = root.stdout.trim_end_matches(['\n', '\r']).rsplit_once('\n')
+    else {
+        return GitProbeOutcome::Error(GitProbeError::new("missing git directory"));
+    };
+    let operation = GitCommandOutput::success(
+        git_operation_kind_from_git_dir(std::path::Path::new(git_dir))
+            .map(GitOperationKind::as_str)
+            .unwrap_or(""),
+    );
+    let root = GitCommandOutput::success(root_path.trim_end_matches('\r'));
+    let status = match run_local_git_command(cwd, git_status_args()).await {
+        Ok(output) if output.success => output,
+        _ => return GitProbeOutcome::Error(GitProbeError::new("local git status failed")),
+    };
     // Only trust porcelain headers. Detached, missing or ambiguous names still
     // need symbolic-ref and Git's repository-specific abbreviation of HEAD.
     let name = status
@@ -52,14 +71,18 @@ pub async fn run_local_git_probe(cwd: &str) -> GitProbeOutcome {
             .await
             .unwrap_or_else(|_| GitCommandOutput::failure(""))
     };
-    let operation = run_local_git_operation_probe(cwd)
-        .await
-        .unwrap_or_else(|_| GitCommandOutput::failure(""));
 
     interpret_git_command_outputs_with_status_and_operation(root, branch, head, status, operation)
 }
 
 pub async fn run_local_git_branch_list(cwd: &str) -> GitBranchListOutcome {
+    tokio::time::timeout(TERMINAL_GIT_BRANCH_LIST_TIMEOUT, local_branch_list(cwd))
+        .await
+        .unwrap_or_else(|_| {
+            GitBranchListOutcome::Error(GitProbeError::new("local git branch list timed out"))
+        })
+}
+async fn local_branch_list(cwd: &str) -> GitBranchListOutcome {
     let branches = match run_local_git_command_with_timeout(
         cwd,
         git_branch_list_args(),
@@ -92,6 +115,13 @@ pub async fn run_local_git_branch_list(cwd: &str) -> GitBranchListOutcome {
 }
 
 pub async fn run_local_git_staged_diff(cwd: &str) -> GitStagedDiffOutcome {
+    tokio::time::timeout(TERMINAL_GIT_AI_DIFF_TIMEOUT, local_staged_diff(cwd))
+        .await
+        .unwrap_or_else(|_| {
+            GitStagedDiffOutcome::Error(GitProbeError::new("local git staged diff timed out"))
+        })
+}
+async fn local_staged_diff(cwd: &str) -> GitStagedDiffOutcome {
     let root = match run_local_git_command_with_timeout(
         cwd,
         git_repo_root_args(),
@@ -152,28 +182,6 @@ fn local_git_staged_diff_error(error: LocalGitProbeError) -> GitStagedDiffOutcom
     }
 }
 
-async fn run_local_git_operation_probe(cwd: &str) -> Result<GitCommandOutput, LocalGitProbeError> {
-    let git_dir = run_local_git_command(cwd, git_absolute_git_dir_args()).await?;
-    if !git_dir.success {
-        return Ok(GitCommandOutput::failure(""));
-    }
-    let Some(git_dir) = git_dir
-        .stdout
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-    else {
-        return Ok(GitCommandOutput::success(""));
-    };
-    // Local operation detection reads only Git's own control files. The command
-    // action still runs visibly in the terminal; this probe only chooses the
-    // correct continue/abort/skip verb for the active operation type.
-    let operation = git_operation_kind_from_git_dir(std::path::Path::new(git_dir))
-        .map(GitOperationKind::as_str)
-        .unwrap_or("");
-    Ok(GitCommandOutput::success(operation))
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum LocalGitProbeError {
     GitMissing,
@@ -204,6 +212,34 @@ async fn run_local_git_command_with_timeout(
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
 
+    // The provider budget is smaller, but sanitization must see a complete
+    // document. Reject over-budget output instead of passing a partial secret.
+    if args == git_staged_diff_stat_args() || args == git_staged_diff_patch_args() {
+        use tokio::io::AsyncReadExt;
+        const MAX_DIFF_BYTES: u64 = 1024 * 1024;
+        let mut child = command.spawn().map_err(|_| LocalGitProbeError::Io)?;
+        let mut bytes = Vec::new();
+        child
+            .stdout
+            .take()
+            .ok_or(LocalGitProbeError::Io)?
+            .take(MAX_DIFF_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(|_| LocalGitProbeError::Io)?;
+        if bytes.len() as u64 > MAX_DIFF_BYTES {
+            return Err(LocalGitProbeError::Io);
+        }
+        let success = child
+            .wait()
+            .await
+            .map_err(|_| LocalGitProbeError::Io)?
+            .success();
+        return Ok(GitCommandOutput {
+            success,
+            stdout: String::from_utf8_lossy(&bytes).into_owned(),
+        });
+    }
     let output = tokio::time::timeout(timeout, command.output())
         .await
         .map_err(|_| LocalGitProbeError::Timeout)?

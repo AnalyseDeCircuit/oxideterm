@@ -619,6 +619,8 @@
       "group_staged": "已暂存",
       "group_modified": "未暂存",
       "group_untracked": "未跟踪",
+      "loading_status": "正在检查 Git 状态…",
+      "status_failed": "无法获取完整的 Git 状态。",
       "clean_title": "工作树干净",
       "clean_description": "此仓库没有本地变更。",
       "path_action_stage": "暂存",

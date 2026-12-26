@@ -554,6 +554,8 @@
       "group_staged": "스테이지됨",
       "group_modified": "스테이지 안 됨",
       "group_untracked": "추적 안 됨",
+      "loading_status": "Git 상태 확인 중…",
+      "status_failed": "전체 Git 상태를 가져올 수 없습니다.",
       "clean_title": "작업 트리 깨끗함",
       "clean_description": "이 저장소에는 로컬 변경 사항이 없습니다.",
       "path_action_stage": "스테이지",

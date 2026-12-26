@@ -40,8 +40,7 @@ impl Hash for GitProbeKey {
 impl GitProbeKey {
     pub fn new(scope: GitProbeScope, cwd: impl Into<String>) -> Option<Self> {
         let cwd = cwd.into();
-        let cwd = cwd.trim();
-        if cwd.is_empty() {
+        if cwd.trim().is_empty() {
             return None;
         }
         Some(Self {
@@ -121,12 +120,11 @@ impl GitRepositorySnapshot {
         status: GitRepositoryStatus,
     ) -> Option<Self> {
         let repo_root = repo_root.into();
-        let repo_root = repo_root.trim();
-        if repo_root.is_empty() || branch.display_text().trim().is_empty() {
+        if repo_root.trim().is_empty() || branch.display_text().trim().is_empty() {
             return None;
         }
         Some(Self {
-            repo_root: repo_root.to_string(),
+            repo_root,
             branch,
             status,
         })
@@ -259,16 +257,14 @@ impl GitChangedPath {
         conflict: bool,
     ) -> Option<Self> {
         let path = path.into();
-        let path = path.trim();
         if path.is_empty() {
             return None;
         }
         let original_path = original_path
             .map(Into::into)
-            .map(|path| path.trim().to_string())
             .filter(|path| !path.is_empty());
         Some(Self {
-            path: path.to_string(),
+            path,
             original_path,
             staged,
             modified,
@@ -335,7 +331,6 @@ impl GitBranchReference {
         }
         let worktree_path = worktree_path
             .map(Into::into)
-            .map(|path| path.trim().to_string())
             .filter(|path| !path.is_empty());
         Some(Self {
             name: name.to_string(),

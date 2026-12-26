@@ -554,6 +554,8 @@
       "group_staged": "Preparados",
       "group_modified": "Sin preparar",
       "group_untracked": "Sin seguimiento",
+      "loading_status": "Comprobando el estado de Git…",
+      "status_failed": "No se pudo obtener el estado completo de Git.",
       "clean_title": "Árbol de trabajo limpio",
       "clean_description": "Este repositorio no tiene cambios locales.",
       "path_action_stage": "Preparar",

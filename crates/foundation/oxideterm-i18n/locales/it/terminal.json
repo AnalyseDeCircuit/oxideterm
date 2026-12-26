@@ -554,6 +554,8 @@
       "group_staged": "In stage",
       "group_modified": "Non in stage",
       "group_untracked": "Non tracciati",
+      "loading_status": "Verifica dello stato di Git…",
+      "status_failed": "Impossibile leggere lo stato completo di Git.",
       "clean_title": "Albero di lavoro pulito",
       "clean_description": "Questo repository non contiene modifiche locali.",
       "path_action_stage": "Stage",

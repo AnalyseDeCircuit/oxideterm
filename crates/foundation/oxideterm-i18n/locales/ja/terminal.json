@@ -554,6 +554,8 @@
       "group_staged": "ステージ済み",
       "group_modified": "未ステージ",
       "group_untracked": "未追跡",
+      "loading_status": "Git の状態を確認中…",
+      "status_failed": "Git の状態を完全に取得できませんでした。",
       "clean_title": "作業ツリーはクリーン",
       "clean_description": "このリポジトリにローカル変更はありません。",
       "path_action_stage": "ステージ",

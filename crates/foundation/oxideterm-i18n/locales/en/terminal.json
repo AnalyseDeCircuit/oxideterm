@@ -619,6 +619,8 @@
       "group_staged": "Staged",
       "group_modified": "Changes",
       "group_untracked": "Untracked",
+      "loading_status": "Checking Git status…",
+      "status_failed": "Could not read the full Git status.",
       "clean_title": "Working tree clean",
       "clean_description": "No local changes in this repository.",
       "path_action_stage": "Stage",

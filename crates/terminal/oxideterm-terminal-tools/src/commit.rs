@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use oxideterm_ai::{
-    AiChatMessage, AiChatRole, AiChatStreamConfig, AiStreamEvent, stream_chat_completion,
+    AiChatMessage, AiChatRole, AiChatStreamConfig, AiStreamEvent, stream_chat_completion_with,
 };
 use oxideterm_environment::{GitStagedDiffContext, GitStagedDiffOutcome};
 pub const TERMINAL_GIT_AI_DIFF_MAX_CHARS: usize = 24_000;
@@ -10,6 +10,7 @@ const TERMINAL_GIT_COMMIT_SUBJECT_MAX_CHARS: usize = 96;
 #[derive(Debug, Eq, PartialEq)]
 pub enum TerminalGitAiCommitMessageOutcome {
     Ready(String),
+    InvalidMessage,
     EmptyStagedDiff,
     NotRepository,
     GitUnavailable,
@@ -71,32 +72,41 @@ pub async fn terminal_git_generate_ai_commit_message(
         &diff_context,
         max_context_chars,
     ));
-    let (stream_tx, mut stream_rx) = tokio::sync::mpsc::unbounded_channel();
-    tokio::spawn(stream_chat_completion(
+    drop(diff_context);
+    let mut generated = String::new();
+    let mut result = None;
+    stream_chat_completion_with(
         config,
         oxideterm_ai::sanitize_api_messages_for_provider(messages),
-        stream_tx,
-    ));
-
-    let mut generated = String::new();
-    while let Some(event) = stream_rx.recv().await {
-        match event {
-            AiStreamEvent::Content(chunk) => generated.push_str(&chunk),
-            AiStreamEvent::Done => {
-                return TerminalGitAiCommitMessageOutcome::Ready(generated);
+        |event| {
+            match event {
+                AiStreamEvent::Content(chunk) => {
+                    // A single subject is at most 96 characters; tolerate wrappers
+                    // and explanations but never retain a whole model transcript.
+                    if generated.len().saturating_add(chunk.len()) > 4096 {
+                        result = Some(TerminalGitAiCommitMessageOutcome::InvalidMessage);
+                    } else {
+                        generated.push_str(&chunk);
+                    }
+                }
+                AiStreamEvent::Done => {
+                    result = Some(TerminalGitAiCommitMessageOutcome::Ready(std::mem::take(
+                        &mut generated,
+                    )))
+                }
+                AiStreamEvent::Error(message) => {
+                    result = Some(TerminalGitAiCommitMessageOutcome::Error(message))
+                }
+                _ => {}
             }
-            AiStreamEvent::Error(message) => {
-                return TerminalGitAiCommitMessageOutcome::Error(message);
-            }
-            AiStreamEvent::Thinking(_)
-            | AiStreamEvent::Usage { .. }
-            | AiStreamEvent::ProviderResponsePart { .. }
-            | AiStreamEvent::ToolCall { .. }
-            | AiStreamEvent::ToolCallComplete { .. } => {}
-        }
-    }
-
-    TerminalGitAiCommitMessageOutcome::Error("AI commit message generation stopped".to_string())
+            result.is_none()
+        },
+        std::future::pending(),
+    )
+    .await;
+    result.unwrap_or_else(|| {
+        TerminalGitAiCommitMessageOutcome::Error("AI commit message generation stopped".to_string())
+    })
 }
 
 fn terminal_git_ai_diff_context(context: &GitStagedDiffContext, max_chars: usize) -> String {
@@ -155,15 +165,13 @@ fn terminal_git_ai_chat_message(
 }
 
 fn terminal_git_truncate_ai_context(mut context: String, max_chars: usize) -> String {
-    if max_chars == 0 || context.chars().count() <= max_chars {
+    if max_chars == 0 {
         return context;
     }
-    let keep_until = context
-        .char_indices()
-        .nth(max_chars.saturating_sub(1))
-        .map(|(index, ch)| index + ch.len_utf8())
-        .unwrap_or(context.len());
-    context.truncate(keep_until);
+    let Some((end, _)) = context.char_indices().nth(max_chars) else {
+        return context;
+    };
+    context.truncate(end);
     context.push_str("\n\n[OxideTerm truncated the staged diff before sending it to the model.]");
     context
 }

@@ -554,6 +554,8 @@
       "group_staged": "Đã stage",
       "group_modified": "Chưa stage",
       "group_untracked": "Chưa theo dõi",
+      "loading_status": "Đang kiểm tra trạng thái Git…",
+      "status_failed": "Không thể đọc đầy đủ trạng thái Git.",
       "clean_title": "Cây làm việc sạch",
       "clean_description": "Kho này không có thay đổi cục bộ.",
       "path_action_stage": "Stage",

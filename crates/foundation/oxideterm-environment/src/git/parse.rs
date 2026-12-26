@@ -72,7 +72,12 @@ pub fn interpret_git_command_outputs_with_status_and_operation(
         return GitProbeOutcome::NotRepository;
     }
 
-    let Some(repo_root) = non_empty_line(&root.stdout) else {
+    let Some(repo_root) = root
+        .stdout
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .map(str::to_owned)
+    else {
         return GitProbeOutcome::Error(GitProbeError::new("git root output was empty"));
     };
 
@@ -168,6 +173,42 @@ pub fn parse_git_operation_kind(value: &str) -> Option<GitOperationKind> {
     }
 }
 
+// Without -z, porcelain emits Git C-style quoting, including octal UTF-8 bytes.
+fn porcelain_path(value: &str) -> Option<String> {
+    if !value.starts_with('"') {
+        return Some(value.to_owned());
+    }
+    let mut bytes = value.strip_prefix('"')?.strip_suffix('"')?.bytes();
+    let mut out = Vec::with_capacity(value.len());
+    while let Some(c) = bytes.next() {
+        if c != b'\\' {
+            out.push(c);
+            continue;
+        }
+        let byte = match bytes.next()? {
+            c @ (b'"' | b'\\') => c,
+            c @ b'0'..=b'3' => {
+                let d = bytes.next()?.checked_sub(b'0')?;
+                let e = bytes.next()?.checked_sub(b'0')?;
+                if d > 7 || e > 7 {
+                    return None;
+                }
+                (c - b'0') * 64 + d * 8 + e
+            }
+            b't' => b'\t',
+            b'n' => b'\n',
+            b'r' => b'\r',
+            b'a' => 7,
+            b'b' => 8,
+            b'v' => 11,
+            b'f' => 12,
+            _ => return None,
+        };
+        out.push(byte);
+    }
+    String::from_utf8(out).ok()
+}
+
 pub fn parse_git_status_summary(output: &str) -> GitRepositoryStatus {
     let mut upstream = None;
     let mut ahead = 0;
@@ -210,9 +251,9 @@ pub fn parse_git_status_summary(output: &str) -> GitRepositoryStatus {
         }
         if let Some(path) = line.strip_prefix("? ") {
             untracked += 1;
-            if let Some(path) =
-                GitChangedPath::from_parts(path, None::<String>, false, false, true, false)
-            {
+            if let Some(path) = porcelain_path(path).and_then(|name| {
+                GitChangedPath::from_parts(name, None::<String>, false, false, true, false)
+            }) {
                 paths.push(path);
             }
         }
@@ -556,8 +597,8 @@ fn parse_porcelain_v2_changed_path(
     };
     let (path, original_path) = split_porcelain_path_pair(path_field);
     GitChangedPath::from_parts(
-        path,
-        original_path,
+        porcelain_path(path)?,
+        original_path.and_then(porcelain_path),
         staged != '.',
         modified != '.',
         false,
@@ -567,7 +608,14 @@ fn parse_porcelain_v2_changed_path(
 
 fn parse_porcelain_v2_conflict_path(line: &str) -> Option<GitChangedPath> {
     let path = line.splitn(11, ' ').nth(10)?;
-    GitChangedPath::from_parts(path, None::<String>, false, false, false, true)
+    GitChangedPath::from_parts(
+        porcelain_path(path)?,
+        None::<String>,
+        false,
+        false,
+        false,
+        true,
+    )
 }
 
 fn split_porcelain_path_pair(path_field: &str) -> (&str, Option<&str>) {
@@ -676,6 +724,10 @@ mod tests {
         assert!(snapshot.status.paths()[4].untracked());
         assert!(snapshot.status.is_dirty());
         assert!(snapshot.status.has_conflicts());
+        let quoted =
+            parse_git_status_summary("? \"\\344\\270\\255\\346\\226\\207.txt\"\n?  space \n");
+        assert_eq!(quoted.paths()[0].path(), "中文.txt");
+        assert_eq!(quoted.paths()[1].path(), " space ");
     }
 
     #[test]

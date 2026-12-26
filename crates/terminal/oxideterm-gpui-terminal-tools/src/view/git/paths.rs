@@ -142,53 +142,88 @@ fn terminal_git_path_action_icon(action: TerminalGitPathAction) -> LucideIcon {
     }
 }
 
+pub(in crate::view) struct PathRows {
+    snapshot: std::sync::Arc<GitRepositorySnapshot>,
+    rows: std::rc::Rc<[(TerminalGitPathGroup, usize, usize)]>,
+    scroll: ListState,
+}
+impl PathRows {
+    fn new(snapshot: std::sync::Arc<GitRepositorySnapshot>) -> Self {
+        let mut rows = Vec::new();
+        for group in [
+            TerminalGitPathGroup::Conflict,
+            TerminalGitPathGroup::Staged,
+            TerminalGitPathGroup::Worktree,
+        ] {
+            let start = rows.len();
+            for (i, p) in snapshot.status.paths().iter().enumerate() {
+                let keep = match group {
+                    TerminalGitPathGroup::Conflict => p.conflict(),
+                    TerminalGitPathGroup::Staged => p.staged() && !p.conflict(),
+                    TerminalGitPathGroup::Worktree => {
+                        (p.modified() || p.untracked()) && !p.conflict()
+                    }
+                };
+                if keep {
+                    rows.push((group, i, 0));
+                }
+            }
+            let count = rows.len() - start;
+            if count > 0 {
+                rows[start].2 = count;
+            }
+        }
+        Self {
+            snapshot,
+            scroll: panel_list_state(rows.len()),
+            rows: rows.into(),
+        }
+    }
+}
 impl PanelView {
     pub(super) fn render_terminal_git_path_list(
         &self,
-        paths: &[GitChangedPath],
+        snapshot: std::sync::Arc<GitRepositorySnapshot>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let paths = &paths[..paths.len().min(80)];
-        let mut list = div().flex().flex_col().gap(px(8.0));
-        list = self.append_terminal_git_path_group(
-            list,
-            TerminalGitPathGroup::Conflict,
-            paths.iter().filter(|path| path.conflict()).cloned(),
-            cx,
-        );
-        list = self.append_terminal_git_path_group(
-            list,
-            TerminalGitPathGroup::Staged,
-            paths
-                .iter()
-                .filter(|path| path.staged() && !path.conflict())
-                .cloned(),
-            cx,
-        );
-        list = self.append_terminal_git_path_group(
-            list,
-            TerminalGitPathGroup::Worktree,
-            paths
-                .iter()
-                .filter(|path| (path.modified() || path.untracked()) && !path.conflict())
-                .cloned(),
-            cx,
-        );
-        list.into_any_element()
+        let mut cache = self.paths.borrow_mut();
+        if cache
+            .as_ref()
+            .is_none_or(|c| !std::sync::Arc::ptr_eq(&c.snapshot, &snapshot))
+        {
+            *cache = Some(PathRows::new(snapshot.clone()));
+        }
+        let state = cache.as_ref().unwrap();
+        let rows = state.rows.clone();
+        let owner = cx.entity();
+        directory::directory_list(
+            state.scroll.clone(),
+            directory::list_spec(),
+            rows.len(),
+            move |i, cx| {
+                let (group, index, count) = rows[i];
+                owner.update(cx, |view, cx| {
+                    let path = &snapshot.status.paths()[index];
+                    let row = view.render_terminal_git_path_row(path.clone(), group, cx);
+                    if count == 0 {
+                        return row;
+                    }
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(view.git_path_header(group, count, cx))
+                        .child(row)
+                        .into_any_element()
+                })
+            },
+        )
     }
-
-    fn append_terminal_git_path_group(
+    fn git_path_header(
         &self,
-        list: gpui::Div,
         group: TerminalGitPathGroup,
-        paths: impl Iterator<Item = GitChangedPath>,
+        count: usize,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let paths = paths.collect::<Vec<_>>();
-        if paths.is_empty() {
-            return list;
-        }
-
         let group_label = self.i18n.t(group.label_key());
         let mut header = div()
             .h(px(28.0))
@@ -214,17 +249,9 @@ impl PanelView {
                 cx,
             ));
         }
-        header = header.child(
-            self.render_terminal_git_group_count(paths.len() as u32, group.color(self.tokens.ui)),
-        );
-
-        // One containment level is enough: section headers own the grouping,
-        // while rows stay flat and dense like a source-control sidebar.
-        let mut group_rows = div().flex().flex_col();
-        for path in paths {
-            group_rows = group_rows.child(self.render_terminal_git_path_row(path, group, cx));
-        }
-        list.child(div().flex().flex_col().child(header).child(group_rows))
+        header = header
+            .child(self.render_terminal_git_group_count(count as u32, group.color(self.tokens.ui)));
+        header
     }
 
     fn render_terminal_git_path_row(
@@ -426,6 +453,36 @@ impl PanelView {
 #[cfg(test)]
 mod tests {
     use super::{GitChangedPath, TerminalGitPathGroup, TerminalGitPathState};
+
+    #[test]
+    fn changes_after_eighty_rows_keep_conflicts_and_both_sides_of_a_partial_stage() {
+        use oxideterm_environment::{
+            GitBranchIdentity, GitRepositorySnapshot, parse_git_status_summary,
+        };
+        let mut status = (0..80).map(|i| format!("? file-{i}\n")).collect::<String>();
+        status.push_str("u UU N... 100644 100644 100644 100644 a b c conflict.rs\n1 MM N... 100644 100644 100644 a b partial.rs\n");
+        let snapshot = GitRepositorySnapshot::with_status(
+            "/work",
+            GitBranchIdentity::Branch("main".into()),
+            parse_git_status_summary(&status),
+        )
+        .unwrap();
+        let list = super::PathRows::new(std::sync::Arc::new(snapshot));
+        let labels = list
+            .rows
+            .iter()
+            .filter(|(_, index, _)| *index >= 80)
+            .map(|(g, i, _)| (g.label_key(), list.snapshot.status.paths()[*i].path()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            labels,
+            [
+                ("terminal.git.group_conflicts", "conflict.rs"),
+                ("terminal.git.group_staged", "partial.rs"),
+                ("terminal.git.group_modified", "partial.rs")
+            ]
+        );
+    }
 
     #[test]
     fn worktree_group_preserves_modified_and_untracked_status() {

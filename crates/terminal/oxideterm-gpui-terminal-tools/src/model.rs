@@ -39,6 +39,13 @@ enum TerminalGitProbeDelivery {
     },
 }
 
+pub(crate) struct PanelJob(pub tokio::task::AbortHandle);
+impl Drop for PanelJob {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// Owns terminal-wide delivery channels and their foreground cancellation lifecycle.
 pub struct TerminalTools {
     git_tx: delivery::ActiveDeliverySender<TerminalGitProbeDelivery>,
@@ -275,6 +282,12 @@ impl TerminalTools {
         Some(format!("{cd_command} && {}", task.command()))
     }
 
+    pub(crate) fn git_probe_state(
+        &self,
+        key: &GitProbeKey,
+    ) -> Option<&oxideterm_environment::GitProbeState> {
+        self.git_store.get(key).map(|entry| entry.state())
+    }
     pub fn git_snapshot(&self, key: &GitProbeKey) -> Option<Arc<GitRepositorySnapshot>> {
         self.git_store.shared_snapshot(key)
     }
@@ -314,6 +327,10 @@ impl TerminalTools {
         }
         if let Some(key) = &project {
             self.project_store.touch(key);
+        }
+        if self.git_panel_open() && !self.panel_matches(git.as_ref()) {
+            self.close_git_panel();
+            cx.notify();
         }
         self.active_git_probe_key = git;
         self.active_project_probe_key = project;
@@ -568,8 +585,14 @@ impl TerminalTools {
                 )
                 .await
             {
-                Ok(output) => parse_shell_probe_output(&output.stdout),
-                Err(_) => GitProbeOutcome::Error(GitProbeError::new("ssh git probe failed")),
+                Ok(output)
+                    if !output.truncated
+                        && output.exit_code == Some(0)
+                        && output.stdout.ends_with('\0') =>
+                {
+                    parse_shell_probe_output(&output.stdout)
+                }
+                _ => GitProbeOutcome::Error(GitProbeError::new("ssh git probe failed")),
             };
             let _ = git_tx.send(TerminalGitProbeDelivery::Probe {
                 key,

@@ -554,6 +554,8 @@
       "group_staged": "已暫存",
       "group_modified": "未暫存",
       "group_untracked": "未追蹤",
+      "loading_status": "正在檢查 Git 狀態…",
+      "status_failed": "無法取得完整的 Git 狀態。",
       "clean_title": "工作樹乾淨",
       "clean_description": "此儲存庫沒有本機變更。",
       "path_action_stage": "暫存",

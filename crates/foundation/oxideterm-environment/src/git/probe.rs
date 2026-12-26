@@ -85,7 +85,6 @@ fn remote_shell_cd_prelude(cwd: &str, sentinel: &str) -> String {
 }
 
 fn remote_shell_cd_target(cwd: &str) -> String {
-    let cwd = cwd.trim();
     if cwd == "~" {
         return "\"$HOME\"".to_string();
     }
@@ -107,13 +106,6 @@ fn shell_probe_body() -> &'static str {
         "GIT_OPTIONAL_LOCKS=0; export GIT_OPTIONAL_LOCKS\n",
         "printf 'OXIDETERM_GIT_PROBE_V1\\0'\n",
         "if ! command -v git >/dev/null 2>&1; then printf 'state\\0git_missing\\0'; exit 0; fi\n",
-        "git_probe_status() {\n",
-        "  if command -v timeout >/dev/null 2>&1; then\n",
-        "    timeout 2 git status --porcelain=v2 --branch 2>/dev/null | sed -n '1,200p;201q' || true\n",
-        "  else\n",
-        "    git status --porcelain=v2 --branch --untracked-files=no 2>/dev/null | sed -n '1,200p;201q' || true\n",
-        "  fi\n",
-        "}\n",
         "root=$(git rev-parse --show-toplevel 2>/dev/null) || { printf 'state\\0not_repo\\0'; exit 0; }\n",
         "branch=$(git symbolic-ref --short HEAD 2>/dev/null || true)\n",
         "if [ -z \"$branch\" ]; then head=$(git rev-parse --short HEAD 2>/dev/null || true); fi\n",
@@ -121,8 +113,9 @@ fn shell_probe_body() -> &'static str {
         "printf 'state\\0repo\\0root\\0%s\\0' \"$root\"\n",
         "if [ -n \"$branch\" ]; then printf 'branch\\0%s\\0' \"$branch\"; else printf 'detached\\0%s\\0' \"$head\"; fi\n",
         "printf 'operation\\0%s\\0' \"$operation\"\n",
-        "status=$(git_probe_status)\n",
-        "printf 'status\\0%s\\0' \"$status\"\n",
+        "printf 'status\\0'\n",
+        "git status --porcelain=v2 --branch 2>/dev/null || exit 1\n",
+        "printf '\\0'\n",
     )
 }
 
@@ -175,10 +168,11 @@ fn shell_staged_diff_body() -> &'static str {
         "printf 'OXIDETERM_GIT_STAGED_DIFF_V1\\0'\n",
         "if ! command -v git >/dev/null 2>&1; then printf 'state\\0git_missing\\0'; exit 0; fi\n",
         "git rev-parse --show-toplevel >/dev/null 2>&1 || { printf 'state\\0not_repo\\0'; exit 0; }\n",
-        "stat=$(git diff --cached --stat -- 2>/dev/null || true)\n",
-        "patch=$(git diff --cached --patch --no-ext-diff -- 2>/dev/null || true)\n",
-        "if [ -z \"$stat\" ] && [ -z \"$patch\" ]; then printf 'state\\0empty\\0'; exit 0; fi\n",
-        "printf 'state\\0ok\\0stat\\0%s\\0patch\\0%s\\0' \"$stat\" \"$patch\"\n",
+        "printf 'state\\0ok\\0stat\\0'\n",
+        "git diff --cached --stat -- 2>/dev/null || exit 1\n",
+        "printf '\\0patch\\0'\n",
+        "git diff --cached --patch --no-ext-diff -- 2>/dev/null || exit 1\n",
+        "printf '\\0'\n",
     )
 }
 

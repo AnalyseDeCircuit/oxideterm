@@ -12,8 +12,10 @@ use oxideterm_terminal_tools::{commit::*, git::*};
 use oxideterm_workspace::delivery;
 use std::time::{SystemTime, UNIX_EPOCH};
 pub(super) const TERMINAL_GIT_PROBE_TTL_MS: u64 = 5_000;
-pub(super) const TERMINAL_GIT_REMOTE_MAX_OUTPUT: usize = 8 * 1024;
-const TERMINAL_GIT_AI_DIFF_REMOTE_MAX_OUTPUT: usize = 128 * 1024;
+pub(super) const TERMINAL_GIT_REMOTE_MAX_OUTPUT: usize = 2 * 1024 * 1024;
+const TERMINAL_GIT_AI_DIFF_REMOTE_MAX_OUTPUT: usize = 1024 * 1024;
+use crate::model::PanelJob;
+use std::sync::Arc;
 #[derive(Debug)]
 pub(crate) enum TerminalGitDelivery {
     BranchList {
@@ -64,8 +66,15 @@ pub(crate) struct TerminalGitBranchPickerState {
     key: Option<GitProbeKey>,
     query: String,
     commit_message: String,
-    branches: Vec<GitBranchReference>,
-    highlighted_branch: Option<String>,
+    branches: Vec<(Arc<GitBranchReference>, String)>,
+    names: std::collections::HashSet<String>,
+    visible: Arc<[Arc<GitBranchReference>]>,
+    highlighted: Option<usize>,
+    worktrees: usize,
+    requested: bool,
+    branch_job: Option<PanelJob>,
+    ai_job: Option<PanelJob>,
+    scroll: Option<gpui::ListState>,
     loading: bool,
     error: Option<TerminalGitBranchError>,
     ai_commit_loading: bool,
@@ -97,9 +106,31 @@ impl TerminalGitBranchPickerState {
         next
     }
 
-    fn reset_ai_commit_message(&mut self) {
+    fn cancel_ai(&mut self) {
+        self.ai_job = None;
+        self.next_ai_commit_generation();
         self.ai_commit_loading = false;
         self.ai_commit_error = None;
+    }
+    fn filter(&mut self, prefer_current: bool) {
+        let query = self.query.trim().to_ascii_lowercase();
+        self.visible = self
+            .branches
+            .iter()
+            .filter(|(_, name)| name.contains(&query))
+            .map(|(b, _)| b.clone())
+            .collect();
+        self.highlighted = prefer_current
+            .then(|| self.visible.iter().position(|b| b.current()))
+            .flatten()
+            .or_else(|| (!self.visible.is_empty()).then_some(0));
+        self.scroll = Some(crate::view::panel_list_state(self.visible.len()));
+        self.reveal();
+    }
+    fn reveal(&self) {
+        if let (Some(state), Some(i)) = (&self.scroll, self.highlighted) {
+            state.scroll_to_reveal_item(i);
+        }
     }
 }
 
@@ -192,8 +223,28 @@ impl TerminalTools {
         self.git_panel.active_section
     }
 
-    pub fn set_git_panel_active_section(&mut self, section: TerminalGitPanelSection) {
+    pub fn set_git_panel_active_section(
+        &mut self,
+        section: TerminalGitPanelSection,
+        cx: &mut Context<Self>,
+    ) {
         self.git_panel.active_section = section;
+        if matches!(
+            section,
+            TerminalGitPanelSection::Branches | TerminalGitPanelSection::More
+        ) && !self.git_panel.requested
+            && let Some(key) = self.git_panel.key.clone()
+        {
+            self.git_panel.requested = true;
+            self.git_panel.loading = true;
+            self.spawn_git_branch_list(key, self.git_panel.generation, cx);
+        }
+    }
+    pub(crate) fn git_list_state(&self) -> gpui::ListState {
+        self.git_panel.scroll.clone().expect("loaded branch list")
+    }
+    pub(super) fn panel_matches(&self, key: Option<&GitProbeKey>) -> bool {
+        self.git_panel.key.as_ref() == key
     }
 
     pub fn git_panel_query(&self) -> &str {
@@ -244,19 +295,12 @@ impl TerminalTools {
         active_section: TerminalGitPanelSection,
         cx: &mut Context<Self>,
     ) {
-        let generation = self.git_panel.next_generation();
+        self.git_panel.close();
+        self.git_panel.next_generation();
         self.command_panel_input_focused = true;
         self.git_panel.open = true;
-        self.git_panel.active_section = active_section;
-        self.git_panel.key = Some(key.clone());
-        self.git_panel.query.clear();
-        self.git_panel.commit_message.clear();
-        self.git_panel.branches.clear();
-        self.git_panel.highlighted_branch = None;
-        self.git_panel.loading = true;
-        self.git_panel.error = None;
-        self.git_panel.reset_ai_commit_message();
-        self.spawn_git_branch_list(key, generation, cx);
+        self.git_panel.key = Some(key);
+        self.set_git_panel_active_section(active_section, cx);
         cx.notify();
     }
 
@@ -277,8 +321,7 @@ impl TerminalTools {
             return false;
         }
         replace_utf16(&mut self.git_panel.query, replacement_range, text);
-        self.git_panel.highlighted_branch = None;
-        self.ensure_git_branch_highlight();
+        self.git_panel.filter(false);
         true
     }
 
@@ -291,31 +334,17 @@ impl TerminalTools {
             return false;
         }
         replace_utf16(&mut self.git_panel.commit_message, replacement_range, text);
-        self.git_panel.ai_commit_error = None;
+        self.git_panel.cancel_ai();
         true
     }
 
-    pub fn visible_git_branches(&self) -> Vec<GitBranchReference> {
-        let query = self.git_panel.query.trim().to_ascii_lowercase();
-        self.git_panel
-            .branches
-            .iter()
-            .filter(|branch| {
-                query.is_empty() || branch.name().to_ascii_lowercase().contains(&query)
-            })
-            .cloned()
-            .collect()
+    pub fn visible_git_branches(&self) -> Arc<[Arc<GitBranchReference>]> {
+        self.git_panel.visible.clone()
     }
 
     pub fn git_query_checkout_candidate(&self) -> Option<String> {
         let query = self.git_panel.query.trim();
-        if !git_action_arg_is_valid(query)
-            || self
-                .git_panel
-                .branches
-                .iter()
-                .any(|branch| branch.name() == query)
-        {
+        if !git_action_arg_is_valid(query) || self.git_panel.names.contains(query) {
             return None;
         }
         Some(query.to_string())
@@ -330,17 +359,7 @@ impl TerminalTools {
     }
 
     pub fn git_query_create_branch_candidate(&self) -> Option<String> {
-        let query = self.git_panel.query.trim();
-        if !git_action_arg_is_valid(query)
-            || self
-                .git_panel
-                .branches
-                .iter()
-                .any(|branch| branch.name() == query)
-        {
-            return None;
-        }
-        Some(query.to_string())
+        self.git_query_checkout_candidate()
     }
 
     pub fn git_query_remote_tracking_candidate(&self) -> Option<String> {
@@ -348,79 +367,50 @@ impl TerminalTools {
         if !git_action_arg_is_valid(query) || !query.contains('/') {
             return None;
         }
+        (!self.git_panel.names.contains(query)).then(|| query.to_owned())
+    }
+    pub fn git_branch_highlighted(&self, name: &str) -> bool {
         self.git_panel
-            .branches
-            .iter()
-            .all(|branch| branch.name() != query)
-            .then(|| query.to_string())
+            .highlighted
+            .and_then(|i| self.git_panel.visible.get(i))
+            .is_some_and(|b| b.name() == name)
     }
-
-    pub fn git_branch_highlighted(&self, branch_name: &str) -> bool {
-        self.git_panel.highlighted_branch.as_deref() == Some(branch_name)
-    }
-
     pub fn git_worktree_branch_count(&self) -> usize {
-        self.git_panel
-            .branches
-            .iter()
-            .filter(|branch| branch.worktree_path().is_some())
-            .count()
+        self.git_panel.worktrees
     }
-
-    pub fn set_git_branch_highlight(&mut self, branch_name: &str) -> bool {
-        if self.git_branch_highlighted(branch_name) {
+    pub fn set_git_branch_highlight(&mut self, index: usize) -> bool {
+        if self.git_panel.highlighted == Some(index) || index >= self.git_panel.visible.len() {
             return false;
         }
-        self.git_panel.highlighted_branch = Some(branch_name.to_string());
+        self.git_panel.highlighted = Some(index);
         true
     }
-
     pub fn selected_git_branch(&self) -> Option<GitBranchReference> {
-        let visible = self.visible_git_branches();
         self.git_panel
-            .highlighted_branch
-            .as_deref()
-            .and_then(|highlighted| {
-                visible
-                    .iter()
-                    .find(|branch| branch.name() == highlighted)
-                    .cloned()
-            })
-            .or_else(|| visible.first().cloned())
+            .visible
+            .get(self.git_panel.highlighted.unwrap_or(0))
+            .map(|b| b.as_ref().clone())
     }
-
     pub fn step_git_branch_highlight(&mut self, forward: bool) {
-        let visible = self.visible_git_branches();
-        if visible.is_empty() {
-            self.git_panel.highlighted_branch = None;
+        let Some(last) = self.git_panel.visible.len().checked_sub(1) else {
             return;
-        }
-        let current = self
-            .git_panel
-            .highlighted_branch
-            .as_deref()
-            .and_then(|highlighted| {
-                visible
-                    .iter()
-                    .position(|branch| branch.name() == highlighted)
-            });
-        let next = match (current, forward) {
-            (Some(index), true) => (index + 1).min(visible.len() - 1),
-            (Some(index), false) => index.saturating_sub(1),
-            (None, true) => 0,
-            (None, false) => visible.len() - 1,
         };
-        self.git_panel.highlighted_branch = Some(visible[next].name().to_string());
+        self.git_panel.highlighted = Some(match (self.git_panel.highlighted, forward) {
+            (Some(i), true) => (i + 1).min(last),
+            (Some(i), false) => i.saturating_sub(1),
+            (None, true) => 0,
+            (None, false) => last,
+        });
+        self.git_panel.reveal();
     }
-
     pub fn highlight_git_branch_edge(&mut self, last: bool) {
-        let visible = self.visible_git_branches();
-        self.git_panel.highlighted_branch = if last {
-            visible.last()
-        } else {
-            visible.first()
-        }
-        .map(|branch| branch.name().to_string());
+        self.git_panel.highlighted = self
+            .git_panel
+            .visible
+            .len()
+            .checked_sub(1)
+            .map(|i| if last { i } else { 0 });
+        self.git_panel.reveal();
     }
 
     pub fn start_git_ai_commit_message(
@@ -429,7 +419,7 @@ impl TerminalTools {
         request: TerminalGitAiCommitRequest,
         cx: &mut Context<Self>,
     ) {
-        if self.git_panel.ai_commit_loading {
+        if self.git_panel.ai_commit_loading || !self.panel_matches(Some(&key)) {
             return;
         }
         let generation = self.git_panel.next_ai_commit_generation();
@@ -440,7 +430,7 @@ impl TerminalTools {
         match key.scope() {
             GitProbeScope::Local => {
                 let cwd = key.cwd().to_string();
-                self.runtime.spawn(async move {
+                let job = self.runtime.spawn(async move {
                     let outcome = terminal_git_generate_ai_commit_message(
                         run_local_git_staged_diff(&cwd).await,
                         request.config,
@@ -457,6 +447,7 @@ impl TerminalTools {
                         outcome,
                     });
                 });
+                self.git_panel.ai_job = Some(PanelJob(job.abort_handle()));
             }
             GitProbeScope::SshNode(node_id) => {
                 let resolved = self
@@ -473,7 +464,7 @@ impl TerminalTools {
                     }
                 };
                 let command = remote_shell_staged_diff_command(key.cwd());
-                self.runtime.spawn(async move {
+                let job = self.runtime.spawn(async move {
                     let diff_outcome = match handle
                         .run_command_capture(
                             &command,
@@ -482,8 +473,14 @@ impl TerminalTools {
                         )
                         .await
                     {
-                        Ok(output) => parse_shell_staged_diff_output(&output.stdout),
-                        Err(_) => GitStagedDiffOutcome::Error(
+                        Ok(output)
+                            if !output.truncated
+                                && output.exit_code == Some(0)
+                                && output.stdout.ends_with('\0') =>
+                        {
+                            parse_shell_staged_diff_output(&output.stdout)
+                        }
+                        _ => GitStagedDiffOutcome::Error(
                             oxideterm_environment::GitProbeError::new("ssh git staged diff failed"),
                         ),
                     };
@@ -503,6 +500,7 @@ impl TerminalTools {
                         outcome,
                     });
                 });
+                self.git_panel.ai_job = Some(PanelJob(job.abort_handle()));
             }
         }
         cx.notify();
@@ -545,10 +543,10 @@ impl TerminalTools {
         }
     }
 
-    fn spawn_local_git_branch_list(&self, key: GitProbeKey, generation: u64) {
+    fn spawn_local_git_branch_list(&mut self, key: GitProbeKey, generation: u64) {
         let tx = self.git_action_tx.clone();
         let cwd = key.cwd().to_string();
-        self.runtime.spawn(async move {
+        let job = self.runtime.spawn(async move {
             let outcome = run_local_git_branch_list(&cwd).await;
             let _ = tx.send(TerminalGitDelivery::BranchList {
                 key,
@@ -556,6 +554,7 @@ impl TerminalTools {
                 outcome,
             });
         });
+        self.git_panel.branch_job = Some(PanelJob(job.abort_handle()));
     }
 
     fn spawn_remote_git_branch_list(
@@ -578,7 +577,7 @@ impl TerminalTools {
 
         let tx = self.git_action_tx.clone();
         let command = remote_shell_branch_list_command(key.cwd());
-        self.runtime.spawn(async move {
+        let job = self.runtime.spawn(async move {
             let outcome = match handle
                 .run_command_capture(
                     &command,
@@ -587,8 +586,14 @@ impl TerminalTools {
                 )
                 .await
             {
-                Ok(output) => parse_shell_branch_list_output(&output.stdout),
-                Err(_) => GitBranchListOutcome::Error(oxideterm_environment::GitProbeError::new(
+                Ok(output)
+                    if !output.truncated
+                        && output.exit_code == Some(0)
+                        && output.stdout.ends_with('\0') =>
+                {
+                    parse_shell_branch_list_output(&output.stdout)
+                }
+                _ => GitBranchListOutcome::Error(oxideterm_environment::GitProbeError::new(
                     "ssh git branch list failed",
                 )),
             };
@@ -598,6 +603,7 @@ impl TerminalTools {
                 outcome,
             });
         });
+        self.git_panel.branch_job = Some(PanelJob(job.abort_handle()));
     }
 
     fn apply_git_branch_list_result(
@@ -613,35 +619,43 @@ impl TerminalTools {
             return false;
         }
 
+        self.git_panel.branch_job = None;
         self.git_panel.loading = false;
         match outcome {
             GitBranchListOutcome::Ready(branches) => {
                 self.git_panel.error = None;
-                self.git_panel.highlighted_branch = branches
+                self.git_panel.worktrees = branches
                     .iter()
-                    .find(|branch| branch.current())
-                    .or_else(|| branches.first())
-                    .map(|branch| branch.name().to_string());
-                self.git_panel.branches = branches;
+                    .filter(|b| b.worktree_path().is_some())
+                    .count();
+                self.git_panel.names = branches.iter().map(|b| b.name().to_owned()).collect();
+                self.git_panel.branches = branches
+                    .into_iter()
+                    .map(|b| {
+                        let name = b.name().to_ascii_lowercase();
+                        (Arc::new(b), name)
+                    })
+                    .collect();
+                self.git_panel.filter(true);
             }
             GitBranchListOutcome::NotRepository => {
                 self.git_panel.branches.clear();
-                self.git_panel.highlighted_branch = None;
+                self.git_panel.highlighted = None;
                 self.git_panel.error = Some(TerminalGitBranchError::NotRepository);
             }
             GitBranchListOutcome::GitUnavailable => {
                 self.git_panel.branches.clear();
-                self.git_panel.highlighted_branch = None;
+                self.git_panel.highlighted = None;
                 self.git_panel.error = Some(TerminalGitBranchError::GitUnavailable);
             }
             GitBranchListOutcome::CwdUnavailable => {
                 self.git_panel.branches.clear();
-                self.git_panel.highlighted_branch = None;
+                self.git_panel.highlighted = None;
                 self.git_panel.error = Some(TerminalGitBranchError::CwdUnavailable);
             }
             GitBranchListOutcome::Error(error) => {
                 self.git_panel.branches.clear();
-                self.git_panel.highlighted_branch = None;
+                self.git_panel.highlighted = None;
                 self.git_panel.error =
                     Some(TerminalGitBranchError::Message(error.message().to_string()));
             }
@@ -658,6 +672,7 @@ impl TerminalTools {
             return false;
         }
 
+        self.git_panel.ai_job = None;
         self.git_panel.ai_commit_loading = false;
         match outcome {
             TerminalGitAiCommitMessageOutcome::Ready(message) => {
@@ -669,6 +684,9 @@ impl TerminalTools {
                 // persisted or sent back to a model after this boundary.
                 self.git_panel.commit_message = subject;
                 self.git_panel.ai_commit_error = None;
+            }
+            TerminalGitAiCommitMessageOutcome::InvalidMessage => {
+                self.git_panel.ai_commit_error = Some(TerminalGitAiCommitError::InvalidMessage);
             }
             TerminalGitAiCommitMessageOutcome::EmptyStagedDiff => {
                 self.git_panel.ai_commit_error = Some(TerminalGitAiCommitError::NoStagedChanges);
@@ -688,17 +706,33 @@ impl TerminalTools {
         }
         true
     }
+}
 
-    fn ensure_git_branch_highlight(&mut self) {
-        let visible = self.visible_git_branches();
-        if visible
-            .iter()
-            .any(|branch| Some(branch.name()) == self.git_panel.highlighted_branch.as_deref())
-        {
-            return;
-        }
-        self.git_panel.highlighted_branch = visible.first().map(|branch| branch.name().to_string());
-    }
+#[cfg(test)]
+#[gpui::test]
+fn edited_subject_survives_late_generation_and_changes_open_without_listing_branches(
+    cx: &mut gpui::TestAppContext,
+) {
+    let tools = crate::model::tests::new_terminal_entity(cx);
+    tools.update(cx, |model, cx| {
+        let key = GitProbeKey::new(GitProbeScope::ssh_node("offline"), "/work").unwrap();
+        model.open_git_panel(key, TerminalGitPanelSection::Changes, cx);
+        assert_eq!(model.git_panel_error(), None);
+        let generation = model.git_panel.next_ai_commit_generation();
+        model.git_panel.ai_commit_loading = true;
+        model.replace_git_commit_message(None, "my draft");
+        model.apply_git_ai_commit_message_result(
+            generation,
+            TerminalGitAiCommitMessageOutcome::Ready("stale".into()),
+        );
+        assert_eq!(model.git_commit_message(), "my draft");
+        assert!(!model.git_ai_commit_loading());
+        model.set_git_panel_active_section(TerminalGitPanelSection::Branches, cx);
+        assert_eq!(
+            model.git_panel_error(),
+            Some(&TerminalGitBranchError::NodeUnavailable)
+        );
+    });
 }
 
 pub(super) fn terminal_git_now_ms() -> u64 {

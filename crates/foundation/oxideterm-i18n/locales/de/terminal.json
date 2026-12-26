@@ -554,6 +554,8 @@
       "group_staged": "Gestaged",
       "group_modified": "Nicht gestaged",
       "group_untracked": "Unversioniert",
+      "loading_status": "Git-Status wird geprüft…",
+      "status_failed": "Der Git-Status konnte nicht vollständig gelesen werden.",
       "clean_title": "Arbeitsbaum sauber",
       "clean_description": "Dieses Repository hat keine lokalen Änderungen.",
       "path_action_stage": "Stagen",
