@@ -297,13 +297,14 @@ impl HostToolsEntity {
         let id = host.connection_id.as_str();
         let metrics = self.profiler_current(id).and_then(|(metrics, _)| metrics);
         let loading = metrics.is_none();
-        let services = metrics.map(|m| m.services).unwrap_or_default();
-        let rows = visible_service_rows(&services.services, "");
-        self.sync_host_service_list_state(&rows, id);
+        let services = Arc::new(metrics.map(|m| m.services).unwrap_or_default());
+        let rows = visible_service_indices(&services.services, "");
+        self.sync_host_service_list_state(&rows, &services.services, id);
         self.render_host_service_list(
+            Some(Arc::clone(&services)),
             rows,
             loading,
-            services.status,
+            services.status.clone(),
             id,
             RowActions::Inspect,
             render.sidebar_width,
@@ -326,8 +327,7 @@ impl HostToolsEntity {
         selectable_text: &HostToolsText,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let connections = self.monitor_connections();
-        if connections.is_empty() {
+        if !self.has_monitor_connections() {
             return host_tools_center_state(
                 "lucide/wifi-off.svg",
                 tokens.ui.text_muted,
@@ -345,14 +345,18 @@ impl HostToolsEntity {
         let rows = snapshot
             .as_ref()
             .map(|snapshot| {
-                visible_service_rows(&snapshot.services, &self.ui.host_service_search_query)
+                visible_service_indices(&snapshot.services, &self.ui.host_service_search_query)
             })
             .unwrap_or_default();
         let service_status = snapshot
             .as_ref()
             .map(|snapshot| snapshot.status.clone())
             .unwrap_or_default();
-        self.sync_host_service_list_state(&rows, selected_id);
+        self.sync_host_service_list_state(
+            &rows,
+            snapshot.as_ref().map_or(&[], |s| s.services.as_slice()),
+            selected_id,
+        );
         let snapshot_in_flight = self.service_snapshot_in_flight();
 
         div()
@@ -386,6 +390,7 @@ impl HostToolsEntity {
                     )),
             )
             .child(self.render_host_service_list(
+                snapshot,
                 rows,
                 snapshot_in_flight,
                 service_status,
@@ -492,7 +497,8 @@ impl HostToolsEntity {
     #[allow(clippy::too_many_arguments)]
     fn render_host_service_list(
         &self,
-        rows: Vec<ResourceService>,
+        snapshot: Option<Arc<ResourceServiceSnapshot>>,
+        rows: Vec<usize>,
         loading: bool,
         status: ResourceServiceStatus,
         selected_id: &str,
@@ -545,7 +551,6 @@ impl HostToolsEntity {
             );
         }
 
-        let rows = Arc::new(rows);
         let selected_id = Arc::new(selected_id.to_string());
         let state = self.ui.host_service_list_state.clone();
         let spec = TauriVirtualListSpec::new(px(HOST_SERVICE_LIST_ESTIMATED_ROW_HEIGHT), 8);
@@ -579,7 +584,8 @@ impl HostToolsEntity {
                             host_tools.update(cx, |host_tools, cx| {
                                 host_tools.render_host_service_row(
                                     selected_id.as_str(),
-                                    rows.get(index).cloned(),
+                                    rows.get(index)
+                                        .and_then(|&i| snapshot.as_ref()?.services.get(i)),
                                     actions,
                                     show_context_columns,
                                     &row_tokens,
@@ -654,7 +660,7 @@ impl HostToolsEntity {
     fn render_host_service_row(
         &self,
         connection_id: &str,
-        service: Option<ResourceService>,
+        service: Option<&ResourceService>,
         actions: RowActions,
         show_context_columns: bool,
         tokens: &ThemeTokens,
@@ -786,7 +792,7 @@ impl HostToolsEntity {
                     .when_some(actions.terminal_access(), |row, terminal_available| {
                         row.child(self.render_host_service_inline_actions(
                             connection_id,
-                            &service,
+                            service,
                             terminal_available,
                             tokens,
                             i18n,
@@ -796,7 +802,7 @@ impl HostToolsEntity {
             )
             .when(expanded, |row| {
                 row.child(Self::render_host_service_detail(
-                    &service,
+                    service,
                     tokens,
                     i18n,
                     mono_font_family,
@@ -805,7 +811,7 @@ impl HostToolsEntity {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener({
-                    let id = service.id;
+                    let id = service.id.clone();
                     move |host_tools, _event, _window, cx| {
                         let expanded_id = &mut host_tools.ui.host_service_expanded_id;
                         if expanded_id.as_deref() == Some(id.as_str()) {
@@ -1143,8 +1149,16 @@ impl HostToolsEntity {
             .into_any_element()
     }
 
-    fn sync_host_service_list_state(&self, rows: &[ResourceService], selected_id: &str) {
-        let signatures = rows.iter().map(service_row_signature).collect::<Vec<_>>();
+    fn sync_host_service_list_state(
+        &self,
+        rows: &[usize],
+        services: &[ResourceService],
+        selected_id: &str,
+    ) {
+        let signatures = rows
+            .iter()
+            .map(|&i| service_row_signature(&services[i]))
+            .collect::<Vec<_>>();
         let identity = format!(
             "host-services:{selected_id}:{}:{}",
             self.ui.host_service_search_query,

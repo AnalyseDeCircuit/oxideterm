@@ -16,8 +16,7 @@ impl HostToolsEntity {
         selectable_text: &HostToolsText,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let connections = self.monitor_connections();
-        if connections.is_empty() {
+        if !self.has_monitor_connections() {
             return host_tools_center_state(
                 "lucide/archive.svg",
                 tokens.ui.text_muted,

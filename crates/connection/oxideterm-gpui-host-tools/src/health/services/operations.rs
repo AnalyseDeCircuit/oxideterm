@@ -93,7 +93,7 @@ impl HostToolsEntity {
     pub(in crate::health) fn service_snapshot_for(
         &self,
         connection_id: &str,
-    ) -> Option<ResourceServiceSnapshot> {
+    ) -> Option<Arc<ResourceServiceSnapshot>> {
         (self.host_services.snapshot_connection_id.as_deref() == Some(connection_id))
             .then(|| self.host_services.snapshot.clone())
             .flatten()
@@ -200,12 +200,12 @@ impl HostToolsEntity {
             self.failure_expanded = false;
             self.host_services.snapshot_running = None;
             self.host_services.snapshot_connection_id = Some(request.connection_id);
-            self.host_services.snapshot = Some(ResourceServiceSnapshot {
+            self.host_services.snapshot = Some(Arc::new(ResourceServiceSnapshot {
                 status: ResourceServiceStatus::Error {
                     message: request.connection_fallback,
                 },
                 services: Vec::new(),
-            });
+            }));
         }
         cx.notify();
     }
@@ -251,7 +251,7 @@ impl HostToolsEntity {
             },
         };
         self.host_services.snapshot_connection_id = Some(delivery.request.connection_id);
-        self.host_services.snapshot = Some(snapshot);
+        self.host_services.snapshot = Some(Arc::new(snapshot));
         let pending = self.host_services.snapshot_pending.take();
         if let Some(pending) = pending {
             self.start_service_snapshot(pending.request, pending.runtime, cx);

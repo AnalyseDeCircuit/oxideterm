@@ -144,29 +144,15 @@ impl ConnectionCanvasView {
         };
         self.layout = Some(layout.clone());
 
-        let mut attention_connections: Vec<_> = topology
-            .pool_entries
-            .iter()
-            .filter(|entry| {
-                matches!(
-                    entry.summary.state,
-                    ConnectionPoolEntryState::Reconnecting
-                        | ConnectionPoolEntryState::LinkDown
-                        | ConnectionPoolEntryState::Error(_)
-                )
-            })
-            .collect();
-        attention_connections.sort_by_key(|entry| {
-            let summary = &entry.summary;
-            (
-                match summary.state {
-                    ConnectionPoolEntryState::LinkDown | ConnectionPoolEntryState::Error(_) => 0,
-                    ConnectionPoolEntryState::Reconnecting => 1,
-                    _ => 2,
-                },
-                summary.host.clone(),
-                summary.port,
-            )
+        let mut attention_connections: Vec<_> = topology.pool_entries.iter().collect();
+        attention_connections.sort_by(|left, right| {
+            let priority = |state: &ConnectionPoolEntryState| {
+                usize::from(matches!(state, ConnectionPoolEntryState::Reconnecting))
+            };
+            priority(&left.summary.state)
+                .cmp(&priority(&right.summary.state))
+                .then_with(|| left.summary.host.cmp(&right.summary.host))
+                .then_with(|| left.summary.port.cmp(&right.summary.port))
         });
 
         let labels = CanvasLabels::from_i18n(&frame.i18n, self.workspace_preview);

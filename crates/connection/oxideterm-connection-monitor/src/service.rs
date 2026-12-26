@@ -303,14 +303,22 @@ pub fn parse_service_snapshot(output: &str) -> ResourceServiceSnapshot {
 }
 
 pub fn visible_service_rows(services: &[ResourceService], query: &str) -> Vec<ResourceService> {
+    visible_service_indices(services, query)
+        .into_iter()
+        .map(|i| services[i].clone())
+        .collect()
+}
+
+pub fn visible_service_indices(services: &[ResourceService], query: &str) -> Vec<usize> {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
-        return services.to_vec();
+        return (0..services.len()).collect();
     }
     services
         .iter()
-        .filter(|service| service_matches_query(service, &query))
-        .cloned()
+        .enumerate()
+        .filter(|(_, service)| service_matches_query(service, &query))
+        .map(|(i, _)| i)
         .collect()
 }
 

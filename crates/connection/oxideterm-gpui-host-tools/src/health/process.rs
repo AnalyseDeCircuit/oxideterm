@@ -2,6 +2,18 @@
 
 use super::*;
 
+// The list cache holds only indices. It must not keep command lines alive
+// after a profiler has retired or a pane has switched connections.
+pub(crate) struct ProcessView {
+    source: std::sync::Weak<Vec<ResourceTopProcess>>,
+    query: String,
+    filter: ProcessFilter,
+    sort: ProcessSort,
+    descending: bool,
+    indices: Arc<Vec<usize>>,
+    signatures: Vec<u64>,
+}
+
 impl HostToolsEntity {
     pub fn render_host_processes_panel(
         &self,
@@ -14,8 +26,7 @@ impl HostToolsEntity {
         selectable_text: &HostToolsText,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let connections = self.monitor_connections();
-        if connections.is_empty() {
+        if !self.has_monitor_connections() {
             return host_tools_center_state(
                 "lucide/wifi-off.svg",
                 tokens.ui.text_muted,
@@ -29,12 +40,8 @@ impl HostToolsEntity {
             return div().into_any_element();
         };
         let selected_id = selected_connection_id.as_str();
-        let current = self.profiler_current(selected_id);
-        let metrics = current.as_ref().and_then(|(metrics, _)| metrics.as_ref());
-        let rows = metrics
-            .map(|metrics| self.visible_host_process_rows(&metrics.top_processes))
-            .unwrap_or_default();
-        self.sync_host_process_list_state(&rows, selected_id);
+        let processes = self.process_snapshot(selected_id);
+        let rows = self.visible_host_process_rows(processes.as_ref(), selected_id);
         let failure = self.profiler_failure(selected_id).map(|failure| {
             use oxideterm_connection_monitor::ProfilerFailure;
             match failure {
@@ -89,7 +96,7 @@ impl HostToolsEntity {
             )
             .child(self.render_host_process_list(
                 rows,
-                metrics.is_some(),
+                processes,
                 failure,
                 selected_id,
                 renice_ime,
@@ -336,19 +343,51 @@ impl HostToolsEntity {
 
     fn visible_host_process_rows(
         &self,
-        processes: &[ResourceTopProcess],
-    ) -> Vec<ResourceTopProcess> {
-        visible_process_rows(
-            processes,
-            &self.ui.host_process_search_query,
-            self.ui.host_process_filter,
-            self.ui.host_process_sort,
-            self.ui.host_process_sort_descending,
-        )
+        processes: Option<&Arc<Vec<ResourceTopProcess>>>,
+        selected_id: &str,
+    ) -> Arc<Vec<usize>> {
+        let Some(processes) = processes else {
+            self.process_view.borrow_mut().take();
+            self.sync_host_process_list_state(&[], selected_id);
+            return Arc::default();
+        };
+        let query = self.ui.host_process_search_query.trim();
+        let filter = self.ui.host_process_filter;
+        let sort = self.ui.host_process_sort;
+        let descending = self.ui.host_process_sort_descending;
+        let mut cache = self.process_view.borrow_mut();
+        let source = Arc::downgrade(processes);
+        if let Some(previous) = cache.as_ref()
+            && previous.source.ptr_eq(&source)
+            && previous.query == query
+            && previous.filter == filter
+            && previous.sort == sort
+            && previous.descending == descending
+        {
+            self.sync_host_process_list_state(&previous.signatures, selected_id);
+            return previous.indices.clone();
+        }
+        let indices = Arc::new(visible_process_indices(
+            processes, query, filter, sort, descending,
+        ));
+        let signatures = indices
+            .iter()
+            .map(|&i| process_row_signature(&processes[i]))
+            .collect::<Vec<_>>();
+        self.sync_host_process_list_state(&signatures, selected_id);
+        *cache = Some(ProcessView {
+            source,
+            query: query.to_owned(),
+            filter,
+            sort,
+            descending,
+            indices: indices.clone(),
+            signatures,
+        });
+        indices
     }
 
-    fn sync_host_process_list_state(&self, rows: &[ResourceTopProcess], selected_id: &str) {
-        let signatures = rows.iter().map(process_row_signature).collect::<Vec<_>>();
+    fn sync_host_process_list_state(&self, signatures: &[u64], selected_id: &str) {
         let identity = format!(
             "host-processes:{selected_id}:{}:{}:{}:{}:{}",
             self.ui.host_process_search_query,
@@ -364,7 +403,7 @@ impl HostToolsEntity {
             &self.ui.host_process_list_state,
             &mut self.ui.host_process_list_cache.borrow_mut(),
             &identity,
-            &signatures,
+            signatures,
             TauriVirtualListSpec::new(px(HOST_PROCESS_LIST_ESTIMATED_ROW_HEIGHT), 8),
         );
     }
@@ -372,8 +411,8 @@ impl HostToolsEntity {
     #[allow(clippy::too_many_arguments)]
     fn render_host_process_list(
         &self,
-        rows: Vec<ResourceTopProcess>,
-        has_metrics: bool,
+        rows: Arc<Vec<usize>>,
+        processes: Option<Arc<Vec<ResourceTopProcess>>>,
         failure: Option<String>,
         selected_id: &str,
         renice_ime: HostToolsPlainTextImeFrame,
@@ -395,7 +434,7 @@ impl HostToolsEntity {
                     cx,
                 );
             }
-            let key = if !has_metrics {
+            let key = if processes.is_none() {
                 "sidebar.host_processes.sampling"
             } else if self.ui.host_process_search_query.trim().is_empty()
                 && self.ui.host_process_filter == ProcessFilter::All
@@ -413,7 +452,6 @@ impl HostToolsEntity {
             );
         }
 
-        let rows = Arc::new(rows);
         let selected_id = Arc::new(selected_id.to_string());
         let state = self.ui.host_process_list_state.clone();
         let spec = TauriVirtualListSpec::new(px(HOST_PROCESS_LIST_ESTIMATED_ROW_HEIGHT), 8);
@@ -450,7 +488,7 @@ impl HostToolsEntity {
                             host_tools.update(cx, |host_tools, cx| {
                                 host_tools.render_host_process_row(
                                     selected_id.as_str(),
-                                    rows.get(index).cloned(),
+                                    rows.get(index).and_then(|&i| processes.as_ref()?.get(i)),
                                     separate_user_column,
                                     &renice_ime,
                                     &row_tokens,
@@ -482,7 +520,7 @@ impl HostToolsEntity {
             .gap_2()
             .border_b_1()
             .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
-            .bg(rgb(theme.bg))
+            .bg(oxideterm_gpui_ui::control_soft_fill_color(tokens))
             .text_size(px(tokens.metrics.ui_text_2xs))
             .text_color(rgb(theme.text_muted))
             .child(
@@ -534,7 +572,7 @@ impl HostToolsEntity {
     fn render_host_process_row(
         &self,
         connection_id: &str,
-        process: Option<ResourceTopProcess>,
+        process: Option<&ResourceTopProcess>,
         separate_user_column: bool,
         renice_ime: &HostToolsPlainTextImeFrame,
         tokens: &ThemeTokens,
@@ -563,11 +601,11 @@ impl HostToolsEntity {
         let cpu_color = threshold_color(process.cpu_percent, tokens);
         let memory_color = threshold_color(Some(process.memory_percent), tokens);
         let inline_actions =
-            self.render_host_process_inline_actions(connection_id, &process, tokens, i18n, cx);
+            self.render_host_process_inline_actions(connection_id, process, tokens, i18n, cx);
         let detail = self.process_is_expanded(&process.pid).then(|| {
             self.render_host_process_detail(
                 connection_id,
-                &process,
+                process,
                 self.render_host_process_renice_input(renice_ime, tokens, i18n, cx),
                 tokens,
                 i18n,
@@ -610,7 +648,7 @@ impl HostToolsEntity {
                             .text_size(px(tokens.metrics.ui_text_xs))
                             .text_color(rgb(theme.text))
                             .font_family(mono_font_family.clone())
-                            .child(host_process_short_name(&process)),
+                            .child(host_process_short_name(process)),
                     )
                     .when(separate_user_column, |main| {
                         main.child(
@@ -721,7 +759,7 @@ impl HostToolsEntity {
             &self.ui.host_process_search_query,
             i18n.t("sidebar.host_processes.search_placeholder"),
             None,
-            px(34.0),
+            px(tokens.metrics.ui_control_height),
             tokens,
             cx,
         )

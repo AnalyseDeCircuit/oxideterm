@@ -3,32 +3,40 @@ use super::*;
 impl HostToolsEntity {
     pub(super) fn sync_host_tmux_list_state(
         &self,
-        rows: &[ResourceTmuxSession],
+        rows: &[TmuxRow],
         snapshot: Option<&ResourceTmuxSnapshot>,
         selected_id: &str,
     ) {
         let ui = &self.ui;
         let signatures = rows
             .iter()
-            .map(|session| {
+            .filter_map(|row| {
+                let snapshot = snapshot?;
+                let session = snapshot.sessions.get(row.index)?;
                 let expanded =
                     ui.host_tmux_expanded_session_id.as_deref() == Some(session.id.as_str());
                 let child_count = if expanded {
                     let window_count = snapshot
-                        .map(|snapshot| snapshot.windows_for_session(&session.id).len())
-                        .unwrap_or_default();
+                        .windows
+                        .iter()
+                        .filter(|w| w.session_id == session.id)
+                        .count();
                     let pane_count = ui
                         .host_tmux_expanded_window_id
                         .as_deref()
-                        .and_then(|window_id| {
-                            snapshot.map(|snapshot| snapshot.panes_for_window(window_id).len())
+                        .map(|window_id| {
+                            snapshot
+                                .panes
+                                .iter()
+                                .filter(|p| p.window_id == window_id)
+                                .count()
                         })
                         .unwrap_or_default();
                     window_count + pane_count
                 } else {
                     0
                 };
-                tmux_session_row_signature(session, expanded, child_count)
+                Some(tmux_session_row_signature(session, expanded, child_count))
             })
             .collect::<Vec<_>>();
         let identity = format!(
@@ -155,7 +163,7 @@ impl HostToolsEntity {
     pub(in crate::health) fn tmux_snapshot_for(
         &self,
         connection_id: &str,
-    ) -> Option<ResourceTmuxSnapshot> {
+    ) -> Option<Arc<ResourceTmuxSnapshot>> {
         (self.host_tmux.snapshot_connection_id.as_deref() == Some(connection_id))
             .then(|| self.host_tmux.snapshot.clone())
             .flatten()
@@ -274,7 +282,7 @@ impl HostToolsEntity {
                 if request.feedback.should_toast() {
                     cx.emit(HostToolsEvent::ShowNotice(
                         HostToolsNotice::TmuxSnapshotLoaded {
-                            count: visible_tmux_session_rows(&snapshot, &request.search_query)
+                            count: visible_tmux_session_indices(&snapshot, &request.search_query)
                                 .len(),
                         },
                     ));
@@ -292,7 +300,7 @@ impl HostToolsEntity {
             ResourceTmuxStatus::Unknown => {}
         }
         self.host_tmux.snapshot_connection_id = Some(request.connection_id);
-        self.host_tmux.snapshot = Some(snapshot);
+        self.host_tmux.snapshot = Some(Arc::new(snapshot));
         cx.notify();
     }
 

@@ -88,6 +88,20 @@ pub fn host_tools_center_state(
     selectable_text: &HostToolsText,
     cx: &mut App,
 ) -> AnyElement {
+    host_tools_center_message(icon, color, label, selectable_text, cx)
+        .size_full()
+        .flex_1()
+        .into_any_element()
+}
+
+// Inside a scrollable diagnostic the message must leave room for its sibling actions.
+pub(crate) fn host_tools_center_message(
+    icon: &'static str,
+    color: u32,
+    label: String,
+    selectable_text: &HostToolsText,
+    cx: &mut App,
+) -> gpui::Div {
     let label_key = label.clone();
     div()
         .p_4()
@@ -110,7 +124,6 @@ pub fn host_tools_center_state(
             color,
             cx,
         )))
-        .into_any_element()
 }
 
 fn has_connection_endpoint(connection: &MonitorConnectionOption) -> bool {
@@ -156,31 +169,68 @@ pub(crate) fn monitor_connection_label(connection: &MonitorConnectionOption) -> 
         .unwrap_or_default()
 }
 
+// None marks a label shared by distinct connections. Repeated references
+// to a single connection must not force a more verbose display name.
+pub(crate) struct ConnectionLabelIndex<'a> {
+    owners: HashMap<(&'a str, Option<&'a str>), Option<&'a str>>,
+}
+
+impl<'a> ConnectionLabelIndex<'a> {
+    pub(crate) fn new(connections: &'a [MonitorConnectionOption]) -> Self {
+        let mut owners = HashMap::new();
+        for row in connections {
+            let Some(label) = row.label.as_deref() else {
+                continue;
+            };
+            let id = row.connection_id.as_str();
+            for host in [None, Some(row.host.as_str())] {
+                let owner = owners.entry((label, host)).or_insert(Some(id));
+                if *owner != Some(id) {
+                    *owner = None;
+                }
+            }
+        }
+        Self { owners }
+    }
+
+    pub(crate) fn display(&self, row: &MonitorConnectionOption) -> String {
+        connection_label_with_conflicts(row, |label, host| {
+            self.owners
+                .get(&(label, host))
+                .is_some_and(|id| *id != Some(row.connection_id.as_str()))
+        })
+    }
+}
+
 pub(crate) fn monitor_connection_display_label(
     connection: &MonitorConnectionOption,
     connections: &[MonitorConnectionOption],
 ) -> String {
+    // The closed selector needs a single label, not a full menu index.
+    connection_label_with_conflicts(connection, |label, host| {
+        connections.iter().any(|other| {
+            other.connection_id != connection.connection_id
+                && other.label.as_deref() == Some(label)
+                && host.is_none_or(|host| other.host == host)
+        })
+    })
+}
+
+fn connection_label_with_conflicts(
+    connection: &MonitorConnectionOption,
+    conflict: impl Fn(&str, Option<&str>) -> bool,
+) -> String {
     let label = monitor_connection_label(connection);
-    if connection.label.is_none() || !has_connection_endpoint(connection) {
+    if connection.label.is_none() || !has_connection_endpoint(connection) || !conflict(&label, None)
+    {
         return label;
     }
-    let mut duplicate = false;
-    for other in connections {
-        if other.connection_id != connection.connection_id && other.label.as_deref() == Some(&label)
-        {
-            duplicate = true;
-            if other.host == connection.host
-                && let Some(endpoint) = monitor_connection_endpoint(connection)
-            {
-                return format!("{label} ({endpoint})");
-            }
-        }
+    if conflict(&label, Some(&connection.host))
+        && let Some(endpoint) = monitor_connection_endpoint(connection)
+    {
+        return format!("{label} ({endpoint})");
     }
-    if duplicate {
-        format!("{label} ({})", connection.host)
-    } else {
-        label
-    }
+    format!("{label} ({})", connection.host)
 }
 
 pub(crate) fn host_process_table_uses_separate_user_column(sidebar_width: f32) -> bool {

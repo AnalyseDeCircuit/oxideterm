@@ -437,7 +437,7 @@ pub struct HostServiceLogsDialog {
 
 pub struct HostServicesState {
     pub snapshot_connection_id: Option<String>,
-    pub snapshot: Option<oxideterm_connection_monitor::ResourceServiceSnapshot>,
+    pub snapshot: Option<Arc<oxideterm_connection_monitor::ResourceServiceSnapshot>>,
     pub snapshot_running: Option<HostServiceSnapshotRequest>,
     pub snapshot_pending: Option<HostServiceSnapshotPending>,
     pub snapshot_in_flight: bool,
@@ -759,6 +759,12 @@ pub struct HostRedisSetValueDelivery {
     pub result: Result<HostSecretCommandOutput, HostCaptureFailure>,
 }
 
+#[derive(Default)]
+pub(crate) struct RedisTreeCache {
+    pub query: String,
+    pub trees: HashMap<u32, (usize, Vec<ResourceRedisKeyNode>)>,
+}
+
 pub struct HostRedisState {
     pub snapshot_connection_id: Option<String>,
     pub snapshot: Option<oxideterm_connection_monitor::ResourceRedisSnapshot>,
@@ -771,6 +777,7 @@ pub struct HostRedisState {
     /// for the endpoint it came from; anything else is a stale projection.
     pub keys_cache_endpoint: Option<oxideterm_connection_monitor::ResourceRedisEndpoint>,
     pub keys: Option<oxideterm_connection_monitor::ResourceRedisKeys>,
+    pub(crate) key_trees: RefCell<RedisTreeCache>,
     pub keys_running: Option<HostRedisKeysRequest>,
     pub keys_pending: Option<HostRedisKeysPending>,
     pub keys_in_flight: bool,
@@ -813,6 +820,7 @@ impl HostRedisState {
             keys_endpoint: None,
             keys_cache_endpoint: None,
             keys: None,
+            key_trees: RefCell::default(),
             keys_running: None,
             keys_pending: None,
             keys_in_flight: false,
@@ -1242,7 +1250,7 @@ pub struct HostLogsState {
     pub expanded_index: Option<usize>,
     pub preset: LogPreset,
     pub snapshot_connection_id: Option<String>,
-    pub snapshot: Option<ResourceLogSnapshot>,
+    pub snapshot: Option<Arc<ResourceLogSnapshot>>,
     pub running: Option<HostLogSnapshotRequest>,
     pub snapshot_in_flight: bool,
     pub list_state: ListState,
@@ -1661,7 +1669,7 @@ impl HostToolsTextInput {
 pub struct HostTmuxState {
     pub(crate) mux: super::multiplexer::MuxPanel,
     pub snapshot_connection_id: Option<String>,
-    pub snapshot: Option<ResourceTmuxSnapshot>,
+    pub snapshot: Option<Arc<ResourceTmuxSnapshot>>,
     pub snapshot_running: Option<HostTmuxSnapshotRequest>,
     pub snapshot_in_flight: bool,
     pub last_error: Option<String>,
@@ -1877,6 +1885,10 @@ impl HostToolsVisibility {
         }
     }
 
+    pub(crate) fn canvas_is_visible(self) -> bool {
+        self.is_visible() && self != Self::VisibleSidebar
+    }
+
     pub fn sidebar_is_visible(self) -> bool {
         matches!(
             self,
@@ -1992,7 +2004,7 @@ pub struct HostGpuViewState {
     #[cfg(not(target_family = "wasm"))]
     pub sampling_task: Option<GpuSamplingTask>,
     pub snapshot_connection_id: Option<String>,
-    pub snapshot: Option<GpuSnapshot>,
+    pub snapshot: Option<Arc<GpuSnapshot>>,
     pub expanded_uuid: Option<String>,
     pub list_state: ListState,
     pub list_cache: RefCell<VirtualListSignatureCache>,

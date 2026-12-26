@@ -88,11 +88,11 @@ impl DesktopHost {
 
     pub(super) fn monitor_connections(
         &self,
-        summaries: &[ConnectionPoolEntrySummary],
+        summaries: Option<&[ConnectionPoolEntrySummary]>,
         messages: Option<&HostToolsMessages>,
         connection_labels: &HashMap<String, String>,
     ) -> Vec<MonitorConnectionOption> {
-        let mut connections = if !summaries.is_empty() {
+        let mut connections = if let Some(summaries) = summaries {
             let mut connections = summaries
                 .iter()
                 .filter(|summary| summary.is_displayed_in_pool())
@@ -103,14 +103,12 @@ impl DesktopHost {
         } else {
             let mut connections = self
                 .registry
-                .list()
-                .into_iter()
-                .map(MonitorConnectionOption::from_connection_info)
+                .list_connection_summaries()
+                .iter()
+                .map(MonitorConnectionOption::from_pool_summary)
                 .collect::<Vec<_>>();
             apply_connection_labels(&mut connections, connection_labels);
-            connections.sort_by(|left, right| {
-                monitor_connection_label(left).cmp(&monitor_connection_label(right))
-            });
+            connections.sort_by_cached_key(monitor_connection_label);
             connections
         };
         connections.retain(|item| self.connection_allows_host_tools(&item.connection_id));

@@ -76,13 +76,31 @@ pub fn visible_process_rows(
     sort: ProcessSort,
     descending: bool,
 ) -> Vec<ResourceTopProcess> {
-    let mut rows = processes
+    visible_process_indices(processes, query, filter, sort, descending)
+        .into_iter()
+        .map(|i| processes[i].clone())
+        .collect()
+}
+
+pub fn visible_process_indices(
+    processes: &[ResourceTopProcess],
+    query: &str,
+    filter: ProcessFilter,
+    sort: ProcessSort,
+    descending: bool,
+) -> Vec<usize> {
+    let query = query.trim().to_lowercase();
+    let mut rows: Vec<_> = processes
         .iter()
-        .filter(|process| process_matches_filter(process, filter))
-        .filter(|process| process_matches_query(process, query))
-        .cloned()
-        .collect::<Vec<_>>();
-    sort_process_rows(&mut rows, sort, descending);
+        .enumerate()
+        .filter(|(_, process)| {
+            process_matches_filter(process, filter) && matches_normalized(process, &query)
+        })
+        .map(|(index, _)| index)
+        .collect();
+    sort_rows(&mut rows, sort, descending, processes, |&i, source| {
+        &source[i]
+    });
     rows
 }
 
@@ -166,54 +184,71 @@ pub fn process_matches_filter(process: &ResourceTopProcess, filter: ProcessFilte
 
 /// Checks the user query against PID, user, short command, and full command.
 pub fn process_matches_query(process: &ResourceTopProcess, query: &str) -> bool {
-    let query = query.trim().to_lowercase();
+    matches_normalized(process, &query.trim().to_lowercase())
+}
+
+fn matches_normalized(process: &ResourceTopProcess, query: &str) -> bool {
     if query.is_empty() {
         return true;
     }
-    process.pid.to_lowercase().contains(&query)
+    process.pid.to_lowercase().contains(query)
         || process
             .user
             .as_deref()
-            .is_some_and(|user| user.to_lowercase().contains(&query))
-        || process.command.to_lowercase().contains(&query)
+            .is_some_and(|user| user.to_lowercase().contains(query))
+        || process.command.to_lowercase().contains(query)
         || process
             .full_command
             .as_deref()
-            .is_some_and(|command| command.to_lowercase().contains(&query))
+            .is_some_and(|command| command.to_lowercase().contains(query))
 }
 
 /// Orders process rows using monitor-owned semantics instead of app-local table helpers.
 pub fn sort_process_rows(rows: &mut [ResourceTopProcess], sort: ProcessSort, descending: bool) {
-    rows.sort_by(|left, right| {
-        // Missing or non-finite samples stay last in either direction.
-        let sample = match sort {
-            ProcessSort::Cpu => Some((left.cpu_percent, right.cpu_percent)),
-            ProcessSort::Memory => Some((Some(left.memory_percent), Some(right.memory_percent))),
-            _ => None,
-        };
-        if let Some((left, right)) = sample {
-            return compare_process_samples(left, right, descending);
-        }
-        let ordering = match sort {
-            ProcessSort::Cpu | ProcessSort::Memory => unreachable!(),
-            ProcessSort::Pid => {
-                process_pid_sort_value(&left.pid).cmp(&process_pid_sort_value(&right.pid))
+    sort_rows(rows, sort, descending, &[], |row, _| row);
+}
+
+fn sort_rows<T>(
+    rows: &mut [T],
+    sort: ProcessSort,
+    descending: bool,
+    source: &[ResourceTopProcess],
+    process: impl for<'a> Fn(&'a T, &'a [ResourceTopProcess]) -> &'a ResourceTopProcess,
+) {
+    // Reverse the key, not the sorted slice, so ties retain the sampler's order.
+    if matches!(sort, ProcessSort::Command | ProcessSort::User) {
+        let key = |row: &T| {
+            let p = process(row, source);
+            if sort == ProcessSort::Command {
+                p.command.to_lowercase()
+            } else {
+                p.user.as_deref().unwrap_or("").to_lowercase()
             }
-            ProcessSort::Command => left
-                .command
-                .to_lowercase()
-                .cmp(&right.command.to_lowercase()),
-            ProcessSort::User => left
-                .user
-                .as_deref()
-                .unwrap_or("")
-                .to_lowercase()
-                .cmp(&right.user.as_deref().unwrap_or("").to_lowercase()),
         };
         if descending {
-            ordering.reverse()
+            rows.sort_by_cached_key(|row| std::cmp::Reverse(key(row)));
         } else {
-            ordering
+            rows.sort_by_cached_key(key);
+        }
+        return;
+    }
+    rows.sort_by(|a, b| {
+        let (left, right) = (process(a, source), process(b, source));
+        match sort {
+            ProcessSort::Cpu => {
+                compare_process_samples(left.cpu_percent, right.cpu_percent, descending)
+            }
+            ProcessSort::Memory => compare_process_samples(
+                Some(left.memory_percent),
+                Some(right.memory_percent),
+                descending,
+            ),
+            ProcessSort::Pid => {
+                let order =
+                    process_pid_sort_value(&left.pid).cmp(&process_pid_sort_value(&right.pid));
+                if descending { order.reverse() } else { order }
+            }
+            ProcessSort::Command | ProcessSort::User => unreachable!(),
         }
     });
 }

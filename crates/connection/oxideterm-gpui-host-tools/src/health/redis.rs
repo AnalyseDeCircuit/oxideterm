@@ -344,9 +344,15 @@ impl HostToolsEntity {
     /// path that moves the selection resets it here instead of leaving rows to
     /// render under a different endpoint.
     fn clear_redis_keys_cache(&mut self) {
-        self.host_redis.keys = None;
+        self.replace_redis_keys(None);
         self.host_redis.keys_connection_id = None;
         self.host_redis.keys_cache_endpoint = None;
+    }
+
+    fn replace_redis_keys(&mut self, keys: Option<ResourceRedisKeys>) {
+        // Never reuse a tree after a scan or endpoint change.
+        *self.host_redis.key_trees.get_mut() = RedisTreeCache::default();
+        self.host_redis.keys = keys;
     }
 
     /// Connection a key read would address right now, mirroring
@@ -424,12 +430,12 @@ impl HostToolsEntity {
             // without spawning a command.
             self.host_redis.keys_connection_id = Some(request.connection_id);
             self.host_redis.keys_cache_endpoint = Some(request.endpoint);
-            self.host_redis.keys = Some(ResourceRedisKeys {
+            self.replace_redis_keys(Some(ResourceRedisKeys {
                 status: ResourceRedisStatus::Error {
                     message: request.failure_fallback,
                 },
                 databases: Vec::new(),
-            });
+            }));
             cx.notify();
             return;
         };
@@ -450,12 +456,12 @@ impl HostToolsEntity {
             self.host_redis.keys_running = None;
             self.host_redis.keys_in_flight = false;
             self.host_redis.keys_cache_endpoint = Some(request.endpoint);
-            self.host_redis.keys = Some(ResourceRedisKeys {
+            self.replace_redis_keys(Some(ResourceRedisKeys {
                 status: ResourceRedisStatus::Error {
                     message: request.failure_fallback,
                 },
                 databases: Vec::new(),
-            });
+            }));
         }
         cx.notify();
     }
@@ -499,7 +505,7 @@ impl HostToolsEntity {
                 _ => ResourceRedisKeys::default(),
             };
             self.localize_redis_error(&mut keys.status, &delivery.request.failure_fallback);
-            self.host_redis.keys = Some(keys);
+            self.replace_redis_keys(Some(keys));
             self.host_redis.keys_connection_id = Some(delivery.request.connection_id.clone());
             self.host_redis.keys_cache_endpoint = Some(delivery.request.endpoint.clone());
         }
@@ -530,12 +536,12 @@ impl HostToolsEntity {
     }
 }
 
-struct HostRedisPanelSnapshot {
-    selected_connection_id: String,
-    snapshot: Option<ResourceRedisSnapshot>,
-    endpoints: Vec<ResourceRedisEndpoint>,
-    selected_endpoint: Option<ResourceRedisEndpoint>,
-    keys: Option<ResourceRedisKeys>,
+struct HostRedisPanelSnapshot<'a> {
+    selected_connection_id: &'a str,
+    snapshot: Option<&'a ResourceRedisSnapshot>,
+    endpoints: &'a [ResourceRedisEndpoint],
+    selected_endpoint: Option<&'a ResourceRedisEndpoint>,
+    keys: Option<&'a ResourceRedisKeys>,
     in_flight: bool,
 }
 
@@ -559,35 +565,33 @@ struct HostRedisTreeRow {
 }
 
 impl HostToolsEntity {
-    fn redis_panel_snapshot(&self) -> Option<HostRedisPanelSnapshot> {
-        let connections = self.monitor_connections();
-        let selected_connection_id = self
-            .selected_connection_id_owned()
-            .filter(|id| connections.iter().any(|row| &row.connection_id == id))?;
-        let same_connection = self.host_redis.snapshot_connection_id.as_deref()
-            == Some(selected_connection_id.as_str());
-        let snapshot = same_connection
-            .then(|| self.host_redis.snapshot.clone())
-            .flatten();
-        let endpoints = snapshot
-            .as_ref()
-            .map(|snapshot| snapshot.endpoints.clone())
-            .unwrap_or_default();
+    fn redis_panel_snapshot(&self) -> Option<HostRedisPanelSnapshot<'_>> {
+        let selected_connection_id = self.selected_connection_id()?;
+        if !self
+            .monitor_connections()
+            .iter()
+            .any(|row| row.connection_id == selected_connection_id)
+        {
+            return None;
+        }
+        let snapshot = self.host_redis.snapshot.as_ref().filter(|_| {
+            self.host_redis.snapshot_connection_id.as_deref() == Some(selected_connection_id)
+        });
+        let endpoints = snapshot.map(|s| s.endpoints.as_slice()).unwrap_or_default();
         // The cached list is only meaningful for the endpoint that produced it:
         // rows from one endpoint must never render (or be deleted) under
         // another.
-        let keys = (self.host_redis.keys_connection_id.as_deref()
-            == Some(selected_connection_id.as_str())
+        let keys = (self.host_redis.keys_connection_id.as_deref() == Some(selected_connection_id)
             && self.host_redis.keys_cache_endpoint.is_some()
             && self.host_redis.keys_cache_endpoint == self.host_redis.keys_endpoint)
-            .then(|| self.host_redis.keys.clone())
+            .then(|| self.host_redis.keys.as_ref())
             .flatten();
 
         Some(HostRedisPanelSnapshot {
             selected_connection_id,
             snapshot,
             endpoints,
-            selected_endpoint: self.host_redis.keys_endpoint.clone(),
+            selected_endpoint: self.host_redis.keys_endpoint.as_ref(),
             keys,
             in_flight: self.host_redis.snapshot_in_flight || self.host_redis.keys_in_flight,
         })
@@ -595,6 +599,7 @@ impl HostToolsEntity {
 
     fn redis_tree_rows(&self, databases: &[ResourceRedisDatabase]) -> Vec<HostRedisTreeRow> {
         host_redis_tree_rows(
+            &mut self.host_redis.key_trees.borrow_mut(),
             databases,
             self.ui.host_redis_show_all_databases,
             &self.host_redis.collapsed_databases,
@@ -656,7 +661,7 @@ impl HostToolsEntity {
                 .map(|keys| self.redis_tree_rows(&keys.databases))
                 .unwrap_or_default(),
         );
-        self.sync_redis_render_rows(&rows, &snapshot.selected_connection_id);
+        self.sync_redis_render_rows(&rows, snapshot.selected_connection_id);
         let body = self.render_host_redis_body(
             &snapshot,
             rows,
@@ -690,8 +695,8 @@ impl HostToolsEntity {
                     .border_b_1()
                     .border_color(rgba((tokens.ui.border << 8) | MONITOR_BORDER_ALPHA))
                     .child(self.render_host_redis_endpoints(
-                        &snapshot.endpoints,
-                        snapshot.selected_endpoint.as_ref(),
+                        snapshot.endpoints,
+                        snapshot.selected_endpoint,
                         tokens,
                         i18n,
                         cx,
@@ -973,7 +978,7 @@ impl HostToolsEntity {
     #[allow(clippy::too_many_arguments)]
     fn render_host_redis_body(
         &self,
-        panel: &HostRedisPanelSnapshot,
+        panel: &HostRedisPanelSnapshot<'_>,
         rows: std::sync::Arc<Vec<HostRedisTreeRow>>,
         tokens: &ThemeTokens,
         i18n: &I18n,
@@ -991,7 +996,7 @@ impl HostToolsEntity {
                     _ => None,
                 });
         if let Some(message) = discovery_failure {
-            let id = &panel.selected_connection_id;
+            let id = panel.selected_connection_id;
             if rows.is_empty() {
                 return self.render_inventory_failure(
                     id,
@@ -1042,7 +1047,7 @@ impl HostToolsEntity {
             }
             Some(ResourceRedisStatus::Error { message }) => {
                 return self.render_inventory_failure(
-                    &panel.selected_connection_id,
+                    panel.selected_connection_id,
                     message.clone(),
                     tokens,
                     i18n,
@@ -1052,7 +1057,7 @@ impl HostToolsEntity {
             }
             Some(ResourceRedisStatus::Unknown) => {
                 return self.render_inventory_failure(
-                    &panel.selected_connection_id,
+                    panel.selected_connection_id,
                     i18n.t("sidebar.host_redis.error"),
                     tokens,
                     i18n,
@@ -1713,6 +1718,7 @@ impl HostToolsEntity {
 /// Databases start expanded and deeper segments stay collapsed, so browsing a
 /// large database shows its first-level prefixes instead of every key.
 fn host_redis_tree_rows(
+    cache: &mut RedisTreeCache,
     databases: &[ResourceRedisDatabase],
     show_empty_databases: bool,
     collapsed_databases: &std::collections::BTreeSet<String>,
@@ -1720,28 +1726,43 @@ fn host_redis_tree_rows(
     query: &str,
 ) -> Vec<HostRedisTreeRow> {
     let query = query.to_lowercase();
+    if cache.query != query {
+        cache.query.clone_from(&query);
+        cache.trees.clear();
+    }
     let mut rows = Vec::new();
     for database in databases {
-        // The search narrows the loaded keys; a database with no match drops
-        // out entirely instead of showing an empty tree.
-        let matched: Vec<String> = if query.is_empty() {
-            database.keys.clone()
-        } else {
+        let path = format!("db:{}", database.index);
+        let expanded = !collapsed_databases.contains(&path);
+        let matches = || {
             database
                 .keys
                 .iter()
-                .filter(|key| key.to_lowercase().contains(&query))
-                .cloned()
-                .collect()
+                .map(String::as_str)
+                .filter(|key| query.is_empty() || key.to_lowercase().contains(&query))
         };
-        if !query.is_empty() && matched.is_empty() {
+        let (matched, tree) = if expanded {
+            let (count, tree) = cache.trees.entry(database.index).or_insert_with(|| {
+                let mut count = 0;
+                let tree = redis_key_tree_from(matches().inspect(|_| count += 1));
+                (count, tree)
+            });
+            (*count, Some(tree.as_slice()))
+        } else {
+            let count = if query.is_empty() {
+                database.keys.len()
+            } else {
+                cache
+                    .trees
+                    .get(&database.index)
+                    .map_or_else(|| matches().count(), |(count, _)| *count)
+            };
+            (count, None)
+        };
+        if matched == 0 && (!query.is_empty() || (!show_empty_databases && database.key_count == 0))
+        {
             continue;
         }
-        if !show_empty_databases && database.key_count == 0 && matched.is_empty() {
-            continue;
-        }
-        let path = format!("db:{}", database.index);
-        let expanded = !collapsed_databases.contains(&path);
         rows.push(HostRedisTreeRow {
             path,
             label: format!("db{}", database.index),
@@ -1749,9 +1770,9 @@ fn host_redis_tree_rows(
             key_count: if query.is_empty() {
                 usize::try_from(database.key_count).unwrap_or(usize::MAX)
             } else {
-                matched.len()
+                matched
             },
-            expandable: !matched.is_empty(),
+            expandable: matched > 0,
             expanded,
             is_database: true,
             is_key: false,
@@ -1760,10 +1781,9 @@ fn host_redis_tree_rows(
             database: database.index,
             is_current_key: false,
         });
-        if expanded {
-            let tree = redis_key_tree(&matched);
+        if let Some(tree) = tree {
             push_redis_tree_rows(
-                &tree,
+                tree,
                 &format!("db:{}:", database.index),
                 database.index,
                 1,
@@ -3731,6 +3751,7 @@ mod tests {
         expanded: &[&str],
     ) -> Vec<String> {
         host_redis_tree_rows(
+            &mut RedisTreeCache::default(),
             databases,
             show_empty_databases,
             &collapsed.iter().map(|path| path.to_string()).collect(),
@@ -3942,6 +3963,7 @@ mod tests {
         // Key rows carry their owning database index so actions target the right db.
         let indexed = [database(0, &["a"]), database(9, &["b:1"])];
         let tree_rows = host_redis_tree_rows(
+            &mut RedisTreeCache::default(),
             &indexed,
             false,
             &Default::default(),
@@ -3977,6 +3999,7 @@ mod tests {
             ],
         )];
         let expanded = host_redis_tree_rows(
+            &mut RedisTreeCache::default(),
             &databases,
             false,
             &Default::default(),
@@ -4021,11 +4044,13 @@ mod tests {
 
     #[test]
     fn key_search_filters_loaded_keys_and_hides_empty_databases() {
+        let mut cache = RedisTreeCache::default();
         let databases = [
             database(0, &["user:1", "config:app"]),
             database(1, &["user:2"]),
         ];
         let rows = host_redis_tree_rows(
+            &mut cache,
             &databases,
             false,
             &Default::default(),
@@ -4042,6 +4067,7 @@ mod tests {
 
         // Expanding the segment reveals the matching key leaf.
         let rows = host_redis_tree_rows(
+            &mut cache,
             &databases,
             false,
             &Default::default(),
@@ -4051,6 +4077,18 @@ mod tests {
         assert!(
             rows.iter()
                 .any(|row| row.key.as_deref() == Some("config:app"))
+        );
+        let changed = host_redis_tree_rows(
+            &mut cache,
+            &databases,
+            false,
+            &Default::default(),
+            &Default::default(),
+            "user:2",
+        );
+        assert_eq!(
+            changed.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(),
+            ["db1", "user"]
         );
     }
 }

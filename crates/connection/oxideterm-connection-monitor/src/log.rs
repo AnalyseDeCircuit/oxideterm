@@ -200,12 +200,24 @@ pub fn visible_log_rows(
     query: &str,
     preset: LogPreset,
 ) -> Vec<ResourceLogEntry> {
+    visible_log_indices(entries, query, preset)
+        .into_iter()
+        .map(|i| entries[i].clone())
+        .collect()
+}
+
+pub fn visible_log_indices(
+    entries: &[ResourceLogEntry],
+    query: &str,
+    preset: LogPreset,
+) -> Vec<usize> {
     let query = query.trim().to_lowercase();
     entries
         .iter()
-        .filter(|entry| log_entry_matches_preset(entry, preset))
-        .filter(|entry| query.is_empty() || log_entry_matches_query(entry, &query))
-        .cloned()
+        .enumerate()
+        .filter(|(_, entry)| log_entry_matches_preset(entry, preset))
+        .filter(|(_, entry)| query.is_empty() || log_entry_matches_query(entry, &query))
+        .map(|(i, _)| i)
         .collect()
 }
 

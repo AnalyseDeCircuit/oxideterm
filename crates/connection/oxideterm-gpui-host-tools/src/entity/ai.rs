@@ -223,17 +223,19 @@ impl HostToolsEntity {
         {
             return serde_json::Value::Null;
         }
-        let latest_metrics = self
-            .profiler_current(connection_id)
-            .and_then(|(metrics, _)| metrics);
+        let latest_metrics = || {
+            self.profiler_current(connection_id)
+                .and_then(|(metrics, _)| metrics)
+        };
         #[cfg(not(target_family = "wasm"))]
-        let container_snapshot = self.profiler_registry.container_snapshot(connection_id);
+        let container_snapshot = || self.profiler_registry.container_snapshot(connection_id);
         #[cfg(target_family = "wasm")]
-        let container_snapshot: Option<
-            oxideterm_connection_monitor::container::ContainerSamplingSnapshot,
-        > = None;
+        let container_snapshot =
+            || -> Option<oxideterm_connection_monitor::container::ContainerSamplingSnapshot> {
+                None
+            };
         match resource {
-            "overview" => latest_metrics
+            "overview" => latest_metrics()
                 .map(|mut metrics| {
                     if !self.monitoring.gpu_enabled {
                         metrics.gpus.clear();
@@ -254,19 +256,19 @@ impl HostToolsEntity {
                     serde_json::to_value(metrics).unwrap_or_default()
                 })
                 .unwrap_or(serde_json::Value::Null),
-            "processes" => latest_metrics
+            "processes" => latest_metrics()
                 .map(|metrics| process_metadata(metrics.top_processes))
                 .unwrap_or(serde_json::Value::Null),
-            "docker" => latest_metrics
+            "docker" => latest_metrics()
                 .map(|metrics| serde_json::to_value(metrics.docker).unwrap_or_default())
                 .unwrap_or(serde_json::Value::Null),
-            "containers" => container_snapshot
+            "containers" => container_snapshot()
                 .map(|snapshot| snapshot.into_redacted_json())
                 .unwrap_or(serde_json::Value::Null),
             "services" => self
                 .host_services
                 .snapshot
-                .as_ref()
+                .as_deref()
                 .filter(|_| {
                     self.host_services.snapshot_connection_id.as_deref() == Some(connection_id)
                 })
@@ -275,7 +277,7 @@ impl HostToolsEntity {
             "tmux" => self
                 .host_tmux
                 .snapshot
-                .as_ref()
+                .as_deref()
                 .filter(|_| self.host_tmux.snapshot_connection_id.as_deref() == Some(connection_id))
                 .and_then(|snapshot| serde_json::to_value(snapshot).ok())
                 .unwrap_or(serde_json::Value::Null),
@@ -313,6 +315,7 @@ impl HostToolsEntity {
                 .unwrap_or(serde_json::Value::Null),
             "logs" => self
                 .log_snapshot_for(connection_id)
+                .as_deref()
                 .map(log_metadata)
                 .unwrap_or(serde_json::Value::Null),
             _ => serde_json::Value::Null,
@@ -343,7 +346,7 @@ fn process_metadata(mut processes: Vec<ResourceTopProcess>) -> serde_json::Value
     serde_json::to_value(processes).unwrap_or_default()
 }
 
-fn log_metadata(snapshot: ResourceLogSnapshot) -> serde_json::Value {
+fn log_metadata(snapshot: &ResourceLogSnapshot) -> serde_json::Value {
     // AI receives bounded log metadata, never raw log messages.
     let mut levels = std::collections::BTreeSet::new();
     let mut sources = std::collections::BTreeSet::new();

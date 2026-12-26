@@ -13,8 +13,7 @@ impl HostToolsEntity {
         show_context_columns: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let connections = self.monitor_connections();
-        if connections.is_empty() {
+        if !self.has_monitor_connections() {
             return host_tools_center_state(
                 "lucide/wifi-off.svg",
                 tokens.ui.text_muted,
@@ -33,14 +32,14 @@ impl HostToolsEntity {
         let rows = snapshot
             .as_ref()
             .map(|snapshot| {
-                visible_log_rows(&snapshot.entries, &self.ui.host_log_search_query, preset)
+                visible_log_indices(&snapshot.entries, &self.ui.host_log_search_query, preset)
             })
             .unwrap_or_default();
         let status = snapshot
             .as_ref()
             .map(|snapshot| snapshot.status.clone())
             .unwrap_or_default();
-        self.sync_host_log_list_state(&rows, selected_id);
+        self.sync_host_log_list_state(&rows, snapshot.as_deref(), selected_id);
 
         div()
             .id("host-logs-panel")
@@ -76,6 +75,7 @@ impl HostToolsEntity {
                     )),
             )
             .child(self.render_host_log_list(
+                snapshot,
                 rows,
                 self.log_snapshot_in_flight(),
                 status,
@@ -113,7 +113,7 @@ impl HostToolsEntity {
                     marked_text: ime.marked_text(),
                 },
             )
-            .h(px(34.0))
+            .h(px(tokens.metrics.ui_control_height))
             .cursor(CursorStyle::IBeam)
             .on_mouse_down(
                 MouseButton::Left,
@@ -325,7 +325,8 @@ impl HostToolsEntity {
 
     fn render_host_log_list(
         &self,
-        rows: Vec<ResourceLogEntry>,
+        snapshot: Option<Arc<ResourceLogSnapshot>>,
+        rows: Vec<usize>,
         loading: bool,
         status: ResourceLogStatus,
         selected_id: &str,
@@ -377,7 +378,6 @@ impl HostToolsEntity {
             );
         }
 
-        let rows = Arc::new(rows);
         let state = self.log_list_state();
         let spec = TauriVirtualListSpec::new(px(HOST_LOG_LIST_ESTIMATED_ROW_HEIGHT), 8);
         let host_tools = cx.entity();
@@ -401,12 +401,12 @@ impl HostToolsEntity {
                         state,
                         spec,
                         move |index, _window, cx| {
-                            let rows = rows.clone();
                             let mono_font_family = mono_font_family.clone();
                             host_tools.update(cx, |this, cx| {
                                 this.render_host_log_row(
                                     index,
-                                    rows.get(index).cloned(),
+                                    rows.get(index)
+                                        .and_then(|&i| snapshot.as_ref()?.entries.get(i)),
                                     show_context_columns,
                                     &tokens,
                                     &i18n,
@@ -483,7 +483,7 @@ impl HostToolsEntity {
     fn render_host_log_row(
         &self,
         index: usize,
-        entry: Option<ResourceLogEntry>,
+        entry: Option<&ResourceLogEntry>,
         show_context_columns: bool,
         tokens: &ThemeTokens,
         i18n: &I18n,
@@ -657,13 +657,22 @@ impl HostToolsEntity {
             .into_any_element()
     }
 
-    fn sync_host_log_list_state(&self, rows: &[ResourceLogEntry], selected_id: &str) {
+    fn sync_host_log_list_state(
+        &self,
+        rows: &[usize],
+        snapshot: Option<&ResourceLogSnapshot>,
+        selected_id: &str,
+    ) {
         let expanded = self.log_expanded_index();
         let signatures = rows
             .iter()
             .enumerate()
-            .map(|(index, row)| {
-                expandable_row_signature(log_row_signature(row), expanded == Some(index))
+            .filter_map(|(index, &i)| {
+                let row = snapshot?.entries.get(i)?;
+                Some(expandable_row_signature(
+                    log_row_signature(row),
+                    expanded == Some(index),
+                ))
             })
             .collect::<Vec<_>>();
         let identity = format!(
@@ -678,7 +687,7 @@ impl HostToolsEntity {
 }
 
 impl HostToolsEntity {
-    pub(crate) fn log_snapshot_for(&self, connection_id: &str) -> Option<ResourceLogSnapshot> {
+    pub(crate) fn log_snapshot_for(&self, connection_id: &str) -> Option<Arc<ResourceLogSnapshot>> {
         self.host_logs
             .snapshot
             .as_ref()
@@ -760,10 +769,10 @@ impl HostToolsEntity {
             Ok(command) => command,
             Err(_) => {
                 self.host_logs.snapshot_connection_id = Some(connection_id);
-                self.host_logs.snapshot = Some(ResourceLogSnapshot {
+                self.host_logs.snapshot = Some(Arc::new(ResourceLogSnapshot {
                     status: ResourceLogStatus::Unavailable,
                     entries: Vec::new(),
-                });
+                }));
                 cx.notify();
                 return Vec::new();
             }
@@ -842,7 +851,7 @@ impl HostToolsEntity {
             ));
         }
         self.host_logs.snapshot_connection_id = Some(request.connection_id);
-        self.host_logs.snapshot = Some(snapshot);
+        self.host_logs.snapshot = Some(Arc::new(snapshot));
         cx.notify();
     }
 }

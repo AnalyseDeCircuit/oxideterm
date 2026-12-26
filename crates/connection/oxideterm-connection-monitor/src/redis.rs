@@ -1449,6 +1449,12 @@ pub fn redis_value_json(value: &ResourceRedisValue) -> Option<String> {
 
 /// Builds the colon-separated key tree for one database.
 pub fn redis_key_tree(keys: &[String]) -> Vec<ResourceRedisKeyNode> {
+    redis_key_tree_from(keys.iter().map(String::as_str))
+}
+
+pub fn redis_key_tree_from<'a>(
+    keys: impl IntoIterator<Item = &'a str>,
+) -> Vec<ResourceRedisKeyNode> {
     let mut root: TrieNode = TrieNode::default();
     for key in keys {
         if key.is_empty() {

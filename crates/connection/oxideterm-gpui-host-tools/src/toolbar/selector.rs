@@ -38,6 +38,22 @@ impl HostToolsToolbar {
         if !host.selector_open() || key.modifiers.platform || key.modifiers.control {
             return false;
         }
+        if !matches!(
+            key.key.as_str(),
+            "tab"
+                | "right"
+                | "arrowright"
+                | "left"
+                | "arrowleft"
+                | "enter"
+                | "space"
+                | " "
+                | "contextmenu"
+                | "f10"
+        ) {
+            self.row_control = None;
+            return false;
+        }
         let connections = host.monitor_connections();
         let Some(index) = host.selector_highlighted_index(&connections) else {
             return false;
@@ -127,6 +143,7 @@ impl HostToolsToolbar {
             .map(|connection| monitor_connection_display_label(connection, &connections))
             .unwrap_or_else(|| i18n.t("sidebar.host_tools_polling.choose_host"));
         let can_open = !connections.is_empty();
+        let selected_id = connections.get(selected).map(|c| c.connection_id.clone());
         let open = can_open && host.selector_open();
         let origin = host.selector_focus_origin();
         let focused = window.last_input_was_keyboard()
@@ -194,7 +211,12 @@ impl HostToolsToolbar {
                             // Outside-down capture already closed an open popup on this click.
                             if !open {
                                 this.host.update(cx, |host, cx| {
-                                    host.open_selector(selected, BrowserFocusOrigin::Pointer, cx)
+                                    host.open_selector(
+                                        selected,
+                                        selected_id.as_deref(),
+                                        BrowserFocusOrigin::Pointer,
+                                        cx,
+                                    )
                                 });
                             }
                             cx.stop_propagation();
@@ -236,11 +258,13 @@ impl HostToolsToolbar {
                 .overflow_y_scroll()
                 .track_scroll(host.selector_scroll_handle())
                 .p(px(menu_padding));
+            let labels = ConnectionLabelIndex::new(&connections);
             for (index, connection) in connections.iter().enumerate() {
                 let connection_id = connection.connection_id.clone();
+                let hover_id = connection_id.clone();
                 let selected = Some(connection.connection_id.as_str()) == selected_id;
                 let highlighted = highlighted == Some(index);
-                let display_label = monitor_connection_display_label(connection, &connections);
+                let display_label = labels.display(connection);
                 let secondary_host =
                     connection_secondary_host(connection, &display_label).map(str::to_owned);
                 let target = Target::capture(host, Some(&connection_id));
@@ -311,7 +335,7 @@ impl HostToolsToolbar {
                             if this.menu.is_none() {
                                 this.row_control = None;
                                 this.host.update(cx, |host, cx| {
-                                    host.highlight_selector_index(index, cx)
+                                    host.highlight_selector_id(&hover_id, cx)
                                 });
                             }
                         })),

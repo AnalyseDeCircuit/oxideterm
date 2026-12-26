@@ -3,9 +3,10 @@
 
 mod non_ssh;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 
+use oxideterm_connection_monitor::ConnectionPoolEntryState;
 use oxideterm_forwarding::{ForwardStatus, ForwardType};
 use oxideterm_gpui_host_tools::{
     CanvasFrameInput, CanvasPoolEntry, CanvasTopologyFrame, CanvasViewBindings,
@@ -87,41 +88,52 @@ impl WorkspaceApp {
         let pool_stats = host_tools.pool_stats_snapshot();
         let pool_entries = host_tools
             .pool_summaries_snapshot()
-            .into_iter()
+            .iter()
+            .filter(|row| {
+                matches!(
+                    row.state,
+                    ConnectionPoolEntryState::LinkDown
+                        | ConnectionPoolEntryState::Reconnecting
+                        | ConnectionPoolEntryState::Error(_)
+                )
+            })
             .map(|summary| CanvasPoolEntry {
                 node_id: self.node_router.node_id_for_connection(&summary.id),
-                summary,
+                summary: summary.clone(),
             })
             .collect();
-        let forward_snapshots = self
+        let mut forward_snapshots = self
             .forwarding_service
             .registry()
             .list_forward_snapshots_by_connection();
 
-        let mut nodes = base_snapshot.nodes;
-        let mut edges = base_snapshot.edges;
+        let mut standalone_by_connection = HashMap::new();
+        for (endpoint_id, runtime) in &self.standalone_sftp_sessions {
+            standalone_by_connection
+                .entry(runtime.connection_id.as_str())
+                .or_insert((endpoint_id, runtime));
+        }
         let mut host_meta = HashMap::new();
         let ssh_tools = self
             .node_router
-            .node_metadata_snapshots()
+            .available_ssh_tools_by_node()
             .into_iter()
-            .filter_map(|node| {
-                let tools = self.node_router.available_node_ssh_tools(&node.id)?;
-                Some((
-                    node.id.0,
+            .map(|(node, tools)| {
+                (
+                    node.0,
                     oxideterm_gpui_host_tools::CanvasNodeTools {
                         sftp: tools.sftp,
                         ide: tools.ide,
                         port_forwarding: tools.port_forwarding,
                         drill_down: tools.drill_down,
                     },
-                ))
+                )
             })
             .collect();
         let mut total_bytes_sent = 0_u64;
         let mut total_bytes_received = 0_u64;
 
-        for node in &nodes {
+        for node in &base_snapshot.nodes {
             let node_id = self.node_router.node_id_for_connection(&node.connection_id);
             let display_name = node_id
                 .as_ref()
@@ -138,10 +150,10 @@ impl WorkspaceApp {
                 .unwrap_or(0);
 
             let forwards = forward_snapshots
-                .get(&node.connection_id)
+                .remove(&node.connection_id)
                 .map(|snaps| {
                     snaps
-                        .iter()
+                        .into_iter()
                         .map(|snap| {
                             total_bytes_sent =
                                 total_bytes_sent.saturating_add(snap.stats.bytes_sent);
@@ -151,15 +163,15 @@ impl WorkspaceApp {
                                 ForwardingRuntimeService::node_id_for_session(&snap.session_id)
                                     .map(|id| id.0)
                                     .or_else(|| node_id.as_ref().map(|id| id.0.clone()))
-                                    .unwrap_or_else(|| snap.session_id.clone());
+                                    .unwrap_or(snap.session_id);
                             CanvasForwardInput {
-                                id: snap.rule.id.clone(),
+                                id: snap.rule.id,
                                 session_id: session_node_id,
-                                description: snap.rule.description.clone(),
+                                description: snap.rule.description,
                                 kind: map_forward_kind(snap.rule.forward_type),
-                                bind_address: snap.rule.bind_address.clone(),
+                                bind_address: snap.rule.bind_address,
                                 bind_port: snap.rule.bind_port,
-                                target_host: snap.rule.target_host.clone(),
+                                target_host: snap.rule.target_host,
                                 target_port: snap.rule.target_port,
                                 state: map_forward_state(&snap.rule.status),
                                 bytes_sent: snap.stats.bytes_sent,
@@ -172,9 +184,8 @@ impl WorkspaceApp {
                 .unwrap_or_default();
 
             let standalone_sftp = if node_id.is_none() {
-                self.standalone_sftp_sessions
-                    .iter()
-                    .find(|(_, runtime)| runtime.connection_id == node.connection_id)
+                standalone_by_connection
+                    .get(node.connection_id.as_str())
                     .map(|(endpoint_id, runtime)| {
                         (
                             format!("standalone-sftp:{endpoint_id}"),
@@ -215,8 +226,13 @@ impl WorkspaceApp {
             );
         }
 
-        let known_ssh_ids: HashSet<String> =
-            nodes.iter().map(|n| n.connection_id.clone()).collect();
+        let known_ssh_ids = base_snapshot
+            .nodes
+            .iter()
+            .map(|n| n.connection_id.as_str())
+            .collect();
+        let mut nodes = Vec::new();
+        let mut edges = Vec::new();
 
         // Include active non-SSH connection modes (Mosh, ET, Telnet, Serial, Docker,
         // BLE, RDP/VNC/SPICE, FTP/FTPS, Container file sessions) alongside SSH nodes.
@@ -246,8 +262,15 @@ impl WorkspaceApp {
             total_bytes_received,
         };
 
+        let snapshot = if nodes.is_empty() && edges.is_empty() {
+            base_snapshot
+        } else {
+            let nodes = base_snapshot.nodes.iter().cloned().chain(nodes).collect();
+            let edges = base_snapshot.edges.iter().cloned().chain(edges).collect();
+            ConnectionTopologySnapshot::new(nodes, edges).into()
+        };
         Some(CanvasTopologyFrame {
-            snapshot: ConnectionTopologySnapshot::new(nodes, edges),
+            snapshot,
             host_meta,
             ssh_tools,
             pool_entries,

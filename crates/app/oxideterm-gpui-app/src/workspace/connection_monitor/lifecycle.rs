@@ -89,6 +89,9 @@ impl WorkspaceApp {
         visible: bool,
         cx: &mut Context<Self>,
     ) {
+        if !active || !visible {
+            self.finish_settings_slider_drag(cx);
+        }
         let unlocked = !self.app_lock.locked;
         self.window_registry.main_active = active && visible;
         self.sync_plugin_overlay_visibility(cx);
@@ -185,9 +188,13 @@ impl WorkspaceApp {
             .set_host_tool_defaults(&monitoring);
         let sampling_config = self.resource_sampling_config();
         let runtime = self.forwarding_runtime.handle().clone();
-        let connection_labels = self.host_tools_connection_labels();
+        let connection_labels = visibility
+            .sidebar_is_visible()
+            .then(|| self.host_tools_connection_labels());
         self.host_tools.update(cx, |host_tools, cx| {
-            host_tools.set_connection_labels(connection_labels, cx);
+            if let Some(labels) = connection_labels {
+                host_tools.set_connection_labels(labels, cx);
+            }
             host_tools.set_local_host_overrides(local);
             host_tools.update_lifecycle(
                 visibility,
@@ -213,10 +220,14 @@ impl WorkspaceApp {
         let sampling_config = self.resource_sampling_config();
         let runtime = self.forwarding_runtime.handle().clone();
         let messages = HostToolsMessages::from_i18n(&self.i18n);
-        let connection_labels = self.host_tools_connection_labels();
+        let connection_labels = visibility
+            .sidebar_is_visible()
+            .then(|| self.host_tools_connection_labels());
         self.host_tools.update(cx, |host_tools, cx| {
             host_tools.set_messages(messages);
-            host_tools.set_connection_labels(connection_labels, cx);
+            if let Some(labels) = connection_labels {
+                host_tools.set_connection_labels(labels, cx);
+            }
             host_tools.set_local_host_overrides(local);
             host_tools.apply_monitoring_settings(
                 visibility,

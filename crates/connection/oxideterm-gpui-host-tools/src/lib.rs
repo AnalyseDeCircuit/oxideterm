@@ -78,16 +78,16 @@ use oxideterm_connection_monitor::{
     parse_redis_value, percent_level, port_endpoint, port_filter_label_key, port_is_risky_exposure,
     port_row_signature, port_state_label_key, process_display_command, process_display_name,
     process_row_signature, process_state_label_key, redis_create_key_command,
-    redis_discovery_command_with_containers, redis_key_mutation_command, redis_key_tree,
+    redis_discovery_command_with_containers, redis_key_mutation_command, redis_key_tree_from,
     redis_keys_command, redis_keys_delete_command, redis_replace_value_command,
     redis_stdin_payload, redis_stdin_payload_with_body, redis_value_command, redis_value_json,
     redis_value_rows, redis_value_text, scheduled_task_active_label_key,
     scheduled_task_enabled_label_key, scheduled_task_filter_label_key,
     scheduled_task_row_signature, scheduled_task_source_label_key, service_action_succeeded,
     service_enabled_label_key, service_row_signature, service_state_label_key,
-    tmux_session_row_signature, visible_log_rows, visible_package_rows, visible_port_rows,
-    visible_process_rows, visible_scheduled_task_rows, visible_service_rows,
-    visible_tmux_session_rows,
+    tmux_session_row_signature, visible_log_indices, visible_package_rows, visible_port_rows,
+    visible_process_indices, visible_scheduled_task_rows, visible_service_indices,
+    visible_tmux_session_indices,
 };
 #[cfg(not(target_family = "wasm"))]
 use oxideterm_connection_monitor::{GpuSamplingTask, ProfilerRegistry};

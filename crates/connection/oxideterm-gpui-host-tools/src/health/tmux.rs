@@ -4,6 +4,48 @@ use super::*;
 
 mod operations;
 
+struct TmuxRow {
+    index: usize,
+    pane_count: usize,
+    active_window: Option<usize>,
+}
+
+fn tmux_rows(snapshot: &ResourceTmuxSnapshot, query: &str) -> Vec<TmuxRow> {
+    let mut children = HashMap::with_capacity(snapshot.sessions.len());
+    for pane in &snapshot.panes {
+        children
+            .entry(pane.session_id.as_str())
+            .or_insert((0, None))
+            .0 += 1;
+    }
+    for (i, window) in snapshot
+        .windows
+        .iter()
+        .enumerate()
+        .filter(|(_, w)| w.active)
+    {
+        children
+            .entry(window.session_id.as_str())
+            .or_insert((0, None))
+            .1
+            .get_or_insert(i);
+    }
+    visible_tmux_session_indices(snapshot, query)
+        .into_iter()
+        .map(|index| {
+            let (pane_count, active_window) = children
+                .get(snapshot.sessions[index].id.as_str())
+                .copied()
+                .unwrap_or_default();
+            TmuxRow {
+                index,
+                pane_count,
+                active_window,
+            }
+        })
+        .collect()
+}
+
 use oxideterm_connection_monitor::tmux_capture_snapshot;
 
 impl HostToolsEntity {
@@ -19,8 +61,7 @@ impl HostToolsEntity {
         selectable_text: &HostToolsText,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let connections = self.monitor_connections();
-        if connections.is_empty() {
+        if !self.has_monitor_connections() {
             return host_tools_center_state(
                 "lucide/wifi-off.svg",
                 tokens.ui.text_muted,
@@ -52,13 +93,13 @@ impl HostToolsEntity {
         let snapshot = self.tmux_snapshot_for(selected_id);
         let rows = snapshot
             .as_ref()
-            .map(|snapshot| visible_tmux_session_rows(snapshot, &self.ui.host_tmux_search_query))
+            .map(|snapshot| tmux_rows(snapshot, &self.ui.host_tmux_search_query))
             .unwrap_or_default();
         let status = snapshot
             .as_ref()
             .map(|snapshot| snapshot.status.clone())
             .unwrap_or_default();
-        self.sync_host_tmux_list_state(&rows, snapshot.as_ref(), selected_id);
+        self.sync_host_tmux_list_state(&rows, snapshot.as_deref(), selected_id);
 
         div()
             .id("host-tmux-panel")
@@ -237,8 +278,8 @@ impl HostToolsEntity {
     #[allow(clippy::too_many_arguments)]
     fn render_host_tmux_list(
         &self,
-        rows: Vec<ResourceTmuxSession>,
-        snapshot: Option<ResourceTmuxSnapshot>,
+        rows: Vec<TmuxRow>,
+        snapshot: Option<Arc<ResourceTmuxSnapshot>>,
         loading: bool,
         status: ResourceTmuxStatus,
         connection_id: &str,
@@ -290,9 +331,8 @@ impl HostToolsEntity {
             );
         }
 
-        let snapshot = Arc::new(snapshot.unwrap_or_default());
-        let rows = Arc::new(rows);
-        let connection_id = Arc::new(connection_id.to_string());
+        let snapshot = snapshot.unwrap_or_default();
+        let connection_id = connection_id.to_string();
         let state = self.ui.host_tmux_list_state.clone();
         let spec = TauriVirtualListSpec::new(px(HOST_TMUX_LIST_ESTIMATED_ROW_HEIGHT), 8);
         let host_tools = cx.entity();
@@ -317,14 +357,11 @@ impl HostToolsEntity {
                         state,
                         spec,
                         move |index, _window, cx| {
-                            let rows = Arc::clone(&rows);
-                            let snapshot = Arc::clone(&snapshot);
-                            let connection_id = Arc::clone(&connection_id);
                             host_tools.update(cx, |host_tools, cx| {
                                 host_tools.render_host_tmux_row(
                                     connection_id.as_str(),
                                     snapshot.as_ref(),
-                                    rows.get(index).cloned(),
+                                    rows.get(index),
                                     show_context_columns,
                                     &tokens,
                                     &i18n,
@@ -497,20 +534,21 @@ impl HostToolsEntity {
         &self,
         connection_id: &str,
         snapshot: &ResourceTmuxSnapshot,
-        session: Option<ResourceTmuxSession>,
+        row: Option<&TmuxRow>,
         show_context_columns: bool,
         tokens: &ThemeTokens,
         i18n: &I18n,
         mono_font: SharedString,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(session) = session else {
+        let Some(row) = row else {
             return div().into_any_element();
         };
+        let session = &snapshot.sessions[row.index];
         let expanded =
             self.ui.host_tmux_expanded_session_id.as_deref() == Some(session.id.as_str());
         let theme = tokens.ui;
-        let pane_count = snapshot.pane_count_for_session(&session.id);
+        let pane_count = row.pane_count;
         let attached_label = if session.attached {
             i18n.t("sidebar.host_tmux.attached.yes")
         } else {
@@ -622,20 +660,28 @@ impl HostToolsEntity {
                                 format!(
                                     "{} · {}",
                                     session.id,
-                                    Self::active_tmux_window_label(snapshot, &session.id, i18n)
+                                    Self::active_tmux_window_label(
+                                        snapshot,
+                                        row.active_window,
+                                        i18n
+                                    )
                                 )
                             } else {
                                 format!(
                                     "{}w/{}p · {}",
                                     session.windows,
                                     pane_count,
-                                    Self::active_tmux_window_label(snapshot, &session.id, i18n)
+                                    Self::active_tmux_window_label(
+                                        snapshot,
+                                        row.active_window,
+                                        i18n
+                                    )
                                 )
                             }),
                     )
                     .child(self.render_host_tmux_inline_actions(
                         connection_id,
-                        &session,
+                        session,
                         tokens,
                         i18n,
                         cx,
@@ -645,7 +691,7 @@ impl HostToolsEntity {
                 row.child(self.render_host_tmux_session_detail(
                     connection_id,
                     snapshot,
-                    &session,
+                    session,
                     tokens,
                     i18n,
                     mono_font,
@@ -1032,7 +1078,11 @@ impl HostToolsEntity {
                 tmux_time_label(&session.activity),
             ));
         // Child rows and their actions are materialized only after the session expands.
-        for window in snapshot.windows_for_session(&session.id) {
+        for window in snapshot
+            .windows
+            .iter()
+            .filter(|w| w.session_id == session.id)
+        {
             detail = detail.child(self.render_host_tmux_window_detail(
                 connection_id,
                 snapshot,
@@ -1052,7 +1102,7 @@ impl HostToolsEntity {
         connection_id: &str,
         snapshot: &ResourceTmuxSnapshot,
         session: &ResourceTmuxSession,
-        window: ResourceTmuxWindow,
+        window: &ResourceTmuxWindow,
         tokens: &ThemeTokens,
         i18n: &I18n,
         mono_font: SharedString,
@@ -1105,7 +1155,7 @@ impl HostToolsEntity {
                     .child(self.render_host_tmux_window_actions(
                         connection_id,
                         session,
-                        &window,
+                        window,
                         tokens,
                         i18n,
                         cx,
@@ -1132,7 +1182,7 @@ impl HostToolsEntity {
                     .border_t_1()
                     .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA));
                 // Pane rows stay lazy so collapsed windows do not allocate action closures.
-                for pane in snapshot.panes_for_window(&window.id) {
+                for pane in snapshot.panes.iter().filter(|p| p.window_id == window.id) {
                     body = body.child(self.render_host_tmux_pane_detail(
                         connection_id,
                         session,
@@ -1152,7 +1202,7 @@ impl HostToolsEntity {
         &self,
         connection_id: &str,
         session: &ResourceTmuxSession,
-        pane: ResourceTmuxPane,
+        pane: &ResourceTmuxPane,
         tokens: &ThemeTokens,
         i18n: &I18n,
         mono_font: SharedString,
@@ -1196,7 +1246,7 @@ impl HostToolsEntity {
             .child(self.render_host_tmux_pane_actions(
                 connection_id,
                 session,
-                &pane,
+                pane,
                 tokens,
                 i18n,
                 cx,
@@ -1217,13 +1267,11 @@ impl HostToolsEntity {
 
     fn active_tmux_window_label(
         snapshot: &ResourceTmuxSnapshot,
-        session_id: &str,
+        index: Option<usize>,
         i18n: &I18n,
     ) -> String {
-        snapshot
-            .windows
-            .iter()
-            .find(|window| window.session_id == session_id && window.active)
+        index
+            .and_then(|i| snapshot.windows.get(i))
             .map(|window| {
                 i18n.t("sidebar.host_tmux.active_window")
                     .replace("{{name}}", &window.name)

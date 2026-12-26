@@ -1,6 +1,8 @@
 use super::*;
 use crate::delivery::HostToolsSamplerDelivery;
-use oxideterm_connection_monitor::{ConnectionProfilerSnapshot, ResourceSamplingConfig};
+use oxideterm_connection_monitor::{
+    ProfilerFailure, ProfilerState, ResourceSamplingConfig, ResourceTrendSample,
+};
 use oxideterm_topology::ConnectionTopologySnapshot;
 use oxideterm_workspace::delivery::ActiveDeliverySender;
 use zeroize::Zeroizing;
@@ -192,6 +194,7 @@ impl HostSamplerUpdates {
 pub trait HostToolsBridge {
     fn pool_snapshot(&self) -> HostPoolSnapshot;
     fn connections(&self) -> Vec<MonitorConnectionOption>;
+    fn has_connections(&self) -> bool;
     fn os_type(&self, id: &str) -> Option<String>;
     fn is_local(&self, id: &str) -> bool;
     fn detecting_os(&self, id: &str) -> bool;
@@ -199,7 +202,11 @@ pub trait HostToolsBridge {
     /// captures that have been submitted but not polled yet. None retires the page.
     fn cancel_captures(&self, id: Option<&str>);
     fn target(&self, id: &str) -> Option<HostCaptureTarget>;
-    fn profiler_snapshot(&self, id: &str) -> Option<ConnectionProfilerSnapshot>;
+    fn profiler_current(&self, id: &str) -> Option<(Option<ResourceMetrics>, ProfilerState)>;
+    fn profiler_processes(&self, id: &str) -> Option<Arc<Vec<ResourceTopProcess>>>;
+    fn profiler_state(&self, id: &str) -> Option<ProfilerState>;
+    fn profiler_failure(&self, id: &str) -> Option<ProfilerFailure>;
+    fn profiler_trends(&self, id: &str) -> Vec<ResourceTrendSample>;
     fn profiler_ids(&self) -> Vec<String>;
     fn start_profiler(&self, id: &str, config: ResourceSamplingConfig, updates: HostSamplerUpdates);
     fn refresh_profiler(&self, id: &str);

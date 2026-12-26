@@ -42,7 +42,7 @@ pub struct CanvasFrameInput {
 }
 
 pub struct CanvasTopologyFrame {
-    pub snapshot: ConnectionTopologySnapshot,
+    pub snapshot: std::sync::Arc<ConnectionTopologySnapshot>,
     pub host_meta: HashMap<String, CanvasHostMeta>,
     pub ssh_tools: HashMap<String, CanvasNodeTools>,
     pub pool_entries: Vec<CanvasPoolEntry>,

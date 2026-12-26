@@ -511,15 +511,37 @@ pub fn visible_tmux_session_rows(
     snapshot: &ResourceTmuxSnapshot,
     query: &str,
 ) -> Vec<ResourceTmuxSession> {
+    visible_tmux_session_indices(snapshot, query)
+        .into_iter()
+        .map(|i| snapshot.sessions[i].clone())
+        .collect()
+}
+
+pub fn visible_tmux_session_indices(snapshot: &ResourceTmuxSnapshot, query: &str) -> Vec<usize> {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
-        return snapshot.sessions.clone();
+        return (0..snapshot.sessions.len()).collect();
+    }
+    let matches = |value: &str| value.to_lowercase().contains(&query);
+    let mut children = std::collections::HashSet::new();
+    for window in &snapshot.windows {
+        if matches(&window.id) || matches(&window.name) || matches(&window.layout) {
+            children.insert(window.session_id.as_str());
+        }
+    }
+    for pane in &snapshot.panes {
+        if matches(&pane.id) || matches(&pane.command) || matches(&pane.path) || matches(&pane.pid)
+        {
+            children.insert(pane.session_id.as_str());
+        }
     }
     snapshot
         .sessions
         .iter()
-        .filter(|session| tmux_session_matches_query(snapshot, session, &query))
-        .cloned()
+        .enumerate()
+        .filter_map(|(i, s)| {
+            (children.contains(s.id.as_str()) || matches(&s.id) || matches(&s.name)).then_some(i)
+        })
         .collect()
 }
 
@@ -714,34 +736,6 @@ fn malformed_tmux_snapshot() -> ResourceTmuxSnapshot {
         windows: Vec::new(),
         panes: Vec::new(),
     }
-}
-
-fn tmux_session_matches_query(
-    snapshot: &ResourceTmuxSnapshot,
-    session: &ResourceTmuxSession,
-    query: &str,
-) -> bool {
-    session.id.to_lowercase().contains(query)
-        || session.name.to_lowercase().contains(query)
-        || snapshot
-            .windows
-            .iter()
-            .filter(|window| window.session_id == session.id)
-            .any(|window| {
-                window.id.to_lowercase().contains(query)
-                    || window.name.to_lowercase().contains(query)
-                    || window.layout.to_lowercase().contains(query)
-            })
-        || snapshot
-            .panes
-            .iter()
-            .filter(|pane| pane.session_id == session.id)
-            .any(|pane| {
-                pane.id.to_lowercase().contains(query)
-                    || pane.command.to_lowercase().contains(query)
-                    || pane.path.to_lowercase().contains(query)
-                    || pane.pid.to_lowercase().contains(query)
-            })
 }
 
 fn strip_tmux_row_prefix<'a>(line: &'a str, kind: &str) -> Option<&'a str> {

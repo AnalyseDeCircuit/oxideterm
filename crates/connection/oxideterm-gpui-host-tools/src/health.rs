@@ -169,7 +169,7 @@ mod logs;
 pub(crate) mod monitor;
 mod packages;
 mod ports;
-mod process;
+pub(crate) mod process;
 pub(crate) mod redis;
 mod scheduled_tasks;
 mod services;

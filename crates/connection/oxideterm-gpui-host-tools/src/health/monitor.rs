@@ -56,7 +56,7 @@ impl HostToolsEntity {
         };
         let selected_id = active.connection_id.as_str();
         let (current, profiler_state) = self.monitor_current(selected_id);
-        let metrics = current.as_ref();
+        let metrics = current.as_deref();
         let failure = self.profiler_failure(selected_id);
         let is_running = profiler_state == ProfilerState::Running;
         let failure_key = match failure {
@@ -113,7 +113,7 @@ impl HostToolsEntity {
             let system_known = self
                 .connection_os_type(selected_id)
                 .is_some_and(|os| !os.eq_ignore_ascii_case("unknown"));
-            let message = host_tools_center_state(
+            let message = host_tools_center_message(
                 "lucide/activity.svg",
                 theme.text_muted,
                 render.i18n.t(if detecting {
@@ -133,10 +133,12 @@ impl HostToolsEntity {
                     .desktop_registry()
                     .and_then(|registry| registry.get(selected_id))
             {
-                self.render_probe_failure(message, Some(&handle), render, cx)
+                self.render_probe_failure(message.into_any_element(), Some(&handle), render, cx)
             } else {
-                message
+                message.size_full().flex_1().into_any_element()
             };
+            #[cfg(target_family = "wasm")]
+            let message = message.size_full().flex_1().into_any_element();
             message
         };
 
@@ -198,7 +200,7 @@ impl HostToolsEntity {
                 )
             }
         };
-        let message = host_tools_center_state(
+        let message = host_tools_center_message(
             if failed {
                 "lucide/alert-triangle.svg"
             } else {
@@ -213,7 +215,12 @@ impl HostToolsEntity {
             &render.selectable_text,
             cx,
         );
-        Some(self.render_probe_failure(message, handle.as_ref().filter(|_| failed), render, cx))
+        Some(self.render_probe_failure(
+            message.into_any_element(),
+            handle.as_ref().filter(|_| failed),
+            render,
+            cx,
+        ))
     }
 
     #[cfg(not(target_family = "wasm"))]

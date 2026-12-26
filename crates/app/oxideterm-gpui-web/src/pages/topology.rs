@@ -148,7 +148,7 @@ impl Workspace {
                 div().text_color(rgb(c)).child(s).into_any_element()
             }),
             topology: Some(CanvasTopologyFrame {
-                snapshot,
+                snapshot: snapshot.into(),
                 host_meta,
                 ssh_tools,
                 telemetry,

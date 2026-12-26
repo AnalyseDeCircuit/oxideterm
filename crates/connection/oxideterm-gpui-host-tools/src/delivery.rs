@@ -335,7 +335,7 @@ impl HostToolsEntity {
         let gpu_updated = latest_gpu_update.is_some();
         if let Some(update) = latest_gpu_update {
             self.host_gpu.snapshot_connection_id = Some(update.connection_id);
-            self.host_gpu.snapshot = Some(update.snapshot);
+            self.host_gpu.snapshot = Some(Arc::new(update.snapshot));
         }
         if profiler_changed
             && self.active_tool() == ContextSidebarTool::Container

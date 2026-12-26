@@ -269,37 +269,46 @@ pub fn parse_resource_metrics(
     previous: Option<&PreviousResourceSample>,
     timestamp_ms: u64,
 ) -> ResourceMetrics {
-    parse_resource_sample(output, previous, timestamp_ms).0
+    parse_resource_sample(&SampleSections::new(output), previous, timestamp_ms).0
 }
 
 /// A valid auxiliary section is useful to readers, but cannot prove that the
 /// requested system sample succeeded.
 pub(crate) fn parse_resource_sample(
-    output: &str,
+    sections: &SampleSections<'_>,
     previous: Option<&PreviousResourceSample>,
     timestamp_ms: u64,
-) -> (ResourceMetrics, bool) {
-    let system_info = parse_system_info(output);
-    if extract_section(output, "UNSUPPORTED").is_some() {
+) -> (ResourceMetrics, bool, Option<PreviousResourceSample>) {
+    let system_info = parse_system_info_section(sections.get("SYSTEM_INFO"));
+    if sections.get("UNSUPPORTED").is_some() {
         let mut metrics = ResourceMetrics::empty(timestamp_ms, MetricsSource::Unsupported);
         metrics.system_info = system_info;
-        return (metrics, false);
+        return (metrics, false, None);
     }
 
-    let cpu_snap = parse_cpu_snapshot(output);
-    let cpu_direct = parse_cpu_direct(output);
-    let cpu_core_snaps = parse_cpu_core_snapshots(output);
-    let net_snap = parse_net_snapshot(output);
-    let net_interface_snaps = parse_net_interface_snapshots(output);
-    let mem = parse_memory_snapshot(output);
-    let disks = parse_disks(output);
-    let disk = parse_root_disk_usage(&disks).or_else(|| parse_disk_usage_legacy(output));
-    let load = parse_loadavg(output);
-    let nproc = parse_nproc(output);
-    let gpus = parse_gpus(output);
-    let top_processes = parse_top_processes(output);
-    let docker = parse_docker_snapshot(output);
-    let services = parse_service_snapshot(output);
+    let cpu_snap = parse_cpu_snapshot_section(sections.get("STAT"));
+    let cpu_direct = parse_cpu_direct_section(sections.get("CPU_DIRECT"));
+    let cpu_core_snaps = parse_cpu_core_snapshots_section(sections.get("STAT"));
+    let net_interface_snaps = parse_net_interface_snapshots_section(sections.get("NETDEV"));
+    let net_snap = sum_network(&net_interface_snaps);
+    let disk_io = parse_disk_io_snapshot_section(sections.get("DISK_IO"));
+    let mem = parse_memory_snapshot_section(sections.get("MEMINFO"));
+    let disks = parse_disks_section(sections.get("DISKS"));
+    let disk = parse_root_disk_usage(&disks)
+        .or_else(|| parse_disk_usage_legacy_section(sections.get("DISK")));
+    let load = parse_loadavg_section(sections.get("LOADAVG"));
+    let nproc = parse_nproc_section(sections.get("NPROC"));
+    let gpus = parse_gpu_sections(sections.get("GPUS"), sections.get("GPUS_INTEL_TOP"));
+    let top_processes = parse_top_processes_section(sections.get("TOPPROCS"));
+    // These two protocols require their own closing markers.
+    let docker = sections
+        .get("DOCKER")
+        .map(|_| parse_docker_snapshot(sections.output))
+        .unwrap_or_default();
+    let services = sections
+        .get("SERVICES")
+        .map(|_| parse_service_snapshot(sections.output))
+        .unwrap_or_default();
     let has_memory = mem.is_some();
     let has_auxiliary_metrics = !gpus.is_empty()
         || !top_processes.is_empty()
@@ -328,7 +337,7 @@ pub(crate) fn parse_resource_sample(
         .collect::<Vec<_>>();
 
     let (disk_read_bytes_per_sec, disk_write_bytes_per_sec) =
-        disk_io_rates(&parse_disk_io_snapshot(output), previous, timestamp_ms);
+        disk_io_rates(&disk_io, previous, timestamp_ms);
     let (net_rx_rate, net_tx_rate) = match (
         &net_snap,
         previous.and_then(|sample| sample.net.as_ref().map(|net| (sample, net))),
@@ -354,15 +363,17 @@ pub(crate) fn parse_resource_sample(
         _ => (None, None),
     };
 
+    let previous_interfaces = previous
+        .into_iter()
+        .flat_map(|sample| sample.net_interfaces.iter().rev())
+        .map(|iface| (iface.name.as_str(), iface))
+        .collect::<std::collections::HashMap<_, _>>();
     let net_interfaces = net_interface_snaps
         .iter()
         .map(|current| {
             let (rx_bytes_per_sec, tx_bytes_per_sec) = previous
                 .and_then(|previous| {
-                    let previous_iface = previous
-                        .net_interfaces
-                        .iter()
-                        .find(|iface| iface.name == current.name)?;
+                    let previous_iface = previous_interfaces.get(current.name.as_str())?;
                     let elapsed_ms = timestamp_ms.saturating_sub(previous.timestamp_ms);
                     if elapsed_ms == 0 {
                         return None;
@@ -470,11 +481,23 @@ pub(crate) fn parse_resource_sample(
             source,
         },
         system_available,
+        baseline(
+            cpu_snap,
+            cpu_core_snaps,
+            net_snap,
+            net_interface_snaps,
+            disk_io,
+            timestamp_ms,
+        ),
     )
 }
 
 pub fn parse_system_info(output: &str) -> Option<ResourceSystemInfo> {
-    let section = extract_section(output, "SYSTEM_INFO")?;
+    parse_system_info_section(extract_section(output, "SYSTEM_INFO"))
+}
+
+fn parse_system_info_section(section: Option<&str>) -> Option<ResourceSystemInfo> {
+    let section = section?;
     let mut system_info = ResourceSystemInfo::default();
 
     for line in section.lines() {
@@ -510,10 +533,26 @@ pub fn previous_sample_from_metrics(
     metrics: &ResourceMetrics,
     output: &str,
 ) -> Option<PreviousResourceSample> {
-    let cpu = parse_cpu_snapshot(output);
-    let cpu_per_core = parse_cpu_core_snapshots(output);
-    let net = parse_net_snapshot(output);
-    let disk_io = parse_disk_io_snapshot(output);
+    let sections = SampleSections::new(output);
+    let interfaces = parse_net_interface_snapshots_section(sections.get("NETDEV"));
+    baseline(
+        parse_cpu_snapshot_section(sections.get("STAT")),
+        parse_cpu_core_snapshots_section(sections.get("STAT")),
+        sum_network(&interfaces),
+        interfaces,
+        parse_disk_io_snapshot_section(sections.get("DISK_IO")),
+        metrics.timestamp_ms,
+    )
+}
+
+fn baseline(
+    cpu: Option<CpuSnapshot>,
+    cpu_per_core: Vec<CpuSnapshot>,
+    net: Option<NetSnapshot>,
+    net_interfaces: Vec<NetInterfaceSnapshot>,
+    disk_io: Vec<DiskIoSnapshot>,
+    timestamp_ms: u64,
+) -> Option<PreviousResourceSample> {
     if cpu.is_none() && cpu_per_core.is_empty() && net.is_none() && disk_io.is_empty() {
         return None;
     }
@@ -521,14 +560,14 @@ pub fn previous_sample_from_metrics(
         cpu,
         cpu_per_core,
         net,
-        net_interfaces: parse_net_interface_snapshots(output),
-        timestamp_ms: metrics.timestamp_ms,
+        net_interfaces,
+        timestamp_ms,
         disk_io,
     })
 }
 
-fn parse_disk_io_snapshot(output: &str) -> Vec<DiskIoSnapshot> {
-    extract_section(output, "DISK_IO")
+fn parse_disk_io_snapshot_section(section: Option<&str>) -> Vec<DiskIoSnapshot> {
+    section
         .into_iter()
         .flat_map(str::lines)
         .filter_map(|line| {
@@ -554,8 +593,14 @@ fn disk_io_rates(
     if elapsed == 0 {
         return (None, None);
     }
+    let disks = previous
+        .disk_io
+        .iter()
+        .rev()
+        .map(|disk| (disk.id.as_str(), disk))
+        .collect::<std::collections::HashMap<_, _>>();
     let mut deltas = current.iter().filter_map(|disk| {
-        let old = previous.disk_io.iter().find(|old| old.id == disk.id)?;
+        let old = disks.get(disk.id.as_str())?;
         Some((
             disk.read_bytes.checked_sub(old.read_bytes)?,
             disk.written_bytes.checked_sub(old.written_bytes)?,
@@ -581,39 +626,55 @@ pub fn push_history(history: &mut Vec<ResourceMetrics>, metrics: ResourceMetrics
     }
 }
 
+pub(crate) struct SampleSections<'a> {
+    output: &'a str,
+    values: std::collections::HashMap<&'a str, &'a str>,
+}
+
+impl<'a> SampleSections<'a> {
+    pub(crate) fn new(output: &'a str) -> Self {
+        let mut values = std::collections::HashMap::new();
+        let mut previous: Option<(&str, usize)> = None;
+        let mut offset = 0;
+        for line in output.split_inclusive('\n') {
+            let marker = line.trim();
+            if is_metrics_section_marker(marker) {
+                if let Some((key, start)) = previous {
+                    values
+                        .entry(key)
+                        .or_insert_with(|| output[start..offset].trim());
+                }
+                previous = Some((&marker[3..marker.len() - 3], offset + line.len()));
+            }
+            offset += line.len();
+        }
+        if let Some((key, start)) = previous {
+            values.entry(key).or_insert_with(|| output[start..].trim());
+        }
+        Self { output, values }
+    }
+
+    pub(crate) fn get(&self, key: &str) -> Option<&'a str> {
+        self.values.get(key).copied()
+    }
+}
+
 pub(crate) fn extract_section<'a>(output: &'a str, marker: &str) -> Option<&'a str> {
-    let start_marker = format!("==={marker}===");
-    let mut section_start = None;
+    let mut start = None;
     let mut offset = 0;
     for line in output.split_inclusive('\n') {
-        let line_start = offset;
-        let line_end = line_start + line.len();
         let trimmed = line.trim();
-
-        if section_start.is_none() {
-            if trimmed == start_marker {
-                section_start = Some(line_end);
+        if is_metrics_section_marker(trimmed) {
+            if let Some(start) = start {
+                return Some(output[start..offset].trim());
             }
-        } else if is_metrics_section_marker(trimmed) {
-            return Some(output[section_start?..line_start].trim());
-        }
-
-        offset = line_end;
-    }
-
-    let trailing = &output[offset..];
-    if !trailing.is_empty() {
-        let trimmed = trailing.trim();
-        if section_start.is_none() {
-            if trimmed == start_marker {
-                section_start = Some(output.len());
+            if &trimmed[3..trimmed.len() - 3] == marker {
+                start = Some(offset + line.len());
             }
-        } else if is_metrics_section_marker(trimmed) {
-            return Some(output[section_start?..offset].trim());
         }
+        offset += line.len();
     }
-
-    section_start.map(|start| output[start..].trim())
+    start.map(|start| output[start..].trim())
 }
 
 fn is_metrics_section_marker(line: &str) -> bool {
@@ -624,7 +685,11 @@ fn is_metrics_section_marker(line: &str) -> bool {
 }
 
 pub fn parse_cpu_snapshot(output: &str) -> Option<CpuSnapshot> {
-    let section = extract_section(output, "STAT")?;
+    parse_cpu_snapshot_section(extract_section(output, "STAT"))
+}
+
+fn parse_cpu_snapshot_section(section: Option<&str>) -> Option<CpuSnapshot> {
+    let section = section?;
     let line = section.lines().find(|line| line.starts_with("cpu "))?;
     parse_cpu_line(line)
 }
@@ -646,8 +711,8 @@ fn parse_cpu_line(line: &str) -> Option<CpuSnapshot> {
     })
 }
 
-fn parse_cpu_core_snapshots(output: &str) -> Vec<CpuSnapshot> {
-    let Some(section) = extract_section(output, "STAT") else {
+fn parse_cpu_core_snapshots_section(section: Option<&str>) -> Vec<CpuSnapshot> {
+    let Some(section) = section else {
         return Vec::new();
     };
     section
@@ -666,8 +731,8 @@ fn parse_cpu_core_snapshots(output: &str) -> Vec<CpuSnapshot> {
         .collect()
 }
 
-fn parse_cpu_direct(output: &str) -> Option<f64> {
-    extract_section(output, "CPU_DIRECT")?
+fn parse_cpu_direct_section(section: Option<&str>) -> Option<f64> {
+    section?
         .lines()
         .find_map(|line| line.trim().parse::<f64>().ok())
         .map(|value| value.clamp(0.0, 100.0))
@@ -689,7 +754,11 @@ pub fn parse_meminfo(output: &str) -> Option<(u64, u64)> {
 }
 
 pub fn parse_memory_snapshot(output: &str) -> Option<MemorySnapshot> {
-    let section = extract_section(output, "MEMINFO")?;
+    parse_memory_snapshot_section(extract_section(output, "MEMINFO"))
+}
+
+fn parse_memory_snapshot_section(section: Option<&str>) -> Option<MemorySnapshot> {
+    let section = section?;
     let mut total_kb = None;
     let mut available_kb = None;
     let mut free_kb = None;
@@ -751,7 +820,11 @@ fn extract_kb_value(line: &str) -> Option<u64> {
 }
 
 pub fn parse_loadavg(output: &str) -> Option<(f64, f64, f64)> {
-    let section = extract_section(output, "LOADAVG")?;
+    parse_loadavg_section(extract_section(output, "LOADAVG"))
+}
+
+fn parse_loadavg_section(section: Option<&str>) -> Option<(f64, f64, f64)> {
+    let section = section?;
     let line = section.lines().next()?;
     let parts = line.split_whitespace().collect::<Vec<_>>();
     if parts.len() < 3 {
@@ -765,7 +838,12 @@ pub fn parse_loadavg(output: &str) -> Option<(f64, f64, f64)> {
 }
 
 pub fn parse_net_snapshot(output: &str) -> Option<NetSnapshot> {
-    let interfaces = parse_net_interface_snapshots(output);
+    sum_network(&parse_net_interface_snapshots_section(extract_section(
+        output, "NETDEV",
+    )))
+}
+
+fn sum_network(interfaces: &[NetInterfaceSnapshot]) -> Option<NetSnapshot> {
     if interfaces.is_empty() {
         return None;
     }
@@ -775,8 +853,8 @@ pub fn parse_net_snapshot(output: &str) -> Option<NetSnapshot> {
     })
 }
 
-fn parse_net_interface_snapshots(output: &str) -> Vec<NetInterfaceSnapshot> {
-    let Some(section) = extract_section(output, "NETDEV") else {
+fn parse_net_interface_snapshots_section(section: Option<&str>) -> Vec<NetInterfaceSnapshot> {
+    let Some(section) = section else {
         return Vec::new();
     };
     section
@@ -815,16 +893,21 @@ fn should_skip_net_interface(name: &str) -> bool {
 }
 
 pub fn parse_nproc(output: &str) -> Option<u32> {
-    let section = extract_section(output, "NPROC")?;
+    parse_nproc_section(extract_section(output, "NPROC"))
+}
+
+fn parse_nproc_section(section: Option<&str>) -> Option<u32> {
+    let section = section?;
     section.lines().next()?.trim().parse().ok()
 }
 
 pub fn parse_disk_usage(output: &str) -> Option<(u64, u64)> {
-    parse_root_disk_usage(&parse_disks(output)).or_else(|| parse_disk_usage_legacy(output))
+    parse_root_disk_usage(&parse_disks(output))
+        .or_else(|| parse_disk_usage_legacy_section(extract_section(output, "DISK")))
 }
 
-fn parse_disk_usage_legacy(output: &str) -> Option<(u64, u64)> {
-    let section = extract_section(output, "DISK")?;
+fn parse_disk_usage_legacy_section(section: Option<&str>) -> Option<(u64, u64)> {
+    let section = section?;
     let line = section.lines().find(|line| !line.trim().is_empty())?;
     let parts = line.split_whitespace().collect::<Vec<_>>();
     if parts.len() < 3 {
@@ -839,7 +922,11 @@ fn parse_disk_usage_legacy(output: &str) -> Option<(u64, u64)> {
 }
 
 pub fn parse_disks(output: &str) -> Vec<ResourceDisk> {
-    let Some(section) = extract_section(output, "DISKS") else {
+    parse_disks_section(extract_section(output, "DISKS"))
+}
+
+fn parse_disks_section(section: Option<&str>) -> Vec<ResourceDisk> {
+    let Some(section) = section else {
         return Vec::new();
     };
     section
@@ -888,7 +975,11 @@ fn parse_root_disk_usage(disks: &[ResourceDisk]) -> Option<(u64, u64)> {
 }
 
 pub fn parse_top_processes(output: &str) -> Vec<ResourceTopProcess> {
-    let Some(section) = extract_section(output, "TOPPROCS") else {
+    parse_top_processes_section(extract_section(output, "TOPPROCS"))
+}
+
+fn parse_top_processes_section(section: Option<&str>) -> Vec<ResourceTopProcess> {
+    let Some(section) = section else {
         return Vec::new();
     };
     section
@@ -937,8 +1028,15 @@ pub fn parse_top_processes(output: &str) -> Vec<ResourceTopProcess> {
 }
 
 pub fn parse_gpus(output: &str) -> Vec<ResourceGpu> {
-    let Some(section) = extract_section(output, "GPUS") else {
-        return parse_intel_gpu_top(output).into_iter().collect();
+    parse_gpu_sections(
+        extract_section(output, "GPUS"),
+        extract_section(output, "GPUS_INTEL_TOP"),
+    )
+}
+
+fn parse_gpu_sections(section: Option<&str>, intel: Option<&str>) -> Vec<ResourceGpu> {
+    let Some(section) = section else {
+        return parse_intel_gpu_top_section(intel).into_iter().collect();
     };
     let mut gpus = section
         .lines()
@@ -947,7 +1045,7 @@ pub fn parse_gpus(output: &str) -> Vec<ResourceGpu> {
     if !gpus
         .iter()
         .any(|gpu| gpu.name.to_ascii_lowercase().contains("intel"))
-        && let Some(intel_gpu) = parse_intel_gpu_top(output)
+        && let Some(intel_gpu) = parse_intel_gpu_top_section(intel)
     {
         gpus.push(intel_gpu);
     }
@@ -1025,8 +1123,8 @@ fn parse_gpu_mib(value: &str) -> Option<u64> {
     })
 }
 
-fn parse_intel_gpu_top(output: &str) -> Option<ResourceGpu> {
-    let section = extract_section(output, "GPUS_INTEL_TOP")?;
+fn parse_intel_gpu_top_section(section: Option<&str>) -> Option<ResourceGpu> {
+    let section = section?;
     let utilization = parse_max_intel_busy_percent(section)?;
     Some(ResourceGpu {
         index: 0,

@@ -2838,6 +2838,15 @@ fn connection_selector_lists_and_selects_local_after_ssh(cx: &mut TestAppContext
             "Production (host.example)"
         );
         options[2].host = "host.example".into();
+        let labels = ConnectionLabelIndex::new(&options);
+        assert_eq!(
+            labels.display(&options[0]),
+            "Production (alice@host.example:22)"
+        );
+        assert_eq!(
+            labels.display(&options[2]),
+            "Production (alice@host.example:2222)"
+        );
         assert_eq!(
             monitor_connection_display_label(&options[2], &options),
             "Production (alice@host.example:2222)"
@@ -3051,6 +3060,10 @@ fn connection_selector_stays_in_the_title_bar_and_overlays_the_page(cx: &mut Tes
     let login_hint = "若登录后还需选择账号或主机，可在「编辑连接」中添加「登录动作 (Expect / Send)」，然后重新连接。";
     assert!(window.debug_bounds("host-monitor-probe-details").is_none());
     assert!(window.debug_bounds(login_hint).is_none());
+    assert!(
+        toggle.top() >= content.top() && toggle.bottom() <= content.bottom(),
+        "{toggle:?} {content:?}"
+    );
     window.simulate_click(toggle.center(), gpui::Modifiers::default());
     let details = window.debug_bounds("host-monitor-probe-details").unwrap();
     let hint = window.debug_bounds(login_hint).unwrap();

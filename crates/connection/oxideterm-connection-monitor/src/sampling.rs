@@ -150,8 +150,9 @@ impl SamplingSessions {
     }
 
     pub(crate) fn detach(&self, id: &str, wake: &Arc<Notify>) {
-        if let Some(reads) = lock(&self.0).get(id) {
-            let mut state = lock(reads);
+        let reads = lock(&self.0).get(id).cloned();
+        if let Some(reads) = reads {
+            let mut state = lock(&reads);
             if let Some((&primary, read)) = state
                 .iter_mut()
                 .find(|(_, read)| read.owner.ptr_eq(&Arc::downgrade(wake)))
@@ -170,11 +171,10 @@ impl SamplingSessions {
 
 impl ProfilerRegistry {
     pub fn sampling_status(&self, id: &str, target: SamplingTarget) -> SamplingStatus {
-        let sessions = lock(&self.sampling.0);
-        let Some(reads) = sessions.get(id) else {
+        let Some(reads) = lock(&self.sampling.0).get(id).cloned() else {
             return SamplingStatus::default();
         };
-        let reads = lock(reads);
+        let reads = lock(&reads);
         let mut status = reads.get(&target).map(Read::status).unwrap_or_default();
         if target == SamplingTarget::Containers && !status.stopped {
             // Even with a healthy channel, the page can be waiting on every remaining engine.
@@ -187,14 +187,16 @@ impl ProfilerRegistry {
     }
 
     pub fn forget_sampling_session(&self, id: &str) {
-        if let Some(reads) = lock(&self.sampling.0).remove(id) {
+        let reads = lock(&self.sampling.0).remove(id);
+        if let Some(reads) = reads {
             lock(&reads).clear();
         }
     }
 
     pub fn interrupt_sampling(&self, id: &str) {
-        if let Some(reads) = lock(&self.sampling.0).get(id) {
-            for (target, read) in lock(reads).iter_mut() {
+        let reads = lock(&self.sampling.0).get(id).cloned();
+        if let Some(reads) = reads {
+            for (target, read) in lock(&reads).iter_mut() {
                 if let Some((started, interval)) = read.started {
                     let anchor = if *target == SamplingTarget::Containers {
                         Instant::now()

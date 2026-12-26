@@ -155,6 +155,7 @@ struct SampleHost {
     clock: BackgroundExecutor,
     gpu_sampling: Cell<bool>,
     history: Rc<RefCell<Vec<ResourceMetrics>>>,
+    process_rows: RefCell<Option<(u64, std::sync::Arc<Vec<ResourceTopProcess>>)>>,
     tick: Rc<Cell<u64>>,
 }
 
@@ -369,6 +370,9 @@ impl HostToolsBridge for SampleHost {
             label: Some("OxideTerm".into()),
         }]
     }
+    fn has_connections(&self) -> bool {
+        true
+    }
     fn os_type(&self, id: &str) -> Option<String> {
         (id == "demo").then(|| "linux".into())
     }
@@ -382,30 +386,54 @@ impl HostToolsBridge for SampleHost {
     fn target(&self, id: &str) -> Option<HostCaptureTarget> {
         (id == "demo").then(|| Rc::new(DemoHostCapture) as HostCaptureTarget)
     }
-    fn profiler_snapshot(&self, id: &str) -> Option<ConnectionProfilerSnapshot> {
-        if id != "demo" {
-            return None;
-        }
-        let mut history = self.history.borrow().clone();
+    fn profiler_current(&self, id: &str) -> Option<(Option<ResourceMetrics>, ProfilerState)> {
+        let state = self.profiler_state(id)?;
+        let mut metrics =
+            self.history.borrow().last().cloned().unwrap_or_else(|| {
+                Self::build_metrics(self.tick.get(), js_sys::Date::now() as u64)
+            });
         if !self.sampling.get().is_some_and(|config| config.docker) {
-            for sample in &mut history {
-                sample.docker = Default::default();
-            }
+            metrics.docker = Default::default();
         }
-        let metrics = history
-            .last()
-            .cloned()
-            .unwrap_or_else(|| Self::build_metrics(self.tick.get(), js_sys::Date::now() as u64));
-        Some(ConnectionProfilerSnapshot {
-            history,
-            metrics: Some(metrics),
-            state: if self.sampling.get().is_some() {
-                ProfilerState::Running
-            } else {
-                ProfilerState::Stopped
-            },
-            failure: None,
+        Some((Some(metrics), state))
+    }
+    fn profiler_processes(&self, id: &str) -> Option<std::sync::Arc<Vec<ResourceTopProcess>>> {
+        self.profiler_state(id)?;
+        let tick = self.tick.get();
+        let mut cached = self.process_rows.borrow_mut();
+        if let Some((generation, rows)) = cached.as_ref()
+            && *generation == tick
+        {
+            return Some(rows.clone());
+        }
+        let rows = std::sync::Arc::new(self.history.borrow().last()?.top_processes.clone());
+        *cached = Some((tick, rows.clone()));
+        Some(rows)
+    }
+    fn profiler_state(&self, id: &str) -> Option<ProfilerState> {
+        (id == "demo").then_some(if self.sampling.get().is_some() {
+            ProfilerState::Running
+        } else {
+            ProfilerState::Stopped
         })
+    }
+    fn profiler_failure(&self, _: &str) -> Option<ProfilerFailure> {
+        None
+    }
+    fn profiler_trends(&self, id: &str) -> Vec<ResourceTrendSample> {
+        if id != "demo" {
+            return Vec::new();
+        }
+        self.history
+            .borrow()
+            .iter()
+            .map(|m| ResourceTrendSample {
+                timestamp_ms: m.timestamp_ms,
+                cpu_percent: m.cpu_percent,
+                rx_bytes_per_sec: m.net_rx_bytes_per_sec,
+                tx_bytes_per_sec: m.net_tx_bytes_per_sec,
+            })
+            .collect()
     }
     fn profiler_ids(&self) -> Vec<String> {
         self.sampling
@@ -582,6 +610,7 @@ impl Monitor {
                     clock: cx.background_executor().clone(),
                     gpu_sampling: Cell::new(false),
                     history,
+                    process_rows: RefCell::new(None),
                     tick,
                 }),
                 cx,

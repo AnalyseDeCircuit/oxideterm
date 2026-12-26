@@ -7,7 +7,7 @@
 use super::*;
 
 use oxideterm_connection_monitor::container::{
-    ContainerCapture, ContainerInstance, ContainerStatus, DockerIssue,
+    Container, ContainerCapture, ContainerInstance, ContainerStat, ContainerStatus, DockerIssue,
     container_action_availability, pod_action_availability,
 };
 use oxideterm_gpui_ui::button::IconButtonOptions;
@@ -102,44 +102,67 @@ fn next_container_sort(
     }
 }
 
-/// Stats ids are 12-character abbreviations while inventory ids are full
-/// digests (`--no-trunc`), so either side may be the shorter form.
-fn container_stat_for<'a>(
-    stats: &'a [oxideterm_connection_monitor::container::ContainerStat],
-    container_id: &str,
-) -> Option<&'a oxideterm_connection_monitor::container::ContainerStat> {
-    stats.iter().find(|stat| {
-        let stat_id = stat.id.trim();
-        let container_id = container_id.trim();
-        stat_id.eq_ignore_ascii_case(container_id)
-            || (stat_id.len() >= 12
-                && container_id.len() >= 12
-                && (stat_id.starts_with(container_id) || container_id.starts_with(stat_id)))
-    })
+// Inventory IDs and stats IDs may abbreviate one another. Keep the original
+// comparison and first-match order inside each prefix bucket, including collisions.
+fn stat_matches(stat_id: &str, id: &str) -> bool {
+    let stat_id = stat_id.trim();
+    let id = id.trim();
+    stat_id.eq_ignore_ascii_case(id)
+        || (stat_id.len() >= 12
+            && id.len() >= 12
+            && (stat_id.starts_with(id) || id.starts_with(stat_id)))
 }
 
-fn container_sort_value(
-    container: &oxideterm_connection_monitor::container::Container,
-    sort: ContainerSortKey,
-    stats: &[oxideterm_connection_monitor::container::ContainerStat],
-) -> Option<f64> {
-    let stat = container_stat_for(stats, &container.id)?;
-    match sort {
-        ContainerSortKey::Cpu => Some(stat.cpu_percent_value),
-        ContainerSortKey::Memory => Some(stat.mem_usage_bytes as f64),
+fn stat_prefix(id: &str) -> [u8; 12] {
+    let mut prefix = [0; 12];
+    for (dest, byte) in prefix.iter_mut().zip(id.trim().bytes()) {
+        *dest = byte.to_ascii_lowercase();
     }
+    prefix
 }
 
-/// Rows without a stats sample keep the engine's relative order at the end,
-/// so a half-finished capture cannot shake the list.
+fn matched_containers<'a>(
+    source: &'a [Container],
+    query: &str,
+    stats: &[ContainerStat],
+) -> Vec<(&'a Container, Option<usize>)> {
+    let mut by_prefix = HashMap::with_capacity(stats.len());
+    for (index, stat) in stats.iter().enumerate() {
+        by_prefix
+            .entry(stat_prefix(&stat.id))
+            .or_insert_with(Vec::new)
+            .push(index);
+    }
+    source
+        .iter()
+        .filter(|c| c.matches_query(query))
+        .map(|container| {
+            let index = by_prefix
+                .get(&stat_prefix(&container.id))
+                .and_then(|bucket| {
+                    bucket
+                        .iter()
+                        .copied()
+                        .find(|&i| stat_matches(&stats[i].id, &container.id))
+                });
+            (container, index)
+        })
+        .collect()
+}
+
+/// Rows without a stats sample keep the engine's relative order at the end.
 fn sort_containers(
-    containers: &mut [oxideterm_connection_monitor::container::Container],
+    containers: &mut [(&Container, Option<usize>)],
     sort: ContainerSort,
-    stats: &[oxideterm_connection_monitor::container::ContainerStat],
+    stats: &[ContainerStat],
 ) {
+    let value = |i: usize| match sort.key {
+        ContainerSortKey::Cpu => stats[i].cpu_percent_value,
+        ContainerSortKey::Memory => stats[i].mem_usage_bytes as f64,
+    };
     containers.sort_by(|left, right| {
-        let left_value = container_sort_value(left, sort.key, stats);
-        let right_value = container_sort_value(right, sort.key, stats);
+        let left_value = left.1.map(value);
+        let right_value = right.1.map(value);
         match (left_value, right_value) {
             (Some(left), Some(right)) => {
                 let order = left
@@ -266,7 +289,7 @@ pub fn confirm_label_key(kind: HostContainerConfirmKind) -> &'static str {
 /// A row in the shared virtual list. One list serves every inventory tab.
 #[derive(Clone)]
 enum ContainerRow {
-    Container(oxideterm_connection_monitor::container::Container),
+    Container(Container, Option<usize>),
     Image(oxideterm_connection_monitor::container::Image),
     Volume(oxideterm_connection_monitor::container::Volume),
     Network(oxideterm_connection_monitor::container::Network),
@@ -291,7 +314,7 @@ fn container_row_is_selected(row: &ContainerRow, selected_row: Option<&str>) -> 
         return false;
     };
     match row {
-        ContainerRow::Container(container) => container.id == selected,
+        ContainerRow::Container(container, _) => container.id == selected,
         ContainerRow::Image(image) => image_row_identity(image) == selected,
         // Volumes and networks always show their actions.
         ContainerRow::Volume(_) | ContainerRow::Network(_) => false,
@@ -306,7 +329,7 @@ fn container_row_signature(row: &ContainerRow, selected: bool) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = DefaultHasher::new();
     match row {
-        ContainerRow::Container(container) => {
+        ContainerRow::Container(container, _) => {
             0u8.hash(&mut hasher);
             container.id.hash(&mut hasher);
         }
@@ -386,7 +409,7 @@ impl HostToolsEntity {
         else {
             return Vec::new();
         };
-        self.instances_for_inventory(id, self.container_sampling(id).as_ref())
+        self.instances_for_inventory(id, self.container_sampling(id).as_deref())
     }
 
     fn instances_for_inventory(
@@ -428,10 +451,11 @@ impl HostToolsEntity {
     pub(super) fn container_sampling(
         &self,
         connection_id: &str,
-    ) -> Option<oxideterm_connection_monitor::container::ContainerSamplingSnapshot> {
+    ) -> Option<Arc<oxideterm_connection_monitor::container::ContainerSamplingSnapshot>> {
         #[cfg(not(target_family = "wasm"))]
         {
-            self.profiler_registry.container_snapshot(connection_id)
+            self.profiler_registry
+                .shared_container_snapshot(connection_id)
         }
         #[cfg(target_family = "wasm")]
         {
@@ -503,7 +527,7 @@ impl HostToolsEntity {
                 })
                 .and_then(|discovery| discovery.docker_issue()),
         };
-        let instances = self.instances_for_inventory(&selected_connection_id, sampling.as_ref());
+        let instances = self.instances_for_inventory(&selected_connection_id, sampling.as_deref());
         let instance = self
             .host_container
             .selected_instance_id
@@ -687,17 +711,13 @@ impl HostToolsEntity {
         stats: &[oxideterm_connection_monitor::container::ContainerStat],
     ) -> Vec<ContainerRow> {
         let query = self.ui.host_container_search_query.trim().to_lowercase();
-        let mut containers = source
-            .iter()
-            .filter(|container| container.matches_query(&query))
-            .cloned()
-            .collect::<Vec<_>>();
+        let mut containers = matched_containers(source, &query, stats);
         if let Some(sort) = self.host_container.container_sort {
             sort_containers(&mut containers, sort, stats);
         }
         containers
             .into_iter()
-            .map(ContainerRow::Container)
+            .map(|(container, stat)| ContainerRow::Container(container.clone(), stat))
             .collect()
     }
 
@@ -816,7 +836,7 @@ impl HostToolsEntity {
             && (!panel.read_only || panel.status == ContainerStatus::Available))
             .then(|| {
                 self.render_container_body(
-                    &panel,
+                    panel,
                     &search_ime,
                     tokens,
                     i18n,
@@ -1095,7 +1115,7 @@ impl HostToolsEntity {
     #[allow(clippy::too_many_arguments)]
     fn render_container_body(
         &self,
-        panel: &HostContainerPanelSnapshot,
+        panel: HostContainerPanelSnapshot,
         search_ime: &HostToolsPlainTextImeFrame,
         tokens: &ThemeTokens,
         i18n: &I18n,
@@ -1213,7 +1233,7 @@ impl HostToolsEntity {
                     .flex_col()
                     .gap_2()
                     .child(self.render_container_search(search_ime, tokens, i18n, cx))
-                    .child(self.render_container_count_row(panel, tokens, i18n, cx)),
+                    .child(self.render_container_count_row(&panel, tokens, i18n, cx)),
             )
             .child(self.render_container_table(
                 panel,
@@ -1333,7 +1353,7 @@ impl HostToolsEntity {
                     marked_text: ime.marked_text(),
                 },
             )
-            .h(px(34.0))
+            .h(px(tokens.metrics.ui_control_height))
             .cursor(CursorStyle::IBeam)
             .on_mouse_down(
                 MouseButton::Left,
@@ -1738,7 +1758,7 @@ impl HostToolsEntity {
 
     fn render_container_table(
         &self,
-        panel: &HostContainerPanelSnapshot,
+        panel: HostContainerPanelSnapshot,
         tokens: &ThemeTokens,
         i18n: &I18n,
         mono_font_family: SharedString,
@@ -1780,9 +1800,9 @@ impl HostToolsEntity {
             &panel.rows,
             self.host_container.selected_row.as_deref(),
         );
-        let rows = Arc::new(panel.rows.clone());
-        let instance = panel.instance.clone();
-        let connection_id = Arc::new(panel.selected_connection_id.clone());
+        let rows = panel.rows;
+        let instance = panel.instance;
+        let connection_id = panel.selected_connection_id;
         let list_state = self.host_container.list_state.clone();
         // Containers carry the sampled CPU/memory/PID line, so their estimate
         // is one text line taller than the other inventories.
@@ -1813,13 +1833,10 @@ impl HostToolsEntity {
                         list_state,
                         list_spec,
                         move |index, _window, cx| {
-                            let rows = Arc::clone(&rows);
-                            let instance = instance.clone();
-                            let connection_id = Arc::clone(&connection_id);
                             let mono_font_family = row_mono_font_family.clone();
                             host_tools.update(cx, |host_tools, cx| {
                                 host_tools.render_container_row(
-                                    rows.get(index).cloned(),
+                                    rows.get(index),
                                     instance.clone(),
                                     connection_id.as_str(),
                                     &row_tokens,
@@ -1875,7 +1892,7 @@ impl HostToolsEntity {
     fn render_container_summary(
         shell: gpui::Div,
         container: &oxideterm_connection_monitor::container::Container,
-        stats: &[oxideterm_connection_monitor::container::ContainerStat],
+        stat: Option<&ContainerStat>,
         tokens: &ThemeTokens,
         i18n: &I18n,
         mono_font_family: SharedString,
@@ -1893,7 +1910,6 @@ impl HostToolsEntity {
         // CPU, memory and the host PID share one muted line: they are
         // sampled, so a separate column per value would read as a table
         // that also moves the rows on every refresh.
-        let stat = container_stat_for(stats, &container.id);
         let stats_line = format!(
             "{} {} · {} {} · {} {}",
             i18n.t("sidebar.host_container.columns.cpu"),
@@ -1989,7 +2005,7 @@ impl HostToolsEntity {
 
     fn render_container_row(
         &self,
-        row: Option<ContainerRow>,
+        row: Option<&ContainerRow>,
         instance: Option<ContainerInstance>,
         connection_id: &str,
         tokens: &ThemeTokens,
@@ -2014,7 +2030,15 @@ impl HostToolsEntity {
             .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
             .hover(|style| style.bg(rgb(theme.bg_hover)));
         match row {
-            ContainerRow::Container(container) => {
+            ContainerRow::Container(container, stat_index) => {
+                // A live sample may have changed between list layout and row paint.
+                let lookup = |stats: &[ContainerStat]| {
+                    stat_index.filter(|&i| {
+                        stats
+                            .get(i)
+                            .is_some_and(|s| stat_matches(&s.id, &container.id))
+                    })
+                };
                 let Some(instance) = instance else {
                     #[cfg(not(target_family = "wasm"))]
                     if self.selected_connection_id() == Some(connection_id)
@@ -2023,8 +2047,8 @@ impl HostToolsEntity {
                     {
                         return Self::render_container_summary(
                             shell,
-                            &container,
-                            &sample.stats,
+                            container,
+                            lookup(&sample.stats).map(|i| &sample.stats[i]),
                             tokens,
                             i18n,
                             mono_font_family,
@@ -2379,8 +2403,11 @@ impl HostToolsEntity {
                 }
                 Self::render_container_summary(
                     shell.when(selected, |row| row.bg(rgb(theme.bg_hover))),
-                    &container,
-                    self.host_container.stats.as_deref().unwrap_or_default(),
+                    container,
+                    self.host_container
+                        .stats
+                        .as_ref()
+                        .and_then(|stats| lookup(stats).map(|i| &stats[i])),
                     tokens,
                     i18n,
                     mono_font_family,
@@ -2831,7 +2858,7 @@ impl HostToolsEntity {
                             .truncate()
                             .text_size(px(tokens.metrics.ui_text_2xs))
                             .text_color(rgb(theme.text_muted))
-                            .child(volume.driver),
+                            .child(volume.driver.clone()),
                     )
                     .child(actions)
                     .into_any_element()
@@ -2940,7 +2967,7 @@ impl HostToolsEntity {
                             .truncate()
                             .text_size(px(tokens.metrics.ui_text_2xs))
                             .text_color(rgb(theme.text_muted))
-                            .child(network.scope),
+                            .child(network.scope.clone()),
                     )
                     .child(actions)
                     .into_any_element()
@@ -4742,14 +4769,17 @@ mod tests {
         };
         let stats = vec![
             // Stats abbreviate the id, inventory carries the full digest.
+            stat("aaaaaaaaaaaa9999", 90.0, 999),
             stat("aaaaaaaaaaaa", 0.5, 200),
+            stat("aaaaaaaaaaaaaaaaaaaa", 88.0, 888),
             stat("bbbbbbbbbbbb", 12.5, 900),
         ];
-        let mut containers = vec![
+        let source = vec![
             container("aaaaaaaaaaaaaaaaaaaa", "web"),
             container("bbbbbbbbbbbbbbbbbbbb", "api"),
             container("cccccccccccccccccccc", "no-stats"),
         ];
+        let mut containers = matched_containers(&source, "", &stats);
         sort_containers(
             &mut containers,
             ContainerSort {
@@ -4758,7 +4788,7 @@ mod tests {
             },
             &stats,
         );
-        let names: Vec<&str> = containers.iter().map(|c| c.name.as_str()).collect();
+        let names: Vec<&str> = containers.iter().map(|(c, _)| c.name.as_str()).collect();
         // Unknown samples stay last in both directions.
         assert_eq!(names, ["web", "api", "no-stats"]);
 
@@ -4770,7 +4800,7 @@ mod tests {
             },
             &stats,
         );
-        let names: Vec<&str> = containers.iter().map(|c| c.name.as_str()).collect();
+        let names: Vec<&str> = containers.iter().map(|(c, _)| c.name.as_str()).collect();
         assert_eq!(names, ["api", "web", "no-stats"]);
     }
 
@@ -4879,7 +4909,7 @@ mod tests {
             });
             let first_container = |entity: &HostToolsEntity| {
                 let panel = entity.container_panel_snapshot().unwrap();
-                let ContainerRow::Container(row) = &panel.rows[0] else {
+                let ContainerRow::Container(row, _) = &panel.rows[0] else {
                     panic!("container expected")
                 };
                 row.id.clone()

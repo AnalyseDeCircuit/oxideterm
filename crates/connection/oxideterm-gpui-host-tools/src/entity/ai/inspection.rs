@@ -304,7 +304,7 @@ fn parse(resource: &str, output: &str, gpu: bool) -> Option<Value> {
         "filesystems" => serde_json::to_value(monitor::parse_filesystem_snapshot(output)).ok()?,
         "packages" => serde_json::to_value(parse_package_snapshot(output)).ok()?,
         "schedules" => serde_json::to_value(monitor::parse_scheduled_task_snapshot(output)).ok()?,
-        "logs" => log_metadata(parse_log_snapshot(output)),
+        "logs" => log_metadata(&parse_log_snapshot(output)),
         _ => return None,
     };
     if let Some(message) = value.pointer_mut("/status/error/message") {
