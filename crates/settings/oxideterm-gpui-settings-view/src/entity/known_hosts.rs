@@ -5,8 +5,35 @@ use crate::{
     components::SettingsControls,
     known_hosts_page::{KnownHostsRequest, PortableKnownHostEntry, PortableKnownHostsSnapshot},
 };
-use gpui::{AnyElement, App, ScrollHandle};
-use oxideterm_ssh::{KnownHostEntry, KnownHostsSnapshot, list_known_hosts, remove_host_key};
+use gpui::{AnyElement, App};
+use oxideterm_ssh::{KnownHostEntry, list_known_hosts, remove_host_key};
+
+pub struct KnownHostsSnapshot {
+    path: std::path::PathBuf,
+    exists: bool,
+    pub entries: std::sync::Arc<[PortableKnownHostEntry]>,
+}
+
+impl From<oxideterm_ssh::KnownHostsSnapshot> for KnownHostsSnapshot {
+    fn from(snapshot: oxideterm_ssh::KnownHostsSnapshot) -> Self {
+        Self {
+            path: snapshot.path,
+            exists: snapshot.exists,
+            entries: snapshot
+                .entries
+                .into_iter()
+                .map(|entry| PortableKnownHostEntry {
+                    host: entry.host,
+                    port: entry.port,
+                    key_type: entry.key_type,
+                    fingerprint: entry.fingerprint,
+                    line_number: None,
+                    can_remove: entry.can_remove,
+                })
+                .collect(),
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct KnownHostsState {
@@ -15,7 +42,7 @@ pub struct KnownHostsState {
     pub query: String,
     pub pending_delete: Option<KnownHostEntry>,
     pub task: Option<Task<()>>,
-    pub scroll: ScrollHandle,
+    pub(crate) scroll: crate::known_hosts_page::KnownHostsList,
 }
 
 impl From<&KnownHostEntry> for PortableKnownHostEntry {
@@ -41,9 +68,7 @@ impl SettingsControls<'_> {
         let state = &settings.read(cx).known_hosts;
         let file = state.snapshot.as_ref();
         let snapshot = PortableKnownHostsSnapshot {
-            entries: file
-                .map(|s| s.entries.iter().map(Into::into).collect())
-                .unwrap_or_default(),
+            entries: file.map(|s| s.entries.clone()).unwrap_or_default(),
             source: file.map(|s| s.path.display().to_string()),
             loading: state.task.is_some(),
             error: state.error.clone(),
@@ -111,7 +136,7 @@ impl SettingsWorkspaceEntity {
             let _ = settings.update(cx, |settings, cx| {
                 settings.known_hosts.task = None;
                 match result {
-                    Ok(snapshot) => settings.known_hosts.snapshot = Some(snapshot),
+                    Ok(snapshot) => settings.known_hosts.snapshot = Some(snapshot.into()),
                     Err(error) => settings.known_hosts.error = Some(error),
                 }
                 cx.notify();
@@ -147,7 +172,7 @@ impl SettingsWorkspaceEntity {
             let _ = settings.update(cx, |settings, cx| {
                 settings.known_hosts.task = None;
                 match result {
-                    Ok(snapshot) => settings.known_hosts.snapshot = Some(snapshot),
+                    Ok(snapshot) => settings.known_hosts.snapshot = Some(snapshot.into()),
                     Err(error) => settings.known_hosts.error = Some(error),
                 }
                 cx.notify();

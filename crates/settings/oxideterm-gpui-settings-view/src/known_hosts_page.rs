@@ -32,7 +32,7 @@ pub struct PortableKnownHostEntry {
 
 #[derive(Default)]
 pub struct PortableKnownHostsSnapshot {
-    pub entries: Vec<PortableKnownHostEntry>,
+    pub entries: std::sync::Arc<[PortableKnownHostEntry]>,
     pub source: Option<String>,
     pub loading: bool,
     pub error: Option<String>,
@@ -45,9 +45,83 @@ pub(crate) enum KnownHostsRequest {
     Delete(PortableKnownHostEntry),
 }
 
+const ROW_HEIGHT: f32 = 112.0;
+
+#[derive(Default)]
+pub(crate) struct KnownHostsList {
+    short: ScrollHandle,
+    filtered: std::cell::RefCell<Option<FilteredHosts>>,
+}
+
+struct FilteredHosts {
+    source: std::sync::Weak<[PortableKnownHostEntry]>,
+    query: String,
+    indices: Rc<[usize]>,
+    list: gpui::ListState,
+    pending: Option<PortableKnownHostEntry>,
+}
+
+impl KnownHostsList {
+    fn rows(
+        &self,
+        entries: &std::sync::Arc<[PortableKnownHostEntry]>,
+        query: &str,
+        pending: Option<&PortableKnownHostEntry>,
+    ) -> (Rc<[usize]>, gpui::ListState) {
+        let mut slot = self.filtered.borrow_mut();
+        let source = std::sync::Arc::downgrade(entries);
+        if slot
+            .as_ref()
+            .is_some_and(|old| !old.source.ptr_eq(&source) || old.query != query)
+        {
+            *slot = None;
+        }
+        let rows = slot.get_or_insert_with(|| {
+            let indices: Rc<[_]> = entries
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| {
+                    query.is_empty()
+                        || entry.host.to_lowercase().contains(query)
+                        || entry.fingerprint.to_lowercase().contains(query)
+                        || entry.key_type.to_lowercase().contains(query)
+                        || entry
+                            .port
+                            .is_some_and(|port| port.to_string().contains(query))
+                })
+                .map(|(i, _)| i)
+                .collect();
+            let spec =
+                oxideterm_gpui_ui::virtual_list::TauriVirtualListSpec::new(px(ROW_HEIGHT), 2);
+            let list =
+                gpui::ListState::new(indices.len(), gpui::ListAlignment::Top, spec.overdraw())
+                    .with_uniform_item_height(px(ROW_HEIGHT));
+            FilteredHosts {
+                source,
+                query: query.to_owned(),
+                indices,
+                list,
+                pending: pending.cloned(),
+            }
+        });
+        if rows.pending.as_ref() != pending {
+            for (i, &index) in rows.indices.iter().enumerate() {
+                if Some(&entries[index]) == pending
+                    || Some(&entries[index]) == rows.pending.as_ref()
+                {
+                    rows.list.remeasure_items(i..i + 1);
+                }
+            }
+            rows.pending = pending.cloned();
+        }
+        (rows.indices.clone(), rows.list.clone())
+    }
+}
+
 impl SettingsControls<'_> {
     fn known_hosts_button(
-        &self,
+        tokens: &oxideterm_theme::ThemeTokens,
+        i18n: &oxideterm_i18n::I18n,
         label: &'static str,
         icon: &'static str,
         danger: bool,
@@ -55,9 +129,9 @@ impl SettingsControls<'_> {
         action: impl Fn(&mut App) + 'static,
     ) -> AnyElement {
         toolbar_button(
-            self.tokens,
-            self.i18n.t(label),
-            Some(render_icon(icon, 14.0, rgb(self.tokens.ui.text))),
+            tokens,
+            i18n.t(label),
+            Some(render_icon(icon, 14.0, rgb(tokens.ui.text))),
             ToolbarButtonOptions {
                 button: ButtonOptions {
                     variant: if danger {
@@ -69,7 +143,7 @@ impl SettingsControls<'_> {
                     radius: ButtonRadius::Md,
                     disabled,
                 },
-                font_size: Some(self.tokens.metrics.ui_text_sm),
+                font_size: Some(tokens.metrics.ui_text_sm),
                 ..ToolbarButtonOptions::default()
             },
         )
@@ -88,7 +162,7 @@ impl SettingsControls<'_> {
         snapshot: &PortableKnownHostsSnapshot,
         query_value: &str,
         pending_delete: Option<&PortableKnownHostEntry>,
-        scroll: &ScrollHandle,
+        scroll: &KnownHostsList,
         can_manage: bool,
         open_file: Option<(bool, Rc<dyn Fn(&mut App)>)>,
         dispatch: Rc<dyn Fn(KnownHostsRequest, &mut App)>,
@@ -96,20 +170,8 @@ impl SettingsControls<'_> {
     ) -> AnyElement {
         let busy = snapshot.loading;
         let query = query_value.to_lowercase();
-        let mut entries = snapshot
-            .entries
-            .iter()
-            .filter(|entry| {
-                query.is_empty()
-                    || entry.host.to_lowercase().contains(&query)
-                    || entry.fingerprint.to_lowercase().contains(&query)
-                    || entry.key_type.to_lowercase().contains(&query)
-                    || entry
-                        .port
-                        .is_some_and(|port| port.to_string().contains(&query))
-            })
-            .peekable();
-        let action = |request: KnownHostsRequest| {
+        let (indices, state) = scroll.rows(&snapshot.entries, &query, pending_delete);
+        let action = move |request: KnownHostsRequest| {
             let dispatch = dispatch.clone();
             move |cx: &mut App| dispatch(request.clone(), cx)
         };
@@ -129,7 +191,9 @@ impl SettingsControls<'_> {
                 false,
                 cx,
             )))
-            .child(self.known_hosts_button(
+            .child(Self::known_hosts_button(
+                self.tokens,
+                self.i18n,
                 "settings_view.known_hosts.refresh",
                 "lucide/refresh-cw.svg",
                 false,
@@ -137,7 +201,9 @@ impl SettingsControls<'_> {
                 action(KnownHostsRequest::Refresh),
             ));
         if let Some((exists, open)) = open_file {
-            toolbar = toolbar.child(self.known_hosts_button(
+            toolbar = toolbar.child(Self::known_hosts_button(
+                self.tokens,
+                self.i18n,
                 "settings_view.known_hosts.open_file",
                 "lucide/external-link.svg",
                 false,
@@ -177,18 +243,22 @@ impl SettingsControls<'_> {
             body = body
                 .child(self.known_hosts_status(self.i18n.t("settings_view.known_hosts.loading")));
         }
-        if entries.peek().is_none() && !busy && snapshot.error.is_none() {
+        if indices.is_empty() && !busy && snapshot.error.is_none() {
             body = body.child(self.known_hosts_status(self.i18n.t(if query.is_empty() {
                 "settings_view.known_hosts.empty"
             } else {
                 "settings_view.known_hosts.no_matches"
             })));
         }
-        let mut list = div().w_full().min_w_0().flex().flex_col();
-        for (index, entry) in entries.enumerate() {
-            if index != 0 {
-                list = list.child(self.card_separator());
-            }
+        let entries = snapshot.entries.clone();
+        let count = indices.len();
+        let pending_delete = pending_delete.cloned();
+        let tokens = *self.tokens;
+        let i18n = self.i18n.clone();
+        let render = move |index: usize| {
+            let Some(entry) = indices.get(index).and_then(|&i| entries.get(i)) else {
+                return div().into_any_element();
+            };
             let endpoint = match entry.port {
                 Some(22) | None => entry.host.clone(),
                 Some(port) => format!("[{}]:{port}", entry.host),
@@ -210,18 +280,20 @@ impl SettingsControls<'_> {
                 .child(
                     div()
                         .min_w_0()
-                        .text_size(px(self.tokens.metrics.ui_text_sm))
+                        .text_size(px(tokens.metrics.ui_text_sm))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(endpoint),
                 )
                 .child(
                     div()
                         .min_w_0()
-                        .text_size(px(self.tokens.metrics.ui_text_sm))
+                        .text_size(px(tokens.metrics.ui_text_sm))
                         .child(key),
                 );
             let mut actions = div().flex().flex_wrap().items_center().gap(px(8.0)).child(
-                self.known_hosts_button(
+                Self::known_hosts_button(
+                    &tokens,
+                    &i18n,
                     "settings_view.known_hosts.copy",
                     "lucide/copy.svg",
                     false,
@@ -231,22 +303,26 @@ impl SettingsControls<'_> {
                     },
                 ),
             );
-            if pending_delete == Some(entry) {
+            if pending_delete.as_ref() == Some(entry) {
                 row = row.child(
                     div()
-                        .text_size(px(self.tokens.metrics.ui_text_sm))
-                        .text_color(rgb(self.tokens.ui.warning))
-                        .child(self.i18n.t("settings_view.known_hosts.confirm_delete")),
+                        .text_size(px(tokens.metrics.ui_text_sm))
+                        .text_color(rgb(tokens.ui.warning))
+                        .child(i18n.t("settings_view.known_hosts.confirm_delete")),
                 );
                 actions = actions
-                    .child(self.known_hosts_button(
+                    .child(Self::known_hosts_button(
+                        &tokens,
+                        &i18n,
                         "settings_view.known_hosts.cancel",
                         "lucide/x.svg",
                         false,
                         busy || !can_manage,
                         action(KnownHostsRequest::Select(None)),
                     ))
-                    .child(self.known_hosts_button(
+                    .child(Self::known_hosts_button(
+                        &tokens,
+                        &i18n,
                         "settings_view.known_hosts.confirm",
                         "lucide/trash-2.svg",
                         true,
@@ -254,7 +330,9 @@ impl SettingsControls<'_> {
                         action(KnownHostsRequest::Delete(entry.clone())),
                     ));
             } else if entry.can_remove {
-                actions = actions.child(self.known_hosts_button(
+                actions = actions.child(Self::known_hosts_button(
+                    &tokens,
+                    &i18n,
                     "settings_view.known_hosts.delete",
                     "lucide/trash-2.svg",
                     false,
@@ -264,31 +342,57 @@ impl SettingsControls<'_> {
             } else {
                 actions = actions.child(
                     div()
-                        .text_size(px(self.tokens.metrics.ui_text_sm))
-                        .text_color(rgb(self.tokens.ui.text_muted))
-                        .child(self.i18n.t("settings_view.known_hosts.read_only")),
+                        .text_size(px(tokens.metrics.ui_text_sm))
+                        .text_color(rgb(tokens.ui.text_muted))
+                        .child(i18n.t("settings_view.known_hosts.read_only")),
                 );
             }
-            list = list.child(row.child(actions));
-        }
-        body = body.child(
             div()
-                .id("known-hosts-list")
-                .relative()
                 .w_full()
-                .max_h(px(360.0))
-                .child(
-                    div()
-                        .id("known-hosts-scroll")
-                        .w_full()
-                        .max_h(px(360.0))
-                        .overflow_y_scroll()
-                        .track_scroll(scroll)
-                        .chain_vertical_scroll(scroll)
-                        .child(list),
-                )
-                .vertical_scrollbar(scroll),
-        );
+                .when(index != 0, |row| {
+                    row.child(crate::components::card_separator(&tokens))
+                })
+                .child(row.child(actions))
+                .into_any_element()
+        };
+        // Small lists retain their natural height, including wrapped confirmation controls.
+        if count > 4 {
+            let spec =
+                oxideterm_gpui_ui::virtual_list::TauriVirtualListSpec::new(px(ROW_HEIGHT), 2);
+            body = body.child(crate::components::nested_settings_list(
+                "known-hosts-scroll",
+                360.,
+                state,
+                spec,
+                move |index, _, _| render(index),
+            ));
+        } else {
+            let scroll = &scroll.short;
+            let list = div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .children((0..count).map(render));
+            body = body.child(
+                div()
+                    .id("known-hosts-list")
+                    .relative()
+                    .w_full()
+                    .max_h(px(360.0))
+                    .child(
+                        div()
+                            .id("known-hosts-scroll")
+                            .w_full()
+                            .max_h(px(360.0))
+                            .overflow_y_scroll()
+                            .track_scroll(scroll)
+                            .chain_vertical_scroll(scroll)
+                            .child(list),
+                    )
+                    .vertical_scrollbar(scroll),
+            );
+        }
         self.settings_card(
             "settings_view.known_hosts.title",
             "settings_view.known_hosts.description",

@@ -912,7 +912,9 @@ impl SettingsWorkspaceEntity {
         if tab != SettingsTab::Discovery {
             self.discovery.editor = None;
         }
-        if tab == SettingsTab::Connections {
+        if tab == SettingsTab::Connections
+            && self.route_snapshot().connections_page == ConnectionsSettingsPage::KeysAndTrust
+        {
             self.refresh_known_hosts(cx);
         }
         cx.notify();
@@ -935,6 +937,11 @@ impl SettingsWorkspaceEntity {
     ) -> bool {
         let changed = self.route.set_connections_page(page);
         if changed {
+            if page == ConnectionsSettingsPage::KeysAndTrust
+                && self.route_snapshot().active_tab == SettingsTab::Connections
+            {
+                self.refresh_known_hosts(cx);
+            }
             cx.notify();
         }
         changed

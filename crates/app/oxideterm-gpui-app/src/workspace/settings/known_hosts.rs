@@ -56,6 +56,10 @@ mod tests {
         workspace.update_in(cx, |this, window, cx| {
             this.settings_workspace.update(cx, |settings, cx| {
                 settings.set_active_tab(SettingsTab::Connections, cx);
+                assert!(
+                    settings.known_hosts.task.is_none(),
+                    "the general page must not read the trust file"
+                );
                 settings.set_connections_page(
                     oxideterm_settings_model::ConnectionsSettingsPage::KeysAndTrust,
                     cx,

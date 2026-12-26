@@ -219,11 +219,11 @@ impl SettingsWorkspaceEntity {
                 cx.notify();
             }
             Destination::Import => {
-                self.set_active_tab(SettingsTab::Connections, cx);
                 self.set_connections_page(
                     oxideterm_settings_model::ConnectionsSettingsPage::Import,
                     cx,
                 );
+                self.set_active_tab(SettingsTab::Connections, cx);
             }
             Destination::Knowledge => {
                 self.set_active_tab(SettingsTab::Knowledge, cx);

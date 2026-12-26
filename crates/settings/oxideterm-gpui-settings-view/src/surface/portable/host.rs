@@ -26,7 +26,7 @@ pub(super) struct KnownHosts {
     pub revision: u64,
     pub query: String,
     pub selected: Option<PortableKnownHostEntry>,
-    pub scroll: ScrollHandle,
+    pub scroll: crate::known_hosts_page::KnownHostsList,
     pub handler: Option<Rc<dyn Fn(PortableKnownHostsAction, &mut App)>>,
 }
 
