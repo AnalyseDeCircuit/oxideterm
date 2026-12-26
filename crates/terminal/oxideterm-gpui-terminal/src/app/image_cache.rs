@@ -88,13 +88,13 @@ impl ImageRenderCache {
         for clock in self.clocks.values_mut() {
             clock.suspend(now);
         }
-        for (_, entry) in self.entries.drain() {
+        for entry in std::mem::take(&mut self.entries).into_values() {
             self.retired_images.push(entry.image);
         }
         self.bytes = 0;
-        self.pending.clear();
-        self.desired.clear();
-        self.retry_after.clear();
+        self.pending = HashSet::new();
+        self.desired = HashSet::new();
+        self.retry_after = HashMap::new();
         self.take_retired_images()
     }
 

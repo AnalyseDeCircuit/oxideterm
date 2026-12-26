@@ -49,6 +49,9 @@ struct ScopedHistory {
 #[derive(Default)]
 struct HistoryRegistry {
     histories: HashMap<String, ScopedHistory>,
+    pending: HashSet<String>,
+    request_all: bool,
+    removed_during_search: Vec<Zeroizing<String>>,
     removed_scope_prefixes: HashSet<String>,
 }
 
@@ -154,25 +157,45 @@ impl TerminalHistoryStore {
     }
 
     pub fn histories(&self) -> Vec<(String, String, SharedTerminalCommandHistory)> {
-        let mut histories = self
-            .state
-            .registry
-            .lock()
+        let mut registry = self.state.registry.lock();
+        if !self.state.loaded.load(Ordering::Relaxed) && !registry.request_all {
+            registry.request_all = true;
+            self.state.try_wake_existing();
+        }
+        let mut histories = registry
             .histories
             .iter()
             .map(|(scope, entry)| (scope.clone(), entry.label.clone(), entry.history.clone()))
             .collect::<Vec<_>>();
+        drop(registry);
         histories.sort_by(|left, right| left.0.cmp(&right.0));
         histories
     }
 
+    pub fn remove_from_all(&self, command: &str) {
+        let mut registry = self.state.registry.lock();
+        // Cross-scope search may still be reading other hosts when a duplicate is removed.
+        if registry.request_all && self.state.has_worker() {
+            registry
+                .removed_during_search
+                .push(Zeroizing::new(command.to_owned()));
+        }
+        for entry in registry.histories.values() {
+            entry.history.remove(command);
+        }
+    }
+
     pub fn clear(&self) {
-        for (_, _, history) in self.histories() {
-            history.clear();
+        {
+            let mut registry = self.state.registry.lock();
+            for entry in registry.histories.values() {
+                clear_scope_history(&entry.history);
+            }
+            registry.removed_during_search.clear();
+            self.state.clear_all.store(true, Ordering::Relaxed);
         }
         let needs_worker = self.state.path.is_file();
         if needs_worker || self.state.has_worker() {
-            self.state.clear_all.store(true, Ordering::Relaxed);
             self.state.wake_worker(needs_worker);
         }
     }
@@ -218,6 +241,10 @@ fn scoped_history(
     label: String,
 ) -> SharedTerminalCommandHistory {
     let mut registry = store.registry.lock();
+    if !store.loaded.load(Ordering::Relaxed) && !registry.histories.contains_key(&scope) {
+        registry.pending.insert(scope.clone());
+        store.try_wake_existing();
+    }
     scoped_history_locked(&mut registry, store, scope, label)
 }
 
@@ -343,6 +370,7 @@ fn retire_scopes_with_prefix(store: &StoreState, prefix: &str) {
             registry.removed_scope_prefixes.insert(prefix.to_string());
         }
         let mut histories = Vec::new();
+        registry.pending.retain(|scope| !scope.starts_with(prefix));
         registry.histories.retain(|scope, entry| {
             if scope.starts_with(prefix) {
                 histories.push(entry.history.clone());
@@ -364,11 +392,37 @@ fn retire_scopes_with_prefix(store: &StoreState, prefix: &str) {
 }
 
 fn restore(db: &Connection, store: &Arc<StoreState>) -> rusqlite::Result<()> {
-    let mut statement = db.prepare(
+    let (all, pending) = {
+        let registry = store.registry.lock();
+        (
+            registry.request_all,
+            registry.pending.iter().cloned().collect::<Vec<_>>(),
+        )
+    };
+    if all {
+        restore_scope(db, store, None)?;
+    } else {
+        for scope in &pending {
+            restore_scope(db, store, Some(scope))?;
+        }
+    }
+    Ok(())
+}
+
+fn restore_scope(
+    db: &Connection,
+    store: &Arc<StoreState>,
+    requested: Option<&str>,
+) -> rusqlite::Result<()> {
+    // Use the (scope, id) index until cross-connection search is actually requested.
+    let mut statement = db.prepare_cached(if requested.is_some() {
         "SELECT scope, id, label, command, started_at, finished_at
-        FROM commands ORDER BY finished_at, id",
-    )?;
-    let rows = statement.query_map([], |row| {
+         FROM commands WHERE scope = ?1 ORDER BY finished_at, id"
+    } else {
+        "SELECT scope, id, label, command, started_at, finished_at
+         FROM commands ORDER BY finished_at, id"
+    })?;
+    let rows = statement.query_map(rusqlite::params_from_iter(requested), |row| {
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, String>(2)?,
@@ -395,7 +449,20 @@ fn restore(db: &Connection, store: &Arc<StoreState>) -> rusqlite::Result<()> {
             {
                 None
             } else {
-                Some(scoped_history_locked(&mut registry, store, scope, label))
+                if registry
+                    .removed_during_search
+                    .iter()
+                    .any(|command| command.as_str() == record.command)
+                {
+                    store.dirty.lock().insert(scope.clone());
+                    record.command.zeroize();
+                    scoped_history_locked(&mut registry, store, scope, label);
+                    continue;
+                }
+                Some(match registry.histories.get(&scope) {
+                    Some(entry) => entry.history.clone(),
+                    None => scoped_history_locked(&mut registry, store, scope, label),
+                })
             }
         };
         let Some(history) = history else {
@@ -403,7 +470,8 @@ fn restore(db: &Connection, store: &Arc<StoreState>) -> rusqlite::Result<()> {
             continue;
         };
         let mut state = history.state.lock();
-        if !store.clear_all.load(Ordering::Relaxed)
+        if !state.restored
+            && !store.clear_all.load(Ordering::Relaxed)
             && !state.restore_cleared
             && !state.removed_before_restore.contains(&record.command)
             && !state.persistent_ids.contains(&record.command_id)
@@ -415,16 +483,13 @@ fn restore(db: &Connection, store: &Arc<StoreState>) -> rusqlite::Result<()> {
             record.command.zeroize();
         }
     }
-    store.loaded.store(true, Ordering::Relaxed);
-    let histories = store
-        .registry
-        .lock()
-        .histories
-        .values()
-        .map(|entry| entry.history.clone())
-        .collect::<Vec<_>>();
-    for history in histories {
+    let mut registry = store.registry.lock();
+    let finish = |entry: &ScopedHistory| {
+        let history = &entry.history;
         let mut state = history.state.lock();
+        if state.restored {
+            return;
+        }
         state.records.sort_by_key(|record| record.finished_at);
         super::trim_autosuggest_records(&mut state.records);
         state.revision = state.revision.wrapping_add(1);
@@ -432,6 +497,18 @@ fn restore(db: &Connection, store: &Arc<StoreState>) -> rusqlite::Result<()> {
         for mut command in state.removed_before_restore.drain() {
             command.zeroize();
         }
+    };
+    if let Some(scope) = requested {
+        registry.pending.remove(scope);
+        if let Some(entry) = registry.histories.get(scope) {
+            finish(entry);
+        }
+    } else {
+        registry.histories.values().for_each(finish);
+        registry.pending.clear();
+        registry.removed_during_search.clear();
+        registry.request_all = false;
+        store.loaded.store(true, Ordering::Relaxed);
     }
     Ok(())
 }
@@ -464,6 +541,13 @@ fn save_dirty(db: &mut Connection, store: &StoreState) -> rusqlite::Result<()> {
             };
             let records = {
                 let state = history.state.lock();
+                if !state.restored {
+                    // A pane opened after the worker took its restore snapshot. Never
+                    // reconcile an incomplete set of IDs against persisted commands.
+                    store.dirty.lock().insert(scope.clone());
+                    store.try_wake_existing();
+                    continue;
+                }
                 state
                     .records
                     .iter()
@@ -541,7 +625,6 @@ fn run_worker(path: PathBuf, store: Arc<StoreState>, wake: mpsc::Receiver<()>) {
                 let db = open_database(&path)?;
                 let removed = prune(&db, *store.retention_days.lock())?;
                 forget_pruned(&store, removed);
-                restore(&db, &store)?;
                 database = Some(db);
             }
             if let Some(db) = database.as_mut() {
@@ -551,6 +634,7 @@ fn run_worker(path: PathBuf, store: Arc<StoreState>, wake: mpsc::Receiver<()>) {
                         return Err(error);
                     }
                 }
+                restore(db, &store)?;
                 save_dirty(db, &store)?;
                 let removed = prune(db, *store.retention_days.lock())?;
                 forget_pruned(&store, removed);
@@ -562,8 +646,9 @@ fn run_worker(path: PathBuf, store: Arc<StoreState>, wake: mpsc::Receiver<()>) {
         let _ = store.updates.try_send(());
         if store.stopping.load(Ordering::Relaxed) {
             // A final mutation may arrive while the current transaction is in flight.
+            let clean = store.dirty.lock().is_empty();
             if result.is_err()
-                || (store.dirty.lock().is_empty()
+                || (clean
                     && store.registry.lock().removed_scope_prefixes.is_empty()
                     && !store.clear_all.load(Ordering::Relaxed))
             {
@@ -629,6 +714,7 @@ mod tests {
             retire_scopes_with_prefix(store, "retired/");
         }));
 
+        store.histories();
         restore(&db, &store.state).unwrap();
         save_dirty(&mut db, &store.state).unwrap();
 
@@ -712,11 +798,20 @@ mod tests {
                 .collect::<Vec<_>>(),
             [command]
         );
+        assert!(
+            !store
+                .state
+                .registry
+                .lock()
+                .histories
+                .contains_key("saved-b")
+        );
         first.record("memory only while disabled");
         assert!(first.remove(command));
         drop(store);
 
         let (store, updates) = TerminalHistoryStore::new(path).unwrap();
+        store.histories();
         store.configure(true, 90);
         updated(&updates).await;
         assert_eq!(
@@ -749,6 +844,7 @@ mod tests {
         store.clear();
         drop(store);
         let (store, updates) = TerminalHistoryStore::new(path).unwrap();
+        store.histories();
         store.configure(true, 90);
         updated(&updates).await;
         assert_eq!(
@@ -783,6 +879,7 @@ mod tests {
         drop(store);
 
         let (store, updates) = TerminalHistoryStore::new(path).unwrap();
+        store.histories();
         store.configure(true, 90);
         updated(&updates).await;
         assert_eq!(
@@ -826,6 +923,7 @@ mod tests {
         drop(store);
 
         let (store, updates) = TerminalHistoryStore::new(path).unwrap();
+        store.histories();
         store.configure(true, 90);
         updated(&updates).await;
         assert_eq!(
@@ -855,6 +953,7 @@ mod tests {
         .unwrap();
         drop(db);
         let (store, updates) = TerminalHistoryStore::new(path).unwrap();
+        store.histories();
         store.configure(true, 30);
         updated(&updates).await;
         assert_eq!(

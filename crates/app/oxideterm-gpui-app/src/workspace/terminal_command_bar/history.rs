@@ -215,9 +215,7 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         if self.terminal_history_all_connections {
-            for (_, _, history) in self.terminal_history_store.histories() {
-                history.remove(command);
-            }
+            self.terminal_history_store.remove_from_all(command);
         }
         if let Some(history) = self.active_command_history(cx) {
             history.remove(command);

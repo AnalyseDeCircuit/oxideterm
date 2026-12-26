@@ -1827,14 +1827,6 @@ impl WorkspaceApp {
             allow_dedicated_connection,
         )?;
 
-        let preference_overrides = self.terminal_preference_overrides_for_ssh_node(node_id);
-        let mut preferences =
-            self.prepare_terminal_preferences_for_tab_kind(&TabKind::SshTerminal, cx);
-        // Saved connections retain history across node recreation; temporary nodes stay isolated.
-        preferences.command_history = self.ssh_command_history(node_id).unwrap_or_default();
-        self.ssh_terminal_command_histories
-            .insert(node_id.clone(), preferences.command_history.clone());
-        preference_overrides.apply_to(&mut preferences);
         let session_config = route
             .session(
                 self.workspace_runtime.read(cx),
@@ -1860,7 +1852,7 @@ impl WorkspaceApp {
             // so authentication cannot briefly start at a fallback size.
             .with_deferred_pty(true)
             .with_runtime(self.forwarding_runtime.clone())
-            .with_trzsz_policy(preferences.trzsz_policy.clone());
+            .with_trzsz_policy(oxideterm_gpui_terminal::terminal_ui::TerminalUiPreferences::trzsz_policy_from_settings(self.settings_store.settings()));
         if self
             .node_router
             .runtime_store()

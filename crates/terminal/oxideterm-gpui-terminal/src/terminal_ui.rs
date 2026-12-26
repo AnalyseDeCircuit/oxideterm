@@ -116,8 +116,29 @@ impl TerminalSemanticSchemeSource {
     }
 }
 
+#[derive(Default)]
+pub struct TerminalUiLabels {
+    pub performance_overlay_labels: TerminalPerformanceOverlayLabels,
+    pub paste_labels: TerminalPasteLabels,
+    pub kitty_file_transmission_labels: TerminalKittyFileTransmissionLabels,
+    pub modem_labels: TerminalModemLabels,
+    pub trzsz_labels: TerminalTrzszLabels,
+    pub serial_control_labels: TerminalSerialControlLabels,
+    pub tmux_labels: TerminalTmuxLabels,
+    pub session_log_labels: TerminalSessionLogLabels,
+    pub drop_fallback_labels: TerminalDropFallbackLabels,
+}
+
+impl std::ops::Deref for TerminalUiPreferences {
+    type Target = TerminalUiLabels;
+    fn deref(&self) -> &Self::Target {
+        &self.labels
+    }
+}
+
 #[derive(Clone)]
 pub struct TerminalUiPreferences {
+    pub labels: Arc<TerminalUiLabels>,
     pub font_family: String,
     pub cjk_font_family: Option<String>,
     pub font_ligatures: bool,
@@ -173,7 +194,7 @@ pub struct TerminalUiPreferences {
     pub emulation_mode: oxideterm_terminal::TerminalEmulationMode,
     pub term_type: Option<String>,
     pub show_performance_overlay: bool,
-    pub performance_overlay_labels: TerminalPerformanceOverlayLabels,
+
     pub theme: TerminalUiTheme,
     pub render_policy: EffectiveRenderPolicy,
     pub background: Option<TerminalBackgroundPreferences>,
@@ -185,25 +206,20 @@ pub struct TerminalUiPreferences {
     pub archive_link_hint: String,
     pub archive_link_modifier_hint: String,
     pub reconnecting_label: String,
-    pub paste_labels: TerminalPasteLabels,
-    pub kitty_file_transmission_labels: TerminalKittyFileTransmissionLabels,
+
     pub autosuggest_labels: TerminalAutosuggestLabels,
     pub command_selection_labels: TerminalCommandSelectionLabels,
-    pub modem_labels: TerminalModemLabels,
-    pub trzsz_labels: TerminalTrzszLabels,
-    pub serial_control_labels: TerminalSerialControlLabels,
-    pub tmux_labels: TerminalTmuxLabels,
+
     pub control_bar_expand_label: String,
     pub control_bar_collapse_label: String,
     pub session_log_options: Option<TerminalSessionLogOptions>,
     pub session_log_automatic: bool,
-    pub session_log_labels: TerminalSessionLogLabels,
+
     pub notice_sink: Option<Arc<dyn Fn(TerminalNotice) + Send + Sync + 'static>>,
     pub highlight_rules: Arc<[TerminalHighlightRule]>,
     pub trzsz_policy: Option<TrzszTransferPolicy>,
     pub xmodem_block_size: oxideterm_settings::XmodemBlockSize,
     pub kermit: oxideterm_settings::KermitTransferSettings,
-    pub drop_fallback_labels: TerminalDropFallbackLabels,
 }
 
 #[derive(Clone, Default)]
@@ -346,7 +362,7 @@ impl Default for TerminalUiPreferences {
             emulation_mode: oxideterm_terminal::TerminalEmulationMode::Auto,
             term_type: None,
             show_performance_overlay: false,
-            performance_overlay_labels: TerminalPerformanceOverlayLabels::default(),
+            labels: Arc::default(),
             theme: TerminalUiTheme::default(),
             render_policy: EffectiveRenderPolicy::quality(),
             background: None,
@@ -359,25 +375,17 @@ impl Default for TerminalUiPreferences {
             archive_link_hint: String::new(),
             archive_link_modifier_hint: String::new(),
             reconnecting_label: String::new(),
-            paste_labels: TerminalPasteLabels::default(),
-            kitty_file_transmission_labels: TerminalKittyFileTransmissionLabels::default(),
             autosuggest_labels: TerminalAutosuggestLabels::default(),
             command_selection_labels: TerminalCommandSelectionLabels::default(),
-            modem_labels: TerminalModemLabels::default(),
-            trzsz_labels: TerminalTrzszLabels::default(),
-            serial_control_labels: TerminalSerialControlLabels::default(),
-            tmux_labels: TerminalTmuxLabels::default(),
             control_bar_expand_label: "Show controls".into(),
             control_bar_collapse_label: "Hide controls".into(),
             session_log_options: None,
             session_log_automatic: false,
-            session_log_labels: TerminalSessionLogLabels::default(),
             notice_sink: None,
             highlight_rules: Arc::from(Vec::<TerminalHighlightRule>::new()),
             trzsz_policy: None,
             xmodem_block_size: oxideterm_settings::XmodemBlockSize::default(),
             kermit: oxideterm_settings::KermitTransferSettings::default(),
-            drop_fallback_labels: TerminalDropFallbackLabels::default(),
         }
     }
 }

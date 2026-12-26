@@ -1628,7 +1628,6 @@ impl TerminalPane {
             command_context_highlighting_enabled: true,
             session_selection_highlighting_override: None,
             selection_highlight_cache: None,
-            preferences: preferences.clone(),
             settings: TerminalUiSettings::from_preferences(&preferences),
             theme: preferences.theme.clone(),
             theme_transition: None,
@@ -1846,6 +1845,7 @@ impl TerminalPane {
             drop_upload_timeout_task: None,
             observed_window: window.window_handle().window_id(),
             window_subscriptions,
+            preferences,
         };
         pane.sync_terminal_output_events_enabled();
         cx.on_release(|pane, cx| {
@@ -1945,6 +1945,11 @@ impl TerminalPane {
         self.snapshot_deferred_since = None;
         self.smooth_scroll_snapshot_cache = None;
         self.command_folding.release_snapshot();
+        if !self.command_marks_render_cache.is_empty() {
+            self.command_marks_render_cache = Arc::from([]);
+            self.command_marks_render_cache_dirty = true;
+        }
+        self.suggestion_cache = Default::default();
         self.long_line_view.release_search();
         self.selection_highlight_cache = None;
         self.memory_stats_dirty = true;
@@ -3075,6 +3080,22 @@ impl TerminalPane {
         self.session_selection_highlighting_override = enabled;
         self.selection_highlight_cache = None;
         cx.notify();
+    }
+
+    /// Install both layers before resolving preferences so the scheduler never
+    /// observes a transient combination of old session rules and new defaults.
+    pub fn refresh_preferences(
+        &mut self,
+        preferences: TerminalUiPreferences,
+        overrides: Option<TerminalUiPreferenceOverrides>,
+        highlight: Option<TerminalHighlightRuleSetOverride>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(overrides) = overrides {
+            self.preference_overrides = overrides;
+        }
+        self.session_highlight_override = highlight;
+        self.set_preferences(preferences, cx);
     }
 
     pub fn set_session_highlight_override(
