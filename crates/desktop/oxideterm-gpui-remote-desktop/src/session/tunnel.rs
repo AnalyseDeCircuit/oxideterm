@@ -69,6 +69,10 @@ impl PendingRemoteDesktopSshTunnel {
             connect_audit,
         ))
     }
+    pub fn with_readiness(mut self, ready: tokio::sync::watch::Receiver<bool>) -> Self {
+        self.ready = Some(ready);
+        self
+    }
     pub fn new(
         cleanup: impl FnOnce() + Send + 'static,
         worker: tokio::task::JoinHandle<Result<RemoteDesktopEndpoint, String>>,
@@ -76,6 +80,7 @@ impl PendingRemoteDesktopSshTunnel {
         connect_audit: Option<oxideterm_audit::AuditOperation>,
     ) -> Self {
         Self {
+            ready: None,
             audit_context,
             connect_audit,
             cleanup: Some(Box::new(cleanup)),
@@ -111,6 +116,7 @@ impl PendingRemoteDesktopSshTunnel {
             }
         };
         let lease = RemoteDesktopSshTunnelLease {
+            ready: self.ready.take(),
             cleanup: self.cleanup.take(),
             audit_context: self.audit_context.take(),
             connect_audit: self.connect_audit.take(),

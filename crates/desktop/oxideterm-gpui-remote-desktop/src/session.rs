@@ -346,12 +346,14 @@ pub fn desktop_connection_audit(
 }
 
 pub struct RemoteDesktopSshTunnelLease {
+    ready: Option<tokio::sync::watch::Receiver<bool>>,
     audit_context: Option<oxideterm_audit::AuditContext>,
     connect_audit: Option<oxideterm_audit::AuditOperation>,
     cleanup: Option<Box<dyn FnOnce() + Send>>,
 }
 
 pub struct PendingRemoteDesktopSshTunnel {
+    ready: Option<tokio::sync::watch::Receiver<bool>>,
     audit_context: Option<oxideterm_audit::AuditContext>,
     connect_audit: Option<oxideterm_audit::AuditOperation>,
     cleanup: Option<Box<dyn FnOnce() + Send>>,
@@ -389,6 +391,7 @@ pub struct RemoteDesktopSessionEntity {
     worker_wake: Option<RemoteDesktopWorkerWake>,
     worker_generation: u64,
     has_connected: bool,
+    network: Option<tokio::sync::watch::Receiver<bool>>,
     automatic_reconnect_attempt: usize,
     automatic_reconnect_worker_generation: Option<u64>,
     automatic_reconnect_task: Option<Task<()>>,
@@ -502,6 +505,7 @@ impl RemoteDesktopSessionEntity {
             worker_wake: None,
             worker_generation: 0,
             has_connected: false,
+            network: None,
             automatic_reconnect_attempt: 0,
             automatic_reconnect_worker_generation: None,
             automatic_reconnect_task: None,

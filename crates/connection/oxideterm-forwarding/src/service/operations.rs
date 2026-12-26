@@ -129,6 +129,18 @@ impl ForwardingRuntimeService {
         };
         let _reader = self.track_forward_restore();
         let node_id = Self::node_id_for_session(session);
+        if let Some(id) = &node_id
+            && manager.ssh_connection_handle().connection_id() == connection
+        {
+            for binding in self
+                .remote_desktop_tunnel_state()
+                .leases
+                .values()
+                .filter(|b| &b.node_id == id)
+            {
+                binding.ready.send_replace(false);
+            }
+        }
         for rule in manager.suspend_connection_forwards(Some(connection)).await {
             if let Some(node_id) = &node_id {
                 let _ = self.enforce_forward_policy(node_id, &manager, &rule).await;
@@ -328,6 +340,20 @@ impl ForwardingRuntimeService {
                                 .filter(|rule| rule.status == ForwardStatus::Active)
                                 .map(forward_restore_key_for_rule),
                         );
+                    }
+                    if let Some(lease) = remote_desktop_lease_id.as_deref()
+                        && let Some(active) = manager.unsorted_forwards().into_iter().find(|r| {
+                            r.status == ForwardStatus::Active
+                                && Self::remote_desktop_tunnel_lease_id(r) == Some(lease)
+                                && forward_restore_key_for_rule(r) == key
+                        })
+                    {
+                        service.restore_remote_desktop_tunnel_binding(
+                            lease,
+                            entry_node_id.clone(),
+                            active.id.clone(),
+                        );
+                        continue;
                     }
                     if live_keys.contains(&key) || manager.has_rule(&snapshot_rule.id) {
                         continue;

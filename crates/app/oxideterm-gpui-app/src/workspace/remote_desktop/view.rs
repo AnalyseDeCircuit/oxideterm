@@ -260,6 +260,7 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> Result<PendingRemoteDesktopSshTunnel, String> {
         let runtime = self.forwarding_runtime.clone();
+        let (ready, listener) = tokio::sync::watch::channel(false);
         PendingRemoteDesktopSshTunnel::start(profile, &runtime, |target_endpoint| {
             let Some(gateway) = self
                 .connection_store
@@ -318,6 +319,7 @@ impl WorkspaceApp {
                         worker_lease_id,
                         &node_id,
                         &ssh_gateway_connection_id,
+                        ready,
                         target_endpoint.host,
                         target_endpoint.port,
                     )
@@ -330,6 +332,7 @@ impl WorkspaceApp {
                 forwarding_service.close_remote_desktop_tunnel(lease_id)
             }))
         })
+        .map(|pending| pending.with_readiness(listener))
     }
 
     fn report_remote_desktop_ssh_gateway_error(&mut self, detail: String, cx: &mut Context<Self>) {
@@ -514,6 +517,8 @@ impl WorkspaceApp {
             window.window_handle(),
             cx,
         );
+        let network = self.workspace_runtime.read(cx).network_availability();
+        session.update(cx, |s, _| s.set_network_availability(network));
         let session_subscription = cx.subscribe(
             &session,
             move |workspace, session, event: &RemoteDesktopSessionEvent, cx| {

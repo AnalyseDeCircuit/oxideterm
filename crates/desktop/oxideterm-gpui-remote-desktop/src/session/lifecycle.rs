@@ -183,6 +183,10 @@ impl RemoteDesktopSessionEntity {
         drop(self.automatic_reconnect_task.take());
     }
 
+    pub fn set_network_availability(&mut self, network: tokio::sync::watch::Receiver<bool>) {
+        self.network = Some(network);
+    }
+
     fn begin_automatic_reconnect(
         &mut self,
         failed_generation: u64,
@@ -220,8 +224,41 @@ impl RemoteDesktopSessionEntity {
         self.automatic_reconnect_attempt = self.automatic_reconnect_attempt.saturating_add(1);
         self.automatic_reconnect_worker_generation = Some(failed_generation);
         let delay = remote_desktop_automatic_reconnect_delay(attempt);
+        let mut network = self.network.clone();
+        if let Some(rx) = network.as_mut() {
+            rx.borrow_and_update();
+        }
+        let mut listener = self
+            .ssh_tunnel
+            .as_ref()
+            .and_then(|lease| lease.ready.clone());
         let reconnect_task = cx.spawn(async move |session, cx| {
-            Timer::after(delay).await;
+            if let Some(rx) = network.as_mut() {
+                if *rx.borrow() {
+                    tokio::select! {
+                        _ = Timer::after(delay) => {},
+                        _ = rx.changed() => {}
+                    }
+                }
+            } else {
+                Timer::after(delay).await;
+            }
+            // Wait on owned notifications rather than retrying a dead loopback port.
+            loop {
+                if let Some(rx) = network.as_mut()
+                    && rx.wait_for(|ready| *ready).await.is_err()
+                {
+                    return;
+                }
+                if let Some(rx) = listener.as_mut()
+                    && rx.wait_for(|ready| *ready).await.is_err()
+                {
+                    return;
+                }
+                if network.as_ref().is_none_or(|rx| *rx.borrow()) {
+                    break;
+                }
+            }
             let window_handle = session
                 .update(cx, |session, _cx| {
                     (session.automatic_reconnect_worker_generation == Some(failed_generation)
