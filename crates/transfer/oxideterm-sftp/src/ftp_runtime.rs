@@ -406,9 +406,11 @@ pub async fn run_ftp_transfer(
         .map(|context| runtime.endpoint_audit_context(context));
     manager.register_background_transfer(background, transfer_audit.as_ref());
     let started = Instant::now();
-    let last_delivery = parking_lot::Mutex::new(started);
+    manager.mark_background_transfer_active(transfer_id);
+    let last_delivery = parking_lot::Mutex::new((started, None));
     let last_delivery = &last_delivery;
     let progress = |progress: oxideterm_ftp::TransferProgress| async move {
+        last_delivery.lock().1 = Some(progress);
         manager
             .check_control(transfer_id)
             .await
@@ -423,16 +425,16 @@ pub async fn run_ftp_transfer(
                 tokio::time::sleep(wait).await;
             }
         }
-        let mut last = last_delivery.lock();
-        manager.update_background_transfer_progress(
-            transfer_id,
-            progress.completed,
-            progress.total.unwrap_or(0),
-            0,
-        );
-        if last.elapsed() >= Duration::from_millis(50) || progress.total == Some(progress.completed)
-        {
-            *last = Instant::now();
+        let due = {
+            let mut last = last_delivery.lock();
+            if last.0.elapsed() >= Duration::from_millis(50) {
+                last.0 = Instant::now();
+                true
+            } else {
+                false
+            }
+        };
+        if due && progress.total != Some(progress.completed) {
             let speed =
                 (progress.completed as f64 / started.elapsed().as_secs_f64().max(0.001)) as u64;
             manager.update_background_transfer_progress(
@@ -515,10 +517,20 @@ pub async fn run_ftp_transfer(
             _=interrupted=>{token.cancel();operation.await},
         }
     };
-    if result.is_err()
-        && let Some(session) = &mut session
-    {
-        runtime.cleanup_upload(session).await;
+    if result.is_err() {
+        // A failed or cancelled transfer must still account for the final partial chunk.
+        let last = last_delivery.lock().1;
+        if let Some(progress) = last {
+            manager.update_background_transfer_progress(
+                transfer_id,
+                progress.completed,
+                progress.total.unwrap_or(0),
+                0,
+            );
+        }
+        if let Some(session) = &mut session {
+            runtime.cleanup_upload(session).await;
+        }
     }
     // Preserve cancellation and file-operation errors; only a new control connection
     // uses the same diagnostic as the connection dialog.

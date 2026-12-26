@@ -188,7 +188,10 @@ pub(super) async fn replace_local_directory(
     Ok(())
 }
 
-pub(super) async fn directory_total_size(path: &Path) -> Result<u64, SftpError> {
+pub(super) async fn directory_total_size(
+    path: &Path,
+    control: Option<std::sync::Arc<crate::SftpTransferControl>>,
+) -> Result<u64, SftpError> {
     let path = path.to_path_buf();
     tokio::task::spawn_blocking(move || {
         fn visit(
@@ -196,6 +199,7 @@ pub(super) async fn directory_total_size(path: &Path) -> Result<u64, SftpError> 
             depth: usize,
             total: &mut u64,
             items: &mut u64,
+            control: Option<&crate::SftpTransferControl>,
         ) -> Result<(), SftpError> {
             if depth > SCP_MAX_DIRECTORY_DEPTH {
                 return Err(SftpError::ProtocolError(
@@ -203,6 +207,14 @@ pub(super) async fn directory_total_size(path: &Path) -> Result<u64, SftpError> 
                 ));
             }
             for entry in std::fs::read_dir(path).map_err(SftpError::IoError)? {
+                if let Some(control) = control {
+                    if control.is_cancelled() {
+                        return Err(SftpError::TransferCancelled);
+                    }
+                    if let Some(reason) = control.interrupt_reason() {
+                        return Err(SftpError::TransferInterrupted(reason));
+                    }
+                }
                 let entry = entry.map_err(SftpError::IoError)?;
                 let metadata =
                     std::fs::symlink_metadata(entry.path()).map_err(SftpError::IoError)?;
@@ -215,7 +227,7 @@ pub(super) async fn directory_total_size(path: &Path) -> Result<u64, SftpError> 
                 *items = items.saturating_add(1);
                 ensure_entry_limit(*items)?;
                 if metadata.is_dir() {
-                    visit(&entry.path(), depth + 1, total, items)?;
+                    visit(&entry.path(), depth + 1, total, items, control)?;
                 } else if metadata.is_file() {
                     *total = total.saturating_add(metadata.len());
                 }
@@ -224,7 +236,7 @@ pub(super) async fn directory_total_size(path: &Path) -> Result<u64, SftpError> 
         }
         let mut total = 0;
         let mut items = 0;
-        visit(&path, 0, &mut total, &mut items)?;
+        visit(&path, 0, &mut total, &mut items, control.as_deref())?;
         Ok(total)
     })
     .await

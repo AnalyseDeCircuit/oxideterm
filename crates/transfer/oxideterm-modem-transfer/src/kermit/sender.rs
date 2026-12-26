@@ -143,14 +143,16 @@ pub fn send_kermit_stream_with_report<I: ModemIo, R: Read + Seek>(
             };
             // A short-packet peer can still accept a fresh transfer without our
             // optional content identifier. Never truncate an attribute field.
-            if attrs.encode()?.len() > session.send_max_data_len {
+            let mut data = attrs.encode()?;
+            if data.len() > session.send_max_data_len {
                 attrs.identity = None;
                 attrs.size_kb = None;
+                data = attrs.encode()?;
             }
             let packet = KermitPacket {
                 seq,
                 packet_type: Attributes,
-                data: attrs.encode()?,
+                data,
             };
             let ack = exchange(io, config, Some(&session), packet)?;
             seq = next(seq);
@@ -211,43 +213,45 @@ fn send_data(
     let mut prev_was_cr = false;
     let mut shifted = false;
     let mut codec = Transcoder::default();
-    let mut converted = Vec::new();
+    let mut converted = None::<Vec<u8>>;
+    let mut source_len = 0;
+    let mut valid_len = 0;
     let mut cursor = 0;
     let convert = session.attributes_enabled
         && entry.mode == KermitTransferMode::Text
         && config.charset != KermitCharset::Transparent;
     let mut timeout = session.read_timeout;
-    let mut outstanding = 0usize;
+    let mut streaming_seq = seq;
     let mut clean = 0usize;
     let mut interrupted = false;
     loop {
         // A single-slot window naturally waits after every D. Larger windows
         // fill before a blocking read, including after a partial ACK drain.
-        while !interrupted && (remaining > 0 || cursor < converted.len()) && !window.is_full() {
-            let input = if convert {
-                if cursor == converted.len() {
-                    let chunk = reader.fill_buf()?;
-                    if chunk.is_empty() {
-                        return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+        while !interrupted && remaining > 0 && !window.is_full() {
+            let chunk = reader.fill_buf()?;
+            if chunk.is_empty() {
+                return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+            }
+            if cursor == 0 {
+                source_len = chunk.len();
+                valid_len = source_len;
+                converted = None;
+                if convert {
+                    match codec.convert(chunk, config.charset, KermitCharset::Utf8)? {
+                        std::borrow::Cow::Borrowed(bytes) => valid_len = bytes.len(),
+                        std::borrow::Cow::Owned(bytes) => converted = Some(bytes),
                     }
-                    converted = codec.convert(chunk, config.charset, KermitCharset::Utf8)?;
-                    cursor = 0;
-                    let len = chunk.len();
-                    reader.consume(len);
-                    remaining -= len as u64;
-                    if remaining == 0 {
+                    if remaining == source_len as u64 {
                         codec.finish()?;
                     }
-                    if converted.is_empty() {
-                        continue;
-                    }
                 }
-                &converted[cursor..]
-            } else {
-                reader.fill_buf()?
-            };
+            }
+            // Keep the validated prefix in BufReader until its final packet is sent.
+            let input = &converted.as_deref().unwrap_or(&chunk[..valid_len])[cursor..];
             if input.is_empty() {
-                return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+                reader.consume(source_len);
+                remaining -= source_len as u64;
+                continue;
             }
             let (data, used) = encode_shifted(
                 input,
@@ -258,14 +262,18 @@ fn send_data(
             if used == 0 {
                 return Err(ModemError::InvalidLength.into());
             }
-            if convert {
-                cursor += used;
-            } else {
-                reader.consume(used);
-                remaining -= used as u64;
+            cursor += used;
+            if used == input.len() {
+                reader.consume(source_len);
+                remaining -= source_len as u64;
+                cursor = 0;
             }
             let packet = KermitPacket {
-                seq: window.next_seq(),
+                seq: if session.streaming {
+                    streaming_seq
+                } else {
+                    window.next_seq()
+                },
                 packet_type: Data,
                 data,
             };
@@ -282,27 +290,30 @@ fn send_data(
             }
             let wire = session.wire(&packet)?;
             io.write_all(&wire)?;
-            if !session.streaming {
-                outstanding = outstanding.saturating_add(wire.len());
-            }
-            let sent = packet.seq;
-            window.push(packet, wire)?;
             if session.streaming {
-                window.on_ack(sent);
+                streaming_seq = next(streaming_seq);
+            } else {
+                window.push(packet, wire)?;
             }
         }
         if window.is_empty() {
-            return Ok((window.next_seq(), interrupted));
+            return Ok((
+                if session.streaming {
+                    streaming_seq
+                } else {
+                    window.next_seq()
+                },
+                interrupted,
+            ));
         }
         let retry = match read_peer(
             io,
             config,
-            wire_timeout(config, timeout, outstanding),
+            wire_timeout(config, timeout, window.pending_wire_len()),
             session.check_type,
         ) {
             Ok(p) if p.packet_type == Ack => {
                 if window.on_ack(p.seq) {
-                    outstanding = window.pending_wire_len();
                     clean += 1;
                     if clean >= 4 {
                         params.max_data_len = (params.max_data_len + params.max_data_len / 4 + 1)

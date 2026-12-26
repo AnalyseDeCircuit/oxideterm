@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::ModemError;
+use std::borrow::Cow;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum KermitCharset {
@@ -37,46 +38,53 @@ pub(super) struct Transcoder {
 }
 
 impl Transcoder {
-    pub(super) fn convert(
+    pub(super) fn convert<'a>(
         &mut self,
-        data: &[u8],
+        data: &'a [u8],
         from: KermitCharset,
         to: KermitCharset,
-    ) -> Result<Vec<u8>, ModemError> {
+    ) -> Result<Cow<'a, [u8]>, ModemError> {
         use KermitCharset::*;
-        if from == Transparent || to == Transparent {
-            return Ok(data.to_vec());
+        if from == Transparent || to == Transparent || (from == Latin1 && to == Latin1) {
+            return Ok(Cow::Borrowed(data));
         }
         if from == Latin1 {
-            return Ok(if to == Utf8 {
+            return Ok(Cow::Owned(
                 data.iter()
                     .copied()
                     .map(char::from)
                     .collect::<String>()
-                    .into_bytes()
-            } else {
-                data.to_vec()
-            });
+                    .into_bytes(),
+            ));
         }
-        self.carry.extend_from_slice(data);
-        let valid = match std::str::from_utf8(&self.carry) {
+
+        // Only a scalar split across two packets needs a joined buffer.
+        let joined = (!self.carry.is_empty()).then(|| [self.carry.as_slice(), data].concat());
+        self.carry.clear();
+        let input = joined.as_deref().unwrap_or(data);
+        let valid = match std::str::from_utf8(input) {
             Ok(value) => value,
             Err(e) if e.error_len().is_none() => {
-                std::str::from_utf8(&self.carry[..e.valid_up_to()])
+                self.carry.extend_from_slice(&input[e.valid_up_to()..]);
+                std::str::from_utf8(&input[..e.valid_up_to()])
                     .map_err(|_| ModemError::InvalidFrameEncoding)?
             }
             Err(_) => return Err(ModemError::InvalidFrameEncoding),
         };
-        let result = if to == Latin1 {
-            valid
+        if to == Latin1 {
+            return valid
                 .chars()
                 .map(|ch| u8::try_from(ch as u32).map_err(|_| ModemError::InvalidFrameEncoding))
-                .collect::<Result<_, _>>()?
+                .collect::<Result<Vec<_>, _>>()
+                .map(Cow::Owned);
+        }
+        let len = valid.len();
+        if let Some(mut bytes) = joined {
+            bytes.truncate(len);
+            Ok(Cow::Owned(bytes))
         } else {
-            valid.as_bytes().to_vec()
-        };
-        self.carry.drain(..valid.len());
-        Ok(result)
+            Ok(Cow::Borrowed(&data[..len]))
+        }
     }
 
     pub(super) fn finish(&self) -> Result<(), ModemError> {

@@ -345,14 +345,41 @@ impl FtpSession {
     }
 
     pub async fn mkdir(&mut self, path: &str, cancel: &CancellationToken) -> Result<()> {
+        self.mkdir_inner(path, cancel, false).await
+    }
+
+    pub(crate) async fn mkdir_inner(
+        &mut self,
+        path: &str,
+        cancel: &CancellationToken,
+        accept_existing: bool,
+    ) -> Result<()> {
         let audit = self.audit_operation("file_mkdir", path);
         let result = async {
             validate_path(path)?;
-            self.operate(cancel, Some(COMMAND_TIMEOUT), |mut stream| async move {
-                stream.mkdir(path).await?;
-                Ok((stream, ()))
-            })
-            .await
+            let conflict = self
+                .operate(cancel, Some(COMMAND_TIMEOUT), |mut stream| async move {
+                    match stream.mkdir(path).await {
+                        Ok(_) => Ok((stream, None)),
+                        // Only a complete negative MKD reply leaves the control stream in sync.
+                        Err(suppaftp::FtpError::UnexpectedResponse(reply))
+                            if accept_existing && matches!(reply.status as u32, 521 | 550) =>
+                        {
+                            Ok((stream, Some(reply.status as u32)))
+                        }
+                        Err(error) => Err(Error::from(error)),
+                    }
+                })
+                .await?;
+            if let Some(status) = conflict
+                && !self
+                    .stat(path, cancel)
+                    .await?
+                    .is_some_and(|entry| entry.kind == crate::EntryKind::Directory)
+            {
+                return Err(Error::Server(status));
+            }
+            Ok(())
         }
         .await;
         if matches!(&result, Err(Error::Cancelled)) {

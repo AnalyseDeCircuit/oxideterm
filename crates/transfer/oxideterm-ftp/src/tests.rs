@@ -423,6 +423,11 @@ async fn legacy_pasv_listing_and_directory_transfer() {
     tokio::fs::write(local.join("nested/hello.txt"), b"directory content")
         .await
         .unwrap();
+    tokio::fs::create_dir(local.join("other")).await.unwrap();
+    tokio::fs::write(local.join("other/second.txt"), b"sibling")
+        .await
+        .unwrap();
+    let before = server.requests.lock().unwrap().len();
     session
         .upload_directory(&local, "/uploaded", &cancel, |_| async { Ok(()) })
         .await
@@ -430,6 +435,18 @@ async fn legacy_pasv_listing_and_directory_transfer() {
     assert_eq!(
         server.files.lock().unwrap()["/uploaded/nested/hello.txt"],
         b"directory content"
+    );
+    assert_eq!(
+        server.files.lock().unwrap()["/uploaded/other/second.txt"],
+        b"sibling"
+    );
+    // One listing for the root and one shared by both children.
+    assert_eq!(
+        server.requests.lock().unwrap()[before..]
+            .iter()
+            .filter(|cmd| cmd.as_str() == "LIST")
+            .count(),
+        2
     );
     let destination = directory.path().join("download");
     session

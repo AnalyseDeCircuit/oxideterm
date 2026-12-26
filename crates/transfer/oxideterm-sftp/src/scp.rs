@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use channel::{ScpChannel, ScpRecord, open_scp_channel};
+use channel::{ScpChannel, ScpRecord, with_scp_channel};
 #[cfg(test)]
 use channel::{parse_file_or_directory_record, take_control_line, validate_time_record};
 use paths::{
@@ -116,16 +116,30 @@ where
     validate_remote_path(remote_path)?;
     let remote_temp = remote_temporary_path(remote_path)?;
 
-    let result = upload_file_to_remote_path(
-        opener,
-        local,
-        &file_name,
-        &remote_temp,
-        remote_path,
-        metadata.len(),
+    let mut upload = Upload::new(
         transfer_id,
-        progress_tx,
-        transfer_manager.clone(),
+        local_path,
+        remote_path,
+        &progress_tx,
+        &transfer_manager,
+        metadata.len(),
+    );
+    let mut staging_started = false;
+    let command = format!("scp -t -- {}", shell_quote(&remote_temp));
+    let result = with_scp_channel(
+        opener,
+        &command,
+        transfer_manager.as_deref(),
+        transfer_id,
+        async |stream| {
+            stream.read_response().await?;
+            staging_started = true;
+            upload
+                .file(stream, local, &file_name, metadata.len())
+                .await?;
+            stream.send_eof().await?;
+            Ok(upload.result)
+        },
     )
     .await;
 
@@ -143,12 +157,26 @@ where
                 let _ = run_exec_exit0(opener, &cleanup).await;
                 return Err(error);
             }
+            send_progress(
+                &progress_tx,
+                transfer_id,
+                remote_path,
+                local_path,
+                TransferDirection::Upload,
+                result.bytes,
+                result.bytes,
+                upload.started,
+                TransferState::Completed,
+            )
+            .await;
             Ok(result)
         }
         Err(error) => {
-            // Cleanup is best effort and targets only the generated sibling path.
-            let cleanup = format!("rm -f -- {}", shell_quote(&remote_temp));
-            let _ = run_exec_exit0(opener, &cleanup).await;
+            // A cancelled channel open must not start another channel for a nonexistent file.
+            if staging_started {
+                let cleanup = format!("rm -f -- {}", shell_quote(&remote_temp));
+                let _ = run_exec_exit0(opener, &cleanup).await;
+            }
             Err(error)
         }
     }
@@ -186,14 +214,60 @@ where
             .map_err(SftpError::IoError)?;
     }
 
-    let result = download_file_to_local_path(
+    let started = Instant::now();
+    let command = format!("scp -f -- {}", shell_quote(remote_path));
+    let result = with_scp_channel(
         opener,
-        remote_path,
-        &local_temp,
-        &local_name,
+        &command,
+        transfer_manager.as_deref(),
         transfer_id,
-        progress_tx,
-        transfer_manager,
+        async |stream| {
+            stream.send_ack().await?;
+            let header = stream.read_next_record().await?;
+            let ScpRecord::File { size, name, .. } = header else {
+                return Err(SftpError::ProtocolError(
+                    "SCP source did not send a file record".to_string(),
+                ));
+            };
+            validate_received_name(&name)?;
+            let remote_name = Path::new(remote_path)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or(&local_name);
+            if name != remote_name {
+                return Err(SftpError::ProtocolError(format!(
+                    "SCP source sent unexpected file name: {name}"
+                )));
+            }
+            stream.send_ack().await?;
+
+            let mut file = File::create(&local_temp)
+                .await
+                .map_err(SftpError::IoError)?;
+            stream
+                .copy_exact_to_file(
+                    &mut file,
+                    size,
+                    0,
+                    size,
+                    transfer_id,
+                    remote_path,
+                    local_path,
+                    started,
+                    &progress_tx,
+                    &transfer_manager,
+                )
+                .await?;
+            file.flush().await.map_err(SftpError::IoError)?;
+            file.sync_all().await.map_err(SftpError::IoError)?;
+            stream.expect_sender_status().await?;
+            stream.send_ack().await?;
+
+            Ok(ScpTransferResult {
+                bytes: size,
+                items: 1,
+            })
+        },
     )
     .await;
     match result {
@@ -202,6 +276,18 @@ where
                 let _ = fs::remove_file(&local_temp).await;
                 return Err(error);
             }
+            send_progress(
+                &progress_tx,
+                transfer_id,
+                remote_path,
+                local_path,
+                TransferDirection::Download,
+                result.bytes,
+                result.bytes,
+                started,
+                TransferState::Completed,
+            )
+            .await;
             Ok(result)
         }
         Err(error) => {
@@ -243,42 +329,40 @@ where
     let remote_backup = remote_backup_directory_path(remote_path)?;
     let root_name = safe_local_file_name(Path::new(&remote_temp))?;
     let remote_parent = remote_parent_path(&remote_temp);
-    let total_bytes = directory_total_size(local).await?;
-    let transfer = async {
-        let mut stream = open_scp_channel(
-            opener,
-            &format!("scp -tr -- {}", shell_quote(&remote_parent)),
-        )
-        .await?;
-        stream.read_response().await?;
-
-        let started = Instant::now();
-        let mut progress = ScpTransferResult::default();
-        upload_directory_tree(
-            &mut stream,
-            local,
-            &root_name,
-            0,
-            total_bytes,
-            &mut progress,
-            started,
-            transfer_id,
-            local_path,
-            remote_path,
-            &progress_tx,
-            &transfer_manager,
-        )
-        .await?;
-        stream.send_eof().await?;
-        stream.finish().await?;
-        Ok::<_, SftpError>((progress, started))
-    }
+    let scan = directory_total_size(local, _control.clone()).await;
+    // Distinguish application shutdown from an explicit cancel before reporting a scan error.
+    check_control(&transfer_manager, transfer_id).await?;
+    let total_bytes = scan?;
+    let mut staging_started = false;
+    let command = format!("scp -tr -- {}", shell_quote(&remote_parent));
+    let mut upload = Upload::new(
+        transfer_id,
+        local_path,
+        remote_path,
+        &progress_tx,
+        &transfer_manager,
+        total_bytes,
+    );
+    let transfer = with_scp_channel(
+        opener,
+        &command,
+        transfer_manager.as_deref(),
+        transfer_id,
+        async |stream| {
+            stream.read_response().await?;
+            staging_started = true;
+            upload.directory(stream, local, &root_name, 0).await?;
+            stream.send_eof().await?;
+            Ok(upload.result)
+        },
+    )
     .await;
-
-    let (progress, started) = match transfer {
+    let progress = match transfer {
         Ok(result) => result,
         Err(error) => {
-            cleanup_remote_directory(opener, &remote_temp).await;
+            if staging_started {
+                cleanup_remote_directory(opener, &remote_temp).await;
+            }
             return Err(error);
         }
     };
@@ -294,9 +378,9 @@ where
         remote_path,
         local_path,
         TransferDirection::Upload,
-        total_bytes,
-        total_bytes,
-        started,
+        progress.bytes,
+        progress.bytes,
+        upload.started,
         TransferState::Completed,
     )
     .await;
@@ -337,33 +421,49 @@ where
         .await
         .map_err(SftpError::IoError)?;
 
-    let result = async {
-        let command = format!("scp -fr -- {}", shell_quote(remote_path));
-        let mut stream = open_scp_channel(opener, &command).await?;
-        stream.send_ack().await?;
-        let started = Instant::now();
-        let mut progress = ScpTransferResult::default();
-        receive_directory_root(
-            &mut stream,
-            &local_temp,
-            0,
-            &mut progress,
-            started,
-            transfer_id,
-            local_path,
-            remote_path,
-            &progress_tx,
-            &transfer_manager,
-        )
-        .await?;
-        stream.finish().await?;
-        Ok::<_, SftpError>(progress)
-    }
+    let started = Instant::now();
+    let command = format!("scp -fr -- {}", shell_quote(remote_path));
+    let result = with_scp_channel(
+        opener,
+        &command,
+        transfer_manager.as_deref(),
+        transfer_id,
+        async |stream| {
+            stream.send_ack().await?;
+            let mut progress = ScpTransferResult::default();
+            receive_directory_root(
+                stream,
+                &local_temp,
+                0,
+                &mut progress,
+                started,
+                transfer_id,
+                local_path,
+                remote_path,
+                &progress_tx,
+                &transfer_manager,
+            )
+            .await?;
+            Ok(progress)
+        },
+    )
     .await;
 
     match result {
         Ok(result) => {
             replace_local_directory(&local_temp, local).await?;
+            send_progress(
+                &progress_tx,
+                transfer_id,
+                remote_path,
+                local_path,
+                TransferDirection::Download,
+                result.bytes,
+                result.bytes,
+                started,
+                TransferState::Completed,
+            )
+            .await;
             Ok(result)
         }
         Err(error) => {
@@ -373,248 +473,146 @@ where
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn upload_file_to_remote_path<O>(
-    opener: &O,
-    local_path: &Path,
-    file_name: &str,
-    remote_temp: &str,
-    final_remote_path: &str,
-    total_bytes: u64,
-    transfer_id: &str,
-    progress_tx: Option<mpsc::Sender<TransferProgress>>,
-    transfer_manager: Option<Arc<SftpTransferManager>>,
-) -> Result<ScpTransferResult, SftpError>
-where
-    O: SftpExecChannelOpener,
-{
-    let command = format!("scp -t -- {}", shell_quote(remote_temp));
-    let mut stream = open_scp_channel(opener, &command).await?;
-    stream.read_response().await?;
-    stream
-        .send_control_line(&format!("C0644 {total_bytes} {file_name}"))
-        .await?;
-    stream.read_response().await?;
-
-    let mut file = File::open(local_path).await.map_err(SftpError::IoError)?;
-    let mut buffer = vec![0u8; SCP_STREAM_CHUNK_SIZE];
-    let started = Instant::now();
-    let mut transferred = 0u64;
-    let mut last_progress = Instant::now();
-    loop {
-        check_control(&transfer_manager, transfer_id).await?;
-        let read = file.read(&mut buffer).await.map_err(SftpError::IoError)?;
-        if read == 0 {
-            break;
-        }
-        stream.send_data(&buffer[..read]).await?;
-        transferred = transferred.saturating_add(read as u64);
-        throttle(transferred, started, &transfer_manager).await;
-        if last_progress.elapsed() >= Duration::from_millis(200) {
-            send_progress(
-                &progress_tx,
-                transfer_id,
-                final_remote_path,
-                &local_path.to_string_lossy(),
-                TransferDirection::Upload,
-                total_bytes,
-                transferred,
-                started,
-                TransferState::InProgress,
-            )
-            .await;
-            last_progress = Instant::now();
-        }
-    }
-    stream.send_data(&[0]).await?;
-    stream.read_response().await?;
-    stream.send_eof().await?;
-    stream.finish().await?;
-    send_progress(
-        &progress_tx,
-        transfer_id,
-        final_remote_path,
-        &local_path.to_string_lossy(),
-        TransferDirection::Upload,
-        total_bytes,
-        total_bytes,
-        started,
-        TransferState::Completed,
-    )
-    .await;
-    Ok(ScpTransferResult {
-        bytes: total_bytes,
-        items: 1,
-    })
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn download_file_to_local_path<O>(
-    opener: &O,
-    remote_path: &str,
-    local_temp: &Path,
-    expected_name: &str,
-    transfer_id: &str,
-    progress_tx: Option<mpsc::Sender<TransferProgress>>,
-    transfer_manager: Option<Arc<SftpTransferManager>>,
-) -> Result<ScpTransferResult, SftpError>
-where
-    O: SftpExecChannelOpener,
-{
-    let command = format!("scp -f -- {}", shell_quote(remote_path));
-    let mut stream = open_scp_channel(opener, &command).await?;
-    stream.send_ack().await?;
-    let header = stream.read_next_record().await?;
-    let ScpRecord::File { size, name, .. } = header else {
-        return Err(SftpError::ProtocolError(
-            "SCP source did not send a file record".to_string(),
-        ));
-    };
-    validate_received_name(&name)?;
-    let remote_name = Path::new(remote_path)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or(expected_name);
-    if name != remote_name {
-        return Err(SftpError::ProtocolError(format!(
-            "SCP source sent unexpected file name: {name}"
-        )));
-    }
-    stream.send_ack().await?;
-
-    let mut file = File::create(local_temp).await.map_err(SftpError::IoError)?;
-    let started = Instant::now();
-    stream
-        .copy_exact_to_file(
-            &mut file,
-            size,
-            0,
-            size,
-            transfer_id,
-            remote_path,
-            &local_temp.to_string_lossy(),
-            started,
-            &progress_tx,
-            &transfer_manager,
-        )
-        .await?;
-    file.flush().await.map_err(SftpError::IoError)?;
-    file.sync_all().await.map_err(SftpError::IoError)?;
-    stream.expect_sender_status().await?;
-    stream.send_ack().await?;
-    send_progress(
-        &progress_tx,
-        transfer_id,
-        remote_path,
-        &local_temp.to_string_lossy(),
-        TransferDirection::Download,
-        size,
-        size,
-        started,
-        TransferState::Completed,
-    )
-    .await;
-    Ok(ScpTransferResult {
-        bytes: size,
-        items: 1,
-    })
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn upload_directory_tree(
-    stream: &mut ScpChannel,
-    local_path: &Path,
-    remote_name: &str,
-    depth: usize,
-    total_bytes: u64,
-    progress: &mut ScpTransferResult,
+// Both single-file and recursive uploads advertise an exact C-record size.
+// Reuse one buffer and one progress clock across the whole batch.
+struct Upload<'a> {
+    transfer_id: &'a str,
+    local_root: &'a str,
+    remote_root: &'a str,
+    progress_tx: &'a Option<mpsc::Sender<TransferProgress>>,
+    manager: &'a Option<Arc<SftpTransferManager>>,
+    total: u64,
+    result: ScpTransferResult,
     started: Instant,
-    transfer_id: &str,
-    local_root: &str,
-    remote_root: &str,
-    progress_tx: &Option<mpsc::Sender<TransferProgress>>,
-    transfer_manager: &Option<Arc<SftpTransferManager>>,
-) -> Result<(), SftpError> {
-    if depth > SCP_MAX_DIRECTORY_DEPTH {
-        return Err(SftpError::ProtocolError(
-            "SCP directory nesting limit exceeded".to_string(),
-        ));
-    }
-    validate_received_name(remote_name)?;
-    stream
-        .send_control_line(&format!("D0755 0 {remote_name}"))
-        .await?;
-    stream.read_response().await?;
-    progress.items = progress.items.saturating_add(1);
-    ensure_entry_limit(progress.items)?;
+    last_progress: Instant,
+    buffer: Vec<u8>,
+}
 
-    let mut entries = fs::read_dir(local_path).await.map_err(SftpError::IoError)?;
-    while let Some(entry) = entries.next_entry().await.map_err(SftpError::IoError)? {
-        check_control(transfer_manager, transfer_id).await?;
-        let path = entry.path();
-        let metadata = fs::symlink_metadata(&path)
-            .await
-            .map_err(SftpError::IoError)?;
-        if metadata.file_type().is_symlink() {
-            return Err(SftpError::InvalidPath(format!(
-                "SCP recursive upload does not follow symlink: {}",
-                path.display()
-            )));
+impl<'a> Upload<'a> {
+    fn new(
+        transfer_id: &'a str,
+        local_root: &'a str,
+        remote_root: &'a str,
+        progress_tx: &'a Option<mpsc::Sender<TransferProgress>>,
+        manager: &'a Option<Arc<SftpTransferManager>>,
+        total: u64,
+    ) -> Self {
+        let started = Instant::now();
+        Self {
+            transfer_id,
+            local_root,
+            remote_root,
+            progress_tx,
+            manager,
+            total,
+            result: ScpTransferResult::default(),
+            started,
+            last_progress: started,
+            buffer: vec![0; SCP_STREAM_CHUNK_SIZE],
         }
-        let name = safe_local_file_name(&path)?;
-        if metadata.is_dir() {
-            Box::pin(upload_directory_tree(
-                stream,
-                &path,
-                &name,
-                depth + 1,
-                total_bytes,
-                progress,
-                started,
-                transfer_id,
-                local_root,
-                remote_root,
-                progress_tx,
-                transfer_manager,
-            ))
+    }
+
+    async fn file(
+        &mut self,
+        stream: &mut ScpChannel,
+        path: &Path,
+        name: &str,
+        size: u64,
+    ) -> Result<(), SftpError> {
+        let mut file = File::open(path).await.map_err(SftpError::IoError)?;
+        verify_upload_size(&file, size).await?;
+        stream
+            .send_control_line(&format!("C0644 {size} {name}"))
             .await?;
-        } else if metadata.is_file() {
-            stream
-                .send_control_line(&format!("C0644 {} {name}", metadata.len()))
-                .await?;
-            stream.read_response().await?;
-            let mut file = File::open(&path).await.map_err(SftpError::IoError)?;
-            let mut buffer = vec![0u8; SCP_STREAM_CHUNK_SIZE];
-            loop {
-                check_control(transfer_manager, transfer_id).await?;
-                let read = file.read(&mut buffer).await.map_err(SftpError::IoError)?;
-                if read == 0 {
-                    break;
-                }
-                stream.send_data(&buffer[..read]).await?;
-                progress.bytes = progress.bytes.saturating_add(read as u64);
-                throttle(progress.bytes, started, transfer_manager).await;
+        stream.read_response().await?;
+        let mut remaining = size;
+        while remaining > 0 {
+            check_control(self.manager, self.transfer_id).await?;
+            let limit = remaining.min(self.buffer.len() as u64) as usize;
+            let count = file
+                .read(&mut self.buffer[..limit])
+                .await
+                .map_err(SftpError::IoError)?;
+            if count == 0 {
+                return Err(SftpError::IoError(std::io::ErrorKind::UnexpectedEof.into()));
+            }
+            stream.send_data(&self.buffer[..count]).await?;
+            remaining -= count as u64;
+            self.result.bytes = self.result.bytes.saturating_add(count as u64);
+            throttle(self.result.bytes, self.started, self.manager).await;
+            if self.last_progress.elapsed() >= Duration::from_millis(200) {
                 send_progress(
-                    progress_tx,
-                    transfer_id,
-                    remote_root,
-                    local_root,
+                    self.progress_tx,
+                    self.transfer_id,
+                    self.remote_root,
+                    self.local_root,
                     TransferDirection::Upload,
-                    total_bytes,
-                    progress.bytes,
-                    started,
+                    self.total,
+                    self.result.bytes,
+                    self.started,
                     TransferState::InProgress,
                 )
                 .await;
+                self.last_progress = Instant::now();
             }
-            stream.send_data(&[0]).await?;
-            stream.read_response().await?;
-            progress.items = progress.items.saturating_add(1);
-            ensure_entry_limit(progress.items)?;
         }
+        verify_upload_size(&file, size).await?;
+        stream.send_ack().await?;
+        stream.read_response().await?;
+        self.result.items = self.result.items.saturating_add(1);
+        ensure_entry_limit(self.result.items)
     }
-    stream.send_control_line("E").await?;
-    stream.read_response().await
+
+    async fn directory(
+        &mut self,
+        stream: &mut ScpChannel,
+        path: &Path,
+        name: &str,
+        depth: usize,
+    ) -> Result<(), SftpError> {
+        if depth > SCP_MAX_DIRECTORY_DEPTH {
+            return Err(SftpError::ProtocolError(
+                "SCP directory nesting limit exceeded".to_string(),
+            ));
+        }
+        validate_received_name(name)?;
+        stream.send_control_line(&format!("D0755 0 {name}")).await?;
+        stream.read_response().await?;
+        self.result.items = self.result.items.saturating_add(1);
+        ensure_entry_limit(self.result.items)?;
+        let mut entries = fs::read_dir(path).await.map_err(SftpError::IoError)?;
+        while let Some(entry) = entries.next_entry().await.map_err(SftpError::IoError)? {
+            check_control(self.manager, self.transfer_id).await?;
+            let path = entry.path();
+            let metadata = fs::symlink_metadata(&path)
+                .await
+                .map_err(SftpError::IoError)?;
+            if metadata.file_type().is_symlink() {
+                return Err(SftpError::InvalidPath(format!(
+                    "SCP recursive upload does not follow symlink: {}",
+                    path.display()
+                )));
+            }
+            let name = safe_local_file_name(&path)?;
+            if metadata.is_dir() {
+                Box::pin(self.directory(stream, &path, &name, depth + 1)).await?;
+            } else if metadata.is_file() {
+                self.file(stream, &path, &name, metadata.len()).await?;
+            }
+        }
+        stream.send_control_line("E").await?;
+        stream.read_response().await
+    }
+}
+
+async fn verify_upload_size(file: &File, expected: u64) -> Result<(), SftpError> {
+    let metadata = file.metadata().await.map_err(SftpError::IoError)?;
+    if !metadata.is_file() || metadata.len() != expected {
+        return Err(SftpError::ProtocolError(
+            "SCP source size changed during upload".into(),
+        ));
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -812,14 +810,15 @@ async fn run_exec_exit0<O>(opener: &O, command: &str) -> bool
 where
     O: SftpExecChannelOpener,
 {
-    let Ok(mut channel) = opener.open_exec_channel().await else {
+    let Ok(Ok(mut channel)) =
+        tokio::time::timeout(SCP_EXEC_EXIT_TIMEOUT, opener.open_exec_channel()).await
+    else {
         return false;
     };
-    if channel.exec(true, command).await.is_err() {
-        let _ = channel.close().await;
-        return false;
-    }
     let result = tokio::time::timeout(SCP_EXEC_EXIT_TIMEOUT, async {
+        if channel.exec(true, command).await.is_err() {
+            return false;
+        }
         let mut exit_status = None;
         while let Some(message) = channel.wait().await {
             match message {
@@ -834,7 +833,7 @@ where
     })
     .await
     .unwrap_or(false);
-    let _ = channel.close().await;
+    let _ = tokio::time::timeout(Duration::from_secs(2), channel.close()).await;
     result
 }
 
@@ -847,6 +846,66 @@ fn append_bounded(target: &mut Vec<u8>, data: &[u8], limit: usize) {
 mod tests {
     use super::*;
     use bytes::BytesMut;
+
+    #[tokio::test]
+    async fn scp_cancel_while_opening_leaves_destination_untouched() {
+        #[derive(Clone)]
+        struct Stalled(Arc<tokio::sync::Notify>);
+
+        impl SftpExecChannelOpener for Stalled {
+            async fn open_exec_channel(
+                &self,
+            ) -> Result<russh::Channel<russh::client::Msg>, SftpError> {
+                self.0.notify_one();
+                std::future::pending().await
+            }
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("existing");
+        std::fs::write(&target, b"original").unwrap();
+        let manager = Arc::new(SftpTransferManager::new());
+        let opener = Stalled(Arc::new(tokio::sync::Notify::new()));
+        let cancel = async {
+            opener.0.notified().await;
+            assert!(manager.cancel("blocked"));
+        };
+        let transfer = scp_download_file(
+            &opener,
+            "/source",
+            target.to_str().unwrap(),
+            LocalDownloadDisposition::CreateNew,
+            "blocked",
+            None,
+            Some(manager.clone()),
+        );
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(transfer, cancel)
+        })
+        .await
+        .expect("cancel must wake a stalled channel open");
+        assert!(matches!(result, Err(SftpError::TransferCancelled)));
+        assert_eq!(std::fs::read(&target).unwrap(), b"original");
+
+        let cancel_upload = async {
+            opener.0.notified().await;
+            assert!(manager.cancel("upload"));
+        };
+        let upload = scp_upload_file(
+            &opener,
+            target.to_str().unwrap(),
+            "/target",
+            "upload",
+            None,
+            Some(manager.clone()),
+        );
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(upload, cancel_upload)
+        })
+        .await
+        .expect("a cancelled open must not block opening a cleanup channel");
+        assert!(matches!(result, Err(SftpError::TransferCancelled)));
+    }
 
     #[test]
     fn parses_file_directory_end_and_time_records() {

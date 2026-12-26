@@ -21,6 +21,7 @@ use crate::{
 
 const SCP_MAX_CONTROL_LINE_BYTES: usize = 16 * 1024;
 const SCP_MAX_STDERR_BYTES: usize = 64 * 1024;
+const SCP_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const SCP_EXIT_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Eq, PartialEq)]
@@ -55,9 +56,8 @@ impl ScpChannel {
     }
 
     pub(super) async fn send_data(&self, data: &[u8]) -> Result<(), SftpError> {
-        self.channel
-            .data_bytes(Bytes::copy_from_slice(data))
-            .await
+        idle(self.channel.data_bytes(Bytes::copy_from_slice(data)))
+            .await?
             .map_err(|error| SftpError::ChannelError(format!("Failed to write SCP data: {error}")))
     }
 
@@ -147,7 +147,7 @@ impl ScpChannel {
     }
 
     async fn receive_message(&mut self) -> Result<(), SftpError> {
-        match self.channel.wait().await {
+        match idle(self.channel.wait()).await? {
             Some(ChannelMsg::Data { data }) => {
                 self.buffered.extend_from_slice(&data);
                 Ok(())
@@ -160,7 +160,9 @@ impl ScpChannel {
                 self.exit_status = Some(exit_status);
                 Ok(())
             }
-            Some(ChannelMsg::Eof) => Ok(()),
+            Some(ChannelMsg::Eof) => Err(SftpError::ProtocolError(
+                "Unexpected EOF in SCP data".into(),
+            )),
             Some(ChannelMsg::Close) | None => {
                 self.closed = true;
                 Err(SftpError::ProtocolError(
@@ -219,7 +221,7 @@ impl ScpChannel {
     }
 
     pub(super) async fn send_eof(&self) -> Result<(), SftpError> {
-        self.channel.eof().await.map_err(|error| {
+        idle(self.channel.eof()).await?.map_err(|error| {
             SftpError::ChannelError(format!("Failed to finish SCP input: {error}"))
         })
     }
@@ -242,7 +244,6 @@ impl ScpChannel {
         tokio::time::timeout(SCP_EXIT_TIMEOUT, drain)
             .await
             .map_err(|_| SftpError::ChannelError("Remote SCP exit timed out".to_string()))?;
-        let _ = self.channel.close().await;
         if self.exit_status == Some(0) {
             return Ok(());
         }
@@ -279,16 +280,40 @@ pub(super) fn take_control_line(buffer: &mut BytesMut) -> Result<Option<String>,
         .map_err(|_| SftpError::ProtocolError("SCP control line is not valid UTF-8".to_string()))
 }
 
-pub(super) async fn open_scp_channel<O>(opener: &O, command: &str) -> Result<ScpChannel, SftpError>
-where
-    O: SftpExecChannelOpener,
-{
-    let channel = opener.open_exec_channel().await?;
-    channel
-        .exec(true, command)
+async fn idle<T>(operation: impl std::future::Future<Output = T>) -> Result<T, SftpError> {
+    tokio::time::timeout(SCP_IDLE_TIMEOUT, operation)
         .await
-        .map_err(|error| SftpError::ChannelError(format!("Failed to start remote SCP: {error}")))?;
-    Ok(ScpChannel::new(channel))
+        .map_err(|_| SftpError::ChannelError("SCP channel idle timeout".into()))
+}
+
+// Cancellation owns only the exec channel. Keep it outside the selected future
+// so blocked ACKs, writes and throttle waits all reach the same bounded close.
+pub(super) async fn with_scp_channel<O: SftpExecChannelOpener, T>(
+    opener: &O,
+    command: &str,
+    manager: Option<&SftpTransferManager>,
+    transfer_id: &str,
+    body: impl AsyncFnOnce(&mut ScpChannel) -> Result<T, SftpError>,
+) -> Result<T, SftpError> {
+    let mut opened = None;
+    let operation = async {
+        let channel = idle(opener.open_exec_channel()).await??;
+        let stream = opened.insert(ScpChannel::new(channel));
+        idle(stream.channel.exec(true, command))
+            .await?
+            .map_err(|error| {
+                SftpError::ChannelError(format!("Failed to start remote SCP: {error}"))
+            })?;
+        let result = body(stream).await?;
+        stream.finish().await?;
+        Ok(result)
+    };
+    let mut io = crate::transfer_manager::TransferIo::new(manager, transfer_id);
+    let result = io.wait(operation).await.and_then(std::convert::identity);
+    if let Some(stream) = opened {
+        let _ = tokio::time::timeout(Duration::from_secs(2), stream.channel.close()).await;
+    }
+    result
 }
 
 pub(super) fn parse_file_or_directory_record(kind: u8, line: &str) -> Result<ScpRecord, SftpError> {

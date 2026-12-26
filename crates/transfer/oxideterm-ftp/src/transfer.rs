@@ -296,9 +296,15 @@ impl FtpSession {
         cancel: &CancellationToken,
         progress: impl Fn(TransferProgress) -> Fut,
     ) -> Result<u64> {
-        let mut pending = vec![(local.to_owned(), remote.to_owned())];
+        // Keep one lazy directory index per active depth, not one LIST per child.
+        // Pop siblings in the original order and discard their snapshot on ascent.
+        let mut stack = vec![(vec![(local.to_owned(), remote.to_owned())], None)];
         let mut completed = 0;
-        while let Some((local, remote)) = pending.pop() {
+        while let Some((siblings, index)) = stack.last_mut() {
+            let Some((local, remote)) = siblings.pop() else {
+                stack.pop();
+                continue;
+            };
             if cancel.is_cancelled() {
                 return Err(Error::Cancelled);
             }
@@ -307,23 +313,47 @@ impl FtpSession {
                 return Err(Error::InvalidInput);
             }
             if metadata.is_dir() {
-                match self.stat(&remote, cancel).await? {
-                    Some(entry) if entry.kind == crate::EntryKind::Directory => {}
-                    Some(_) => return Err(Error::Server(550)),
-                    None => self.mkdir(&remote, cancel).await?,
+                validate_path(&remote)?;
+                let (parent, leaf) = remote
+                    .rsplit_once('/')
+                    .map(|(p, name)| (if p.is_empty() { "/" } else { p }, name))
+                    .unwrap_or((".", remote.as_str()));
+                if index.is_none() {
+                    let mut entries = std::collections::HashMap::new();
+                    for entry in self.list(parent, cancel).await? {
+                        entries.entry(entry.name).or_insert(entry.kind);
+                    }
+                    *index = Some(entries);
                 }
-                let mut entries = tokio::fs::read_dir(&local).await?;
-                while let Some(entry) = entries.next_entry().await? {
+                let entries = index.as_mut().expect("loaded parent listing");
+                match entries.get(leaf) {
+                    Some(crate::EntryKind::Directory) => {}
+                    Some(_) => return Err(Error::Server(550)),
+                    None => {
+                        self.mkdir_inner(&remote, cancel, true).await?;
+                        entries.insert(leaf.to_owned(), crate::EntryKind::Directory);
+                    }
+                }
+                if siblings.is_empty() {
+                    *index = None;
+                }
+                let mut children = Vec::new();
+                let mut local_entries = tokio::fs::read_dir(&local).await?;
+                while let Some(entry) = local_entries.next_entry().await? {
+                    if cancel.is_cancelled() {
+                        return Err(Error::Cancelled);
+                    }
                     let name = entry
                         .file_name()
                         .into_string()
                         .map_err(|_| Error::InvalidInput)?;
                     crate::listing::validate_entry_name(&name)?;
-                    pending.push((
+                    children.push((
                         entry.path(),
                         format!("{}/{}", remote.trim_end_matches('/'), name),
                     ));
                 }
+                stack.push((children, None));
             } else {
                 let base = completed;
                 completed += self

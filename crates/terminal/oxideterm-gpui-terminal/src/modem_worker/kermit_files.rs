@@ -74,11 +74,13 @@ pub(super) fn upload_entries(
         }
         let metadata = std::fs::symlink_metadata(&path).map_err(failed)?;
         if metadata.is_dir() && config.recursive {
-            let mut children = std::fs::read_dir(&path)
-                .map_err(failed)?
-                .map(|entry| entry.map(|e| e.path()))
-                .collect::<std::io::Result<Vec<_>>>()
-                .map_err(failed)?;
+            let mut children = Vec::new();
+            for entry in std::fs::read_dir(&path).map_err(failed)? {
+                if job.transfer.is_stopped() {
+                    return Err(ModemWorkerError::Cancelled);
+                }
+                children.push(entry.map_err(failed)?.path());
+            }
             children.sort_unstable();
             for child in children.into_iter().rev() {
                 let leaf = local_file_name(&child)?;
@@ -91,10 +93,13 @@ pub(super) fn upload_entries(
             return Err(ModemWorkerError::Failed(ModemFailure::FileIo));
         }
         let file_size = metadata.len();
-        let identity =
-            (config.request_resume && config.mode == KermitTransferMode::Binary && file_size > 0)
-                .then(|| fingerprint(&path, &job.transfer))
-                .transpose()?;
+        let identity = (config.request_resume
+            && config.enable_attributes
+            && config.enable_resend
+            && config.mode == KermitTransferMode::Binary
+            && file_size > 0)
+            .then(|| fingerprint(&path, &job.transfer))
+            .transpose()?;
         #[cfg(unix)]
         let permissions = {
             use std::os::unix::fs::PermissionsExt;

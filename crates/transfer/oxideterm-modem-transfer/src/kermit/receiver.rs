@@ -284,7 +284,7 @@ where
                         session.reply(io, seq, Error, vec![])?;
                         return Err(ModemError::InvalidLength.into());
                     }
-                    bytes
+                    std::borrow::Cow::Borrowed(bytes.as_slice())
                 };
                 if let Some(writer) = f.writer() {
                     writer.write_all(&bytes)?;
@@ -813,6 +813,26 @@ mod tests {
             b"caf\xc3\xa9#M#J"
         );
         assert_eq!(converted, b"caf\xe9\n");
+
+        // Split a scalar at both the disk read and packet boundaries.
+        let mut utf8 = vec![b'a'; 8191];
+        utf8.extend_from_slice("终端\n".as_bytes());
+        let mut file = entry("utf8", &utf8);
+        file.mode = KermitTransferMode::Text;
+        let mut output = Vec::new();
+        let mut writer = Some(&mut output);
+        transfer(
+            vec![file],
+            KermitConfig {
+                charset: KermitCharset::Utf8,
+                max_packet_len: 94,
+                enable_repeat_compression: false,
+                ..Default::default()
+            },
+            false,
+            |_| Ok(KermitReceiveTarget::Write(writer.take().unwrap())),
+        );
+        assert_eq!(output, utf8);
     }
 
     #[test]

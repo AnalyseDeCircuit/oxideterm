@@ -19,7 +19,7 @@ pub(super) fn next(seq: u8) -> u8 {
 }
 
 struct Slot {
-    packet: KermitPacket,
+    seq: u8,
     wire_bytes: Vec<u8>,
     acked: bool,
     retries: usize,
@@ -31,6 +31,7 @@ pub struct SendWindow {
     size: u8,
     max_retries: usize,
     slots: VecDeque<Slot>,
+    pending_bytes: usize,
 }
 
 impl SendWindow {
@@ -41,6 +42,7 @@ impl SendWindow {
             size: size.clamp(1, 31),
             max_retries,
             slots: VecDeque::new(),
+            pending_bytes: 0,
         }
     }
 
@@ -68,8 +70,9 @@ impl SendWindow {
         if self.is_full() || packet.seq != self.next_seq {
             return Err(ModemError::InvalidBlockNumber);
         }
+        self.pending_bytes += wire_bytes.len();
         self.slots.push_back(Slot {
-            packet,
+            seq: packet.seq,
             wire_bytes,
             acked: false,
             retries: 0,
@@ -79,20 +82,17 @@ impl SendWindow {
     }
 
     pub(super) fn pending_wire_len(&self) -> usize {
-        self.slots
-            .iter()
-            .filter(|slot| !slot.acked)
-            .map(|slot| slot.wire_bytes.len())
-            .sum()
+        self.pending_bytes
     }
 
     pub fn on_ack(&mut self, seq: u8) -> bool {
         let Some(slot) = self.slots.get_mut(seq_diff(seq, self.base_seq) as usize) else {
             return false;
         };
-        if slot.packet.seq != seq || slot.acked {
+        if slot.seq != seq || slot.acked {
             return false;
         }
+        self.pending_bytes -= slot.wire_bytes.len();
         slot.acked = true;
         // A later ACK cannot release sequence space across an earlier hole.
         while self.slots.front().is_some_and(|s| s.acked) {
@@ -106,7 +106,7 @@ impl SendWindow {
         let Some(slot) = self.slots.get_mut(seq_diff(seq, self.base_seq) as usize) else {
             return Ok(None);
         };
-        if slot.packet.seq != seq || slot.acked {
+        if slot.seq != seq || slot.acked {
             return Ok(None);
         }
         if slot.retries >= self.max_retries {
@@ -202,6 +202,7 @@ mod tests {
         assert!(w.on_ack(0));
         assert!(!w.on_ack(0) && !w.on_ack(61));
         assert!(w.is_full());
+        assert_eq!(w.pending_wire_len(), 6);
         assert_eq!(w.on_nak(0).unwrap(), None);
         assert_eq!(w.on_nak(63).unwrap().unwrap(), &[63, 9]);
         assert_eq!(w.unacked_oldest().unwrap().unwrap(), &[62, 9]);
@@ -210,6 +211,7 @@ mod tests {
         w.push(data(2), vec![2, 9]).unwrap();
         w.on_ack(63);
         assert_eq!((w.base_seq(), w.next_seq(), w.len()), (1, 3, 2));
+        assert_eq!(w.pending_wire_len(), 4);
     }
 
     #[test]

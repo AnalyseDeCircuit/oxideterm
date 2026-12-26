@@ -63,6 +63,15 @@ impl<I: ModemIo> ModemIo for CancelAware<'_, I> {
         Ok(byte)
     }
 
+    fn read_buffered(&mut self, out: &mut Vec<u8>, limit: usize, stop: impl Fn(u8) -> bool) {
+        // A partially matched abort must continue through read_byte. Otherwise only
+        // MARK can start one; leave it queued for cancellation and resynchronization.
+        if self.matched == 0 {
+            self.io
+                .read_buffered(out, limit, |byte| byte == SOH || stop(byte));
+        }
+    }
+
     fn write_all(&mut self, bytes: &[u8]) -> Result<(), ModemTransferError> {
         self.io.write_all(bytes)
     }
@@ -306,6 +315,30 @@ impl KermitConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn buffered_body_stops_before_peer_abort_and_leaves_shell_output() {
+        let mut transfer = crate::ModemTransfer::new(b"body\x01, ECancelled,\rprompt");
+        let mut io = CancelAware {
+            io: &mut transfer,
+            matched: 0,
+        };
+        let mut out = Vec::new();
+        io.read_buffered(&mut out, 64, |_| false);
+        assert_eq!(out, b"body");
+        assert!(matches!(
+            packet::read_packet(
+                &mut io,
+                Duration::ZERO,
+                None,
+                KermitCheckType::Type3,
+                MAX_PACKET_LEN,
+                SOH
+            ),
+            Err(ModemTransferError::Cancelled)
+        ));
+        assert_eq!(transfer.drain_remote_output(), b"\rprompt");
+    }
 
     #[test]
     fn length_digits_stop_at_printable_ascii() {

@@ -277,7 +277,10 @@ where
 
     // Preserve a create-if-absent collision before transport errors become display text.
     let mut local_collision = false;
+    let mut scp_cancelled = false;
     let mut file_error = |error: crate::SftpError| {
+        scp_cancelled = protocol == TransferProtocol::Scp
+            && matches!(&error, crate::SftpError::TransferCancelled);
         local_collision = direction == TransferDirection::Download
             && !is_directory
             && download_disposition == LocalDownloadDisposition::CreateNew
@@ -683,6 +686,19 @@ where
     // Drain the producer's final progress before freezing the task result.
     let _ = progress_task.await;
 
+    if scp_cancelled {
+        manager.finish_background_transfer(
+            &transfer_id,
+            BackgroundTransferState::Cancelled,
+            None,
+            None,
+        );
+        progress_store
+            .delete(&transfer_id)
+            .await
+            .map_err(|error| SshTransferError::Transfer(error.to_string()))?;
+        return result.map(|_| ()).map_err(SshTransferError::Transfer);
+    }
     if local_collision
         && let Err(error) = &result
         && tokio::fs::symlink_metadata(&local_path).await.is_ok()
