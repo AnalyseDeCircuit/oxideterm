@@ -38,6 +38,8 @@ pub(super) struct FindWork {
     reveal_pending: bool,
     pub(super) horizontal_reveal: Option<BufferOffset>,
     actions: VecDeque<FindAction>,
+    anchor: Option<usize>,
+    replacing: Option<gpui::Task<()>>,
 }
 
 impl Drop for FindWork {
@@ -58,6 +60,31 @@ enum FindAction {
     AddCursor,
     Replace(String),
     ReplaceAll(String),
+}
+
+fn regex_edits(
+    text: &str,
+    pattern: &regex::Regex,
+    replacement: &str,
+    cancelled: impl Fn() -> bool,
+) -> Option<EditTransaction> {
+    let mut edits = Vec::new();
+    for captures in pattern.captures_iter(text) {
+        if cancelled() {
+            return None;
+        }
+        let matched = captures.get(0)?;
+        if matched.is_empty() {
+            continue;
+        }
+        let mut expanded = String::new();
+        captures.expand(replacement, &mut expanded);
+        edits.push(TextEdit::new(
+            TextRange::new(BufferOffset(matched.start()), BufferOffset(matched.end())),
+            expanded,
+        ));
+    }
+    Some(EditTransaction::new(edits))
 }
 
 fn search_snapshot(
@@ -314,40 +341,64 @@ impl TextEditorView {
             let Ok(pattern) = self.find_pattern() else {
                 return;
             };
-            self.buffer.with_temporary_text(|text| {
-                let edits = pattern
-                    .captures_iter(text)
-                    .filter_map(|captures| {
-                        let matched = captures.get(0)?;
-                        if matched.is_empty() {
-                            return None;
-                        }
-                        let mut expanded = String::new();
-                        captures.expand(&replacement, &mut expanded);
-                        Some(TextEdit::new(
-                            TextRange::new(
-                                BufferOffset(matched.start()),
-                                BufferOffset(matched.end()),
-                            ),
-                            expanded,
-                        ))
+            if self.buffer.len() > INLINE_SEARCH_BYTES {
+                if self.find_work.replacing.is_some() {
+                    return;
+                }
+                let snapshot = self.buffer.shared_snapshot();
+                let version = self.buffer.version();
+                let token = self.find_work.generation.clone();
+                let generation = token.load(Ordering::Acquire);
+                let worker = cx.background_executor().spawn(async move {
+                    snapshot.with_text(|text| {
+                        regex_edits(text, &pattern, &replacement, || {
+                            token.load(Ordering::Acquire) != generation
+                        })
                     })
-                    .collect();
-                EditTransaction::new(edits)
+                });
+                self.find_work.replacing = Some(cx.spawn(async move |weak, cx| {
+                    let transaction = worker.await;
+                    let _ = weak.update(cx, |this, cx| {
+                        if this.find_work.generation.load(Ordering::Acquire) != generation {
+                            return;
+                        }
+                        this.find_work.replacing = None;
+                        if this.buffer.version() == version
+                            && !this.read_only
+                            && let Some(transaction) = transaction
+                        {
+                            this.apply_replacements(transaction, cx);
+                        }
+                    });
+                }));
+                return;
+            }
+            self.buffer.with_temporary_text(|text| {
+                regex_edits(text, &pattern, &replacement, || false).unwrap()
             })
         } else {
-            let replacement = oxideterm_editor_core::SharedText::from(replacement);
-            EditTransaction::new(
-                self.find_matches
-                    .iter()
-                    .map(|hit| TextEdit::with_shared_text(hit.range, replacement.clone()))
-                    .collect(),
+            oxideterm_editor_core::literal_replacements(
+                self.find_matches.iter(),
+                replacement.into(),
             )
         };
+        self.apply_replacements(transaction, cx);
+    }
+
+    fn apply_replacements(&mut self, transaction: EditTransaction, cx: &mut Context<Self>) {
         if transaction.is_empty() {
             return;
         }
-        if self.buffer.apply_transaction(transaction).is_ok() {
+        let folds = self.shifted_folds(transaction.edits());
+        let before = self.selections_primary_first().collect();
+        if self
+            .buffer
+            .apply_transaction_with_selections(
+                transaction,
+                Some((before, vec![Selection::caret(BufferOffset::ZERO)])),
+            )
+            .is_ok()
+        {
             self.cursor
                 .set_selection(Selection::caret(BufferOffset::ZERO));
             self.secondary_cursors.clear();
@@ -356,10 +407,12 @@ impl TextEditorView {
             // Replace-all can touch many ranges, so rebuild tree-sitter state
             // instead of pretending a single incremental edit exists.
             self.request_syntax(None, true, cx);
-            self.clear_folds_after_buffer_change();
+            self.restore_folds(folds);
             self.refresh_find_matches(cx);
-            self.viewport
-                .clamp(self.document_row_count(), self.metrics.line_height);
+            if self.render_cache_active {
+                self.viewport
+                    .clamp(self.document_row_count(), self.metrics.line_height);
+            }
             cx.notify();
         }
     }
@@ -369,6 +422,7 @@ impl TextEditorView {
     }
 
     fn request_find(&mut self, target: Option<FindTarget>, cx: &mut Context<Self>) {
+        self.find_work.anchor = None;
         self.find_work.painted.get_mut().clear();
         self.start_find_request(target, cx);
     }
@@ -378,6 +432,40 @@ impl TextEditorView {
         edits: &[(TextRange, usize)],
         cx: &mut Context<Self>,
     ) {
+        let options = self.find_options();
+        if let Some(start) = self
+            .find_work
+            .anchor
+            .or_else(|| self.active_find_match().map(|hit| hit.range.start.0))
+        {
+            let mut position = start;
+            for &(range, inserted) in edits {
+                if range.end.0 <= start {
+                    position = position - range.len() + inserted;
+                } else if range.start.0 <= start {
+                    position -= start - range.start.0;
+                    break;
+                } else {
+                    break;
+                }
+            }
+            self.find_work.anchor = Some(position);
+        }
+        if !self.find_work.pending
+            && !self.find_uses_regex()
+            && let [(edit, inserted)] = edits
+            && self.find_matches.update_literal(
+                &self.buffer,
+                &self.find_query,
+                options,
+                *edit,
+                *inserted,
+            )
+        {
+            self.find_work.painted.get_mut().clear();
+            self.restore_find_anchor();
+            return;
+        }
         let boundary_sensitive = self.find_uses_regex() || self.find_options().whole_word;
         let painted = self.find_work.painted.get_mut();
         if boundary_sensitive {
@@ -400,6 +488,7 @@ impl TextEditorView {
     }
 
     fn start_find_request(&mut self, target: Option<FindTarget>, cx: &mut Context<Self>) {
+        self.find_work.replacing = None;
         self.find_work.selection_target = target;
         self.find_work.generation.fetch_add(1, Ordering::AcqRel);
         self.find_regex_error = false;
@@ -472,9 +561,23 @@ impl TextEditorView {
         }));
     }
 
+    fn restore_find_anchor(&mut self) {
+        if let Some(start) = self.find_work.anchor.take() {
+            let index = self
+                .find_matches
+                .partition_point(|hit| hit.range.start.0 < start);
+            self.active_find_index = self
+                .find_matches
+                .len()
+                .checked_sub(1)
+                .map(|last| index.min(last));
+        }
+    }
+
     fn publish_find(&mut self, matches: FindMatches, cx: &mut Context<Self>) {
         self.find_matches = matches;
         self.find_work.pending = false;
+        self.restore_find_anchor();
         if let Some(target) = self.find_work.selection_target.take() {
             self.active_find_index = match target {
                 FindTarget::First => (!self.find_matches.is_empty()).then_some(0),
@@ -589,14 +692,16 @@ impl TextEditorView {
         let first = self
             .find_matches
             .partition_point(|hit| hit.range.start < from);
+        let selected = self.active_selections();
         let Some(index) = (first..self.find_matches.len())
             .chain(0..first)
             .find(|index| {
                 let hit = self.find_matches.get(*index).unwrap();
-                !self.selections_primary_first().any(|selection| {
-                    let range = selection.range();
-                    range.start < hit.range.end && hit.range.start < range.end
-                })
+                let i =
+                    selected.partition_point(|selection| selection.range().end <= hit.range.start);
+                selected
+                    .get(i)
+                    .is_none_or(|selection| selection.range().start >= hit.range.end)
             })
         else {
             return;
@@ -730,6 +835,28 @@ mod tests {
     }
 
     #[gpui::test]
+    fn literal_replacement_tracks_shifted_targets_and_skips_overlapping_hits(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let editor = cx
+            .new(|cx| TextEditorView::new("hit hit aaaaa", &oxideterm_theme::default_tokens(), cx));
+        editor.update(cx, |editor, cx| {
+            editor.set_find_query("hit", cx);
+            editor.select_next_find_match(cx);
+            editor.replace_range_with_caret(TextRange::caret(BufferOffset::ZERO), "hit ", cx);
+            assert_eq!(editor.active_find_position(), Some((3, 3)));
+            editor.replace_current_find_match("done", cx);
+            assert_eq!(editor.buffer.text(), "hit hit done aaaaa");
+            editor.set_find_query("aaa", cx);
+            assert_eq!(editor.active_find_position(), Some((1, 3)));
+            editor.replace_all_find_matches("X", cx);
+            assert_eq!(editor.buffer.text(), "hit hit done Xaa");
+            editor.undo(cx);
+            assert_eq!(editor.buffer.text(), "hit hit done aaaaa");
+        });
+    }
+
+    #[gpui::test]
     fn pending_search_uses_latest_query_and_version_before_navigation_or_replacement(
         cx: &mut gpui::TestAppContext,
     ) {
@@ -782,14 +909,26 @@ mod tests {
                     .collect::<Vec<_>>(),
                 [1..4, 70_005..70_008]
             );
+            editor.replace_all_find_matches("stale", cx);
             editor.set_find_query("x", cx);
             editor.set_find_query("", cx);
         });
         cx.run_until_parked();
         editor.read_with(cx, |editor, _| {
+            assert_eq!(editor.buffer.line_text(0).as_deref(), Some("zhit"));
+            assert_eq!(editor.buffer.line_text(35_001).as_deref(), Some("hit"));
             assert!(!editor.find_work.pending);
             assert!(editor.find_matches.is_empty());
             assert_eq!(editor.active_find_position(), None);
+        });
+        editor.update(cx, |editor, cx| {
+            editor.set_find_query("(hi)t$", cx);
+            editor.replace_all_find_matches("${1}!", cx);
+        });
+        cx.run_until_parked();
+        editor.read_with(cx, |editor, _| {
+            assert_eq!(editor.buffer.line_text(0).as_deref(), Some("zhi!"));
+            assert_eq!(editor.buffer.line_text(35_001).as_deref(), Some("hi!"));
         });
     }
 }

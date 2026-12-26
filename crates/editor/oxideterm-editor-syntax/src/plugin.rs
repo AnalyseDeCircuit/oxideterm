@@ -107,12 +107,15 @@ impl PluginGrammar {
                 1024 * 1024,
             )?)
             .map_err(|_| "Injection query is not UTF-8")?;
+            // Text predicates can change captures even when the parse tree does not.
+            let structural_only = !query.contains('#');
             let query =
                 tree_sitter::Query::new(&language, &query).map_err(|error| error.to_string())?;
             if !query.capture_names().contains(&"injection.content") {
                 return Err("Injection query must capture injection.content".into());
             }
             queries.injections.push(crate::injections::PluginInjection {
+                structural_only,
                 query,
                 grammar: Arc::new(PluginGrammar::new(*injection.grammar.clone())),
             });

@@ -3,7 +3,7 @@
 
 use std::{cell::RefCell, cmp::Ordering, sync::Arc};
 
-use unicode_segmentation::UnicodeSegmentation;
+use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete, UnicodeSegmentation};
 
 use crate::{
     BufferOffset, EditTransaction, EditorError, LineCol, Selection, TextEdit, TextRange,
@@ -18,18 +18,84 @@ struct HistoryEntry {
     after_revision: u64,
 }
 
+// Count a retained allocation once even when hundreds of inverse edits
+// reference it. A single oversized operation must remain undoable.
+#[derive(Clone, Debug, Default)]
+struct History {
+    entries: std::collections::VecDeque<HistoryEntry>,
+    allocations: std::collections::HashMap<(u8, usize), usize>,
+    bytes: usize,
+}
+
+impl History {
+    fn last(&self) -> Option<&HistoryEntry> {
+        self.entries.back()
+    }
+
+    fn account(&mut self, entry: &HistoryEntry, adding: bool) {
+        let mut bytes = size_of::<HistoryEntry>() + entry.edits.len() * size_of::<TextEdit>();
+        if let Some(pair) = entry.selections.as_deref() {
+            bytes += size_of_val(pair) + (pair.0.len() + pair.1.len()) * size_of::<Selection>();
+        }
+        for edit in &entry.edits {
+            let slices = edit.replacement.slices();
+            if slices.len() > 1 {
+                bytes += size_of_val(slices);
+            }
+            for slice in slices {
+                let key = slice.allocation.allocation_key();
+                let refs = self.allocations.entry(key).or_default();
+                if adding {
+                    *refs += 1;
+                    if *refs == 1 {
+                        bytes += slice.allocation.text().len();
+                    }
+                } else {
+                    *refs -= 1;
+                    if *refs == 0 {
+                        self.allocations.remove(&key);
+                        bytes += slice.allocation.text().len();
+                    }
+                }
+            }
+        }
+        if adding {
+            self.bytes += bytes;
+        } else {
+            self.bytes -= bytes;
+        }
+    }
+
+    fn push(&mut self, entry: HistoryEntry) {
+        self.account(&entry, true);
+        self.entries.push_back(entry);
+        while self.entries.len() > 1
+            && (self.bytes > 128 * 1024 * 1024 || self.entries.len() > 16_384)
+        {
+            let retired = self.entries.pop_front().unwrap();
+            self.account(&retired, false);
+        }
+    }
+    fn pop(&mut self) -> Option<HistoryEntry> {
+        let entry = self.entries.pop_back()?;
+        self.account(&entry, false);
+        Some(entry)
+    }
+}
+
 /// Editable text buffer with line lookup, transactions, undo/redo, and dirty state.
 #[derive(Clone, Debug)]
 pub struct TextBuffer {
     storage: PieceTableTextBuffer,
     text_cache: RefCell<Option<Arc<str>>>,
     line_starts: LineIndex,
+    utf16: RefCell<Vec<(usize, usize)>>,
     version: u64,
     content_revision: u64,
     saved_revision: u64,
     next_content_revision: u64,
-    undo_stack: Vec<HistoryEntry>,
-    redo_stack: Vec<HistoryEntry>,
+    undo_stack: History,
+    redo_stack: History,
     changes: Option<Vec<BufferChange>>,
 }
 
@@ -144,12 +210,13 @@ impl TextBuffer {
             storage,
             text_cache,
             line_starts,
+            utf16: RefCell::default(),
             version: 0,
             content_revision: 0,
             saved_revision: 0,
             next_content_revision: 1,
-            undo_stack: Vec::new(),
-            redo_stack: Vec::new(),
+            undo_stack: History::default(),
+            redo_stack: History::default(),
             changes: None,
         }
     }
@@ -189,12 +256,13 @@ impl TextBuffer {
             storage,
             text_cache: RefCell::new(text_cache),
             line_starts,
+            utf16: RefCell::default(),
             version: 0,
             content_revision: 0,
             saved_revision: 0,
             next_content_revision: 1,
-            undo_stack: Vec::new(),
-            redo_stack: Vec::new(),
+            undo_stack: History::default(),
+            redo_stack: History::default(),
             changes: None,
         }
     }
@@ -236,45 +304,67 @@ impl TextBuffer {
         self.storage.chunks()
     }
 
+    // Sparse checkpoints keep even a single long line bounded. Each entry
+    // names a UTF-8 boundary and the number of UTF-16 units before it.
+    fn utf16_points(&self) -> std::cell::Ref<'_, Vec<(usize, usize)>> {
+        if self.utf16.borrow().is_empty() {
+            *self.utf16.borrow_mut() = utf16_points(&self.storage, (0, 0), self.len());
+        }
+        self.utf16.borrow()
+    }
+
     pub fn utf16_offset(&self, byte: usize) -> usize {
-        let mut remaining = byte.min(self.len());
-        let mut units = 0;
-        for chunk in self.chunks() {
-            let end = crate::utf16::floor_char_boundary(chunk, remaining.min(chunk.len()));
-            units += chunk[..end].encode_utf16().count();
-            if remaining <= chunk.len() {
+        let byte = byte.min(self.len());
+        let points = self.utf16_points();
+        let (mut base, mut units) = points[points.partition_point(|p| p.0 <= byte) - 1];
+        while base < byte {
+            let (chunk, start) = self.storage.chunk_at(base);
+            let end = crate::utf16::floor_char_boundary(chunk, (byte - start).min(chunk.len()));
+            units += chunk[base - start..end].encode_utf16().count();
+            if start + chunk.len() >= byte {
                 break;
             }
-            remaining -= chunk.len();
+            base = start + chunk.len();
         }
         units
     }
 
-    /// Offsets inside a surrogate pair resolve to its starting byte, as required by the editor adapter.
     pub fn byte_offset_for_utf16(&self, offset: usize) -> usize {
-        let mut units = 0;
-        let mut base = 0;
-        for chunk in self.chunks() {
-            if chunk.is_ascii() {
-                if offset - units <= chunk.len() {
-                    return base + offset - units;
-                }
-                units += chunk.len();
+        let points = self.utf16_points();
+        let (mut base, mut units) = points[points.partition_point(|p| p.1 <= offset) - 1];
+        while base < self.len() && units < offset {
+            let (chunk, start) = self.storage.chunk_at(base);
+            let tail = &chunk[base - start..];
+            if tail.as_bytes()[..tail.len().min(offset - units)].is_ascii() {
+                let n = tail.len().min(offset - units);
+                base += n;
+                units += n;
             } else {
-                for (byte, ch) in chunk.char_indices() {
-                    let next = units + ch.len_utf16();
-                    if next > offset {
-                        return base + byte;
+                for ch in tail.chars() {
+                    if units + ch.len_utf16() > offset {
+                        return base;
                     }
-                    if next == offset {
-                        return base + byte + ch.len_utf8();
+                    units += ch.len_utf16();
+                    base += ch.len_utf8();
+                    if units == offset {
+                        return base;
                     }
-                    units = next;
                 }
             }
-            base += chunk.len();
         }
-        self.len()
+        base
+    }
+
+    pub fn grapheme_column(&self, offset: BufferOffset) -> Option<usize> {
+        let pos = self.offset_to_line_col(offset).ok()?;
+        self.with_line_text(pos.line, |line| {
+            let prefix = &line[..pos.column];
+            if prefix.is_ascii() {
+                prefix.len()
+            } else {
+                prefix.graphemes(true).count()
+            }
+        })
     }
 
     pub fn slice_utf16(&self, range: std::ops::Range<usize>) -> String {
@@ -424,28 +514,51 @@ impl TextBuffer {
         if self.validate_offset(offset).is_err() || offset.0 >= self.storage.len() {
             return BufferOffset(self.storage.len());
         }
-        let line = self.line_starts.line_for_offset(offset.0);
-        let end = self.line_starts.get(line + 1).unwrap_or(self.len());
-        let remaining = self.storage.slice_to_string(offset.0..end);
-        let next_len = remaining.graphemes(true).next().map(str::len).unwrap_or(0);
-        BufferOffset(offset.0 + next_len)
+        self.grapheme_boundary(offset, true)
     }
 
     pub fn previous_grapheme_offset(&self, offset: BufferOffset) -> BufferOffset {
         if self.validate_offset(offset).is_err() || offset.0 == 0 {
             return BufferOffset::ZERO;
         }
-        // Newlines terminate grapheme context, including regional-indicator runs.
-        // Include the preceding physical line when the caret follows its newline.
-        let line = self.line_starts.line_for_offset(offset.0 - 1);
-        let start = self.line_starts.get(line).unwrap();
-        let prefix = self.storage.slice_to_string(start..offset.0);
-        let previous_len = prefix
-            .graphemes(true)
-            .next_back()
-            .map(str::len)
-            .unwrap_or(0);
-        BufferOffset(offset.0.saturating_sub(previous_len))
+        self.grapheme_boundary(offset, false)
+    }
+
+    fn grapheme_boundary(&self, offset: BufferOffset, forward: bool) -> BufferOffset {
+        let at = if forward { offset.0 } else { offset.0 - 1 };
+        let (piece, base) = self.storage.chunk_at(at);
+        let step = |chunk: &str, start| {
+            let mut cursor = GraphemeCursor::new(offset.0, self.len(), true);
+            if forward {
+                cursor.next_boundary(chunk, start)
+            } else {
+                cursor.prev_boundary(chunk, start)
+            }
+        };
+        let mut result = step(piece, base);
+        let mut radius = 32;
+        loop {
+            match result {
+                Ok(boundary) => {
+                    return BufferOffset(boundary.unwrap_or(if forward { self.len() } else { 0 }));
+                }
+                Err(GraphemeIncomplete::InvalidOffset) => unreachable!("caret outside its piece"),
+                Err(_) => {
+                    // A ZWJ and its preceding pictograph can be separate pieces.
+                    // Retry with contiguous context, growing only for long clusters.
+                    let mut start = offset.0.saturating_sub(radius);
+                    let mut end = offset.0.saturating_add(radius).min(self.len());
+                    while !self.storage.is_char_boundary(start) {
+                        start -= 1;
+                    }
+                    while !self.storage.is_char_boundary(end) {
+                        end += 1;
+                    }
+                    result = step(&self.storage.slice_to_string(start..end), start);
+                    radius = radius.saturating_mul(2);
+                }
+            }
+        }
     }
 
     pub fn apply_transaction(&mut self, transaction: EditTransaction) -> Result<(), EditorError> {
@@ -473,8 +586,60 @@ impl TextBuffer {
             before_revision,
             after_revision,
         });
-        self.redo_stack.clear();
+        self.redo_stack = History::default();
         Ok(())
+    }
+
+    /// Join adjacent platform keystrokes only. Pasting, IME commits, saves
+    /// and explicit transactions remain independent undo boundaries.
+    pub fn coalesce_keystroke(&mut self) {
+        let n = self.undo_stack.entries.len();
+        if n < 2 {
+            return;
+        }
+        let a = &self.undo_stack.entries[n - 2];
+        let b = &self.undo_stack.entries[n - 1];
+        if a.after_revision == self.saved_revision || a.after_revision != b.before_revision {
+            return;
+        }
+        let (Some(left), Some(right)) = (a.selections.as_deref(), b.selections.as_deref()) else {
+            return;
+        };
+        if left.1 != right.0 || left.1.len() != 1 || !left.1[0].is_caret() {
+            return;
+        }
+        let ([first], [second]) = (&a.edits[..], &b.edits[..]) else {
+            return;
+        };
+        let edit = if first.replacement.is_empty()
+            && second.replacement.is_empty()
+            && first.range.end == second.range.start
+        {
+            TextEdit::new(TextRange::new(first.range.start, second.range.end), "")
+        } else if first.range.is_empty()
+            && second.range.is_empty()
+            && first.replacement.slices().len() < 64
+        {
+            let slices = if first.range.start == second.range.start {
+                [first.replacement.slices(), second.replacement.slices()]
+            } else if first.range.start.0 == second.range.start.0 + second.replacement.len() {
+                [second.replacement.slices(), first.replacement.slices()]
+            } else {
+                return;
+            };
+            TextEdit::with_shared_text(
+                second.range,
+                crate::SharedText::from_slices(slices.concat()),
+            )
+        } else {
+            return;
+        };
+        let b = self.undo_stack.pop().unwrap();
+        let mut a = self.undo_stack.pop().unwrap();
+        a.edits[0] = edit;
+        a.after_revision = b.after_revision;
+        a.selections.as_mut().unwrap().1 = b.selections.unwrap().1;
+        self.undo_stack.push(a);
     }
 
     pub fn replace_selection(
@@ -487,6 +652,15 @@ impl TextBuffer {
         let caret = BufferOffset(range.start.0 + replacement.len());
         self.apply_transaction(EditTransaction::single(TextEdit::new(range, replacement)))?;
         Ok(Selection::caret(caret))
+    }
+
+    pub fn history_edits(&self, redo: bool) -> Option<&[TextEdit]> {
+        let history = if redo {
+            &self.redo_stack
+        } else {
+            &self.undo_stack
+        };
+        Some(&history.last()?.edits)
     }
 
     pub fn selections_after_undo(&self) -> Option<&[Selection]> {
@@ -558,10 +732,28 @@ impl TextBuffer {
         let new_len = apply_delta(self.len(), delta)?;
         self.line_starts.update(&edits, new_len);
 
-        let inverse = self.storage.replace_batch(&edits, new_len);
         // Invalidate optional contiguous consumers without rebuilding text for shared readers.
         *self.text_cache.borrow_mut() = None;
-        self.storage.reclaim_unused_text();
+        let inverse = self.storage.replace_batch(&edits, new_len);
+        let points = self.utf16.get_mut();
+        if !points.is_empty() {
+            let mut first = points.partition_point(|p| p.0 <= edits[0].range.start.0) - 1;
+            // Repeatedly appending at EOF must not add a checkpoint per key.
+            if first > 0 && points[first].0 - points[first - 1].0 < 4093 {
+                first -= 1;
+            }
+            let last = points
+                .partition_point(|p| p.0 <= edits.last().unwrap().range.end.0)
+                .min(points.len() - 1);
+            let end = points[last].0.saturating_add_signed(delta);
+            let updated = utf16_points(&self.storage, points[first], end);
+            let unit_delta = updated.last().unwrap().1 as isize - points[last].1 as isize;
+            for point in &mut points[last + 1..] {
+                point.0 = point.0.saturating_add_signed(delta);
+                point.1 = point.1.saturating_add_signed(unit_delta);
+            }
+            points.splice(first..=last, updated);
+        }
         self.version = self.version.saturating_add(1);
         Ok(inverse)
     }
@@ -590,6 +782,26 @@ impl TextBuffer {
         }
         Ok(())
     }
+}
+
+fn utf16_points(
+    storage: &PieceTableTextBuffer,
+    first: (usize, usize),
+    end: usize,
+) -> Vec<(usize, usize)> {
+    let mut points = vec![first];
+    let (mut byte, mut units) = first;
+    while byte < end {
+        let (chunk, start) = storage.chunk_at(byte);
+        let tail = &chunk[byte - start..];
+        let n = tail.floor_char_boundary((end - byte).min(4096).min(tail.len()));
+        units += tail[..n].encode_utf16().count();
+        byte += n;
+        if byte == end || byte - points.last().unwrap().0 >= 4093 {
+            points.push((byte, units));
+        }
+    }
+    points
 }
 
 fn normalize_edits_for_storage(
@@ -629,6 +841,14 @@ fn normalize_edits_for_storage(
     }
 
     // Ordered boundaries share one forward walk, including undo on highly fragmented text.
+    if let [edit] = edits.as_slice() {
+        for offset in [edit.range.start.0, edit.range.end.0] {
+            if !storage.is_char_boundary(offset) {
+                return Err(EditorError::InvalidUtf8Boundary { offset });
+            }
+        }
+        return Ok(edits);
+    }
     let mut chunks = storage.chunks();
     let mut chunk = chunks.next().unwrap_or_default();
     let mut chunk_start = 0;
@@ -858,6 +1078,34 @@ mod tests {
     }
 
     #[test]
+    fn indexed_edits_keep_unicode_and_lines_across_block_boundaries() {
+        let mut buffer = TextBuffer::new("中\n".repeat(4096));
+        assert_eq!(buffer.utf16_offset(buffer.len()), 8192);
+        let snapshot = buffer.shared_snapshot();
+        buffer
+            .replace_selection(Selection::caret(BufferOffset(4096)), "🙂\n")
+            .unwrap();
+        assert_eq!(buffer.line_start_offset(1025), Some(BufferOffset(4101)));
+        assert_eq!(buffer.byte_offset_for_utf16(2049), 4096);
+        assert_eq!(buffer.utf16_offset(4101), 2051);
+        assert_eq!(buffer.line_start_offset(4097), Some(BufferOffset(16389)));
+        buffer
+            .replace_selection(Selection::new(BufferOffset(4), BufferOffset(4101)), "a\n")
+            .unwrap();
+        assert_eq!(buffer.line_text(1).as_deref(), Some("a"));
+        assert_eq!(buffer.line_start_offset(2), Some(BufferOffset(6)));
+        assert_eq!(buffer.utf16_offset(buffer.len()), 6148);
+        buffer.undo().unwrap();
+        buffer.undo().unwrap();
+        assert_eq!(buffer.line_start_offset(4096), Some(BufferOffset(16384)));
+        assert_eq!(buffer.byte_offset_for_utf16(8192), 16384);
+        assert_eq!(
+            snapshot.with_text(|text| text.matches("中\n").count()),
+            4096
+        );
+    }
+
+    #[test]
     fn moves_by_grapheme_boundaries() {
         let buffer = TextBuffer::new("a🇨🇳é");
         let after_a = buffer.next_grapheme_offset(BufferOffset(0));
@@ -869,6 +1117,19 @@ mod tests {
         assert_eq!(&text[after_a.0..after_flag.0], "🇨🇳");
         assert_eq!(&text[after_flag.0..end.0], "é");
         assert_eq!(buffer.previous_grapheme_offset(end), after_flag);
+        let mut pieces = TextBuffer::new("👩💻");
+        pieces
+            .replace_selection(Selection::caret(BufferOffset(4)), "\u{200d}")
+            .unwrap();
+        assert_eq!(
+            pieces.next_grapheme_offset(BufferOffset(0)),
+            BufferOffset(11)
+        );
+        assert_eq!(
+            pieces.previous_grapheme_offset(BufferOffset(11)),
+            BufferOffset(0)
+        );
+        assert_eq!(pieces.grapheme_column(BufferOffset(11)), Some(1));
     }
 
     #[test]

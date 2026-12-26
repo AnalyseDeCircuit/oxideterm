@@ -6,8 +6,8 @@ use std::{cell::Cell, collections::BTreeMap, ops::Range, rc::Rc};
 use gpui::{
     Anchor, AnchoredPositionMode, AnyElement, App, AppContext, Context, CursorStyle, Div,
     EmptyView, Entity, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement,
-    Render, ScrollEvent, SharedString, StatefulInteractiveElement, Styled, Window, anchored,
-    deferred, div, prelude::FluentBuilder, px, rgb, rgba, svg,
+    Render, ScrollEvent, StatefulInteractiveElement, Styled, Window, anchored, deferred, div,
+    prelude::FluentBuilder, px, rgb, rgba, svg,
 };
 use oxideterm_editor_core::{BufferOffset, Selection};
 use oxideterm_editor_syntax::{BracketPair, SyntaxScope};
@@ -17,8 +17,7 @@ use crate::metrics::editor_code_font;
 use super::{
     EditorBoundsProbe, EditorPresentation, HighlightChunkCacheKey, LineChunkSpec, TextEditorView,
     coords::{
-        CONTROL_MARKER, DisplayedLine, byte_column_for_visual_column,
-        selection_byte_range_for_line, visual_column_for_byte_column,
+        CONTROL_MARKER, DisplayedLine, byte_column_for_visual_column, selection_byte_range_for_line,
     },
     wrap::DisplayRow,
 };
@@ -85,6 +84,7 @@ struct EditorHorizontalScrollbarDragState {
 
 struct RenderRowContext {
     selections: Vec<Selection>,
+    heads: Vec<usize>,
     multiline_selected_lines: Vec<Range<usize>>,
     matching_bracket_pair: Option<BracketPair>,
     indentation_columns_by_line: BTreeMap<usize, Vec<usize>>,
@@ -175,6 +175,7 @@ impl Render for TextEditorView {
         let focused = self.focus_handle.is_focused(window);
         self.sync_caret_blink_focus(focused, cx);
         self.measure_code_metrics(window, cx);
+        self.refine_wrapping(window);
         self.highlight_chunk_cache.borrow_mut().begin_frame();
         if !self.find_work.pending {
             self.find_work.painted.get_mut().clear();
@@ -210,18 +211,16 @@ impl Render for TextEditorView {
                 visible.top_spacer_px as f32 - self.vertical_scroll_y_px()
             ))
             .h(px(display_rows.len() as f32 * self.metrics.line_height));
-        for display_index in visible.range.clone() {
-            let Some(row) = display_rows.get(display_index) else {
-                continue;
-            };
+        for (display_index, row) in visible.range.clone().zip(visible_rows.iter().copied()) {
             rows = rows.child(self.render_row(display_index, row, &row_context, window, cx));
         }
         rows = rows.child(div().h(px(visible.bottom_spacer_px as f32)));
         self.highlight_chunk_cache.borrow_mut().finish_frame();
-        self.segment_cache
-            .borrow_mut()
-            .lines
-            .retain(|line, _| visible_rows.iter().any(|row| row.line == *line));
+        self.segment_cache.borrow_mut().lines.retain(|line, _| {
+            visible_rows
+                .binary_search_by_key(line, |row| row.line)
+                .is_ok()
+        });
 
         let mut body_content = div()
             .relative()
@@ -386,16 +385,12 @@ impl TextEditorView {
         }
         self.last_revealed_caret = Some(caret_state);
         let offset = secondary.unwrap_or(caret_state.1);
-        if self.presentation == EditorPresentation::Inline
+        if self.selection_drag.is_none()
             && let Ok(position) = self.buffer.offset_to_line_col(offset)
         {
-            let text = self.buffer.line_text(position.line).unwrap_or_default();
-            let column = visual_column_for_byte_column(&text, position.column);
-            if let Some((index, _, _)) = super::wrap::display_row_for_visual_column(
-                &self.display_rows(),
-                position.line,
-                column,
-            ) {
+            let rows = self.display_rows();
+            let index = rows.for_byte(position.line, position.column).map(|v| v.0);
+            if let Some(index) = index {
                 self.reveal_display_row(index);
             }
         }
@@ -640,6 +635,24 @@ impl TextEditorView {
                 cx,
             );
         }
+        let len = self.buffer.line_end_offset(display_row.line).unwrap().0
+            - self.buffer.line_start_offset(display_row.line).unwrap().0;
+        let range = self.display_rows().byte_range(display_row, len);
+        if range.len() != len {
+            let text = self.segment_text(display_row.line, range.start, range.end);
+            return self.render_row_with_text(
+                display_index,
+                display_row,
+                &text,
+                super::segments::SegmentOrigin {
+                    byte: range.start,
+                    ..Default::default()
+                },
+                row_context,
+                window,
+                cx,
+            );
+        }
         self.buffer
             .with_line_text(display_row.line, |line_text| {
                 self.render_row_with_text(
@@ -683,10 +696,10 @@ impl TextEditorView {
             .filter(|position| position.line == line);
         let is_current_line =
             cursor_position.is_some() && row_context.multiline_selected_lines.is_empty();
-        let is_selected_line = row_context
-            .multiline_selected_lines
-            .iter()
-            .any(|range| range.contains(&line));
+        let ranges = &row_context.multiline_selected_lines;
+        let is_selected_line = ranges
+            .get(ranges.partition_point(|r| r.end <= line))
+            .is_some_and(|r| r.contains(&line));
         let show_cursor = row_context.primary_caret_display_index == Some(display_index)
             && cursor_position.is_some_and(|position| {
                 position.column >= origin.byte && position.column <= origin.byte + line_text.len()
@@ -695,20 +708,12 @@ impl TextEditorView {
         let gutter_width = self.visible_gutter_width();
         let content_left = self.visible_content_padding_x() - self.viewport.scroll_x_px + origin.x;
         let row_display = display_row;
-        let byte_start = byte_column_for_visual_column(
-            &line_text,
-            display_row.start_col.saturating_sub(origin.column),
-        );
-        let byte_end = byte_column_for_visual_column(
-            &line_text,
-            display_row.end_col.saturating_sub(origin.column),
-        );
-        let segment_text = &line_text[byte_start..byte_end];
+        let segment_text = line_text;
         let cursor_byte_column = cursor_position
             .filter(|_| show_cursor)
-            .map(|position| position.column.saturating_sub(origin.byte + byte_start));
-        let segment_range = (line_start + origin.byte + byte_start)
-            ..(line_start + origin.byte + byte_end).min(line_end);
+            .map(|position| position.column.saturating_sub(origin.byte));
+        let segment_range =
+            (line_start + origin.byte)..(line_start + origin.byte + line_text.len()).min(line_end);
         let selection_ranges = if row_context.selections.is_empty() {
             Vec::new()
         } else {
@@ -754,17 +759,12 @@ impl TextEditorView {
                 }
             })
         });
-        let secondary_heads = self
-            .secondary_cursors
+        let heads = &row_context.heads;
+        let first = heads.partition_point(|&b| b < segment_range.start);
+        let secondary_heads = heads[first..]
             .iter()
-            .filter_map(|cursor| {
-                let byte = cursor.selection().head.0;
-                (self.caret_visible
-                    && self.focus_handle.is_focused(window)
-                    && (segment_range.contains(&byte)
-                        || (byte == line_end && byte == segment_range.end)))
-                    .then(|| byte - segment_range.start)
-            })
+            .take_while(|&&b| b < segment_range.end || (b == line_end && b == segment_range.end))
+            .map(|&byte| byte - segment_range.start)
             .collect::<Vec<_>>();
         let needs_shaped_coordinates = !secondary_heads.is_empty()
             || cursor_byte_column.is_some()
@@ -1448,21 +1448,21 @@ impl TextEditorView {
                     .offset_to_line_col(self.cursor.selection().head)
                     .ok()
                     .and_then(|position| {
-                        if matches!(display_rows, super::wrap::DisplayRows::Unwrapped(_)) {
-                            return Some(position.line);
-                        }
-                        let line_text = self.buffer.line_text(position.line).unwrap_or_default();
-                        let visual_column =
-                            visual_column_for_byte_column(&line_text, position.column);
-                        super::wrap::display_row_for_visual_column(
-                            display_rows,
-                            position.line,
-                            visual_column,
-                        )
-                        .map(|(index, _, _)| index)
+                        display_rows
+                            .for_byte(position.line, position.column)
+                            .map(|v| v.0)
                     })
             })
             .flatten();
+        let mut heads = if show_caret {
+            self.secondary_cursors
+                .iter()
+                .map(|c| c.selection().head.0)
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        heads.sort_unstable();
         let selections = self.active_selections();
         let multiline_selected_lines = selections
             .iter()
@@ -1476,6 +1476,7 @@ impl TextEditorView {
             })
             .collect();
         RenderRowContext {
+            heads,
             multiline_selected_lines,
             // Selection ordering and bracket matching depend on editor state,
             // not on the row, so compute them once for the current frame.
@@ -1547,8 +1548,10 @@ impl TextEditorView {
         if selections.is_empty() {
             return Vec::new();
         }
-        selections
+        let first = selections.partition_point(|s| s.range().end.0 <= line_range.start);
+        selections[first..]
             .iter()
+            .take_while(|s| s.range().start.0 <= line_range.end)
             .copied()
             .filter_map(|selection| {
                 selection_byte_range_for_line(selection, line_text, line_range.clone())
@@ -1835,7 +1838,6 @@ fn push_chunk(
         start,
         end,
         color,
-        text: SharedString::from(line_text[start..end].to_string()),
         layout: Default::default(),
     });
 }
@@ -1953,7 +1955,13 @@ mod tests {
         let (editor, cx) = cx.add_window_view(|_, cx| {
             TextEditorView::new(source, &oxideterm_theme::default_tokens(), cx)
         });
-        cx.update(|_, app| editor.update(app, |editor, cx| editor.set_find_query("hit", cx)));
+        cx.update(|_, app| {
+            editor.update(app, |editor, cx| {
+                // Regex edits still need an asynchronous search; literals update locally.
+                editor.set_find_regex(true, cx);
+                editor.set_find_query("hit", cx)
+            })
+        });
         cx.run_until_parked();
         cx.update(|window, app| window.draw(app).clear(app));
         let first = cx.debug_bounds("editor-find-0-0").unwrap();

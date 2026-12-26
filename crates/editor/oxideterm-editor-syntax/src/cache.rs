@@ -109,10 +109,17 @@ impl HighlightCache {
         {
             return Ok(());
         }
-        // The bundled Rust query has no source_file or cross-root patterns.
-        // Other grammars retain full queries until their context rules are verified.
-        let partitioned = session.language_id == LanguageId::Rust
-            && session.queries.injections.is_empty()
+        // Only verified queries without a document-level capture may
+        // partition the tree. Injection queries keep their ancestor context.
+        let partitioned = matches!(
+            session.language_id,
+            LanguageId::Rust
+                | LanguageId::Python
+                | LanguageId::Markdown
+                | LanguageId::Json
+                | LanguageId::Bash
+                | LanguageId::CMake
+        ) && session.queries.injections.is_empty()
             && (0..session.queries.highlight.pattern_count()).all(|i| {
                 session.queries.highlight.is_pattern_rooted(i)
                     && !session.queries.highlight.is_pattern_non_local(i)
@@ -180,7 +187,27 @@ impl HighlightCache {
                         .into_iter(),
                 )
             };
-            for node in root.children(&mut cursor) {
+            let mut old = 0;
+            // Neither Markdown sections nor outer JSON containers own
+            // captures. Keep pairs and headings intact for contextual rules.
+            let mut more = cursor.goto_first_child();
+            while more {
+                let node = cursor.node();
+                if ((session.language_id == LanguageId::Markdown && node.kind() == "section")
+                    || (session.language_id == LanguageId::Json
+                        && matches!(node.kind(), "object" | "array")
+                        && node.parent() == Some(root)))
+                    && cursor.goto_first_child()
+                {
+                    continue;
+                }
+                while !cursor.goto_next_sibling() {
+                    if !cursor.goto_parent() || cursor.node() == root {
+                        more = false;
+                        break;
+                    }
+                }
+
                 crate::work::checkpoint(work)?;
                 let range = node.byte_range();
                 if range.is_empty() {
@@ -188,9 +215,10 @@ impl HighlightCache {
                 }
                 let old_block = change.filter(|_| reusable).and_then(|change| {
                     let old_start = change.unchanged_old_range(range.clone())?.start;
-                    let index = self
-                        .blocks
-                        .partition_point(|block| block.range.start < old_start);
+                    while old < self.blocks.len() && self.blocks[old].range.start < old_start {
+                        old += 1;
+                    }
+                    let index = old;
                     self.blocks.get_mut(index).filter(|block| {
                         block.range.start == old_start
                             && block.kind_id == node.kind_id()
@@ -273,6 +301,44 @@ fn index_span_ends(spans: &[CachedHighlight]) -> Option<Box<[usize]>> {
 mod tests {
     use super::*;
     use crate::{SyntaxEdit, SyntaxScope};
+
+    #[test]
+    fn partitioned_highlights_match_whole_queries_after_local_edits() {
+        for (language, initial, replacement) in [
+            (
+                LanguageId::Markdown,
+                "# One\n\n**here**\n\n# Two\n\n`after`\n",
+                "文",
+            ),
+            (
+                LanguageId::Python,
+                "def run():\n    here()\n\nother = 2\n",
+                "print",
+            ),
+            (LanguageId::Json, r#"{"here":1,"other":"after"}"#, "new"),
+        ] {
+            let mut session = SyntaxSession::parse(language.clone(), initial).unwrap();
+            let mut cache = HighlightCache::default();
+            cache.update(&session, initial, None);
+            let start = initial.find("here").unwrap();
+            let edit = crate::SyntaxEdit::replace(
+                initial,
+                TextRange::new(BufferOffset(start), BufferOffset(start + 4)),
+                replacement,
+            );
+            let source = initial.replace("here", replacement);
+            let change = session.apply_edit(&source, edit).unwrap();
+            cache.update(&session, &source, Some(&change));
+            let fresh = SyntaxSession::parse(language.clone(), &source)
+                .unwrap()
+                .highlight_spans(&source);
+            assert_eq!(
+                cache.spans_in_range(0..source.len()).collect::<Vec<_>>(),
+                fresh,
+                "{language:?}"
+            );
+        }
+    }
 
     #[test]
     fn large_blocks_and_full_query_languages_keep_range_results() {

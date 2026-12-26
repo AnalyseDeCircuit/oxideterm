@@ -1,13 +1,14 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::{HighlightSpan, PluginGrammar, SyntaxEdit, SyntaxError, SyntaxSession, SyntaxWork};
+use crate::{HighlightSpan, PluginGrammar, SyntaxError, SyntaxSession, SyntaxWork};
 use oxideterm_editor_core::{BufferOffset, TextRange};
 use std::{cell::Cell, ops::ControlFlow, sync::Arc};
 use tree_sitter::{Query, QueryCursor, StreamingIterator};
 
 pub(crate) struct PluginInjection {
     pub query: Query,
+    pub structural_only: bool,
     pub grammar: Arc<PluginGrammar>,
 }
 
@@ -21,38 +22,104 @@ impl SyntaxSession {
     pub(crate) fn refresh_injections(
         &mut self,
         source: &(impl crate::TextSource + ?Sized),
-        edit: Option<SyntaxEdit>,
+        change: Option<&crate::SyntaxChange>,
         work: Option<&SyntaxWork>,
     ) -> Result<(), SyntaxError> {
-        let mut previous = std::mem::take(&mut self.injections);
+        if self.queries.injections.is_empty() {
+            return Ok(());
+        }
+        let edit = change.map(|c| c.edit);
+        let interior = change.is_some_and(|change| {
+            let e = change.edit;
+            let leaf = |tree: &tree_sitter::Tree| {
+                let node = tree
+                    .root_node()
+                    .descendant_for_byte_range(e.start_byte, e.new_end_byte)?;
+                (node.child_count() == 0
+                    && node.start_byte() < e.start_byte
+                    && e.new_end_byte < node.end_byte())
+                .then_some((node.kind_id(), node.byte_range()))
+            };
+            let old = leaf(&change.old_tree);
+            old.is_some() && old == leaf(&change.new_tree) && change.structural_ranges().len() == 0
+        });
+        let mut previous = std::mem::take(&mut self.injections).into_iter().peekable();
         for (index, definition) in self.queries.injections.iter().enumerate() {
             // One parser per embedded language keeps global byte coordinates and
             // avoids a separate WASM execution store for every template expression.
-            let ranges = injection_ranges(&definition.query, &self.tree, source, work)?;
+            while previous.peek().is_some_and(|item| item.definition < index) {
+                previous.next();
+            }
+            let existing = previous.next_if(|item| item.definition == index);
+            let ranges = if interior
+                && definition.structural_only
+                && let Some(edit) = edit
+            {
+                // A strictly interior edit of an unchanged leaf neither adds
+                // nor removes a structural capture, including an empty result.
+                let Some(old) = &existing else {
+                    continue;
+                };
+                let input = edit.as_input_edit();
+                let mut ranges = old.ranges.clone();
+                for range in &mut ranges {
+                    input.edit_range(range);
+                }
+                ranges
+            } else {
+                injection_ranges(&definition.query, &self.tree, source, work)?
+            };
             if ranges.is_empty() {
                 continue;
             }
-            let syntax =
-                if let Some(position) = previous.iter().position(|item| item.definition == index) {
-                    let mut syntax = previous.remove(position).syntax;
-                    syntax
-                        .parser
-                        .set_included_ranges(&ranges)
-                        .map_err(|error| SyntaxError::Plugin(error.to_string()))?;
-                    if let Some(edit) = edit {
-                        syntax.apply_edit_controlled(source, edit, work)?;
+            let syntax = if let Some(existing) = existing {
+                // Included bytes and all their coordinates are unchanged
+                // when the host edit lies strictly after the final region.
+                if existing.ranges == ranges
+                    && edit.is_some_and(|edit| ranges.last().unwrap().end_byte < edit.start_byte)
+                {
+                    self.injections.push(existing);
+                    continue;
+                }
+                let mut syntax = existing.syntax;
+                syntax
+                    .parser
+                    .set_included_ranges(&ranges)
+                    .map_err(|error| SyntaxError::Plugin(error.to_string()))?;
+                if let Some(edit) = edit {
+                    // A change in a host-only gap may translate every subsequent
+                    // region without changing the input of a leaf grammar.
+                    let shifted = syntax.queries.injections.is_empty()
+                        && existing.ranges.len() == ranges.len()
+                        && existing.ranges.iter().zip(&ranges).all(|(old, new)| {
+                            if old.end_byte < edit.start_byte {
+                                return old == new;
+                            }
+                            if old.start_byte <= edit.old_end_byte {
+                                return false;
+                            }
+                            let mut translated = *old;
+                            edit.as_input_edit().edit_range(&mut translated);
+                            translated == *new
+                        });
+                    if shifted {
+                        syntax.tree.edit(&edit.as_input_edit());
+                        syntax.revision += 1;
                     } else {
-                        syntax.reparse_controlled(source, work)?;
+                        syntax.apply_edit_controlled(source, edit, work)?;
                     }
-                    syntax
                 } else {
-                    Box::new(Self::parse_plugin_in_ranges(
-                        &definition.grammar,
-                        source,
-                        &ranges,
-                        work,
-                    )?)
-                };
+                    syntax.reparse_controlled(source, work)?;
+                }
+                syntax
+            } else {
+                Box::new(Self::parse_plugin_in_ranges(
+                    &definition.grammar,
+                    source,
+                    &ranges,
+                    work,
+                )?)
+            };
             self.injections.push(InjectionSyntax {
                 definition: index,
                 syntax,
@@ -128,7 +195,8 @@ impl InjectionSyntax {
 mod tests {
     use super::*;
     use crate::{
-        HighlightCache, LanguageId, PluginGrammarInjectionSource, PluginGrammarSource, SyntaxScope,
+        HighlightCache, LanguageId, PluginGrammarInjectionSource, PluginGrammarSource, SyntaxEdit,
+        SyntaxScope,
     };
     use oxideterm_editor_core::{BufferOffset, TextRange};
 

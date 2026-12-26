@@ -139,6 +139,32 @@ pub(super) struct SegmentCache {
     pub lines: HashMap<usize, Option<Arc<LineSegments>>>,
 }
 
+impl SegmentCache {
+    pub(super) fn rebase(&mut self, version: u64, first: usize, last: usize, shift: isize) {
+        if self.version.checked_add(1) != Some(version) {
+            return;
+        }
+        self.version = version;
+        self.lines.retain(|line, _| *line < first || *line > last);
+        if shift != 0 && !self.lines.is_empty() {
+            self.lines = self
+                .lines
+                .drain()
+                .map(|(line, segments)| {
+                    (
+                        if line > last {
+                            line.saturating_add_signed(shift)
+                        } else {
+                            line
+                        },
+                        segments,
+                    )
+                })
+                .collect();
+        }
+    }
+}
+
 impl TextEditorView {
     pub(super) fn line_segments(&self, line: usize) -> Option<Arc<LineSegments>> {
         let start = self.buffer.line_start_offset(line)?.0;
@@ -227,9 +253,19 @@ impl TextEditorView {
             .peekable();
         let mut starts = Vec::with_capacity(ends.len());
         let mut origin = SegmentOrigin::default();
+        // Repeated segments share their native layout. Limit the working set
+        // independently of line length, without assuming fixed-width glyphs.
+        let mut parts = HashMap::new();
+        let mut system = WindowTextSystem::new(self.text_system.clone());
         for (end, column_end) in ends {
-            let system = WindowTextSystem::new(self.text_system.clone());
-            let part = self.shape_coordinate_line(&text[origin.byte..end], &system);
+            let segment = &text[origin.byte..end];
+            if parts.len() >= 32 && !parts.contains_key(segment) {
+                parts.clear();
+                system = WindowTextSystem::new(self.text_system.clone());
+            }
+            let part = parts
+                .entry(segment)
+                .or_insert_with(|| self.shape_coordinate_line(segment, &system));
             // Contextual shaping and ligatures may cross a grapheme boundary.
             // Segment only when the actual font produces the same glyphs and positions.
             for run in &part.runs {

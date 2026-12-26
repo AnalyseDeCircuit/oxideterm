@@ -88,7 +88,13 @@ pub(crate) fn highlight_spans(
     if language_id == &LanguageId::Markdown
         && let Some(inline_query) = markdown_inline_query
     {
+        let mut parser = Parser::new();
+        let language: Language = tree_sitter_md::INLINE_LANGUAGE.into();
+        parser.set_language(&language)?;
+        let mut cursor = QueryCursor::new();
         collect_markdown_inline_highlights(
+            &mut parser,
+            &mut cursor,
             tree.root_node(),
             source,
             inline_query,
@@ -152,6 +158,8 @@ fn scope_for_capture(capture: &str, node_kind: &str) -> Option<SyntaxScope> {
 }
 
 fn collect_markdown_inline_highlights(
+    parser: &mut Parser,
+    query_cursor: &mut QueryCursor,
     node: Node<'_>,
     source: &(impl crate::TextSource + ?Sized),
     inline_query: &Query,
@@ -165,6 +173,8 @@ fn collect_markdown_inline_highlights(
     }
     if node.kind() == "inline" {
         collect_markdown_inline_node_highlights(
+            parser,
+            query_cursor,
             node,
             source,
             inline_query,
@@ -177,12 +187,23 @@ fn collect_markdown_inline_highlights(
 
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        collect_markdown_inline_highlights(child, source, inline_query, requested, spans, work)?;
+        collect_markdown_inline_highlights(
+            parser,
+            query_cursor,
+            child,
+            source,
+            inline_query,
+            requested,
+            spans,
+            work,
+        )?;
     }
     Ok(())
 }
 
 fn collect_markdown_inline_node_highlights(
+    parser: &mut Parser,
+    query_cursor: &mut QueryCursor,
     node: Node<'_>,
     source: &(impl crate::TextSource + ?Sized),
     inline_query: &Query,
@@ -195,13 +216,9 @@ fn collect_markdown_inline_node_highlights(
     if range.start >= range.end || range.end > source.len() {
         return Ok(());
     }
-    let inline_language: Language = tree_sitter_md::INLINE_LANGUAGE.into();
-    let mut parser = Parser::new();
-    parser.set_language(&inline_language)?;
     let inline_source = crate::source::SourceSlice::new(source, range.clone());
-    let tree = crate::work::parse(&mut parser, &inline_source, None, work)?;
+    let tree = crate::work::parse(parser, &inline_source, None, work)?;
 
-    let mut query_cursor = QueryCursor::new();
     query_cursor.set_byte_range(
         requested.start.saturating_sub(range.start)..requested.end.min(range.end) - range.start,
     );

@@ -46,6 +46,7 @@ pub(super) struct WrappedLine {
     line: usize,
     first_row: usize,
     ends: Box<[usize]>,
+    byte_ends: Box<[usize]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -60,14 +61,16 @@ enum LineMeasure {
     Uniform(AdvanceRun),
     Runs(Arc<[AdvanceRun]>),
     Uncached,
+    Transient(Arc<[AdvanceRun]>),
+    Pending,
 }
 
 impl LineMeasure {
     fn runs(&self) -> &[AdvanceRun] {
         match self {
             Self::Uniform(run) => std::slice::from_ref(run),
-            Self::Runs(runs) => runs,
-            Self::Uncached => &[],
+            Self::Runs(runs) | Self::Transient(runs) => runs,
+            Self::Uncached | Self::Pending => &[],
         }
     }
 
@@ -84,6 +87,7 @@ pub(super) struct WrapMeasurements {
     version: u64,
     font: Option<(gpui::Font, f32, usize)>,
     lines: Vec<LineMeasure>,
+    next_pending: usize,
     bytes: usize,
 }
 
@@ -172,15 +176,70 @@ impl DisplayRows {
         (0..self.len()).map(|index| self.get(index).expect("row index is in bounds"))
     }
 
+    pub(super) fn for_byte(&self, line: usize, byte: usize) -> Option<(usize, DisplayRow)> {
+        let base = match self {
+            Self::Folded { base, .. } => base.as_ref(),
+            _ => self,
+        };
+        let column = if let Self::Wrapped { wraps, .. } = base
+            && let Ok(i) = wraps.binary_search_by_key(&line, |w| w.line)
+        {
+            let wrap = &wraps[i];
+            let part = wrap
+                .byte_ends
+                .partition_point(|&end| end <= byte)
+                .min(wrap.ends.len() - 1);
+            if part == 0 { 0 } else { wrap.ends[part - 1] }
+        } else {
+            0
+        };
+        display_row_for_visual_column(self, line, column).map(|(i, row, _)| (i, row))
+    }
+
+    pub(super) fn byte_range(&self, row: DisplayRow, len: usize) -> std::ops::Range<usize> {
+        match self {
+            Self::Folded { base, .. } => base.byte_range(row, len),
+            Self::Wrapped { wraps, .. } => {
+                let Ok(i) = wraps.binary_search_by_key(&row.line, |line| line.line) else {
+                    return 0..len;
+                };
+                let line = &wraps[i];
+                let part = line.ends.partition_point(|&col| col < row.end_col);
+                let start = if part == 0 {
+                    0
+                } else {
+                    line.byte_ends[part - 1]
+                };
+                start..line.byte_ends[part]
+            }
+            _ => 0..len,
+        }
+    }
+
     fn max_width(&self) -> usize {
         match self {
             Self::Unwrapped(widths) => widths.iter().copied().max().unwrap_or(0) as usize,
             Self::Folded { base, .. } => base.max_width(),
-            Self::Wrapped { .. } => self
-                .iter()
-                .map(|row| row.end_col - row.start_col)
-                .max()
-                .unwrap_or(0),
+            Self::Wrapped { widths, wraps } => {
+                let mut start = 0;
+                let mut max = 0;
+                for wrapped in wraps {
+                    max = max.max(
+                        widths[start..wrapped.line]
+                            .iter()
+                            .copied()
+                            .max()
+                            .unwrap_or(0) as usize,
+                    );
+                    let mut previous = 0;
+                    for &end in &wrapped.ends {
+                        max = max.max(end - previous);
+                        previous = end;
+                    }
+                    start = wrapped.line + 1;
+                }
+                max.max(widths[start..].iter().copied().max().unwrap_or(0) as usize)
+            }
             Self::Explicit(rows) => rows
                 .iter()
                 .map(|row| row.end_col.saturating_sub(row.start_col))
@@ -225,7 +284,15 @@ impl TextEditorView {
         let Some(mut edit) = edit else {
             return;
         };
+        if edit.cache.wrap_width != self.wrap_width()
+            || (edit.cache.wrap_width.is_some() && edit.newlines > 2048)
+        {
+            return;
+        }
         if let Some(width) = self.wrap_width() {
+            if !matches!(&*edit.cache.rows, DisplayRows::Wrapped { .. }) {
+                return;
+            }
             self.update_wrap_measurements(&edit);
             let Some((first_row, _, _)) =
                 display_row_for_visual_column(&edit.cache.rows, edit.first_line, 0)
@@ -238,6 +305,10 @@ impl TextEditorView {
                 return;
             };
             let last_row = last_row + 1;
+            let removed_widest = (first_row..last_row).any(|i| {
+                let row = edit.cache.rows.get(i).unwrap();
+                row.end_col - row.start_col == edit.cache.max_width_columns
+            });
             let mut new_widths = Vec::new();
             let mut new_wraps = Vec::new();
             let mut next_row = first_row;
@@ -256,6 +327,7 @@ impl TextEditorView {
                         line,
                         first_row: next_row,
                         ends: rows.iter().map(|row| row.end_col).collect(),
+                        byte_ends: self.wrap_byte_ends(line, &rows),
                     });
                 }
                 next_row += rows.len();
@@ -268,9 +340,11 @@ impl TextEditorView {
             let end = wraps.partition_point(|line| line.line <= edit.last_line);
             let line_delta = edit.newlines as isize - (edit.last_line - edit.first_line) as isize;
             let row_delta = next_row as isize - last_row as isize;
-            for line in &mut wraps[end..] {
-                line.line = line.line.checked_add_signed(line_delta).unwrap();
-                line.first_row = line.first_row.checked_add_signed(row_delta).unwrap();
+            if line_delta != 0 || row_delta != 0 {
+                for line in &mut wraps[end..] {
+                    line.line = line.line.checked_add_signed(line_delta).unwrap();
+                    line.first_row = line.first_row.checked_add_signed(row_delta).unwrap();
+                }
             }
             wraps.splice(first..end, new_wraps);
             if widths.capacity() > widths.len().saturating_mul(2) {
@@ -279,11 +353,12 @@ impl TextEditorView {
             if wraps.capacity() > wraps.len().saturating_mul(2) {
                 wraps.shrink_to_fit();
             }
-            edit.cache.max_width_columns = if new_max >= edit.cache.max_width_columns {
-                new_max
-            } else {
-                edit.cache.rows.max_width()
-            };
+            edit.cache.max_width_columns =
+                if removed_widest && new_max < edit.cache.max_width_columns {
+                    edit.cache.rows.max_width()
+                } else {
+                    new_max.max(edit.cache.max_width_columns)
+                };
             edit.cache.buffer_version = self.buffer.version();
             edit.cache.fold_revision = self.fold_revision;
             *self.display_rows_cache.borrow_mut() = Some(edit.cache);
@@ -382,6 +457,13 @@ impl TextEditorView {
                 let mut wraps = Vec::new();
                 let mut extra = 0;
                 for line in 0..self.buffer.line_count() {
+                    if matches!(
+                        self.wrap_measurements.borrow().lines[line],
+                        LineMeasure::Pending
+                    ) {
+                        widths.push(0);
+                        continue;
+                    }
                     let rows = self.wrapped_line_rows(line, width);
                     widths.push(
                         u32::try_from(rows.last().unwrap().end_col)
@@ -392,6 +474,7 @@ impl TextEditorView {
                             line,
                             first_row: line + extra,
                             ends: rows.iter().map(|row| row.end_col).collect(),
+                            byte_ends: self.wrap_byte_ends(line, &rows),
                         });
                         extra += rows.len() - 1;
                     }
@@ -496,6 +579,7 @@ impl TextEditorView {
                             line,
                             first_row: line + extra,
                             ends: rows.iter().map(|row| row.end_col).collect(),
+                            byte_ends: self.wrap_byte_ends(line, &rows),
                         });
                         extra += rows.len() - 1;
                     }
@@ -519,6 +603,25 @@ impl TextEditorView {
             base: Box::new(base),
             folds,
         })
+    }
+
+    fn wrap_byte_ends(&self, line: usize, rows: &[DisplayRow]) -> Box<[usize]> {
+        self.buffer
+            .with_line_text(line, |text| {
+                if text.is_ascii() {
+                    return rows.iter().map(|row| row.end_col).collect();
+                }
+                let mut bytes = Vec::with_capacity(rows.len());
+                let mut column = 0;
+                for (byte, g) in text.grapheme_indices(true) {
+                    column += grapheme_visual_width(g);
+                    if column == rows[bytes.len()].end_col {
+                        bytes.push(byte + g.len());
+                    }
+                }
+                bytes.into_boxed_slice()
+            })
+            .unwrap()
     }
 
     fn measure_wrap_line(&self, line: usize) -> LineMeasure {
@@ -603,14 +706,26 @@ impl TextEditorView {
             self.text_system.font_generation(),
         );
         let mut cache = self.wrap_measurements.borrow_mut();
-        if cache.version == self.buffer.version() && cache.font.as_ref() == Some(&font) {
+        if cache.version == self.buffer.version()
+            && cache.font.as_ref() == Some(&font)
+            && (self.folded_ranges.is_empty() || cache.next_pending == cache.lines.len())
+        {
             return;
         }
         cache.lines = Vec::with_capacity(self.buffer.line_count());
         cache.bytes = 0;
         let mut system = gpui::WindowTextSystem::new(self.text_system.clone());
         let mut measured_bytes = 0;
-        for line in 0..self.buffer.line_count() {
+        let count = self.buffer.line_count();
+        // Large documents start with implicit rows outside the viewport.
+        // Refinement runs on the UI owner so shaping uses exactly the window font.
+        let initial = if count > 2048 && self.folded_ranges.is_empty() {
+            256
+        } else {
+            count
+        };
+        cache.next_pending = initial;
+        for line in 0..initial {
             let measure = self.measure_wrap_line_with_system(line, &system);
             cache.retain_measure(measure);
             measured_bytes += self.buffer.line_end_offset(line).unwrap().0
@@ -621,6 +736,7 @@ impl TextEditorView {
                 measured_bytes = 0;
             }
         }
+        cache.lines.resize(count, LineMeasure::Pending);
         cache.version = self.buffer.version();
         cache.font = Some(font);
     }
@@ -630,13 +746,21 @@ impl TextEditorView {
         if cache.font.is_none() || cache.version != edit.cache.buffer_version {
             return;
         }
+        if edit.first_line < cache.next_pending {
+            cache.next_pending = if edit.last_line >= cache.next_pending {
+                edit.first_line + edit.newlines + 1
+            } else {
+                cache.next_pending - (edit.last_line - edit.first_line) + edit.newlines
+            };
+        }
         let removed: usize = cache.lines[edit.first_line..=edit.last_line]
             .iter()
             .map(LineMeasure::heap_bytes)
             .sum();
         cache.bytes -= removed;
+        let system = gpui::WindowTextSystem::new(self.text_system.clone());
         let new_lines: Vec<_> = (edit.first_line..=edit.first_line + edit.newlines)
-            .map(|line| self.measure_wrap_line(line))
+            .map(|line| self.measure_wrap_line_with_system(line, &system))
             .map(|measure| cache.admit_measure(measure))
             .collect();
         cache
@@ -648,8 +772,82 @@ impl TextEditorView {
         cache.version = self.buffer.version();
     }
 
+    pub(super) fn refine_wrapping(&mut self, window: &gpui::Window) {
+        if self.wrap_width().is_none() || !self.folded_ranges.is_empty() {
+            return;
+        }
+        let rows = self.display_rows();
+        let mut first = {
+            let mut cache = self.wrap_measurements.borrow_mut();
+            while cache.next_pending < cache.lines.len()
+                && !matches!(cache.lines[cache.next_pending], LineMeasure::Pending)
+            {
+                cache.next_pending += 1;
+            }
+            if cache.next_pending == cache.lines.len() {
+                return;
+            }
+            cache.next_pending
+        };
+        let visible = self
+            .viewport
+            .visible_rows(rows.len(), self.metrics.line_height);
+        let caret = self
+            .buffer
+            .offset_to_line_col(self.cursor.selection().head)
+            .ok()
+            .map(|p| p.line);
+        let cache = self.wrap_measurements.borrow();
+        let priority = visible
+            .range
+            .filter_map(|i| rows.get(i).map(|r| r.line))
+            .chain(caret)
+            .find(|&line| matches!(cache.lines[line], LineMeasure::Pending));
+        if let Some(line) = priority {
+            first = line;
+        }
+        let mut last = first;
+        let base = self.buffer.line_start_offset(first).unwrap().0;
+        while last + 1 < cache.lines.len()
+            && last - first < 511
+            && matches!(cache.lines[last + 1], LineMeasure::Pending)
+            && self.buffer.line_end_offset(last + 1).unwrap().0 - base <= 65536
+        {
+            last += 1;
+        }
+        drop(cache);
+        drop(rows);
+        let anchor = self.scroll_anchor();
+        let cache = self.display_rows_cache.borrow_mut().take().unwrap();
+        self.restore_rows_after_edit(Some(DisplayRowEdit {
+            cache,
+            first_line: first,
+            last_line: last,
+            newlines: last - first,
+        }));
+        self.restore_scroll_anchor(anchor);
+        window.request_animation_frame();
+    }
+
     fn wrapped_line_rows(&self, line: usize, width: f32) -> Vec<DisplayRow> {
-        let cached = self.wrap_measurements.borrow().lines[line].clone();
+        let cached = {
+            let mut cache = self.wrap_measurements.borrow_mut();
+            let entry = &mut cache.lines[line];
+            if matches!(entry, LineMeasure::Transient(_)) {
+                std::mem::replace(entry, LineMeasure::Uncached)
+            } else {
+                entry.clone()
+            }
+        };
+        if matches!(cached, LineMeasure::Pending) {
+            return vec![DisplayRow {
+                line,
+                start_col: 0,
+                end_col: 0,
+                is_first: true,
+                is_folded_header: false,
+            }];
+        }
         let measure = if matches!(cached, LineMeasure::Uncached) {
             self.measure_wrap_line(line)
         } else {
@@ -687,7 +885,10 @@ impl WrapMeasurements {
         let bytes = measure.heap_bytes();
         // Keep variable advances bounded; uniform lines need no per-character storage.
         if self.bytes + bytes > 1024 * 1024 {
-            return LineMeasure::Uncached;
+            if let LineMeasure::Runs(runs) = measure {
+                return LineMeasure::Transient(runs);
+            }
+            return measure;
         }
         self.bytes += bytes;
         measure
@@ -845,6 +1046,75 @@ mod edit_layout_tests {
     use gpui::{AppContext, TestAppContext};
     use oxideterm_editor_core::{BufferOffset, Selection};
     use oxideterm_theme::default_tokens;
+
+    #[gpui::test]
+    fn wrapped_rows_refine_without_losing_a_distant_scroll_anchor(cx: &mut TestAppContext) {
+        let (editor, cx) = cx.add_window_view(|_, cx| {
+            let mut editor =
+                TextEditorView::new("abcdefghijklmnop\n".repeat(3000), &default_tokens(), cx);
+            editor.settings.soft_wrap = true;
+            editor.settings.soft_wrap_column = Some(8);
+            editor
+        });
+        cx.simulate_resize(gpui::size(gpui::px(500.), gpui::px(200.)));
+        cx.update(|window, app| {
+            window.draw(app).clear(app);
+        });
+        cx.update(|window, app| {
+            window.draw(app).clear(app);
+        });
+        let anchor = editor.update(cx, |editor, _| {
+            editor.viewport.scroll_y_px = 2756. * editor.metrics.line_height;
+            editor.scroll_anchor()
+        });
+        for _ in 0..10 {
+            cx.update(|window, app| {
+                window.draw(app).clear(app);
+            });
+        }
+        editor.read_with(cx, |editor, _| {
+            assert_eq!(editor.document_row_count(), 6001);
+            assert_eq!(
+                editor.scroll_anchor().source_position,
+                anchor.source_position
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn deleting_across_large_file_limit_restores_wrapping(cx: &mut TestAppContext) {
+        let editor = cx.new(|cx| {
+            TextEditorView::new(
+                "x".repeat(crate::surface::LARGE_FILE_THRESHOLD + 1),
+                &default_tokens(),
+                cx,
+            )
+        });
+        editor.update(cx, |editor, cx| {
+            editor.settings.soft_wrap = true;
+            editor.settings.soft_wrap_column = Some(8);
+            editor.content_bounds = Some(gpui::Bounds::new(
+                gpui::point(gpui::px(0.), gpui::px(0.)),
+                gpui::size(gpui::px(400.), gpui::px(120.)),
+            ));
+            assert_eq!(editor.display_rows().len(), 1);
+            editor.select_all(cx);
+            editor.insert_text("abcdefghijklmnop", cx);
+            assert_eq!(
+                editor
+                    .display_rows()
+                    .iter()
+                    .map(|row| row.end_col)
+                    .collect::<Vec<_>>(),
+                [8, 16]
+            );
+            editor.undo(cx);
+            assert_eq!(
+                editor.display_rows().get(0).unwrap().end_col,
+                crate::surface::LARGE_FILE_THRESHOLD + 1
+            );
+        });
+    }
 
     #[gpui::test]
     fn wrapping_reuses_unchanged_measurements_across_edits_and_widths(cx: &mut TestAppContext) {

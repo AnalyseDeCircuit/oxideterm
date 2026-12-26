@@ -80,6 +80,63 @@ impl FindMatches {
         left
     }
 
+    /// Only starts within one query length of the splice (plus word
+    /// neighbours) can change. The remaining compact offsets shift in place.
+    pub fn update_literal(
+        &mut self,
+        buffer: &crate::TextBuffer,
+        query: &str,
+        options: crate::FindOptions,
+        edit: TextRange,
+        inserted: usize,
+    ) -> bool {
+        if query.is_empty()
+            || query.len() + inserted > 64 * 1024
+            || buffer.len() > u32::MAX as usize
+        {
+            return false;
+        }
+        let MatchStorage::Compact {
+            starts,
+            length,
+            ends: None,
+        } = &mut self.storage
+        else {
+            return false;
+        };
+        let pad = if options.whole_word { 4 } else { 0 };
+        let left = edit.start.0.saturating_sub(query.len() + pad);
+        let old_right = edit.end.0 + pad;
+        let right = edit.start.0 + inserted + pad;
+        let mut a = left.saturating_sub(pad);
+        let mut b = (right + query.len() + pad).min(buffer.len());
+        while buffer.offset_to_line_col(BufferOffset(a)).is_err() {
+            a -= 1;
+        }
+        while buffer.offset_to_line_col(BufferOffset(b)).is_err() {
+            b += 1;
+        }
+        let text = buffer
+            .slice(TextRange::new(BufferOffset(a), BufferOffset(b)))
+            .unwrap();
+        let local = crate::find_all(&text, query, options)
+            .into_iter()
+            .map(|hit| a + hit.range.start.0)
+            .filter(|pos| (left..right).contains(pos))
+            .map(|pos| pos as u32);
+        let first = starts.partition_point(|v| (*v as usize) < left);
+        let last = starts.partition_point(|v| (*v as usize) < old_right);
+        let delta = inserted as isize - edit.len() as isize;
+        if delta != 0 {
+            for v in &mut starts[last..] {
+                *v = (*v as usize).saturating_add_signed(delta) as u32;
+            }
+        }
+        starts.splice(first..last, local);
+        *length = query.len();
+        true
+    }
+
     pub fn push(&mut self, hit: FindMatch) {
         if u32::try_from(hit.range.end.0).is_err()
             && matches!(self.storage, MatchStorage::Compact { .. })

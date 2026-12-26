@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, ops::Range, sync::Arc};
 
 use crate::indent_index::IndentGuideIndex;
 
-use crate::{IndentGuide, LanguageId, SyntaxChange, SyntaxSession, folding, indent};
+use crate::{IndentGuide, SyntaxChange, SyntaxSession, folding, indent};
 
 #[derive(Debug)]
 struct StructureBlock {
@@ -95,8 +95,7 @@ impl StructureCache {
         if same_owner && self.revision == session.revision && self.tab_size == tab_size {
             return Ok(());
         }
-        let reusable = session.language_id == LanguageId::Rust
-            && same_owner
+        let reusable = same_owner
             && self.tab_size == tab_size
             && change.is_some_and(|change| {
                 Arc::ptr_eq(&change.owner, &session.cache_owner)
@@ -105,15 +104,17 @@ impl StructureCache {
             });
         let root = session.tree.root_node();
         let mut cursor = root.walk();
-        // Rust root children are independent for these collectors. Keep other
-        // grammars' ancestor-dependent indentation on their full-tree path.
-        let nodes: Vec<_> = if session.language_id == LanguageId::Rust {
-            root.children(&mut cursor)
-                .filter(|node| node.end_position().row > node.start_position().row)
-                .collect()
-        } else {
-            vec![root]
-        };
+        // Only a root that can contribute its own fold or indent requires
+        // whole-root collection; child collectors do not inspect ancestors.
+        let nodes: Vec<_> =
+            if folding::is_foldable_node(root) || indent::is_indent_container_kind(root.kind()) {
+                vec![root]
+            } else {
+                root.children(&mut cursor)
+                    .filter(|node| node.end_position().row > node.start_position().row)
+                    .collect()
+            };
+        let mut old_index = 0;
         let mut blocks = Vec::with_capacity(nodes.len());
         for node in nodes {
             crate::work::checkpoint(work)?;
@@ -121,9 +122,12 @@ impl StructureCache {
             let line = node.start_position().row;
             let old = change.filter(|_| reusable).and_then(|change| {
                 let old_range = change.unchanged_old_range(range.clone())?;
-                let i = self
-                    .blocks
-                    .partition_point(|block| block.range.start < old_range.start);
+                while old_index < self.blocks.len()
+                    && self.blocks[old_index].range.start < old_range.start
+                {
+                    old_index += 1;
+                }
+                let i = old_index;
                 self.blocks
                     .get_mut(i)
                     .filter(|block| block.range == old_range && block.kind == node.kind_id())
@@ -137,19 +141,29 @@ impl StructureCache {
                 // The gutter needs one widest fold per header, not byte ranges
                 // or duplicate function/body nodes describing the same fold.
                 let mut folds = BTreeMap::<usize, usize>::new();
-                for fold in folding::fold_ranges_controlled(node, work)? {
-                    folds
-                        .entry(fold.start_line - line)
-                        .and_modify(|end| *end = (*end).max(fold.end_line - line))
-                        .or_insert(fold.end_line - line);
-                }
+                let mut guides = std::collections::BTreeSet::new();
+                crate::visit_multiline_nodes_controlled(
+                    node,
+                    |child| {
+                        if folding::is_foldable_node(child) {
+                            let start = child.start_position().row - line;
+                            let end = child.end_position().row - line;
+                            folds
+                                .entry(start)
+                                .and_modify(|prev| *prev = (*prev).max(end))
+                                .or_insert(end);
+                        }
+                        indent::collect_indent_guides(child, source, tab_size, &mut guides);
+                    },
+                    work,
+                )?;
                 let folds = folds.into_iter().collect::<Vec<_>>().into_boxed_slice();
-                let guides = indent::indent_guides_controlled(node, source, tab_size, work)?
+                let guides = guides
                     .into_iter()
-                    .map(|guide| IndentGuide {
-                        start_line: guide.start_line - line,
-                        end_line: guide.end_line - line,
-                        column: guide.column,
+                    .map(|(start, end, column)| IndentGuide {
+                        start_line: start - line,
+                        end_line: end - line,
+                        column,
                     })
                     .collect::<Vec<_>>();
                 let guide_index = IndentGuideIndex::new(guides);
@@ -176,7 +190,7 @@ impl StructureCache {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::SyntaxEdit;
+    use crate::{LanguageId, SyntaxEdit};
     use oxideterm_editor_core::{BufferOffset, TextRange};
 
     fn normalized_folds(session: &SyntaxSession) -> Vec<(usize, usize)> {

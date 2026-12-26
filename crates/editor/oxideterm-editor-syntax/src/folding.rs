@@ -40,7 +40,7 @@ fn collect_fold_ranges(node: Node<'_>, ranges: &mut Vec<FoldRange>) {
     }
 }
 
-fn is_foldable_node(node: Node<'_>) -> bool {
+pub(crate) fn is_foldable_node(node: Node<'_>) -> bool {
     matches!(
         node.kind(),
         "block"

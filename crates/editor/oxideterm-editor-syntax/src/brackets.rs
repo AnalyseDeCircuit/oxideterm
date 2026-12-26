@@ -13,7 +13,7 @@ pub(crate) fn bracket_pairs_controlled(
     source: &(impl crate::TextSource + ?Sized),
     work: Option<&crate::SyntaxWork>,
 ) -> Result<Vec<BracketPair>, crate::SyntaxError> {
-    let mut stack: Vec<(u8, usize)> = Vec::new();
+    let mut stacks = [Vec::new(), Vec::new(), Vec::new()];
     let mut pairs = Vec::new();
 
     let mut base = 0;
@@ -23,22 +23,19 @@ pub(crate) fn bracket_pairs_controlled(
             if index % 4096 == 0 {
                 crate::work::checkpoint(work)?;
             }
-            match byte {
-                b'(' | b'[' | b'{' => stack.push((byte, index)),
-                b')' | b']' | b'}' => {
-                    let Some(position) = stack
-                        .iter()
-                        .rposition(|(open, _)| brackets_match(*open, byte))
-                    else {
-                        continue;
-                    };
-                    let (_, open_index) = stack.remove(position);
-                    pairs.push(BracketPair {
-                        open: BufferOffset(open_index),
-                        close: BufferOffset(index),
-                    });
-                }
-                _ => {}
+            let kind = match byte {
+                b'(' | b')' => 0,
+                b'[' | b']' => 1,
+                b'{' | b'}' => 2,
+                _ => continue,
+            };
+            if matches!(byte, b'(' | b'[' | b'{') {
+                stacks[kind].push(index);
+            } else if let Some(open) = stacks[kind].pop() {
+                pairs.push(BracketPair {
+                    open: BufferOffset(open),
+                    close: BufferOffset(index),
+                });
             }
         }
         base += chunk.len();
@@ -47,10 +44,6 @@ pub(crate) fn bracket_pairs_controlled(
     pairs.sort_by_key(|pair| pair.open);
     crate::work::checkpoint(work)?;
     Ok(pairs)
-}
-
-fn brackets_match(open: u8, close: u8) -> bool {
-    matches!((open, close), (b'(', b')') | (b'[', b']') | (b'{', b'}'))
 }
 
 /// Keep each pair once. Two sorted endpoints replace four hash-map entries.
@@ -73,6 +66,23 @@ impl BracketIndex {
             pairs: pairs.into_boxed_slice(),
             by_close: by_close.into_boxed_slice(),
         })
+    }
+
+    /// Shift endpoints only after verifying neither side of the edit contains delimiters.
+    pub fn shift_after_edit(&mut self, start: usize, bytes: isize) {
+        if bytes == 0 {
+            return;
+        }
+        let first = self
+            .by_close
+            .partition_point(|&i| self.pairs[i].close.0 < start);
+        for &index in &self.by_close[first..] {
+            let pair = &mut self.pairs[index];
+            pair.close.0 = pair.close.0.saturating_add_signed(bytes);
+            if pair.open.0 >= start {
+                pair.open.0 = pair.open.0.saturating_add_signed(bytes);
+            }
+        }
     }
 
     pub fn is_empty(&self) -> bool {

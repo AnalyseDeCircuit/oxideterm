@@ -6,10 +6,41 @@ use crate::TextEdit;
 #[derive(Clone, Debug)]
 pub(crate) enum LineIndex {
     Compact(Vec<u32>),
+    Blocks(Vec<LineBlock>),
     Wide(Vec<usize>),
 }
 
+const BLOCK: usize = 1024;
+
+#[derive(Clone, Debug)]
+pub(crate) struct LineBlock {
+    line: usize,
+    base: usize,
+    offsets: Vec<u32>,
+}
+
+impl LineBlock {
+    fn split(starts: &[u32], line: usize) -> impl Iterator<Item = Self> + '_ {
+        starts
+            .chunks(BLOCK)
+            .enumerate()
+            .map(move |(index, chunk)| Self {
+                line: line + index * BLOCK,
+                base: chunk[0] as usize,
+                offsets: chunk.iter().map(|v| v - chunk[0]).collect(),
+            })
+    }
+}
+
 impl LineIndex {
+    fn compact(starts: Vec<u32>) -> Self {
+        if starts.len() > 2 * BLOCK {
+            Self::Blocks(LineBlock::split(&starts, 0).collect())
+        } else {
+            Self::Compact(starts)
+        }
+    }
+
     pub(crate) fn from_chunks<'a>(
         chunks: impl Iterator<Item = &'a str> + Clone,
         len: usize,
@@ -32,7 +63,7 @@ impl LineIndex {
             starts
         }
         if u32::try_from(len).is_ok() {
-            Self::Compact(starts(chunks))
+            Self::compact(starts(chunks))
         } else {
             Self::Wide(starts(chunks))
         }
@@ -40,7 +71,7 @@ impl LineIndex {
 
     pub(crate) fn new(text: &str) -> Self {
         if u32::try_from(text.len()).is_ok() {
-            Self::Compact(compute_line_starts(text))
+            Self::compact(compute_line_starts(text))
         } else {
             Self::Wide(compute_line_starts(text))
         }
@@ -50,6 +81,7 @@ impl LineIndex {
         match self {
             Self::Compact(starts) => starts.len(),
             Self::Wide(starts) => starts.len(),
+            Self::Blocks(blocks) => blocks.last().map_or(0, |b| b.line + b.offsets.len()),
         }
     }
 
@@ -57,6 +89,10 @@ impl LineIndex {
         match self {
             Self::Compact(starts) => starts.get(line).map(|&offset| offset as usize),
             Self::Wide(starts) => starts.get(line).copied(),
+            Self::Blocks(blocks) => {
+                let b = &blocks[blocks.partition_point(|b| b.line <= line) - 1];
+                b.offsets.get(line - b.line).map(|v| b.base + *v as usize)
+            }
         }
     }
 
@@ -64,19 +100,74 @@ impl LineIndex {
         let next = match self {
             Self::Compact(starts) => starts.partition_point(|&start| start as usize <= offset),
             Self::Wide(starts) => starts.partition_point(|&start| start <= offset),
+            Self::Blocks(blocks) => {
+                let b = &blocks[blocks.partition_point(|b| b.base <= offset) - 1];
+                b.line
+                    + b.offsets
+                        .partition_point(|v| b.base + *v as usize <= offset)
+            }
         };
         next.saturating_sub(1)
     }
 
     pub(crate) fn update(&mut self, edits: &[TextEdit], new_len: usize) {
-        if u32::try_from(new_len).is_err()
-            && let Self::Compact(starts) = self
-        {
-            *self = Self::Wide(starts.iter().map(|&offset| offset as usize).collect());
+        if edits.is_empty() {
+            return;
+        }
+        if u32::try_from(new_len).is_err() && !matches!(self, Self::Wide(_)) {
+            *self = Self::Wide(
+                (0..self.len())
+                    .map(|line| self.get(line).unwrap())
+                    .collect(),
+            );
         }
         match self {
-            Self::Compact(starts) => update_line_starts_after_edits(starts, edits),
+            Self::Compact(starts) => {
+                update_line_starts_after_edits(starts, edits);
+                if starts.len() > 2 * BLOCK {
+                    *self = Self::compact(std::mem::take(starts));
+                }
+            }
             Self::Wide(starts) => update_line_starts_after_edits(starts, edits),
+            Self::Blocks(blocks) => {
+                let first = blocks.partition_point(|b| b.base <= edits[0].range.start.0) - 1;
+                let last = blocks.partition_point(|b| b.base <= edits.last().unwrap().range.end.0);
+                let line = blocks[first].line;
+                let mut starts: Vec<u32> = blocks[first..last]
+                    .iter()
+                    .flat_map(|b| b.offsets.iter().map(|v| b.base as u32 + *v))
+                    .collect();
+                let old_count = starts.len();
+                update_line_starts_after_edits(&mut starts, edits);
+                let shift: isize = edits
+                    .iter()
+                    .map(|e| e.replacement.len() as isize - e.range.len() as isize)
+                    .sum();
+                let lines = starts.len() as isize - old_count as isize;
+                if shift != 0 || lines != 0 {
+                    for block in &mut blocks[last..] {
+                        block.base = apply_line_shift(block.base, shift);
+                        block.line = apply_line_shift(block.line, lines);
+                    }
+                }
+                // Leave headroom on a frequently split line instead of creating one tiny block per newline.
+                if starts.len() <= BLOCK * 2 {
+                    let base = starts[0];
+                    for start in &mut starts {
+                        *start -= base;
+                    }
+                    blocks.splice(
+                        first..last,
+                        [LineBlock {
+                            line,
+                            base: base as usize,
+                            offsets: starts,
+                        }],
+                    );
+                } else {
+                    blocks.splice(first..last, LineBlock::split(&starts, line));
+                }
+            }
         }
     }
 }

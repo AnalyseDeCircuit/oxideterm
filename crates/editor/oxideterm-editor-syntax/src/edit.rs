@@ -30,6 +30,43 @@ impl SyntaxEdit {
         Self::at_positions(range, start_position, old_end_position, replacement)
     }
 
+    /// Combine consecutive edits into one conservative changed interval.
+    /// Points in the untouched suffix move relative to the previous endpoint.
+    pub fn followed_by(self, next: Self) -> Self {
+        fn shift(point: LineCol, from: LineCol, to: LineCol) -> LineCol {
+            if point.line == from.line {
+                LineCol::new(to.line, to.column + (point.column - from.column))
+            } else {
+                LineCol::new(to.line + (point.line - from.line), point.column)
+            }
+        }
+        let mut combined = self;
+        if next.start_byte < self.start_byte {
+            combined.start_byte = next.start_byte;
+            combined.start_position = next.start_position;
+        }
+        if next.old_end_byte > self.new_end_byte {
+            combined.old_end_byte += next.old_end_byte - self.new_end_byte;
+            combined.old_end_position = shift(
+                next.old_end_position,
+                self.new_end_position,
+                self.old_end_position,
+            );
+        }
+        combined.new_end_byte =
+            next.new_end_byte + self.new_end_byte.saturating_sub(next.old_end_byte);
+        combined.new_end_position = if self.new_end_byte > next.old_end_byte {
+            shift(
+                self.new_end_position,
+                next.old_end_position,
+                next.new_end_position,
+            )
+        } else {
+            next.new_end_position
+        };
+        combined
+    }
+
     pub fn from_buffer(
         buffer: &TextBuffer,
         range: TextRange,

@@ -49,6 +49,53 @@ impl TextEditorView {
             .find(|range| line > range.start_line && line <= range.end_line)
     }
 
+    pub(super) fn shifted_folds(
+        &self,
+        edits: &[oxideterm_editor_core::TextEdit],
+    ) -> Vec<FoldRange> {
+        if self.folded_ranges.is_empty() {
+            return Vec::new();
+        }
+        let mut folds = self.folded_ranges.clone();
+        let mut i = 0;
+        let mut shift = 0isize;
+        folds.retain_mut(|fold| {
+            let start = self.buffer.line_start_offset(fold.start_line).unwrap();
+            let end = self.buffer.line_end_offset(fold.end_line).unwrap();
+            while let Some(edit) = edits.get(i).filter(|e| e.range.end <= start) {
+                let added = edit
+                    .replacement
+                    .chunks()
+                    .map(|s| s.matches('\n').count())
+                    .sum::<usize>();
+                let first = self
+                    .buffer
+                    .offset_to_line_col(edit.range.start)
+                    .unwrap()
+                    .line;
+                let last = self.buffer.offset_to_line_col(edit.range.end).unwrap().line;
+                shift += added as isize - (last - first) as isize;
+                i += 1;
+            }
+            if edits.get(i).is_some_and(|e| e.range.start <= end) {
+                return false;
+            }
+            fold.start_line = fold.start_line.saturating_add_signed(shift);
+            fold.end_line = fold.end_line.saturating_add_signed(shift);
+            true
+        });
+        folds
+    }
+
+    pub(super) fn restore_folds(&mut self, folds: Vec<FoldRange>) {
+        self.folded_ranges = if self.is_large_file() {
+            Vec::new()
+        } else {
+            folds
+        };
+        self.invalidate_display_rows();
+    }
+
     pub(super) fn clear_folds_after_buffer_change(&mut self) {
         if !self.folded_ranges.is_empty() {
             self.folded_ranges.clear();
@@ -57,11 +104,14 @@ impl TextEditorView {
     }
 
     pub(super) fn refresh_foldable_ranges(&mut self) {
+        let previous = self.folded_ranges.len();
         self.folded_ranges.retain(|folded| {
             self.structure_cache.fold_at_line(folded.start_line)
                 == Some((folded.start_line, folded.end_line))
         });
-        self.invalidate_display_rows();
+        if previous != self.folded_ranges.len() {
+            self.invalidate_display_rows();
+        }
     }
 
     pub(super) fn unfold_line_if_hidden(&mut self, line: usize) -> bool {

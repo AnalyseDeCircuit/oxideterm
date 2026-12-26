@@ -290,11 +290,29 @@ impl TextEditorView {
             }
             "home" => self.move_to_line_boundary(false, modifiers.shift, cx),
             "end" => self.move_to_line_boundary(true, modifiers.shift, cx),
-            "backspace" => self.delete_backward(cx),
-            "delete" => self.delete_forward(cx),
+            "backspace" | "delete" => {
+                let version = self.buffer.version();
+                let can_join = self.cursor.selection().is_caret()
+                    && self.secondary_cursors.is_empty()
+                    && self.marked_text.is_none();
+                let kind = if key == "backspace" {
+                    self.delete_backward(cx);
+                    "backspace"
+                } else {
+                    self.delete_forward(cx);
+                    "delete"
+                };
+                if can_join {
+                    self.finish_key_edit(version, kind);
+                }
+            }
             "enter" if !self.read_only && self.marked_text.is_none() => {
                 let ranges = self.selections_primary_first().map(|s| s.range()).collect();
-                self.replace_cursor_ranges(ranges, Self::indented_newline, cx);
+                self.replace_cursor_ranges(
+                    ranges,
+                    |editor, range| editor.indented_newline(range).into(),
+                    cx,
+                );
                 window.prevent_default();
                 cx.stop_propagation();
             }
@@ -401,13 +419,29 @@ impl TextEditorView {
     }
 
     pub(super) fn undo(&mut self, cx: &mut Context<Self>) {
-        if !self.read_only && self.buffer.undo().ok() == Some(true) {
+        if self.read_only {
+            return;
+        }
+        let Some(edits) = self.buffer.history_edits(false) else {
+            return;
+        };
+        let folds = self.shifted_folds(edits);
+        if self.buffer.undo().ok() == Some(true) {
+            self.restore_folds(folds);
             self.after_history_change(self.buffer.selections_after_undo().map(<[_]>::to_vec), cx);
         }
     }
 
     pub(super) fn redo(&mut self, cx: &mut Context<Self>) {
-        if !self.read_only && self.buffer.redo().ok() == Some(true) {
+        if self.read_only {
+            return;
+        }
+        let Some(edits) = self.buffer.history_edits(true) else {
+            return;
+        };
+        let folds = self.shifted_folds(edits);
+        if self.buffer.redo().ok() == Some(true) {
+            self.restore_folds(folds);
             self.after_history_change(self.buffer.selections_after_redo().map(<[_]>::to_vec), cx);
         }
     }
@@ -418,7 +452,8 @@ impl TextEditorView {
         cx: &mut Context<Self>,
     ) {
         self.request_syntax(None, true, cx);
-        self.clear_folds_after_buffer_change();
+        self.marked_text = None;
+        self.key_group = None;
         self.refresh_find_matches(cx);
         self.secondary_cursors.clear();
         if let Some((primary, rest)) = selections.as_deref().and_then(|s| s.split_first()) {

@@ -38,7 +38,7 @@ pub(crate) fn indent_guides_controlled(
         .collect())
 }
 
-fn collect_indent_guides(
+pub(crate) fn collect_indent_guides(
     node: Node<'_>,
     source: &(impl crate::TextSource + ?Sized),
     tab_size: usize,
@@ -57,7 +57,7 @@ fn collect_indent_guides(
     }
 }
 
-fn is_indent_container_kind(kind: &str) -> bool {
+pub(crate) fn is_indent_container_kind(kind: &str) -> bool {
     matches!(
         kind,
         "block"

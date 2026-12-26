@@ -46,7 +46,6 @@ mod wrap;
 
 pub use commands::{EditorCommand, EditorKeybindings, EditorShortcut};
 use coords::{byte_column_for_visual_column, visual_column_for_byte_column};
-use wrap::DisplayRow;
 
 pub type SaveCallback =
     Box<dyn FnMut(Arc<str>, &mut Window, &mut Context<TextEditorView>) -> Result<(), String>>;
@@ -298,7 +297,6 @@ pub(super) struct LineChunkSpec {
     pub start: usize,
     pub end: usize,
     pub color: u32,
-    pub text: gpui::SharedString,
     pub layout: OnceLock<Arc<gpui::LineLayout>>,
 }
 
@@ -316,6 +314,7 @@ struct HighlightChunkCache {
 struct CachedLineChunks {
     chunks: Arc<Vec<LineChunkSpec>>,
     bytes: usize,
+    layout_counted: bool,
     last_used: u64,
 }
 
@@ -328,26 +327,20 @@ impl CachedLineChunks {
         metadata
             + chunks.capacity() * std::mem::size_of::<LineChunkSpec>()
             + chunks
-                .iter()
-                .map(|chunk| {
-                    // Charge shared layouts to each retaining row conservatively;
-                    // allocator bookkeeping is not part of this payload estimate.
-                    chunk.text.len()
-                        + chunk.layout.get().map_or(0, |layout| {
-                            std::mem::size_of::<gpui::LineLayout>()
-                                + 2 * std::mem::size_of::<usize>()
-                                + layout.runs.capacity() * std::mem::size_of::<gpui::ShapedRun>()
-                                + layout
-                                    .runs
-                                    .iter()
-                                    .map(|run| {
-                                        run.glyphs.capacity()
-                                            * std::mem::size_of::<gpui::ShapedGlyph>()
-                                    })
-                                    .sum::<usize>()
-                        })
+                .first()
+                .and_then(|chunk| chunk.layout.get())
+                .map_or(0, |layout| {
+                    std::mem::size_of::<gpui::LineLayout>()
+                        + 2 * std::mem::size_of::<usize>()
+                        + layout.runs.capacity() * std::mem::size_of::<gpui::ShapedRun>()
+                        + layout
+                            .runs
+                            .iter()
+                            .map(|run| {
+                                run.glyphs.capacity() * std::mem::size_of::<gpui::ShapedGlyph>()
+                            })
+                            .sum::<usize>()
                 })
-                .sum::<usize>()
     }
 }
 
@@ -384,6 +377,7 @@ impl HighlightChunkCache {
         self.entries.insert(
             key,
             CachedLineChunks {
+                layout_counted: chunks.first().is_some_and(|c| c.layout.get().is_some()),
                 chunks: chunks.clone(),
                 bytes,
                 last_used: self.clock,
@@ -400,6 +394,15 @@ impl HighlightChunkCache {
                 .entries
                 .get_mut(key)
                 .expect("cached row owns recency entry");
+            if entry.layout_counted
+                || !entry
+                    .chunks
+                    .first()
+                    .is_some_and(|c| c.layout.get().is_some())
+            {
+                continue;
+            }
+            entry.layout_counted = true;
             let bytes = CachedLineChunks::estimate_bytes(&entry.chunks);
             self.retained_bytes = self.retained_bytes - entry.bytes + bytes;
             entry.bytes = bytes;
@@ -453,6 +456,7 @@ pub struct TextEditorView {
     scroll_origin: EditorScrollOrigin,
     last_published_scroll: Option<(u64, f32, f32, f32)>,
     pending_layout_anchor: Option<EditorScrollAnchor>,
+    key_group: Option<(u64, &'static str)>,
     last_revealed_caret: Option<(u64, BufferOffset)>,
     metrics: EditorMetrics,
     configured_line_height: f32,
@@ -601,6 +605,7 @@ impl TextEditorView {
             scroll_origin: EditorScrollOrigin::Layout,
             last_published_scroll: None,
             pending_layout_anchor: None,
+            key_group: None,
             last_revealed_caret: None,
             configured_line_height: metrics.line_height,
             text_system: cx.text_system().clone(),
@@ -755,7 +760,14 @@ impl TextEditorView {
         } else {
             normalize_editor_text(text)
         };
-        if self.buffer.text() == text {
+        if self.buffer.len() == text.len()
+            && self
+                .buffer
+                .shared_snapshot()
+                .chunks()
+                .flat_map(str::bytes)
+                .eq(text.bytes())
+        {
             return;
         }
         let range = TextRange::new(BufferOffset::ZERO, BufferOffset(self.buffer.len()));
@@ -899,6 +911,7 @@ impl TextEditorView {
         self.apply_runtime_settings_with_fallback(
             tokens,
             font_family,
+            Some(font_weight),
             font_fallback_family,
             font_size,
             line_height,
@@ -906,7 +919,6 @@ impl TextEditorView {
             background_active,
             cx,
         );
-        self.appearance.font_weight = font_weight.clamp(100.0, 900.0);
     }
 
     pub fn apply_runtime_settings(
@@ -923,6 +935,7 @@ impl TextEditorView {
             tokens,
             font_family,
             None,
+            None,
             font_size,
             line_height,
             word_wrap,
@@ -935,6 +948,7 @@ impl TextEditorView {
         &mut self,
         tokens: &ThemeTokens,
         font_family: String,
+        font_weight: Option<f32>,
         font_fallback_family: Option<String>,
         font_size: f32,
         line_height: f32,
@@ -950,6 +964,9 @@ impl TextEditorView {
         self.apply_search_theme(tokens, cx);
         // Embedded editors can follow the typography of their owning surface.
         self.appearance.font_family = font_family;
+        if let Some(weight) = font_weight {
+            self.appearance.font_weight = weight.clamp(100., 900.);
+        }
         self.appearance.font_fallback_family = font_fallback_family;
         self.metrics =
             EditorMetrics::from_theme_with_editor_typography(tokens, font_size, line_height);
@@ -1232,6 +1249,16 @@ impl TextEditorView {
         }
     }
 
+    fn finish_key_edit(&mut self, version: u64, kind: &'static str) {
+        if self.buffer.version() != version + 1 {
+            return;
+        }
+        if self.key_group == Some((version, kind)) {
+            self.buffer.coalesce_keystroke();
+        }
+        self.key_group = Some((version + 1, kind));
+    }
+
     fn replace_range_with_caret(
         &mut self,
         range: TextRange,
@@ -1247,11 +1274,20 @@ impl TextEditorView {
         let syntax_edit = self
             .language
             .as_ref()
-            .filter(|_| self.syntax_task.is_none() && !self.is_large_file())
+            .filter(|_| !self.is_large_file())
             .and_then(|_| SyntaxEdit::from_buffer(&self.buffer, range, &replacement).ok());
+        let edit = TextEdit::new(range, replacement);
+        let folds = self.shifted_folds(std::slice::from_ref(&edit));
+        let before = self.selections_primary_first().collect();
+        let first_line = self.buffer.offset_to_line_col(range.start).ok();
+        let last_line = self.buffer.offset_to_line_col(range.end).ok();
+        let old_lines = self.buffer.line_count();
         if self
             .buffer
-            .apply_transaction(EditTransaction::single(TextEdit::new(range, replacement)))
+            .apply_transaction_with_selections(
+                EditTransaction::single(edit),
+                Some((before, vec![Selection::caret(caret)])),
+            )
             .is_ok()
         {
             let changes = [(range, caret.0 - range.start.0)];
@@ -1261,7 +1297,15 @@ impl TextEditorView {
             self.secondary_cursors.clear();
             self.marked_text = None;
             self.save_status = EditorSaveStatus::Dirty;
-            self.clear_folds_after_buffer_change();
+            self.restore_folds(folds);
+            if let (Some(first), Some(last)) = (first_line, last_line) {
+                self.segment_cache.borrow_mut().rebase(
+                    self.buffer.version(),
+                    first.line,
+                    last.line,
+                    self.buffer.line_count() as isize - old_lines as isize,
+                );
+            }
             self.restore_rows_after_edit(row_edit);
             self.refresh_find_after_edit(&changes, cx);
             if self.render_cache_active {
@@ -1299,17 +1343,18 @@ impl TextEditorView {
             self.replace_range_with_caret(*range, replacement, cx);
             return;
         }
+        let replacement = oxideterm_editor_core::SharedText::from(replacement);
         self.replace_cursor_ranges(ranges, |_, _| replacement.clone(), cx);
     }
 
     fn replace_cursor_ranges(
         &mut self,
         ranges: Vec<TextRange>,
-        replacement_for: impl Fn(&Self, TextRange) -> String,
+        replacement_for: impl Fn(&Self, TextRange) -> oxideterm_editor_core::SharedText,
         cx: &mut Context<Self>,
     ) {
         if let [range] = ranges.as_slice() {
-            self.replace_range_with_caret(*range, replacement_for(self, *range), cx);
+            self.replace_range_with_caret(*range, replacement_for(self, *range).to_string(), cx);
             return;
         }
         // The first range belongs to the primary cursor, even if the platform
@@ -1343,7 +1388,7 @@ impl TextEditorView {
             shift += replacement.len() as isize - range.len() as isize;
             if !range.is_empty() || !replacement.is_empty() {
                 changes.push((*range, replacement.len()));
-                edits.push(TextEdit::new(*range, replacement));
+                edits.push(TextEdit::with_shared_text(*range, replacement));
             }
         }
         if edits.is_empty() {
@@ -1354,6 +1399,7 @@ impl TextEditorView {
         carets.retain(|caret| *caret != primary);
         carets.insert(0, primary);
         let before = self.selections_primary_first().collect();
+        let folds = self.shifted_folds(&edits);
         if self
             .buffer
             .apply_transaction_with_selections(
@@ -1368,7 +1414,7 @@ impl TextEditorView {
             self.marked_text = None;
             self.save_status = EditorSaveStatus::Dirty;
             self.request_syntax(None, false, cx);
-            self.clear_folds_after_buffer_change();
+            self.restore_folds(folds);
             self.refresh_find_after_edit(&changes, cx);
             if self.render_cache_active {
                 self.viewport
@@ -1596,10 +1642,11 @@ impl TextEditorView {
                 .line_col_to_offset(LineCol::new(display_row.line, byte))
                 .ok();
         }
-        let line_text = self.buffer.line_text(display_row.line).unwrap_or_default();
-        let byte_start = byte_column_for_visual_column(&line_text, display_row.start_col);
-        let byte_end = byte_column_for_visual_column(&line_text, display_row.end_col);
-        let segment_text = line_text.get(byte_start..byte_end)?;
+        let len = self.buffer.line_end_offset(display_row.line)?.0
+            - self.buffer.line_start_offset(display_row.line)?.0;
+        let range = self.display_rows().byte_range(display_row, len);
+        let byte_start = range.start;
+        let segment_text = self.segment_text(display_row.line, range.start, range.end);
         let relative_x = f32::from(point.x)
             - self
                 .content_bounds
@@ -1609,7 +1656,7 @@ impl TextEditorView {
             - self.visible_content_padding_x()
             + self.viewport.scroll_x_px;
         let local_byte =
-            self.grapheme_byte_for_x(segment_text, relative_x.max(0.0), window, select_glyph);
+            self.grapheme_byte_for_x(&segment_text, relative_x.max(0.0), window, select_glyph);
         let byte_column = byte_start + local_byte;
         self.buffer
             .line_col_to_offset(LineCol::new(display_row.line, byte_column))
@@ -1828,27 +1875,17 @@ impl TextEditorView {
                 size: gpui::size(px(1.0), px(self.metrics.line_height)),
             };
         }
-        let line_text = self.buffer.line_text(position.line).unwrap_or_default();
-        let visual_column = visual_column_for_byte_column(&line_text, position.column);
-        let display_rows = self.display_rows();
-        let (display_index, display_row) =
-            wrap::display_row_for_visual_column(&display_rows, position.line, visual_column)
-                .map(|(index, row, _)| (index, row))
-                .unwrap_or((
-                    position.line,
-                    DisplayRow {
-                        line: position.line,
-                        start_col: 0,
-                        end_col: visual_column,
-                        is_first: true,
-                        is_folded_header: false,
-                    },
-                ));
-        let byte_start = byte_column_for_visual_column(&line_text, display_row.start_col);
-        let segment_text = line_text
-            .get(byte_start..position.column)
-            .unwrap_or_default();
-        let caret_x = f32::from(self.displayed_text_width(segment_text, window));
+        let rows = self.display_rows();
+        let (display_index, start) = rows
+            .for_byte(position.line, position.column)
+            .map(|(i, row)| {
+                let len = self.buffer.line_end_offset(row.line).unwrap().0
+                    - self.buffer.line_start_offset(row.line).unwrap().0;
+                (i, rows.byte_range(row, len).start)
+            })
+            .unwrap_or((position.line, 0));
+        let segment_text = self.segment_text(position.line, start, position.column);
+        let caret_x = f32::from(self.displayed_text_width(&segment_text, window));
         Bounds {
             origin: bounds.origin
                 + point(
@@ -1903,24 +1940,38 @@ impl TextEditorView {
 
         let displayed = coords::DisplayedLine::new(text, self.settings.highlight_special_chars);
         let shaped = self.shape_coordinate_line(&displayed.text, window.text_system());
-        let x_for_byte = |byte| f32::from(shaped.x_for_index(displayed.display_byte(byte)));
-        if select_glyph {
-            return text
-                .grapheme_indices(true)
-                .find(|(start, glyph)| x_for_byte(start + glyph.len()) > x)
-                .map_or(text.len(), |(start, _)| start);
+        // x_for_index finds the first glyph at or past the requested
+        // byte. Increasing boundaries can share one walk even across runs.
+        let mut glyphs = shaped
+            .runs
+            .iter()
+            .flat_map(|run| run.glyphs.iter())
+            .peekable();
+        let mut closest = 0;
+        let mut distance = f32::INFINITY;
+        for (start, glyph) in text.grapheme_indices(true) {
+            let boundary = displayed.display_byte(start + glyph.len());
+            while glyphs.peek().is_some_and(|g| g.index < boundary) {
+                glyphs.next();
+            }
+            let right = glyphs
+                .peek()
+                .map_or(f32::from(shaped.width()), |g| f32::from(g.position.x));
+            if select_glyph && right > x {
+                return start;
+            }
+            if (right - x).abs() < distance {
+                closest = start + glyph.len();
+                distance = (right - x).abs();
+            }
         }
-        // Font shaping is authoritative for pointer hit testing, but only
-        // grapheme boundaries are legal caret positions.
-        text.grapheme_indices(true)
-            .map(|(index, _)| index)
-            .chain(std::iter::once(text.len()))
-            .min_by(|left, right| {
-                let left_distance = (x_for_byte(*left) - x).abs();
-                let right_distance = (x_for_byte(*right) - x).abs();
-                left_distance.total_cmp(&right_distance)
-            })
-            .unwrap_or_default()
+        if select_glyph {
+            text.len()
+        } else if (f32::from(shaped.x_for_index(0)) - x).abs() <= distance {
+            0
+        } else {
+            closest
+        }
     }
 
     fn selections_primary_first(&self) -> impl Iterator<Item = Selection> + '_ {
@@ -2193,6 +2244,16 @@ mod tests {
             assert_eq!(editor.viewport.scroll_x_px, 0.0);
             assert_eq!(editor.buffer.text(), format!("{text}x\n"));
         });
+        cx.simulate_input(&"line\n".repeat(20));
+        cx.update(|window, app| {
+            window.draw(app).clear(app);
+            editor.read_with(app, |editor, _| {
+                let bounds = editor.content_bounds.unwrap();
+                let caret =
+                    editor.bounds_for_byte_offset(editor.cursor.selection().head, bounds, window);
+                assert!(caret.top() >= bounds.top() && caret.bottom() <= bounds.bottom());
+            });
+        });
     }
 
     #[gpui::test]
@@ -2401,6 +2462,7 @@ mod tests {
             editor
                 .cursor
                 .set_selection(Selection::caret(BufferOffset(0)));
+            assert!(editor.toggle_fold_at_line(3, cx));
             editor.insert_text("// 🙂\n", cx);
         });
         cx.run_until_parked();
@@ -2411,6 +2473,10 @@ mod tests {
             );
             assert_eq!(editor.structure_cache.columns_for_line(2), [0]);
             assert_eq!(editor.structure_cache.columns_for_line(5), [0]);
+            assert_eq!(
+                editor.folded_range_containing_line(5).map(|f| f.start_line),
+                Some(4)
+            );
             editor.undo(cx);
         });
         cx.run_until_parked();
@@ -2419,6 +2485,10 @@ mod tests {
             assert_eq!(
                 editor.structure_cache.fold_lines().collect::<Vec<_>>(),
                 [(0, 2), (3, 5)]
+            );
+            assert_eq!(
+                editor.folded_range_containing_line(4).map(|f| f.start_line),
+                Some(3)
             );
             editor.redo(cx);
         });
@@ -2645,16 +2715,18 @@ mod tests {
             if line == 2 {
                 cache.get(&cache_key(0)).unwrap();
             }
-            let text = "x".repeat(HighlightChunkCache::BYTE_BUDGET / 3);
+            let count = HighlightChunkCache::BYTE_BUDGET / 3 / std::mem::size_of::<LineChunkSpec>();
             cache.insert(
                 cache_key(line),
-                Arc::new(vec![LineChunkSpec {
-                    start: 0,
-                    end: text.len(),
-                    color: 0xff00ff,
-                    text: text.into(),
-                    layout: Default::default(),
-                }]),
+                Arc::new(vec![
+                    LineChunkSpec {
+                        start: 0,
+                        end: 1,
+                        color: 0xff00ff,
+                        layout: Default::default(),
+                    };
+                    count
+                ]),
             );
             cache.finish_frame();
         }

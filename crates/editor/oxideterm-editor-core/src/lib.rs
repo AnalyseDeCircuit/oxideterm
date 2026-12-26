@@ -25,7 +25,7 @@ pub use cursor::Cursor;
 pub use edit::{EditTransaction, SharedText, TextEdit};
 pub use error::EditorError;
 pub use find_matches::FindMatches;
-pub use search::{FindMatch, FindOptions, find_all, replace_all_transaction};
+pub use search::{FindMatch, FindOptions, find_all, literal_replacements, replace_all_transaction};
 pub use selection::Selection;
 pub use types::{BufferOffset, LineCol, TextRange};
 pub use word::word_at;

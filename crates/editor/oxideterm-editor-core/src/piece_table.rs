@@ -45,6 +45,7 @@ pub(crate) struct PieceTableTextBuffer {
     pub(crate) original: Arc<str>,
     pub(crate) add: Arc<Vec<TextAllocation>>,
     pub(crate) pieces: Arc<Vec<Piece>>,
+    ends: Arc<Vec<usize>>,
     len: usize,
 }
 
@@ -58,6 +59,7 @@ impl PieceTableTextBuffer {
             original,
             add: Arc::new(Vec::new()),
             pieces: Arc::new(pieces),
+            ends: Arc::new(if len == 0 { Vec::new() } else { vec![len] }),
             len,
         }
     }
@@ -126,6 +128,20 @@ impl PieceTableTextBuffer {
             .map(|piece| &self.source_text(piece.source)[piece.start..piece.end()])
     }
 
+    fn locate(&self, byte: usize) -> (usize, usize) {
+        let index = self.ends.partition_point(|end| *end <= byte);
+        (index, if index == 0 { 0 } else { self.ends[index - 1] })
+    }
+
+    pub(crate) fn chunk_at(&self, byte: usize) -> (&str, usize) {
+        let (index, start) = self.locate(byte);
+        let piece = self.pieces[index];
+        (
+            &self.source_text(piece.source)[piece.start..piece.end()],
+            start,
+        )
+    }
+
     pub(crate) fn slice_to_string(&self, range: Range<usize>) -> String {
         debug_assert!(range.start <= range.end);
         debug_assert!(range.end <= self.len);
@@ -134,14 +150,11 @@ impl PieceTableTextBuffer {
         }
 
         let mut text = String::with_capacity(range.end - range.start);
-        let mut position = 0;
-        for piece in self.pieces.iter().copied() {
+        let (index, mut position) = self.locate(range.start);
+        for piece in self.pieces[index..].iter().copied() {
             let piece_start = position;
             let piece_end = position + piece.len;
             position = piece_end;
-            if piece_end <= range.start {
-                continue;
-            }
             if piece_start >= range.end {
                 break;
             }
@@ -157,52 +170,130 @@ impl PieceTableTextBuffer {
         if range.is_empty() {
             return Some("");
         }
-        let mut base = 0;
-        for piece in self.pieces.iter() {
-            if range.start >= base && range.end <= base + piece.len {
-                return self
-                    .source_text(piece.source)
-                    .get(piece.start + range.start - base..piece.start + range.end - base);
-            }
-            base += piece.len;
-            if base > range.start {
-                break;
-            }
+        if range.start >= self.len {
+            return None;
         }
-        None
+        let (chunk, start) = self.chunk_at(range.start);
+        chunk.get(range.start - start..range.end - start)
     }
 
     pub(crate) fn is_char_boundary(&self, offset: usize) -> bool {
-        if offset > self.len {
-            return false;
+        if offset >= self.len {
+            return offset == self.len;
         }
-        if offset == self.len {
-            return true;
-        }
+        let (chunk, start) = self.chunk_at(offset);
+        chunk.is_char_boundary(offset - start)
+    }
 
-        let mut position = 0;
-        for piece in self.pieces.iter().copied() {
-            let piece_start = position;
-            let piece_end = position + piece.len;
-            position = piece_end;
-            if offset < piece_start {
-                break;
+    // A fresh insertion cannot refer to an existing allocation. Reuse the
+    // adjacent add chunk without building a source map or copying the prefix.
+    fn insert_fresh(&mut self, at: usize, slice: &TextSlice) {
+        let (index, start) = self.locate(at);
+        let added = self.append_slice(slice, &mut HashMap::new());
+        let pieces = Arc::make_mut(&mut self.pieces);
+        let ends = Arc::make_mut(&mut self.ends);
+        if start < at {
+            let original = pieces[index];
+            let split = at - start;
+            pieces[index] = original.slice(0, split).unwrap();
+            pieces.splice(
+                index + 1..index + 1,
+                [added, original.slice(split, original.len - split).unwrap()],
+            );
+            ends.splice(index..index, [at, at + added.len]);
+            for end in &mut ends[index + 2..] {
+                *end += added.len;
             }
-            if offset == piece_start || offset == piece_end {
-                return true;
+        } else {
+            for end in &mut ends[index..] {
+                *end += added.len;
             }
-            if offset < piece_end {
-                let source_offset = piece.start + (offset - piece_start);
-                return self
-                    .source_text(piece.source)
-                    .is_char_boundary(source_offset);
+            if index > 0
+                && pieces[index - 1].source == added.source
+                && pieces[index - 1].end() == added.start
+            {
+                pieces[index - 1].len += added.len;
+                ends[index - 1] += added.len;
+            } else {
+                pieces.insert(index, added);
+                ends.insert(index, at + added.len);
             }
         }
-        false
+        self.len += added.len;
+    }
+
+    // A deletion inside one piece cannot retire its backing allocation.
+    // Splice only that piece and retain the exact deleted slice for undo.
+    fn replace_partial(&mut self, edit: &TextEdit) -> Option<TextEdit> {
+        let start = edit.range.start.0;
+        let end = edit.range.end.0;
+        let (index, base) = self.locate(start);
+        let piece = *self.pieces.get(index)?;
+        if end > base + piece.len || edit.range.len() == piece.len {
+            return None;
+        }
+        let insert = match edit.replacement.slices() {
+            [] => None,
+            [slice] if slice.allocation.is_unique() => Some(slice),
+            _ => return None,
+        };
+        let allocation = match piece.source {
+            PieceSource::Original => TextAllocation::Original(self.original.clone()),
+            PieceSource::Add(i) => self.add[i].clone(),
+        };
+        let deleted = TextSlice {
+            allocation,
+            range: piece.start + (start - base)..piece.start + (end - base),
+        };
+        let left = piece.slice(0, start - base);
+        let right = piece.slice(end - base, base + piece.len - end);
+        let ends = Arc::make_mut(&mut self.ends);
+        let pieces = Arc::make_mut(&mut self.pieces);
+        match (left, right) {
+            (Some(a), Some(b)) => {
+                pieces[index] = b;
+                pieces.insert(index, a);
+                ends.insert(index, start);
+            }
+            (Some(part), None) | (None, Some(part)) => pieces[index] = part,
+            _ => unreachable!("partial deletion leaves at least one piece"),
+        }
+        for offset in &mut ends[index + usize::from(left.is_some() && right.is_some())..] {
+            *offset -= edit.range.len();
+        }
+        self.len -= edit.range.len();
+        if let Some(slice) = insert {
+            self.insert_fresh(start, slice);
+        }
+        Some(TextEdit::with_shared_text(
+            TextRange::new(
+                edit.range.start,
+                BufferOffset(start + edit.replacement.len()),
+            ),
+            SharedText::from_slices(vec![deleted]),
+        ))
     }
 
     /// Edits are validated, sorted and expressed in the original document's coordinates.
     pub(crate) fn replace_batch(&mut self, edits: &[TextEdit], new_len: usize) -> Vec<TextEdit> {
+        if let [edit] = edits
+            && edit.range.is_empty()
+            && let [slice] = edit.replacement.slices()
+            && slice.allocation.is_unique()
+        {
+            let start = edit.range.start;
+            self.insert_fresh(start.0, slice);
+            return vec![TextEdit::new(
+                TextRange::new(start, BufferOffset(start.0 + slice.range.len())),
+                "",
+            )];
+        }
+        if let [edit] = edits
+            && !edit.range.is_empty()
+            && let Some(inverse) = self.replace_partial(edit)
+        {
+            return vec![inverse];
+        }
         let original_pieces = std::mem::take(&mut self.pieces);
         let mut cursor = PieceCursor::new(&original_pieces);
         let mut next = Vec::with_capacity(original_pieces.len() + edits.len());
@@ -252,14 +343,27 @@ impl PieceTableTextBuffer {
         written += self.len - cursor.position;
         cursor.take_until(self.len, |piece| push_piece(&mut next, piece));
         debug_assert_eq!(written, new_len);
-        // The next transaction builds another vector, so retaining spare capacity has no benefit.
-        next.shrink_to_fit();
+        if next.capacity() > next.len().saturating_mul(2) {
+            next.shrink_to_fit();
+        }
+        let mut end = 0;
+        self.ends = Arc::new(
+            next.iter()
+                .map(|piece| {
+                    end += piece.len;
+                    end
+                })
+                .collect(),
+        );
         self.pieces = Arc::new(next);
         self.len = new_len;
+        if edits.iter().any(|e| !e.range.is_empty()) {
+            self.reclaim_unused_text();
+        }
         inverse
     }
 
-    pub(crate) fn reclaim_unused_text(&mut self) {
+    fn reclaim_unused_text(&mut self) {
         let original_live = self
             .pieces
             .iter()
@@ -293,6 +397,7 @@ impl PieceTableTextBuffer {
             }
         }
         let mut retained = 0;
+        let mut compactions = HashMap::new();
         for (index, (live, end, new_index)) in usage.iter_mut().enumerate() {
             if *live == 0 {
                 continue;
@@ -302,15 +407,7 @@ impl PieceTableTextBuffer {
             let chunk = &self.add[index];
             if table_unique && chunk.is_unique() && chunk.text().len().saturating_sub(*live) > *live
             {
-                let mut compact = String::with_capacity(*live);
-                for piece in Arc::make_mut(&mut self.pieces) {
-                    if piece.source == PieceSource::Add(index) {
-                        let start = compact.len();
-                        compact.push_str(&chunk.text()[piece.start..piece.end()]);
-                        piece.start = start;
-                    }
-                }
-                Arc::make_mut(&mut self.add)[index] = TextAllocation::Added(Arc::new(compact));
+                compactions.insert(index, String::with_capacity(*live));
             } else if table_unique
                 && *end < chunk.text().len()
                 && let TextAllocation::Added(chunk) = &mut Arc::make_mut(&mut self.add)[index]
@@ -321,6 +418,20 @@ impl PieceTableTextBuffer {
             }
             *new_index = retained;
             retained += 1;
+        }
+        if !compactions.is_empty() {
+            for piece in Arc::make_mut(&mut self.pieces) {
+                if let PieceSource::Add(index) = piece.source
+                    && let Some(compact) = compactions.get_mut(&index)
+                {
+                    let start = compact.len();
+                    compact.push_str(&self.add[index].text()[piece.start..piece.end()]);
+                    piece.start = start;
+                }
+            }
+            for (index, compact) in compactions {
+                Arc::make_mut(&mut self.add)[index] = TextAllocation::Added(Arc::new(compact));
+            }
         }
         if retained != self.add.len() {
             for piece in Arc::make_mut(&mut self.pieces) {

@@ -29,7 +29,11 @@ impl IdeSurface {
                             self.labels.status_line,
                             pos.line + 1,
                             self.labels.status_column,
-                            pos.column + 1
+                            editor
+                                .buffer()
+                                .grapheme_column(editor.cursor().selection().head)
+                                .unwrap_or(pos.column)
+                                + 1
                         )
                     });
                 let language = editor

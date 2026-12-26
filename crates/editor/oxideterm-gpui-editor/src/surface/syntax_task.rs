@@ -14,6 +14,8 @@ pub(super) struct SyntaxRequest {
     language: LanguageId,
     grammar: Option<Arc<oxideterm_editor_syntax::PluginGrammar>>,
     edit: Option<SyntaxEdit>,
+    base_version: u64,
+    removed_plain: bool,
     reset: bool,
     tab_size: usize,
 }
@@ -132,7 +134,14 @@ impl TextEditorView {
         if reset {
             self.interim_colors.clear();
         }
-        let generation = self.syntax_generation.fetch_add(1, Ordering::AcqRel) + 1;
+        // Keep an in-flight predecessor alive: the next request can edit
+        // its tree instead of restarting parsing on every keypress.
+        let generation =
+            if !reset && edit.is_some() && self.syntax_task.is_some() && !self.is_large_file() {
+                self.syntax_generation.load(Ordering::Acquire)
+            } else {
+                self.syntax_generation.fetch_add(1, Ordering::AcqRel) + 1
+            };
         self.highlight_chunk_cache.borrow_mut().clear();
         // The browser build detects languages but ships no tree-sitter parsers.
         // Keep editing and bracket matching independent of native syntax workers.
@@ -158,7 +167,30 @@ impl TextEditorView {
             drop(self.take_syntax_state());
             return;
         };
+        let version = self.buffer.version();
+        let mut base_version = version.saturating_sub(u64::from(edit.is_some()));
+        let mut edit = edit;
+        let mut reset = reset;
+        let mut removed_plain = edit.is_none_or(|e| e.old_end_byte == e.start_byte ||
+            (e.old_end_byte-e.start_byte <= 4096 && self.buffer.history_edits(false).is_some_and(|changes| {
+                matches!(changes,[inverse] if !inverse.replacement.bytes().any(|b| b"()[]{}".contains(&b)))
+            })));
+        if !reset && let Some(previous) = self.pending_syntax.take() {
+            if previous.version == base_version && previous.language == language {
+                base_version = previous.base_version;
+                reset = previous.reset;
+                removed_plain &= previous.removed_plain;
+                edit = match (previous.edit, edit) {
+                    (Some(a), Some(b)) => Some(a.followed_by(b)),
+                    (a, b) => a.or(b),
+                };
+            } else {
+                reset = true;
+            }
+        }
         let request = SyntaxRequest {
+            base_version,
+            removed_plain,
             generation,
             version: self.buffer.version(),
             language,
@@ -276,7 +308,7 @@ fn compute(
                 None
             } else if !request.reset
                 && same_language
-                && state.version.and_then(|version| version.checked_add(1)) == Some(request.version)
+                && state.version == Some(request.base_version)
                 && let Some(edit) = request.edit
             {
                 Some(state.syntax.as_mut().unwrap().apply_edit_controlled(
@@ -306,7 +338,29 @@ fn compute(
             change.as_ref(),
             Some(work),
         )?;
-        state.brackets = syntax.bracket_index_controlled(text, Some(work))?;
+        if let Some(change) = &change
+            && request.removed_plain
+            && change.edit.new_end_byte - change.edit.start_byte <= 65536
+            && {
+                let mut at = change.edit.start_byte;
+                while at < change.edit.new_end_byte {
+                    let bytes = text.bytes_at(at);
+                    let n = bytes.len().min(change.edit.new_end_byte - at);
+                    if n == 0 || bytes[..n].iter().any(|b| b"()[]{}".contains(b)) {
+                        break;
+                    }
+                    at += n;
+                }
+                at == change.edit.new_end_byte
+            }
+        {
+            state.brackets.shift_after_edit(
+                change.edit.old_end_byte,
+                change.edit.new_end_byte as isize - change.edit.old_end_byte as isize,
+            );
+        } else if state.version != Some(request.version) {
+            state.brackets = syntax.bracket_index_controlled(text, Some(work))?;
+        }
         state.version = Some(request.version);
         work.checkpoint()
     })();
@@ -487,7 +541,7 @@ mod tests {
             let before = editor.highlighted_line_chunks(0, "fn main() {}", 0..12);
             let keyword = before
                 .iter()
-                .find(|chunk| chunk.text.as_ref() == "fn")
+                .find(|chunk| chunk.start == 0 && chunk.end == 2)
                 .unwrap()
                 .color;
             assert_ne!(keyword, editor.appearance.text_hex);
@@ -498,7 +552,7 @@ mod tests {
             assert!(
                 during
                     .iter()
-                    .any(|chunk| chunk.text.as_ref() == "fn" && chunk.color == keyword)
+                    .any(|chunk| chunk.start == 0 && chunk.end == 2 && chunk.color == keyword)
             );
             assert_eq!(editor.buffer.text(), "fn abcmain() {}\n");
             assert_eq!(
@@ -531,7 +585,7 @@ mod tests {
             editor.insert_text("d", cx);
             let chunks = editor.highlighted_line_chunks(0, "fn abcdmain() {}", 0..16);
             assert!(chunks.iter().any(|chunk| {
-                chunk.text.as_ref() == "fn" && chunk.color != editor.appearance.text_hex
+                chunk.start == 0 && chunk.end == 2 && chunk.color != editor.appearance.text_hex
             }));
         });
     }

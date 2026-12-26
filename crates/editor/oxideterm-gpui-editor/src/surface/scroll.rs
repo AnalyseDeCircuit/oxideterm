@@ -40,17 +40,20 @@ impl TextEditorView {
         let position = rows
             .get(index.min(rows.len().saturating_sub(1)))
             .map(|row| {
-                let line = self.buffer.line_text(row.line).unwrap_or_default();
                 let start = self
                     .buffer
                     .line_start_offset(row.line)
                     .map_or(0, |offset| offset.0);
-                let a = start + byte_column_for_visual_column(&line, row.start_col);
+                let bytes = rows.byte_range(
+                    row,
+                    self.buffer.line_end_offset(row.line).unwrap().0 - start,
+                );
+                let a = start + bytes.start;
                 let fraction = (y / self.metrics.line_height).fract() as f64;
                 if fraction == 0.0 {
                     return a as f64;
                 }
-                let b = start + byte_column_for_visual_column(&line, row.end_col);
+                let b = start + bytes.end;
                 a as f64 + fraction * b.saturating_sub(a).max(1) as f64
             })
             .unwrap_or(0.0);
@@ -81,44 +84,38 @@ impl TextEditorView {
             .viewport
             .max_scroll_y(rows.len(), self.metrics.line_height);
         let position = anchor.source_position.clamp(0.0, self.buffer.len() as f64);
-        let mut target = maximum;
-        for (index, row) in rows.iter().enumerate() {
-            let line = self.buffer.line_text(row.line).unwrap_or_default();
-            let start = self
-                .buffer
-                .line_start_offset(row.line)
-                .map_or(0, |offset| offset.0);
-            let a = start + byte_column_for_visual_column(&line, row.start_col);
-            if position <= a as f64 {
-                target = index as f32 * self.metrics.line_height - anchor.viewport_y;
-                break;
-            }
-            let b = start + byte_column_for_visual_column(&line, row.end_col);
-            if row.is_folded_header {
-                let next = rows
-                    .get(index + 1)
-                    .and_then(|row| self.buffer.line_start_offset(row.line))
-                    .map_or(self.buffer.len(), |offset| offset.0);
-                if position >= a as f64 && position < next as f64 {
-                    target = index as f32 * self.metrics.line_height - anchor.viewport_y;
-                    break;
-                }
-            }
-            if position < b as f64 {
-                let fraction =
-                    ((position - a as f64) / b.saturating_sub(a).max(1) as f64).clamp(0.0, 1.0);
-                target =
-                    (index as f32 + fraction as f32) * self.metrics.line_height - anchor.viewport_y;
-                break;
+        if anchor.at_start || anchor.at_end {
+            self.viewport.scroll_y_px = if anchor.at_start { 0.0 } else { maximum };
+            return;
+        }
+        // Locate the row by byte boundaries, including hidden lines that
+        // belong to their folded header. No text needs to be materialized.
+        let bounds = |i: usize| {
+            let row = rows.get(i).unwrap();
+            let base = self.buffer.line_start_offset(row.line).unwrap().0;
+            let range =
+                rows.byte_range(row, self.buffer.line_end_offset(row.line).unwrap().0 - base);
+            (base + range.start, base + range.end, row.is_folded_header)
+        };
+        let (mut lo, mut hi) = (0, rows.len());
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if bounds(mid).0 as f64 <= position {
+                lo = mid + 1;
+            } else {
+                hi = mid;
             }
         }
-        self.viewport.scroll_y_px = if anchor.at_start {
+        let index = lo.saturating_sub(1);
+        let (a, b, folded) = bounds(index);
+        let fraction = if folded {
             0.0
-        } else if anchor.at_end {
-            maximum
         } else {
-            target.clamp(0.0, maximum)
+            ((position - a as f64) / (b - a).max(1) as f64).clamp(0.0, 1.0) as f32
         };
+        self.viewport.scroll_y_px = ((index as f32 + fraction) * self.metrics.line_height
+            - anchor.viewport_y)
+            .clamp(0.0, maximum);
     }
 
     pub(super) fn publish_viewport(&mut self, cx: &mut Context<Self>) {

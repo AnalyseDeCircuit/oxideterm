@@ -122,15 +122,16 @@ impl SyntaxSession {
         let tree = crate::work::parse(&mut self.parser, source_after, Some(&self.tree), work)?;
         let old_tree = std::mem::replace(&mut self.tree, tree);
         self.revision += 1;
-        self.refresh_injections(source_after, Some(edit), work)?;
-        Ok(SyntaxChange {
+        let change = SyntaxChange {
             edit,
             owner: self.cache_owner.clone(),
             revision: self.revision,
             structural_ranges: Default::default(),
             old_tree,
             new_tree: self.tree.clone(),
-        })
+        };
+        self.refresh_injections(source_after, Some(&change), work)?;
+        Ok(change)
     }
 
     pub fn reparse(
@@ -189,6 +190,9 @@ impl SyntaxSession {
             range.start.0..range.end.0,
             work,
         )?;
+        if self.injections.is_empty() {
+            return Ok(spans);
+        }
         for injection in &self.injections {
             spans = injection.overlay_highlights(source, range, spans, work)?;
         }

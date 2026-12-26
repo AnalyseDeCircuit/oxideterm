@@ -22,10 +22,17 @@ pub fn find_all(source: &str, query: &str, options: FindOptions) -> Vec<FindMatc
     }
 
     let mut matches = Vec::new();
-    append_window_matches(source, query, options, 0, 0, source.len(), &mut |hit| {
-        matches.push(hit);
-        true
-    });
+    scan_chunks(
+        std::iter::once(source),
+        source.len(),
+        query,
+        options,
+        &|| false,
+        &mut |hit| {
+            matches.push(hit);
+            true
+        },
+    );
     matches
 }
 
@@ -86,84 +93,96 @@ fn scan_chunks<'a>(
     if query.is_empty() {
         return true;
     }
-    const CHUNK_BYTES: usize = 64 * 1024;
-    let mut window = String::new();
-    let mut base = 0;
-    let mut scanned = 0;
-    for piece in chunks {
-        let mut remaining = piece;
-        while !remaining.is_empty() {
+    if query.len() > len {
+        return !cancelled();
+    }
+    // KMP carries a prefix length across pieces, including overlapping hits.
+    // ASCII folding cannot change UTF-8 boundaries or byte offsets.
+    let fold = |byte: u8| {
+        if options.case_sensitive {
+            byte
+        } else {
+            byte.to_ascii_lowercase()
+        }
+    };
+    let pattern = query.as_bytes();
+    let mut prefix = vec![0usize; pattern.len()];
+    let mut matched = 0;
+    for i in 1..pattern.len() {
+        while matched > 0 && fold(pattern[i]) != fold(pattern[matched]) {
+            matched = prefix[matched - 1];
+        }
+        if fold(pattern[i]) == fold(pattern[matched]) {
+            matched += 1;
+        }
+        prefix[i] = matched;
+    }
+    let mut before = vec![
+        false;
+        if options.whole_word {
+            pattern.len() + 1
+        } else {
+            0
+        }
+    ];
+    let mut prev_word = false;
+    let mut end = 0;
+    let mut next_check = 0;
+    matched = 0;
+    let mut chars = chunks.flat_map(str::chars).peekable();
+    while let Some(ch) = chars.next() {
+        if end >= next_check {
             if cancelled() {
                 return false;
             }
-            let mut end = remaining.len().min(CHUNK_BYTES);
-            while !remaining.is_char_boundary(end) {
-                end -= 1;
+            next_check = end + 16384;
+        }
+        if options.whole_word {
+            before[end % (pattern.len() + 1)] = prev_word;
+            prev_word = is_word_char(ch);
+        }
+        for &byte in ch.encode_utf8(&mut [0; 4]).as_bytes() {
+            end += 1;
+            while matched > 0 && fold(byte) != fold(pattern[matched]) {
+                matched = prefix[matched - 1];
             }
-            window.push_str(&remaining[..end]);
-            remaining = &remaining[end..];
-            // Leave the longest candidate plus one Unicode neighbour for
-            // whole-word checks; retain another neighbour before the cursor.
-            let mut limit = window.len().saturating_sub(query.len().saturating_add(4));
-            while !window.is_char_boundary(limit) {
-                limit -= 1;
+            if fold(byte) == fold(pattern[matched]) {
+                matched += 1;
             }
-            if base + limit <= scanned {
-                continue;
+            if matched == pattern.len() {
+                let start = end - matched;
+                if (!options.whole_word
+                    || (!before[start % (pattern.len() + 1)]
+                        && !chars.peek().copied().is_some_and(is_word_char)))
+                    && !emit(FindMatch {
+                        range: TextRange::new(BufferOffset(start), BufferOffset(end)),
+                    })
+                {
+                    return false;
+                }
+                matched = prefix[matched - 1];
             }
-            if !append_window_matches(&window, query, options, base, scanned, base + limit, emit) {
-                return false;
-            }
-            scanned = base + limit;
-            let mut discard = limit.saturating_sub(4);
-            while !window.is_char_boundary(discard) {
-                discard -= 1;
-            }
-            window.drain(..discard);
-            base += discard;
         }
     }
     !cancelled()
-        && append_window_matches(&window, query, options, base, scanned, len, emit)
-        && !cancelled()
 }
 
-fn append_window_matches(
-    source: &str,
-    query: &str,
-    options: FindOptions,
-    base: usize,
-    start: usize,
-    end: usize,
-    emit: &mut impl FnMut(FindMatch) -> bool,
-) -> bool {
-    // Keep leading context in source rather than slicing at start: whole-word
-    // matching must see the character immediately before the candidate.
-    let mut search_from = start - base;
-    while let Some(relative) = next_match(source, query, search_from, options.case_sensitive) {
-        if base + relative >= end {
-            break;
-        }
-        let match_end = relative + query.len();
-        if source.is_char_boundary(relative)
-            && source.is_char_boundary(match_end)
-            && (!options.whole_word || is_whole_word_match(source, relative, match_end))
-        {
-            if !emit(FindMatch {
-                range: TextRange::new(
-                    BufferOffset(base + relative),
-                    BufferOffset(base + match_end),
-                ),
-            }) {
-                return false;
-            }
-        }
-        search_from = next_search_offset(source, relative);
-        if search_from >= source.len() {
-            break;
-        }
-    }
-    true
+pub fn literal_replacements(
+    matches: impl Iterator<Item = FindMatch>,
+    replacement: crate::SharedText,
+) -> EditTransaction {
+    let mut end = BufferOffset::ZERO;
+    EditTransaction::new(
+        matches
+            .filter_map(|hit| {
+                if hit.range.start < end {
+                    return None;
+                }
+                end = hit.range.end;
+                Some(TextEdit::with_shared_text(hit.range, replacement.clone()))
+            })
+            .collect(),
+    )
 }
 
 pub fn replace_all_transaction(
@@ -172,52 +191,10 @@ pub fn replace_all_transaction(
     replacement: &str,
     options: FindOptions,
 ) -> EditTransaction {
-    let edits = find_all(source, query, options)
-        .into_iter()
-        .map(|hit| TextEdit::new(hit.range, replacement))
-        .collect();
-    EditTransaction::new(edits)
-}
-
-fn next_search_offset(source: &str, start: usize) -> usize {
-    source[start..]
-        .chars()
-        .next()
-        .map(|ch| start + ch.len_utf8())
-        .unwrap_or(source.len())
-}
-
-fn next_match(
-    source: &str,
-    query: &str,
-    search_from: usize,
-    case_sensitive: bool,
-) -> Option<usize> {
-    if case_sensitive {
-        return source[search_from..]
-            .find(query)
-            .map(|relative| search_from + relative);
-    }
-
-    // Keep all ranges in the original buffer's byte coordinates. Full Unicode
-    // case folding can change byte length, so Phase 4 intentionally limits
-    // insensitive search to same-length slices instead of searching a lowered
-    // copy and mapping ranges back after the fact.
-    source[search_from..]
-        .char_indices()
-        .map(|(relative, _)| search_from + relative)
-        .find(|start| {
-            let end = start + query.len();
-            end <= source.len()
-                && source.is_char_boundary(end)
-                && source[*start..end].eq_ignore_ascii_case(query)
-        })
-}
-
-fn is_whole_word_match(source: &str, start: usize, end: usize) -> bool {
-    let before = source[..start].chars().next_back();
-    let after = source[end..].chars().next();
-    !before.is_some_and(is_word_char) && !after.is_some_and(is_word_char)
+    literal_replacements(
+        find_all(source, query, options).into_iter(),
+        replacement.into(),
+    )
 }
 
 fn is_word_char(ch: char) -> bool {

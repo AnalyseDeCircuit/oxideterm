@@ -106,6 +106,13 @@ impl EntityInputHandler for TextEditorView {
             return;
         }
         self.activate_caret_blink(cx);
+        let version = self.buffer.version();
+        let typing = range_utf16.is_none()
+            && self.marked_text.is_none()
+            && self.secondary_cursors.is_empty()
+            && self.cursor.selection().is_caret()
+            && text.chars().count() == 1
+            && !text.contains(['\n', '\r']);
         let range = self
             .ime_replacement_range(range_utf16)
             .unwrap_or_else(|| self.cursor.selection().range());
@@ -114,6 +121,9 @@ impl EntityInputHandler for TextEditorView {
             self.secondary_cursors = marked.original_secondary_cursors;
         }
         self.replace_selection_ranges(range, text, cx);
+        if typing {
+            self.finish_key_edit(version, "typing");
+        }
     }
 
     fn replace_and_mark_text_in_range(
@@ -174,7 +184,8 @@ impl EntityInputHandler for TextEditorView {
         window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let index = range_utf16.start;
+        let mut index = range_utf16.start;
+        let mut shift = gpui::px(0.);
         if let Some(marked) = self.marked_text.as_ref() {
             let marked_start = self.buffer.utf16_offset(marked.range.start.0);
             let marked_end = marked_start + marked.text.encode_utf16().count();
@@ -190,9 +201,22 @@ impl EntityInputHandler for TextEditorView {
                 bounds.origin.x += self.displayed_text_width(prefix, window);
                 return Some(bounds);
             }
+            if index > marked_end {
+                index = self.buffer.utf16_offset(marked.range.end.0) + (index - marked_end);
+                let byte = BufferOffset(self.buffer.byte_offset_for_utf16(index));
+                let from = self.bounds_for_byte_offset(marked.range.start, element_bounds, window);
+                let to = self.bounds_for_byte_offset(marked.range.end, element_bounds, window);
+                let target = self.bounds_for_byte_offset(byte, element_bounds, window);
+                if target.top() == to.top() {
+                    shift =
+                        self.displayed_text_width(&marked.text, window) + from.left() - to.left();
+                }
+            }
         }
         let byte = self.buffer.byte_offset_for_utf16(index);
-        Some(self.bounds_for_byte_offset(BufferOffset(byte), element_bounds, window))
+        let mut bounds = self.bounds_for_byte_offset(BufferOffset(byte), element_bounds, window);
+        bounds.origin.x += shift;
+        Some(bounds)
     }
 
     fn character_index_for_point(
@@ -201,6 +225,34 @@ impl EntityInputHandler for TextEditorView {
         window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
+        let mut point = point;
+        if let Some(marked) = &self.marked_text {
+            let bounds = self.content_bounds?;
+            let from = self.bounds_for_byte_offset(marked.range.start, bounds, window);
+            let to = self.bounds_for_byte_offset(marked.range.end, bounds, window);
+            let start = self.buffer.utf16_offset(marked.range.start.0);
+            let end = start + marked.text.encode_utf16().count();
+            let mut after = point.y >= to.bottom();
+            if point.y >= from.top() && point.y < from.bottom() && point.x >= from.left() {
+                let x = point.x - from.left();
+                let width = self.displayed_text_width(&marked.text, window);
+                if x <= width {
+                    let byte = self.grapheme_byte_for_x(&marked.text, f32::from(x), window, false);
+                    return Some(start + marked.text[..byte].encode_utf16().count());
+                }
+                point.x = to.left() + x - width;
+                after = true;
+            }
+            if after {
+                let offset = self.offset_for_window_point(point, window)?;
+                return Some(
+                    end + self
+                        .buffer
+                        .utf16_offset(offset.0)
+                        .saturating_sub(self.buffer.utf16_offset(marked.range.end.0)),
+                );
+            }
+        }
         let offset = self.offset_for_window_point(point, window)?;
         Some(self.buffer.utf16_offset(offset.0))
     }
@@ -217,9 +269,28 @@ impl TextEditorView {
         if let Some(marked) = self.marked_text.as_ref() {
             let marked_start = self.buffer.utf16_offset(marked.range.start.0);
             let marked_end = marked_start + marked.text.encode_utf16().count();
-            if ranges_overlap(&range_utf16, &(marked_start..marked_end)) {
-                return Some(marked.range);
-            }
+            let original_end = self.buffer.utf16_offset(marked.range.end.0);
+            let map = |index: usize, right: bool| {
+                if index <= marked_start {
+                    index
+                } else if index >= marked_end {
+                    original_end + (index - marked_end)
+                } else if right {
+                    original_end
+                } else {
+                    marked_start
+                }
+            };
+            return Some(TextRange::new(
+                BufferOffset(
+                    self.buffer
+                        .byte_offset_for_utf16(map(range_utf16.start, false)),
+                ),
+                BufferOffset(
+                    self.buffer
+                        .byte_offset_for_utf16(map(range_utf16.end, true)),
+                ),
+            ));
         }
 
         let start = self.buffer.byte_offset_for_utf16(range_utf16.start);
@@ -262,10 +333,6 @@ fn utf16_slice(text: &str, range: Range<usize>) -> String {
     let start = utf16_index_to_byte(text, range.start);
     let end = utf16_index_to_byte(text, range.end);
     text[start..end].to_string()
-}
-
-fn ranges_overlap(left: &Range<usize>, right: &Range<usize>) -> bool {
-    left.start < right.end && right.start < left.end
 }
 
 #[cfg(test)]
@@ -320,11 +387,38 @@ mod tests {
                     );
                     assert_eq!(actual_range, Some(adjusted));
                 }
+                assert_eq!(
+                    editor.ime_replacement_range(Some(6..8)),
+                    Some(TextRange::new(BufferOffset(9), BufferOffset(11)))
+                );
                 editor.replace_text_in_range(Some(1..5), "文", window, cx);
                 assert_eq!(editor.buffer.text(), "a文\nlast");
                 editor.undo(cx);
                 assert_eq!(editor.buffer.text(), "a🚀界\nlast");
+                assert_eq!(
+                    editor.cursor.selection(),
+                    Selection::new(BufferOffset(8), BufferOffset(1))
+                );
             });
+        });
+    }
+
+    #[gpui::test]
+    fn undo_during_preedit_drops_obsolete_byte_ranges(cx: &mut gpui::TestAppContext) {
+        let (editor, cx) = cx.add_window_view(|_, cx| {
+            TextEditorView::new("中", &oxideterm_theme::default_tokens(), cx)
+        });
+        cx.update(|window, app| {
+            editor.update(app, |editor, cx| {
+                editor.replace_text_in_range(None, "x", window, cx);
+                editor.replace_text_in_range(None, "y", window, cx);
+                editor.replace_and_mark_text_in_range(None, "wen", None, window, cx);
+                editor.undo_external(cx);
+                assert_eq!(editor.buffer.text(), "中");
+                assert_eq!(editor.marked_text_range(window, cx), None);
+                assert_eq!(editor.cursor.selection(), Selection::caret(BufferOffset(0)));
+            });
+            window.draw(app).clear(app);
         });
     }
 
