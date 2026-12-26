@@ -9513,6 +9513,7 @@ dependencies = [
  "oxideterm-atomic-file",
  "oxideterm-terminal-engine-core",
  "regex",
+ "regex-syntax",
  "serde",
  "serde_json",
  "tempfile",

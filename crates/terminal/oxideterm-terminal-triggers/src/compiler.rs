@@ -30,7 +30,9 @@ const MAX_COMPILED_REGEX_BYTES: usize = 2 * 1024 * 1024;
 pub(crate) struct CompiledTrigger {
     pub(crate) id: String,
     pub(crate) matcher: Regex,
-    pub(crate) capture_names: Vec<String>,
+    pub(crate) capture_names: Arc<[(usize, String)]>,
+    pub(crate) source_index: usize,
+    pub(crate) max_bytes: Option<usize>,
     pub(crate) whole_word: bool,
     pub(crate) dispatch: crate::TerminalTriggerDispatch,
     pub(crate) delay_ms: u64,
@@ -64,36 +66,42 @@ impl CompiledTriggerSet {
         let mut candidate_patterns = Vec::new();
         let mut interactions = Vec::new();
         let mut interactive_patterns = Vec::new();
-        visit_validated(snapshot, selected, |trigger, matcher, candidate_pattern| {
-            if !trigger.enabled {
-                return;
-            }
-            let capture_names = matcher
-                .capture_names()
-                .flatten()
-                .map(str::to_owned)
-                .collect();
-            let compiled = CompiledTrigger {
-                id: trigger.id.clone(),
-                matcher,
-                capture_names,
-                whole_word: trigger.matcher.whole_word,
-                dispatch: trigger.timing.dispatch,
-                delay_ms: trigger.timing.delay_ms,
-                cooldown_ms: trigger.timing.cooldown_ms,
-                interaction: trigger
-                    .action
-                    .is_interactive()
-                    .then(|| trigger.action.clone()),
-            };
-            if compiled.interaction.is_some() {
-                interactions.push(compiled);
-                interactive_patterns.push(candidate_pattern);
-            } else {
-                triggers.push(compiled);
-                candidate_patterns.push(candidate_pattern);
-            }
-        })?;
+        visit_validated(
+            snapshot,
+            selected,
+            |source_index, trigger, matcher, candidate_pattern, max_bytes| {
+                if !trigger.enabled {
+                    return;
+                }
+                let capture_names = matcher
+                    .capture_names()
+                    .enumerate()
+                    .filter_map(|(i, name)| name.map(|name| (i, name.to_owned())))
+                    .collect();
+                let compiled = CompiledTrigger {
+                    id: trigger.id.clone(),
+                    matcher,
+                    capture_names,
+                    source_index,
+                    max_bytes,
+                    whole_word: trigger.matcher.whole_word,
+                    dispatch: trigger.timing.dispatch,
+                    delay_ms: trigger.timing.delay_ms,
+                    cooldown_ms: trigger.timing.cooldown_ms,
+                    interaction: trigger
+                        .action
+                        .is_interactive()
+                        .then(|| trigger.action.clone()),
+                };
+                if compiled.interaction.is_some() {
+                    interactions.push(compiled);
+                    interactive_patterns.push(candidate_pattern);
+                } else {
+                    triggers.push(compiled);
+                    candidate_patterns.push(candidate_pattern);
+                }
+            },
+        )?;
         let candidates = RegexSetBuilder::new(candidate_patterns)
             .size_limit(MAX_COMPILED_REGEX_BYTES)
             .build()
@@ -189,13 +197,13 @@ impl TriggerRuleCache {
 }
 
 pub fn validate_snapshot(snapshot: &TerminalTriggersSnapshot) -> Result<(), TerminalTriggerError> {
-    visit_validated(snapshot, |_| true, |_, _, _| {})
+    visit_validated(snapshot, |_| true, |_, _, _, _, _| {})
 }
 
 fn visit_validated(
     snapshot: &TerminalTriggersSnapshot,
     selected: impl Fn(usize) -> bool,
-    mut visit: impl FnMut(&TerminalTrigger, Regex, String),
+    mut visit: impl FnMut(usize, &TerminalTrigger, Regex, String, Option<usize>),
 ) -> Result<(), TerminalTriggerError> {
     if snapshot.version != TERMINAL_TRIGGERS_SCHEMA_VERSION {
         return Err(TerminalTriggerError::UnsupportedSchema(snapshot.version));
@@ -206,16 +214,18 @@ fn visit_validated(
         if !selected(index) {
             continue;
         }
-        let (matcher, pattern) = validate_trigger(trigger)?;
+        let (matcher, pattern, max_bytes) = validate_trigger(trigger)?;
         if !trigger_ids.insert(trigger.id.as_str()) {
             return Err(TerminalTriggerError::DuplicateId);
         }
-        visit(trigger, matcher, pattern);
+        visit(index, trigger, matcher, pattern, max_bytes);
     }
     Ok(())
 }
 
-fn validate_trigger(trigger: &TerminalTrigger) -> Result<(Regex, String), TerminalTriggerError> {
+fn validate_trigger(
+    trigger: &TerminalTrigger,
+) -> Result<(Regex, String, Option<usize>), TerminalTriggerError> {
     ensure_required("trigger.id", &trigger.id, MAX_TRIGGER_ID_BYTES)?;
     ensure_required("trigger.name", &trigger.name, MAX_TRIGGER_NAME_BYTES)?;
     ensure_optional(
@@ -235,7 +245,7 @@ fn validate_trigger(trigger: &TerminalTrigger) -> Result<(Regex, String), Termin
         return Err(TerminalTriggerError::InvalidCooldown);
     }
 
-    let (matcher, pattern) = compile_matcher(&trigger.matcher)?;
+    let (matcher, pattern, max_bytes) = compile_matcher(&trigger.matcher)?;
     let mut captures = matcher
         .capture_names()
         .flatten()
@@ -244,19 +254,19 @@ fn validate_trigger(trigger: &TerminalTrigger) -> Result<(Regex, String), Termin
     captures.insert("match".to_string());
     validate_action(&trigger.action, &captures)?;
     validate_scope(&trigger.scope)?;
-    Ok((matcher, pattern))
+    Ok((matcher, pattern, max_bytes))
 }
 
 pub fn compile_output_pattern(
     pattern: &crate::TerminalTriggerMatch,
 ) -> Result<Regex, TerminalTriggerError> {
     ensure_required("trigger.match.pattern", &pattern.pattern, MAX_PATTERN_BYTES)?;
-    compile_matcher(pattern).map(|(matcher, _)| matcher)
+    compile_matcher(pattern).map(|(matcher, _, _)| matcher)
 }
 
 fn compile_matcher(
     rule: &crate::TerminalTriggerMatch,
-) -> Result<(Regex, String), TerminalTriggerError> {
+) -> Result<(Regex, String, Option<usize>), TerminalTriggerError> {
     let pattern = match rule.mode {
         TerminalTriggerMatchMode::Literal => regex::escape(&rule.pattern),
         TerminalTriggerMatchMode::Regex => rule.pattern.clone(),
@@ -266,7 +276,12 @@ fn compile_matcher(
         .size_limit(MAX_COMPILED_REGEX_BYTES)
         .build()
         .map_err(|_| TerminalTriggerError::InvalidRegex)?;
-    if matcher.is_match("") {
+    let hir = regex_syntax::ParserBuilder::new()
+        .case_insensitive(!rule.case_sensitive)
+        .build()
+        .parse(&pattern)
+        .map_err(|_| TerminalTriggerError::InvalidRegex)?;
+    if hir.properties().minimum_len() == Some(0) {
         return Err(TerminalTriggerError::EmptyRegexMatch);
     }
     let candidate_pattern = if rule.case_sensitive {
@@ -274,7 +289,7 @@ fn compile_matcher(
     } else {
         format!("(?i:{pattern})")
     };
-    Ok((matcher, candidate_pattern))
+    Ok((matcher, candidate_pattern, hir.properties().maximum_len()))
 }
 
 fn validate_action(
@@ -526,11 +541,13 @@ mod tests {
 
     #[test]
     fn rejects_empty_matching_regex_and_duplicate_ids() {
-        let empty = trigger(".*", TerminalTriggerMatchMode::Regex);
-        assert!(matches!(
-            validate_snapshot(&snapshot(empty)),
-            Err(TerminalTriggerError::EmptyRegexMatch)
-        ));
+        for pattern in [".*", r"\b"] {
+            let empty = trigger(pattern, TerminalTriggerMatchMode::Regex);
+            assert!(matches!(
+                validate_snapshot(&snapshot(empty)),
+                Err(TerminalTriggerError::EmptyRegexMatch)
+            ));
+        }
 
         let rule = trigger("ready", TerminalTriggerMatchMode::Literal);
         let duplicate = TerminalTriggersSnapshot {

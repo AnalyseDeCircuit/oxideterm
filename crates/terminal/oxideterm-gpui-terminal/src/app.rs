@@ -649,6 +649,7 @@ pub struct TerminalPane {
     timestamp_hover: Option<TerminalTextHover>,
     archive_hover: Option<TerminalTextHover>,
     interactive_trigger_rules: Option<Arc<oxideterm_terminal_triggers::CompiledTriggerSet>>,
+    trigger_line: std::cell::RefCell<Option<trigger_interaction::CachedLine>>,
     interactive_trigger_hover: Option<trigger_interaction::TriggerHover>,
     trigger_interaction_requested:
         Option<(oxideterm_terminal_triggers::TriggerMatched, Option<usize>)>,
@@ -1694,6 +1695,7 @@ impl TerminalPane {
             timestamp_hover: None,
             archive_hover: None,
             interactive_trigger_rules: None,
+            trigger_line: Default::default(),
             interactive_trigger_hover: None,
             trigger_interaction_requested: None,
             hovered_command_mark_id: None,

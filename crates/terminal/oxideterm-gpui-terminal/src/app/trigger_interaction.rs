@@ -27,6 +27,13 @@ impl std::fmt::Debug for TriggerMenu {
     }
 }
 
+pub(super) struct CachedLine {
+    generation: u64,
+    first_row: usize,
+    cells: Vec<(usize, usize, usize, usize, usize)>,
+    index: oxideterm_terminal_triggers::InteractionLine,
+}
+
 struct InteractionHit {
     matched: TriggerMatched,
     action: TerminalTriggerAction,
@@ -54,44 +61,55 @@ impl TerminalPane {
         while start_row > 0 && snapshot.lines[start_row - 1].wrapped {
             start_row -= 1;
         }
-        let mut text = Zeroizing::new(String::new());
-        let mut cells = Vec::new();
-        let mut hit_byte = None;
-        for row_index in start_row..snapshot.lines.len() {
-            let row = &snapshot.lines[row_index];
-            if row.active_input {
-                return None;
-            }
-            let mut spacer = false;
-            for (col, cell) in row.cells.iter().enumerate() {
-                if spacer {
-                    spacer = false;
-                    continue;
-                }
-                let end_col = col + if cell.wide { 2 } else { 1 };
-                if row_index == point.row && (col..end_col).contains(&point.col) {
-                    hit_byte = Some(text.len());
-                }
-                let begin = text.len();
-                text.push(cell.ch);
-                text.push_str(cell.zerowidth());
-                cells.push((begin, text.len(), row_index, col, end_col));
-                if text.len() > oxideterm_terminal_triggers::MAX_LOGICAL_LINE_BYTES {
+        let mut cache = self.trigger_line.borrow_mut();
+        if !cache.as_ref().is_some_and(|line| {
+            line.generation == self.snapshot_generation && line.first_row == start_row
+        }) {
+            let mut text = Zeroizing::new(String::new());
+            let mut cells = Vec::new();
+            for row_index in start_row..snapshot.lines.len() {
+                let row = &snapshot.lines[row_index];
+                if row.active_input {
                     return None;
                 }
-                spacer = cell.wide;
+                let mut spacer = false;
+                for (col, cell) in row.cells.iter().enumerate() {
+                    if spacer {
+                        spacer = false;
+                        continue;
+                    }
+                    let end_col = col + if cell.wide { 2 } else { 1 };
+                    let begin = text.len();
+                    text.push(cell.ch);
+                    text.push_str(cell.zerowidth());
+                    cells.push((begin, text.len(), row_index, col, end_col));
+                    if text.len() > oxideterm_terminal_triggers::MAX_LOGICAL_LINE_BYTES {
+                        return None;
+                    }
+                    spacer = cell.wide;
+                }
+                if !row.wrapped {
+                    break;
+                }
             }
-            if !row.wrapped {
-                break;
-            }
+            *cache = Some(CachedLine {
+                generation: self.snapshot_generation,
+                first_row: start_row,
+                cells,
+                index: rules.index_interactions(text)?,
+            });
         }
-        let (range, matched, action) =
-            rules.interaction_at(text.trim_end_matches(' '), hit_byte?)?;
-        let mut visible = cells.iter().filter(|(start, end, row, _, _)| {
-            *row == point.row && *start < range.end && *end > range.start
-        });
-        let first = visible.next()?;
-        let end_col = visible.next_back().unwrap_or(first).4;
+        let line = cache.as_ref()?;
+        let cells = &line.cells;
+        let hit =
+            cells.get(cells.partition_point(|cell| (cell.2, cell.4) <= (point.row, point.col)))?;
+        if hit.2 != point.row || hit.3 > point.col {
+            return None;
+        }
+        let (range, matched, action) = line.index.at(hit.0)?;
+        let first = cells.get(cells.partition_point(|c| c.2 < point.row || c.1 <= range.start))?;
+        let last = cells.partition_point(|c| c.2 <= point.row && c.0 < range.end);
+        let end_col = cells[last - 1].4;
         Some(InteractionHit {
             link: TerminalLinkRange {
                 row: point.row,
@@ -217,6 +235,7 @@ impl TerminalPane {
     }
 
     pub fn clear_terminal_interactions(&mut self, cx: &mut Context<Self>) {
+        self.trigger_line.get_mut().take();
         self.clear_terminal_hover(cx);
         self.trigger_interaction_requested = None;
         if self

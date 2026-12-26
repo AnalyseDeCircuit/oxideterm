@@ -99,8 +99,8 @@ impl WorkspaceApp {
             .terminal_triggers
             .snapshot
             .triggers
-            .iter()
-            .find(|trigger| trigger.id == matched.trigger_id())
+            .get(matched.source_index())
+            .filter(|trigger| trigger.id == matched.trigger_id())
             .filter(|trigger| trigger.enabled)
             .cloned()
         else {

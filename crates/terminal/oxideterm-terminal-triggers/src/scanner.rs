@@ -2,34 +2,25 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::VecDeque,
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use oxideterm_terminal_engine_core::stream::{TextObserver, TextStream};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 use crate::{CompiledTriggerSet, TerminalTriggerDispatch};
 
 pub const MAX_LOGICAL_LINE_BYTES: usize = 16 * 1024;
 const RETAINED_LOGICAL_LINE_BYTES: usize = 8 * 1024;
-const MAX_RETAINED_MATCH_RANGES: usize = 512;
-const MAX_PENDING_MATCHES: usize = 128;
+const _: () = assert!(crate::compiler::MAX_TRIGGERS <= 128);
 
-#[derive(Clone)]
-struct TriggerCapture {
-    name: String,
-    value: String,
+#[derive(Clone, Default)]
+struct ScanPosition {
+    resume: usize,
+    pending_end: bool,
 }
-
-impl Zeroize for TriggerCapture {
-    fn zeroize(&mut self) {
-        self.name.zeroize();
-        self.value.zeroize();
-    }
-}
-
 /// A compact semantic match event. Output-derived values are redacted and zeroized.
 #[derive(Clone)]
 pub struct TriggerMatched {
@@ -37,7 +28,9 @@ pub struct TriggerMatched {
     generation: u64,
     delay_ms: u64,
     full_match: Zeroizing<String>,
-    captures: Zeroizing<Vec<TriggerCapture>>,
+    source_index: usize,
+    names: Arc<[(usize, String)]>,
+    captures: Vec<Option<std::ops::Range<usize>>>,
 }
 
 impl TriggerMatched {
@@ -45,14 +38,47 @@ impl TriggerMatched {
     pub fn retained_bytes(&self) -> usize {
         self.trigger_id.capacity()
             + self.full_match.capacity()
-            + self.captures.capacity() * std::mem::size_of::<TriggerCapture>()
-            + self
-                .captures
-                .iter()
-                .map(|capture| capture.name.capacity() + capture.value.capacity())
-                .sum::<usize>()
+            + self.captures.capacity() * std::mem::size_of::<Option<std::ops::Range<usize>>>()
+    }
+    pub fn source_index(&self) -> usize {
+        self.source_index
     }
 
+    fn from_range(
+        rule: &crate::compiler::CompiledTrigger,
+        generation: u64,
+        text: &str,
+        range: std::ops::Range<usize>,
+    ) -> Self {
+        // Captures are slices of group zero, including nested and optional groups.
+        let captures = if rule.capture_names.is_empty() {
+            Vec::new()
+        } else {
+            let groups = rule.matcher.captures_at(text, range.start);
+            rule.capture_names
+                .iter()
+                .map(|(i, _)| {
+                    groups
+                        .as_ref()?
+                        .get(*i)
+                        .map(|m| m.start() - range.start..m.end() - range.start)
+                })
+                .collect()
+        };
+        Self {
+            trigger_id: rule.id.clone(),
+            generation,
+            source_index: rule.source_index,
+            delay_ms: if rule.interaction.is_some() {
+                0
+            } else {
+                rule.delay_ms
+            },
+            full_match: Zeroizing::new(text[range].to_owned()),
+            names: rule.capture_names.clone(),
+            captures,
+        }
+    }
     pub fn trigger_id(&self) -> &str {
         &self.trigger_id
     }
@@ -69,10 +95,12 @@ impl TriggerMatched {
         if name == "match" {
             return Some(self.full_match.as_str());
         }
-        self.captures
-            .iter()
-            .find(|capture| capture.name == name)
-            .map(|capture| capture.value.as_str())
+        let index = self.names.iter().position(|(_, key)| key == name)?;
+        Some(
+            self.captures[index]
+                .as_ref()
+                .map_or("", |range| &self.full_match[range.clone()]),
+        )
     }
 }
 
@@ -89,27 +117,17 @@ impl std::fmt::Debug for TriggerMatched {
     }
 }
 
-struct MatchData {
-    trigger_index: usize,
-    start: usize,
-    end: usize,
-    full_match: Zeroizing<String>,
-    captures: Zeroizing<Vec<TriggerCapture>>,
-}
-
 /// Per-session mutable state for bounded scanning of already-decoded output.
 pub struct TerminalTriggerStream {
     rules: Arc<CompiledTriggerSet>,
     current_line: Zeroizing<String>,
     // Standalone raw API only. Live sessions borrow the display parser.
     standalone: Option<Box<TextStream>>,
-    retained_line_start: usize,
+    positions: Vec<ScanPosition>,
     scanned_line_bytes: usize,
-    pending_word_end: bool,
     pending_carriage_return: bool,
-    emitted_ranges: HashSet<(usize, usize, usize)>,
-    emitted_range_order: VecDeque<(usize, usize, usize)>,
     last_triggered_at: Vec<Option<Instant>>,
+    pending_rules: u128,
     pending_matches: VecDeque<TriggerMatched>,
 }
 
@@ -125,13 +143,11 @@ impl TerminalTriggerStream {
             rules,
             current_line: Zeroizing::new(String::new()),
             standalone: None,
-            retained_line_start: 0,
+            positions: vec![ScanPosition::default(); trigger_count],
             scanned_line_bytes: 0,
-            pending_word_end: false,
             pending_carriage_return: false,
-            emitted_ranges: HashSet::new(),
-            emitted_range_order: VecDeque::new(),
             last_triggered_at: vec![None; trigger_count],
+            pending_rules: 0,
             pending_matches: VecDeque::new(),
         }
     }
@@ -285,7 +301,10 @@ impl TerminalTriggerStream {
         }
         if character == '\u{8}' {
             self.current_line.pop();
-            self.scanned_line_bytes = 0;
+            if self.scanned_line_bytes > self.current_line.len() {
+                self.scanned_line_bytes = self.current_line.len();
+                self.positions.fill(ScanPosition::default());
+            }
             return;
         }
         if character.is_control() {
@@ -305,122 +324,94 @@ impl TerminalTriggerStream {
         line_terminated: bool,
         sink: &mut impl FnMut(TriggerMatched),
     ) {
-        // CR already scanned the terminated line. LF still releases delayed
-        // events. A first terminator after a packet cut can complete a word.
-        if self.scanned_line_bytes == self.current_line.len()
-            && !(line_terminated && self.pending_word_end)
+        let text = self.current_line.as_str();
+        let previous = self.scanned_line_bytes;
+        if previous == text.len()
+            && !(line_terminated && self.positions.iter().any(|p| p.pending_end))
         {
             return;
         }
-        self.pending_word_end = false;
-        if self.current_line.is_empty() || self.rules.is_empty() {
-            self.scanned_line_bytes = self.current_line.len();
+        self.scanned_line_bytes = text.len();
+        if text.is_empty() {
             return;
         }
-
-        let matches = self.collect_new_matches(line_terminated);
-        self.scanned_line_bytes = self.current_line.len();
-        for matched in matches {
-            let range = (
-                matched.trigger_index,
-                self.retained_line_start + matched.start,
-                self.retained_line_start + matched.end,
-            );
-            if !self.emitted_ranges.insert(range) {
-                continue;
-            }
-            self.emitted_range_order.push_back(range);
-            self.bound_emitted_ranges();
-
-            let rule = &self.rules.triggers[matched.trigger_index];
-            let cooldown = Duration::from_millis(rule.cooldown_ms);
-            if self.last_triggered_at[matched.trigger_index]
+        // A cooling rule must not force the whole set back to byte zero.
+        let mut ready = 0u128;
+        let mut start = text.len();
+        for (index, rule) in self.rules.triggers.iter().enumerate() {
+            let cooling = self.last_triggered_at[index]
                 .and_then(|last| now.checked_duration_since(last))
-                .is_some_and(|elapsed| elapsed < cooldown)
-            {
+                .is_some_and(|elapsed| elapsed < Duration::from_millis(rule.cooldown_ms));
+            if cooling || self.pending_rules & (1 << index) != 0 {
+                self.positions[index].pending_end = rule.whole_word && !line_terminated;
                 continue;
             }
-            self.last_triggered_at[matched.trigger_index] = Some(now);
-            let event = TriggerMatched {
-                trigger_id: rule.id.clone(),
-                generation: self.rules.generation,
-                delay_ms: rule.delay_ms,
-                full_match: matched.full_match,
-                captures: matched.captures,
+            ready |= 1 << index;
+            start = start.min(self.positions[index].resume);
+        }
+        if ready == 0 {
+            return;
+        }
+        let candidates = self.rules.candidates.matches_at(text, start);
+        for (index, rule) in self.rules.triggers.iter().enumerate() {
+            if ready & (1 << index) == 0 {
+                continue;
+            }
+            let position = &mut self.positions[index];
+            let deferred = std::mem::take(&mut position.pending_end);
+            // Retain the maximum match width for word boundaries and alternatives.
+            // An unbounded expression keeps the complete logical line.
+            let stable = text.floor_char_boundary(
+                text.len()
+                    .saturating_sub(rule.max_bytes.unwrap_or(usize::MAX)),
+            );
+            if !candidates.matched(index) {
+                position.resume = position.resume.max(stable);
+                continue;
+            }
+            let delayed = rule.dispatch == TerminalTriggerDispatch::AfterNextLineBreak;
+            let mut cursor = position.resume;
+            let mut found = None;
+            while let Some(m) = rule.matcher.find_at(text, cursor) {
+                if m.is_empty() {
+                    break;
+                }
+                cursor = m.end();
+                if m.start() < stable {
+                    position.resume = cursor;
+                }
+                if rule.whole_word && !line_terminated && cursor == text.len() {
+                    position.pending_end = true;
+                    break;
+                }
+                if cursor <= previous && !(cursor == previous && deferred) {
+                    continue;
+                }
+                if whole_word_matches(text, m.start(), cursor, line_terminated, rule.whole_word) {
+                    found = Some(m.range());
+                    break;
+                }
+            }
+            let Some(range) = found else {
+                position.resume = position.resume.max(stable);
+                continue;
             };
-            match rule.dispatch {
-                TerminalTriggerDispatch::Immediate => sink(event),
-                TerminalTriggerDispatch::AfterNextLineBreak => {
-                    if self.pending_matches.len() < MAX_PENDING_MATCHES
-                        && !self
-                            .pending_matches
-                            .iter()
-                            .any(|pending| pending.trigger_id == event.trigger_id)
-                    {
-                        self.pending_matches.push_back(event);
-                    }
-                }
+            // Every match in this scan shares one timestamp and cooldowns are positive.
+            // A later word at the open edge may become eligible after cooldown.
+            position.pending_end = rule.whole_word && !line_terminated;
+            let event = TriggerMatched::from_range(rule, self.rules.generation, text, range);
+            self.last_triggered_at[index] = Some(now);
+            if delayed {
+                self.pending_rules |= 1 << index;
+                self.pending_matches.push_back(event);
+            } else {
+                sink(event);
             }
         }
-    }
-
-    fn collect_new_matches(&mut self, line_terminated: bool) -> Vec<MatchData> {
-        let candidate_matches = self.rules.candidates.matches(&self.current_line);
-        let mut matches = Vec::new();
-        for trigger_index in candidate_matches.iter() {
-            let rule = &self.rules.triggers[trigger_index];
-            for captures in rule.matcher.captures_iter(&self.current_line) {
-                let Some(full_match) = captures.get(0) else {
-                    continue;
-                };
-                let range = (
-                    trigger_index,
-                    self.retained_line_start + full_match.start(),
-                    self.retained_line_start + full_match.end(),
-                );
-                let deferred_whole_word =
-                    rule.whole_word && full_match.end() == self.scanned_line_bytes;
-                if !line_terminated
-                    && rule.whole_word
-                    && full_match.end() == self.current_line.len()
-                {
-                    self.pending_word_end = true;
-                }
-                if (full_match.end() <= self.scanned_line_bytes && !deferred_whole_word)
-                    || self.emitted_ranges.contains(&range)
-                    || !whole_word_matches(
-                        &self.current_line,
-                        full_match.start(),
-                        full_match.end(),
-                        line_terminated,
-                        rule.whole_word,
-                    )
-                {
-                    continue;
-                }
-                let capture_values = rule
-                    .capture_names
-                    .iter()
-                    .map(|name| TriggerCapture {
-                        name: name.clone(),
-                        value: captures
-                            .name(name)
-                            .map_or_else(String::new, |capture| capture.as_str().to_owned()),
-                    })
-                    .collect();
-                matches.push(MatchData {
-                    trigger_index,
-                    start: full_match.start(),
-                    end: full_match.end(),
-                    full_match: Zeroizing::new(full_match.as_str().to_owned()),
-                    captures: Zeroizing::new(capture_values),
-                });
-            }
-        }
-        matches
     }
 
     fn release_pending_matches(&mut self, sink: &mut impl FnMut(TriggerMatched)) {
+        self.pending_rules = 0;
         while let Some(event) = self.pending_matches.pop_front() {
             sink(event);
         }
@@ -432,34 +423,75 @@ impl TerminalTriggerStream {
             retained_start += 1;
         }
         self.current_line.drain(..retained_start);
-        self.retained_line_start += retained_start;
         self.scanned_line_bytes = self.scanned_line_bytes.saturating_sub(retained_start);
-        let retained_line_start = self.retained_line_start;
-        self.emitted_ranges
-            .retain(|(_, _, end)| *end > retained_line_start);
-        self.emitted_range_order
-            .retain(|range| self.emitted_ranges.contains(range));
-    }
-
-    fn bound_emitted_ranges(&mut self) {
-        while self.emitted_range_order.len() > MAX_RETAINED_MATCH_RANGES {
-            if let Some(range) = self.emitted_range_order.pop_front() {
-                self.emitted_ranges.remove(&range);
-            }
+        for position in &mut self.positions {
+            position.resume = position.resume.saturating_sub(retained_start);
         }
     }
-
     fn reset_line(&mut self) {
         self.current_line.clear();
-        self.retained_line_start = 0;
         self.scanned_line_bytes = 0;
-        self.pending_word_end = false;
-        self.emitted_ranges.clear();
-        self.emitted_range_order.clear();
+        self.positions.fill(ScanPosition::default());
     }
 }
 
+// Only the first matching rule owns a byte. Store bounded offsets rather than
+// materializing captures and actions for all possible pointer positions.
+pub struct InteractionLine {
+    rules: Arc<CompiledTriggerSet>,
+    text: Zeroizing<String>,
+    hits: Vec<Option<(u16, u16, u16)>>,
+}
+impl InteractionLine {
+    pub fn at(
+        &self,
+        byte: usize,
+    ) -> Option<(
+        std::ops::Range<usize>,
+        TriggerMatched,
+        &crate::TerminalTriggerAction,
+    )> {
+        let (index, start, end) = (*self.hits.get(byte)?)?;
+        let rule = &self.rules.interactions[index as usize];
+        let range = start as usize..end as usize;
+        Some((
+            range.clone(),
+            TriggerMatched::from_range(rule, self.rules.generation, &self.text, range),
+            rule.interaction.as_ref()?,
+        ))
+    }
+}
 impl CompiledTriggerSet {
+    pub fn index_interactions(
+        self: &Arc<Self>,
+        mut text: Zeroizing<String>,
+    ) -> Option<InteractionLine> {
+        const _: () = assert!(MAX_LOGICAL_LINE_BYTES <= u16::MAX as usize);
+        if text.len() > MAX_LOGICAL_LINE_BYTES {
+            return None;
+        }
+        // Capture extraction must see exactly the same end anchor as indexing.
+        let visible_len = text.trim_end_matches(' ').len();
+        text.truncate(visible_len);
+        let visible = text.as_str();
+        let mut hits = vec![None; visible.len()];
+        for i in self.interactive_candidates.matches(visible).iter() {
+            let rule = &self.interactions[i];
+            for m in rule.matcher.find_iter(visible) {
+                if whole_word_matches(visible, m.start(), m.end(), true, rule.whole_word) {
+                    for byte in &mut hits[m.range()] {
+                        byte.get_or_insert((i as u16, m.start() as u16, m.end() as u16));
+                    }
+                }
+            }
+        }
+        Some(InteractionLine {
+            rules: self.clone(),
+            text,
+            hits,
+        })
+    }
+
     /// Pointer interactions inspect only the bounded visible logical line under the cursor.
     pub fn interaction_at(
         &self,
@@ -478,8 +510,10 @@ impl CompiledTriggerSet {
             let Some(action) = rule.interaction.as_ref() else {
                 continue;
             };
-            for captures in rule.matcher.captures_iter(text) {
-                let matched = captures.get(0)?;
+            for matched in rule.matcher.find_iter(text) {
+                if matched.start() > byte {
+                    break;
+                }
                 if !(matched.start()..matched.end()).contains(&byte)
                     || !whole_word_matches(
                         text,
@@ -493,23 +527,7 @@ impl CompiledTriggerSet {
                 }
                 return Some((
                     matched.range(),
-                    TriggerMatched {
-                        trigger_id: rule.id.clone(),
-                        generation: self.generation,
-                        delay_ms: 0,
-                        full_match: Zeroizing::new(matched.as_str().to_owned()),
-                        captures: Zeroizing::new(
-                            rule.capture_names
-                                .iter()
-                                .map(|name| TriggerCapture {
-                                    name: name.clone(),
-                                    value: captures.name(name).map_or_else(String::new, |value| {
-                                        value.as_str().to_owned()
-                                    }),
-                                })
-                                .collect(),
-                        ),
-                    },
+                    TriggerMatched::from_range(rule, self.generation, text, matched.range()),
                     action,
                 ));
             }
@@ -648,6 +666,12 @@ mod tests {
             vec![Some("ERROR")]
         );
 
+        let later = now + Duration::from_secs(1);
+        let first = observe_at(&mut stream, "error ERROR", later);
+        assert_eq!(first[0].capture("match"), Some("error"));
+        let trailing = observe_at(&mut stream, "\n", later + Duration::from_secs(1));
+        assert_eq!(trailing[0].capture("match"), Some("ERROR"));
+
         let mut stream = make_stream(vec![{
             let mut rule = rule("word", "error", TerminalTriggerMatchMode::Literal);
             rule.matcher.whole_word = true;
@@ -689,6 +713,23 @@ mod tests {
         let debug = format!("{:?}", events[0]);
         assert!(debug.contains("<redacted>"));
         assert!(!debug.contains("张三"));
+
+        let mut tooltip = rule(
+            "hover",
+            r"用户=(?P<name>.+)$",
+            TerminalTriggerMatchMode::Regex,
+        );
+        tooltip.action = TerminalTriggerAction::ShowTooltip {
+            text: "${name}".into(),
+        };
+        let rules = make_stream(vec![tooltip]).rules;
+        let line = rules
+            .index_interactions(Zeroizing::new("用户=张三    ".into()))
+            .unwrap();
+        let (range, hit, _) = line.at("用户=".len()).unwrap();
+        assert_eq!(range, 0.."用户=张三".len());
+        assert_eq!(hit.capture("name"), Some("张三"));
+        assert!(line.at("用户=张三".len()).is_none());
     }
 
     #[test]
@@ -719,6 +760,25 @@ mod tests {
         )]);
         let now = Instant::now();
 
+        let mut edited = make_stream(vec![rule(
+            "status",
+            "YES|NOT",
+            TerminalTriggerMatchMode::Regex,
+        )]);
+        assert_eq!(
+            observe_at(&mut edited, "YES", now)[0].capture("match"),
+            Some("YES")
+        );
+        let after = now + Duration::from_millis(101);
+        assert_eq!(
+            observe_at(&mut edited, "\x08\x08\x08NOT", after)[0].capture("match"),
+            Some("NOT")
+        );
+        let mut dense = make_stream(vec![rule("dense", "x", TerminalTriggerMatchMode::Literal)]);
+        let hits = observe_at(&mut dense, &"x".repeat(1024), now);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].capture("match"), Some("x"));
+        assert!(observe_at(&mut dense, "\x08!", after).is_empty());
         let events = observe_at(&mut stream, "ERX\u{8}ROR\n", now);
         assert_eq!(
             events
@@ -812,6 +872,7 @@ mod tests {
         let now = Instant::now();
         let events = observe_at(&mut stream, "alpha beta-42", now);
         assert_eq!(events.len(), 2);
+        assert_eq!(events[0].source_index(), 0);
         assert_eq!(events[0].trigger_id(), "literal");
         assert_eq!(events[1].trigger_id(), "regex");
         let peer_events = observe_at(&mut peer, "alpha", now);
