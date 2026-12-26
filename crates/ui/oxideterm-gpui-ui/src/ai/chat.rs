@@ -163,24 +163,21 @@ pub fn ai_chat_input_chips(tokens: &ThemeTokens) -> Div {
 
 pub fn ai_chat_input_frame(tokens: &ThemeTokens, focused: bool) -> Div {
     // The frame owns the only input surface; editor and footer remain transparent.
+    // Use `radii.lg` so nested `radii.md` send/stop buttons remain concentric.
     div()
         .relative()
         .w_full()
         .min_w_0()
         .flex()
         .flex_col()
-        .rounded(px(tokens.radii.sm))
+        .rounded(px(tokens.radii.lg))
         .border_1()
         .border_color(if focused {
-            bg_alpha(tokens, tokens.ui.accent, AI_CHAT_INPUT_BORDER_ALPHA)
+            rgb(tokens.ui.accent)
         } else {
-            bg_alpha(tokens, tokens.ui.border, AI_CHAT_INPUT_BORDER_ALPHA)
+            crate::surface::control_border_color(tokens)
         })
-        .bg(bg_alpha(
-            tokens,
-            tokens.ui.bg_panel,
-            AI_CHAT_INPUT_PANEL_ALPHA,
-        ))
+        .bg(crate::surface::control_field_fill_color(tokens))
 }
 
 pub fn ai_chat_input_editor(tokens: &ThemeTokens, editor: impl IntoElement) -> Div {
@@ -373,7 +370,7 @@ pub fn ai_message_time(tokens: &ThemeTokens, label: impl Into<String>, user: boo
     div()
         .flex_none()
         .text_size(px(ai_text_2xs(tokens)))
-        .text_color(muted_text(tokens, AI_MUTED_TEXT_25_ALPHA))
+        .text_color(muted_text(tokens, AI_MUTED_TEXT_55_ALPHA))
         .when(user, |time| time.mr_auto())
         .when(!user, |time| time.ml_auto())
         .child(label.into())
@@ -398,7 +395,7 @@ pub fn ai_message_body(
     role: AiMessageRole,
     content: impl IntoElement,
 ) -> Div {
-    let body = div()
+    div()
         .w_full()
         .min_w_0()
         .mt(px(tokens.spacing.one))
@@ -414,12 +411,7 @@ pub fn ai_message_body(
                 .px(px(tokens.spacing.three))
                 .py(px(tokens.spacing.two))
         })
-        .child(content);
-    if role == AiMessageRole::User {
-        crate::surface::theme_card_surface_shadow(body, tokens)
-    } else {
-        body
-    }
+        .child(content)
 }
 
 pub fn ai_message_action(

@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Context, Entity, MouseButton, Render, Rgba, SharedString, StyledText, TextRun, Window,
-    div, font, prelude::*, px, rgb, rgba,
+    App, Context, Entity, MouseButton, Render, Rgba, SharedString, Window, div, prelude::*, px,
+    rgb, rgba, svg,
 };
 use oxideterm_gpui_ui::{
     button::{ButtonRadius, IconButtonOptions, icon_button_with_tooltip},
@@ -101,20 +101,23 @@ impl Render for AiChatHeaderView {
                 cx.stop_propagation();
             }),
         );
+        let title_is_none = title.is_none();
         let more_anchor = self.anchor.clone();
+        let hover_bg = oxideterm_gpui_ui::control_soft_hover_color(&tokens);
         div()
             .w_full()
             .min_w_0()
-            .min_h(px(36.0))
+            .h(px(30.0))
             .flex()
             .flex_none()
             .items_center()
             .justify_between()
-            .gap(px(8.0))
-            .px(px(12.0))
-            .py(px(6.0))
+            .gap(px(6.0))
+            .px(px(10.0))
             .border_b_1()
-            .border_color(rgba((border << 8) | 0x4d))
+            .border_color(rgba(
+                (border << 8) | oxideterm_gpui_ui::HAIRLINE_DIVIDER_ALPHA,
+            ))
             .bg(frame.background)
             .child(
                 div()
@@ -122,42 +125,34 @@ impl Render for AiChatHeaderView {
                     .min_w_0()
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(px(tokens.metrics.ui_text_2xs))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(rgb(tokens.ui.text_muted))
-                            .child(label(
-                                frame.i18n.t("ai.chat.header").to_uppercase(),
-                                frame.font.clone(),
-                                rgb(tokens.ui.text_muted),
-                            )),
-                    )
                     .when_some(title, |row, title| {
                         let title_anchor = self.anchor.clone();
-                        row.child(
-                            div()
-                                .flex_none()
-                                .text_color(rgba((border << 8) | 0x66))
-                                .child("·"),
-                        )
-                        .child(select_anchor_probe(
+                        row.child(select_anchor_probe(
                             SelectAnchorId::AiConversationList,
                             div()
-                                .flex_1()
+                                .max_w_full()
                                 .min_w_0()
+                                .h(px(22.0))
+                                .px(px(6.0))
+                                .rounded(px(tokens.radii.sm))
+                                .flex()
+                                .items_center()
+                                .gap(px(4.0))
                                 .cursor_pointer()
-                                .truncate()
-                                .text_size(px(11.0))
-                                .text_color(rgba((tokens.ui.text_muted << 8) | 0x99))
-                                .hover(|style| style.text_color(rgb(tokens.ui.text)))
-                                .child(label(
-                                    title,
-                                    frame.font.clone(),
-                                    rgba((tokens.ui.text_muted << 8) | 0x99),
-                                ))
+                                .text_size(px(tokens.metrics.ui_text_xs))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(rgb(tokens.ui.text_secondary))
+                                .hover(move |style| {
+                                    style.bg(hover_bg).text_color(rgb(tokens.ui.text))
+                                })
+                                .child(div().min_w_0().truncate().child(title))
+                                .child(
+                                    svg()
+                                        .path(LucideIcon::ChevronDown.path())
+                                        .size(px(11.0))
+                                        .flex_none()
+                                        .text_color(rgb(tokens.ui.text_muted)),
+                                )
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|this, _, window, cx| {
@@ -176,6 +171,16 @@ impl Render for AiChatHeaderView {
                                 ),
                             move |anchor, window, cx| title_anchor(anchor, window, cx),
                         ))
+                    })
+                    .when(title_is_none, |row| {
+                        row.child(
+                            div()
+                                .px(px(4.0))
+                                .text_size(px(tokens.metrics.ui_text_2xs))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(rgb(tokens.ui.text_muted))
+                                .child(frame.i18n.t("ai.chat.header")),
+                        )
                     }),
             )
             .child(
@@ -193,17 +198,4 @@ impl Render for AiChatHeaderView {
             )
             .into_any_element()
     }
-}
-
-fn label(text: String, family: SharedString, color: Rgba) -> StyledText {
-    let len = text.len();
-    StyledText::new(text).with_runs(vec![TextRun {
-        len,
-        font: font(family),
-        color: color.into(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-        letter_spacing: None,
-    }])
 }

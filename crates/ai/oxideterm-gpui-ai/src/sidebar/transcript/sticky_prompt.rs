@@ -110,10 +110,18 @@ impl AiAssistantSidebarView {
             .gap(px(tokens.spacing.two))
             .child(
                 div()
+                    .flex_none()
+                    .w(px(2.0))
+                    .h(px(14.0))
+                    .rounded_full()
+                    .bg(rgba((tokens.ui.accent << 8) | 0x99)),
+            )
+            .child(
+                div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(13.0))
-                    .line_height(px(20.0))
+                    .text_size(px(tokens.metrics.ui_text_xs))
+                    .line_height(px(18.0))
                     .text_color(rgb(tokens.ui.text))
                     .line_clamp(3)
                     .child(preview),

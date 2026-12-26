@@ -466,6 +466,7 @@ impl AiAssistantSidebarView {
             .child(
                 div()
                     .size(px(48.0))
+                    .rounded(px(self.tokens.radii.lg))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -478,8 +479,8 @@ impl AiAssistantSidebarView {
             )
             .child(
                 div()
-                    .text_size(px(13.0))
-                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_size(px(self.tokens.metrics.ui_text_sm))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(self.tokens.ui.text))
                     .child(self.render_display_text_with_role(
                         SelectableTextRole::PlainDocument,
@@ -493,7 +494,7 @@ impl AiAssistantSidebarView {
             .child(
                 div()
                     .max_w(px(220.0))
-                    .text_size(px(self.tokens.metrics.ui_text_sm))
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
                     .text_color(rgb(self.tokens.ui.text_muted))
                     .line_height(px(18.0))
                     .child(self.render_display_text_with_role(
@@ -509,11 +510,11 @@ impl AiAssistantSidebarView {
                 div()
                     .mt(px(4.0))
                     .rounded(px(self.tokens.radii.md))
-                    .px(px(10.0))
+                    .px(px(12.0))
                     .py(px(6.0))
                     .bg(rgb(self.tokens.ui.accent))
-                    .text_color(rgb(self.tokens.ui.bg))
-                    .text_size(px(11.0))
+                    .text_color(rgb(self.tokens.ui.accent_text))
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .cursor_pointer()
                     .child(self.render_display_text_with_role(
@@ -521,7 +522,7 @@ impl AiAssistantSidebarView {
                         "ai-chat-disabled",
                         "open-settings",
                         self.i18n.t("ai.chat.open_settings"),
-                        self.tokens.ui.bg,
+                        self.tokens.ui.accent_text,
                         cx,
                     ))
                     .on_mouse_down(

@@ -521,24 +521,15 @@ impl AiAssistantSidebarView {
         ai_status_indicator(
             &self.tokens,
             label,
-            div()
-                .flex()
-                .items_center()
-                .gap(px(4.0))
-                .child(Self::render_lucide_icon(
-                    LucideIcon::Wrench,
-                    10.0,
-                    rgb(if enabled {
-                        self.tokens.ui.accent
-                    } else {
-                        self.tokens.ui.text_muted
-                    }),
-                ))
-                .child(Self::render_lucide_icon(
-                    LucideIcon::Settings,
-                    10.0,
-                    rgba((self.tokens.ui.text_muted << 8) | 0xb3),
-                )),
+            Self::render_lucide_icon(
+                LucideIcon::Wrench,
+                11.0,
+                rgb(if enabled {
+                    self.tokens.ui.accent
+                } else {
+                    self.tokens.ui.text_muted
+                }),
+            ),
             enabled,
         )
         .on_mouse_down(
@@ -663,6 +654,7 @@ impl AiAssistantSidebarView {
             .flex()
             .flex_none()
             .items_center()
+            .gap(px(2.0))
             .rounded(px(self.tokens.radii.md))
             .px(px(self.tokens.spacing.one))
             .py(px(self.tokens.spacing.one / 2.0))
@@ -686,6 +678,11 @@ impl AiAssistantSidebarView {
             })
             // The compact value stays English because it is a protocol level.
             .child(selected.display_name())
+            .child(Self::render_lucide_icon(
+                LucideIcon::ChevronDown,
+                10.0,
+                rgb(self.tokens.ui.text_muted),
+            ))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _event, _window, cx| {
