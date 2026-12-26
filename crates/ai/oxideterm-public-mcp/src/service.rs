@@ -1,6 +1,6 @@
 use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
+    collections::{BTreeMap, BTreeSet, HashMap},
+    sync::{Arc, LazyLock},
 };
 
 use base64::Engine;
@@ -380,7 +380,7 @@ struct QuickCommandsRunMetadata {
 
 #[derive(Debug, Clone, Serialize)]
 struct CatalogEntry {
-    name: String,
+    name: &'static str,
     tool_group: ToolGroup,
     additional_tool_groups: &'static [ToolGroup],
     requires_approval: bool,
@@ -411,9 +411,9 @@ impl PublicMcpService {
 
     fn visible_tools(&self, client: &ClientProjection) -> Vec<Tool> {
         tool_definitions()
-            .into_iter()
+            .iter()
             .filter(|definition| definition.is_visible_to(client))
-            .map(|definition| definition.tool)
+            .map(|definition| definition.tool.clone())
             .collect()
     }
 
@@ -835,10 +835,13 @@ impl ServerHandler for PublicMcpService {
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
-        tool_definitions()
-            .into_iter()
-            .find(|definition| definition.tool.name == name)
-            .map(|definition| definition.tool)
+        static BY_NAME: LazyLock<HashMap<&str, &Tool>> = LazyLock::new(|| {
+            tool_definitions()
+                .iter()
+                .map(|definition| (definition.tool.name.as_ref(), &definition.tool))
+                .collect()
+        });
+        BY_NAME.get(name).copied().cloned()
     }
 
     async fn on_custom_request(
@@ -897,7 +900,7 @@ impl PublicMcpService {
             }
             "mcp_catalog" => {
                 let tools = tool_definitions()
-                    .into_iter()
+                    .iter()
                     .filter(|definition| definition.is_visible_to(&client))
                     .map(|definition| CatalogEntry {
                         always_confirm_for: match definition.tool.name.as_ref() {
@@ -907,7 +910,7 @@ impl PublicMcpService {
                             }
                             _ => None,
                         },
-                        name: definition.tool.name.into_owned(),
+                        name: definition.tool.name.as_ref(),
                         tool_group: definition.group,
                         additional_tool_groups: definition.additional_groups,
                         requires_approval: definition.requires_approval
@@ -1779,7 +1782,13 @@ impl ToolDefinition {
     }
 }
 
-fn tool_definitions() -> Vec<ToolDefinition> {
+fn tool_definitions() -> &'static [ToolDefinition] {
+    // Only schemas and declarations are shared. Visibility and approval depend on the caller.
+    static DEFINITIONS: LazyLock<Vec<ToolDefinition>> = LazyLock::new(build_tool_definitions);
+    &DEFINITIONS
+}
+
+fn build_tool_definitions() -> Vec<ToolDefinition> {
     vec![
         define_tool::<EmptyArgs>(
             "mcp_overview",
@@ -2462,7 +2471,10 @@ fn define_tool<T: JsonSchema>(
 fn schema_object<T: JsonSchema>() -> JsonObject {
     let mut schema = serde_json::to_value(schema_for!(T))
         .ok()
-        .and_then(|value| value.as_object().cloned())
+        .and_then(|value| match value {
+            Value::Object(object) => Some(object),
+            _ => None,
+        })
         .unwrap_or_default();
 
     // MCP tool arguments cross the protocol as JSON objects, even when the schema uses oneOf.

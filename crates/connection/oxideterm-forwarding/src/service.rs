@@ -656,19 +656,11 @@ impl ForwardingRuntimeService {
             ));
     }
 
-    pub fn public_mcp_forward_is_persisted(&self, forward_id: &str) -> bool {
+    pub fn public_mcp_saved_owners(&self, ids: &HashSet<&str>) -> HashMap<String, String> {
         self.registry
-            .list_all_saved_forwards()
-            .iter()
-            .any(|forward| forward.id == forward_id)
-    }
-
-    pub fn public_mcp_forward_owner_connection_id(&self, forward_id: &str) -> Option<String> {
-        self.registry
-            .list_all_saved_forwards()
-            .into_iter()
-            .find(|forward| forward.id == forward_id)
-            .and_then(|forward| forward.owner_connection_id)
+            .saved_store()
+            .map(|store| store.saved_owners(ids))
+            .unwrap_or_default()
     }
 
     async fn finish_mcp_forward_mutation(

@@ -249,7 +249,7 @@ impl PublicMcpHost {
 }
 
 impl PublicMcpHost {
-    fn remove_connection_ref(
+    pub(super) fn remove_connection_ref(
         &mut self,
         client_ref: &ClientRef,
         connection_ref: &ConnectionRef,
@@ -1272,6 +1272,13 @@ pub fn connection_revision(
     store: &oxideterm_connections::ConnectionStore,
     key: &str,
 ) -> Option<String> {
+    connection_timestamp(store, key).map(|time| time.to_rfc3339_opts(SecondsFormat::Nanos, true))
+}
+
+pub(super) fn connection_timestamp(
+    store: &ConnectionStore,
+    key: &str,
+) -> Option<chrono::DateTime<chrono::Utc>> {
     let timestamp = if let Some(id) = key.strip_prefix(CONNECTION_KEY_SSH_PREFIX) {
         let connection = store.get(id)?;
         connection.profile_revision()
@@ -1296,7 +1303,7 @@ pub fn connection_revision(
     } else {
         return None;
     };
-    Some(timestamp.to_rfc3339_opts(SecondsFormat::Nanos, true))
+    Some(timestamp)
 }
 
 pub(super) fn ssh_connection_projection(

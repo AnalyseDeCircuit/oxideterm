@@ -6,15 +6,9 @@ impl PublicMcpHost {
         connection_ref: &ConnectionRef,
         store: &ConnectionStore,
     ) -> Option<String> {
-        self.sync_connection_refs(client_ref, store);
-        self.connection_ids
-            .get(connection_ref)
-            .filter(|(owner, _)| owner == client_ref)
-            .and_then(|(_, connection_key)| {
-                connection_key
-                    .strip_prefix(CONNECTION_KEY_SSH_PREFIX)
-                    .map(ToOwned::to_owned)
-            })
+        self.connection_key(client_ref, connection_ref, store)?
+            .strip_prefix(CONNECTION_KEY_SSH_PREFIX)
+            .map(str::to_owned)
     }
 
     pub fn connection_key(
@@ -23,48 +17,16 @@ impl PublicMcpHost {
         connection_ref: &ConnectionRef,
         store: &ConnectionStore,
     ) -> Option<String> {
-        self.sync_connection_refs(client_ref, store);
-        self.connection_ids
-            .get(connection_ref)
-            .filter(|(owner, _)| owner == client_ref)
-            .map(|(_, connection_key)| connection_key.clone())
-    }
-
-    fn sync_connection_refs(&mut self, client_ref: &ClientRef, store: &ConnectionStore) {
-        let mut valid_internal_keys = HashSet::new();
-        for info in store.connection_infos() {
-            valid_internal_keys.insert(format!("{CONNECTION_KEY_SSH_PREFIX}{}", info.id));
+        let (owner, key) = self.connection_ids.get(connection_ref)?;
+        if owner != client_ref {
+            return None;
         }
-        for profile in store.serial_profiles() {
-            valid_internal_keys.insert(format!("{CONNECTION_KEY_SERIAL_PREFIX}{}", profile.id));
+        let key = key.clone();
+        if connections::connection_timestamp(store, &key).is_none() {
+            self.remove_connection_ref(client_ref, connection_ref, &key);
+            return None;
         }
-        for profile in store.telnet_profiles() {
-            valid_internal_keys.insert(format!("{CONNECTION_KEY_TELNET_PREFIX}{}", profile.id));
-        }
-        for profile in store.mosh_profiles() {
-            valid_internal_keys.insert(format!("{CONNECTION_KEY_MOSH_PREFIX}{}", profile.id));
-        }
-        for profile in store.et_profiles() {
-            valid_internal_keys.insert(format!("{CONNECTION_KEY_ET_PREFIX}{}", profile.id));
-        }
-        for profile in store.remote_desktop_profiles() {
-            valid_internal_keys.insert(format!("{CONNECTION_KEY_DESKTOP_PREFIX}{}", profile.id));
-        }
-
-        // Keep stable refs for live profiles while dropping handles whose saved
-        // records were removed through the UI, import, sync, or another client.
-        let stale_refs = self
-            .connection_refs
-            .extract_if(|(owner, internal_key), _| {
-                owner == client_ref && !valid_internal_keys.contains(internal_key)
-            })
-            .map(|(_, connection_ref)| connection_ref)
-            .collect::<HashSet<_>>();
-        self.connection_ids
-            .retain(|connection_ref, _| !stale_refs.contains(connection_ref));
-        for internal_key in valid_internal_keys {
-            self.ensure_connection_ref(client_ref, internal_key);
-        }
+        Some(key)
     }
 
     pub fn ensure_connection_ref(
@@ -314,10 +276,21 @@ impl PublicMcpHost {
     }
 }
 
-// This snapshot fixes references before dispatch. A delayed read cannot change the
-// canonical directory after a profile edit or revive mappings after client revocation.
-struct ConnectionDirectorySnapshot {
-    refs: HashMap<String, ConnectionRef>,
+// Only the directory fields cross the worker boundary. Search-only fields never enter the reply.
+struct DirectoryRow {
+    entry: PublicConnectionDirectoryEntry,
+    search_fields: Vec<String>,
+}
+
+impl DirectoryRow {
+    fn matches(&self, query: &str) -> bool {
+        query.is_empty()
+            || std::iter::once(&self.entry.name)
+                .chain(&self.entry.group)
+                .chain(&self.entry.tags)
+                .chain(&self.search_fields)
+                .any(|value| value.to_lowercase().contains(query))
+    }
 }
 
 impl PublicMcpHost {
@@ -328,24 +301,18 @@ impl PublicMcpHost {
         discovery: &Arc<oxideterm_discovery::DiscoveryService>,
         request: DomainRequest,
     ) {
-        let snapshot_or_key = match &request.call {
+        enum Snapshot {
+            Browse(Vec<DirectoryRow>),
+            Describe(Result<serde_json::Value, &'static str>),
+        }
+        let snapshot = match &request.call {
             PublicToolCall::BrowseConnections(args) => {
                 if args.origin
                     == Some(oxideterm_public_mcp::calls::ConnectionDirectoryOrigin::Discovered)
                 {
-                    Ok(ConnectionDirectorySnapshot {
-                        refs: HashMap::new(),
-                    })
+                    Snapshot::Browse(Vec::new())
                 } else {
-                    self.sync_connection_refs(&request.client_ref, store);
-                    Ok(ConnectionDirectorySnapshot {
-                        refs: self
-                            .connection_refs
-                            .iter()
-                            .filter(|((client, _), _)| client == &request.client_ref)
-                            .map(|((_, key), reference)| (key.clone(), reference.clone()))
-                            .collect(),
-                    })
+                    Snapshot::Browse(self.directory_rows(&request.client_ref, store, args))
                 }
             }
             PublicToolCall::DescribeConnection(args) => {
@@ -355,11 +322,10 @@ impl PublicMcpHost {
                     request.finish(ToolEnvelope::failed("The connection handle is unavailable"));
                     return;
                 };
-                Err(key)
+                Snapshot::Describe(describe_connection(store, &args.connection_ref, &key))
             }
             _ => unreachable!(),
         };
-        let store = store.clone();
         let discovery = discovery.clone();
         let directory = match &request.call {
             PublicToolCall::BrowseConnections(args) if args.origin.is_some() => Some(
@@ -376,14 +342,20 @@ impl PublicMcpHost {
             if request.is_cancelled() {
                 return;
             }
-            let result = match (&request.call, snapshot_or_key) {
-                (PublicToolCall::BrowseConnections(args), Ok(snapshot)) => {
+            let result = match (&request.call, snapshot) {
+                (PublicToolCall::BrowseConnections(args), Snapshot::Browse(rows)) => {
                     use oxideterm_public_mcp::calls::ConnectionDirectoryOrigin;
-                    let saved = if args.origin == Some(ConnectionDirectoryOrigin::Discovered) {
-                        Vec::new()
-                    } else {
-                        snapshot.browse(&store, args)
-                    };
+                    let query = args
+                        .query
+                        .as_deref()
+                        .unwrap_or_default()
+                        .trim()
+                        .to_lowercase();
+                    let saved = rows
+                        .into_iter()
+                        .filter(|row| row.matches(&query))
+                        .map(|row| row.entry)
+                        .collect();
                     if let (Some(handles), Some(origin)) = (&directory, args.origin) {
                         let sources = if origin == ConnectionDirectoryOrigin::Saved {
                             Vec::new()
@@ -396,8 +368,8 @@ impl PublicMcpHost {
                         Ok(json!({ "connections": saved }))
                     }
                 }
-                (PublicToolCall::DescribeConnection(args), Err(key)) => {
-                    describe_connection(&store, &args.connection_ref, &key).map_err(str::to_owned)
+                (PublicToolCall::DescribeConnection(_), Snapshot::Describe(result)) => {
+                    result.map_err(str::to_owned)
                 }
                 _ => unreachable!(),
             };
@@ -415,171 +387,132 @@ impl PublicMcpHost {
             }
         });
     }
-}
 
-impl ConnectionDirectorySnapshot {
-    fn connection_directory_entry(&self, info: ConnectionInfo) -> PublicConnectionDirectoryEntry {
-        let internal_key = format!("{CONNECTION_KEY_SSH_PREFIX}{}", info.id);
-        let connection_ref = self.refs[&internal_key].clone();
-        PublicConnectionDirectoryEntry {
-            connection_ref,
-            name: info.name,
-            group: info.group,
-            connection_type: CONNECTION_TYPE_SSH,
-            tags: info.tags,
-            last_used_at: info.last_used_at,
-        }
-    }
-
-    fn profile_directory_entry(
-        &self,
-        internal_key: String,
-        name: String,
-        group: Option<String>,
-        connection_type: &'static str,
-        last_used_at: Option<String>,
-    ) -> PublicConnectionDirectoryEntry {
-        let connection_ref = self.refs[&internal_key].clone();
-        PublicConnectionDirectoryEntry {
-            connection_ref,
-            name,
-            group,
-            connection_type,
-            tags: Vec::new(),
-            last_used_at,
-        }
-    }
-
-    fn browse(
-        &self,
+    fn directory_rows(
+        &mut self,
+        client: &ClientRef,
         store: &ConnectionStore,
         args: &oxideterm_public_mcp::calls::BrowseConnectionsArgs,
-    ) -> Vec<PublicConnectionDirectoryEntry> {
-        let query = args
-            .query
-            .as_deref()
-            .unwrap_or_default()
-            .trim()
-            .to_lowercase();
-        let requested_types = args
+    ) -> Vec<DirectoryRow> {
+        let types = args
             .connection_types
             .iter()
-            .map(|connection_type| connection_type.to_ascii_lowercase())
+            .map(|ty| ty.to_ascii_lowercase())
             .collect::<HashSet<_>>();
-        let includes = |connection_type: &str| {
-            requested_types.is_empty() || requested_types.contains(connection_type)
+        let searching = args.query.as_deref().is_some_and(|q| !q.trim().is_empty());
+        let mut live = HashSet::new();
+        let mut rows = Vec::new();
+        // Fix references before dispatch; a delayed worker must not revive revoked handles.
+        let mut add = |prefix: &str,
+                       id: &str,
+                       connection_type: &'static str,
+                       name: &str,
+                       group: &Option<String>,
+                       tags: &[String],
+                       last_used: Option<chrono::DateTime<chrono::Utc>>,
+                       fields: &dyn Fn() -> Vec<String>| {
+            let key = format!("{prefix}{id}");
+            if types.is_empty() || types.contains(connection_type) {
+                rows.push(DirectoryRow {
+                    entry: PublicConnectionDirectoryEntry {
+                        connection_ref: self.ensure_connection_ref(client, key.clone()),
+                        name: name.to_owned(),
+                        group: group.clone(),
+                        connection_type,
+                        tags: tags.to_vec(),
+                        last_used_at: last_used.map(|time| time.to_rfc3339()),
+                    },
+                    search_fields: if searching { fields() } else { Vec::new() },
+                });
+            }
+            live.insert(key);
         };
-        let mut connections = Vec::new();
-        if includes(CONNECTION_TYPE_SSH) {
-            for connection in store
-                .connection_infos()
-                .into_iter()
-                .filter(|connection| connection_directory_matches_query(connection, &query))
-            {
-                connections.push(self.connection_directory_entry(connection));
-            }
+        for p in store.connections() {
+            add(
+                CONNECTION_KEY_SSH_PREFIX,
+                &p.id,
+                CONNECTION_TYPE_SSH,
+                &p.name,
+                &p.group,
+                &p.tags,
+                p.last_used_at,
+                &|| vec![p.host.clone(), p.username.clone()],
+            );
         }
-        if includes(CONNECTION_TYPE_SERIAL) {
-            for profile in store.serial_profiles().to_vec() {
-                if public_profile_matches_query(
-                    &profile.name,
-                    profile.group.as_deref(),
-                    &[&profile.port_path, &profile.baud_rate.to_string()],
-                    &query,
-                ) {
-                    connections.push(self.profile_directory_entry(
-                        format!("{CONNECTION_KEY_SERIAL_PREFIX}{}", profile.id),
-                        profile.name,
-                        profile.group,
-                        CONNECTION_TYPE_SERIAL,
-                        profile.last_used_at.map(|time| time.to_rfc3339()),
-                    ));
-                }
-            }
+        for p in store.serial_profiles() {
+            add(
+                CONNECTION_KEY_SERIAL_PREFIX,
+                &p.id,
+                CONNECTION_TYPE_SERIAL,
+                &p.name,
+                &p.group,
+                &[],
+                p.last_used_at,
+                &|| vec![p.port_path.clone(), p.baud_rate.to_string()],
+            );
         }
-        if includes(CONNECTION_TYPE_TELNET) {
-            for profile in store.telnet_profiles().to_vec() {
-                if public_profile_matches_query(
-                    &profile.name,
-                    profile.group.as_deref(),
-                    &[&profile.host, &profile.port.to_string()],
-                    &query,
-                ) {
-                    connections.push(self.profile_directory_entry(
-                        format!("{CONNECTION_KEY_TELNET_PREFIX}{}", profile.id),
-                        profile.name,
-                        profile.group,
-                        CONNECTION_TYPE_TELNET,
-                        profile.last_used_at.map(|time| time.to_rfc3339()),
-                    ));
-                }
-            }
+        for p in store.telnet_profiles() {
+            add(
+                CONNECTION_KEY_TELNET_PREFIX,
+                &p.id,
+                CONNECTION_TYPE_TELNET,
+                &p.name,
+                &p.group,
+                &[],
+                p.last_used_at,
+                &|| vec![p.host.clone(), p.port.to_string()],
+            );
         }
-        if includes(CONNECTION_TYPE_MOSH) {
-            for profile in store.mosh_profiles().to_vec() {
-                if public_profile_matches_query(
-                    &profile.name,
-                    profile.group.as_deref(),
-                    &[
-                        &profile.host,
-                        &profile.username,
-                        &profile.ssh_port.to_string(),
-                    ],
-                    &query,
-                ) {
-                    connections.push(self.profile_directory_entry(
-                        format!("{CONNECTION_KEY_MOSH_PREFIX}{}", profile.id),
-                        profile.name,
-                        profile.group,
-                        CONNECTION_TYPE_MOSH,
-                        profile.last_used_at.map(|time| time.to_rfc3339()),
-                    ));
-                }
-            }
+        for p in store.mosh_profiles() {
+            add(
+                CONNECTION_KEY_MOSH_PREFIX,
+                &p.id,
+                CONNECTION_TYPE_MOSH,
+                &p.name,
+                &p.group,
+                &[],
+                p.last_used_at,
+                &|| vec![p.host.clone(), p.username.clone(), p.ssh_port.to_string()],
+            );
         }
-        if includes(CONNECTION_TYPE_ET) {
-            for profile in store.et_profiles() {
-                if public_profile_matches_query(
-                    &profile.name,
-                    profile.group.as_deref(),
-                    &[
-                        &profile.host,
-                        &profile.username,
-                        &profile.ssh_port.to_string(),
-                        &profile.et_port.to_string(),
-                    ],
-                    &query,
-                ) {
-                    connections.push(self.profile_directory_entry(
-                        format!("{CONNECTION_KEY_ET_PREFIX}{}", profile.id),
-                        profile.name.clone(),
-                        profile.group.clone(),
-                        CONNECTION_TYPE_ET,
-                        profile.last_used_at.map(|time| time.to_rfc3339()),
-                    ));
-                }
-            }
+        for p in store.et_profiles() {
+            add(
+                CONNECTION_KEY_ET_PREFIX,
+                &p.id,
+                CONNECTION_TYPE_ET,
+                &p.name,
+                &p.group,
+                &[],
+                p.last_used_at,
+                &|| {
+                    vec![
+                        p.host.clone(),
+                        p.username.clone(),
+                        p.ssh_port.to_string(),
+                        p.et_port.to_string(),
+                    ]
+                },
+            );
         }
-        for profile in store.remote_desktop_profiles().to_vec() {
-            let connection_type = profile.protocol.provider_id();
-            if includes(connection_type)
-                && public_profile_matches_query(
-                    &profile.name,
-                    profile.group.as_deref(),
-                    &[&profile.host, &profile.port.to_string()],
-                    &query,
-                )
-            {
-                connections.push(self.profile_directory_entry(
-                    format!("{CONNECTION_KEY_DESKTOP_PREFIX}{}", profile.id),
-                    profile.name,
-                    profile.group,
-                    connection_type,
-                    profile.last_used_at.map(|time| time.to_rfc3339()),
-                ));
-            }
+        for p in store.remote_desktop_profiles() {
+            add(
+                CONNECTION_KEY_DESKTOP_PREFIX,
+                &p.id,
+                p.protocol.provider_id(),
+                &p.name,
+                &p.group,
+                &[],
+                p.last_used_at,
+                &|| vec![p.host.clone(), p.port.to_string()],
+            );
         }
-        connections
+        for (_, reference) in self
+            .connection_refs
+            .extract_if(|(owner, key), _| owner == client && !live.contains(key))
+        {
+            self.connection_ids.remove(&reference);
+        }
+        rows
     }
 }
 

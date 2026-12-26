@@ -64,7 +64,7 @@ use std::{
 };
 
 use base64::Engine;
-use oxideterm_connections::{ConnectionInfo, ConnectionStore};
+use oxideterm_connections::ConnectionStore;
 use oxideterm_plugin_registry as plugin_host;
 use oxideterm_public_mcp::{
     AddonRef, ApprovalRef, ApprovalStatus, ArtifactRef, AuditQuery, ClientApprovalMode,

@@ -90,15 +90,19 @@ impl PublicMcpBackground {
                 &rules,
             );
             let handles = self.runtime_handles.lock();
+            let refs = handles
+                .forwards
+                .iter()
+                .filter(|(_, record)| {
+                    record.client_ref == request.client_ref && record.node_id == node_id
+                })
+                .map(|(id, record)| (record.forward_id.as_str(), (id, record)))
+                .collect::<HashMap<_, _>>();
             for rule in rules
                 .iter()
                 .filter(|rule| include_stopped || rule.status != ForwardStatus::Stopped)
             {
-                let Some((forward_ref, record)) = handles.forwards.iter().find(|(_, record)| {
-                    record.client_ref == request.client_ref
-                        && record.node_id == node_id
-                        && record.forward_id == rule.id
-                }) else {
+                let Some(&(forward_ref, record)) = refs.get(rule.id.as_str()) else {
                     continue;
                 };
                 forwards.push(public_forward_projection(forward_ref.clone(), record, rule));
@@ -753,39 +757,53 @@ fn sync_forward_refs(
         .iter()
         .map(|rule| rule.id.as_str())
         .collect::<HashSet<_>>();
+    let mut missing = live_ids.clone();
+    {
+        let locked = handles.lock();
+        for record in locked.forwards.values() {
+            if record.client_ref == *client_ref && record.node_id == *node_id {
+                missing.remove(record.forward_id.as_str());
+            }
+        }
+    }
+    let mut owners = if missing.is_empty() {
+        HashMap::new()
+    } else {
+        service.public_mcp_saved_owners(&missing)
+    };
     let mut handles = handles.lock();
+    let mut client_count = 0;
     handles.forwards.retain(|_, record| {
-        record.client_ref != *client_ref
-            || record.node_id != *node_id
-            || live_ids.contains(record.forward_id.as_str())
+        if record.client_ref == *client_ref {
+            if record.node_id == *node_id {
+                if !live_ids.contains(record.forward_id.as_str()) {
+                    return false;
+                }
+                missing.remove(record.forward_id.as_str());
+            }
+            client_count += 1;
+        }
+        true
     });
     for rule in rules {
-        let exists = handles.forwards.values().any(|record| {
-            record.client_ref == *client_ref
-                && record.node_id == *node_id
-                && record.forward_id == rule.id
-        });
-        if !exists {
-            let client_count = handles
-                .forwards
-                .values()
-                .filter(|record| record.client_ref == *client_ref)
-                .count();
+        if missing.remove(rule.id.as_str()) {
             if handles.forwards.len() >= PUBLIC_MCP_FORWARD_CAPACITY
                 || client_count >= PUBLIC_MCP_FORWARD_CAPACITY_PER_CLIENT
             {
                 break;
             }
+            client_count += 1;
+            let owner_connection_id = owners.remove(&rule.id);
             handles.forwards.insert(
                 ForwardRef::new(),
                 PublicMcpForwardRecord {
                     client_ref: client_ref.clone(),
                     node_ref: node_ref.clone(),
                     node_id: node_id.clone(),
-                    owner_connection_id: service.public_mcp_forward_owner_connection_id(&rule.id),
+                    persisted: owner_connection_id.is_some(),
+                    owner_connection_id,
                     forward_id: rule.id.clone(),
                     created_by_client: false,
-                    persisted: service.public_mcp_forward_is_persisted(&rule.id),
                 },
             );
         }

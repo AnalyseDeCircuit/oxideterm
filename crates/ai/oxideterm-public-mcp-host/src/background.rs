@@ -1079,35 +1079,6 @@ pub(crate) fn node_lease_for_client(
         })
 }
 
-pub(crate) fn connection_directory_matches_query(connection: &ConnectionInfo, query: &str) -> bool {
-    query.is_empty()
-        || connection.name.to_lowercase().contains(query)
-        || connection.host.to_lowercase().contains(query)
-        || connection.username.to_lowercase().contains(query)
-        || connection
-            .group
-            .as_deref()
-            .is_some_and(|group| group.to_lowercase().contains(query))
-        || connection
-            .tags
-            .iter()
-            .any(|tag| tag.to_lowercase().contains(query))
-}
-
-pub(crate) fn public_profile_matches_query(
-    name: &str,
-    group: Option<&str>,
-    searchable_fields: &[&str],
-    query: &str,
-) -> bool {
-    query.is_empty()
-        || name.to_lowercase().contains(query)
-        || group.is_some_and(|group| group.to_lowercase().contains(query))
-        || searchable_fields
-            .iter()
-            .any(|value| value.to_lowercase().contains(query))
-}
-
 pub(crate) fn command_for_working_directory(
     command: &Zeroizing<String>,
     working_directory: Option<&str>,

@@ -110,7 +110,7 @@ fn discovery_directory_pages_saved_and_live_assets_without_retargeting_old_handl
         let (dir, mut host, backend, client, mut receiver) =
             dispatch_fixture(&[ToolGroup::ConnectionDirectory, ToolGroup::ConnectionRead]);
         let mut store = ConnectionStore::load(dir.path().join("connections.json")).unwrap();
-        store
+        let saved = store
             .upsert_serial_profile(oxideterm_connections::SaveSerialProfileRequest {
                 name: "Alpha".into(),
                 port_path: "/dev/serial-fixture".into(),
@@ -136,6 +136,21 @@ fn discovery_directory_pages_saved_and_live_assets_without_retargeting_old_handl
         let saved_ref: ConnectionRef =
             serde_json::from_value(first["connections"][0]["connection_ref"].clone()).unwrap();
         let cursor: DirectoryCursor = serde_json::from_value(first["next_cursor"].clone()).unwrap();
+        let (req, result) = queued_request(
+            &host,
+            &mut receiver,
+            &client,
+            PublicToolCall::BrowseConnections(BrowseConnectionsArgs {
+                query: Some(" SERIAL-FIXTURE ".into()),
+                connection_types: vec!["SERIAL".into()],
+                ..Default::default()
+            }),
+        )
+        .await;
+        host.read_connection_directory(&backend, &store, &service, req);
+        let matches = result.await.unwrap().data.unwrap();
+        assert_eq!(matches["connections"], first["connections"]);
+        assert!(!matches.to_string().contains("/dev/serial-fixture"));
         let (req, result) = queued_request(
             &host,
             &mut receiver,
@@ -285,6 +300,8 @@ fn discovery_directory_pages_saved_and_live_assets_without_retargeting_old_handl
             description["connection"]["port_path"],
             "/dev/serial-fixture"
         );
+        assert!(store.delete_serial_profile(&saved.id).unwrap());
+        assert_eq!(host.connection_key(&client, &saved_ref, &store), None);
     });
 }
 

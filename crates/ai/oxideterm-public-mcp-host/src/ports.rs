@@ -6,8 +6,10 @@ use oxideterm_ssh::NodeId;
 #[async_trait::async_trait]
 pub trait PublicMcpForwardPort: Send + Sync {
     fn public_mcp_rules_for_node(&self, node_id: &NodeId) -> Vec<ForwardRule>;
-    fn public_mcp_forward_is_persisted(&self, forward_id: &str) -> bool;
-    fn public_mcp_forward_owner_connection_id(&self, forward_id: &str) -> Option<String>;
+    fn public_mcp_saved_owners(
+        &self,
+        ids: &std::collections::HashSet<&str>,
+    ) -> std::collections::HashMap<String, String>;
     async fn public_mcp_open_forward(
         &self,
         node_id: &NodeId,
@@ -78,11 +80,11 @@ impl PublicMcpForwardPort for ForwardingRuntimeService {
     fn public_mcp_rules_for_node(&self, node_id: &NodeId) -> Vec<ForwardRule> {
         ForwardingRuntimeService::public_mcp_rules_for_node(self, node_id)
     }
-    fn public_mcp_forward_is_persisted(&self, forward_id: &str) -> bool {
-        ForwardingRuntimeService::public_mcp_forward_is_persisted(self, forward_id)
-    }
-    fn public_mcp_forward_owner_connection_id(&self, forward_id: &str) -> Option<String> {
-        ForwardingRuntimeService::public_mcp_forward_owner_connection_id(self, forward_id)
+    fn public_mcp_saved_owners(
+        &self,
+        ids: &std::collections::HashSet<&str>,
+    ) -> std::collections::HashMap<String, String> {
+        ForwardingRuntimeService::public_mcp_saved_owners(self, ids)
     }
     async fn public_mcp_open_forward(
         &self,

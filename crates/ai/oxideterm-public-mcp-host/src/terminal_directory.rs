@@ -119,11 +119,22 @@ impl PublicMcpHost {
             }
             records = self.terminals.lock();
         }
-        let owned: HashMap<_, _> = records
-            .iter()
-            .filter(|(_, r)| &r.client_ref == client && r.borrowed_backend.is_none())
-            .map(|(id, r)| (r.session_id, id.clone()))
-            .collect();
+        let mut owned = HashMap::new();
+        let mut borrowed = HashMap::new();
+        let mut total_borrowed = 0;
+        let mut client_borrowed = 0;
+        // The records keep weak pointers alive for this lookup, even if a backend is replaced.
+        for (id, record) in records.iter() {
+            if let Some(backend) = &record.borrowed_backend {
+                total_borrowed += 1;
+                if &record.client_ref == client {
+                    client_borrowed += 1;
+                    borrowed.insert((record.session_id, backend.as_ptr()), id.clone());
+                }
+            } else if &record.client_ref == client {
+                owned.insert(record.session_id, id.clone());
+            }
+        }
         let rows: Vec<_> = rows
             .into_iter()
             .filter(|r| match &r.creator {
@@ -159,33 +170,12 @@ impl PublicMcpHost {
         let end = start.saturating_add(limit).min(rows.len());
         // Reject a full page atomically so no unreachable handles consume the remaining quota.
         let page_rows = &rows[start..end];
+        let backend_key = |row: &VisibleTerminal| (row.session_id, Arc::as_ptr(&row.session));
         let new_refs = page_rows
             .iter()
-            .filter(|row| {
-                row.creator.is_none()
-                    && !records.values().any(|r| {
-                        &r.client_ref == client
-                            && r.session_id == row.session_id
-                            && r.borrowed_backend
-                                .as_ref()
-                                .is_some_and(|w| w.ptr_eq(&Arc::downgrade(&row.session)))
-                    })
-            })
+            .filter(|row| row.creator.is_none() && !borrowed.contains_key(&backend_key(row)))
             .count();
-        if new_refs > 0
-            && (records
-                .values()
-                .filter(|r| r.borrowed_backend.is_some())
-                .count()
-                + new_refs
-                > 4096
-                || records
-                    .values()
-                    .filter(|r| &r.client_ref == client && r.borrowed_backend.is_some())
-                    .count()
-                    + new_refs
-                    > 512)
-        {
+        if new_refs > 0 && (total_borrowed + new_refs > 4096 || client_borrowed + new_refs > 512) {
             return Err("Release borrowed terminal references before browsing more panes");
         }
         let mut page = Vec::with_capacity(page_rows.len());
@@ -193,19 +183,11 @@ impl PublicMcpHost {
             let (id, origin) = if row.creator.is_some() {
                 (owned[&row.session_id].clone(), "client")
             } else {
-                let weak = Arc::downgrade(&row.session);
-                let existing = records
-                    .iter()
-                    .find(|(_, r)| {
-                        &r.client_ref == client
-                            && r.session_id == row.session_id
-                            && r.borrowed_backend.as_ref().is_some_and(|w| w.ptr_eq(&weak))
-                    })
-                    .map(|(id, _)| id.clone());
-                let id = if let Some(id) = existing {
-                    id
+                let id = if let Some(id) = borrowed.get(&backend_key(row)) {
+                    id.clone()
                 } else {
                     let id = TerminalRef::new();
+                    borrowed.insert(backend_key(row), id.clone());
                     records.insert(
                         id.clone(),
                         PublicMcpTerminalRecord {
@@ -215,7 +197,7 @@ impl PublicMcpHost {
                             title: row.title.clone(),
                             transport: row.transport,
                             node_ref: None,
-                            borrowed_backend: Some(weak),
+                            borrowed_backend: Some(Arc::downgrade(&row.session)),
                             discovered: false,
                             input_state: None,
                         },
