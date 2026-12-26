@@ -44,29 +44,34 @@ impl ImageInfo {
             ImageFormat::Jpeg => {
                 let mut decoder = jpeg_decoder::Decoder::new(Cursor::new(bytes));
                 decoder.read_info()?;
+                let info = decoder
+                    .info()
+                    .ok_or_else(|| anyhow::anyhow!("missing JPEG metadata"))?;
                 if !matches!(
-                    decoder.info().unwrap().pixel_format,
+                    info.pixel_format,
                     jpeg_decoder::PixelFormat::L8 | jpeg_decoder::PixelFormat::RGB24
-                ) || decoder.info().unwrap().coding_process
-                    == jpeg_decoder::CodingProcess::Lossless
+                ) || info.coding_process == jpeg_decoder::CodingProcess::Lossless
                 {
                     return Ok(None);
                 }
             }
             _ => {}
         }
-        let mut decoder =
-            image::ImageReader::with_format(Cursor::new(bytes), format).into_decoder()?;
-        let mut size = decoder.dimensions();
         // The existing animated WebP path uses the codec canvas as-is; EXIF is
         // applied only to static images (including declared WebP Image sources).
-        let orientation = if format == ImageFormat::WebP
-            && declared.is_none()
-            && image::codecs::webp::WebPDecoder::new(Cursor::new(bytes))?.has_animation()
-        {
-            Orientation::NoTransforms
+        let (mut size, orientation) = if format == ImageFormat::WebP {
+            let mut decoder = image::codecs::webp::WebPDecoder::new(Cursor::new(bytes))?;
+            decoder.set_limits(image::Limits::default())?;
+            let orientation = if declared.is_none() && decoder.has_animation() {
+                Orientation::NoTransforms
+            } else {
+                decoder.orientation()?
+            };
+            (decoder.dimensions(), orientation)
         } else {
-            decoder.orientation()?
+            let mut decoder =
+                image::ImageReader::with_format(Cursor::new(bytes), format).into_decoder()?;
+            (decoder.dimensions(), decoder.orientation()?)
         };
         if swaps_axes(orientation) {
             size = (size.1, size.0);
@@ -134,11 +139,19 @@ impl ImageInfo {
         let pixels = match self.format {
             ImageFormat::Png => png_thumbnail(Cursor::new(bytes), source, target)?,
             ImageFormat::Jpeg => jpeg_thumbnail(Cursor::new(bytes), source, target)?,
-            ImageFormat::WebP => Some(resize_frame(
-                image::load_from_memory_with_format(bytes, ImageFormat::WebP)?.into_rgba8(),
-                target,
-                &mut fast_image_resize::Resizer::new(),
-            )?),
+            ImageFormat::WebP => {
+                // The caller admitted the original canvas, not an arbitrary replacement.
+                let mut decoder = image::codecs::webp::WebPDecoder::new(Cursor::new(bytes))?;
+                anyhow::ensure!(decoder.dimensions() == source, "WebP dimensions changed");
+                let mut limits = image::Limits::default();
+                limits.reserve(decoder.total_bytes())?;
+                decoder.set_limits(limits)?;
+                Some(resize_frame(
+                    DynamicImage::from_decoder(decoder)?.into_rgba8(),
+                    target,
+                    &mut fast_image_resize::Resizer::new(),
+                )?)
+            }
             _ => return Ok(None),
         };
         Ok(pixels.map(|pixels| {
@@ -200,6 +213,24 @@ mod tests {
             info.decode(&bytes, (7, 5)).unwrap().is_none(),
             "native resolution uses the unchanged decoder"
         );
+    }
+
+    #[test]
+    fn webp_thumbnail_rejects_replaced_canvas_before_resize() {
+        let encode = |width| {
+            let mut bytes = Vec::new();
+            let pixels = RgbaImage::from_pixel(width, 2, image::Rgba([20, 40, 60, 255]));
+            image::codecs::webp::WebPEncoder::new_lossless(&mut bytes)
+                .write_image(&pixels, width, 2, image::ExtendedColorType::Rgba8)
+                .unwrap();
+            bytes
+        };
+        let original = encode(4);
+        let info = ImageInfo::read(&original, None).unwrap().unwrap();
+        let pixels = info.decode(&original, (2, 1)).unwrap().unwrap();
+        assert_eq!(pixels.dimensions(), (2, 1));
+        assert_eq!(pixels.get_pixel(0, 0).0, [20, 40, 60, 255]);
+        assert!(info.decode(&encode(8), (2, 1)).is_err());
     }
 
     #[test]

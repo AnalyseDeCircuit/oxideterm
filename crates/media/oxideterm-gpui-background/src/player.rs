@@ -366,7 +366,7 @@ impl Player {
             && !window.is_minimized()
             && !cx.reduce_motion();
         self.clock.set_running(
-            self.active && self.current.is_some() && !self.ended,
+            self.active && self.current.is_some() && !self.ended && self.error.is_none(),
             Instant::now(),
         );
         // A shared window background and its previews can sync several times
@@ -391,7 +391,11 @@ impl Player {
         if self.error.is_some() || self.ended {
             return;
         }
-        if self.stream.is_none() {
+        if self.stream.is_none()
+            && self.decode.is_none()
+            && self.candidate.is_none()
+            && self.uploading.is_none()
+        {
             let device = self.native_device(window);
             let stream = if let Some(device) = device {
                 MediaStream::spawn_native(self.source.path.clone(), 1, device)
@@ -405,7 +409,18 @@ impl Player {
                 stream
             };
             match stream {
-                Ok(stream) => self.stream = Some(stream),
+                Ok(stream) => {
+                    // A replacement decoder starts at zero. The last texture may still
+                    // be displayed, but its clock must not make the worker replay old loops.
+                    self.clock = PlaybackClock::default();
+                    self.timer = None;
+                    self.presented_at = Duration::ZERO;
+                    self.sampled_sequence = 0;
+                    self.presentation = None;
+                    self.clock
+                        .set_running(self.active && self.current.is_some(), Instant::now());
+                    self.stream = Some(stream);
+                }
                 Err(error) => {
                     self.fail(error, cx);
                     return;
@@ -801,6 +816,7 @@ impl Player {
         self.decode = None;
         self.timer = None;
         self.candidate = None;
+        self.candidate_info = None;
         self.active = false;
         self.presentation = None;
         self.clock.set_running(false, Instant::now());

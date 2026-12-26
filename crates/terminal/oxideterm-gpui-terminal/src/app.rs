@@ -130,7 +130,6 @@ const ACTIVE_PROCESS_INFO_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 const EDITOR_INTEGRATION_HEARTBEAT_TIMEOUT: Duration = Duration::from_millis(2500);
 const EDITOR_CLIPBOARD_REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 const TERMINAL_SEARCH_DEBOUNCE: Duration = Duration::from_millis(24);
-const BACKGROUND_IMAGE_COMPLETION_POLL_INTERVAL: Duration = Duration::from_millis(32);
 const AUTOSUGGEST_OPEN_DELAY: Duration = Duration::from_millis(120);
 
 // Only automatic opening waits. Dropping the pane or changing the draft
@@ -765,7 +764,7 @@ pub struct TerminalPane {
     image_cache: ImageRenderCache,
     layout_cache: Rc<std::cell::RefCell<TerminalLayoutCache>>,
     background_image_cache: BackgroundImageRenderCache,
-    background_image_poll_active: bool,
+    background_image_completion: Option<gpui::Task<()>>,
     bounds: Option<Bounds<Pixels>>,
     viewport_scale_factor_bits: Option<u32>,
     last_pty_resize: Option<(usize, usize, u16, u16)>,
@@ -1817,7 +1816,7 @@ impl TerminalPane {
                 cache.set_byte_limit(preferences.render_policy.image_cache_bytes);
                 cache
             },
-            background_image_poll_active: false,
+            background_image_completion: None,
             bounds: None,
             viewport_scale_factor_bits: None,
             last_pty_resize: None,
@@ -1954,6 +1953,7 @@ impl TerminalPane {
         self.selection_highlight_cache = None;
         self.memory_stats_dirty = true;
         let mut images = self.image_cache.suspend();
+        self.background_image_completion = None;
         images.extend(self.background_image_cache.suspend());
         images
     }

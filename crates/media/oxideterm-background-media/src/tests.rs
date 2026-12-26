@@ -74,6 +74,11 @@ fn gallery_posters_share_decode_capacity_instead_of_failing_together() {
     RgbaImage::from_pixel(1600, 1000, image::Rgba([31, 62, 93, 255]))
         .save(&path)
         .unwrap();
+    let cancelled = std::sync::atomic::AtomicBool::new(true);
+    assert!(matches!(
+        decode_poster_cancellable(&path, output(0.0), &cancelled),
+        Err(MediaError::Cancelled)
+    ));
     let start = std::sync::Barrier::new(4);
     std::thread::scope(|scope| {
         let jobs: Vec<_> = (0..4)

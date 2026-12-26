@@ -4,6 +4,7 @@ use crate::{
 use image::{ImageDecoder, ImageFormat};
 use std::io::{BufRead, BufReader, Seek};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use zune_jpeg::{
     JpegDecoder,
     zune_core::{colorspace::ColorSpace, options::DecoderOptions},
@@ -227,15 +228,12 @@ static POSTER_DECODE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 pub fn is_animated_media(path: &Path) -> Result<bool, MediaError> {
     let reader = image::ImageReader::open(path)?.with_guessed_format()?;
     match reader.format() {
-        Some(image::ImageFormat::Gif) => Ok(crate::gif_metadata::inspect(
-            &mut std::io::BufReader::new(std::fs::File::open(path)?),
-        )?
-        .animated),
-        Some(image::ImageFormat::WebP) => Ok(image_webp::WebPDecoder::new(
-            std::io::BufReader::new(std::fs::File::open(path)?),
-        )?
-        .num_frames()
-            > 1),
+        Some(image::ImageFormat::Gif) => {
+            Ok(crate::gif_metadata::inspect(&mut reader.into_inner())?.animated)
+        }
+        Some(image::ImageFormat::WebP) => {
+            Ok(image_webp::WebPDecoder::new(reader.into_inner())?.num_frames() > 1)
+        }
         Some(_) => Ok(false),
         None => {
             if path
@@ -258,21 +256,38 @@ pub fn decode_poster(
     path: &Path,
     output: OutputParams,
 ) -> Result<(MediaInfo, MediaFrame), MediaError> {
+    decode_poster_cancellable(path, output, &AtomicBool::new(false))
+}
+
+/// A queued preview may lose its last owner while waiting for the decoder.
+pub fn decode_poster_cancellable(
+    path: &Path,
+    output: OutputParams,
+    cancelled: &AtomicBool,
+) -> Result<(MediaInfo, MediaFrame), MediaError> {
     let _decode = POSTER_DECODE_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
+    if cancelled.load(Ordering::Acquire) {
+        return Err(MediaError::Cancelled);
+    }
     let budget = MemoryBudget::default();
     if let Some((info, image, lease)) = sized_still(path, output, &budget)? {
+        if cancelled.load(Ordering::Acquire) {
+            return Err(MediaError::Cancelled);
+        }
         return finish_poster(info, image, lease, output, &budget, false);
     }
-    let cancelled = std::sync::atomic::AtomicBool::new(false);
     let (info, bgra, image) = {
-        let mut decoder = Decoder::open(path, &budget, &cancelled)?;
+        let mut decoder = Decoder::open(path, &budget, cancelled)?;
         let (image, _, _) = decoder
-            .next(&cancelled)?
+            .next(cancelled)?
             .ok_or_else(|| MediaError::Decode("media contains no frame".into()))?;
         (decoder.info.clone(), decoder.is_bgra(), image)
     };
+    if cancelled.load(Ordering::Acquire) {
+        return Err(MediaError::Cancelled);
+    }
     // Decoder working buffers are already released; account only for the
     // retained decoded frame while post-processing runs.
     let frame_lease = budget.reserve(pixels::pixel_bytes(image.width(), image.height())?)?;

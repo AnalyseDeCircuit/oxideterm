@@ -1,6 +1,14 @@
 use gpui::{ImageSource, RenderImage, Task};
-use oxideterm_background_media::{BackgroundFit, OutputParams, PlaybackLimits, decode_poster};
-use std::{path::PathBuf, sync::Arc};
+use oxideterm_background_media::{
+    BackgroundFit, OutputParams, PlaybackLimits, decode_poster_cancellable,
+};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 struct Poster {
     image: Option<Arc<RenderImage>>,
@@ -14,8 +22,10 @@ pub fn poster_source(path: PathBuf) -> ImageSource {
         let path = path.clone();
         let key = Arc::<std::path::Path>::from(path.clone());
         let poster = window.use_keyed_state(key, cx, |window, cx| {
+            let cancel = Arc::new(AtomicBool::new(false));
+            let cancelled = cancel.clone();
             let decode = cx.background_executor().spawn(async move {
-                decode_poster(
+                decode_poster_cancellable(
                     &path,
                     OutputParams {
                         width: 256,
@@ -24,6 +34,7 @@ pub fn poster_source(path: PathBuf) -> ImageSource {
                         blur: 0.0,
                         limits: PlaybackLimits::default(),
                     },
+                    &cancelled,
                 )
             });
             let task = cx.spawn(async move |poster, cx| {
@@ -50,7 +61,8 @@ pub fn poster_source(path: PathBuf) -> ImageSource {
                     cx.notify();
                 });
             });
-            let release = cx.on_release_in(window, |poster: &mut Poster, window, cx| {
+            let release = cx.on_release_in(window, move |poster: &mut Poster, window, cx| {
+                cancel.store(true, Ordering::Release);
                 if let Some(image) = poster.image.take() {
                     cx.drop_image(image, Some(window));
                 }

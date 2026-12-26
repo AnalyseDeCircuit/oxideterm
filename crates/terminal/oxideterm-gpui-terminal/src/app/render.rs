@@ -32,11 +32,10 @@ use oxideterm_terminal::{
 };
 
 use super::{
-    BACKGROUND_IMAGE_COMPLETION_POLL_INTERVAL, DropFallbackPrompt, ImageRenderCache,
-    ModemProgressState, SmoothScrollSnapshotCache, TerminalBleStatus,
-    TerminalCommandNavigationDirection, TerminalContextAction, TerminalContextMenu,
-    TerminalContextSubmenu, TerminalPane, TerminalPaneEvent, TmuxPromptKind, TmuxPromptState,
-    command_mark_ui_available, reconcile_snapshot_line_ids_from_sources,
+    DropFallbackPrompt, ImageRenderCache, ModemProgressState, SmoothScrollSnapshotCache,
+    TerminalBleStatus, TerminalCommandNavigationDirection, TerminalContextAction,
+    TerminalContextMenu, TerminalContextSubmenu, TerminalPane, TerminalPaneEvent, TmuxPromptKind,
+    TmuxPromptState, command_mark_ui_available, reconcile_snapshot_line_ids_from_sources,
 };
 use crate::background_cache::background_display_target;
 use crate::terminal_ui::*;
@@ -638,7 +637,17 @@ impl Render for TerminalPane {
                 cx,
             )
         });
-        self.ensure_background_image_completion_poll(cx);
+        if let Some(ready) = self.background_image_cache.take_completion() {
+            self.background_image_completion = Some(cx.spawn(async move |weak, cx| {
+                ready.await;
+                let _ = weak.update(cx, |pane, cx| {
+                    pane.background_image_completion = None;
+                    if pane.background_image_cache.drain_completed() && pane.is_presented() {
+                        cx.notify();
+                    }
+                });
+            }));
+        }
         let transparent_pane_base =
             terminal_pane_base_is_transparent(self.preferences.transparent_background);
         let background_scrim = (transparent_pane_base || background_layer.is_some()).then(|| {
@@ -2786,37 +2795,6 @@ fn serial_color_alpha(rgb_color: u32, alpha: u8) -> u32 {
 }
 
 impl TerminalPane {
-    fn ensure_background_image_completion_poll(&mut self, cx: &mut Context<Self>) {
-        if self.background_image_poll_active || !self.background_image_cache.has_pending() {
-            return;
-        }
-        self.background_image_poll_active = true;
-        cx.spawn(async move |weak, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(BACKGROUND_IMAGE_COMPLETION_POLL_INTERVAL)
-                    .await;
-                let Ok(pending) = weak.update(cx, |this, cx| {
-                    let changed = this.background_image_cache.drain_completed();
-                    let pending = this.background_image_cache.has_pending();
-                    if changed {
-                        cx.notify();
-                    }
-                    if !pending {
-                        this.background_image_poll_active = false;
-                    }
-                    pending
-                }) else {
-                    break;
-                };
-                if !pending {
-                    break;
-                }
-            }
-        })
-        .detach();
-    }
-
     pub(super) fn render_snapshot_for_smooth_scroll(
         &mut self,
     ) -> (TerminalSnapshot, gpui::Pixels, usize) {

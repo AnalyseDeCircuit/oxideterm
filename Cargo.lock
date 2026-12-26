@@ -7932,6 +7932,7 @@ version = "0.1.0"
 dependencies = [
  "ash",
  "chrono",
+ "futures",
  "gpui",
  "image",
  "log",

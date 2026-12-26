@@ -4,7 +4,7 @@ use crate::{
 use image::{AnimationDecoder, DynamicImage, ImageDecoder, ImageFormat};
 use std::{
     fs::File,
-    io::BufReader,
+    io::{BufReader, Seek},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -96,7 +96,10 @@ impl Decoder {
         };
         let (source, info, lease) = match format {
             ImageFormat::Gif => {
-                let info = gif_metadata::inspect(&mut BufReader::new(File::open(path)?))?;
+                // Keep inspection and decoding on one file even if the path is replaced.
+                let mut input = reader.into_inner();
+                let info = gif_metadata::inspect(&mut input)?;
+                input.rewind()?;
                 let bytes = pixel_bytes(info.width, info.height)?;
                 let lease = budget.reserve(
                     bytes
@@ -104,15 +107,17 @@ impl Decoder {
                         .and_then(|n| n.checked_add(65536))
                         .ok_or(MediaError::ResourceExhausted)?,
                 )?;
-                let mut decoder =
-                    image::codecs::gif::GifDecoder::new(BufReader::new(File::open(path)?))?;
+                let mut decoder = image::codecs::gif::GifDecoder::new(input)?;
+                if decoder.dimensions() != (info.width, info.height) {
+                    return Err(MediaError::Decode("GIF dimensions changed".into()));
+                }
                 let mut limits = image::Limits::default();
                 limits.max_alloc = Some((bytes * 4) as u64);
                 decoder.set_limits(limits)?;
                 (Source::Gif(decoder.into_frames()), info, lease)
             }
             ImageFormat::WebP => {
-                let mut decoder = image_webp::WebPDecoder::new(BufReader::new(File::open(path)?))?;
+                let mut decoder = image_webp::WebPDecoder::new(reader.into_inner())?;
                 let (width, height) = decoder.dimensions();
                 let bytes = pixel_bytes(width, height)?;
                 let animated = decoder.num_frames() > 1;
@@ -142,14 +147,17 @@ impl Decoder {
                 (Source::WebP { decoder, remaining }, info, lease)
             }
             _ => {
-                let (width, height) = image::ImageReader::open(path)?
-                    .with_guessed_format()?
-                    .into_dimensions()?;
+                let mut input = reader.into_inner();
+                let (width, height) =
+                    image::ImageReader::with_format(&mut input, format).into_dimensions()?;
+                input.rewind()?;
                 let bytes = pixel_bytes(width, height)?;
                 let lease =
                     budget.reserve(bytes.checked_mul(4).ok_or(MediaError::ResourceExhausted)?)?;
-                let mut reader = reader;
+                let mut reader = image::ImageReader::with_format(input, format);
                 let mut limits = image::Limits::default();
+                limits.max_image_width = Some(width);
+                limits.max_image_height = Some(height);
                 limits.max_alloc = Some((bytes * 4) as u64);
                 reader.limits(limits);
                 let info = MediaInfo {

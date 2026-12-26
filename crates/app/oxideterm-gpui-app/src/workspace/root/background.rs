@@ -397,31 +397,19 @@ impl window_shell::WorkspaceWindowBackgroundEntity {
             self.cache.render_background_image(&background, display)
         };
         self.drop_retired_images(Some(window), cx);
-        if self.cache.has_pending() {
-            self.schedule_decode_completion(cx);
+        if let Some(ready) = self.cache.take_completion() {
+            self.decode_completion_task = Some(cx.spawn(async move |window_background, cx| {
+                ready.await;
+                let _ = window_background.update(cx, |window_background, cx| {
+                    window_background.decode_completion_task = None;
+                    if window_background.cache.drain_completed() {
+                        window_background.drop_retired_images(None, cx);
+                        cx.notify();
+                    }
+                });
+            }));
         }
         oxideterm_gpui_background::background_layer(background, image, window, cx)
-    }
-
-    fn schedule_decode_completion(&mut self, cx: &mut Context<Self>) {
-        if self.decode_completion_task.is_some() {
-            return;
-        }
-        // Each shell owns its cache completion task, so releasing one native
-        // window cannot keep repaint work alive through the shared session.
-        self.decode_completion_task = Some(cx.spawn(async move |window_background, cx| {
-            Timer::after(Duration::from_millis(16)).await;
-            let _ = window_background.update(cx, |window_background, cx| {
-                window_background.decode_completion_task = None;
-                if window_background.cache.drain_completed() {
-                    window_background.drop_retired_images(None, cx);
-                    cx.notify();
-                }
-                if window_background.cache.has_pending() {
-                    window_background.schedule_decode_completion(cx);
-                }
-            });
-        }));
     }
 
     fn drop_retired_images(&mut self, mut window: Option<&mut Window>, cx: &mut Context<Self>) {

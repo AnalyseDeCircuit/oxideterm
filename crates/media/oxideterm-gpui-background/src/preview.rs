@@ -7,7 +7,7 @@ use gpui::{
     Context, Entity, Global, Render, RenderImage, Subscription, Task, WeakEntity, Window, WindowId,
     canvas, div, prelude::*,
 };
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc};
 
 /// Owns the same cache and playback path as a workspace background inside a preview.
 pub struct BackgroundPreview {
@@ -124,7 +124,7 @@ impl Mount {
             for retired in owner.cache.take_retired_images() {
                 cx.drop_image(retired, Some(window));
             }
-            owner.poll(cx);
+            owner.await_image(cx);
             image
         })
     }
@@ -152,23 +152,20 @@ impl PreviewPixels {
         }
     }
 
-    fn poll(&mut self, cx: &mut Context<Self>) {
-        if self.completion.is_some() || !self.cache.has_pending() {
+    fn await_image(&mut self, cx: &mut Context<Self>) {
+        let Some(ready) = self.cache.take_completion() else {
             return;
-        }
+        };
         self.completion = Some(cx.spawn(async move |preview, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(16))
-                .await;
+            ready.await;
             let _ = preview.update(cx, |preview, cx| {
                 preview.completion = None;
-                if preview.cache.drain_completed() || !preview.cache.has_pending() {
-                    for image in preview.cache.take_retired_images() {
-                        cx.drop_image(image, None);
-                    }
-                    cx.notify();
+                preview.cache.drain_completed();
+                for image in preview.cache.take_retired_images() {
+                    cx.drop_image(image, None);
                 }
-                preview.poll(cx);
+                // Another mount may have consumed the result before this task ran.
+                cx.notify();
             });
         }));
     }

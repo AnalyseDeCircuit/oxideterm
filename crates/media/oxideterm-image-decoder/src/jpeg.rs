@@ -12,7 +12,9 @@ pub(crate) fn thumbnail(
         decoder.set_max_decoding_buffer_size(limit.try_into().unwrap_or(usize::MAX));
     }
     decoder.read_info()?;
-    let info = decoder.info().expect("JPEG header was read");
+    let info = decoder
+        .info()
+        .ok_or_else(|| anyhow::anyhow!("missing JPEG metadata"))?;
     anyhow::ensure!(
         (u32::from(info.width), u32::from(info.height)) == source,
         "JPEG dimensions changed"
@@ -32,11 +34,11 @@ pub(crate) fn thumbnail(
     let image = match info.pixel_format {
         jpeg_decoder::PixelFormat::RGB24 => DynamicImage::ImageRgb8(
             image::RgbImage::from_raw(width as u32, height as u32, pixels)
-                .expect("JPEG dimensions match output"),
+                .ok_or_else(|| anyhow::anyhow!("invalid RGB JPEG buffer"))?,
         ),
         _ => DynamicImage::ImageLuma8(
             image::GrayImage::from_raw(width as u32, height as u32, pixels)
-                .expect("JPEG dimensions match output"),
+                .ok_or_else(|| anyhow::anyhow!("invalid grayscale JPEG buffer"))?,
         ),
     };
     Ok(Some(
