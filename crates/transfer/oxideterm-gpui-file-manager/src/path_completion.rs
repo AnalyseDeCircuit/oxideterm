@@ -1,12 +1,12 @@
 use gpui::ScrollHandle;
-use oxideterm_local_files::{PathCompletionCandidate, PathCompletionRequest};
+use oxideterm_local_files::{PathCompletionCandidate, PathCompletionIndex, PathCompletionRequest};
 
 #[derive(Default)]
 pub struct PathCompletionState {
     request: Option<PathCompletionRequest>,
     loaded_parent: Option<String>,
     loading_parent: Option<String>,
-    entries: Vec<PathCompletionCandidate>,
+    entries: PathCompletionIndex,
     suggestions: Vec<PathCompletionCandidate>,
     selected_index: Option<usize>,
     generation: u64,
@@ -32,7 +32,7 @@ impl PathCompletionState {
         self.generation = self.generation.wrapping_add(1);
         self.loading_parent = Some(parent_path.clone());
         self.loaded_parent = None;
-        self.entries.clear();
+        self.entries = PathCompletionIndex::default();
         Some((self.generation, parent_path))
     }
 
@@ -42,12 +42,23 @@ impl PathCompletionState {
         parent_path: &str,
         entries: Vec<PathCompletionCandidate>,
     ) -> bool {
+        self.apply_index(generation, parent_path, || {
+            PathCompletionIndex::new(entries)
+        })
+    }
+
+    pub(crate) fn apply_index(
+        &mut self,
+        generation: u64,
+        parent_path: &str,
+        index: impl FnOnce() -> PathCompletionIndex,
+    ) -> bool {
         if self.generation != generation || self.loading_parent.as_deref() != Some(parent_path) {
             return false;
         }
         self.loading_parent = None;
         self.loaded_parent = Some(parent_path.to_string());
-        self.entries = entries;
+        self.entries = index();
         if self
             .request
             .as_ref()
@@ -65,7 +76,7 @@ impl PathCompletionState {
         self.request = None;
         self.loaded_parent = None;
         self.loading_parent = None;
-        self.entries.clear();
+        self.entries = PathCompletionIndex::default();
         self.suggestions.clear();
         self.selected_index = None;
         self.scroll_handle = ScrollHandle::new();
@@ -123,7 +134,7 @@ impl PathCompletionState {
             self.suggestions.clear();
             return;
         };
-        self.suggestions = request.matching_candidates(&self.entries);
+        self.suggestions = self.entries.matching(request);
         self.scroll_handle = ScrollHandle::new();
         self.selected_index = self
             .selected_index

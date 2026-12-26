@@ -18,22 +18,96 @@ impl PathCompletionRequest {
         &self,
         entries: &[PathCompletionCandidate],
     ) -> Vec<PathCompletionCandidate> {
-        let prefix = self.prefix.to_lowercase();
-        let mut suggestions = entries
-            .iter()
-            .filter(|entry| entry.name.to_lowercase().starts_with(&prefix))
-            .cloned()
-            .collect::<Vec<_>>();
-        suggestions.sort_by(|left, right| {
+        PathCompletionIndex::new(entries.to_vec()).matching(self)
+    }
+}
+
+#[derive(Default)]
+pub struct PathCompletionIndex {
+    entries: Vec<(String, PathCompletionCandidate)>,
+    directory: Option<std::sync::Arc<crate::LocalDirectory>>,
+}
+
+impl PathCompletionIndex {
+    pub fn new(entries: Vec<PathCompletionCandidate>) -> Self {
+        let mut entries: Vec<_> = entries
+            .into_iter()
+            .map(|e| (e.name.to_lowercase(), e))
+            .collect();
+        entries.sort_by(|(a, left), (b, right)| {
             right
                 .is_directory
                 .cmp(&left.is_directory)
-                .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
+                .then_with(|| a.cmp(b))
         });
-        // Bound pathological directories without confusing viewport height with result count.
-        suggestions.truncate(PATH_COMPLETION_MAX_MATCHES);
-        suggestions
+        Self {
+            entries,
+            directory: None,
+        }
     }
+
+    pub fn from_directory(directory: std::sync::Arc<crate::LocalDirectory>) -> Self {
+        Self {
+            entries: Vec::new(),
+            directory: Some(directory),
+        }
+    }
+
+    pub fn matching(&self, request: &PathCompletionRequest) -> Vec<PathCompletionCandidate> {
+        let prefix = request.prefix.to_lowercase();
+        let compare = |name: &str| {
+            if name.starts_with(&prefix) {
+                std::cmp::Ordering::Equal
+            } else {
+                name.cmp(&prefix)
+            }
+        };
+        if let Some(dir) = &self.directory {
+            let order = &dir.name_order;
+            return matches_in_order(
+                order.indices.as_slice(),
+                |&i| dir.files[i].is_directory_like(),
+                |&i| compare(&order.names[i]),
+                |&i| {
+                    let entry = &dir.files[i];
+                    PathCompletionCandidate {
+                        name: entry.name.clone(),
+                        path: entry.path.clone(),
+                        is_directory: entry.is_directory_like(),
+                    }
+                },
+            );
+        }
+        matches_in_order(
+            &self.entries,
+            |(_, e)| e.is_directory,
+            |(name, _)| compare(name),
+            |(_, entry)| entry.clone(),
+        )
+    }
+}
+
+fn matches_in_order<T>(
+    rows: &[T],
+    is_dir: impl Fn(&T) -> bool,
+    compare: impl Fn(&T) -> std::cmp::Ordering,
+    candidate: impl Fn(&T) -> PathCompletionCandidate,
+) -> Vec<PathCompletionCandidate> {
+    let (directories, files) = rows.split_at(rows.partition_point(is_dir));
+    let mut matches = Vec::new();
+    for group in [directories, files] {
+        let start = group.partition_point(|row| compare(row).is_lt());
+        for row in &group[start..] {
+            if !compare(row).is_eq() {
+                break;
+            }
+            matches.push(candidate(row));
+            if matches.len() == PATH_COMPLETION_MAX_MATCHES {
+                return matches;
+            }
+        }
+    }
+    matches
 }
 
 pub fn local_path_completion_request(input: &str) -> Option<PathCompletionRequest> {

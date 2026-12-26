@@ -3,15 +3,25 @@ use oxideterm_audit::{AuditCategory, AuditEvidence, AuditOperation, AuditOutcome
 use oxideterm_local_files::{
     calculate_local_checksum, compress_local_files_audited, copy_dropped_local_files,
     create_local_file, create_local_folder, delete_local_entries, duplicate_local_files,
-    extract_local_archive_audited, home_path, list_local_files, load_local_bookmarks, local_drives,
+    extract_local_archive_audited, home_path, load_local_bookmarks, local_drives,
     local_file_audit_context, local_file_operation, local_file_properties,
-    local_inspection_preview, local_operation_unit_count, local_preview_metadata,
-    local_sidebar_locations, open_path_external, paste_local_files, read_local_preview,
-    read_local_preview_range, rename_local_entry, reveal_path_external, save_local_bookmarks,
-    unique_copy_path,
+    local_inspection_preview, local_preview_metadata, local_sidebar_locations, open_path_external,
+    paste_local_files, read_local_preview, read_local_preview_range, rename_local_entry,
+    reveal_path_external, save_local_bookmarks, unique_copy_path,
 };
 
 pub(crate) struct DesktopFileSystem;
+
+// Writes must run to completion; the read probe timeout cannot cancel a mutation.
+fn mutation<T: Send + 'static>(
+    cx: &App,
+    run: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> FileIo<Result<T, String>> {
+    let context = local_file_audit_context(AuditSource::User);
+    FileIo::Pending(Box::pin(cx.background_executor().spawn(async move {
+        oxideterm_audit::AuditContext::with_sync_request(context.as_ref(), run)
+    })))
+}
 
 impl FileSystemBridge for DesktopFileSystem {
     fn home(&self) -> String {
@@ -35,45 +45,80 @@ impl FileSystemBridge for DesktopFileSystem {
         FileIo::Ready(save_local_bookmarks(path, next))
     }
 
-    fn list(&self, path: &str, cx: &App) -> FileIo<Result<Vec<LocalFileEntry>, String>> {
+    fn list(
+        &self,
+        path: &str,
+        cx: &App,
+    ) -> FileIo<Result<oxideterm_local_files::LocalDirectory, String>> {
         let path = path.to_owned();
-        FileIo::probe(cx, move || list_local_files(&path))
+        FileIo::probe(cx, move || {
+            oxideterm_local_files::LocalDirectory::read(&path)
+        })
     }
 
-    fn mutate(&self, dir: &str, action: FileMutation) -> FileIo<Result<(), String>> {
-        FileIo::Ready(match action {
-            FileMutation::CreateFolder(n) => create_local_folder(dir, &n),
-            FileMutation::CreateFile(n) => create_local_file(dir, &n),
-            FileMutation::Rename { from, to } => rename_local_entry(dir, &from, &to),
-            FileMutation::Delete(names) => delete_local_entries(dir, &names).map_or(Ok(()), Err),
+    fn completion(
+        &self,
+        path: &str,
+        cx: &App,
+    ) -> FileIo<Result<Vec<oxideterm_local_files::PathCompletionCandidate>, String>> {
+        let path = path.to_owned();
+        FileIo::probe(cx, move || {
+            let mut entries = Vec::new();
+            for entry in std::fs::read_dir(path)? {
+                let entry = entry?;
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                entries.push(oxideterm_local_files::PathCompletionCandidate {
+                    name: entry.file_name().to_string_lossy().into_owned(),
+                    path: entry.path().to_string_lossy().into_owned(),
+                    is_directory: kind.is_dir(),
+                });
+            }
+            Ok(entries)
+        })
+    }
+
+    fn mutate(&self, dir: &str, action: FileMutation, cx: &App) -> FileIo<Result<(), String>> {
+        let dir = dir.to_owned();
+        mutation(cx, move || match action {
+            FileMutation::CreateFolder(n) => create_local_folder(&dir, &n),
+            FileMutation::CreateFile(n) => create_local_file(&dir, &n),
+            FileMutation::Rename { from, to } => rename_local_entry(&dir, &from, &to),
+            FileMutation::Delete(names) => delete_local_entries(&dir, &names).map_or(Ok(()), Err),
         })
     }
 
     fn resolve_drop(&self, paths: &[PathBuf]) -> Vec<String> {
         paths
             .iter()
-            .filter(|p| p.exists())
             .map(|p| p.to_string_lossy().into_owned())
             .collect()
     }
 
     fn batch_units(&self, paths: &[String]) -> usize {
-        paths
-            .iter()
-            .map(|p| local_operation_unit_count(Path::new(p)))
-            .sum()
+        paths.len()
     }
 
-    fn compress(&self, sources: &[String], destination: &Path) -> FileIo<Result<PathBuf, String>> {
-        FileIo::Ready((|| {
-            let archive = unique_copy_path(destination);
-            compress_local_files_audited(sources, &archive)?;
+    fn compress(
+        &self,
+        sources: Vec<String>,
+        destination: &Path,
+        cx: &App,
+    ) -> FileIo<Result<PathBuf, String>> {
+        let destination = destination.to_owned();
+        mutation(cx, move || {
+            let archive = unique_copy_path(&destination);
+            compress_local_files_audited(&sources, &archive)?;
             Ok(archive)
-        })())
+        })
     }
 
-    fn extract(&self, archive: &str, destination: &str) -> FileIo<Result<(), String>> {
-        FileIo::Ready(extract_local_archive_audited(archive, destination))
+    fn extract(&self, archive: &str, destination: &str, cx: &App) -> FileIo<Result<(), String>> {
+        let (archive, destination) = (archive.to_owned(), destination.to_owned());
+        mutation(cx, move || {
+            extract_local_archive_audited(&archive, &destination)
+        })
     }
 
     fn properties(&self, entry: &LocalFileEntry) -> LocalFileProperties {

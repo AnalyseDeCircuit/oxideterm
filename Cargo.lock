@@ -8737,6 +8737,7 @@ dependencies = [
 name = "oxideterm-local-files"
 version = "0.1.0"
 dependencies = [
+ "cap-primitives",
  "dirs 5.0.1",
  "md5 0.7.0",
  "oxideterm-atomic-file",

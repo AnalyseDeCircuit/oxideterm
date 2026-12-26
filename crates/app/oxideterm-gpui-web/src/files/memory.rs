@@ -50,7 +50,7 @@ impl MemoryFs {
             .parent()
             .and_then(Path::to_str)
             .ok_or("EINVAL")?;
-        fs.list(parent)?;
+        fs.require_directory(parent)?;
         if fs.entries.contains_key(path) {
             return Err("EEXIST".into());
         }
@@ -65,12 +65,15 @@ impl MemoryFs {
         if !fs.entries.contains_key(p) {
             return Err("ENOENT".into());
         }
-        if !recursive && fs.list(p).is_ok_and(|v| !v.is_empty()) {
+        if !recursive && fs.subtree(p).nth(1).is_some() {
             return Err("ENOTEMPTY".into());
         }
-        let before = fs.entries.len();
-        fs.entries.retain(|k, _| !Path::new(k).starts_with(p));
-        Ok((before - fs.entries.len()) as u64)
+        let paths: Vec<_> = fs.subtree(p).map(|(path, _)| path.clone()).collect();
+        let count = paths.len();
+        for path in paths {
+            fs.entries.remove(&path);
+        }
+        Ok(count as u64)
     }
     pub fn duplicate(&self, from: &str, to: &str, cut: bool) -> Result<(), String> {
         self.files.borrow_mut().duplicate(from, to, cut)
@@ -195,7 +198,11 @@ impl FileSystemBridge for MemoryFs {
                 })
         })())
     }
-    fn list(&self, p: &str, _: &App) -> FileIo<Result<Vec<LocalFileEntry>, String>> {
+    fn list(
+        &self,
+        p: &str,
+        _: &App,
+    ) -> FileIo<Result<oxideterm_local_files::LocalDirectory, String>> {
         FileIo::Ready(self.files.borrow().list(p).map(|rows| {
             rows.into_iter()
                 .map(|(path, e)| LocalFileEntry {
@@ -211,10 +218,31 @@ impl FileSystemBridge for MemoryFs {
                     readonly: false,
                     symlink_target: None,
                 })
+                .collect::<Vec<_>>()
+                .into()
+        }))
+    }
+    fn completion(
+        &self,
+        path: &str,
+        _: &App,
+    ) -> FileIo<Result<Vec<PathCompletionCandidate>, String>> {
+        FileIo::Ready(self.files.borrow().list(path).map(|rows| {
+            rows.into_iter()
+                .map(|(path, entry)| PathCompletionCandidate {
+                    name: name(path).into(),
+                    path: path.into(),
+                    is_directory: entry.data.is_none(),
+                })
                 .collect()
         }))
     }
-    fn mutate(&self, dir: &str, action: FileMutation) -> FileIo<Result<(), String>> {
+    fn mutate(
+        &self,
+        dir: &str,
+        action: FileMutation,
+        _cx: &gpui::App,
+    ) -> FileIo<Result<(), String>> {
         FileIo::Ready((|| match action {
             FileMutation::CreateFolder(n) => self.create(&child(dir, &n)?, true),
             FileMutation::CreateFile(n) => self.create(&child(dir, &n)?, false),
@@ -229,15 +257,25 @@ impl FileSystemBridge for MemoryFs {
     fn batch_units(&self, p: &[String]) -> usize {
         p.len()
     }
-    fn compress(&self, sources: &[String], destination: &Path) -> FileIo<Result<PathBuf, String>> {
+    fn compress(
+        &self,
+        sources: Vec<String>,
+        destination: &Path,
+        _cx: &gpui::App,
+    ) -> FileIo<Result<PathBuf, String>> {
         FileIo::Ready((|| {
-            self.files.borrow_mut().compress_zip(sources, destination)
+            self.files.borrow_mut().compress_zip(&sources, destination)
         })())
     }
     fn can_extract(&self, name: &str) -> bool {
         mime_type_for_extension(&local_file_extension(name)) == "application/zip"
     }
-    fn extract(&self, archive: &str, destination: &str) -> FileIo<Result<(), String>> {
+    fn extract(
+        &self,
+        archive: &str,
+        destination: &str,
+        _cx: &gpui::App,
+    ) -> FileIo<Result<(), String>> {
         FileIo::Ready((|| {
             self.files.borrow_mut().extract_zip(archive, destination)
         })())
@@ -365,6 +403,7 @@ impl FileSystemBridge for MemoryFs {
         cx: &mut App,
     ) -> BatchHandle {
         let files = self.files.clone();
+        let mut copies = CopyNames::default();
         let (dir, cut) = match k {
             FileBatch::BrowserDrop {
                 destination,
@@ -380,6 +419,7 @@ impl FileSystemBridge for MemoryFs {
                         let target = target?;
                         let mut reserved: std::collections::HashSet<_> =
                             payload.0.iter().map(|root| root.name()).collect();
+                        let total = payload.0.len();
                         for (index, root) in payload.0.into_iter().enumerate() {
                             let mut import = crate::browser_file::BrowserImport::open(root).await?;
                             while !import.complete() {
@@ -389,7 +429,7 @@ impl FileSystemBridge for MemoryFs {
                             let mut fs = files.borrow_mut();
                             let desired = Path::new(&destination).join(&name);
                             reserved.remove(&name);
-                            let to = unique_copy_path_with(&desired, |p| {
+                            let to = copies.available(desired, |p| {
                                 fs.entries.contains_key(p.to_str().unwrap())
                                     || reserved.contains(p.file_name().unwrap().to_str().unwrap())
                             });
@@ -400,6 +440,7 @@ impl FileSystemBridge for MemoryFs {
                                 import.take_tree(),
                             )?;
                             progress(LocalBatchProgress {
+                                total,
                                 current: index + 1,
                                 file_name: name,
                             });
@@ -419,13 +460,15 @@ impl FileSystemBridge for MemoryFs {
         let worker = cx.spawn(async move |cx| {
             let mut slice = web_time::Instant::now();
             for (index, path) in paths.iter().enumerate() {
-                if let Err(error) = files
-                    .borrow_mut()
-                    .copy_batch_entry(path, dir.as_deref(), cut)
+                if let Err(error) =
+                    files
+                        .borrow_mut()
+                        .copy_batch_entry(path, dir.as_deref(), cut, &mut copies)
                 {
                     return done(Err(error));
                 }
                 progress(LocalBatchProgress {
+                    total: paths.len(),
                     current: index + 1,
                     file_name: name(path).into(),
                 });

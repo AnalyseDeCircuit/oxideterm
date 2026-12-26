@@ -59,13 +59,31 @@ impl DemoFiles {
         }
         format!("/{}", parts.join("/"))
     }
-    pub fn list(&self, path: &str) -> Result<Vec<(&str, &Entry)>, String> {
+    pub(crate) fn require_directory(&self, path: &str) -> Result<(), String> {
         if !self.entries.get(path).is_some_and(|e| e.data.is_none()) {
             return Err("ENOTDIR".into());
         }
+        Ok(())
+    }
+
+    pub(crate) fn subtree(&self, path: &str) -> impl Iterator<Item = (&String, &Entry)> + '_ {
+        use std::ops::Bound::{Excluded, Unbounded};
+        let prefix = format!("{}/", path.trim_end_matches('/'));
+        // '/' is itself a key. Only yield it once and never include similarly named siblings.
+        let root = self.entries.get_key_value(path);
+        let is_dir = root.is_some_and(|(_, e)| e.data.is_none());
+        root.into_iter().chain(
+            self.entries
+                .range((Excluded(prefix.clone()), Unbounded))
+                .take_while(move |(key, _)| is_dir && key.starts_with(&prefix)),
+        )
+    }
+
+    pub fn list(&self, path: &str) -> Result<Vec<(&str, &Entry)>, String> {
+        self.require_directory(path)?;
         Ok(self
-            .entries
-            .iter()
+            .subtree(path)
+            .skip(1)
             .filter_map(|(p, e)| {
                 (Path::new(p).parent() == Some(Path::new(path))).then_some((p.as_str(), e))
             })
@@ -89,12 +107,7 @@ impl DemoFiles {
         if !self.entries.contains_key(from) {
             return Err("ENOENT".into());
         }
-        let paths: Vec<_> = self
-            .entries
-            .keys()
-            .filter(|key| Path::new(key).starts_with(from))
-            .cloned()
-            .collect();
+        let paths: Vec<_> = self.subtree(from).map(|(path, _)| path.clone()).collect();
         for path in paths {
             let data = if cut {
                 self.entries.remove(&path).unwrap().data
@@ -111,13 +124,14 @@ impl DemoFiles {
         from: &str,
         destination: Option<&str>,
         cut: bool,
+        copies: &mut oxideterm_local_files::CopyNames,
     ) -> Result<(), String> {
         let source = Path::new(from);
         let name = source.file_name().ok_or("EINVAL")?;
         let target = destination
             .map(|d| Path::new(d).join(name))
             .unwrap_or_else(|| source.into());
-        let available = oxideterm_local_files::unique_copy_path_with(&target, |p| {
+        let available = copies.available(target, |p| {
             p.to_str().is_some_and(|s| self.entries.contains_key(s))
         });
         self.duplicate(from, available.to_str().ok_or("EINVAL")?, cut)
@@ -332,7 +346,8 @@ mod tests {
         let drive = DemoFiles::seeded();
         let mut fs = drive.borrow_mut();
         fs.put("/home/demo/notes (1).txt", Some(b"previous".to_vec()));
-        fs.copy_batch_entry("/home/demo/notes.txt", None, false)
+        let mut copies = oxideterm_local_files::CopyNames::default();
+        fs.copy_batch_entry("/home/demo/notes.txt", None, false, &mut copies)
             .unwrap();
         assert_eq!(
             fs.entries["/home/demo/notes (2).txt"].data.as_deref(),
@@ -342,8 +357,31 @@ mod tests {
             fs.entries["/home/demo/notes (1).txt"].data.as_deref(),
             Some(&b"previous"[..])
         );
+        fs.copy_batch_entry("/home/demo/notes.txt", None, false, &mut copies)
+            .unwrap();
+        assert_eq!(
+            fs.entries["/home/demo/notes (3).txt"].data.as_deref(),
+            Some(&b"OxideTerm\n"[..])
+        );
+        fs.put("/home/demo/group", None);
+        fs.put("/home/demo/group/a", Some(b"inside".to_vec()));
+        fs.put("/home/demo/group-extra", Some(b"outside".to_vec()));
+        fs.duplicate("/home/demo/group", "/home/demo/new", true)
+            .unwrap();
+        assert_eq!(
+            fs.list("/home/demo/new")
+                .unwrap()
+                .iter()
+                .map(|(name, _)| *name)
+                .collect::<Vec<_>>(),
+            ["/home/demo/new/a"]
+        );
+        assert_eq!(
+            fs.entries["/home/demo/group-extra"].data.as_deref(),
+            Some(&b"outside"[..])
+        );
         fs.put("/srv/oxideterm/notes.txt", Some(b"remote".to_vec()));
-        fs.copy_batch_entry("/home/demo/notes.txt", Some(REMOTE), true)
+        fs.copy_batch_entry("/home/demo/notes.txt", Some(REMOTE), true, &mut copies)
             .unwrap();
         assert!(!fs.entries.contains_key("/home/demo/notes.txt"));
         assert_eq!(

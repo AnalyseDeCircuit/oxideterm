@@ -16,7 +16,7 @@ extern "C" {
     #[wasm_bindgen(js_name = pickDirectory)]
     pub(super) fn pick_directory() -> Promise;
     #[wasm_bindgen(js_name = listDirectory)]
-    fn list_directory(root: &JsValue, path: &str) -> Promise;
+    fn list_directory(root: &JsValue, path: &str, metadata: bool) -> Promise;
     #[wasm_bindgen(js_name=openSubdirectory)]
     fn subdir(root: &JsValue, path: &str) -> Promise;
     #[wasm_bindgen(js_name = sameDirectory)]
@@ -236,14 +236,30 @@ impl DeviceFolder {
             .and_then(|v| v.as_bool())
             == Some(true)
     }
+    async fn read_directory(&self, path: &str, metadata: bool) -> Result<Vec<Entry>, IdeFileError> {
+        let data = result(list_directory(&self.root, path, metadata)).await?;
+        serde_json::from_str(&data.as_string().unwrap_or_default())
+            .map_err(|_| IdeFileError::new(IdeFileErrorKind::Other, ""))
+    }
+
+    pub(super) async fn child_kinds(
+        &self,
+        path: &str,
+    ) -> Result<Vec<(String, bool)>, IdeFileError> {
+        Ok(self
+            .read_directory(path, false)
+            .await?
+            .into_iter()
+            .map(|e| (e.name, e.directory))
+            .collect())
+    }
+
     pub(super) async fn list(
         &self,
         node: &str,
         path: &str,
     ) -> Result<Vec<FileTreeEntry>, IdeFileError> {
-        let data = result(list_directory(&self.root, path)).await?;
-        let entries: Vec<Entry> = serde_json::from_str(&data.as_string().unwrap_or_default())
-            .map_err(|_| IdeFileError::new(IdeFileErrorKind::Other, ""))?;
+        let entries = self.read_directory(path, true).await?;
         Ok(entries
             .into_iter()
             .map(|e| FileTreeEntry {

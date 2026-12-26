@@ -55,12 +55,12 @@ async function child(dir, name) {
 
 const conflict = () => new DOMException("File changed", "InvalidStateError");
 
-export async function listDirectory(root, path) {
+export async function listDirectory(root, path, metadata = true) {
     const dir = await directory(root, components(path));
     const rows = [];
     for await (const handle of dir.values()) {
-        if (handle.kind === "directory") {
-            rows.push({ name: handle.name, directory: true });
+        if (!metadata || handle.kind === "directory") {
+            rows.push({ name: handle.name, directory: handle.kind === "directory" });
         } else {
             const file = await handle.getFile();
             rows.push({ name: handle.name, directory: false, size: file.size, modified: file.lastModified });

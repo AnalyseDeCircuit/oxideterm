@@ -34,7 +34,7 @@ impl FileManagerView {
 
     pub(in crate::view) fn delete_file_manager_entries(
         &mut self,
-        names: Vec<String>,
+        names: Arc<Vec<String>>,
         cx: &mut Context<Self>,
     ) {
         let message = self
@@ -46,10 +46,10 @@ impl FileManagerView {
 
     fn mutate_entry(&mut self, action: FileMutation, message: String, cx: &mut Context<Self>) {
         let state = self.file_manager.read(cx);
-        if state.mutation_task.is_some() {
+        if state.busy() {
             return;
         }
-        let work = state.fs.mutate(&state.path, action);
+        let work = state.fs.mutate(&state.path, action, cx);
         let pending = matches!(&work, crate::filesystem::FileIo::Pending(_));
         if pending {
             self.close_file_manager_dialog(cx);
@@ -82,10 +82,11 @@ impl FileManagerView {
         cut: bool,
         cx: &mut Context<Self>,
     ) {
-        let entries = self.selected_file_manager_entries(cx);
-        if entries.is_empty() {
+        let paths = self.file_manager.read(cx).selected_paths();
+        if paths.is_empty() {
             return;
         }
+        let count = paths.len();
         if cut && !self.selection_can_move(cx) {
             self.push_file_manager_toast(
                 self.i18n.t("fileManager.error"),
@@ -102,7 +103,7 @@ impl FileManagerView {
                 } else {
                     LocalClipboardMode::Copy
                 },
-                paths: entries.iter().map(|entry| entry.path.clone()).collect(),
+                paths,
                 source_dir: file_manager.path.clone(),
             });
             file_manager.clear_context_menu_immediately();
@@ -114,9 +115,7 @@ impl FileManagerView {
             "fileManager.copiedCount"
         };
         self.push_file_manager_toast(
-            self.i18n
-                .t(key)
-                .replace("{{count}}", &entries.len().to_string()),
+            self.i18n.t(key).replace("{{count}}", &count.to_string()),
             None,
             FileManagerNoticeKind::Default,
             cx,
@@ -124,45 +123,38 @@ impl FileManagerView {
     }
 
     pub(in crate::view) fn paste_file_manager_clipboard(&mut self, cx: &mut Context<Self>) {
-        let (clipboard, current_path) = {
-            let file_manager = self.file_manager.read(cx);
-            (file_manager.clipboard.clone(), file_manager.path.clone())
-        };
-        let Some(clipboard) = clipboard else {
-            return;
-        };
-        if clipboard.mode == LocalClipboardMode::Cut && clipboard.source_dir == current_path {
-            self.dismiss_file_manager_context_menu(cx);
-            return;
-        }
-        let destination = current_path;
-        let sources = clipboard.paths.clone();
-        let mode = clipboard.mode;
         self.file_manager.update(cx, |state, cx| {
-            state.start_operation(FileBatch::Paste { destination, mode }, sources, cx)
+            if state.busy() {
+                return;
+            }
+            let Some(mut clipboard) = state.clipboard.take() else {
+                return;
+            };
+            let mode = clipboard.mode;
+            let destination = state.path.clone();
+            if mode == LocalClipboardMode::Copy {
+                let paths = clipboard.paths.clone();
+                state.clipboard = Some(clipboard);
+                let _ = state.start_operation(FileBatch::Paste { destination, mode }, paths, cx);
+            } else if clipboard.source_dir == destination {
+                state.clipboard = Some(clipboard);
+            } else if let Err(paths) =
+                state.start_operation(FileBatch::Paste { destination, mode }, clipboard.paths, cx)
+            {
+                clipboard.paths = paths;
+                state.clipboard = Some(clipboard);
+            }
         });
-        if clipboard.mode == LocalClipboardMode::Cut {
-            self.file_manager.update(cx, |file_manager, cx| {
-                file_manager.clipboard = None;
-                file_manager.clear_context_menu_immediately();
-                cx.notify();
-            });
-        } else {
-            self.dismiss_file_manager_context_menu(cx);
-        }
+        self.dismiss_file_manager_context_menu(cx);
     }
 
     pub(in crate::view) fn duplicate_file_manager_selection(&mut self, cx: &mut Context<Self>) {
-        let entries = self.selected_file_manager_entries(cx);
-        if entries.is_empty() {
+        let paths = self.file_manager.read(cx).selected_paths();
+        if paths.is_empty() {
             return;
         }
-        let paths = entries
-            .iter()
-            .map(|entry| entry.path.clone())
-            .collect::<Vec<_>>();
         self.file_manager.update(cx, |state, cx| {
-            state.start_operation(FileBatch::Duplicate, paths, cx)
+            let _ = state.start_operation(FileBatch::Duplicate, paths, cx);
         });
         self.dismiss_file_manager_context_menu(cx);
     }
@@ -179,35 +171,32 @@ impl FileManagerView {
         }
         let destination = self.file_manager.read(cx).path.clone();
         self.file_manager.update(cx, |state, cx| {
-            state.start_operation(FileBatch::Drop { destination }, sources, cx)
+            let _ = state.start_operation(FileBatch::Drop { destination }, sources, cx);
         });
         self.dismiss_file_manager_context_menu(cx);
     }
 
     pub(in crate::view) fn compress_file_manager_selection(&mut self, cx: &mut Context<Self>) {
-        if self.file_manager.read(cx).mutation_task.is_some() {
+        if self.file_manager.read(cx).busy() {
             return;
         }
-        let entries = self.selected_file_manager_entries(cx);
-        if entries.is_empty() {
+        let paths = self.file_manager.read(cx).selected_paths();
+        if paths.is_empty() {
             return;
         }
-        let archive_name = if entries.len() == 1 {
-            format!("{}.zip", entries[0].name)
+        let archive_name = if paths.len() == 1 {
+            let name = self.file_manager.read(cx).selected.iter().next().unwrap();
+            format!("{name}.zip")
         } else {
             format!("Archive_{}.zip", chrono::Local::now().format("%Y-%m-%d"))
         };
         let current_path = self.file_manager.read(cx).path.clone();
         let archive_path = Path::new(&current_path).join(archive_name);
-        let paths = entries
-            .iter()
-            .map(|entry| entry.path.clone())
-            .collect::<Vec<_>>();
         let result = self
             .file_manager
             .read(cx)
             .fs
-            .compress(&paths, &archive_path);
+            .compress(paths, &archive_path, cx);
         let task = result.deliver(self, cx, move |this, result, cx| {
             this.file_manager.update(cx, |s, _| s.mutation_task = None);
             match result {
@@ -236,7 +225,7 @@ impl FileManagerView {
         &mut self,
         cx: &mut Context<Self>,
     ) {
-        if self.file_manager.read(cx).mutation_task.is_some() {
+        if self.file_manager.read(cx).busy() {
             return;
         }
         let Some(entry) = self.single_selected_file_manager_file(cx) else {
@@ -250,7 +239,7 @@ impl FileManagerView {
             .file_manager
             .read(cx)
             .fs
-            .extract(&entry.path, &current_path);
+            .extract(&entry.path, &current_path, cx);
         let task = result.deliver(self, cx, move |this, result, cx| {
             this.file_manager.update(cx, |s, _| s.mutation_task = None);
             match result {

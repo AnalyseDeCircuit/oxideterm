@@ -45,9 +45,7 @@ use oxideterm_local_files::{
     LocalFileEntry, LocalFileType, LocalPreview, LocalPreviewMetadata, LocalSidebarLocation,
     LocalSidebarLocationKind, LocalSortDirection, LocalSortField,
 };
-use oxideterm_local_files::{
-    PathCompletionCandidate, append_local_preview_chunk, local_path_completion_request,
-};
+use oxideterm_local_files::{append_local_preview_chunk, local_path_completion_request};
 use oxideterm_preview::{
     AudioPreviewBackend, AudioPreviewCommand, AudioPreviewState, font_family_name_from_bytes,
 };
@@ -60,7 +58,7 @@ use oxideterm_workspace::delivery;
 use std::{
     borrow::Cow,
     cell::{Cell, RefCell},
-    collections::{HashSet, hash_map::DefaultHasher},
+    collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
     rc::Rc,
@@ -196,7 +194,7 @@ pub enum FileManagerDialog {
         old_name: String,
     },
     Delete {
-        files: Vec<String>,
+        files: Arc<Vec<String>>,
     },
     EditBookmark {
         id: String,
@@ -245,18 +243,114 @@ pub(super) struct FileManagerPreviewStreamState {
 
 #[derive(Debug)]
 pub(super) enum FileManagerOperationEvent {
-    Progress(FileManagerOperationProgress),
+    Progress(Arc<std::sync::Mutex<Option<FileManagerOperationProgress>>>),
     Finished(Result<(), String>),
 }
 
+fn progress_sender(
+    sender: delivery::ActiveDeliverySender<FileManagerOperationEvent>,
+) -> crate::filesystem::BatchProgress {
+    // Only the transition from empty to populated queues a wakeup. Finished
+    // travels separately, after the last pending update, even on failure.
+    let slot = Arc::new(std::sync::Mutex::new(None));
+    Box::new(move |progress| {
+        let first = slot
+            .lock()
+            .unwrap()
+            .replace(FileManagerOperationProgress {
+                current: progress.current,
+                total: progress.total.max(1),
+                file_name: progress.file_name,
+                active: true,
+            })
+            .is_none();
+        if first {
+            let _ = sender.send(FileManagerOperationEvent::Progress(slot.clone()));
+        }
+    })
+}
+
+struct OperationOverlay(gpui::WeakEntity<FileManagerView>);
+
+impl Render for OperationOverlay {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.0
+            .update(cx, |view, cx| {
+                let progress = view.file_manager.read(cx).operation_progress.clone();
+                match progress {
+                    Some(p) if p.active => view.render_file_manager_operation_progress(&p, cx),
+                    _ => div().into_any_element(),
+                }
+            })
+            .unwrap_or_else(|_| div().into_any_element())
+    }
+}
+
+struct OrderedFiles {
+    source: Arc<Vec<LocalFileEntry>>,
+    indices: Arc<Vec<usize>>,
+    positions: std::cell::OnceCell<HashMap<usize, usize>>,
+}
+
+impl OrderedFiles {
+    fn position(&self, source_index: usize) -> Option<usize> {
+        self.positions
+            .get_or_init(|| {
+                self.indices
+                    .iter()
+                    .enumerate()
+                    .map(|(position, &index)| (index, position))
+                    .collect()
+            })
+            .get(&source_index)
+            .copied()
+    }
+
+    fn preview_range(&self) -> std::ops::Range<usize> {
+        // Every sort keeps directories together at the front.
+        self.indices
+            .partition_point(|&index| self.source[index].is_directory_like())..self.len()
+    }
+
+    fn len(&self) -> usize {
+        self.indices.len()
+    }
+    fn is_empty(&self) -> bool {
+        self.indices.is_empty()
+    }
+    fn iter(&self) -> impl Iterator<Item = &LocalFileEntry> + Clone {
+        self.indices.iter().map(|&i| &self.source[i])
+    }
+}
+
+impl std::ops::Index<usize> for OrderedFiles {
+    type Output = LocalFileEntry;
+    fn index(&self, index: usize) -> &Self::Output {
+        &self.source[self.indices[index]]
+    }
+}
+
+struct FileRows {
+    files: Arc<OrderedFiles>,
+    prepared: Arc<Vec<std::cell::OnceCell<FileManagerListRow>>>,
+}
+
+impl std::ops::Index<usize> for FileRows {
+    type Output = FileManagerListRow;
+    fn index(&self, index: usize) -> &Self::Output {
+        self.prepared[self.files.indices[index]]
+            .get_or_init(|| FileManagerListRow::new(&self.files[index]))
+    }
+}
+
 struct FileManagerSortedFilesCache {
-    source_revision: u64,
+    order: oxideterm_local_files::LocalFileOrder,
     icon_revision: u64,
     filter: String,
     sort_field: LocalSortField,
     sort_direction: LocalSortDirection,
-    files: Arc<Vec<LocalFileEntry>>,
-    rows: Arc<Vec<FileManagerListRow>>,
+    files: Arc<OrderedFiles>,
+    rows: Arc<FileRows>,
 }
 
 #[derive(Clone)]
@@ -300,13 +394,11 @@ pub struct FileManagerState {
     pub(super) path_scroll: ScrollHandle,
     pub(super) editing_path: bool,
     pub(super) filter: String,
-    pub(super) files: Vec<LocalFileEntry>,
-    // Directory refreshes advance this revision so cached filtering and sorting never outlive data.
-    source_revision: u64,
+    directory: Arc<oxideterm_local_files::LocalDirectory>,
     sorted_files_cache: RefCell<Option<FileManagerSortedFilesCache>>,
     pub(super) loading: bool,
     pub(super) error: Option<String>,
-    pub(super) selected: HashSet<String>,
+    pub(super) selected: crate::FileSelection,
     pub(super) last_selected: Option<String>,
     completion_selection: Option<String>,
     pub(super) sort_field: LocalSortField,
@@ -366,6 +458,7 @@ pub struct FileManagerState {
     pub(super) preview_font_error: Option<String>,
     pub(super) preview_font_size: f32,
     pub(super) operation_progress: Option<FileManagerOperationProgress>,
+    operation_overlay: Option<Entity<OperationOverlay>>,
     operation_tx: Option<delivery::ActiveDeliverySender<FileManagerOperationEvent>>,
     operation_rx: Option<std::sync::mpsc::Receiver<FileManagerOperationEvent>>,
     operation_worker: Option<BatchHandle>,
@@ -394,12 +487,11 @@ impl FileManagerState {
             path_scroll: ScrollHandle::new(),
             editing_path: false,
             filter: String::new(),
-            files: Vec::new(),
-            source_revision: 0,
+            directory: Arc::default(),
             sorted_files_cache: RefCell::new(None),
             loading: false,
             error: None,
-            selected: HashSet::new(),
+            selected: Default::default(),
             last_selected: None,
             completion_selection: None,
             sort_field: LocalSortField::Name,
@@ -471,6 +563,7 @@ impl FileManagerState {
             preview_font_error: None,
             preview_font_size: 32.0,
             operation_progress: None,
+            operation_overlay: None,
             operation_tx: None,
             operation_rx: None,
             operation_worker: None,
@@ -574,19 +667,24 @@ impl FileManagerState {
         }));
     }
 
-    fn start_operation(&mut self, kind: FileBatch, paths: Vec<String>, cx: &mut Context<Self>) {
-        if self
-            .operation_progress
-            .as_ref()
-            .is_some_and(|progress| progress.active)
-        {
-            return;
+    fn busy(&self) -> bool {
+        self.operation_progress.as_ref().is_some_and(|p| p.active) || self.mutation_task.is_some()
+    }
+
+    fn start_operation(
+        &mut self,
+        kind: FileBatch,
+        paths: Vec<String>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), Vec<String>> {
+        if self.busy() {
+            return Err(paths);
         }
         let Some(sender) = self.operation_tx.clone() else {
             cx.emit(FileManagerWorkspaceEvent::Error(
                 "File operation delivery is unavailable.".to_string(),
             ));
-            return;
+            return Err(paths);
         };
         let total = match &kind {
             #[cfg(target_family = "wasm")]
@@ -599,27 +697,18 @@ impl FileManagerState {
             file_name: String::new(),
             active: true,
         });
-        let updates = sender.clone();
         self.operation_worker = Some(self.fs.start_batch(
             kind,
             paths,
             total,
-            Box::new(move |progress| {
-                let _ = updates.send(FileManagerOperationEvent::Progress(
-                    FileManagerOperationProgress {
-                        current: progress.current,
-                        total: total.max(1),
-                        file_name: progress.file_name,
-                        active: true,
-                    },
-                ));
-            }),
+            progress_sender(sender.clone()),
             Box::new(move |result| {
                 let _ = sender.send(FileManagerOperationEvent::Finished(result));
             }),
             cx,
         ));
         cx.notify();
+        Ok(())
     }
 
     fn schedule_operation_delivery(&self, cx: &mut Context<Self>) {
@@ -640,13 +729,19 @@ impl FileManagerState {
                 let should_drain = operation_wake.take();
                 let stopped = operation_wake.is_stopped();
                 if should_drain {
-                    let backlog_remaining = entity
+                    let (backlog_remaining, transferring) = entity
                         .update(cx, |file_manager, cx| {
-                            file_manager.drain_operation_results(cx)
+                            let backlog = file_manager.drain_operation_results(cx);
+                            (backlog, file_manager.operation_worker.is_some())
                         })
-                        .unwrap_or(false);
+                        .unwrap_or_default();
                     if backlog_remaining {
                         operation_wake.mark();
+                    } else if transferring {
+                        // Coalesce bursts between frames even when delivery outruns rendering.
+                        cx.background_executor()
+                            .timer(Duration::from_millis(16))
+                            .await;
                     }
                 }
                 if stopped {
@@ -662,13 +757,17 @@ impl FileManagerState {
             return false;
         };
         let batch = delivery::drain_channel(receiver, delivery::USER_ACTION_DELIVERY_BUDGET);
-        let changed = !batch.items.is_empty();
+        let mut finished = false;
         for event in batch.items {
             match event {
-                FileManagerOperationEvent::Progress(progress) => {
-                    self.operation_progress = Some(progress);
+                FileManagerOperationEvent::Progress(slot) => {
+                    self.operation_progress = slot.lock().unwrap().take();
+                    if let Some(overlay) = &self.operation_overlay {
+                        overlay.update(cx, |_, cx| cx.notify());
+                    }
                 }
                 FileManagerOperationEvent::Finished(result) => {
+                    finished = true;
                     if let Some(finish) = self.operation_worker.take() {
                         finish();
                     }
@@ -690,7 +789,7 @@ impl FileManagerState {
                 }
             }
         }
-        if changed {
+        if finished {
             cx.notify();
         }
         batch.outcome.backlog_remaining
@@ -727,6 +826,10 @@ impl FileManagerState {
 
     fn refresh(&mut self, finish: Option<Box<dyn FnOnce(bool)>>, cx: &mut Context<Self>) {
         self.listing_task = None;
+        if self.path_completion.parent_path() == Some(self.path.as_str()) {
+            self.completion_task = None;
+            self.path_completion.dismiss();
+        }
         self.loading = true;
         self.error = None;
         self.listing_task =
@@ -826,21 +929,24 @@ impl FileManagerState {
         &mut self,
         name: String,
         modifiers: gpui::Modifiers,
-        visible_files: &[LocalFileEntry],
+        visible_files: &OrderedFiles,
     ) {
         self.blur_inline_inputs();
         if modifiers.shift {
-            let anchor = self.last_selected.clone().unwrap_or_else(|| name.clone());
-            let start = visible_files
-                .iter()
-                .position(|file| file.name == anchor)
-                .unwrap_or(0);
-            let end = visible_files
-                .iter()
-                .position(|file| file.name == name)
-                .unwrap_or(start);
+            let Some(end) = self.visible_position(visible_files, &name) else {
+                return;
+            };
+            let start = self
+                .last_selected
+                .as_deref()
+                .and_then(|anchor| self.visible_position(visible_files, anchor))
+                .unwrap_or_else(|| {
+                    self.last_selected = Some(name.clone());
+                    end
+                });
             self.selected.clear();
-            for file in &visible_files[start.min(end)..=start.max(end)] {
+            for index in start.min(end)..=start.max(end) {
+                let file = &visible_files[index];
                 self.selected.insert(file.name.clone());
             }
         } else if modifiers.platform || modifiers.control {
@@ -888,11 +994,46 @@ impl FileManagerState {
         self.selected.iter().cloned().collect()
     }
 
-    fn selected_entries(&self) -> Vec<LocalFileEntry> {
-        self.files
+    fn visible_position(&self, files: &OrderedFiles, name: &str) -> Option<usize> {
+        files.position(*self.directory.by_name.get(name)?)
+    }
+
+    fn preview_position(&self, files: &OrderedFiles, entry: &LocalFileEntry) -> (usize, usize) {
+        let range = files.preview_range();
+        let current = self
+            .visible_position(files, &entry.name)
+            .filter(|&index| range.contains(&index) && files[index].path == entry.path)
+            .unwrap_or(range.start);
+        (current - range.start, range.len())
+    }
+
+    fn entry(&self, name: &str) -> Option<&LocalFileEntry> {
+        self.directory
+            .by_name
+            .get(name)
+            .map(|&index| &self.directory.files[index])
+    }
+
+    fn selected_paths(&self) -> Vec<String> {
+        // Dense selections already have source order in the listing.
+        if self.selected.len().saturating_mul(4) >= self.directory.files.len() {
+            return self
+                .directory
+                .files
+                .iter()
+                .filter(|file| self.selected.contains(&file.name))
+                .map(|file| file.path.clone())
+                .collect();
+        }
+        let mut indices: Vec<_> = self
+            .selected
             .iter()
-            .filter(|file| self.selected.contains(&file.name))
-            .cloned()
+            .filter_map(|name| self.directory.by_name.get(name).copied())
+            .collect();
+        indices.sort_unstable();
+        indices
+            .into_iter()
+            .map(|index| self.directory.files[index].path.clone())
             .collect()
     }
 
@@ -901,20 +1042,17 @@ impl FileManagerState {
             return None;
         }
         let name = self.selected.iter().next()?;
-        self.files.iter().find(|file| &file.name == name).cloned()
+        self.entry(name).cloned()
     }
 
     fn prune_selection(&mut self) {
-        let names = self
-            .files
-            .iter()
-            .map(|file| file.name.as_str())
-            .collect::<HashSet<_>>();
-        self.selected.retain(|name| names.contains(name.as_str()));
+        let names = &self.directory.by_name;
+        self.selected
+            .retain(|name| names.contains_key(name.as_str()));
         if self
             .last_selected
             .as_ref()
-            .is_some_and(|name| !names.contains(name.as_str()))
+            .is_some_and(|name| !names.contains_key(name.as_str()))
         {
             self.last_selected = None;
         }
@@ -981,43 +1119,70 @@ impl FileManagerState {
         }));
     }
 
-    fn sorted_files(&self) -> Arc<Vec<LocalFileEntry>> {
+    fn sorted_files(&self) -> Arc<OrderedFiles> {
         let icon_revision = oxideterm_gpui_ui::file_icons::plugin_icon_revision();
-        if let Some(cache) = self.sorted_files_cache.borrow().as_ref()
-            && cache.source_revision == self.source_revision
-            && cache.icon_revision == icon_revision
-            && cache.filter == self.filter
-            && cache.sort_field == self.sort_field
-            && cache.sort_direction == self.sort_direction
-        {
+        let mut slot = self.sorted_files_cache.borrow_mut();
+        let prepare = || {
+            Arc::new(
+                (0..self.directory.files.len())
+                    .map(|_| std::cell::OnceCell::new())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let visible = |indices| {
+            Arc::new(OrderedFiles {
+                source: self.directory.files.clone(),
+                indices,
+                positions: Default::default(),
+            })
+        };
+        if let Some(cache) = slot.as_mut() {
+            let order_changed =
+                cache.sort_field != self.sort_field || cache.sort_direction != self.sort_direction;
+            if order_changed {
+                cache.order = self.current_order();
+                cache.sort_field = self.sort_field;
+                cache.sort_direction = self.sort_direction;
+            }
+            let filter_changed = cache.filter != self.filter;
+            if filter_changed || order_changed {
+                let previous = (!order_changed)
+                    .then_some((cache.filter.as_str(), cache.files.indices.as_slice()));
+                cache.files = visible(cache.order.filtered_from(&self.filter, previous));
+                cache.filter.clone_from(&self.filter);
+            }
+            if filter_changed || order_changed || cache.icon_revision != icon_revision {
+                let prepared = if cache.icon_revision == icon_revision {
+                    cache.rows.prepared.clone()
+                } else {
+                    prepare()
+                };
+                cache.icon_revision = icon_revision;
+                cache.rows = Arc::new(FileRows {
+                    files: cache.files.clone(),
+                    prepared,
+                });
+            }
             return cache.files.clone();
         }
-
-        let files = Arc::new(sorted_local_files(
-            &self.files,
-            &self.filter,
-            self.sort_field,
-            self.sort_direction,
-        ));
-        let rows = Arc::new(
-            files
-                .iter()
-                .map(FileManagerListRow::new)
-                .collect::<Vec<_>>(),
-        );
-        *self.sorted_files_cache.borrow_mut() = Some(FileManagerSortedFilesCache {
-            source_revision: self.source_revision,
+        let order = self.current_order();
+        let files = visible(order.filtered(&self.filter));
+        *slot = Some(FileManagerSortedFilesCache {
             icon_revision,
             filter: self.filter.clone(),
             sort_field: self.sort_field,
             sort_direction: self.sort_direction,
+            order,
             files: files.clone(),
-            rows,
+            rows: Arc::new(FileRows {
+                files: files.clone(),
+                prepared: prepare(),
+            }),
         });
         files
     }
 
-    fn sorted_file_rows(&self) -> Arc<Vec<FileManagerListRow>> {
+    fn sorted_file_rows(&self) -> Arc<FileRows> {
         // Populate both aligned caches through the same validation path.
         let _ = self.sorted_files();
         self.sorted_files_cache
@@ -1028,10 +1193,18 @@ impl FileManagerState {
             .clone()
     }
 
-    fn replace_files(&mut self, files: Vec<LocalFileEntry>) {
-        // The revision keeps cache validation constant-time even when a directory is large.
-        self.source_revision = self.source_revision.wrapping_add(1);
-        self.files = files;
+    fn current_order(&self) -> oxideterm_local_files::LocalFileOrder {
+        let mut order = self.directory.name_order.clone();
+        if self.sort_field != LocalSortField::Name || self.sort_direction != LocalSortDirection::Asc
+        {
+            order.resort(&self.directory.files, self.sort_field, self.sort_direction);
+        }
+        order
+    }
+
+    fn replace_files(&mut self, files: impl Into<oxideterm_local_files::LocalDirectory>) {
+        self.directory = Arc::new(files.into());
+        self.selected.invalidate_size();
         self.sorted_files_cache.get_mut().take();
     }
 
@@ -1084,6 +1257,7 @@ fn file_manager_border(color: u32, has_background: bool) -> Rgba {
 mod tests {
     use super::*;
     use gpui::TestAppContext;
+    use std::collections::HashSet;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     #[test]
@@ -1182,6 +1356,12 @@ mod tests {
         assert!(!Arc::ptr_eq(&initial_rows, &filtered_rows));
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].name, "beta");
+        assert!(Arc::ptr_eq(&initial.source, &filtered.source));
+        assert_eq!(filtered_rows[0].display_name.as_ref(), "beta");
+        state.filter = "betaz".into();
+        assert!(state.sorted_files().is_empty());
+        state.filter = "beta".into();
+        assert_eq!(state.sorted_files()[0].name, "beta");
 
         // A directory refresh invalidates cached results even when the query is unchanged.
         state.replace_files(vec![cache_entry("beta"), cache_entry("beta-2")]);
@@ -1197,12 +1377,36 @@ mod tests {
             vec!["beta", "beta-2"]
         );
         assert_eq!(
-            refreshed_rows
-                .iter()
-                .map(|row| row.display_name.as_ref())
+            (0..refreshed_rows.files.len())
+                .map(|index| refreshed_rows[index].display_name.as_ref())
                 .collect::<Vec<_>>(),
             vec!["beta", "beta-2"]
         );
+        state.last_selected = Some("hidden".into());
+        state.select_entry(
+            "beta-2".into(),
+            gpui::Modifiers {
+                shift: true,
+                ..Default::default()
+            },
+            &refreshed,
+        );
+        assert_eq!(state.selected_paths(), ["/tmp/beta-2"]);
+        state.sort_direction = LocalSortDirection::Desc;
+        let descending = state.sorted_files();
+        assert_eq!(
+            state.preview_position(&descending, &cache_entry("beta-2")),
+            (0, 2)
+        );
+        state.select_entry(
+            "beta".into(),
+            gpui::Modifiers {
+                shift: true,
+                ..Default::default()
+            },
+            &descending,
+        );
+        assert_eq!(state.selected_paths(), ["/tmp/beta", "/tmp/beta-2"]);
     }
 
     #[gpui::test]
@@ -1267,7 +1471,8 @@ mod tests {
         });
 
         file_manager.update(cx, |file_manager, cx| {
-            let visible = vec![cache_entry("alpha"), cache_entry("beta")];
+            file_manager.replace_files(vec![cache_entry("alpha"), cache_entry("beta")]);
+            let visible = file_manager.sorted_files();
             file_manager.select_entry("alpha".to_string(), gpui::Modifiers::default(), &visible);
             file_manager.activate_entry(cache_entry("alpha"), cx);
             assert_eq!(file_manager.selected, HashSet::from(["alpha".to_string()]));
@@ -1307,6 +1512,39 @@ mod tests {
     }
 
     #[gpui::test]
+    fn pending_delete_preserves_a_rejected_cut_paste(cx: &mut TestAppContext) {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("keep");
+        let destination = root.path().join("destination");
+        std::fs::create_dir(&destination).unwrap();
+        std::fs::write(&source, "original").unwrap();
+        std::fs::write(destination.join("discard"), "remove").unwrap();
+        let views = cx.update(|cx| test_views(&root.path().join("settings.json"), |_, _| {}, cx));
+        views.update(cx, |state, _| {
+            state.path = destination.to_string_lossy().into_owned();
+            state.clipboard = Some(LocalClipboard {
+                mode: LocalClipboardMode::Cut,
+                paths: vec![source.to_string_lossy().into_owned()],
+                source_dir: root.path().to_string_lossy().into_owned(),
+            });
+        });
+        views.body.update(cx, |view, cx| {
+            view.delete_file_manager_entries(Arc::new(vec!["discard".into()]), cx);
+            assert!(view.file_manager.read(cx).busy());
+            view.paste_file_manager_clipboard(cx);
+        });
+        cx.run_until_parked();
+        assert!(!destination.join("discard").exists());
+        assert_eq!(std::fs::read_to_string(&source).unwrap(), "original");
+        views.read_with(cx, |state, _| {
+            assert!(!state.busy());
+            let clipboard = state.clipboard.as_ref().unwrap();
+            assert_eq!(clipboard.mode, LocalClipboardMode::Cut);
+            assert_eq!(clipboard.paths, [source.to_string_lossy().into_owned()]);
+        });
+    }
+
+    #[gpui::test]
     fn operation_delivery_finishes_without_a_mounted_workspace(cx: &mut TestAppContext) {
         let directory = tempfile::tempdir().unwrap();
         let file_manager = cx.new(|cx| {
@@ -1328,16 +1566,14 @@ mod tests {
                 .clone()
         });
         std::fs::write(directory.path().join("first"), b"copied").unwrap();
-        sender
-            .send(FileManagerOperationEvent::Progress(
-                FileManagerOperationProgress {
-                    current: 1,
-                    total: 2,
-                    file_name: "first".to_string(),
-                    active: true,
-                },
-            ))
-            .expect("progress delivery");
+        let report = progress_sender(sender.clone());
+        for current in 1..=100 {
+            report(oxideterm_local_files::LocalBatchProgress {
+                current,
+                total: 101,
+                file_name: format!("file-{current}"),
+            });
+        }
         sender
             .send(FileManagerOperationEvent::Finished(Err(
                 "expected test failure".to_string(),
@@ -1350,9 +1586,10 @@ mod tests {
         file_manager.read_with(cx, |file_manager, _cx| {
             let progress = file_manager.operation_progress.as_ref().expect("progress");
             assert!(!progress.active);
-            assert_eq!((progress.current, progress.total), (1, 2));
+            assert_eq!((progress.current, progress.total), (100, 101));
             assert_eq!(
                 file_manager
+                    .directory
                     .files
                     .iter()
                     .map(|f| f.name.as_str())
@@ -1394,6 +1631,11 @@ impl FileManagerView {
         dialog_only: bool,
         cx: &mut Context<Self>,
     ) -> Self {
+        if !dialog_only {
+            let owner = cx.weak_entity();
+            let overlay = cx.new(|_| OperationOverlay(owner));
+            state.update(cx, |state, _| state.operation_overlay = Some(overlay));
+        }
         let mut window_interaction = (false, None);
         let observation = cx.observe(&state, move |this, state, cx| {
             if !dialog_only {

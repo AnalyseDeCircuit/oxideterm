@@ -46,9 +46,8 @@ impl FileManagerView {
     ) -> AnyElement {
         let theme = self.tokens.ui;
         let has_background = self.background;
-        let (filtered, filtered_rows) = self.file_manager.update(cx, |file_manager, _cx| {
-            (file_manager.sorted_files(), file_manager.sorted_file_rows())
-        });
+        let filtered_rows = self.file_manager.read(cx).sorted_file_rows();
+        let filtered = filtered_rows.files.clone();
 
         let mut root = div()
             .id("file-manager-view")
@@ -122,11 +121,11 @@ impl FileManagerView {
         {
             root = root.child(completion);
         }
-        let operation_progress = self.file_manager.read(cx).operation_progress.clone();
-        if let Some(progress) = operation_progress.as_ref()
-            && progress.active
+        let state = self.file_manager.read(cx);
+        if state.operation_progress.as_ref().is_some_and(|p| p.active)
+            && let Some(overlay) = &state.operation_overlay
         {
-            root = root.child(self.render_file_manager_operation_progress(progress, cx));
+            root = root.child(overlay.clone());
         }
         let surface = self.file_manager.clone();
         let window_id = window.window_handle().window_id();
@@ -166,7 +165,7 @@ impl FileManagerView {
                 file_manager.path.clone(),
                 file_manager.bookmarks_visible,
                 !file_manager.selected.is_empty(),
-                file_manager.clipboard.is_some(),
+                file_manager.clipboard.is_some() && !file_manager.busy(),
             )
         };
         let bookmarked = self.is_file_manager_path_bookmarked(&current_path, cx);
@@ -344,8 +343,8 @@ impl FileManagerView {
 
     fn render_file_manager_list_panel(
         &self,
-        files: Arc<Vec<LocalFileEntry>>,
-        rows: Arc<Vec<FileManagerListRow>>,
+        files: Arc<OrderedFiles>,
+        rows: Arc<FileRows>,
         has_background: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -354,22 +353,17 @@ impl FileManagerView {
         let visible_count = files.len();
         let (total_count, selected_count, selected_size_bytes, loading) = {
             let file_manager = self.file_manager.read(cx);
-            let mut selected_bytes = 0u64;
-            let mut has_known_file_size = false;
-            if !file_manager.selected.is_empty() {
-                for file in &file_manager.files {
-                    if file_manager.selected.contains(&file.name)
-                        && file.file_type != LocalFileType::Directory
-                    {
-                        selected_bytes = selected_bytes.saturating_add(file.size);
-                        has_known_file_size = true;
-                    }
-                }
-            }
+            let selected_bytes =
+                file_manager
+                    .selected
+                    .selected_bytes(file_manager.selected.iter().map(|name| {
+                        let file = file_manager.entry(name)?;
+                        (!file.is_directory_like()).then_some(file.size)
+                    }));
             (
-                file_manager.files.len(),
+                file_manager.directory.files.len(),
                 file_manager.selected.len(),
-                has_known_file_size.then_some(selected_bytes),
+                selected_bytes,
                 file_manager.loading,
             )
         };
@@ -951,8 +945,8 @@ impl FileManagerView {
 
     fn render_file_manager_file_list(
         &self,
-        files: Arc<Vec<LocalFileEntry>>,
-        rows: Arc<Vec<FileManagerListRow>>,
+        files: Arc<OrderedFiles>,
+        rows: Arc<FileRows>,
         has_background: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1086,7 +1080,7 @@ impl FileManagerView {
             .on_drop(cx.listener(|this, payload: &gpui::BrowserFileDrop, _, cx| {
                 this.file_manager.update(cx, |s, cx| {
                     if s.dialog.is_none() && !payload.0.is_empty() {
-                        s.start_operation(
+                        let _ = s.start_operation(
                             FileBatch::BrowserDrop {
                                 destination: s.path.clone(),
                                 payload: payload.clone(),
@@ -1209,8 +1203,8 @@ impl FileManagerView {
                             .on_mouse_down(MouseButton::Left, {
                                 let file_manager = file_manager.clone();
                                 let visible = list_items.clone();
-                                let entry = file.clone();
                                 move |event: &MouseDownEvent, _window, cx| {
+                                    let entry = &visible[index];
                                     file_manager.update(cx, |file_manager, cx| {
                                         if event.click_count >= 2 {
                                             file_manager.activate_entry(entry.clone(), cx);
@@ -1229,11 +1223,11 @@ impl FileManagerView {
                             })
                             .on_mouse_down(MouseButton::Right, {
                                 let file_manager = file_manager.clone();
-                                let entry = file.clone();
+                                let visible = list_items.clone();
                                 move |event: &MouseDownEvent, _window, cx| {
                                     file_manager.update(cx, |file_manager, cx| {
                                         file_manager.open_context_menu(
-                                            Some(entry.clone()),
+                                            Some(visible[index].clone()),
                                             f32::from(event.position.x),
                                             f32::from(event.position.y),
                                             cx,
@@ -1251,7 +1245,7 @@ impl FileManagerView {
         .into_any_element()
     }
 
-    fn render_file_manager_operation_progress(
+    pub(super) fn render_file_manager_operation_progress(
         &self,
         progress: &FileManagerOperationProgress,
         cx: &mut Context<Self>,

@@ -212,11 +212,13 @@ impl FileManagerView {
                     .last_selected
                     .as_ref()
                     .filter(|name| state.selected.contains(*name))
-                    .and_then(|name| files.iter().position(|file| &file.name == name))
+                    .and_then(|name| state.visible_position(&files, name))
                     .or_else(|| {
-                        files
+                        state
+                            .selected
                             .iter()
-                            .position(|file| state.selected.contains(&file.name))
+                            .filter_map(|name| state.visible_position(&files, name))
+                            .min()
                     });
                 if let Some(next) = key.navigate_rows(
                     &state.list_scroll,
@@ -579,20 +581,21 @@ impl FileManagerView {
             return;
         };
         self.file_manager.update(cx, |state, cx| {
-            let listing = state.fs.list(&parent_path, cx);
+            if !state.loading && state.error.is_none() && state.path == parent_path {
+                state.completion_task = None;
+                state
+                    .path_completion
+                    .apply_index(generation, &parent_path, || {
+                        oxideterm_local_files::PathCompletionIndex::from_directory(
+                            state.directory.clone(),
+                        )
+                    });
+                cx.notify();
+                return;
+            }
+            let listing = state.fs.completion(&parent_path, cx);
             state.completion_task = listing.deliver(state, cx, move |state, entries, cx| {
-                let entries = entries
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|entry| {
-                        let is_directory = entry.is_directory_like();
-                        PathCompletionCandidate {
-                            name: entry.name,
-                            path: entry.path,
-                            is_directory,
-                        }
-                    })
-                    .collect();
+                let entries = entries.unwrap_or_default();
                 state
                     .path_completion
                     .apply_entries(generation, &parent_path, entries);
@@ -687,11 +690,7 @@ impl FileManagerView {
                 // A pending suggestion must not be actionable until its parent has loaded.
                 if file_manager.loading {
                     file_manager.completion_selection = Some(candidate.name);
-                } else if file_manager
-                    .files
-                    .iter()
-                    .any(|entry| entry.name == candidate.name)
-                {
+                } else if file_manager.directory.by_name.contains_key(&candidate.name) {
                     file_manager.selected.insert(candidate.name.clone());
                     file_manager.last_selected = Some(candidate.name);
                     cx.notify();
@@ -769,14 +768,10 @@ impl FileManagerView {
     pub(super) fn selection_can_move(&self, cx: &App) -> bool {
         let s = self.file_manager.read(cx);
         s.fs.device_name().is_none()
-            || s.files
+            || s.selected
                 .iter()
-                .filter(|e| s.selected.contains(&e.name))
+                .filter_map(|name| s.entry(name))
                 .all(|e| s.fs.can_move(e))
-    }
-
-    pub(super) fn selected_file_manager_entries(&self, cx: &App) -> Vec<LocalFileEntry> {
-        self.file_manager.read(cx).selected_entries()
     }
 
     pub(super) fn single_selected_file_manager_file(&self, cx: &App) -> Option<LocalFileEntry> {
@@ -830,9 +825,7 @@ impl FileManagerView {
     ) {
         self.file_manager.update(cx, |file_manager, cx| {
             if file_manager
-                .files
-                .iter()
-                .find(|e| e.name == old_name)
+                .entry(&old_name)
                 .is_some_and(|e| !file_manager.fs.can_move(e))
             {
                 cx.emit(FileManagerWorkspaceEvent::Error(
@@ -856,7 +849,9 @@ impl FileManagerView {
             return;
         }
         self.file_manager.update(cx, |file_manager, cx| {
-            file_manager.dialog = Some(FileManagerDialog::Delete { files });
+            file_manager.dialog = Some(FileManagerDialog::Delete {
+                files: Arc::new(files),
+            });
             // The delete confirm has no text input, so keyboard focus starts at
             // the same first footer action that a browser/Radix dialog exposes.
             file_manager.focused_dialog_footer_action = Some(ConfirmDialogAction::Cancel);
@@ -1013,6 +1008,9 @@ impl FileManagerView {
             }
             _ => {}
         }
+        if let LocalPreview::Archive { info } = &preview {
+            self.sync_file_manager_archive_entry_list_state(&info.entries, cx);
+        }
         let preview_metadata = self.file_manager.read(cx).fs.metadata(&entry.path);
         self.file_manager.update(cx, |file_manager, cx| {
             file_manager.preview = Some(Arc::new(preview));
@@ -1083,37 +1081,21 @@ impl FileManagerView {
     }
 
     pub(super) fn navigate_file_manager_preview(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let (entry, sorted_files) = {
-            let file_manager = self.file_manager.read(cx);
-            let Some(FileManagerDialog::Preview { entry }) = file_manager.dialog.as_ref() else {
-                return;
-            };
-            (entry.clone(), file_manager.sorted_files())
+        let state = self.file_manager.read(cx);
+        let Some(FileManagerDialog::Preview { entry }) = state.dialog.as_ref() else {
+            return;
         };
-        let files = sorted_files
-            .iter()
-            .filter(|file| file.file_type != LocalFileType::Directory)
-            .cloned()
-            .collect::<Vec<_>>();
-        if files.len() < 2 {
+        let files = state.sorted_files();
+        let (index, count) = state.preview_position(&files, entry);
+        if count < 2 {
             return;
         }
-        let index = files
-            .iter()
-            .position(|file| file.path == entry.path)
-            .unwrap_or(0);
         let next = if delta < 0 {
-            if index == 0 {
-                files.len() - 1
-            } else {
-                index - 1
-            }
-        } else if index + 1 >= files.len() {
-            0
+            (index + count - 1) % count
         } else {
-            index + 1
+            (index + 1) % count
         };
-        self.open_file_manager_preview(files[next].clone(), cx);
+        self.open_file_manager_preview(files[files.len() - count + next].clone(), cx);
     }
 
     pub(super) fn toggle_file_manager_preview_audio(&mut self, cx: &mut Context<Self>) {
@@ -1207,6 +1189,19 @@ impl FileManagerView {
 
     pub(super) fn file_manager_dialog_primary_disabled(&self, cx: &App) -> bool {
         let file_manager = self.file_manager.read(cx);
+        if file_manager.busy()
+            && matches!(
+                file_manager.dialog,
+                Some(
+                    FileManagerDialog::Delete { .. }
+                        | FileManagerDialog::NewFolder
+                        | FileManagerDialog::NewFile
+                        | FileManagerDialog::Rename { .. }
+                )
+            )
+        {
+            return true;
+        }
         match file_manager.dialog {
             Some(
                 FileManagerDialog::NewFolder

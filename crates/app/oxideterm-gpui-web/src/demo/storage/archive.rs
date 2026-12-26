@@ -21,7 +21,7 @@ impl DemoFiles {
         destination: &Path,
     ) -> Result<PathBuf, String> {
         let parent = destination.parent().and_then(Path::to_str).ok_or(INVALID)?;
-        self.list(parent)?;
+        self.require_directory(parent)?;
         let output = oxideterm_local_files::unique_copy_path_with(destination, |path| {
             path.to_str().is_some_and(|p| self.entries.contains_key(p))
         });
@@ -42,15 +42,8 @@ impl DemoFiles {
             }
             let root = Path::new(source);
             let parent = root.parent().ok_or(INVALID)?;
-            for (path, entry) in self.entries.range(source.clone()..) {
-                if !path.starts_with(source) {
-                    break;
-                }
-                let path = Path::new(path);
-                if !path.starts_with(root) {
-                    continue;
-                }
-                let name = path
+            for (path, entry) in self.subtree(source) {
+                let name = Path::new(path)
                     .strip_prefix(parent)
                     .ok()
                     .and_then(Path::to_str)
@@ -92,7 +85,7 @@ impl DemoFiles {
     }
 
     pub fn extract_zip(&mut self, archive_path: &str, destination: &str) -> Result<(), String> {
-        self.list(destination)?;
+        self.require_directory(destination)?;
         let bytes = self
             .entries
             .get(archive_path)

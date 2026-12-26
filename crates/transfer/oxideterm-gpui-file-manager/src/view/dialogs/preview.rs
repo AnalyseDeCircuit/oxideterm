@@ -124,14 +124,10 @@ impl FileManagerView {
                 file_manager.preview_show_metadata,
             )
         };
-        let previewable = sorted_files
-            .iter()
-            .filter(|file| file.file_type != LocalFileType::Directory);
-        let current_index = previewable
-            .clone()
-            .position(|file| file.path == entry.path)
-            .unwrap_or(0);
-        let previewable_count = previewable.count();
+        let (current_index, previewable_count) = self
+            .file_manager
+            .read(cx)
+            .preview_position(&sorted_files, &entry);
         let can_navigate = previewable_count > 1;
         let preview_icon = preview.as_deref().map(preview_icon).unwrap_or(
             if entry.file_type == LocalFileType::Symlink {
@@ -438,9 +434,12 @@ impl FileManagerView {
             Some(LocalPreview::Font { path, mime_type }) => {
                 self.render_file_manager_preview_font(entry.name, path, mime_type, cx)
             }
-            Some(LocalPreview::Archive { info }) => {
-                self.render_file_manager_archive_tree(info, has_background, cx)
-            }
+            Some(LocalPreview::Archive { info }) => self.render_file_manager_archive_tree(
+                info,
+                preview.clone().unwrap(),
+                has_background,
+                cx,
+            ),
             Some(LocalPreview::TooLarge { size }) => self.render_file_manager_preview_status(
                 LucideIcon::HelpCircle,
                 self.i18n.t("fileManager.fileTooLarge"),
@@ -623,6 +622,7 @@ impl FileManagerView {
     fn render_file_manager_archive_tree(
         &self,
         info: &LocalArchiveInfo,
+        owner: Arc<LocalPreview>,
         has_background: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -697,7 +697,6 @@ impl FileManagerView {
                     )),
             )
             .child(self.render_file_manager_archive_header(has_background, cx));
-        self.sync_file_manager_archive_entry_list_state(&info.entries, cx);
         let state = self
             .file_manager
             .read(cx)
@@ -706,22 +705,28 @@ impl FileManagerView {
         let spec = self.file_manager_archive_entry_list_spec();
         let tokens = self.tokens;
         let has_background_for_rows = has_background;
-        let entries = info.entries.clone();
-        let list_height = entries.len() as f32 * FILE_MANAGER_ARCHIVE_ROW_HEIGHT;
+        let list_height = info.entries.len() as f32 * FILE_MANAGER_ARCHIVE_ROW_HEIGHT;
         body = body.child(div().h(px(list_height)).child(tauri_virtual_list(
             state,
             spec,
             move |index, _window, _cx| {
-                let Some(entry) = entries.get(index).cloned() else {
+                let LocalPreview::Archive { info } = owner.as_ref() else {
+                    unreachable!()
+                };
+                let Some(entry) = info.entries.get(index) else {
                     return div().into_any_element();
                 };
-                render_file_manager_archive_row(&entry, index, has_background_for_rows, &tokens)
+                render_file_manager_archive_row(entry, index, has_background_for_rows, &tokens)
             },
         )));
         body.into_any_element()
     }
 
-    fn sync_file_manager_archive_entry_list_state(&self, entries: &[LocalArchiveEntry], cx: &App) {
+    pub(in crate::view) fn sync_file_manager_archive_entry_list_state(
+        &self,
+        entries: &[LocalArchiveEntry],
+        cx: &App,
+    ) {
         let signatures = entries
             .iter()
             .map(file_manager_archive_entry_signature)

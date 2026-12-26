@@ -118,11 +118,43 @@ impl FileSystemBridge for DeviceManager {
             .await
         }))
     }
-    fn list(&self, path: &str, _: &App) -> FileIo<Result<Vec<LocalFileEntry>, String>> {
+    fn list(
+        &self,
+        path: &str,
+        _: &App,
+    ) -> FileIo<Result<oxideterm_local_files::LocalDirectory, String>> {
         let (root, path) = (self.root.clone(), path.to_owned());
-        FileIo::Pending(Box::pin(async move { entries(&root, &path).await }))
+        FileIo::Pending(Box::pin(async move {
+            entries(&root, &path).await.map(Into::into)
+        }))
     }
-    fn mutate(&self, dir: &str, action: FileMutation) -> FileIo<Result<(), String>> {
+    fn completion(
+        &self,
+        path: &str,
+        _: &App,
+    ) -> FileIo<Result<Vec<PathCompletionCandidate>, String>> {
+        let (root, path) = (self.root.clone(), path.to_owned());
+        FileIo::Pending(Box::pin(async move {
+            root.child_kinds(&path)
+                .await
+                .map_err(err)?
+                .into_iter()
+                .map(|(name, is_directory)| {
+                    Ok(PathCompletionCandidate {
+                        path: child(&path, &name)?,
+                        name,
+                        is_directory,
+                    })
+                })
+                .collect()
+        }))
+    }
+    fn mutate(
+        &self,
+        dir: &str,
+        action: FileMutation,
+        _cx: &gpui::App,
+    ) -> FileIo<Result<(), String>> {
         let (root, dir) = (self.root.clone(), dir.to_owned());
         FileIo::Pending(Box::pin(async move {
             match action {
@@ -140,8 +172,8 @@ impl FileSystemBridge for DeviceManager {
                     .await
                     .map_err(err),
                 FileMutation::Delete(names) => {
-                    for name in names {
-                        root.delete_item(String::new(), child(&dir, &name)?, true)
+                    for name in names.iter() {
+                        root.delete_item(String::new(), child(&dir, name)?, true)
                             .await
                             .map_err(err)?;
                     }
@@ -325,8 +357,13 @@ impl FileSystemBridge for DeviceManager {
             cx.spawn(async move |_| done(transfer::batch(root, kind, paths, progress).await));
         Box::new(move || drop(task))
     }
-    fn compress(&self, sources: &[String], destination: &Path) -> FileIo<Result<PathBuf, String>> {
-        let (root, paths, to) = (self.root.clone(), sources.to_vec(), destination.to_owned());
+    fn compress(
+        &self,
+        sources: Vec<String>,
+        destination: &Path,
+        _cx: &gpui::App,
+    ) -> FileIo<Result<PathBuf, String>> {
+        let (root, paths, to) = (self.root.clone(), sources, destination.to_owned());
         FileIo::Pending(Box::pin(async move {
             transfer::compress(&root, paths, &to).await
         }))
@@ -334,7 +371,12 @@ impl FileSystemBridge for DeviceManager {
     fn can_extract(&self, name: &str) -> bool {
         mime_type_for_extension(&local_file_extension(name)) == "application/zip"
     }
-    fn extract(&self, archive: &str, destination: &str) -> FileIo<Result<(), String>> {
+    fn extract(
+        &self,
+        archive: &str,
+        destination: &str,
+        _cx: &gpui::App,
+    ) -> FileIo<Result<(), String>> {
         let (root, path, to) = (
             self.root.clone(),
             archive.to_owned(),

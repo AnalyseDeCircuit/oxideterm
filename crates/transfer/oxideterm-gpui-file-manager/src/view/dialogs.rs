@@ -63,7 +63,7 @@ impl FileManagerView {
                         .operation_progress
                         .as_ref()
                         .is_some_and(|progress| progress.active),
-                file_manager.clipboard.is_some(),
+                file_manager.clipboard.is_some() && !file_manager.busy(),
             )
         };
         let mut rows: Vec<AnyElement> = Vec::with_capacity(20);
@@ -605,7 +605,7 @@ impl FileManagerView {
                 self.render_file_manager_bookmark_dialog(path, has_background, cx)
             }
             FileManagerDialog::Delete { files } => {
-                self.render_file_manager_delete_dialog(files, has_background, cx)
+                self.render_file_manager_delete_dialog(files.len(), has_background, cx)
             }
             FileManagerDialog::Properties { entry, details } => {
                 self.render_file_manager_properties_dialog(entry, details, has_background, cx)
@@ -1089,7 +1089,7 @@ impl FileManagerView {
 
     fn render_file_manager_delete_dialog(
         &self,
-        files: Vec<String>,
+        count: usize,
         _has_background: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1102,7 +1102,7 @@ impl FileManagerView {
             .child(
                 self.i18n
                     .t("fileManager.confirmDeleteDesc")
-                    .replace("{{count}}", &files.len().to_string()),
+                    .replace("{{count}}", &count.to_string()),
             )
             .child(self.render_file_manager_dialog_buttons(true, cx))
             .into_any_element()

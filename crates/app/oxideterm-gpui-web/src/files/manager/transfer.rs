@@ -25,20 +25,26 @@ fn split(path: &Path) -> Result<(&str, &str), String> {
     Ok((parent, name))
 }
 
-async fn names(root: &DeviceFolder, dir: &str) -> Result<HashSet<String>, String> {
-    Ok(entries(root, dir)
-        .await?
-        .into_iter()
-        .map(|e| e.name)
-        .collect())
+async fn directory_index(root: &DeviceFolder, dir: &str) -> Result<HashMap<String, bool>, String> {
+    let entries = root.child_kinds(dir).await.map_err(err)?;
+    let mut index = HashMap::with_capacity(entries.len());
+    for (name, directory) in entries {
+        validate_filename(&name)?;
+        index.insert(name, directory);
+    }
+    Ok(index)
 }
 
-fn available(dir: &str, name: &str, used: &HashSet<String>) -> PathBuf {
-    unique_copy_path_with(&Path::new(dir).join(name), |p| {
-        p.file_name()
-            .and_then(|s| s.to_str())
-            .is_some_and(|n| used.contains(n))
-    })
+async fn names(root: &DeviceFolder, dir: &str) -> Result<HashSet<String>, String> {
+    root.child_kinds(dir)
+        .await
+        .map_err(err)?
+        .into_iter()
+        .map(|(name, _)| {
+            validate_filename(&name)?;
+            Ok(name)
+        })
+        .collect()
 }
 
 pub(super) async fn batch(
@@ -47,6 +53,7 @@ pub(super) async fn batch(
     paths: Vec<String>,
     progress: BatchProgress,
 ) -> Result<(), String> {
+    let mut copies = CopyNames::default();
     let (destination, cut) = match kind {
         FileBatch::BrowserDrop {
             destination,
@@ -55,14 +62,18 @@ pub(super) async fn batch(
             let dir = root.directory(&destination).await.map_err(err)?;
             let mut existing = names(&dir, "/").await?;
             let mut reserved: HashSet<_> = payload.0.iter().map(|item| item.name()).collect();
+            let total = payload.0.len();
             for (index, item) in payload.0.into_iter().enumerate() {
                 let mut import = BrowserImport::open(item).await?;
                 while !import.complete() {
                     import.read_chunk().await?;
                 }
                 reserved.remove(&import.name);
-                let used = existing.union(&reserved).cloned().collect();
-                let path = available("/", &import.name, &used);
+                let path = copies.available(Path::new("/").join(&import.name), |p| {
+                    p.file_name()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(|n| existing.contains(n) || reserved.contains(n))
+                });
                 let (_, name) = split(&path)?;
                 for (relative, data) in import.take_tree() {
                     let to = if relative.is_empty() {
@@ -78,6 +89,7 @@ pub(super) async fn batch(
                 }
                 existing.insert(name.to_owned());
                 progress(LocalBatchProgress {
+                    total,
                     current: index + 1,
                     file_name: name.to_owned(),
                 });
@@ -89,10 +101,23 @@ pub(super) async fn batch(
         }
         FileBatch::Duplicate => (None, false),
     };
+    let mut destinations: HashMap<&str, HashSet<String>> = HashMap::new();
     for (index, from) in paths.iter().enumerate() {
         let (parent, name) = split(Path::new(from))?;
         let dir = destination.as_deref().unwrap_or(parent);
-        let to = available(dir, name, &names(&root, dir).await?)
+        let used = match destinations.entry(dir) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(names(&root, dir).await?)
+            }
+        };
+        let target = copies.available(Path::new(dir).join(name), |p| {
+            p.file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(|n| used.contains(n))
+        });
+        let chosen = split(&target)?.1.to_owned();
+        let to = target
             .to_str()
             .ok_or("ide.validation.nameInvalid")?
             .to_owned();
@@ -105,7 +130,9 @@ pub(super) async fn batch(
                 .await
                 .map_err(err)?;
         }
+        used.insert(chosen);
         progress(LocalBatchProgress {
+            total: paths.len(),
             current: index + 1,
             file_name: name.to_owned(),
         });
@@ -120,41 +147,44 @@ pub(super) async fn compress(
 ) -> Result<PathBuf, String> {
     let (parent, name) = split(to)?;
     let dest = root.directory(parent).await.map_err(err)?;
-    let rows = entries(&dest, "/").await?;
-    let used = rows.iter().map(|e| e.name.clone()).collect();
-    let output = available(parent, name, &used);
+    let rows = directory_index(&dest, "/").await?;
+    let output = unique_copy_path_with(&Path::new(parent).join(name), |p| {
+        p.file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|n| rows.contains_key(n))
+    });
     let mut work = Vec::new();
     for path in paths {
         let (src, leaf) = split(Path::new(&path))?;
         if src != parent {
             return Err(INVALID.into());
         }
-        let entry = rows.iter().find(|e| e.name == leaf).ok_or("ENOENT")?;
-        work.push((leaf.to_owned(), entry.clone()));
+        let directory = *rows.get(leaf).ok_or("ENOENT")?;
+        work.push((leaf.to_owned(), directory));
     }
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated);
     let mut bytes = 0;
     let mut count = 0;
-    while let Some((name, entry)) = work.pop() {
+    while let Some((name, directory)) = work.pop() {
         count += 1;
         if count > MAX_ARCHIVE_ENTRIES {
             return Err(LIMIT.into());
         }
-        if entry.is_directory_like() {
+        let path = format!("/{name}");
+        if directory {
             zip.add_directory(&name, options).map_err(|_| INVALID)?;
-            let children = entries(&dest, &entry.path).await?;
+            let children = dest.child_kinds(&path).await.map_err(err)?;
             if count + work.len() + children.len() > MAX_ARCHIVE_ENTRIES {
                 return Err(LIMIT.into());
             }
-            work.extend(
-                children
-                    .into_iter()
-                    .map(|e| (format!("{name}/{}", e.name), e)),
-            );
+            for (child_name, directory) in children {
+                validate_filename(&child_name)?;
+                work.push((format!("{name}/{child_name}"), directory));
+            }
         } else {
-            let file = dest.snapshot(&entry.path).await.map_err(err)?;
+            let file = dest.snapshot(&path).await.map_err(err)?;
             let size = file.size() as u64;
             bytes += size;
             if bytes > MAX_ARCHIVE_BYTES {
@@ -198,22 +228,19 @@ async fn write_archive(
     tree: BTreeMap<String, Option<Vec<u8>>>,
 ) -> Result<(), String> {
     // Validate every existing destination before creating entries. New files use create-only writes.
-    let mut children = HashMap::from([("/".to_string(), entries(&root, "/").await?)]);
+    let mut children = HashMap::from([("/".to_string(), directory_index(&root, "/").await?)]);
     let mut dirs = HashMap::from([("/".to_string(), root)]);
     for (path, data) in &tree {
         let (parent, name) = split(Path::new(path))?;
-        if let Some(e) = children
-            .get(parent)
-            .and_then(|rows| rows.iter().find(|e| e.name == name))
-        {
-            if data.is_some() || !e.is_directory_like() {
+        if let Some(&directory) = children.get(parent).and_then(|rows| rows.get(name)) {
+            if data.is_some() || !directory {
                 return Err(CONFLICT.into());
             }
             let dir = dirs[parent]
                 .directory(&child("/", name)?)
                 .await
                 .map_err(err)?;
-            children.insert(path.clone(), entries(&dir, "/").await?);
+            children.insert(path.clone(), directory_index(&dir, "/").await?);
             dirs.insert(path.clone(), dir);
         }
     }

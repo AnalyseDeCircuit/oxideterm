@@ -14,7 +14,7 @@ pub use bookmarks::{
     reordered_bookmarks,
 };
 pub use checksum::FileChecksums;
-pub use listing::{local_file_default_cmp, sorted_local_files};
+pub use listing::{LocalDirectory, LocalFileOrder, local_file_default_cmp, sorted_local_files};
 pub use model::{
     LocalArchiveEntry, LocalArchiveInfo, LocalBatchProgress, LocalBookmark, LocalChecksumResult,
     LocalClipboard, LocalClipboardMode, LocalDrive, LocalFileEntry, LocalFileProperties,
@@ -22,11 +22,11 @@ pub use model::{
     LocalSidebarLocation, LocalSidebarLocationKind, LocalSortDirection, LocalSortField,
 };
 pub use path_completion::{
-    PathCompletionCandidate, PathCompletionRequest, local_path_completion_request,
-    split_path_completion_request,
+    PathCompletionCandidate, PathCompletionIndex, PathCompletionRequest,
+    local_path_completion_request, split_path_completion_request,
 };
 pub use paths::{
-    join_local_path, local_parent_path, local_path_segments, normalize_local_path,
+    CopyNames, join_local_path, local_parent_path, local_path_segments, normalize_local_path,
     unique_copy_path_with, validate_local_name,
 };
 pub use preview_format::{

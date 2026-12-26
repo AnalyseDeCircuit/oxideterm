@@ -1,4 +1,5 @@
-use std::path::Path;
+use cap_primitives::fs as cap;
+use std::{fs::File, io, path::Path};
 
 pub fn copy_recursively(source: &Path, target: &Path) -> std::io::Result<()> {
     copy_recursively_with_progress(source, target, &mut |_, _| {})
@@ -22,48 +23,150 @@ pub fn copy_recursively_with_progress(
     target: &Path,
     progress: &mut impl FnMut(&Path, Option<u64>),
 ) -> std::io::Result<()> {
-    copy_entry(source, target, true, progress)
+    copy_batch_tree(source, target, &std::cell::Cell::new(1), progress)
 }
 
-fn copy_entry(
+pub(crate) fn copy_batch_tree(
     source: &Path,
     target: &Path,
-    is_root: bool,
+    discovered: &std::cell::Cell<usize>,
     progress: &mut impl FnMut(&Path, Option<u64>),
 ) -> std::io::Result<()> {
-    let metadata = std::fs::symlink_metadata(source).inspect_err(|_| progress(source, None))?;
-    if metadata.is_dir() {
-        // Creating a destination inside the source would feed it back into read_dir.
-        if is_root
-            && super::paths::directory_contains_target(source, target)
-                .inspect_err(|_| progress(source, None))?
-        {
-            progress(source, None);
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "fileManager.destinationInsideSource",
-            ));
-        }
-        std::fs::create_dir_all(target).inspect_err(|_| progress(source, None))?;
-        let entries = std::fs::read_dir(source).inspect_err(|_| progress(source, None))?;
-        for entry in entries {
-            let entry = entry.inspect_err(|_| progress(source, None))?;
-            copy_entry(
-                &entry.path(),
-                &target.join(entry.file_name()),
-                false,
-                progress,
-            )?;
-        }
-        progress(source, Some(0));
-    } else {
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).inspect_err(|_| progress(source, None))?;
-        }
-        let copied = std::fs::copy(source, target).inspect_err(|_| progress(source, None))?;
+    let (parent, name, directory) =
+        prepare_copy(source, target).inspect_err(|_| progress(source, None))?;
+    copy_tree(source, &parent, &name, directory, discovered, progress)
+}
+
+fn prepare_copy(source: &Path, target: &Path) -> io::Result<(File, std::ffi::OsString, bool)> {
+    let directory = source.symlink_metadata()?.is_dir();
+    let (ancestor, missing) =
+        crate::paths::resolve_destination(directory.then_some(source), target)?;
+    // Resolve user-selected aliases once. From the filesystem root onward, do
+    // not follow a replacement link in any checked component.
+    let root = ancestor
+        .ancestors()
+        .last()
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    let mut parent = cap::open_ambient_dir(root, cap_primitives::ambient_authority())?;
+    for component in ancestor.strip_prefix(root).map_err(io::Error::other)? {
+        parent = cap::open_dir_nofollow(&parent, Path::new(component))?;
+    }
+    let mut missing = missing.into_iter();
+    let name = missing.next().ok_or(io::ErrorKind::AlreadyExists)?;
+    for part in missing.rev() {
+        parent = create_directory(&parent, Path::new(&part))?;
+    }
+    Ok((parent, name, directory))
+}
+
+fn create_directory(parent: &File, name: &Path) -> io::Result<File> {
+    // Never merge into a directory or link installed after name selection.
+    cap::create_dir(parent, name, &cap::DirOptions::new())?;
+    cap::open_dir_nofollow(parent, name)
+}
+
+fn copy_tree(
+    source: &Path,
+    parent: &File,
+    name: &std::ffi::OsStr,
+    directory: bool,
+    discovered: &std::cell::Cell<usize>,
+    progress: &mut impl FnMut(&Path, Option<u64>),
+) -> std::io::Result<()> {
+    let name = Path::new(name);
+    if !directory {
+        let copied = copy_file(source, parent, name).inspect_err(|_| progress(source, None))?;
         progress(source, Some(copied));
+        return Ok(());
+    }
+    let output = create_directory(parent, name).inspect_err(|_| progress(source, None))?;
+    // Count children during the only directory read and close the iterator before descending.
+    let children = std::fs::read_dir(source)
+        .and_then(|entries| {
+            entries
+                .map(|entry| entry.map(|entry| entry.file_name()))
+                .collect::<io::Result<Vec<_>>>()
+        })
+        .inspect_err(|_| progress(source, None))?;
+    discovered.set(discovered.get().saturating_add(children.len()));
+    for child in children {
+        let path = source.join(&child);
+        let is_dir = path
+            .symlink_metadata()
+            .inspect_err(|_| progress(&path, None))?
+            .is_dir();
+        copy_tree(&path, &output, &child, is_dir, discovered, progress)?;
+    }
+    // Unix permits renaming an open directory. Do not report a successful
+    // move fallback (which deletes the source) if our output was displaced.
+    #[cfg(unix)]
+    verify_output(parent, name, &output).inspect_err(|_| progress(source, None))?;
+    progress(source, Some(0));
+    Ok(())
+}
+
+#[cfg(unix)]
+fn verify_output(parent: &File, name: &Path, output: &File) -> io::Result<()> {
+    use cap::MetadataExt as _;
+    use std::os::unix::fs::MetadataExt as _;
+    let current = cap::stat(parent, name, cap::FollowSymlinks::No)?;
+    let created = output.metadata()?;
+    if (current.dev(), current.ino()) != (created.dev(), created.ino()) {
+        return Err(io::ErrorKind::AlreadyExists.into());
     }
     Ok(())
+}
+
+fn copy_file(source: &Path, parent: &File, name: &Path) -> io::Result<u64> {
+    let input = File::open(source)?;
+    let metadata = input.metadata()?;
+    if !metadata.is_file() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    // Preserve APFS cloning without reopening the destination by path.
+    #[cfg(target_os = "macos")]
+    {
+        use rustix::{
+            fs::{CloneFlags, fclonefileat},
+            io::Errno,
+        };
+        match fclonefileat(&input, parent, name, CloneFlags::empty()) {
+            Ok(()) => return Ok(metadata.len()),
+            Err(Errno::XDEV | Errno::NOTSUP | Errno::NOSYS) => {}
+            Err(err) => return Err(err.into()),
+        }
+    }
+    let mut options = cap::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use cap::OpenOptionsExt;
+        use std::os::unix::fs::PermissionsExt;
+        options.mode(metadata.permissions().mode());
+    }
+    let output = cap::open(parent, name, &options)?;
+    #[cfg(target_os = "macos")]
+    {
+        use rustix::fs::{
+            CopyfileFlags, copyfile_state_alloc, copyfile_state_free, copyfile_state_get_copied,
+            fcopyfile,
+        };
+        let state = copyfile_state_alloc()?;
+        // SAFETY: The freshly allocated state is private to this copy, and is
+        // released on both success and failure before returning either result.
+        unsafe {
+            let bytes = fcopyfile(&input, &output, state, CopyfileFlags::ALL)
+                .and_then(|()| copyfile_state_get_copied(state));
+            copyfile_state_free(state)?;
+            Ok(bytes?)
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let bytes = io::copy(&mut &input, &mut &output)?;
+        output.set_permissions(metadata.permissions())?;
+        Ok(bytes)
+    }
 }
 
 #[cfg(test)]
@@ -81,7 +184,7 @@ mod tests {
                 .as_nanos()
         ));
         let source = root.join("source");
-        let target = root.join("target");
+        let target = root.join("missing/parents/target");
         std::fs::create_dir_all(source.join("nested")).unwrap();
         std::fs::write(source.join("nested/data.txt"), b"example").unwrap();
 
@@ -97,6 +200,46 @@ mod tests {
         );
         assert!(completed.contains(&(Path::new("nested/data.txt").to_path_buf(), Some(7))));
         assert!(completed.contains(&(Path::new("nested").to_path_buf(), Some(0))));
+        let nested = source.join("nested/copy");
+        assert_eq!(
+            copy_recursively(&source, &nested).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+        assert!(!nested.exists());
+        #[cfg(unix)]
+        {
+            let alias = root.join("alias");
+            std::os::unix::fs::symlink(source.join("nested"), &alias).unwrap();
+            assert!(copy_recursively(&source, &alias.join("copy")).is_err());
+            assert!(!nested.exists());
+        }
+        let mut counts = Vec::new();
+        crate::duplicate_local_files(vec![source.to_string_lossy().into_owned()], 1, None, |p| {
+            counts.push((p.current, p.total))
+        })
+        .unwrap();
+        assert_eq!(counts, [(1, 3), (2, 3), (3, 3)]);
+        assert_eq!(
+            std::fs::read(root.join("source (1)/nested/data.txt")).unwrap(),
+            b"example"
+        );
+        let destination = root.join("moved");
+        std::fs::create_dir(&destination).unwrap();
+        counts.clear();
+        crate::paste_local_files(
+            vec![source.to_string_lossy().into_owned()],
+            destination.to_string_lossy().into_owned(),
+            crate::LocalClipboardMode::Cut,
+            1,
+            None,
+            |p| counts.push((p.current, p.total)),
+        )
+        .unwrap();
+        assert_eq!(counts, [(1, 1)]);
+        assert_eq!(
+            std::fs::read(destination.join("source/nested/data.txt")).unwrap(),
+            b"example"
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -124,11 +267,102 @@ mod tests {
             assert_eq!(events, vec![(source.clone(), None)]);
         }
         let unresolved = root.path().join("missing/../source/copy");
-        assert!(copy_recursively(&source, &unresolved).is_err());
+        assert_eq!(
+            copy_recursively(&source, &unresolved)
+                .unwrap_err()
+                .to_string(),
+            "fileManager.destinationInsideSource"
+        );
+        for mode in [
+            crate::LocalClipboardMode::Cut,
+            crate::LocalClipboardMode::Copy,
+        ] {
+            let result = crate::paste_local_files(
+                vec![source.to_string_lossy().into_owned()],
+                source.join("missing/..").to_string_lossy().into_owned(),
+                mode,
+                1,
+                None,
+                |_| panic!("invalid destination reported success"),
+            );
+            assert_eq!(result.unwrap_err(), "fileManager.destinationInsideSource");
+        }
+        assert!(!source.join("missing").exists());
+        assert!(!source.join("source").exists());
         assert!(!root.path().join("missing").exists());
         assert_eq!(std::fs::read(file).unwrap(), b"original");
         assert!(!source.join("copy").exists());
         assert!(!source.join("nested/new").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recursive_copy_rejects_replaced_outputs_without_writing_through_links() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        std::fs::create_dir(&source).unwrap();
+        std::fs::write(source.join("a"), b"alpha").unwrap();
+        std::fs::write(source.join("b"), b"beta").unwrap();
+        let redirected = root.path().join("redirected");
+        std::fs::create_dir(&redirected).unwrap();
+        for replace_root in [false, true] {
+            let target = root.path().join(if replace_root { "tree" } else { "leaf" });
+            let mut failed = Vec::new();
+            let mut next = None;
+            let result = copy_recursively_with_progress(&source, &target, &mut |path, bytes| {
+                if bytes.is_none() {
+                    failed.push(path.to_owned());
+                } else if next.is_none() {
+                    // Change the destination between two real writes, independent of read_dir order.
+                    let other = if path.ends_with("a") { "b" } else { "a" };
+                    next = Some(source.join(other));
+                    if replace_root {
+                        std::fs::rename(&target, root.path().join("detached")).unwrap();
+                        symlink(&redirected, &target).unwrap();
+                    } else {
+                        symlink(path, target.join(other)).unwrap();
+                    }
+                }
+            });
+            assert!(result.is_err());
+            let other = next.unwrap();
+            if replace_root {
+                assert_eq!(failed, [source.clone()]);
+                assert!(!redirected.join(other.file_name().unwrap()).exists());
+            } else {
+                assert_eq!(failed, [other]);
+            }
+            assert_eq!(std::fs::read(source.join("a")).unwrap(), b"alpha");
+            assert_eq!(std::fs::read(source.join("b")).unwrap(), b"beta");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recursive_copy_cut_renames_a_dangling_link_without_resolving_its_referent() {
+        let root = tempfile::tempdir().unwrap();
+        let link = root.path().join("link");
+        let destination = root.path().join("destination");
+        std::fs::create_dir(&destination).unwrap();
+        std::os::unix::fs::symlink("missing", &link).unwrap();
+        crate::paste_local_files(
+            vec![link.to_string_lossy().into_owned()],
+            destination.to_string_lossy().into_owned(),
+            crate::LocalClipboardMode::Cut,
+            1,
+            None,
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_link(destination.join("link")).unwrap(),
+            Path::new("missing")
+        );
+        assert_eq!(
+            link.symlink_metadata().unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
     }
 
     #[test]

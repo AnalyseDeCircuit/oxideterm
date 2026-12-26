@@ -1,7 +1,7 @@
 use super::{
-    ArchiveEntryOutcome, LocalBatchProgress, LocalClipboardMode, compress_local_files,
-    copy_recursively_with_progress, extract_local_archive, local_file_audit_context,
-    unique_copy_path, would_move_directory_into_itself,
+    ArchiveEntryOutcome, CopyNames, LocalBatchProgress, LocalClipboardMode, compress_local_files,
+    extract_local_archive, local_file_audit_context, operations::copy_batch_tree,
+    paths::check_move_destination,
 };
 use oxideterm_audit::{AuditContext, AuditSource};
 use std::path::Path;
@@ -34,6 +34,8 @@ pub fn paste_local_files(
     let done = std::cell::Cell::new(0usize);
     let bytes = std::cell::Cell::new(0u64);
     let copied = std::cell::Cell::new(false);
+    let mut names = CopyNames::default();
+    let discovered = std::cell::Cell::new(sources.len());
     let mut attempted_source = None;
     let mut failed_object = None;
     let result: Result<(), String> = (|| {
@@ -43,12 +45,9 @@ pub fn paste_local_files(
             let Some(name) = source_path.file_name() else {
                 return Err("Source has no file name".to_string());
             };
-            let target = unique_copy_path(&std::path::Path::new(&destination).join(name));
-            if mode == LocalClipboardMode::Cut
-                && would_move_directory_into_itself(source_path, &target)
-            {
-                return Err("fileManager.destinationInsideSource".to_string());
-            }
+            let target = names.available(Path::new(&destination).join(name), |p| {
+                p.symlink_metadata().is_ok()
+            });
             let mut progress = |path: &std::path::Path, copied_bytes: Option<u64>| {
                 if let Some(copied_bytes) = copied_bytes {
                     done.set(done.get() + 1);
@@ -91,11 +90,15 @@ pub fn paste_local_files(
                     .map(|name| name.to_string_lossy().to_string())
                     .unwrap_or_default();
                 notify(LocalBatchProgress {
+                    total: discovered.get(),
                     current: done.get(),
                     file_name,
                 });
             };
             if mode == LocalClipboardMode::Cut {
+                check_move_destination(source_path, &target)
+                    .inspect_err(|_| progress(source_path, None))
+                    .map_err(|err| err.to_string())?;
                 match std::fs::rename(source_path, &target) {
                     Ok(()) => {
                         done.set(done.get() + 1);
@@ -118,13 +121,14 @@ pub fn paste_local_files(
                                 );
                         }
                         notify(LocalBatchProgress {
+                            total: discovered.get(),
                             current: done.get(),
                             file_name: name.to_string_lossy().into_owned(),
                         });
                         Ok(())
                     }
                     Err(_) => {
-                        copy_recursively_with_progress(source_path, &target, &mut progress)
+                        copy_batch_tree(source_path, &target, &discovered, &mut progress)
                             .map_err(|error| error.to_string())?;
                         let removal = if source_path.is_dir() {
                             std::fs::remove_dir_all(source_path)
@@ -172,12 +176,13 @@ pub fn paste_local_files(
                     }
                 }
             } else {
-                copy_recursively_with_progress(source_path, &target, &mut progress)
+                copy_batch_tree(source_path, &target, &discovered, &mut progress)
                     .map_err(|error| error.to_string())
             }?;
         }
         Ok(())
     })();
+    let total = total.max(discovered.get());
     audit.summary(&format!("destination={destination}; sources={}; completed_objects={}; estimated_objects={total}; failed_object={}; copied_bytes={}", sources.len(), done.get(), if result.is_err() { failed_object.as_deref().or(attempted_source).unwrap_or("unknown") } else { "none" }, if copied.get() { bytes.get().to_string() } else { "unknown".into() }));
     audit.finish(
         if result.is_ok() {
@@ -212,13 +217,15 @@ pub fn duplicate_local_files(
         context.parent_id = audit.id().map(str::to_owned);
         context
     });
+    let mut names = CopyNames::default();
+    let discovered = std::cell::Cell::new(paths.len());
     let mut attempted_source = None;
     let mut failed_object = None;
     let result: Result<(), String> = (|| {
         for path in &paths {
             attempted_source = Some(path.as_str());
             let source = std::path::Path::new(&path);
-            let target = unique_copy_path(source);
+            let target = names.available(source.to_owned(), |p| p.symlink_metadata().is_ok());
             let mut progress = |path: &std::path::Path, copied_bytes: Option<u64>| {
                 if let Some(copied_bytes) = copied_bytes {
                     done += 1;
@@ -260,15 +267,17 @@ pub fn duplicate_local_files(
                     .map(|name| name.to_string_lossy().to_string())
                     .unwrap_or_default();
                 notify(LocalBatchProgress {
+                    total: discovered.get(),
                     current: done,
                     file_name,
                 });
             };
-            copy_recursively_with_progress(source, &target, &mut progress)
+            copy_batch_tree(source, &target, &discovered, &mut progress)
                 .map_err(|error| error.to_string())?;
         }
         Ok(())
     })();
+    let total = total.max(discovered.get());
     audit.summary(&format!("sources={}; completed_objects={done}; estimated_objects={total}; failed_object={}; copied_bytes={bytes}", paths.len(), if result.is_err() { failed_object.as_deref().or(attempted_source).unwrap_or("unknown") } else { "none" }));
     audit.finish(
         if result.is_ok() {
@@ -307,6 +316,8 @@ pub fn copy_dropped_local_files(
         context.parent_id = audit.id().map(str::to_owned);
         context
     });
+    let mut names = CopyNames::default();
+    let discovered = std::cell::Cell::new(sources.len());
     let mut attempted_source = None;
     let mut failed_object = None;
     let result: Result<(), String> = (|| {
@@ -316,7 +327,9 @@ pub fn copy_dropped_local_files(
             let Some(name) = source_path.file_name() else {
                 return Err("Source has no file name".to_string());
             };
-            let target = unique_copy_path(&std::path::Path::new(&destination).join(name));
+            let target = names.available(Path::new(&destination).join(name), |p| {
+                p.symlink_metadata().is_ok()
+            });
             let mut progress = |path: &std::path::Path, copied_bytes: Option<u64>| {
                 if let Some(copied_bytes) = copied_bytes {
                     done += 1;
@@ -358,15 +371,17 @@ pub fn copy_dropped_local_files(
                     .map(|name| name.to_string_lossy().to_string())
                     .unwrap_or_default();
                 notify(LocalBatchProgress {
+                    total: discovered.get(),
                     current: done,
                     file_name,
                 });
             };
-            copy_recursively_with_progress(source_path, &target, &mut progress)
+            copy_batch_tree(source_path, &target, &discovered, &mut progress)
                 .map_err(|error| error.to_string())?;
         }
         Ok(())
     })();
+    let total = total.max(discovered.get());
     audit.summary(&format!("destination={destination}; sources={}; completed_objects={done}; estimated_objects={total}; failed_object={}; copied_bytes={bytes}", sources.len(), if result.is_err() { failed_object.as_deref().or(attempted_source).unwrap_or("unknown") } else { "none" }));
     audit.finish(
         if result.is_ok() {

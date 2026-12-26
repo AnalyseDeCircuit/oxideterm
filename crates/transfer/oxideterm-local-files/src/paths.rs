@@ -228,13 +228,33 @@ pub fn validate_local_name(name: &str) -> Result<(), String> {
 
 #[cfg(not(target_family = "wasm"))]
 pub fn unique_copy_path(path: &Path) -> PathBuf {
-    unique_copy_path_with(path, Path::exists)
+    unique_copy_path_with(path, |p| p.symlink_metadata().is_ok())
 }
 
 pub fn unique_copy_path_with(path: &Path, exists: impl Fn(&Path) -> bool) -> PathBuf {
     if !exists(path) {
-        return path.to_path_buf();
+        return path.to_owned();
     }
+    copy_path_from(path, &mut 1, exists)
+}
+
+/// Each successful reservation stays occupied for the remainder of this batch.
+#[derive(Default)]
+pub struct CopyNames(std::collections::HashMap<PathBuf, usize>);
+
+impl CopyNames {
+    pub fn available(&mut self, path: PathBuf, exists: impl Fn(&Path) -> bool) -> PathBuf {
+        if !exists(&path) {
+            return path;
+        }
+        let mut next = self.0.get(&path).copied().unwrap_or(1);
+        let candidate = copy_path_from(&path, &mut next, exists);
+        self.0.insert(path, next);
+        candidate
+    }
+}
+
+fn copy_path_from(path: &Path, next: &mut usize, exists: impl Fn(&Path) -> bool) -> PathBuf {
     let parent = path.parent().unwrap_or_else(|| Path::new(""));
     let stem = path
         .file_stem()
@@ -244,13 +264,14 @@ pub fn unique_copy_path_with(path: &Path, exists: impl Fn(&Path) -> bool) -> Pat
         .extension()
         .map(|ext| format!(".{}", ext.to_string_lossy()))
         .unwrap_or_default();
-    for index in 1usize.. {
+    for index in *next.. {
         let candidate = if index == 101 {
             parent.join(format!("{stem} (copy){ext}"))
         } else {
             parent.join(format!("{stem} ({index}){ext}"))
         };
         if !exists(&candidate) {
+            *next = index + 1;
             return candidate;
         }
     }
@@ -259,25 +280,56 @@ pub fn unique_copy_path_with(path: &Path, exists: impl Fn(&Path) -> bool) -> Pat
 
 #[cfg(not(target_family = "wasm"))]
 pub fn would_move_directory_into_itself(source: &Path, target: &Path) -> bool {
-    // A rename may still be valid for a dangling symlink. The copy fallback
-    // must resolve the paths successfully before creating any directories.
-    directory_contains_target(source, target).unwrap_or(false)
+    check_move_destination(source, target)
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::InvalidInput)
 }
 
 #[cfg(not(target_family = "wasm"))]
-pub(super) fn directory_contains_target(source: &Path, target: &Path) -> std::io::Result<bool> {
-    let source = source.canonicalize()?;
+pub(super) fn check_move_destination(source: &Path, target: &Path) -> std::io::Result<()> {
+    // Rename moves the link itself, even if its referent is missing.
+    if source.symlink_metadata()?.is_dir() {
+        resolve_destination(Some(source), target)?;
+    }
+    Ok(())
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(super) fn resolve_destination(
+    source_dir: Option<&Path>,
+    target: &Path,
+) -> std::io::Result<(PathBuf, Vec<std::ffi::OsString>)> {
+    use std::io::{Error, ErrorKind};
+    let invalid = || {
+        Error::new(
+            ErrorKind::InvalidInput,
+            "fileManager.destinationInsideSource",
+        )
+    };
+    let source = source_dir.map(Path::canonicalize).transpose()?;
     let absolute = std::path::absolute(target)?;
     let mut ancestor = absolute.as_path();
+    let mut missing = Vec::new();
     loop {
         match ancestor.canonicalize() {
-            Ok(resolved) => return Ok(resolved.starts_with(&source)),
+            Ok(resolved) => {
+                if source.as_ref().is_some_and(|dir| resolved.starts_with(dir)) {
+                    return Err(invalid());
+                }
+                if missing.is_empty() {
+                    return Err(ErrorKind::AlreadyExists.into());
+                }
+                return Ok((resolved, missing));
+            }
             // Only strip missing names. Skipping an unresolved ".." could
-            // make create_dir_all walk back into the source tree.
-            Err(error)
-                if error.kind() == std::io::ErrorKind::NotFound
-                    && ancestor.file_name().is_some() =>
-            {
+            // make parent creation walk back into the source tree.
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                if ancestor.ends_with("..") {
+                    return Err(invalid());
+                }
+                let Some(name) = ancestor.file_name() else {
+                    return Err(error);
+                };
+                missing.push(name.to_owned());
                 ancestor = ancestor.parent().ok_or(error)?;
             }
             Err(error) => return Err(error),

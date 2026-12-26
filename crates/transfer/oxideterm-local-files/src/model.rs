@@ -1,4 +1,5 @@
 pub struct LocalBatchProgress {
+    pub total: usize,
     pub current: usize,
     pub file_name: String,
 }

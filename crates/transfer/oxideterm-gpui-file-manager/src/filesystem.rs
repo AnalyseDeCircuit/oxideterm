@@ -92,7 +92,7 @@ pub enum FileMutation {
     CreateFolder(String),
     CreateFile(String),
     Rename { from: String, to: String },
-    Delete(Vec<String>),
+    Delete(std::sync::Arc<Vec<String>>),
 }
 
 /// Host operations for one file manager. Paths identify entries in the host filesystem.
@@ -112,16 +112,30 @@ pub trait FileSystemBridge {
         before: &[LocalBookmark],
         next: &[LocalBookmark],
     ) -> FileIo<Result<(), String>>;
-    fn list(&self, path: &str, cx: &App) -> FileIo<Result<Vec<LocalFileEntry>, String>>;
-    fn mutate(&self, dir: &str, action: FileMutation) -> FileIo<Result<(), String>>;
+    fn list(
+        &self,
+        path: &str,
+        cx: &App,
+    ) -> FileIo<Result<oxideterm_local_files::LocalDirectory, String>>;
+    fn completion(
+        &self,
+        path: &str,
+        cx: &App,
+    ) -> FileIo<Result<Vec<oxideterm_local_files::PathCompletionCandidate>, String>>;
+    fn mutate(&self, dir: &str, action: FileMutation, cx: &App) -> FileIo<Result<(), String>>;
     #[cfg(not(target_family = "wasm"))]
     fn resolve_drop(&self, paths: &[PathBuf]) -> Vec<String>;
     fn batch_units(&self, paths: &[String]) -> usize;
-    fn compress(&self, sources: &[String], destination: &Path) -> FileIo<Result<PathBuf, String>>;
+    fn compress(
+        &self,
+        sources: Vec<String>,
+        destination: &Path,
+        cx: &App,
+    ) -> FileIo<Result<PathBuf, String>>;
     fn can_extract(&self, name: &str) -> bool {
         oxideterm_local_files::can_extract_archive(name)
     }
-    fn extract(&self, archive: &str, destination: &str) -> FileIo<Result<(), String>>;
+    fn extract(&self, archive: &str, destination: &str, cx: &App) -> FileIo<Result<(), String>>;
     fn properties(&self, entry: &LocalFileEntry) -> LocalFileProperties;
     fn checksum(&self, path: String, cx: &App) -> Task<Result<LocalChecksumResult, String>>;
     fn metadata(&self, path: &str) -> Option<LocalPreviewMetadata>;
