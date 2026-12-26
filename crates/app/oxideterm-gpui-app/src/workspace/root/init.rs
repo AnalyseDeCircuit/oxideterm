@@ -1782,7 +1782,7 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn workspace_chrome_divider(&self) -> Rgba {
-        self.workspace_divider_color(self.tokens.ui.border, 0x66)
+        self.workspace_divider_color(self.tokens.ui.border, 0x45)
     }
 
     pub(in crate::workspace) fn workspace_divider_color(
@@ -1798,7 +1798,7 @@ impl WorkspaceApp {
             || (background.enabled && (background.image.is_some() || background.effect.is_some()));
         // Decorative seams should not cut through translucent surfaces like control outlines.
         let alpha = if translucent {
-            opaque_alpha.min(0x26)
+            opaque_alpha.min(0x20)
         } else {
             opaque_alpha
         };

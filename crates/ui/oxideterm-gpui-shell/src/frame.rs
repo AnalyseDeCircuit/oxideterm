@@ -134,24 +134,91 @@ impl Render for WorkspaceShell {
                 );
             }
         }
-        let center = div()
+        let use_sheet = !env.zen_mode && env.tokens.is_modern_shell();
+        let solid_chrome = env.chrome_background.a >= 0.99;
+        let sheet_radius = env.tokens.radii.lg;
+        let has_left_chrome = left_rail.is_some() || left.drawer.is_some();
+        let has_right_chrome = right_rail.is_some() || right.drawer.is_some();
+        let title_row = slots.title_row.filter(|_| !env.zen_mode);
+        let top_gutter = if title_row.is_some() { 0.0 } else { 4.0 };
+        let bottom_gutter = 6.0;
+        let left_gutter = if has_left_chrome { 2.0 } else { 6.0 };
+        let right_gutter = if has_right_chrome { 2.0 } else { 6.0 };
+        let main_content = div()
             .flex_1()
-            .flex()
-            .flex_col()
-            .min_w(px(env.tokens.metrics.min_main_width))
+            .debug_selector(|| "workspace-main-content".into())
+            .relative()
             .overflow_hidden()
-            .children(slots.tab_bar)
-            .child(
-                div()
-                    .flex_1()
-                    .debug_selector(|| "workspace-main-content".into())
-                    .relative()
-                    .overflow_hidden()
-                    .child(div().absolute().inset_0().child(slots.center))
-                    // Capture after terminal panes have had first refusal, below the
-                    // sidebar and its popovers. Ordinary controls still get the press.
-                    .children(left.content_press.or(right.content_press)),
-            );
+            .child(div().absolute().inset_0().child(slots.center))
+            // Capture after terminal panes have had first refusal, below the
+            // sidebar and its popovers. Ordinary controls still get the press.
+            .children(left.content_press.or(right.content_press));
+        let center = if use_sheet {
+            // Frame the workspace tab strip and active canvas inside one
+            // cohesive rounded sheet over the unified matte outer chrome.
+            let sheet = div()
+                .flex_1()
+                .size_full()
+                .relative()
+                .rounded(px(sheet_radius))
+                .when(solid_chrome, |sheet| {
+                    sheet
+                        .bg(gpui::rgb(env.tokens.ui.bg))
+                        .shadow(oxideterm_gpui_ui::surface::theme_card_shadow(&env.tokens))
+                })
+                .child(
+                    div()
+                        .size_full()
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .overflow_hidden()
+                        .children(slots.tab_bar)
+                        .child(main_content)
+                        // GPUI clips children to rectangular bounds rather than corner radii;
+                        // in solid mode, mask the four outer corner triangles with the exact
+                        // chrome fill so square child backgrounds never bleed past the curve.
+                        .when(solid_chrome, |clip| {
+                            clip.child(
+                                div()
+                                    .absolute()
+                                    .inset(px(-sheet_radius))
+                                    .rounded(px(sheet_radius * 2.0))
+                                    .border(px(sheet_radius))
+                                    .border_color(env.chrome_background),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(sheet_radius))
+                        .border_1()
+                        .border_color(env.divider),
+                );
+            div()
+                .flex_1()
+                .min_w(px(env.tokens.metrics.min_main_width))
+                .h_full()
+                .flex()
+                .flex_col()
+                .pt(px(top_gutter))
+                .pb(px(bottom_gutter))
+                .pl(px(left_gutter))
+                .pr(px(right_gutter))
+                .when(solid_chrome, |gutter| gutter.bg(env.chrome_background))
+                .child(sheet)
+        } else {
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .min_w(px(env.tokens.metrics.min_main_width))
+                .overflow_hidden()
+                .children(slots.tab_bar)
+                .child(main_content)
+        };
         slots
             .root
             .size_full()
@@ -159,7 +226,7 @@ impl Render for WorkspaceShell {
             .flex()
             .flex_col()
             .children(slots.background)
-            .children(slots.title_row.filter(|_| !env.zen_mode))
+            .children(title_row)
             .child(
                 div()
                     .flex_1()
@@ -167,6 +234,7 @@ impl Render for WorkspaceShell {
                     .relative()
                     .flex_row()
                     .overflow_hidden()
+                    .when(use_sheet && solid_chrome, |row| row.bg(env.chrome_background))
                     .children(chrome(left_rail))
                     .children(chrome(left.drawer))
                     .child(center)

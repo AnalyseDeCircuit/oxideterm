@@ -152,13 +152,22 @@ pub fn header_title(
     title: AnyElement,
 ) -> AnyElement {
     let theme = tokens.ui;
+    let modern = tokens.is_modern_shell();
     let title_inner = div()
         .flex()
         .items_center()
         .truncate()
         .text_size(px(tokens.metrics.sidebar_title_font_size))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(rgb(theme.text_secondary))
+        .font_weight(if modern {
+            gpui::FontWeight::SEMIBOLD
+        } else {
+            gpui::FontWeight::MEDIUM
+        })
+        .text_color(rgb(if modern {
+            theme.text_heading
+        } else {
+            theme.text_secondary
+        }))
         .child(title);
     if let Some(transition_gen) = transition_gen {
         oxideterm_gpui_ui::motion::fade_in(
@@ -189,8 +198,9 @@ pub fn header(
         // Use the same image-background opacity as the adjacent tab bar
         // without stacking it over the sidebar body's translucent tint.
         .bg(background)
-        .border_b_1()
-        .border_color(divider)
+        .when(!tokens.is_modern_shell(), |bar| {
+            bar.border_b_1().border_color(divider)
+        })
         .pl(px(10.0))
         .pr(px(10.0))
         .gap(px(4.0))
@@ -439,8 +449,9 @@ pub fn footer(
         .flex()
         .items_center()
         .gap(px(tokens.spacing.two))
-        .border_t_1()
-        .border_color(divider)
+        .when(!tokens.is_modern_shell(), |bar| {
+            bar.border_t_1().border_color(divider)
+        })
         .bg(background)
         .child(
             div()

@@ -23,11 +23,11 @@ pub(super) fn glyph(icon: LucideIcon, size: f32, color: u32) -> AnyElement {
 
 impl Workspace {
     pub(crate) fn chrome_divider(&self) -> Rgba {
-        self.divider(0x66)
+        self.divider(0x45)
     }
     pub(super) fn divider(&self, opaque: u32) -> Rgba {
         let alpha = if self.wallpaper.is_some() {
-            opaque.min(0x26)
+            opaque.min(0x20)
         } else {
             opaque
         };

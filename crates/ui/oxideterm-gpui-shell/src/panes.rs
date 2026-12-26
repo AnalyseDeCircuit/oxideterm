@@ -15,14 +15,14 @@ use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
-pub const SPLIT_HANDLE_LINE_ALPHA: u32 = 0xd9;
-const SPLIT_HANDLE_HOVER_BG_ALPHA: u32 = 0x12;
-const SPLIT_HANDLE_ACTIVE_BG_ALPHA: u32 = 0x1f;
-const SPLIT_HANDLE_HOVER_LINE_ALPHA: u32 = 0xcc;
+pub const SPLIT_HANDLE_LINE_ALPHA: u32 = 0x59;
+const SPLIT_HANDLE_HOVER_BG_ALPHA: u32 = 0x10;
+const SPLIT_HANDLE_ACTIVE_BG_ALPHA: u32 = 0x1a;
+const SPLIT_HANDLE_HOVER_LINE_ALPHA: u32 = 0xb3;
 const SPLIT_HANDLE_ACTIVE_LINE_ALPHA: u32 = 0xff;
-const SPLIT_HANDLE_LINE_WIDTH: f32 = 3.0;
-const SPLIT_HANDLE_HOVER_LINE_WIDTH: f32 = 4.0;
-const SPLIT_HANDLE_ACTIVE_LINE_WIDTH: f32 = 5.0;
+const SPLIT_HANDLE_LINE_WIDTH: f32 = 1.0;
+const SPLIT_HANDLE_HOVER_LINE_WIDTH: f32 = 2.0;
+const SPLIT_HANDLE_ACTIVE_LINE_WIDTH: f32 = 2.0;
 
 #[derive(Clone)]
 pub struct SplitDrag {
@@ -296,32 +296,92 @@ impl PaneTree<'_> {
             })
         };
         let zoomed = self.zoomed == Some(pane);
-        div()
-            .h(px(28.))
+        let is_active = self.active == Some(pane);
+        let header_group = SharedString::from(format!("pane-header-group-{}", pane.0));
+        let mut actions_row = div()
             .flex_none()
-            .px(px(6.))
             .flex()
             .items_center()
-            .gap(px(4.))
+            .gap(px(2.))
+            .when(!is_active, |row| {
+                row.opacity(0.0)
+                    .group_hover(header_group.clone(), |style| style.opacity(1.0))
+            });
+        if terminal {
+            actions_row = actions_row.child(action(
+                if zoomed {
+                    LucideIcon::Layers
+                } else {
+                    LucideIcon::Square
+                },
+                if zoomed {
+                    "tabbar.restore_pane_layout"
+                } else {
+                    "tabbar.zoom_pane"
+                },
+                ShellPaneRequest::ToggleZoom(tab, pane),
+            ));
+        }
+        actions_row = actions_row
+            .child(action(
+                LucideIcon::AppWindow,
+                "tabbar.move_pane_to_tab",
+                ShellPaneRequest::MoveOut(tab, pane, content, false),
+            ))
+            .when(self.supports_detach, |row| {
+                row.child(action(
+                    LucideIcon::ExternalLink,
+                    "tabbar.move_pane_to_window",
+                    ShellPaneRequest::MoveOut(tab, pane, content, true),
+                ))
+            })
+            .child(action(
+                LucideIcon::X,
+                "command_palette.cmd_close_pane",
+                ShellPaneRequest::ClosePane(tab, pane, content),
+            ));
+
+        div()
+            .group(header_group)
+            .h(px(28.))
+            .flex_none()
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
             .when_some(
                 oxideterm_gpui_ui::in_app_frosted_glass_blur(14.0),
                 |header, radius| header.backdrop_blur(radius),
             )
             .bg(self.header_background)
             .border_b_1()
-            .border_color(rgb(if self.active == Some(pane) {
-                tokens.ui.accent
+            .border_color(if is_active {
+                rgba((tokens.ui.accent << 8) | 0x80)
             } else {
-                tokens.ui.border
-            }))
+                self.divider
+            })
             .text_size(px(tokens.metrics.ui_text_xs))
-            .text_color(rgb(tokens.ui.text_muted))
+            .text_color(rgb(if is_active {
+                tokens.ui.text_heading
+            } else {
+                tokens.ui.text_muted
+            }))
+            .when(is_active, |row| {
+                row.child(
+                    div()
+                        .flex_none()
+                        .size(px(5.0))
+                        .rounded_full()
+                        .bg(rgb(tokens.ui.accent)),
+                )
+            })
             .child(
                 div()
                     .id(("pane-drag-title", pane.0))
                     .flex_1()
                     .min_w_0()
                     .truncate()
+                    .when(is_active, |label| label.font_weight(gpui::FontWeight::MEDIUM))
                     .cursor(CursorStyle::OpenHand)
                     .on_drag(
                         DraggedPane {
@@ -344,38 +404,8 @@ impl PaneTree<'_> {
                         }
                     }),
                 )
-                .child(format!("#{}", pane.0))
-                .child(action(
-                    if zoomed {
-                        LucideIcon::Layers
-                    } else {
-                        LucideIcon::Square
-                    },
-                    if zoomed {
-                        "tabbar.restore_pane_layout"
-                    } else {
-                        "tabbar.zoom_pane"
-                    },
-                    ShellPaneRequest::ToggleZoom(tab, pane),
-                ))
             })
-            .child(action(
-                LucideIcon::AppWindow,
-                "tabbar.move_pane_to_tab",
-                ShellPaneRequest::MoveOut(tab, pane, content, false),
-            ))
-            .when(self.supports_detach, |row| {
-                row.child(action(
-                    LucideIcon::ExternalLink,
-                    "tabbar.move_pane_to_window",
-                    ShellPaneRequest::MoveOut(tab, pane, content, true),
-                ))
-            })
-            .child(action(
-                LucideIcon::X,
-                "command_palette.cmd_close_pane",
-                ShellPaneRequest::ClosePane(tab, pane, content),
-            ))
+            .child(actions_row)
             .into_any_element()
     }
 

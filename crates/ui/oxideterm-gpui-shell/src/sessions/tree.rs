@@ -28,10 +28,31 @@ pub fn node_height(tokens: &ThemeTokens) -> f32 {
     28.0_f32.max((tokens.metrics.ui_text_xs + 16.0).round())
 }
 pub fn item_height(tokens: &ThemeTokens) -> f32 {
-    24.0_f32.max((tokens.metrics.ui_text_xs + 12.0).round())
+    if tokens.is_modern_shell() {
+        26.0_f32.max((tokens.metrics.ui_text_xs + 14.0).round())
+    } else {
+        24.0_f32.max((tokens.metrics.ui_text_xs + 12.0).round())
+    }
 }
-fn session_item_surface(theme: AppUiColors, selected: bool) -> Div {
-    if selected {
+fn session_item_surface(tokens: &ThemeTokens, selected: bool) -> Div {
+    let theme = tokens.ui;
+    if tokens.is_modern_shell() {
+        if selected {
+            let surface = if theme.is_light() {
+                rgb(theme.bg_card)
+            } else {
+                rgb(theme.bg_elevated)
+            };
+            div()
+                .bg(surface)
+                .border_1()
+                .border_color(oxideterm_gpui_ui::control_border_color(tokens))
+                .shadow(oxideterm_gpui_ui::surface::theme_card_shadow(tokens))
+        } else {
+            let hover_bg = oxideterm_gpui_ui::control_soft_hover_color(tokens);
+            div().hover(move |style| style.bg(hover_bg))
+        }
+    } else if selected {
         div().bg(rgba((theme.accent << 8) | SESSION_ROW_SELECTED_BG_ALPHA))
     } else {
         div().hover(move |style| style.bg(rgb(theme.bg_hover)))
@@ -53,7 +74,12 @@ pub fn session_row_accent_bar(theme: AppUiColors) -> Div {
 
 pub fn node_row(tokens: &ThemeTokens, selected: bool, accent_bar: bool, height: f32) -> Div {
     let theme = tokens.ui;
-    session_item_surface(theme, selected)
+    let radius = if tokens.is_modern_shell() {
+        tokens.radii.md
+    } else {
+        tokens.radii.sm
+    };
+    session_item_surface(tokens, selected)
         .relative()
         .w_full()
         .min_w_0()
@@ -61,7 +87,7 @@ pub fn node_row(tokens: &ThemeTokens, selected: bool, accent_bar: bool, height: 
         .px_2()
         .flex()
         .items_center()
-        .rounded(px(tokens.radii.sm))
+        .rounded(px(radius))
         .cursor_pointer()
         .when(accent_bar, |row| row.child(session_row_accent_bar(theme)))
 }
@@ -277,7 +303,8 @@ pub fn terminal(
     let text_size = tokens.metrics.ui_text_xs;
     let icon_selector = format!("session-terminal-icon-{}", session_id.0);
     let label_selector = format!("session-terminal-label-{}", session_id.0);
-    session_item_surface(theme, active)
+    let modern = tokens.is_modern_shell();
+    session_item_surface(tokens, active)
         .id(SharedString::from(format!(
             "session-terminal-row-{}",
             session_id.0
@@ -286,13 +313,17 @@ pub fn terminal(
         .relative()
         .w_full()
         .h(px(item_height))
-        .pl(px(6.0))
-        .pr(px(8.0))
+        .pl(px(if modern { 8.0 } else { 6.0 }))
+        .pr(px(if modern { 6.0 } else { 8.0 }))
         .gap(px(6.0))
         .flex()
         .flex_row()
         .items_center()
-        .rounded(px(tokens.radii.sm))
+        .rounded(px(if modern {
+            tokens.radii.md
+        } else {
+            tokens.radii.sm
+        }))
         .cursor_pointer()
         .child(
             div()
@@ -363,9 +394,33 @@ pub fn action(
     let text_size = tokens.metrics.ui_text_xs;
     let idle_label_color = mix_rgb(theme.text, theme.text_muted, 0.42);
     let idle_icon_color = theme.text_muted;
+    let modern = tokens.is_modern_shell();
     let (hover_bg, hover_fg) = match variant {
-        SessionActionVariant::Primary => (theme.bg_hover, theme.text),
-        SessionActionVariant::Danger => (mix_rgb(theme.bg_hover, theme.error, 0.14), theme.error),
+        SessionActionVariant::Primary => (
+            if modern {
+                oxideterm_gpui_ui::control_soft_hover_color(tokens)
+            } else {
+                rgb(theme.bg_hover)
+            },
+            if modern {
+                theme.text_heading
+            } else {
+                theme.text
+            },
+        ),
+        SessionActionVariant::Danger => (
+            if modern {
+                rgba((theme.error << 8) | if theme.is_light() { 0x18 } else { 0x24 })
+            } else {
+                rgb(mix_rgb(theme.bg_hover, theme.error, 0.14))
+            },
+            theme.error,
+        ),
+    };
+    let active_surface = if theme.is_light() {
+        rgb(theme.bg_card)
+    } else {
+        rgb(theme.bg_elevated)
     };
     let row_selector = format!("session-action-row-{debug_key}");
     let icon_selector = format!("session-action-icon-{debug_key}");
@@ -379,24 +434,44 @@ pub fn action(
         .group("session-action-row")
         .h(px(item_height))
         .w_full()
-        .pl(px(6.0))
+        .pl(px(if modern { 8.0 } else { 6.0 }))
         .pr(px(8.0))
         .gap(px(6.0))
         .flex()
         .flex_row()
         .items_center()
         .relative()
-        .rounded(px(tokens.radii.sm))
+        .rounded(px(if modern {
+            tokens.radii.md
+        } else {
+            tokens.radii.sm
+        }))
         .text_size(px(text_size))
-        .text_color(rgb(if active { theme.text } else { idle_label_color }))
+        .when(modern && active, |row| {
+            row.font_weight(gpui::FontWeight::MEDIUM)
+        })
+        .text_color(rgb(if active {
+            if modern {
+                theme.text_heading
+            } else {
+                theme.text
+            }
+        } else {
+            idle_label_color
+        }))
         .cursor_pointer()
-        // The active SFTP/IDE/forwards row keeps the selected
-        // background and accent icon; the rail is reserved for row
-        // selection.
-        .when(active, |row| {
+        .when(active && modern, |row| {
+            row.bg(active_surface)
+                .border_1()
+                .border_color(oxideterm_gpui_ui::control_border_color(tokens))
+                .shadow(oxideterm_gpui_ui::surface::theme_card_shadow(tokens))
+        })
+        .when(active && !modern, |row| {
             row.bg(rgba((theme.accent << 8) | SESSION_ROW_SELECTED_BG_ALPHA))
         })
-        .hover(move |row| row.bg(rgb(hover_bg)).text_color(rgb(hover_fg)))
+        .when(!active || !modern, |row| {
+            row.hover(move |row| row.bg(hover_bg).text_color(rgb(hover_fg)))
+        })
         .debug_selector(move || row_selector)
         .child(
             div()

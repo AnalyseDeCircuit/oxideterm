@@ -68,7 +68,7 @@ impl WorkspaceApp {
                 "context-sidebar-title",
                 title_role,
                 self.i18n.t(title_key),
-                theme.text,
+                theme.text_secondary,
                 cx,
             ),
         );
@@ -213,7 +213,7 @@ impl WorkspaceApp {
             "sidebar-header-title",
             title_key,
             title,
-            theme.text_muted,
+            theme.text_secondary,
             cx,
         );
         let title_element = session_view::header_title(&self.tokens, transition_gen, title);
@@ -428,7 +428,7 @@ impl WorkspaceApp {
             let split_line_color = if self.embedded_sftp_sidebar_resizing {
                 rgb(self.tokens.ui.accent)
             } else {
-                rgb(self.tokens.ui.border)
+                self.workspace_chrome_divider()
             };
             let split_hover_bg =
                 rgba((self.tokens.ui.accent << 8) | EMBEDDED_SFTP_SPLIT_HOVER_ALPHA);

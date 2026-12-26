@@ -1,15 +1,19 @@
 use gpui::{div, prelude::*, px, rgb, svg};
 use oxideterm_gpui_ui::{
     button::{ButtonRadius, IconButtonOptions, icon_button},
+    control_border_color,
     icons::LucideIcon,
-    theme_card_surface_shadow,
 };
 use oxideterm_theme::ThemeTokens;
 use oxideterm_workspace::TabKind;
 
-// Recess non-active context-rail buttons when AI is off or the workspace is not
-// focused on a terminal/host surface, while keeping full brightness on hover.
-const CONTEXT_RAIL_MUTED_IDLE_OPACITY: f32 = 0.55;
+// Quiet idle rail chrome keeps peripheral icons secondary to foreground
+// terminal/editor content, lifting cleanly to full brightness on hover.
+const CONTEXT_RAIL_IDLE_OPACITY: f32 = 0.78;
+// Recess unavailable context-rail buttons further when AI is off or the
+// workspace is not focused on a terminal/host surface.
+const CONTEXT_RAIL_MUTED_IDLE_OPACITY: f32 = 0.45;
+const CONTEXT_RAIL_MUTED_HOVER_OPACITY: f32 = 0.85;
 
 pub fn context_rail_icon_color_hex(tokens: &ThemeTokens, active: bool, dimmed: bool) -> u32 {
     if active {
@@ -17,7 +21,7 @@ pub fn context_rail_icon_color_hex(tokens: &ThemeTokens, active: bool, dimmed: b
     } else if dimmed {
         tokens.ui.text_muted
     } else {
-        tokens.ui.text
+        tokens.ui.text_secondary
     }
 }
 
@@ -32,13 +36,21 @@ pub fn context_rail_icon_button_options(
         radius: ButtonRadius::Md,
         has_background: active,
         background: active.then_some(active_background),
-        border: active.then(|| rgb(tokens.ui.border)),
+        border: active.then(|| control_border_color(tokens)),
         hover_background: Some(rgb(tokens.ui.bg_hover)),
-        hover_opacity: muted.then_some(1.0),
-        idle_opacity: if muted {
+        hover_opacity: if active {
+            None
+        } else if muted {
+            Some(CONTEXT_RAIL_MUTED_HOVER_OPACITY)
+        } else {
+            Some(1.0)
+        },
+        idle_opacity: if active {
+            1.0
+        } else if muted {
             CONTEXT_RAIL_MUTED_IDLE_OPACITY
         } else {
-            1.0
+            CONTEXT_RAIL_IDLE_OPACITY
         },
         ..IconButtonOptions::compact(tokens.metrics.activity_icon_size)
     }
@@ -58,23 +70,23 @@ pub fn activity_button(
     } else {
         tokens.ui.bg
     };
+    let glyph_size = (tokens.metrics.activity_icon_glyph_size - 2.0).max(15.0);
     let button = icon_button(
         tokens,
         svg()
             .path(icon.path())
-            .size(px(tokens.metrics.activity_icon_glyph_size))
+            .size(px(glyph_size))
             .text_color(rgb(context_rail_icon_color_hex(tokens, active, dimmed)))
             .into_any_element(),
         context_rail_icon_button_options(tokens, active_background, active, dimmed),
     );
-    let button = if active {
-        theme_card_surface_shadow(button, tokens)
-    } else {
-        button
-    };
     button
         .relative()
         .mb(px(tokens.metrics.activity_icon_gap))
+        .when(
+            tokens.is_modern_shell() && active && active_background.a >= 0.99,
+            |icon_el| icon_el.shadow(oxideterm_gpui_ui::surface::theme_card_shadow(tokens)),
+        )
         .when(badge_count > 0, |icon_el| {
             icon_el.child(
                 div()

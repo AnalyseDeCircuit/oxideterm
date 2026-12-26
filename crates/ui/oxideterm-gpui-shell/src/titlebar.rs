@@ -271,8 +271,9 @@ impl WorkspaceTitlebar {
             .items_center()
             .when_some(self.blur, |bar, radius| bar.backdrop_blur(radius))
             .bg(self.background)
-            .border_b_1()
-            .border_color(self.divider)
+            .when(!tokens.is_modern_shell(), |bar| {
+                bar.border_b_1().border_color(self.divider)
+            })
             .text_size(px(tokens.metrics.titlebar_label_font_size))
             .text_color(rgb(text))
             // Equal side regions center the selector, even with asymmetric native controls.

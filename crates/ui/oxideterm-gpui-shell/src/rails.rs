@@ -4,7 +4,7 @@ use oxideterm_gpui_ui::{
     button::{ButtonRadius, IconButtonOptions, icon_button},
     icons::LucideIcon,
     motion::{DrawerEdge, SidebarMotion},
-    separator::{SIDEBAR_RESIZE_HOTZONE_WIDTH, sidebar_resize_hotzone_chrome},
+    separator::{SIDEBAR_RESIZE_HOTZONE_WIDTH, sidebar_resize_hotzone_chrome_with_idle},
 };
 use oxideterm_theme::ThemeTokens;
 
@@ -496,14 +496,18 @@ impl RailState {
             } else {
                 "context-right-sidebar-resize-hotzone"
             };
-            let line = if self.resizing {
-                rgb(env.tokens.ui.accent)
-            } else if left {
-                env.left_divider
+            let (idle_line, hover_line) = if self.resizing {
+                let accent = rgb(env.tokens.ui.accent);
+                (accent, accent)
+            } else if self.floating || !env.tokens.is_modern_shell() {
+                let line = if left { env.left_divider } else { env.divider };
+                (line, line.alpha(1.0))
             } else {
-                env.divider
+                // Keep pinned modern outer chrome grid-free at rest; reveal a crisp
+                // drag guide only when hovering the resize hotzone.
+                (rgba(0x00000000), rgb(env.tokens.ui.border))
             };
-            let hotzone = sidebar_resize_hotzone_chrome(id, line, left)
+            let hotzone = sidebar_resize_hotzone_chrome_with_idle(id, idle_line, hover_line, left)
                 .top(px(top))
                 .bottom_0()
                 .on_mouse_down(
@@ -1210,8 +1214,9 @@ fn tab_row_control(button: AnyElement, env: &ShellEnvironment) -> AnyElement {
         .justify_center()
         .when(env.tabbar_visible, |cell| {
             cell.bg(env.chrome_background)
-                .border_b_1()
-                .border_color(env.divider)
+                .when(env.zen_mode || !t.is_modern_shell(), |cell| {
+                    cell.border_b_1().border_color(env.divider)
+                })
         })
         .child(button)
         .into_any_element()
@@ -1356,8 +1361,9 @@ fn rail_panel_toggle<H: ShellHost>(
         .justify_center()
         .when(env.tabbar_visible, |cell| {
             cell.bg(env.chrome_background)
-                .border_b_1()
-                .border_color(env.divider)
+                .when(!t.is_modern_shell(), |cell| {
+                    cell.border_b_1().border_color(env.divider)
+                })
         })
         .child(
             icon_button(

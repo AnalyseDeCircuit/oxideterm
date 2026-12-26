@@ -176,16 +176,31 @@ impl WorkspaceApp {
         let handle = self.tokens.metrics.split_handle_size;
         let width = Rc::new(Cell::new(1.0_f32));
         let extent = width.clone();
+        let line_color = self.workspace_chrome_divider();
+        let hover_line_color = rgba((self.tokens.ui.accent << 8) | 0xcc);
         let divider = div()
+            .group("main-tab-group-divider")
+            .relative()
             .w(px(handle))
             .h_full()
             .flex_none()
             .cursor(CursorStyle::ResizeColumn)
-            .bg(self.workspace_chrome_divider())
-            .hover({
-                let accent = self.tokens.ui.accent;
-                move |style| style.bg(rgb(accent))
-            })
+            .bg(rgba(0x00000000))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px((handle - 1.0) / 2.0))
+                    .w(px(1.0))
+                    .bg(line_color)
+                    .group_hover("main-tab-group-divider", move |style| {
+                        style
+                            .left(px((handle - 2.0) / 2.0))
+                            .w(px(2.0))
+                            .bg(hover_line_color)
+                    }),
+            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {

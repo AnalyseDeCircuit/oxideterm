@@ -321,7 +321,7 @@ impl WorkspaceApp {
             chrome_locked: self.onboarding_disclaimer_locked(),
             chrome_background: self.workspace_chrome_background(self.tokens.ui.shell_bg()),
             divider: self.workspace_chrome_divider(),
-            left_divider: self.workspace_divider_color(self.tokens.ui.border, 0x40),
+            left_divider: self.workspace_chrome_divider(),
         }
     }
 

@@ -621,7 +621,7 @@ impl Workspace {
             transition_gen,
             div()
                 .truncate()
-                .text_color(rgb(t.ui.text_muted))
+                .text_color(rgb(t.ui.text_secondary))
                 .child(self.i18n.t("sidebar.panels.sessions_header"))
                 .into_any_element(),
         );

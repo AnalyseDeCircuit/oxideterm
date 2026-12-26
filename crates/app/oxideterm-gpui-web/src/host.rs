@@ -1187,7 +1187,7 @@ impl Workspace {
                 || self.confirmation.is_some(),
             chrome_background: self.chrome_fill(t.ui.shell_bg()),
             divider: border,
-            left_divider: self.divider(0x40),
+            left_divider: border,
         };
         self.projects.sync_project_mounts(&self.layout, cx);
         self.tab_drop.regions.borrow_mut().clear();

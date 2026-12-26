@@ -17,9 +17,9 @@ pub fn title(tokens: &ThemeTokens, icon: AnyElement, label: AnyElement) -> AnyEl
                 .flex_1()
                 .min_w(px(0.0))
                 .truncate()
-                .text_size(px(tokens.metrics.titlebar_label_font_size))
+                .text_size(px(tokens.metrics.sidebar_title_font_size))
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(rgb(theme.text))
+                .text_color(rgb(theme.text_secondary))
                 .child(label),
         )
         .into_any_element()
@@ -41,7 +41,7 @@ pub fn panel(
             .h_full()
             .flex()
             .min_w_0()
-            .max_w(relative(1. / 3.))
+            .max_w(relative(0.45))
             .child(title)
             .into_any_element()
     } else {
@@ -86,7 +86,11 @@ pub fn panel(
                         // cannot fall through to a scrollable tool body.
                         .occlude()
                         .border_b_1()
-                        .border_color(divider)
+                        .border_color(if tokens.is_modern_shell() {
+                            oxideterm_gpui_ui::hairline_divider_color(tokens, background.a < 0.99)
+                        } else {
+                            divider
+                        })
                         .child(title)
                         .children(toolbar),
                 )
