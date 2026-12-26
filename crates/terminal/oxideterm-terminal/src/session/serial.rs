@@ -829,7 +829,9 @@ impl TerminalSessionBackend for SerialSession {
         let worker = self.worker_handle.take();
         let sink = self.recording_sink.take();
         let audit = self.audit.take();
+        let ticket = oxideterm_workspace::shutdown::register();
         let finish = move || {
+            let _ticket = ticket;
             let joined = worker.is_some_and(|handle| handle.join().is_ok());
             if let Some(sink) = sink {
                 if joined && !unrecorded {

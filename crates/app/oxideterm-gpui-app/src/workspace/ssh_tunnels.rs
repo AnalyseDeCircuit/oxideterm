@@ -32,6 +32,16 @@ pub(in crate::workspace) struct SshTunnels {
 }
 
 impl SshTunnels {
+    pub(super) fn stop_pending_starts(&mut self) {
+        self.pending_starts.clear();
+        self.waiting_connections.clear();
+        for (_, (_, worker)) in self.active_start_nodes.drain() {
+            worker.abort();
+        }
+        self.jobs.clear();
+        self.pending_stops.clear();
+    }
+
     pub(super) fn has_pending_start(&self, node: &NodeId) -> bool {
         self.active_start_nodes.contains_key(node)
             || self

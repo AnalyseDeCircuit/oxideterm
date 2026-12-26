@@ -41,11 +41,13 @@ pub struct TerminalRowTimestampStore {
 
 impl TerminalRowTimestampStore {
     pub fn get(&self, identity: u64) -> Option<TerminalRowTimestamp> {
-        self.entries.get(&identity).map(|stamp| TerminalRowTimestamp {
-            millis: stamp.millis,
-            signature: u64::from_ne_bytes(stamp.signature),
-            source_signature: u64::from_ne_bytes(stamp.source_signature),
-        })
+        self.entries
+            .get(&identity)
+            .map(|stamp| TerminalRowTimestamp {
+                millis: stamp.millis,
+                signature: u64::from_ne_bytes(stamp.signature),
+                source_signature: u64::from_ne_bytes(stamp.source_signature),
+            })
     }
 
     pub fn storage_bytes(&self) -> usize {
@@ -58,7 +60,10 @@ impl TerminalRowTimestampStore {
             .iter()
             .filter_map(|row| {
                 let key = terminal_row_timestamp_identity(row);
-                self.entries.get(&key).copied().map(|timestamp| (key, timestamp))
+                self.entries
+                    .get(&key)
+                    .copied()
+                    .map(|timestamp| (key, timestamp))
             })
             .collect();
         Self { entries }
@@ -132,10 +137,7 @@ pub fn record_timestampable_rows(
     }
 }
 
-pub fn trim_row_timestamp_history<T>(
-    row_timestamps: &mut BTreeMap<u64, T>,
-    retained_rows: usize,
-) {
+pub fn trim_row_timestamp_history<T>(row_timestamps: &mut BTreeMap<u64, T>, retained_rows: usize) {
     // IDs are process-wide; other terminals can make them arbitrarily sparse.
     // Batch pruning bounds memory without scanning the cache on every frame.
     if row_timestamps.len() <= retained_rows.saturating_add(1024) {

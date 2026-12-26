@@ -717,9 +717,7 @@ impl CommandFactLedger {
     pub(crate) fn reflow_visual_ranges(&mut self, marks: &[TerminalCommandMark]) {
         if let Some((id, fact)) = self.facts.last_mut()
             && fact.status == TerminalCommandFactStatus::Open
-            && let Some(mark) = marks
-                .iter()
-                .find(|mark| mark.command_id == id.as_ref())
+            && let Some(mark) = marks.iter().find(|mark| mark.command_id == id.as_ref())
         {
             fact.start_global_line = mark.start_line;
             fact.command_global_line = mark.command_line;
@@ -1337,7 +1335,10 @@ mod tests {
             assert_eq!(facts.len(), 1);
             assert_eq!(facts[0].fact_id, "native-command-fact-cmd-1");
             assert_eq!(facts[0].client_mark_id, "cmd-1");
-            assert_eq!(facts[0].command.as_deref(), (command == "ls").then_some("ls"));
+            assert_eq!(
+                facts[0].command.as_deref(),
+                (command == "ls").then_some("ls")
+            );
             assert_eq!(facts[0].status, TerminalCommandFactStatus::Closed);
             assert_eq!(facts[0].end_global_line, Some(12));
             let records = ledger.ai_records();

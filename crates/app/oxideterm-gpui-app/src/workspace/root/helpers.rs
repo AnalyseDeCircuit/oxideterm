@@ -1204,7 +1204,7 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn enqueue_session_tree_snapshot(&self) -> bool {
-        if self.session_retention.removing_batch {
+        if self.session_retention.shutting_down || self.session_retention.removing_batch {
             return false;
         }
         // Build the disk projection inside the SSH runtime so secret-bearing
@@ -1249,12 +1249,12 @@ pub(in crate::workspace) struct SessionTreeWriter {
 }
 
 impl SessionTreeWriter {
-    pub(in crate::workspace) fn flush(&self) {
+    pub(in crate::workspace) fn flush(&self) -> bool {
         // Take the latest snapshot only after acquiring the writer. An older
         // background job must never overwrite a later structural edit or quit.
         let _guard = self.serial.lock();
         let Some((path, persisted)) = self.pending.lock().take() else {
-            return;
+            return true;
         };
         if let Err(error) = write_session_tree_snapshot(&path, &persisted) {
             self.failed
@@ -1267,7 +1267,9 @@ impl SessionTreeWriter {
                 error = %error,
                 "failed to persist session tree snapshot"
             );
+            return false;
         }
+        true
     }
 }
 

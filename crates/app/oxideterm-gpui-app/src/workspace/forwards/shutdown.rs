@@ -11,7 +11,7 @@ pub(super) struct WorkspaceSessionServiceShutdownReport {
     pub forwarding: oxideterm_forwarding::ForwardingShutdownReport,
 }
 /// Shuts down all background services owned by one shared WorkspaceSession.
-async fn shutdown_workspace_session_services(
+pub(super) async fn shutdown_workspace_session_services(
     sftp_transfer_manager: &oxideterm_sftp::SftpTransferManager,
     registry: &ForwardingRegistry,
     grace_period: Duration,
@@ -21,6 +21,13 @@ async fn shutdown_workspace_session_services(
         sftp_transfer_manager.shutdown_session_transfers(grace_period),
         registry.shutdown(grace_period),
     );
+    if !sftp.drained || !forwarding.completed {
+        tracing::warn!(
+            remaining_transfers = sftp.remaining_transfers,
+            forwarding_completed = forwarding.completed,
+            "Session shutdown exceeded its grace period"
+        );
+    }
     WorkspaceSessionServiceShutdownReport { sftp, forwarding }
 }
 

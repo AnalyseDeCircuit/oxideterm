@@ -1075,7 +1075,9 @@ impl TerminalSession {
         Ok(())
     }
 
-    pub fn maintenance_mode(&self) -> TermMode { self.backend.maintenance_mode() }
+    pub fn maintenance_mode(&self) -> TermMode {
+        self.backend.maintenance_mode()
+    }
 
     pub fn mode(&self) -> TermMode {
         self.backend.mode()
@@ -1142,7 +1144,7 @@ impl TerminalSession {
     }
 
     /// Queue UI geometry without requiring a synchronous local-history reflow.
-    pub fn request_measured_resize(&mut self,resize:TerminalResize)->Result<()>{
+    pub fn request_measured_resize(&mut self, resize: TerminalResize) -> Result<()> {
         self.backend.request_resize(resize)
     }
 
@@ -1316,9 +1318,18 @@ impl TerminalSession {
     /// On success the caller must install the returned frame: its predecessor's
     /// row storage may have moved. A deferred capture never consumes the source.
     pub fn try_replace_render_snapshot(
-        &self, previous: &mut TerminalSnapshot, allow_defer: bool,
-    ) -> Option<(TerminalSnapshot, Option<crate::TerminalSelectionRange>, TermMode)> {
-        self.backend.try_render_from(oxideterm_terminal_emulator::convert::SnapshotSource::Retiring(previous), allow_defer)
+        &self,
+        previous: &mut TerminalSnapshot,
+        allow_defer: bool,
+    ) -> Option<(
+        TerminalSnapshot,
+        Option<crate::TerminalSelectionRange>,
+        TermMode,
+    )> {
+        self.backend.try_render_from(
+            oxideterm_terminal_emulator::convert::SnapshotSource::Retiring(previous),
+            allow_defer,
+        )
     }
 
     pub fn capture_logical_viewport(
@@ -1339,7 +1350,9 @@ impl TerminalSession {
     }
 
     /// Explicit pane close only. Process-wide shutdown must retain the resume slot.
-    pub fn forget_resume(&mut self)->Option<crate::resume::Update>{self.backend.forget_resume()}
+    pub fn forget_resume(&mut self) -> Option<crate::resume::Update> {
+        self.backend.forget_resume()
+    }
 
     pub fn shutdown(&mut self) {
         self.backend_lifetime.cancel();

@@ -254,7 +254,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn public_mcp_borrowed_same_name_windows_reject_input_after_local_typing(
+    async fn public_mcp_borrowed_same_name_windows_reject_input_after_local_typing(
         cx: &mut gpui::TestAppContext,
     ) {
         let Some(_dir) = isolated_workspace_fixture(cx, "OXIDETERM_MCP_BORROWED_WINDOWS") else {
@@ -358,7 +358,7 @@ mod tests {
             })
         });
         cx.run_until_parked();
-        cx.update(|window, cx| {
+        let (parent, parent_session) = cx.update(|window, cx| {
             ws.update(cx, |ws, cx| {
                 let previous_active = ws.active_tab_id(cx);
                 let rows = ws.visible_mcp_terminals(cx);
@@ -433,6 +433,20 @@ mod tests {
                     .unwrap();
                 ws.mark_public_mcp_terminal_created(parent_session, &client, cx);
                 ws.split_active_pane(oxideterm_workspace::SplitDirection::Horizontal, window, cx);
+                (parent, parent_session)
+            })
+        });
+        // The split mounts only after the worker has opened the local PTY.
+        cx.condition(&ws, |ws, cx| {
+            ws.active_pane_id(cx).is_some_and(|id| id != parent)
+        })
+        .await;
+        cx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                assert_eq!(
+                    ws.tab_host.read(cx).terminal_session_id_for_pane(parent),
+                    Some(parent_session)
+                );
                 let child = ws.active_pane_id(cx).unwrap();
                 assert_ne!(child, parent);
                 let rows = ws.visible_mcp_terminals(cx);

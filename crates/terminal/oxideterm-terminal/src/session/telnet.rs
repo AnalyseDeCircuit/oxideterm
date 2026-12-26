@@ -360,7 +360,9 @@ impl TelnetSession {
             let network = resume.clone();
             let stop = shutdown_token.clone();
             let budget = input_budget.clone();
+            let ticket = oxideterm_workspace::shutdown::register();
             Some(runtime.spawn(async move {
+                let _ticket = ticket;
                 tokio::select! {
                     biased;
                     _ = stop.cancelled() => {},

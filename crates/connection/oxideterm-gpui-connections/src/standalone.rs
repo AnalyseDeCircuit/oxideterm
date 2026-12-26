@@ -1168,7 +1168,9 @@ impl StandaloneConnectionRegistry {
 
     pub fn cancel_pending_starts(&mut self) {
         for record in &mut self.records {
-            if (record.preflight.take().is_some() | record.pending_start.take().is_some())
+            if (record.pending_ble.take().is_some()
+                | record.preflight.take().is_some()
+                | record.pending_start.take().is_some())
                 && record.surface.is_none()
                 && record.readiness == ActiveSessionReadiness::Connecting
             {
@@ -1331,10 +1333,20 @@ impl StandaloneConnectionRegistry {
     /// manager open of that profile revives this row instead of stacking a
     /// second row for the same device.
     pub fn released_saved_ble_record(&self, profile_id: &str) -> Option<String> {
+        self.released_saved_record(StandaloneConnectionKind::Ble, profile_id)
+    }
+
+    pub fn released_saved_record(
+        &self,
+        kind: StandaloneConnectionKind,
+        profile_id: &str,
+    ) -> Option<String> {
         self.records.iter().rev().find_map(|record| {
-            let matches_profile = matches!(
+            let matches_profile = record.kind == kind && matches!(
                 &record.launch,
-                StandaloneConnectionLaunch::SavedBle { profile_id: id, .. } if id == profile_id
+                StandaloneConnectionLaunch::SavedBle { profile_id: id, .. }
+                | StandaloneConnectionLaunch::SavedSerial { profile_id: id, .. }
+                | StandaloneConnectionLaunch::SavedTelnet { profile_id: id, .. } if id == profile_id
             );
             if matches_profile
                 && record.surface.is_none()

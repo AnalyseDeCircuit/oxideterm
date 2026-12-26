@@ -114,9 +114,11 @@ impl RemoteDesktopWorkerOwner {
         delivery_tx: mpsc::Sender<RemoteDesktopWorkerDelivery>,
     ) -> Self {
         let (request_tx, request_rx) = mpsc::channel();
+        let ticket = oxideterm_workspace::shutdown::register();
         let worker_thread = thread::Builder::new()
             .name(format!("remote-desktop-{}", tab_id.0))
             .spawn(move || {
+                let _ticket = ticket;
                 run_remote_desktop_worker(
                     tab_id,
                     generation,

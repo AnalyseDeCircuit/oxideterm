@@ -69,6 +69,12 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        if self.app_lock.locked {
+            self.defer_locked_launch(
+                crate::workspace::window_intent::WindowIntentAction::OpenNativeConnection(handoff),
+            );
+            return Ok(());
+        }
         let Some(parent_id) = handoff.audit_parent_id else {
             return self.open_native_connection_launch(handoff.launch, window, cx);
         };

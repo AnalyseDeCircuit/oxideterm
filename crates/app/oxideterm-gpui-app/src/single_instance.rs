@@ -33,9 +33,26 @@ pub(crate) struct SingleInstanceReceiver {
     receiver: Arc<Mutex<mpsc::Receiver<SingleInstanceEvent>>>,
     sender: mpsc::Sender<SingleInstanceEvent>,
     notification: Arc<Notify>,
+    admission: Admission,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Admission(Arc<std::sync::atomic::AtomicBool>);
+impl gpui::Global for Admission {}
+
+impl Admission {
+    pub(crate) fn set_closing(&self, closing: bool) {
+        self.0.store(closing, std::sync::atomic::Ordering::Release);
+    }
+    pub(crate) fn closing(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Acquire)
+    }
 }
 
 impl SingleInstanceReceiver {
+    pub(crate) fn admission(&self) -> Admission {
+        self.admission.clone()
+    }
     pub(crate) fn lock(
         &self,
     ) -> std::sync::LockResult<std::sync::MutexGuard<'_, mpsc::Receiver<SingleInstanceEvent>>> {
@@ -47,7 +64,7 @@ impl SingleInstanceReceiver {
     }
 
     pub(crate) fn publish(&self, event: SingleInstanceEvent) -> bool {
-        if self.sender.send(event).is_err() {
+        if self.admission.closing() || self.sender.send(event).is_err() {
             return false;
         }
         self.notification.notify_one();
@@ -75,6 +92,8 @@ pub(crate) enum SingleInstanceEvent {
 pub(crate) struct SingleInstanceGuard {
     _lock_file: File,
     state_path: PathBuf,
+    listener_stop: Arc<std::sync::atomic::AtomicBool>,
+    port: u16,
 }
 
 #[derive(Clone, Debug)]
@@ -87,12 +106,15 @@ struct InstancePaths {
 struct InstanceState {
     port: u16,
     token: InstanceToken,
+    #[serde(default)]
+    acknowledge: bool,
 }
 
 #[derive(Serialize)]
 struct InstanceStateWire<'a> {
     port: u16,
     token: &'a str,
+    acknowledge: bool,
 }
 
 #[derive(Deserialize)]
@@ -136,6 +158,9 @@ impl fmt::Debug for InstanceToken {
 
 impl Drop for SingleInstanceGuard {
     fn drop(&mut self) {
+        self.listener_stop
+            .store(true, std::sync::atomic::Ordering::Release);
+        let _ = TcpStream::connect(("127.0.0.1", self.port));
         let _ = fs::remove_file(&self.state_path);
     }
 }
@@ -221,31 +246,49 @@ fn acquire_or_forward_with_paths(
             )
         })?;
 
-    match lock_file.try_lock_exclusive() {
-        Ok(()) => start_primary(lock_file, paths, connection_launch),
-        // Windows reports ERROR_LOCK_VIOLATION, which is not mapped to WouldBlock.
-        Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
-            forward_to_primary(
-                &paths.state_path,
-                connection_launch_path,
-                connection_launch,
-                oxide_import_path,
-            )
-            .with_context(|| {
-                format!(
-                    "failed to forward launch request through {}",
-                    paths.state_path.display()
-                )
-            })?;
-            Ok(SingleInstanceOutcome::Forwarded)
+    // Retry only before sending, or on an explicit refusal before file consumption.
+    let mut retries = FORWARD_RETRY_COUNT;
+    let mut closing_deadline = None;
+    let last_error = loop {
+        match lock_file.try_lock_exclusive() {
+            Ok(()) => return start_primary(lock_file, paths, connection_launch),
+            Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {}
+            Err(error) => break error.into(),
         }
-        Err(error) => Err(error).with_context(|| {
-            format!(
-                "failed to acquire single-instance lock {}",
-                paths.lock_path.display()
-            )
-        }),
+        let error = match read_instance_state(&paths.state_path).and_then(|state| {
+            let stream = TcpStream::connect_timeout(
+                &([127, 0, 0, 1], state.port).into(),
+                Duration::from_millis(250),
+            )?;
+            Ok((state, stream))
+        }) {
+            Ok((state, stream)) => match send_instance_request(
+                stream,
+                &state,
+                connection_launch_path.as_deref(),
+                connection_launch.as_ref(),
+                oxide_import_path.as_deref(),
+            ) {
+                Ok(true) => return Ok(SingleInstanceOutcome::Forwarded),
+                Ok(false) => {
+                    closing_deadline
+                        .get_or_insert_with(|| std::time::Instant::now() + Duration::from_secs(15));
+                    anyhow!("primary instance is closing")
+                }
+                Err(error) => break error,
+            },
+            Err(error) => error,
+        };
+        retries = retries.saturating_sub(1);
+        if closing_deadline.map_or(retries == 0, |end| std::time::Instant::now() >= end) {
+            break error;
+        }
+        thread::sleep(FORWARD_RETRY_DELAY);
+    };
+    if let Some(path) = connection_launch_path {
+        let _ = fs::remove_file(path);
     }
+    Err(last_error)
 }
 
 fn start_primary(
@@ -263,6 +306,7 @@ fn start_primary(
     let state = InstanceStateWire {
         port,
         token: token.expose_secret(),
+        acknowledge: true,
     };
     let state_bytes = Zeroizing::new(
         serde_json::to_vec(&state).context("failed to encode single-instance state")?,
@@ -278,10 +322,21 @@ fn start_primary(
     let listener_tx = tx.clone();
     let notification = Arc::new(Notify::new());
     let listener_notification = notification.clone();
+    let admission = Admission::default();
+    let gate = admission.clone();
+    let listener_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop = listener_stop.clone();
     thread::Builder::new()
         .name("oxideterm-single-instance".to_string())
         .spawn(move || {
-            accept_forwarded_requests(listener, token, listener_tx, listener_notification);
+            accept_forwarded_requests(
+                listener,
+                token,
+                listener_tx,
+                listener_notification,
+                gate,
+                stop,
+            );
         })
         .context("failed to spawn single-instance handoff listener")?;
 
@@ -289,45 +344,17 @@ fn start_primary(
         _guard: SingleInstanceGuard {
             _lock_file: lock_file,
             state_path: paths.state_path,
+            listener_stop,
+            port,
         },
         receiver: SingleInstanceReceiver {
             receiver: Arc::new(Mutex::new(rx)),
             sender: tx,
             notification,
+            admission,
         },
         startup_launch,
     })
-}
-
-fn forward_to_primary(
-    state_path: &Path,
-    connection_launch_path: Option<PathBuf>,
-    connection_launch: Option<NativeConnectionLaunch>,
-    oxide_import_path: Option<PathBuf>,
-) -> Result<()> {
-    let mut last_error = None;
-    for _ in 0..FORWARD_RETRY_COUNT {
-        match read_instance_state(state_path).and_then(|state| {
-            send_instance_request(
-                &state,
-                connection_launch_path.as_deref(),
-                connection_launch.as_ref(),
-                oxide_import_path.as_deref(),
-            )
-        }) {
-            Ok(()) => return Ok(()),
-            Err(error) => last_error = Some(error),
-        }
-        thread::sleep(FORWARD_RETRY_DELAY);
-    }
-
-    // If forwarding fails, this process is the only owner of a one-shot CLI
-    // handoff file. Remove it so a stdin password is not left behind on disk.
-    if let Some(path) = connection_launch_path {
-        let _ = fs::remove_file(path);
-    }
-
-    Err(last_error.unwrap_or_else(|| anyhow!("single-instance handoff listener was unavailable")))
 }
 
 fn read_instance_state(path: &Path) -> Result<InstanceState> {
@@ -338,13 +365,14 @@ fn read_instance_state(path: &Path) -> Result<InstanceState> {
 }
 
 fn send_instance_request(
+    mut stream: TcpStream,
     state: &InstanceState,
     connection_launch_path: Option<&Path>,
     connection_launch: Option<&NativeConnectionLaunch>,
     oxide_import_path: Option<&Path>,
-) -> Result<()> {
-    let mut stream = TcpStream::connect(("127.0.0.1", state.port))
-        .context("failed to connect to existing OxideTerm instance")?;
+) -> Result<bool> {
+    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+    stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     let request = InstanceRequestWire {
         token: state.token.expose_secret(),
         connection_launch_file: connection_launch_path,
@@ -353,9 +381,26 @@ fn send_instance_request(
     };
     let bytes =
         Zeroizing::new(serde_json::to_vec(&request).context("failed to encode launch request")?);
+    anyhow::ensure!(
+        bytes.len() <= MAX_INSTANCE_REQUEST_BYTES as usize,
+        "launch request too large"
+    );
     stream
         .write_all(&bytes)
-        .context("failed to write launch request")
+        .context("failed to write launch request")?;
+    if !state.acknowledge {
+        return Ok(true);
+    }
+    stream.shutdown(std::net::Shutdown::Write)?;
+    let mut ack = [0];
+    stream
+        .read_exact(&mut ack)
+        .context("launch acknowledgement unavailable")?;
+    match ack[0] {
+        1 => Ok(true),
+        0 => Ok(false),
+        _ => Err(anyhow!("launch request rejected")),
+    }
 }
 
 fn accept_forwarded_requests(
@@ -363,38 +408,65 @@ fn accept_forwarded_requests(
     token: InstanceToken,
     tx: mpsc::Sender<SingleInstanceEvent>,
     notification: Arc<Notify>,
+    admission: Admission,
+    stop: Arc<std::sync::atomic::AtomicBool>,
 ) {
     for stream in listener.incoming() {
-        let Ok(stream) = stream else {
+        if stop.load(std::sync::atomic::Ordering::Acquire) {
+            break;
+        }
+        let Ok(mut stream) = stream else {
             continue;
         };
-        if let Ok(events) = events_from_stream(stream, &token) {
-            for event in events {
-                if tx.send(event).is_ok() {
-                    notification.notify_one();
-                }
-            }
+        if stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .is_err()
+            || stream
+                .set_write_timeout(Some(Duration::from_secs(2)))
+                .is_err()
+        {
+            continue;
         }
+        let Ok(request) = request_from_stream(&mut stream, &token) else {
+            continue;
+        };
+        let ack = if admission.closing() || stop.load(std::sync::atomic::Ordering::Acquire) {
+            0
+        } else if events_from_request(request)
+            .is_ok_and(|events| events.into_iter().all(|event| tx.send(event).is_ok()))
+        {
+            notification.notify_one();
+            1
+        } else {
+            2
+        };
+        let _ = stream.write_all(&[ack]);
     }
     // Wake the UI once more so it can observe a disconnected listener.
     notification.notify_one();
 }
 
-fn events_from_stream(
-    mut stream: TcpStream,
+fn request_from_stream(
+    mut stream: &mut TcpStream,
     token: &InstanceToken,
-) -> Result<Vec<SingleInstanceEvent>> {
+) -> Result<InstanceRequest> {
     let mut bytes = Zeroizing::new(Vec::new());
     Read::by_ref(&mut stream)
-        .take(MAX_INSTANCE_REQUEST_BYTES)
-        .read_to_end(&mut bytes)
-        .context("failed to read single-instance request")?;
+        .take(MAX_INSTANCE_REQUEST_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    anyhow::ensure!(
+        bytes.len() <= MAX_INSTANCE_REQUEST_BYTES as usize,
+        "launch request too large"
+    );
     let request: InstanceRequest =
         serde_json::from_slice(&bytes).context("invalid single-instance request")?;
     if request.token.expose_secret() != token.expose_secret() {
         return Err(anyhow!("single-instance token mismatch"));
     }
+    Ok(request)
+}
 
+fn events_from_request(request: InstanceRequest) -> Result<Vec<SingleInstanceEvent>> {
     if request.connection_launch_file.is_some() && request.connection_launch.is_some() {
         return Err(anyhow!(
             "single-instance request has multiple connection launches"
@@ -403,16 +475,8 @@ fn events_from_stream(
     let mut events = Vec::new();
     if let Some(path) = request.connection_launch_file {
         events.push(SingleInstanceEvent::ShowMainWindow);
-        match read_connection_launch_file(Some(path)) {
-            Ok(Some(launch)) => events.push(SingleInstanceEvent::OpenNativeConnection(launch)),
-            Ok(None) => {}
-            Err(error) => {
-                let redacted = oxideterm_audit::redact(&error.to_string());
-                tracing::warn!(
-                    error = %redacted.as_str(),
-                    "failed to read forwarded connection launch request"
-                );
-            }
+        if let Some(launch) = read_connection_launch_file(Some(path))? {
+            events.push(SingleInstanceEvent::OpenNativeConnection(launch));
         }
     }
     if let Some(launch) = request.connection_launch {
@@ -573,7 +637,7 @@ mod tests {
         };
         let workspace_receiver = receiver.clone();
         drop(workspace_receiver);
-        let forwarded = acquire_or_forward_with_paths(paths, None, None, None).unwrap();
+        let forwarded = acquire_or_forward_with_paths(paths.clone(), None, None, None).unwrap();
         assert!(matches!(forwarded, SingleInstanceOutcome::Forwarded));
 
         assert!(matches!(
@@ -585,7 +649,22 @@ mod tests {
             SingleInstanceEvent::ShowMainWindow
         ));
 
+        // A declining owner must not ACK the request or enqueue it before takeover.
+        receiver.admission().set_closing(true);
+        let state = read_instance_state(&paths.state_path).unwrap();
+        let stream = TcpStream::connect(("127.0.0.1", state.port)).unwrap();
+        assert!(!send_instance_request(stream, &state, None, None, None).unwrap());
+        assert!(matches!(
+            receiver.lock().unwrap().try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
         drop(guard);
+        let SingleInstanceOutcome::Primary { _guard: next, .. } =
+            acquire_or_forward_with_paths(paths, None, None, None).unwrap()
+        else {
+            panic!("released lock was not acquired")
+        };
+        drop(next);
         let _ = fs::remove_dir_all(data_dir);
     }
 

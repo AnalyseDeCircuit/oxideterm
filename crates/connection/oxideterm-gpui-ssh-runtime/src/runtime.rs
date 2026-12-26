@@ -682,7 +682,7 @@ impl WorkspaceRuntimeEntity {
         self.lifecycle == WorkspaceRuntimeLifecycle::Running
     }
 
-    fn shutdown_workspace_runtime(&mut self) {
+    pub fn begin_shutdown(&mut self) {
         if self.lifecycle != WorkspaceRuntimeLifecycle::Running {
             return;
         }
@@ -761,7 +761,15 @@ impl WorkspaceRuntimeEntity {
         self.terminal_endpoint_sessions.clear();
         self.terminal_ssh_nodes.clear();
         self.sessions_by_node.clear();
+    }
 
+    /// Called after the last workspace's consumer drain, never for a single tab.
+    pub fn retire_transports(&mut self) -> tokio::task::JoinHandle<usize> {
+        self.begin_shutdown();
+        let mut handles = Vec::new();
+        if self.lifecycle == WorkspaceRuntimeLifecycle::Stopped {
+            return self.task_runtime.spawn(async { 0 });
+        }
         // Nodes are disconnected child-first so jump-host ancestors outlive
         // every dependent route. Registry entries are retired only afterward.
         let mut disconnected_node_ids = HashSet::new();
@@ -771,7 +779,9 @@ impl WorkspaceRuntimeEntity {
                     continue;
                 }
                 if let Some(connection_id) = self.node_router.connection_id_for_node(&node_id) {
-                    self.retire_node_connection(&node_id, &connection_id);
+                    if let Some(handle) = self.detach_node_connection(&node_id, &connection_id) {
+                        handles.push(handle);
+                    }
                 }
                 let _ = self
                     .node_router
@@ -781,9 +791,7 @@ impl WorkspaceRuntimeEntity {
         for connection in self.ssh_registry.list() {
             let connection_id = connection.connection_id;
             if let Some(handle) = self.ssh_registry.get(&connection_id) {
-                self.task_runtime.spawn(async move {
-                    handle.clear_physical().await;
-                });
+                handles.push(handle);
             }
             self.node_router.emitter().unregister(&connection_id);
             let _ = self
@@ -793,6 +801,24 @@ impl WorkspaceRuntimeEntity {
         }
 
         self.lifecycle = WorkspaceRuntimeLifecycle::Stopped;
+        self.task_runtime.spawn(async move {
+            let mut remaining = handles.len();
+            // Keep all upstream handles alive until the dependent transport has closed.
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                for handle in handles {
+                    handle.clear_physical().await;
+                    remaining -= 1;
+                }
+            })
+            .await;
+            remaining
+        })
+    }
+
+    fn shutdown_workspace_runtime(&mut self) {
+        if self.lifecycle != WorkspaceRuntimeLifecycle::Stopped {
+            drop(self.retire_transports());
+        }
     }
 
     fn push_runtime_effect(&mut self, effect: WorkspaceRuntimeEffect, cx: &mut Context<Self>) {

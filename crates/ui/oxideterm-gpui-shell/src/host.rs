@@ -51,6 +51,7 @@ pub struct ShellFrameSlots {
     pub left_rail: Option<AnyElement>,
     pub left_panel: RailElements,
     pub tab_bar: Option<AnyElement>,
+    pub tabs_in_titlebar: bool,
     pub center: AnyElement,
     pub right_panel: RailElements,
     pub right_rail: Option<AnyElement>,

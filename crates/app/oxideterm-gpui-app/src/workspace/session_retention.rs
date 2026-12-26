@@ -4,6 +4,7 @@ use oxideterm_workspace::session_retention::SessionRetention;
 
 #[derive(Default)]
 pub(super) struct RetentionRuntime {
+    pub(super) shutting_down: bool,
     pub(super) removing_batch: bool,
     pub(super) removed_nodes: HashSet<NodeId>,
     pub(super) ftp_routes: HashMap<String, oxideterm_connections::SavedSshIdentity>,
@@ -18,6 +19,11 @@ pub(super) struct RetentionRuntime {
 }
 
 impl WorkspaceApp {
+    pub(super) fn stop_session_retention(&mut self) {
+        self.session_retention.shutting_down = true;
+        self.session_retention.wake = None;
+    }
+
     pub(super) fn configure_session_retention(&mut self, cx: &mut Context<Self>) {
         let seconds = self
             .settings_store
@@ -57,6 +63,9 @@ impl WorkspaceApp {
 
     /// Returns whether removing SSH nodes already requested a tree snapshot write.
     pub(super) fn sync_session_retention(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.session_retention.shutting_down {
+            return false;
+        }
         if self.session_retention.removing_batch {
             return false;
         }

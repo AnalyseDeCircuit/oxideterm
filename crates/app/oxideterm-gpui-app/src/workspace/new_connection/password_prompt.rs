@@ -83,13 +83,14 @@ impl WorkspaceApp {
             .update(cx, |host, _| host.ssh_flush_task = Some(task));
     }
 
-    pub(in crate::workspace) fn flush_ssh_open_writes(&mut self, cx: &mut gpui::App) {
+    pub(in crate::workspace) fn flush_ssh_open_writes(&mut self, cx: &mut gpui::App) -> bool {
         self.drain_ssh_writes(cx);
-        if let Err(error) = self.session_retention.usage_writer.flush() {
+        let usage = self.session_retention.usage_writer.flush();
+        if let Err(error) = &usage {
             tracing::warn!(%error,"failed to flush connection usage");
         }
-        self.standalone_connections.flush();
-        self.session_retention.tree_writer.flush();
+        let standalone = self.standalone_connections.flush();
+        self.session_retention.tree_writer.flush() && standalone && usage.is_ok()
     }
 
     fn drain_ssh_writes(&mut self, cx: &mut gpui::App) -> bool {

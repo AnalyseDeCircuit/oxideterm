@@ -35,6 +35,53 @@ fn temp_connection_store(name: &str) -> (ConnectionStore, std::path::PathBuf) {
     (ConnectionStore::load(&path).unwrap(), path)
 }
 
+#[test]
+fn restore_skips_only_the_branch_of_a_missing_jump_profile() {
+    use oxideterm_ssh::{
+        NodeId, NodeOrigin, NodeTreePersistenceNode, NodeTreePersistenceSnapshot, SshConfig,
+    };
+    let (store, path) = temp_connection_store("restore-branch");
+    let node = |id: &str, parent: Option<&str>, depth| NodeTreePersistenceNode {
+        id: NodeId::new(id),
+        parent_id: parent.map(NodeId::new),
+        children_ids: Vec::new(),
+        depth,
+        origin: NodeOrigin::Direct,
+        config: Some(SshConfig {
+            auth: AuthMethod::Agent,
+            ..Default::default()
+        }),
+        created_at_ms: 0,
+        generation: 0,
+    };
+    let mut jump = node("jump", None, 0);
+    jump.origin = NodeOrigin::Restored {
+        saved_connection_id: "deleted".into(),
+    };
+    jump.config = None;
+    let restored = crate::restore::reconstruct_session_tree(
+        NodeTreePersistenceSnapshot {
+            version: 1,
+            exported_at_ms: 0,
+            root_ids: vec![jump.id.clone(), NodeId::new("other")],
+            nodes: vec![
+                node("leaf", Some("child"), 2),
+                node("child", Some("jump"), 1),
+                jump,
+                node("other", None, 0),
+            ],
+        },
+        &store,
+        &PersistedSettings::default(),
+    );
+    assert_eq!(restored.root_ids, [NodeId::new("other")]);
+    assert_eq!(
+        restored.nodes.into_iter().map(|n| n.id).collect::<Vec<_>>(),
+        [NodeId::new("other")]
+    );
+    let _ = std::fs::remove_file(path);
+}
+
 fn saved_connection(auth: SavedAuth) -> SavedConnection {
     let now = Utc::now();
     SavedConnection {

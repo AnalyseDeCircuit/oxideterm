@@ -102,6 +102,24 @@ impl IdeWorkspaceEntity {
             .map(|entry| entry.modal.clone())
     }
 
+    #[cfg(not(target_family = "wasm"))]
+    pub fn has_unsaved_changes(&self, cx: &mut App) -> bool {
+        self.surfaces_by_tab.values().any(|entry| {
+            entry
+                .surface
+                .update(cx, |surface, cx| surface.has_unsaved_changes(cx))
+        })
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub fn release_sessions(&self, cx: &mut App) {
+        for entry in self.surfaces_by_tab.values() {
+            entry
+                .surface
+                .update(cx, |surface, cx| surface.release_remote_session(cx));
+        }
+    }
+
     pub fn open_project_count(&self, cx: &App) -> usize {
         // Count actual project owners, including inline and detached surfaces, rather than AI consumers.
         self.surfaces_by_tab

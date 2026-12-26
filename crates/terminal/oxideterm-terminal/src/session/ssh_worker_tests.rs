@@ -666,7 +666,15 @@ fn ssh_idle_releases_conversion_scratch_without_losing_a_split_gbk_character() {
     let mut burst = vec![b'x'; 16 * 1024];
     burst.push(0xd6);
     fixture.send(&burst);
-    let scratch = || fixture.terminal.shared.core.lock().parser_state.scratch_capacity();
+    let scratch = || {
+        fixture
+            .terminal
+            .shared
+            .core
+            .lock()
+            .parser_state
+            .scratch_capacity()
+    };
     wait_until(|| scratch() >= 16 * 1024);
     fixture.barrier();
     wait_until(|| scratch() == 0);

@@ -1514,6 +1514,7 @@ impl Workspace {
             right_panel,
             center,
             tab_bar,
+            tabs_in_titlebar: merge_tabs,
             overlays,
             environment: env,
         })

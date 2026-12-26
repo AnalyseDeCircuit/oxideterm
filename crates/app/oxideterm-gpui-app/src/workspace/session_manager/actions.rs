@@ -382,6 +382,18 @@ impl WorkspaceApp {
         let Some(launch) = prepare_saved_console_launch(&self.connection_store, kind, id) else {
             return;
         };
+        use oxideterm_gpui_connections::standalone::StandaloneConnectionKind as Console;
+        let transport = match kind {
+            DirectConsoleProfileKind::Serial => Console::Serial,
+            DirectConsoleProfileKind::Telnet => Console::Telnet,
+        };
+        if let Some(record) = self
+            .standalone_connections
+            .released_saved_record(transport, id)
+        {
+            self.reconnect_standalone_connection(&record, window, cx);
+            return;
+        }
         let result = match launch {
             SavedConsoleLaunch::Serial {
                 config,

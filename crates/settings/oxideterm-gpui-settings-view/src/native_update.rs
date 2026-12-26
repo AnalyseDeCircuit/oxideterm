@@ -289,6 +289,31 @@ impl SettingsWorkspaceEntity {
             .unwrap_or_else(|| oxideterm_portable_runtime::is_portable_mode().unwrap_or(false))
     }
 
+    pub fn install_may_exit(&self) -> bool {
+        let NativeUpdateUiState::Downloaded(download) = &self.native_update.state else {
+            return false;
+        };
+        oxideterm_update::NativeInstallContext::current(self.native_update_is_portable()).is_ok_and(
+            |context| {
+                let plan = oxideterm_update::plan_native_install(&download.path, &context);
+                // A Windows archive can contain an EXE even when its outer plan does not require exit.
+                plan.requires_app_exit
+                    || matches!(
+                        plan.strategy,
+                        oxideterm_update::InstallStrategy::WindowsExtractAndRunInstaller
+                    )
+            },
+        )
+    }
+
+    pub fn install_exit_result(&self) -> Option<bool> {
+        match &self.native_update.state {
+            NativeUpdateUiState::Installing(_) => None,
+            NativeUpdateUiState::InstallFinished(outcome) => Some(outcome.should_quit_app),
+            _ => Some(false),
+        }
+    }
+
     pub fn apply_native_update_action(
         &mut self,
         action: NativeUpdateAction,

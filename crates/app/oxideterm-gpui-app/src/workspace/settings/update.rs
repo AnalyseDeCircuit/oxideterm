@@ -41,16 +41,19 @@ impl WorkspaceApp {
                 self.settings_views.release_notes_scroll = MarkdownVirtualListScrollHandle::new();
                 cx.notify();
             }
-            SettingsWorkspaceEvent::ShowNativeUpdateNotification => {}
+            SettingsWorkspaceEvent::ShowNativeUpdateNotification => {
+                if let Some(result) = settings.read(cx).install_exit_result() {
+                    self.finish_install_request(result, cx);
+                }
+            }
             SettingsWorkspaceEvent::RequestAutomaticNativeUpdateCheck => {
                 self.apply_native_update_action(
                     NativeUpdateAction::Check(NativeUpdateCheckKind::Automatic),
                     cx,
                 );
             }
-            SettingsWorkspaceEvent::RequestQuitAfterNativeUpdate => {
-                self.schedule_native_update_quit(cx);
-            }
+            // The installer result is delivered above to the already approved exit.
+            SettingsWorkspaceEvent::RequestQuitAfterNativeUpdate => {}
             SettingsWorkspaceEvent::DataDirectoryConfirmOpened => {
                 self.reset_standard_confirm_focus();
                 cx.notify();
@@ -191,6 +194,20 @@ impl WorkspaceApp {
                 cx,
             );
         }
+        if matches!(action, NativeUpdateAction::Install)
+            && self.settings_workspace.read(cx).install_may_exit()
+        {
+            self.request_install_exit(cx);
+            return;
+        }
+        self.dispatch_native_update(action, cx);
+    }
+
+    pub(in crate::workspace) fn dispatch_native_update(
+        &mut self,
+        action: NativeUpdateAction,
+        cx: &mut Context<Self>,
+    ) {
         self.settings_workspace.update(cx, |settings, cx| {
             settings.apply_native_update_action(
                 action,
@@ -204,19 +221,6 @@ impl WorkspaceApp {
                 cx,
             );
         });
-    }
-
-    pub(in crate::workspace) fn schedule_native_update_quit(&mut self, cx: &mut Context<Self>) {
-        // Tauri's updater exits after platform installers that need the current
-        // process out of the way. Delay one frame so the final toast/state can
-        // render before GPUI begins app shutdown.
-        cx.spawn(async move |weak, cx| {
-            Timer::after(std::time::Duration::from_millis(750)).await;
-            let _ = weak.update(cx, |workspace, cx| {
-                workspace.quit_after_confirmation(cx);
-            });
-        })
-        .detach();
     }
 
     pub(in crate::workspace) fn native_update_is_portable(&self, cx: &App) -> bool {

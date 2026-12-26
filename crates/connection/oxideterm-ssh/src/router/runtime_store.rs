@@ -509,7 +509,13 @@ impl NodeRuntimeStore {
                     || route.origin.ssh_tools_profile_id().is_some()
                 {
                     None
-                } else if route.config.has_runtime_auth_secret() {
+                } else if route.config.has_runtime_auth_secret()
+                    || route.config.upstream_proxy.is_some()
+                    || route.config.proxy_command.is_some()
+                    || route.config.pre_connect_command.is_some()
+                    || route.config.post_connect_command.is_some()
+                {
+                    // Session JSON cannot represent a runtime proxy or store command text safely.
                     return None;
                 } else {
                     // Only restart-safe configurations cross the persistence boundary.

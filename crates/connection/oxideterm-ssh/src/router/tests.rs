@@ -303,6 +303,30 @@ mod tests {
             )
             .unwrap();
 
+        for (name, command, proxy) in [
+            (
+                "temporary-command",
+                Some("example-command".to_owned()),
+                None,
+            ),
+            (
+                "gated-proxy",
+                None,
+                Some(crate::ProxyCommandConfig::AuthorizationRequired),
+            ),
+        ] {
+            store.upsert_node(
+                NodeId::new(name),
+                SshConfig {
+                    host: "private.test".into(),
+                    username: "user".into(),
+                    auth: crate::AuthMethod::Agent,
+                    pre_connect_command: command,
+                    proxy_command: proxy,
+                    ..Default::default()
+                },
+            );
+        }
         let snapshot = store.export_persistence_snapshot();
         let debug_output = format!("{snapshot:?}");
 

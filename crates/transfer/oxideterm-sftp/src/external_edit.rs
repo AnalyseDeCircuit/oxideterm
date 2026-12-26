@@ -328,6 +328,12 @@ mod native {
         Failed(String),
     }
 
+    pub async fn local_edit_matches_version(path: &Path, expected: &str) -> bool {
+        read_local_edit(path)
+            .await
+            .is_ok_and(|bytes| content_changed_from_version(expected, &bytes).is_none())
+    }
+
     async fn read_local_edit(path: &Path) -> Result<Zeroizing<Vec<u8>>, SftpError> {
         let metadata = tokio::fs::symlink_metadata(path).await?;
         if !metadata.is_file() {
@@ -489,6 +495,7 @@ mod tests {
             assert_eq!(mode(&path), 0o600);
         }
         let previous = crate::content_version(b"original");
+        assert!(local_edit_matches_version(&path, &previous).await);
         let mut watcher = ExternalEditWatcher::new(&path).unwrap();
         let swap = dir.join("swap");
         let start = tokio::time::Instant::now();
@@ -496,6 +503,7 @@ mod tests {
         fs::rename(&swap, &path).unwrap();
         fs::write(&swap, b"abc").unwrap();
         fs::rename(swap, &path).unwrap();
+        assert!(!local_edit_matches_version(&path, &previous).await);
         assert!(
             tokio::time::timeout(
                 Duration::from_secs(5),

@@ -613,6 +613,18 @@ impl WorkspaceRuntimeEntity {
     }
 
     pub(super) fn retire_node_connection(&self, node_id: &NodeId, connection_id: &str) {
+        if let Some(handle) = self.detach_node_connection(node_id, connection_id) {
+            self.task_runtime.spawn(async move {
+                handle.clear_physical().await;
+            });
+        }
+    }
+
+    pub(super) fn detach_node_connection(
+        &self,
+        node_id: &NodeId,
+        connection_id: &str,
+    ) -> Option<oxideterm_ssh::SshConnectionHandle> {
         let consumer = ConnectionConsumer::NodeRouter(node_id.0.clone());
         let shared = self
             .node_router
@@ -625,16 +637,13 @@ impl WorkspaceRuntimeEntity {
                 .iter()
                 .any(|(id, attempt)| id != node_id && attempt.connection_id == connection_id)
         {
-            return;
+            return None;
         }
-        if let Some(handle) = self.ssh_registry.get(connection_id) {
-            self.task_runtime.spawn(async move {
-                handle.clear_physical().await;
-            });
-        }
+        let handle = self.ssh_registry.get(connection_id);
         let _ = self
             .ssh_registry
             .mark_state_without_event(connection_id, ConnectionState::Disconnected);
         let _ = self.ssh_registry.retire_connection(connection_id);
+        handle
     }
 }

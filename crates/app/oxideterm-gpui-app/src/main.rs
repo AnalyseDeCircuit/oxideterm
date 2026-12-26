@@ -122,15 +122,20 @@ fn main() {
         return;
     }
     let native_connection_launch = handoff_launch.or_else(|| {
-        startup_launch
-            .filter(|launch| {
-                matches!(
-                    launch,
-                    oxideterm_ssh_launch::NativeConnectionLaunch::Local(_)
-                ) || native_launch_args.launch_from_file
-                    || startup_settings.general.external_connection_uris_enabled
-            })
-            .map(Into::into)
+        let launch = startup_launch?;
+        if native_launch_args.launch_from_file
+            || matches!(
+                launch,
+                oxideterm_ssh_launch::NativeConnectionLaunch::Local(_)
+            )
+        {
+            Some(launch.into())
+        } else {
+            // Keep the URI origin through lock-screen deferral so the live policy is checked again.
+            single_instance_rx
+                .publish(single_instance::SingleInstanceEvent::OpenExternalConnectionUri(launch));
+            None
+        }
     });
     let settings_path = startup_settings_store.as_ref().map(SettingsStore::path);
     logging::install_panic_hook(&startup_settings, settings_path);
@@ -248,6 +253,7 @@ fn main() {
             );
         }
         cx.set_global(bundled_fonts::terminal_font_loader(&startup_settings));
+        cx.set_global(single_instance_rx.admission());
         cx.activate(true);
         cx.on_action(quit);
         #[cfg(target_os = "macos")]

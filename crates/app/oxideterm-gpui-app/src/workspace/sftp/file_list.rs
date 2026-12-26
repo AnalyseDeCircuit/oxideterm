@@ -71,6 +71,14 @@ mod drag_tests {
         let workspace = shell.read_with(cx, |shell, _| shell.session_entity());
         cx.run_until_parked();
         let view = workspace.read_with(cx, |workspace, _| workspace.sftp_view().clone());
+        // Retire the initial directory reads before installing the fixture listings.
+        view.update(cx, |sftp, cx| {
+            let surface = sftp.current_surface_id.unwrap();
+            let remote = sftp.current_remote_id.clone().unwrap();
+            assert!(sftp.deactivate_view(surface, &remote, cx));
+            sftp.current_surface_id = Some(surface);
+            sftp.current_remote_id = Some(remote);
+        });
         let downloads = tempfile::tempdir().unwrap();
         std::fs::write(downloads.path().join("drag.txt"), b"existing").unwrap();
         for (source, target, direction, path, release_outside, font_size, row_height) in [
@@ -82,6 +90,15 @@ mod drag_tests {
                 false,
                 14,
                 25.0,
+            ),
+            (
+                SftpPane::Local,
+                SftpPane::Local,
+                None,
+                "/local/drag.txt",
+                false,
+                20,
+                35.5,
             ),
             (
                 SftpPane::Remote,
@@ -114,10 +131,22 @@ mod drag_tests {
             workspace.update(cx, |workspace, cx| {
                 workspace
                     .edit_settings(|settings| settings.appearance.ui_font_size = font_size, cx);
+                assert_eq!(
+                    workspace.settings_store.settings().appearance.ui_font_size,
+                    font_size.min(20)
+                );
+                if font_size > 20 {
+                    // Stored preferences stop at 20. Exercise the larger layout scales
+                    // through the same token conversion without changing that limit.
+                    let mut settings = workspace.settings_store.settings().clone();
+                    settings.appearance.ui_font_size = font_size;
+                    workspace.refresh_settings_visuals(&settings, cx);
+                    cx.notify();
+                }
             });
             view.update(cx, |sftp, cx| {
-                sftp.local_files = std::sync::Arc::new(vec![file("/local/drag.txt")]);
-                sftp.remote_files = std::sync::Arc::new(vec![file("/remote/drag.txt")]);
+                sftp.replace_pane_files(SftpPane::Local, vec![file("/local/drag.txt")]);
+                sftp.replace_pane_files(SftpPane::Remote, vec![file("/remote/drag.txt")]);
                 sftp.local_selected.clear();
                 sftp.remote_selected.clear();
                 sftp.local_path = downloads.path().to_string_lossy().into_owned();
@@ -212,7 +241,9 @@ mod drag_tests {
         // Reuse the isolated workspace to exercise real keyboard dispatch on
         // nested tree entries, with a different stale flat selection present.
         workspace.update(cx, |workspace, cx| {
-            workspace.edit_settings(|settings| settings.appearance.ui_font_size = 21, cx);
+            let mut settings = workspace.settings_store.settings().clone();
+            settings.appearance.ui_font_size = 21;
+            workspace.refresh_settings_visuals(&settings, cx);
             workspace.set_main_window_active_tab(None, cx);
             let tree_node = NodeId::new("tree-fixture");
             workspace
@@ -227,9 +258,11 @@ mod drag_tests {
                 .settings_mut()
                 .sftp
                 .sidebar_view_mode = oxideterm_settings::SftpSidebarViewMode::Tree;
-            workspace.sftp_view.update(cx, |sftp, _| {
+            workspace.sftp_view.update(cx, |sftp, cx| {
+                let remote = SftpRemoteId::Node(NodeId::new("tree-fixture"));
+                assert!(sftp.deactivate_view(SftpSurfaceId::Sidebar, &remote, cx));
                 sftp.current_surface_id = Some(SftpSurfaceId::Sidebar);
-                sftp.current_remote_id = Some(SftpRemoteId::Node(NodeId::new("tree-fixture")));
+                sftp.current_remote_id = Some(remote);
                 sftp.active_pane = SftpPane::Local;
                 sftp.remote_path = "/remote".into();
                 sftp.remote_loading = false;
@@ -238,11 +271,14 @@ mod drag_tests {
                 sftp.init_error = None;
                 // The sidebar has no local listing, even when the destination exists.
                 sftp.local_path = downloads.path().to_string_lossy().into_owned();
-                sftp.local_files = Default::default();
+                sftp.replace_pane_files(SftpPane::Local, Vec::new());
                 let mut directory = file("/remote/dir");
                 directory.name = "dir".into();
                 directory.file_type = SftpFileType::Directory;
-                sftp.remote_files = std::sync::Arc::new(vec![directory, file("/remote/drag.txt")]);
+                sftp.replace_pane_files(
+                    SftpPane::Remote,
+                    vec![directory, file("/remote/drag.txt")],
+                );
                 sftp.tree_children
                     .insert("/remote/dir".into(), vec![file("/remote/dir/drag.txt")]);
                 sftp.tree_expanded.insert("/remote/dir".into());

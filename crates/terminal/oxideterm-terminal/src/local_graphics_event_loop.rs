@@ -1232,9 +1232,11 @@ where
     }
 
     pub(crate) fn spawn(mut self) -> JoinHandle<()> {
+        let ticket = oxideterm_workspace::shutdown::register();
         std::thread::Builder::new()
             .name("OxideTerm PTY graphics reader".to_string())
             .spawn(move || {
+                let _ticket = ticket;
                 let modem_poller = self.poll.clone();
                 let mut state = LocalGraphicsState::new(
                     self.graphics_options.clone(),

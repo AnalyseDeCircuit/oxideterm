@@ -22,9 +22,15 @@ pub fn reconstruct_session_tree(
     let mut restored_ids = HashSet::new();
 
     for mut node in persisted.nodes {
-        let config = node
-            .config
-            .or_else(|| saved_origin_config(store, settings, &mut node.origin));
+        let config = if node.origin.saved_connection_id().is_some()
+            || node.origin.ssh_tools_profile_id().is_some()
+        {
+            saved_origin_config(store, settings, &mut node.origin)
+        } else {
+            // A plain session file is not authorization to run a command from an older snapshot.
+            node.config
+                .filter(|c| c.pre_connect_command.is_none() && c.post_connect_command.is_none())
+        };
         let Some(config) = config else {
             continue;
         };
@@ -44,6 +50,30 @@ pub fn reconstruct_session_tree(
             created_at_ms: node.created_at_ms,
             generation: node.generation,
         });
+    }
+
+    // A missing jump host invalidates its descendants, never unrelated roots.
+    // Do not rely on the order of nodes in older snapshots.
+    let mut by_parent = HashMap::<_, Vec<_>>::new();
+    let mut missing = Vec::new();
+    for node in &restored_nodes {
+        if let Some(parent) = &node.parent_id {
+            if restored_ids.contains(parent) {
+                by_parent.entry(parent).or_default().push(&node.id);
+            } else {
+                missing.push(&node.id);
+            }
+        }
+    }
+    while let Some(id) = missing.pop() {
+        restored_ids.remove(id);
+        if let Some(children) = by_parent.remove(&id) {
+            missing.extend(children);
+        }
+    }
+    restored_nodes.retain(|node| restored_ids.contains(&node.id));
+    for node in &mut restored_nodes {
+        node.children_ids.retain(|id| restored_ids.contains(id));
     }
 
     let restored_roots = persisted

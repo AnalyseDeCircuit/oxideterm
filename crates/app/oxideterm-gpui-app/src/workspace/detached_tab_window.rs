@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) struct DetachedTabWindow {
-    session: Entity<WorkspaceApp>,
+    pub(super) session: Entity<WorkspaceApp>,
     tab_id: TabId,
     entry_handoff_origin: Option<TabWindowHandoffOrigin>,
     entry_handoff_duration: Duration,

@@ -42,6 +42,7 @@ pub(super) struct AppLockState {
     pub(super) configured: bool,
     configuration_pending: bool,
     pub(super) locked: bool,
+    pub(super) pending_launches: Vec<window_intent::WindowIntentAction>,
     unlock_presence: oxideterm_gpui_ui::motion::ExitPresence,
     pub(super) lock_enter_gen: u64,
     lock_anim_started: Option<Instant>,
@@ -77,6 +78,7 @@ impl AppLockState {
             configured: false,
             configuration_pending: true,
             locked,
+            pending_launches: Vec::new(),
             unlock_presence: oxideterm_gpui_ui::motion::ExitPresence::visible(),
             lock_enter_gen: 0,
             lock_anim_started: None,
@@ -703,6 +705,9 @@ impl WorkspaceApp {
             runtime.set_window_visible(runtime_visible, cx);
         });
         self.needs_active_pane_focus = true;
+        for action in std::mem::take(&mut self.app_lock.pending_launches) {
+            self.enqueue_window_intent(&window_intent::WindowIntent::new(action), cx);
+        }
         if self.tokens.motion.enabled
             && let Some(generation) = self.app_lock.unlock_presence.begin_exit()
         {
@@ -1268,6 +1273,7 @@ mod tests {
             configured: true,
             configuration_pending: false,
             locked: false,
+            pending_launches: Vec::new(),
             unlock_presence: oxideterm_gpui_ui::motion::ExitPresence::visible(),
             lock_enter_gen: 0,
             lock_anim_started: None,

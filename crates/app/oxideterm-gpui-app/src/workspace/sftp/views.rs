@@ -18,6 +18,12 @@ impl Drop for SftpSurfaceScope {
 }
 
 impl WorkspaceApp {
+    pub(in crate::workspace) fn sftp_views(
+        &self,
+    ) -> impl Iterator<Item = &Entity<SftpWorkspaceEntity>> {
+        std::iter::once(&self.sftp_view).chain(self.sftp_pages.values().map(|p| &p.view))
+    }
+
     pub(in crate::workspace) fn background_transfer_host_label(&self, remote_key: &str) -> String {
         self.browser_routes().transfer_title(
             remote_key,

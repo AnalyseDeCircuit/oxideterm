@@ -182,10 +182,13 @@ impl SshPtySession {
             ui,
         });
         if let Some(runtime) = runtime {
-            runtime
-                .handle()
-                .clone()
-                .spawn(drive_worker(shared.clone(), wake_rx, runtime));
+            let ticket = oxideterm_workspace::shutdown::register();
+            let executor = runtime.handle().clone();
+            let worker = drive_worker(shared.clone(), wake_rx, runtime);
+            executor.spawn(async move {
+                let _ticket = ticket;
+                worker.await;
+            });
         } else {
             shared.failed.store(true, Ordering::Release);
             finish_worker(&shared);

@@ -699,6 +699,12 @@ impl RemoteDesktopWorkspaceEntity {
         }
     }
 
+    pub fn shutdown_sessions(&mut self, cx: &mut Context<Self>) {
+        for session in self.sessions.values() {
+            session.update(cx, |session, cx| session.shutdown(None, cx));
+        }
+    }
+
     pub fn session(&self, tab_id: TabId) -> Option<Entity<RemoteDesktopSessionEntity>> {
         self.sessions.get(&tab_id).cloned()
     }

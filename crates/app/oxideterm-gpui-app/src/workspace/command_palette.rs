@@ -810,7 +810,8 @@ impl WorkspaceApp {
         });
     }
 
-    pub(super) fn flush_palette_mru(&mut self, cx: &mut App) {
+    pub(super) fn flush_palette_mru(&mut self, cx: &mut App) -> bool {
+        let mut saved = true;
         let acknowledged = self.command_palette.update(cx, |model, _| {
             model.provider.mru_task = None;
             let pending = &mut model.provider.pending_mru;
@@ -823,6 +824,7 @@ impl WorkspaceApp {
                     acknowledge
                 }
                 Err(_) => {
+                    saved = false;
                     tracing::warn!("Failed to save recent command palette entries");
                     false
                 }
@@ -833,12 +835,11 @@ impl WorkspaceApp {
                 settings.acknowledge_external_store_state()
             });
         }
+        saved
     }
 
     fn reload_window_from_palette(&mut self, cx: &mut Context<Self>) {
-        // Tauri's window.location.reload() recreates volatile tabs and runtime
-        // ids. In GPUI the closest application-level equivalent is restart().
-        cx.restart();
+        self.request_restart(cx);
     }
 
     fn close_other_tabs_from_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1200,7 +1201,9 @@ mod panel_layout_tests {
         PaletteSection, rank_palette_section, section_label_key,
     };
     #[gpui::test]
-    fn saved_rdp_open_and_ssh_config_search_use_existing_palette_flows(cx: &mut TestAppContext) {
+    async fn saved_rdp_open_and_ssh_config_search_use_existing_palette_flows(
+        cx: &mut TestAppContext,
+    ) {
         let executable = std::env::current_exe().unwrap();
         let fixture_key = "OXIDETERM_PALETTE_TEST_DIR";
         let Some(fixture_dir) = std::env::var_os(fixture_key) else {
@@ -1346,6 +1349,12 @@ mod panel_layout_tests {
             let results = workspace.ranked_command_palette_items(cx);
             assert_eq!(results.iter().map(|row| row.item.id.as_str()).collect::<Vec<_>>(), vec!["remote-desktop-profile:palette-rdp"]);
             workspace.handle_command_palette_key(&KeyDownEvent{keystroke:gpui::Keystroke::parse("enter").unwrap(),is_held:false,prefer_character_input:false},window,cx);
+        }));
+        // Credential lookup completes outside the window update that handled Enter.
+        let flow = workspace.read_with(cx, |workspace, _| workspace.connections.flow.clone());
+        cx.condition(&flow, |flow, _| flow.form.form.is_some())
+            .await;
+        cx.update(|window, cx| workspace.update(cx, |workspace, cx| {
             let form = workspace.connection_form_state(cx).form.as_ref().expect("missing RDP password opens the existing connection form");
             assert_eq!(form.transport, crate::workspace::new_connection::NewConnectionTransport::Rdp);
             assert_eq!(form.host, "desktop.example");

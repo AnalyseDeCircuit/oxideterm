@@ -1547,20 +1547,22 @@ impl WorkspaceApp {
             workspace.ensure_wsl_shells(cx);
         }
         cx.on_release(|workspace, cx| {
-            workspace.mosh_plugin_sessions.set_available(false);
-            workspace.et_plugin_sessions.set_available(false);
-            workspace.flush_ssh_open_writes(cx);
-            workspace.flush_main_window_state(cx);
-            workspace.flush_palette_mru(cx);
-            workspace.shutdown_terminal_trigger_runtime();
-            // Shutdown ordering is security-sensitive: late broker callbacks
-            // fail before user-decision waiters and owner projections disappear.
-            workspace.ai.authority.update(cx, |runtime, _cx| {
-                runtime.stop_accepting_and_finish_tool_sessions();
-            });
-            workspace.ai.state.update(cx, |ai, _cx| {
-                ai.cancel_chat_stream();
-            });
+            if !workspace.session_retention.shutting_down {
+                workspace.mosh_plugin_sessions.set_available(false);
+                workspace.et_plugin_sessions.set_available(false);
+                workspace.flush_ssh_open_writes(cx);
+                workspace.flush_main_window_state(cx);
+                workspace.flush_palette_mru(cx);
+                workspace.shutdown_terminal_trigger_runtime();
+                // Shutdown ordering is security-sensitive: late broker callbacks
+                // fail before user-decision waiters and owner projections disappear.
+                workspace.ai.authority.update(cx, |runtime, _cx| {
+                    runtime.stop_accepting_and_finish_tool_sessions();
+                });
+                workspace.ai.state.update(cx, |ai, _cx| {
+                    ai.cancel_chat_stream();
+                });
+            }
             workspace.ai.authority.update(cx, |runtime, _cx| {
                 runtime.revoke_registered_owner_projections();
             });

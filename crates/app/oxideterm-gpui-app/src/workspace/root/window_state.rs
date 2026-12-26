@@ -56,14 +56,14 @@ impl WorkspaceApp {
         }));
     }
 
-    pub(in crate::workspace) fn flush_main_window_state(&mut self, cx: &mut App) {
+    pub(in crate::workspace) fn flush_main_window_state(&mut self, cx: &mut App) -> bool {
         self.window_state_save_task = None;
-        self.commit_main_window_state(cx);
+        self.commit_main_window_state(cx)
     }
 
-    fn commit_main_window_state(&mut self, cx: &mut App) {
+    fn commit_main_window_state(&mut self, cx: &mut App) -> bool {
         let Some(mut state) = self.pending_window_ui_state.take() else {
-            return;
+            return true;
         };
         state.knowledge_editor = self
             .settings_store
@@ -74,17 +74,28 @@ impl WorkspaceApp {
         let current = &self.settings_store.settings().window_ui;
         state.left_group_percent = current.left_group_percent;
         if self.settings_store.settings().window_ui != state {
-            self.settings_store.settings_mut().window_ui = state;
-            self.persist_main_window_state(cx);
+            let previous =
+                std::mem::replace(&mut self.settings_store.settings_mut().window_ui, state);
+            if !self.persist_main_window_state(cx) {
+                self.pending_window_ui_state = Some(std::mem::replace(
+                    &mut self.settings_store.settings_mut().window_ui,
+                    previous,
+                ));
+                return false;
+            }
         }
+        true
     }
 
-    pub(in crate::workspace) fn persist_main_window_state(&mut self, cx: &mut App) {
+    pub(in crate::workspace) fn persist_main_window_state(&mut self, cx: &mut App) -> bool {
         if self.settings_store.save().is_ok() {
             // Keep the external watcher aligned with this Entity-owned write.
             self.settings_workspace.update(cx, |settings, _cx| {
                 settings.acknowledge_external_store_state()
             });
+            true
+        } else {
+            false
         }
     }
 }

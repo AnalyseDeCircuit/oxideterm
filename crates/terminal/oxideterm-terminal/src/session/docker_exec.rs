@@ -124,13 +124,18 @@ impl DockerExecSession {
         let runtime = ssh_worker::standalone_runtime();
         if let Some(runtime) = runtime.as_ref() {
             let worker_config = config.clone();
-            runtime.spawn(run_docker_exec_worker(
+            let ticket = oxideterm_workspace::shutdown::register();
+            let worker = run_docker_exec_worker(
                 worker_config,
                 resize,
                 command_rx,
                 worker_tx,
                 shutdown.clone(),
-            ));
+            );
+            runtime.spawn(async move {
+                let _ticket = ticket;
+                worker.await;
+            });
         } else {
             let _ = worker_tx.send_control(DockerExecWorkerEvent::Failed(
                 "failed to initialize container exec runtime".to_string(),

@@ -5,6 +5,8 @@ mod command_palette;
 pub mod delivery;
 pub mod forwarding;
 pub mod session_retention;
+#[cfg(not(target_family = "wasm"))]
+pub mod shutdown;
 
 pub use command_palette::{
     CommandPaletteMatch, CommandPaletteMode, PaletteSearchQuery, PaletteSearchText,

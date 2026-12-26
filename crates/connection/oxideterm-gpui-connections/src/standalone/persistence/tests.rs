@@ -78,6 +78,7 @@ fn saved_sessions_restore_from_current_profiles_and_removed_sessions_stay_remove
         .collect::<Vec<_>>();
     // A saved profile remains authoritative even when edited after the last active-session write.
     data.serial_profiles[0].baud_rate = 57600;
+    data.serial_profiles[0].pre_connect_command = Some("prepare-console".into());
     data.ble_profiles[0].device_name = Some("renamed bridge".into());
     data.ble_profiles[0].service_uuid = "6e400002-b5a3-f393-e0a9-e50e24dcca9e".into();
     fs::write(&store_path, serde_json::to_vec(&data).unwrap()).unwrap();
@@ -106,6 +107,16 @@ fn saved_sessions_restore_from_current_profiles_and_removed_sessions_stay_remove
         (config.port_path.as_str(), config.baud_rate),
         ("COM5", 57600)
     );
+    assert_eq!(
+        config.pre_connect_command.as_deref(),
+        Some("prepare-console")
+    );
+    for (index, (kind, profile)) in profiles.iter().take(2).enumerate() {
+        assert_eq!(
+            restored.released_saved_record(*kind, profile).as_ref(),
+            Some(&ids[index])
+        );
+    }
     // The runtime peripheral id is not restorable, so reconnect clues follow the live profile.
     let StandaloneConnectionLaunch::SavedBle { clues, .. } =
         &restored.record(&ids[5]).unwrap().launch
@@ -170,6 +181,17 @@ fn temporary_sessions_persist_metadata_and_reauthenticate_into_the_same_record()
             terminal_options: Default::default(),
         },
         StandaloneConnectionSurface::Terminal(TerminalSessionId(88)),
+    );
+    registry.insert_pending(
+        StandaloneConnectionKind::Serial,
+        "temporary".into(),
+        StandaloneConnectionLaunch::Serial {
+            config: SerialSessionConfig {
+                pre_connect_command: Some("temporary-gate".into()),
+                ..serial.clone()
+            },
+            terminal_options: Default::default(),
+        },
     );
     let telnet_id = registry.insert_pending(
         StandaloneConnectionKind::Telnet,
@@ -295,6 +317,7 @@ fn temporary_sessions_persist_metadata_and_reauthenticate_into_the_same_record()
     }
     let persisted = fs::read_to_string(&path).unwrap();
     for secret in [
+        "temporary-gate",
         "temporary-password",
         "temporary-passphrase",
         "automation-token",

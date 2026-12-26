@@ -590,6 +590,9 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.session_retention.shutting_down {
+            return;
+        }
         match effect {
             WorkspaceWindowEffect::WindowIntent(action) => {
                 self.handle_window_intent(action, window, cx);

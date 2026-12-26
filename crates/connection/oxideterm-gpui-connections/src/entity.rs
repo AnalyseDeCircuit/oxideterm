@@ -273,6 +273,9 @@ impl ConnectionFlowEntity {
     }
 
     pub fn begin_kube_port_forward(&mut self, key: KubePortForwardKey) -> bool {
+        if self.ssh_worker_tx.wake().is_stopped() {
+            return false;
+        }
         // Drop any listener that already exited so the user can restart it cleanly.
         if self
             .kube_port_forwards
@@ -295,12 +298,37 @@ impl ConnectionFlowEntity {
         key: &KubePortForwardKey,
         handle: Option<oxideterm_docker::KubePortForwardHandle>,
     ) {
-        self.kube_port_forwards_pending.remove(key);
+        if !self.kube_port_forwards_pending.remove(key) {
+            // Late listeners are stopped by their handle's Drop implementation.
+            return;
+        }
         if let Some(handle) = handle {
             if let Some(previous) = self.kube_port_forwards.insert(key.clone(), handle) {
                 previous.stop();
             }
         }
+    }
+
+    /// Final workspace shutdown only. Stop accepting completions before releasing
+    /// the per-attempt guards, prompt senders and jump-host leases.
+    pub fn stop_for_exit(&mut self) {
+        self.ssh_worker_tx.wake().stop();
+        self.cancel_pending_sftp_opens();
+        self.password_load_task.take();
+        self.path_picker_task.take();
+        self.form_attempt.take();
+        self.terminal_preflights.clear();
+        self.keyboard_interactive_timer_task.take();
+        self.keyboard_interactive_challenge.take();
+        self.host_key_challenge.take();
+        self.active_proxy_connect_run.take();
+        self.cancelled_proxy_connect_runs.clear();
+        self.kube_port_forwards_pending.clear();
+        self.kube_port_forwards.clear();
+        self.ssh_worker_results.clear();
+        self.ble_worker_results.clear();
+        self.ssh_worker_rx.try_iter().for_each(drop);
+        self.ble_worker_rx.try_iter().for_each(drop);
     }
 
     pub fn take_worker_results(&mut self) -> VecDeque<SshConnectionWorkerResult> {
@@ -312,6 +340,9 @@ impl ConnectionFlowEntity {
     }
 
     fn drain_worker_results(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.ssh_worker_tx.wake().is_stopped() {
+            return false;
+        }
         let ssh_batch =
             delivery::drain_channel(&self.ssh_worker_rx, delivery::USER_ACTION_DELIVERY_BUDGET);
         let ble_batch =

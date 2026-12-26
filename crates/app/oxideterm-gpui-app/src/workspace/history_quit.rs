@@ -1,11 +1,36 @@
 use super::*;
 use futures_util::FutureExt;
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum ExitIntent {
+    #[default]
+    Quit,
+    Restart,
+    Install,
+}
+impl gpui::Global for ExitIntent {}
+
 #[derive(Default)]
 struct HistoryQuit {
     task: Option<gpui::Task<()>>,
+    install: Option<tokio::sync::oneshot::Sender<bool>>,
 }
 impl gpui::Global for HistoryQuit {}
+
+fn set_closing(cx: &App, value: bool) {
+    if let Some(admission) = cx.try_global::<crate::single_instance::Admission>() {
+        admission.set_closing(value);
+    }
+}
+
+fn finish_exit(cx: &mut App, intent: ExitIntent) {
+    oxideterm_desktop_presence::request_quit();
+    if intent == ExitIntent::Restart {
+        cx.restart();
+    } else {
+        cx.quit();
+    }
+}
 
 /// All explicit exit paths leave the UI running while the database acknowledges its final changes.
 pub(crate) fn request_app_quit(cx: &mut App) {
@@ -20,30 +45,105 @@ fn start_app_quit(cx: &mut App) {
     if cx.global::<HistoryQuit>().task.is_some() {
         return;
     }
-    let sessions: Vec<_> = cx
-        .windows()
-        .into_iter()
-        .filter_map(|window| {
-            window
-                .downcast::<WorkspaceWindowShell>()
-                .and_then(|window| window.read(cx).ok().map(|shell| shell.session_entity()))
-        })
-        .collect();
-    let Some(first) = sessions.first() else {
-        oxideterm_desktop_presence::request_quit();
-        cx.quit();
+    let intent = cx.try_global::<ExitIntent>().copied().unwrap_or_default();
+    cx.set_global(ExitIntent::Quit);
+    let mut sessions = Vec::new();
+    for window in cx.windows() {
+        let session = window
+            .downcast::<WorkspaceWindowShell>()
+            .and_then(|window| window.read(cx).ok().map(|shell| shell.session_entity()))
+            .or_else(|| {
+                window
+                    .downcast::<detached_tab_window::DetachedTabWindow>()
+                    .and_then(|window| window.read(cx).ok().map(|shell| shell.session.clone()))
+            });
+        if let Some(session) = session
+            && !sessions.contains(&session)
+        {
+            sessions.push(session);
+        }
+    }
+    let Some(first) = sessions.first().cloned() else {
+        set_closing(cx, true);
+        finish_exit(cx, intent);
         return;
     };
     let i18n = first.read(cx).i18n.clone();
-    for session in &sessions {
-        session.update(cx, |workspace, cx| {
-            workspace.finish_settings_slider_drag(cx);
-            workspace.flush_ssh_open_writes(cx);
-            workspace.stop_ai_for_quit(cx);
-        });
-    }
+    let dirty = sessions.iter().any(|session| {
+        session.update(cx, |ws, cx| {
+            ws.sftp_views().any(|view| {
+                view.update(cx, |sftp, cx| {
+                    if let Some(editor) = sftp.preview_editor.clone() {
+                        sftp.sync_preview_editor_state(&editor, cx);
+                    }
+                    sftp.preview_editor_dirty || sftp.preview_editor_saving
+                })
+            }) || ws
+                .ide_workspace
+                .clone()
+                .update(cx, |ide, cx| ide.has_unsaved_changes(cx))
+        })
+    });
     let task = cx.spawn(async move |cx| {
-        loop {
+        if dirty {
+            let prompt = cx.update(|cx| {
+                let locked = sessions
+                    .iter()
+                    .any(|session| session.read(cx).app_lock.locked);
+                let window = cx
+                    .active_window()
+                    .or_else(|| cx.windows().first().copied())?;
+                window
+                    .update(cx, |_, window, cx| {
+                        let cancel = i18n.t("ai.history.cancel_quit");
+                        let discard = i18n.t("ai.history.discard_quit");
+                        let buttons = [cancel.as_str(), discard.as_str()];
+                        window.prompt(
+                            gpui::PromptLevel::Warning,
+                            &if locked {
+                                i18n.t("menu.unlock_to_finish_quit")
+                            } else {
+                                i18n.t("ide.unsaved_changes")
+                            },
+                            None,
+                            if locked { &buttons[..1] } else { &buttons },
+                            cx,
+                        )
+                    })
+                    .ok()
+            });
+            let discard = match prompt {
+                Some(prompt) => matches!(prompt.await, Ok(1)),
+                None => false,
+            };
+            if !discard || cx.update(|cx| sessions.iter().any(|s| s.read(cx).app_lock.locked)) {
+                cx.update(|cx| {
+                    cx.global_mut::<HistoryQuit>().task.take();
+                });
+                return;
+            }
+        }
+        cx.update(|cx| {
+            set_closing(cx, true);
+            for session in &sessions {
+                session.update(cx, |workspace, cx| {
+                    workspace.finish_settings_slider_drag(cx);
+                    workspace.stop_ai_for_quit(cx);
+                });
+            }
+        });
+        let mut approved = loop {
+            let state_saved = cx.update(|cx| {
+                let mut saved = true;
+                for session in &sessions {
+                    session.update(cx, |workspace, cx| {
+                        saved &= workspace.flush_ssh_open_writes(cx);
+                        saved &= workspace.flush_main_window_state(cx);
+                        saved &= workspace.flush_palette_mru(cx);
+                    });
+                }
+                saved
+            });
             let waits = cx.update(|cx| {
                 sessions
                     .iter()
@@ -69,12 +169,8 @@ fn start_app_quit(cx: &mut App) {
             if let futures_util::future::Either::Left((saved, _)) =
                 futures_util::future::select(saved, timeout).await
             {
-                if saved.iter().all(|saved| *saved) {
-                    cx.update(|cx| {
-                        oxideterm_desktop_presence::request_quit();
-                        cx.quit();
-                    });
-                    return;
+                if state_saved && saved.iter().all(|saved| *saved) {
+                    break true;
                 }
             }
             let prompt = cx.update(|cx| {
@@ -85,7 +181,11 @@ fn start_app_quit(cx: &mut App) {
                     .update(cx, |_, window, cx| {
                         window.prompt(
                             gpui::PromptLevel::Warning,
-                            &i18n.t("ai.history.quit_title"),
+                            &if state_saved {
+                                i18n.t("ai.history.quit_title")
+                            } else {
+                                i18n.t("ide.save_failed")
+                            },
                             Some(&i18n.t("ai.history.quit_detail")),
                             &[
                                 i18n.t("common.actions.retry").as_str(),
@@ -111,18 +211,64 @@ fn start_app_quit(cx: &mut App) {
                             }
                         });
                     }
-                    Ok(2) => {
-                        cx.update(|cx| {
-                            oxideterm_desktop_presence::request_quit();
-                            cx.quit();
-                        });
-                        return;
-                    }
-                    _ => break,
+                    Ok(2) => break true,
+                    _ => break false,
                 },
-                None => break,
+                None => break false,
             }
+        };
+        if approved && intent == ExitIntent::Install {
+            let result = cx.update(|cx| {
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                cx.global_mut::<HistoryQuit>().install = Some(tx);
+                first.update(cx, |ws, cx| {
+                    ws.dispatch_native_update(
+                        oxideterm_gpui_settings_view::native_update::NativeUpdateAction::Install,
+                        cx,
+                    );
+                    if let Some(result) = ws.settings_workspace.read(cx).install_exit_result() {
+                        ws.finish_install_request(result, cx);
+                    }
+                });
+                rx
+            });
+            approved = result.await.unwrap_or(false);
         }
+        if approved {
+            let drains = cx.update(|cx| {
+                sessions
+                    .iter()
+                    .map(|session| session.update(cx, |ws, cx| ws.begin_session_exit(cx)))
+                    .collect::<Vec<_>>()
+            });
+            for drain in drains {
+                if drain.await.is_err() {
+                    tracing::warn!("Workspace cleanup task failed");
+                }
+            }
+            let retirements = cx.update(|cx| {
+                sessions
+                    .iter()
+                    .map(|session| {
+                        session.update(cx, |ws, cx| {
+                            ws.release_exit_consumers();
+                            ws.workspace_runtime
+                                .update(cx, |runtime, _| runtime.retire_transports())
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            });
+            for retirement in retirements {
+                match retirement.await {
+                    Ok(0) => {}
+                    Ok(remaining) => tracing::warn!(remaining, "SSH shutdown deadline reached"),
+                    Err(_) => tracing::warn!("SSH shutdown task failed"),
+                }
+            }
+            cx.update(|cx| finish_exit(cx, intent));
+            return;
+        }
+        cx.update(|cx| set_closing(cx, false));
         cx.update(|cx| {
             for session in &sessions {
                 session.update(cx, |workspace, cx| {
@@ -139,8 +285,34 @@ fn start_app_quit(cx: &mut App) {
 }
 
 impl WorkspaceApp {
-    /// Keeps explicit quit intents behind the same confirmation used for terminal closes.
     pub(crate) fn request_application_quit(&mut self, cx: &mut Context<Self>) {
+        self.request_exit(ExitIntent::Quit, cx);
+    }
+
+    pub(super) fn request_restart(&mut self, cx: &mut Context<Self>) {
+        self.request_exit(ExitIntent::Restart, cx);
+    }
+
+    pub(super) fn request_install_exit(&mut self, cx: &mut Context<Self>) {
+        self.request_exit(ExitIntent::Install, cx);
+    }
+
+    pub(super) fn finish_install_request(&self, result: bool, cx: &mut App) {
+        if cx.has_global::<HistoryQuit>()
+            && let Some(tx) = cx.global_mut::<HistoryQuit>().install.take()
+        {
+            let _ = tx.send(result);
+        }
+    }
+
+    fn request_exit(&mut self, intent: ExitIntent, cx: &mut Context<Self>) {
+        if cx
+            .try_global::<HistoryQuit>()
+            .is_some_and(|q| q.task.is_some())
+        {
+            return;
+        }
+        cx.set_global(intent);
         if self.tab_host.read(cx).close_confirm() != Some(&TabCloseConfirm::ApplicationQuit) {
             self.skip_future_ssh_close_confirmations = false;
             self.tab_host.update(cx, |host, cx| {
@@ -162,6 +334,74 @@ impl WorkspaceApp {
     pub(in crate::workspace) fn quit_after_confirmation(&mut self, cx: &mut Context<Self>) {
         if !self.guard_dirty_knowledge_app_quit(cx) {
             request_app_quit(cx);
+        }
+    }
+
+    fn begin_session_exit(&mut self, cx: &mut Context<Self>) -> tokio::task::JoinHandle<()> {
+        self.stop_session_retention();
+        self.workspace_runtime
+            .update(cx, |runtime, _| runtime.begin_shutdown());
+        self.mosh_plugin_sessions.block_new_sessions();
+        self.et_plugin_sessions.block_new_sessions();
+        self.app_lock.pending_launches.clear();
+        self.suspend_public_mcp_runtime(cx);
+        self.ai.authority.update(cx, |authority, _| {
+            authority.stop_accepting_and_finish_tool_sessions()
+        });
+        self.shutdown_terminal_trigger_runtime();
+        self.terminal_command_sender
+            .update(cx, |sender, cx| sender.stop_all(cx));
+        self.standalone_connections.cancel_pending_starts();
+        self.connections
+            .flow
+            .update(cx, |flow, _| flow.stop_for_exit());
+        self.ssh_tunnels.stop_pending_starts();
+        self.tab_host.update(cx, |host, _| {
+            host.container_reopens.clear();
+            host.saved_starts.clear();
+            host.local_starts.clear();
+        });
+        self.ide_workspace
+            .update(cx, |ide, cx| ide.release_sessions(cx));
+        self.remote_desktop
+            .update(cx, |desktop, cx| desktop.shutdown_sessions(cx));
+        for view in self.sftp_views() {
+            view.update(cx, |view, _| view.stop_workspace_delivery());
+        }
+        for id in self.sftp_consoles.keys().copied().collect::<Vec<_>>() {
+            self.close_sftp_console_for_session(id);
+        }
+        // This is final workspace shutdown, not a pane close. Include IDE-owned
+        // PTYs and detached shells, without forgetting their program resume tokens.
+        let panes = self
+            .tab_host
+            .read(cx)
+            .panes()
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        for pane in panes {
+            pane.read(cx).shared_session().lock().shutdown();
+        }
+        for (_, detached) in self.detached_local_terminals.drain() {
+            drop(detached._drain);
+            detached.session.lock().shutdown();
+        }
+        self.drain_session_services()
+    }
+
+    fn release_exit_consumers(&mut self) {
+        for ftp in self.ftp_sessions.values() {
+            ftp.cancel.cancel();
+        }
+        for container in self.container_file_sessions.values() {
+            container.cancel.cancel();
+        }
+        self.sftp_surface_leases.clear();
+        self.dedicated_sftp_connections.lock().clear();
+        for (_, session) in self.standalone_sftp_sessions.drain() {
+            self.ssh_registry
+                .release(&session.connection_id, &session.consumer);
         }
     }
 

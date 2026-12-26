@@ -1492,7 +1492,7 @@ impl WorkspaceApp {
         use super::modal_owner::DesktopPortal;
         let frame = ShellFrameSlots {
             root, environment, background: window_background_layer, title_row, left_rail, left_panel,
-            tab_bar, center: content, right_panel, right_rail, overlays: Default::default(),
+            tab_bar, tabs_in_titlebar, center: content, right_panel, right_rail, overlays: Default::default(),
         }
             .when(embedded_sftp_resize_cursor_active, |root| {
                 root.child(

@@ -826,7 +826,10 @@ impl BleSession {
         if terminal_bytes.is_empty() {
             return;
         }
-        for kind in self.magic_scan.subscribed(self.output_capture.magic, &terminal_bytes) {
+        for kind in self
+            .magic_scan
+            .subscribed(self.output_capture.magic, &terminal_bytes)
+        {
             self.pending_events.push(TerminalEvent::MagicDetected(kind));
         }
         self.advance_display(if remote_output {
@@ -920,7 +923,7 @@ impl TerminalSessionBackend for BleSession {
         };
         let replies = {
             let mut term = self.term.lock();
-            term.resize_with_area(size,resize.area());
+            term.resize_with_area(size, resize.area());
             self.shell_integration
                 .reflow_command_marks(&term, |event| self.pending_events.push(event));
             self.engine.sync_graphics(&mut self.graphics)
@@ -974,7 +977,9 @@ impl TerminalSessionBackend for BleSession {
         self.close_token.cancel();
         if let Some(runtime) = self.runtime.take() {
             let worker = self.worker.take();
+            let ticket = oxideterm_workspace::shutdown::register();
             std::thread::spawn(move || {
+                let _ticket = ticket;
                 shutdown_ble_runtime(runtime, worker);
             });
         }

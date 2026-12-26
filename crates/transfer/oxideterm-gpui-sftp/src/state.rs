@@ -1008,6 +1008,16 @@ impl SftpWorkspaceEntity {
         self.worker_tx.clone()
     }
 
+    #[cfg(not(target_family = "wasm"))]
+    pub fn stop_workspace_delivery(&mut self) {
+        for browse in &mut self.browse {
+            browse.stop();
+        }
+        self.remote_load_retry_task = None;
+        self.stop_preview_media();
+        self.worker_tx.wake().stop();
+    }
+
     pub(crate) fn schedule_worker_delivery(&self, cx: &mut Context<Self>) {
         let worker_wake = self.worker_tx.wake();
         let release_wake = worker_wake.clone();

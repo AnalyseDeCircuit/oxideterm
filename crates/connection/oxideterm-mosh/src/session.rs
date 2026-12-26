@@ -79,6 +79,37 @@ impl MoshPluginSessions {
         }
     }
 
+    /// Let the terminal request a graceful close before cancelling a stuck bootstrap.
+    pub fn block_new_sessions(&self) {
+        self.state.lock().unwrap().blocked = true;
+    }
+
+    pub fn finish_shutdown(&self, deadline: std::time::Instant) -> bool {
+        let grace = deadline.saturating_duration_since(std::time::Instant::now());
+        let (state, _) = self
+            .completed
+            .wait_timeout_while(
+                self.state.lock().unwrap(),
+                grace.saturating_sub(std::time::Duration::from_secs(1)),
+                |s| !s.active.is_empty(),
+            )
+            .unwrap();
+        if state.active.is_empty() {
+            return true;
+        }
+        drop(state);
+        self.set_available(false);
+        let (state, _) = self
+            .completed
+            .wait_timeout_while(
+                self.state.lock().unwrap(),
+                deadline.saturating_duration_since(std::time::Instant::now()),
+                |s| !s.active.is_empty(),
+            )
+            .unwrap();
+        state.active.is_empty()
+    }
+
     pub fn stop(self: &Arc<Self>) -> std::thread::JoinHandle<()> {
         self.set_available(false);
         let sessions = self.clone();

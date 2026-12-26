@@ -88,6 +88,9 @@ impl StandaloneConnectionRegistry {
                     return None;
                 }
                 let launch = snapshot.launch.restore(snapshot.kind, store)?;
+                if !restart_safe(&launch) {
+                    return None;
+                }
                 Some(StandaloneConnectionRecord {
                     pending_ble: None,
                     pending_start: None,
@@ -115,8 +118,8 @@ impl StandaloneConnectionRegistry {
         self.write_runtime = Some(runtime);
     }
 
-    pub fn flush(&self) {
-        self.writer.flush();
+    pub fn flush(&self) -> bool {
+        self.writer.flush()
     }
 
     pub fn persist(&self) {
@@ -126,10 +129,7 @@ impl StandaloneConnectionRegistry {
         let snapshots = self
             .records
             .iter()
-            .filter(|record| !matches!(&record.launch,
-                StandaloneConnectionLaunch::Container { config, .. }
-                if matches!(config.launch, oxideterm_docker::ContainerLaunchMode::Command { .. })
-            ))
+            .filter(|record| restart_safe(&record.launch))
             .map(|record| SessionSnapshot {
                 id: record.id.clone(),
                 title: record.title.clone(),
@@ -162,6 +162,26 @@ impl StandaloneConnectionRegistry {
         }
     }
 }
+fn restart_safe(launch: &StandaloneConnectionLaunch) -> bool {
+    use StandaloneConnectionLaunch::*;
+    match launch {
+        Serial { config, .. } => config.pre_connect_command.is_none(),
+        Telnet { config, .. } => config.pre_connect_command.is_none(),
+        Ble { clues, .. } => clues.pre_connect_command.is_none(),
+        Container { config, .. } => !matches!(
+            config.launch,
+            oxideterm_docker::ContainerLaunchMode::Command { .. }
+        ),
+        // Metadata-only reauthentication must not turn a required proxy into a direct route.
+        MoshPreflight { config, .. } | EtPreflight { config, .. } => {
+            config.upstream_proxy.is_none()
+                && config.proxy_command.is_none()
+                && config.pre_connect_command.is_none()
+        }
+        RemoteDesktop { profile, .. } => profile.pre_connect_command.is_none(),
+        _ => true,
+    }
+}
 
 #[derive(Default)]
 pub(super) struct SnapshotWriter {
@@ -171,7 +191,7 @@ pub(super) struct SnapshotWriter {
 }
 
 impl SnapshotWriter {
-    fn flush(&self) {
+    fn flush(&self) -> bool {
         let _serial = self.serial.lock().unwrap_or_else(|e| e.into_inner());
         let Some((path, snapshots)) = self
             .pending
@@ -179,7 +199,7 @@ impl SnapshotWriter {
             .unwrap_or_else(|e| e.into_inner())
             .take()
         else {
-            return;
+            return true;
         };
         let result = serde_json::to_vec_pretty(&snapshots)
             .map_err(std::io::Error::other)
@@ -196,7 +216,9 @@ impl SnapshotWriter {
                 error = %error,
                 "failed to persist standalone session snapshot"
             );
+            return false;
         }
+        true
     }
 }
 
@@ -393,7 +415,7 @@ impl LaunchSnapshot {
                     StandaloneConnectionLaunch::SavedSerial {
                         profile_id,
                         config: SerialSessionConfig {
-                            pre_connect_command: None,
+                            pre_connect_command: profile.pre_connect_command.clone(),
                             port_path: profile.port_path.clone(),
                             baud_rate: profile.baud_rate,
                             data_bits: profile.data_bits,
@@ -421,7 +443,7 @@ impl LaunchSnapshot {
                         profile_id,
                         upstream_proxy: profile.upstream_proxy.clone(),
                         config: TelnetSessionConfig {
-                            pre_connect_command: None,
+                            pre_connect_command: profile.pre_connect_command.clone(),
                             line_endings:
                                 crate::form_state::terminal_telnet_line_endings_from_profile(
                                     profile,

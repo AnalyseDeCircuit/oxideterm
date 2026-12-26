@@ -36,7 +36,7 @@ pub(in crate::workspace) struct WindowIntent {
 }
 
 impl WindowIntent {
-    fn new(action: WindowIntentAction) -> Self {
+    pub(in crate::workspace) fn new(action: WindowIntentAction) -> Self {
         Self {
             action: RefCell::new(Some(action)),
         }
@@ -413,6 +413,15 @@ fn drain_with<T>(
 }
 
 impl WorkspaceApp {
+    pub(in crate::workspace) fn defer_locked_launch(&mut self, action: WindowIntentAction) {
+        // Never persist a handoff: it may own a one-shot credential.
+        if self.app_lock.pending_launches.len() < 64 {
+            self.app_lock.pending_launches.push(action);
+        } else {
+            tracing::warn!("Too many launch requests pending unlock");
+        }
+    }
+
     pub(in crate::workspace) fn handle_window_intent(
         &mut self,
         action: WindowIntentAction,
@@ -456,6 +465,11 @@ impl WorkspaceApp {
                 window.activate_window();
             }
             WindowIntentAction::OpenExternalConnectionUri(launch) => {
+                if self.app_lock.locked {
+                    oxideterm_desktop_presence::show_main_window();
+                    self.defer_locked_launch(WindowIntentAction::OpenExternalConnectionUri(launch));
+                    return;
+                }
                 if !self
                     .settings_store
                     .settings()
