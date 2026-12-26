@@ -78,12 +78,7 @@ impl BackedWriter {
             })?;
         let skip = self.backup.len() - count;
         Ok(CatchupBuffer {
-            buffer: self
-                .backup
-                .iter()
-                .skip(skip)
-                .map(|frame| frame.to_vec())
-                .collect(),
+            buffer: self.backup.iter().skip(skip).cloned().collect(),
         })
     }
 
@@ -111,14 +106,20 @@ impl PendingWrite {
     pub(crate) async fn send(&mut self, stream: &mut (impl AsyncWrite + Unpin)) -> io::Result<()> {
         let end = self.prefix.len() + self.frame.len();
         while self.offset < end {
-            let bytes = if self.offset < self.prefix.len() {
-                &self.prefix[self.offset..]
+            // Only commit bytes accepted by the socket. A cancelled select
+            // resumes at the exact prefix or payload offset.
+            let count = if self.offset < self.prefix.len() {
+                stream
+                    .write_vectored(&[
+                        io::IoSlice::new(&self.prefix[self.offset..]),
+                        io::IoSlice::new(&self.frame),
+                    ])
+                    .await?
             } else {
-                &self.frame[self.offset - self.prefix.len()..]
+                stream
+                    .write(&self.frame[self.offset - self.prefix.len()..])
+                    .await?
             };
-            // Unlike write_all, write lets the event loop keep the offset when
-            // a read or stdio command wins the select.
-            let count = stream.write(bytes).await?;
             if count == 0 {
                 return Err(io::Error::from(io::ErrorKind::WriteZero));
             }
@@ -132,7 +133,7 @@ pub struct BackedReader {
     crypto: EtCrypto,
     sequence: i32,
     partial: BytesMut,
-    pending: VecDeque<Vec<u8>>,
+    pending: VecDeque<Bytes>,
 }
 
 impl BackedReader {
@@ -187,10 +188,17 @@ impl BackedReader {
     ) -> io::Result<()> {
         while self.partial.len() < length {
             let remaining = length - self.partial.len();
-            self.partial.reserve(remaining.min(8192));
+            // Prefetch adjacent small frames but keep the tail bounded and
+            // discard it on revive: the sequence counts only decoded frames.
+            const READ_AHEAD: usize = 8192;
+            self.partial.reserve(if self.partial.is_empty() {
+                READ_AHEAD
+            } else {
+                remaining.min(READ_AHEAD)
+            });
             // read_buf is cancel-safe; a losing select branch leaves the prefix here.
             if (&mut *stream)
-                .take(remaining as u64)
+                .take(remaining.max(READ_AHEAD) as u64)
                 .read_buf(&mut self.partial)
                 .await?
                 == 0
@@ -256,7 +264,12 @@ mod tests {
         );
         assert_eq!(reader.sequence(), 1);
         let catchup = writer.recover(reader.sequence()).unwrap();
-        assert_eq!(catchup.buffer, [lost[4..].to_vec()]);
+        assert_eq!(catchup.buffer.as_slice(), [lost[4..].to_vec()]);
+        let mut encoded = Vec::new();
+        catchup.write_to(&mut encoded).await.unwrap();
+        assert_eq!(&encoded[..8], &25_i64.to_ne_bytes());
+        assert_eq!(&encoded[8..10], &[0x0a, 23]);
+        assert_eq!(&encoded[10..], &lost[4..]);
         assert_eq!(
             writer.recover(3).unwrap_err().kind(),
             io::ErrorKind::InvalidData
@@ -272,6 +285,18 @@ mod tests {
             b"later"
         );
         assert_eq!(reader.sequence(), 2);
-        assert_eq!(writer.recover(2).unwrap().buffer, Vec::<Vec<u8>>::new());
+        assert_eq!(writer.recover(2).unwrap().buffer, Vec::<Bytes>::new());
+
+        let coalesced = [first, lost].concat();
+        let mut input = coalesced.as_slice();
+        let mut reader = BackedReader::new(EtCrypto::new(key, 0));
+        assert_eq!(
+            reader.read(&mut input).await.unwrap().payload.as_slice(),
+            b"first"
+        );
+        assert_eq!(
+            reader.read(&mut input).await.unwrap().payload.as_slice(),
+            b"later"
+        );
     }
 }

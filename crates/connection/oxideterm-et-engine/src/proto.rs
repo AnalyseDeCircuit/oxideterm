@@ -111,8 +111,41 @@ pub struct SequenceHeader {
 
 #[derive(Clone, PartialEq, Message)]
 pub struct CatchupBuffer {
-    #[prost(bytes = "vec", repeated, tag = "1")]
-    pub buffer: Vec<Vec<u8>>,
+    #[prost(bytes = "bytes", repeated, tag = "1")]
+    pub buffer: Vec<bytes::Bytes>,
+}
+
+impl CatchupBuffer {
+    /// The only repeated field is tag 1 (length-delimited). Batch small records
+    /// without materializing a second contiguous copy of the entire replay.
+    pub(crate) async fn write_to(&self, stream: &mut (impl AsyncWrite + Unpin)) -> io::Result<()> {
+        const BATCH: usize = 32 * 1024;
+        let length = self.encoded_len();
+        if length > MAX_CATCHUP_BYTES {
+            return Err(malformed());
+        }
+        let mut buf = Zeroizing::new(Vec::with_capacity((length + 8).min(BATCH)));
+        buf.extend_from_slice(&(length as i64).to_ne_bytes());
+        for frame in &self.buffer {
+            let header = 1 + prost::length_delimiter_len(frame.len());
+            if buf.len() + header > BATCH {
+                stream.write_all(&buf).await?;
+                buf.clear();
+            }
+            buf.push(0x0a);
+            prost::encode_length_delimiter(frame.len(), &mut *buf).map_err(|_| malformed())?;
+            if buf.len() + frame.len() > BATCH {
+                stream.write_all(&buf).await?;
+                buf.clear();
+            }
+            if frame.len() >= BATCH {
+                stream.write_all(frame).await?;
+            } else {
+                buf.extend_from_slice(frame);
+            }
+        }
+        stream.write_all(&buf).await
+    }
 }
 
 #[derive(Clone, PartialEq, Message)]

@@ -338,7 +338,7 @@ impl EtClient {
             let local = self.writer.recover(peer.sequence_number.unwrap_or(0))?;
             // The server sends first so large catchups cannot deadlock both TCP writers.
             let incoming = read_proto(stream, MAX_CATCHUP_BYTES).await?;
-            write_proto(stream, &local, MAX_CATCHUP_BYTES).await?;
+            local.write_to(stream).await?;
             self.reader.revive(incoming);
             self.writer.revive();
         }
