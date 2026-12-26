@@ -41,70 +41,145 @@ impl SessionTree<'_> {
             .contains(&session.connection_id);
         let motion_key = format!("session:{}:children", row.node_id.0);
         let expand_id = session.connection_id.clone();
+        let modern = self.tokens.is_modern_shell();
+        let node_status = row.node_view.status();
+        let menu_target = SessionContextMenuTarget::Standalone {
+            connection_id: session.connection_id.clone(),
+            status: node_status,
+        };
         let mut children = Vec::new();
         if self.disclosure_motions.retained(&motion_key, expanded) {
-            let mut terminal_ids = Vec::new();
-            let mut tools = Vec::new();
-            match session.target {
-                Some(standalone_connections::StandaloneConnectionSurface::Terminal(id)) => {
-                    terminal_ids.push(id);
-                }
-                Some(standalone_connections::StandaloneConnectionSurface::RemoteDesktop(id)) => {
-                    tools.push(SessionActionSpec {
-                        debug_key: "open-session",
-                        icon: session.kind.icon(),
-                        label: self.i18n.t("sessions.tree.actions.open_session"),
-                        variant: SessionActionVariant::Primary,
-                        request: SessionRequest::OpenDesktop(id),
-                    });
-                }
-                None => {}
-            }
-            let lifecycle = standalone_session_actions(row.node_view.status())
-                .into_iter()
-                .flatten()
-                .map(|action| {
-                    let connection_id = session.connection_id.clone();
-                    let (debug_key, icon, key, variant) = match action {
-                        SessionNodeRowAction::Disconnect => (
-                            "disconnect",
-                            LucideIcon::WifiOff,
-                            "sessions.tree.actions.disconnect",
-                            SessionActionVariant::Danger,
-                        ),
-                        SessionNodeRowAction::Remove => (
-                            "remove",
-                            LucideIcon::Trash2,
-                            "sessions.tree.actions.remove_session",
-                            SessionActionVariant::Danger,
-                        ),
-                        _ => (
-                            "reconnect",
-                            LucideIcon::RefreshCw,
-                            "sessions.actions.reconnect",
-                            SessionActionVariant::Primary,
-                        ),
-                    };
-                    SessionActionSpec {
-                        debug_key,
-                        icon,
-                        label: self.i18n.t(key),
-                        variant,
-                        request: SessionRequest::Standalone(connection_id, action),
+            if modern {
+                let mut terminal_ids = Vec::new();
+                let mut desktop_tab = None;
+                match session.target {
+                    Some(standalone_connections::StandaloneConnectionSurface::Terminal(id)) => {
+                        terminal_ids.push(id);
                     }
-                })
-                .collect();
-            children = self.render_session_child_segments(
-                &row.node_id.0,
-                1,
-                &[],
-                false,
-                &terminal_ids,
-                tools,
-                lifecycle,
-                cx,
-            );
+                    Some(standalone_connections::StandaloneConnectionSurface::RemoteDesktop(
+                        id,
+                    )) => {
+                        desktop_tab = Some(id);
+                    }
+                    None => {}
+                }
+                if !terminal_ids.is_empty() {
+                    children =
+                        self.render_modern_active_pages(1, &[], false, &terminal_ids, &[], cx);
+                } else if let Some(tab_id) = desktop_tab {
+                    let close = self.active_sessions.dispatch.clone();
+                    let focus = close.clone();
+                    let page_row = tree::open_page(
+                        self.tokens,
+                        &tab_id.0.to_string(),
+                        self.focus.tab == Some(tab_id),
+                        self.i18n.t("sessions.tree.actions.open_session"),
+                        session.kind.icon(),
+                        move |_, window, cx| {
+                            close(SessionRequest::CloseTab(tab_id), window, cx);
+                            cx.stop_propagation();
+                        },
+                        move |event: &MouseDownEvent, window, cx| {
+                            if !event.modifiers.control && !event.modifiers.shift {
+                                focus(SessionRequest::FocusTab(tab_id), window, cx);
+                            }
+                            cx.stop_propagation();
+                        },
+                    );
+                    children.push(self.render_session_tree_child_with_rails(
+                        1,
+                        &[],
+                        true,
+                        page_row,
+                    ));
+                }
+            } else {
+                let mut terminal_ids = Vec::new();
+                let mut tools = Vec::new();
+                match session.target {
+                    Some(standalone_connections::StandaloneConnectionSurface::Terminal(id)) => {
+                        terminal_ids.push(id);
+                    }
+                    Some(standalone_connections::StandaloneConnectionSurface::RemoteDesktop(
+                        id,
+                    )) => {
+                        tools.push(SessionActionSpec {
+                            debug_key: "open-session",
+                            icon: session.kind.icon(),
+                            label: self.i18n.t("sessions.tree.actions.open_session"),
+                            variant: SessionActionVariant::Primary,
+                            request: SessionRequest::OpenDesktop(id),
+                        });
+                    }
+                    None => {}
+                }
+                let lifecycle =
+                    self.standalone_lifecycle_specs(&session.connection_id, node_status);
+                children = self.render_session_child_segments(
+                    &row.node_id.0,
+                    1,
+                    &[],
+                    false,
+                    &terminal_ids,
+                    tools,
+                    lifecycle,
+                    cx,
+                );
+            }
         }
+        let trailing_actions = if modern {
+            let mut buttons = Vec::with_capacity(2);
+            if matches!(
+                node_status,
+                ActiveSessionStatus::Idle | ActiveSessionStatus::Error
+            ) {
+                let reconnect_id = session.connection_id.clone();
+                let dispatch = self.active_sessions.dispatch.clone();
+                buttons.push(tree::node_hover_action_button(
+                    self.tokens,
+                    SharedString::from(format!(
+                        "session-standalone-{}-quick-reconnect",
+                        session.connection_id
+                    )),
+                    LucideIcon::RefreshCw,
+                    self.i18n.t("sessions.actions.reconnect"),
+                    move |_, window, cx| {
+                        dispatch(
+                            SessionRequest::Standalone(
+                                reconnect_id.clone(),
+                                SessionNodeRowAction::Reconnect,
+                            ),
+                            window,
+                            cx,
+                        );
+                        cx.stop_propagation();
+                    },
+                ));
+            }
+            let more_target = menu_target.clone();
+            let dispatch = self.active_sessions.dispatch.clone();
+            buttons.push(tree::node_hover_action_button(
+                self.tokens,
+                SharedString::from(format!(
+                    "session-standalone-{}-quick-more",
+                    session.connection_id
+                )),
+                LucideIcon::MoreVertical,
+                self.i18n.t("sftp.toolbar.more_actions"),
+                move |event, window, cx| {
+                    dispatch(
+                        SessionRequest::Menu(event.position, more_target.clone()),
+                        window,
+                        cx,
+                    );
+                    cx.stop_propagation();
+                },
+            ));
+            Some(tree::node_hover_actions(self.tokens, buttons))
+        } else {
+            None
+        };
+        let dim_chevron = modern && session.target.is_none();
         let icon_selector = format!("session-header-icon-{}", row.node_id.0);
         let title_selector = format!("session-header-title-{}", row.node_id.0);
         let header = self
@@ -122,6 +197,7 @@ impl SessionTree<'_> {
                     .flex()
                     .items_center()
                     .justify_center()
+                    .when(dim_chevron, |el| el.opacity(0.35))
                     .child(oxideterm_gpui_ui::motion::animated_chevron(
                         self.tokens,
                         (
@@ -203,11 +279,12 @@ impl SessionTree<'_> {
                 ))
             })
             .child(self.render_session_status_dot(status))
+            .when_some(trailing_actions, |row, actions| row.child(actions))
             .on_click(self.click(
                 Some(ActiveSessionSelectionTarget::Standalone(expand_id.clone())),
                 Some(Disclosure::Standalone(expand_id, motion_key.clone())),
             ))
-            .on_mouse_down(MouseButton::Right, self.menu(None));
+            .on_mouse_down(MouseButton::Right, self.menu(menu_target));
         tree::node(
             self.tokens,
             self.disclosure_motions,

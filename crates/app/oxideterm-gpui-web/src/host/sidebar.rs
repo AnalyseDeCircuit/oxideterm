@@ -1089,6 +1089,8 @@ impl Workspace {
                 theme.text_muted
             },
             reorder_hint: false,
+            dim_chevron: false,
+            trailing_actions: None,
         }
         .render(&t, row, cx.listener(toggle.clone()))
         .on_mouse_down(

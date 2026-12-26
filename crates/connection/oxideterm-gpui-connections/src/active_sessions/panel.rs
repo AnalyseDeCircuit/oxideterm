@@ -3,7 +3,8 @@
 
 use super::{ActiveSessionSidebarRow, SessionFocus, SessionRequest, SessionTree};
 use gpui::{prelude::*, *};
-use oxideterm_gpui_shell::sessions as session_view;
+use oxideterm_gpui_shell::sessions::{self as session_view, tree::SessionActionVariant};
+use oxideterm_gpui_ui::icons::LucideIcon;
 use oxideterm_gpui_ui::virtual_list::{
     TauriVirtualListSpec, VirtualListSignatureCache, sync_tauri_variable_list_state_by_signatures,
     tauri_virtual_list,
@@ -40,8 +41,10 @@ pub trait SessionPanelHost: Sized + 'static {
 }
 
 impl super::ActiveSessions {
+    #[allow(clippy::too_many_arguments)]
     pub fn selection_menu<H: SessionPanelHost>(
         &self,
+        host: &H,
         tokens: &oxideterm_theme::ThemeTokens,
         i18n: &oxideterm_i18n::I18n,
         private: bool,
@@ -50,7 +53,97 @@ impl super::ActiveSessions {
         window: &Window,
         cx: &Context<H>,
     ) -> Option<AnyElement> {
-        let (pointer_x, pointer_y, deploy_node_id) = self.context_menu.clone()?;
+        let (pointer_x, pointer_y, target) = self.context_menu.clone()?;
+        if tokens.is_modern_shell() {
+            let empty_focus = SessionFocus::default();
+            let tree = host.session_tree(cx, &empty_focus);
+            let (tools, lifecycle) = tree.context_menu_groups(&target, cx);
+            let map_specs = |specs: Vec<super::tree_view::SessionActionSpec>| -> Vec<AnyElement> {
+                specs
+                    .into_iter()
+                    .map(|spec| {
+                        let danger = matches!(spec.variant, SessionActionVariant::Danger);
+                        let request = spec.request;
+                        oxideterm_gpui_ui::menu::menu_item_with_icon(
+                            tokens,
+                            spec.icon.path(),
+                            spec.label,
+                            danger,
+                            false,
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, window, cx| {
+                                dismiss(this, cx);
+                                this.session_request(request.clone(), window, cx);
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .into_any_element()
+                    })
+                    .collect()
+            };
+            let mut primary_group = map_specs(tools);
+            if let Some(node_id) = target.deploy_ready_node() {
+                primary_group.push(
+                    oxideterm_gpui_ui::menu::menu_item_with_icon(
+                        tokens,
+                        LucideIcon::KeyRound.path(),
+                        i18n.t("modals.deploy_key.title"),
+                        false,
+                        false,
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            dismiss(this, cx);
+                            this.session_request(
+                                SessionRequest::DeployKey(node_id.clone()),
+                                window,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .into_any_element(),
+                );
+            }
+            let lifecycle_group = map_specs(lifecycle);
+            let mut batch_group = Vec::new();
+            if !self.selection.selected.is_empty() {
+                batch_group.push(
+                    oxideterm_gpui_ui::menu::menu_item_with_icon(
+                        tokens,
+                        LucideIcon::Trash2.path(),
+                        i18n.t("sessions.tree.actions.remove_selected"),
+                        true,
+                        false,
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            dismiss(this, cx);
+                            this.session_request(SessionRequest::RemoveSelected, window, cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .into_any_element(),
+                );
+            }
+            return Some(session_view::grouped_context_menu(
+                tokens,
+                i18n,
+                gpui::point(px(pointer_x), px(pointer_y)),
+                window,
+                vec![primary_group, lifecycle_group, batch_group],
+                private,
+                toggle,
+                dismiss,
+                cx,
+            ));
+        }
+
+        let deploy_node_id = target.deploy_ready_node();
         let mut actions = Vec::new();
         if let Some(node_id) = deploy_node_id {
             actions.push(oxideterm_gpui_ui::select::select_option_action(

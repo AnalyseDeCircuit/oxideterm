@@ -15,6 +15,96 @@ use oxideterm_theme::ThemeTokens;
 
 const ACTIVE_SESSION_SELECTION_MENU_WIDTH: f32 = 220.0;
 const ACTIVE_SESSION_SELECTION_MENU_HEIGHT: f32 = 36.0;
+const ACTIVE_SESSION_GROUPED_MENU_WIDTH: f32 = 216.0;
+const ACTIVE_SESSION_GROUPED_MENU_ROW_HEIGHT: f32 = 30.0;
+
+pub fn grouped_context_menu<H: 'static>(
+    tokens: &ThemeTokens,
+    i18n: &I18n,
+    pointer: Point<Pixels>,
+    window: &Window,
+    groups: Vec<Vec<AnyElement>>,
+    private: bool,
+    toggle: fn(&mut H, &mut Context<H>),
+    dismiss: fn(&mut H, &mut Context<H>),
+    cx: &Context<H>,
+) -> AnyElement {
+    use oxideterm_gpui_ui::{
+        menu::{MenuItemKind, menu_content, menu_item, menu_separator},
+        modal::popover_backdrop,
+    };
+    let non_empty_groups: Vec<Vec<AnyElement>> =
+        groups.into_iter().filter(|g| !g.is_empty()).collect();
+    let item_count: usize = non_empty_groups.iter().map(Vec::len).sum::<usize>() + 1;
+    let separator_count = non_empty_groups.len();
+    let menu_height = item_count as f32 * ACTIVE_SESSION_GROUPED_MENU_ROW_HEIGHT
+        + separator_count as f32 * 9.0
+        + 16.0;
+    let viewport = window.viewport_size();
+    let placement = oxideterm_gpui_ui::context_menu::clamp_context_menu_position(
+        pointer.x.into(),
+        pointer.y.into(),
+        f32::from(viewport.width),
+        f32::from(viewport.height),
+        ACTIVE_SESSION_GROUPED_MENU_WIDTH,
+        menu_height,
+        tokens.spacing.two,
+    );
+    let mut popup = menu_content(tokens).w(px(ACTIVE_SESSION_GROUPED_MENU_WIDTH));
+    for group in non_empty_groups {
+        for item in group {
+            popup = popup.child(item);
+        }
+        popup = popup.child(menu_separator(tokens));
+    }
+    popup = popup.child(
+        menu_item(
+            tokens,
+            i18n.t("sessionManager.toolbar.privacy_mode"),
+            MenuItemKind::Checkbox(private),
+            false,
+            false,
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |h, _, _, cx| {
+                dismiss(h, cx);
+                toggle(h, cx);
+                cx.stop_propagation();
+            }),
+        ),
+    );
+    let close = || {
+        cx.listener(move |h, _: &MouseDownEvent, _, cx| {
+            dismiss(h, cx);
+            cx.stop_propagation();
+            cx.notify();
+        })
+    };
+    popover_backdrop()
+        .on_mouse_down(MouseButton::Left, close())
+        .on_mouse_down(MouseButton::Right, close())
+        .child(
+            deferred(
+                anchored()
+                    .anchor(Corner::TopLeft)
+                    .position(point(px(placement.x), px(placement.y)))
+                    .position_mode(AnchoredPositionMode::Window)
+                    .child(oxideterm_gpui_ui::motion::popover_zoom_enter(
+                        tokens,
+                        "session-selection-menu-motion",
+                        oxideterm_gpui_ui::context_menu::context_menu_event_boundary(
+                            div().child(popup),
+                        ),
+                        -6.0,
+                        point(0.5, 0.0),
+                    )),
+            )
+            .with_priority(oxideterm_gpui_ui::modal::TAURI_SELECT_LAYER_PRIORITY),
+        )
+        .into_any_element()
+}
+
 pub fn selection_menu<H: 'static>(
     tokens: &ThemeTokens,
     i18n: &I18n,
@@ -79,7 +169,9 @@ pub fn selection_menu<H: 'static>(
                     .child(oxideterm_gpui_ui::motion::popover_zoom_enter(
                         tokens,
                         "session-selection-menu-motion",
-                        div().child(popup),
+                        oxideterm_gpui_ui::context_menu::context_menu_event_boundary(
+                            div().child(popup),
+                        ),
                         -6.0,
                         point(0.5, 0.0),
                     )),

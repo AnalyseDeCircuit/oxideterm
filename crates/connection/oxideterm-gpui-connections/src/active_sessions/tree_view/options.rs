@@ -84,29 +84,191 @@ impl SessionTree<'_> {
         )
     }
 
-    /// Renders the children a node shows when expanded. Host view stacks this
-    /// block under a user group row, so the block must not depend on disclosure
-    /// state.
-    pub(super) fn session_node_option_items(
+    pub(super) fn render_modern_active_pages(
         &self,
-        node_id: &NodeId,
-        node_view: &ActiveSessionNode,
-        saved_connection_id: Option<&str>,
         depth: usize,
         ancestor_continues: &[bool],
         innermost_continues_below: bool,
+        terminal_ids: &[TerminalSessionId],
+        open_pages: &[OpenNodePage],
         cx: &App,
     ) -> Vec<AnyElement> {
-        let mut terminals: &[TerminalSessionId] = &[];
-        let mut tools = Vec::new();
+        tree::active_page_segments(
+            self.tokens,
+            depth,
+            ancestor_continues,
+            innermost_continues_below,
+            terminal_ids,
+            open_pages,
+            |&session_id, index| {
+                let theme = self.tokens.ui;
+                let active = self.focus.terminal == Some(session_id);
+                let (text, icon) = self.metadata.terminal_label(session_id, index, cx);
+                let icon_color = if active {
+                    rgb(theme.accent)
+                } else {
+                    rgb(theme.text_muted)
+                };
+                let close = self.active_sessions.dispatch.clone();
+                let focus = close.clone();
+                tree::terminal(
+                    self.tokens,
+                    session_id,
+                    active,
+                    text,
+                    icon.render(SESSION_TREE_CHILD_ICON_SIZE, icon_color, active),
+                    move |_, window, cx| {
+                        close(SessionRequest::Close(session_id), window, cx);
+                        cx.stop_propagation();
+                    },
+                    move |event: &MouseDownEvent, window, cx| {
+                        if !event.modifiers.control && !event.modifiers.shift {
+                            focus(SessionRequest::Focus(session_id), window, cx);
+                        }
+                        cx.stop_propagation();
+                    },
+                )
+            },
+            |page| {
+                let tab_id = page.tab_id;
+                let close = self.active_sessions.dispatch.clone();
+                let focus = close.clone();
+                tree::open_page(
+                    self.tokens,
+                    &tab_id.0.to_string(),
+                    page.active,
+                    page.title.clone(),
+                    page.kind.icon(),
+                    move |_, window, cx| {
+                        close(SessionRequest::CloseTab(tab_id), window, cx);
+                        cx.stop_propagation();
+                    },
+                    move |event: &MouseDownEvent, window, cx| {
+                        if !event.modifiers.control && !event.modifiers.shift {
+                            focus(SessionRequest::FocusTab(tab_id), window, cx);
+                        }
+                        cx.stop_propagation();
+                    },
+                )
+            },
+        )
+    }
 
+    /// Builds the grouped action items for Modern right-click and `⋯` node menus,
+    /// reusing the exact same launch and lifecycle rules as Classic inline rows.
+    pub(in crate::active_sessions) fn context_menu_groups(
+        &self,
+        target: &SessionContextMenuTarget,
+        cx: &App,
+    ) -> (Vec<SessionActionSpec>, Vec<SessionActionSpec>) {
+        match target {
+            SessionContextMenuTarget::Empty => (Vec::new(), Vec::new()),
+            SessionContextMenuTarget::SshNode {
+                node_id,
+                saved_connection_id,
+                status,
+                reconnecting,
+                ..
+            } => {
+                let tools = self.ssh_node_tool_specs(
+                    node_id,
+                    *status,
+                    *reconnecting,
+                    saved_connection_id.as_deref(),
+                );
+                let lifecycle = self.session_node_lifecycle_specs(node_id, *status, cx);
+                (tools, lifecycle)
+            }
+            SessionContextMenuTarget::LocalGroup {
+                profile_id,
+                can_create,
+            } => {
+                let mut tools = Vec::new();
+                if *can_create {
+                    tools.push(SessionActionSpec {
+                        debug_key: "new-terminal",
+                        icon: LucideIcon::Plus,
+                        label: self.i18n.t("sessions.tree.actions.new_terminal"),
+                        variant: SessionActionVariant::Primary,
+                        request: SessionRequest::OpenLocal(profile_id.clone()),
+                    });
+                }
+                let mut lifecycle = Vec::new();
+                if let Some(profile_id) = profile_id {
+                    lifecycle.push(SessionActionSpec {
+                        debug_key: "remove",
+                        icon: LucideIcon::Trash2,
+                        label: self.i18n.t("sessions.tree.actions.remove_session"),
+                        variant: SessionActionVariant::Danger,
+                        request: SessionRequest::RemoveLocal(profile_id.clone()),
+                    });
+                }
+                (tools, lifecycle)
+            }
+            SessionContextMenuTarget::Standalone {
+                connection_id,
+                status,
+            } => {
+                let lifecycle = self.standalone_lifecycle_specs(connection_id, *status);
+                (Vec::new(), lifecycle)
+            }
+        }
+    }
+
+    pub(super) fn standalone_lifecycle_specs(
+        &self,
+        connection_id: &str,
+        status: ActiveSessionStatus,
+    ) -> Vec<SessionActionSpec> {
+        standalone_session_actions(status)
+            .into_iter()
+            .flatten()
+            .map(|action| {
+                let (debug_key, icon, key, variant) = match action {
+                    SessionNodeRowAction::Disconnect => (
+                        "disconnect",
+                        LucideIcon::WifiOff,
+                        "sessions.tree.actions.disconnect",
+                        SessionActionVariant::Danger,
+                    ),
+                    SessionNodeRowAction::Remove => (
+                        "remove",
+                        LucideIcon::Trash2,
+                        "sessions.tree.actions.remove_session",
+                        SessionActionVariant::Danger,
+                    ),
+                    _ => (
+                        "reconnect",
+                        LucideIcon::RefreshCw,
+                        "sessions.actions.reconnect",
+                        SessionActionVariant::Primary,
+                    ),
+                };
+                SessionActionSpec {
+                    debug_key,
+                    icon,
+                    label: self.i18n.t(key),
+                    variant,
+                    request: SessionRequest::Standalone(connection_id.to_owned(), action),
+                }
+            })
+            .collect()
+    }
+
+    pub(super) fn ssh_node_tool_specs(
+        &self,
+        node_id: &NodeId,
+        status: ActiveSessionStatus,
+        reconnecting: bool,
+        saved_connection_id: Option<&str>,
+    ) -> Vec<SessionActionSpec> {
+        let mut tools = Vec::new();
         let tools_available = self.node_router.available_node_ssh_tools(node_id);
-        if !self.metadata.reconnecting(node_id, cx) {
+        if !reconnecting {
             if matches!(
-                node_view.status(),
+                status,
                 ActiveSessionStatus::Active | ActiveSessionStatus::Connected
             ) {
-                terminals = &node_view.terminal_ids;
                 tools.push(SessionActionSpec {
                     debug_key: "new-terminal",
                     icon: LucideIcon::Plus,
@@ -168,7 +330,7 @@ impl SessionTree<'_> {
                         request: SessionRequest::DrillDown(node_id.clone()),
                     });
                 }
-            } else if matches!(node_view.status(), ActiveSessionStatus::Error)
+            } else if matches!(status, ActiveSessionStatus::Error)
                 && self
                     .node_router
                     .runtime_store()
@@ -196,7 +358,7 @@ impl SessionTree<'_> {
                 .discovery_origin(node_id)
                 .is_none()
             && !matches!(
-                node_view.status(),
+                status,
                 ActiveSessionStatus::Active | ActiveSessionStatus::Connected
             )
         {
@@ -209,7 +371,48 @@ impl SessionTree<'_> {
             });
         }
 
-        let lifecycle = self.session_node_lifecycle_specs(node_id, node_view.status(), cx);
+        tools
+    }
+
+    /// Renders the children a node shows when expanded. Host view stacks this
+    /// block under a user group row, so the block must not depend on disclosure
+    /// state.
+    pub(super) fn session_node_option_items(
+        &self,
+        node_id: &NodeId,
+        node_view: &ActiveSessionNode,
+        saved_connection_id: Option<&str>,
+        depth: usize,
+        ancestor_continues: &[bool],
+        innermost_continues_below: bool,
+        cx: &App,
+    ) -> Vec<AnyElement> {
+        let reconnecting = self.metadata.reconnecting(node_id, cx);
+        let status = node_view.status();
+        let terminals: &[TerminalSessionId] = if !reconnecting
+            && matches!(
+                status,
+                ActiveSessionStatus::Active | ActiveSessionStatus::Connected
+            ) {
+            &node_view.terminal_ids
+        } else {
+            &[]
+        };
+
+        if self.tokens.is_modern_shell() {
+            let open_pages = self.metadata.open_node_pages(node_id, cx);
+            return self.render_modern_active_pages(
+                depth,
+                ancestor_continues,
+                innermost_continues_below,
+                terminals,
+                &open_pages,
+                cx,
+            );
+        }
+
+        let tools = self.ssh_node_tool_specs(node_id, status, reconnecting, saved_connection_id);
+        let lifecycle = self.session_node_lifecycle_specs(node_id, status, cx);
         self.render_session_child_segments(
             &node_id.0,
             depth,

@@ -223,6 +223,7 @@ impl MemberLabel<'_> {
         };
         div()
             .id(SharedString::from(format!("session-group-member-{id}")))
+            .group("session-node-row")
             .relative()
             .when(in_selection, |row| {
                 row.bg(rgba((theme.accent << 8) | SESSION_ROW_SELECTED_BG_ALPHA))

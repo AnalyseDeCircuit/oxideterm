@@ -26,14 +26,14 @@ fn glyph(icon: LucideIcon, size: f32, color: Rgba) -> AnyElement {
 }
 pub fn node_height(tokens: &ThemeTokens) -> f32 {
     if tokens.is_modern_shell() {
-        34.0_f32.max((tokens.metrics.ui_text_xs + 20.0).round())
+        30.0_f32.max((tokens.metrics.ui_text_xs + 18.0).round())
     } else {
         28.0_f32.max((tokens.metrics.ui_text_xs + 16.0).round())
     }
 }
 pub fn item_height(tokens: &ThemeTokens) -> f32 {
     if tokens.is_modern_shell() {
-        30.0_f32.max((tokens.metrics.ui_text_xs + 18.0).round())
+        28.0_f32.max((tokens.metrics.ui_text_xs + 16.0).round())
     } else {
         24.0_f32.max((tokens.metrics.ui_text_xs + 12.0).round())
     }
@@ -80,12 +80,30 @@ pub fn session_row_accent_bar(theme: AppUiColors) -> Div {
 
 pub fn node_row(tokens: &ThemeTokens, selected: bool, accent_bar: bool, height: f32) -> Div {
     let theme = tokens.ui;
-    let radius = if tokens.is_modern_shell() {
-        tokens.radii.md.max(10.0)
+    let modern = tokens.is_modern_shell();
+    let radius = if modern {
+        tokens.radii.md.max(8.0)
     } else {
         tokens.radii.sm
     };
-    session_item_surface(tokens, selected)
+    let surface = if modern {
+        // Reserve the bright elevated pill for the active child page; host headers
+        // stay calm with a soft tint so parent and active child never compete.
+        let hover_bg = oxideterm_gpui_ui::control_soft_hover_color(tokens);
+        if accent_bar {
+            div().bg(rgba((theme.accent << 8) | SESSION_ROW_SELECTED_BG_ALPHA))
+        } else if selected {
+            div()
+                .bg(oxideterm_gpui_ui::control_soft_fill_color(tokens))
+                .hover(move |style| style.bg(hover_bg))
+        } else {
+            div().hover(move |style| style.bg(hover_bg))
+        }
+    } else {
+        session_item_surface(tokens, selected)
+    };
+    surface
+        .group("session-node-row")
         .relative()
         .w_full()
         .min_w_0()
@@ -96,6 +114,74 @@ pub fn node_row(tokens: &ThemeTokens, selected: bool, accent_bar: bool, height: 
         .rounded(px(radius))
         .cursor_pointer()
         .when(accent_bar, |row| row.child(session_row_accent_bar(theme)))
+}
+
+/// Right-aligned hover action capsule overlaid on a Modern session host row.
+/// Anchoring absolutely keeps the hostname at full width while idle.
+pub fn node_hover_actions(tokens: &ThemeTokens, buttons: Vec<AnyElement>) -> AnyElement {
+    let theme = tokens.ui;
+    let capsule_bg = if theme.is_light() {
+        rgb(theme.bg_card)
+    } else {
+        rgb(theme.bg_elevated)
+    };
+    let capsule_border = oxideterm_gpui_ui::control_border_color(tokens);
+    div()
+        .absolute()
+        .right(px(4.0))
+        .top_0()
+        .bottom_0()
+        .flex()
+        .items_center()
+        .opacity(0.0)
+        .group_hover("session-node-row", |el| el.opacity(1.0))
+        .child(
+            div()
+                .h(px(22.0))
+                .px(px(2.0))
+                .flex()
+                .items_center()
+                .gap(px(1.0))
+                .rounded(px(6.0))
+                .bg(capsule_bg)
+                .border_1()
+                .border_color(capsule_border)
+                .children(buttons),
+        )
+        .into_any_element()
+}
+
+pub fn node_hover_action_button(
+    tokens: &ThemeTokens,
+    id: impl Into<ElementId>,
+    icon: LucideIcon,
+    label: String,
+    on_press: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let theme = tokens.ui;
+    let hover_bg = oxideterm_gpui_ui::control_soft_hover_color(tokens);
+    div()
+        .id(id)
+        .size(px(18.0))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.0))
+        .role(gpui::Role::Button)
+        .aria_label(label)
+        .cursor_pointer()
+        .text_color(rgb(theme.text_muted))
+        .hover(move |style| style.bg(hover_bg).text_color(rgb(theme.text_heading)))
+        .child(
+            svg()
+                .path(icon.path())
+                .size(px(12.0))
+                .text_color(rgb(theme.text_muted)),
+        )
+        .on_mouse_down(MouseButton::Left, on_press)
+        .on_click(|_, _, cx| cx.stop_propagation())
+        .into_any_element()
 }
 
 pub fn status_dot(color: u32) -> AnyElement {
@@ -121,6 +207,8 @@ pub struct NodeHeader<'a> {
     pub show_ssh_badge: bool,
     pub dot_color: u32,
     pub reorder_hint: bool,
+    pub dim_chevron: bool,
+    pub trailing_actions: Option<AnyElement>,
 }
 impl NodeHeader<'_> {
     pub fn render(
@@ -142,8 +230,11 @@ impl NodeHeader<'_> {
             show_ssh_badge,
             dot_color,
             reorder_hint,
+            dim_chevron,
+            trailing_actions,
         } = self;
         let theme = tokens.ui;
+        let modern = tokens.is_modern_shell();
         let text_size = tokens.metrics.ui_text_xs;
         let meta_text_size = tokens.metrics.ui_text_2xs;
         let muted_text = rgb(theme.text_muted);
@@ -151,6 +242,13 @@ impl NodeHeader<'_> {
         let icon_selector = format!("session-header-icon-{id}");
         let title_selector = format!("session-header-title-{id}");
         let focus_ring = oxideterm_gpui_ui::button::tauri_focus_visible_ring(tokens);
+        // In Modern mode show the count only while collapsed as a clean digit so
+        // the hostname keeps maximum width and expanded rows stay visually quiet.
+        let show_count = if modern {
+            !expanded && terminal_count > 0
+        } else {
+            terminal_count > 0
+        };
         row.child(
             div()
                 .id(gpui::SharedString::from(format!(
@@ -164,6 +262,7 @@ impl NodeHeader<'_> {
                 .items_center()
                 .justify_center()
                 .rounded(px(tokens.radii.sm))
+                .when(modern && dim_chevron, |el| el.opacity(0.35))
                 .role(gpui::Role::Button)
                 .aria_label(chevron_label)
                 .focusable()
@@ -201,7 +300,7 @@ impl NodeHeader<'_> {
                 .flex_1()
                 .truncate()
                 .text_size(px(text_size))
-                .font_weight(if tokens.is_modern_shell() {
+                .font_weight(if modern {
                     gpui::FontWeight::SEMIBOLD
                 } else {
                     gpui::FontWeight::MEDIUM
@@ -226,7 +325,7 @@ impl NodeHeader<'_> {
                     )),
             )
         })
-        .when(terminal_count > 0, |row| {
+        .when(show_count, |row| {
             row.child(
                 div()
                     .ml_2()
@@ -235,7 +334,7 @@ impl NodeHeader<'_> {
                     .flex_row()
                     .items_center()
                     .gap(px(3.0))
-                    .when(!local_group, |count| {
+                    .when(!local_group && !modern, |count| {
                         count.child(glyph(
                             LucideIcon::Terminal,
                             SESSION_TREE_CHILD_ICON_SIZE,
@@ -253,7 +352,7 @@ impl NodeHeader<'_> {
                     )),
             )
         })
-        .when(show_ssh_badge, |row| {
+        .when(!modern && show_ssh_badge, |row| {
             row.child(
                 div()
                     .ml(px(6.0))
@@ -266,13 +365,14 @@ impl NodeHeader<'_> {
             )
         })
         .child(status_dot(dot_color))
-        .when(reorder_hint, |row| {
+        .when(!modern && reorder_hint, |row| {
             row.child(div().ml(px(4.0)).flex_none().child(glyph(
                 LucideIcon::ArrowUpDown,
                 12.0,
                 muted_text,
             )))
         })
+        .when_some(trailing_actions, |row, actions| row.child(actions))
     }
 }
 
@@ -338,7 +438,7 @@ pub fn terminal(
         .flex_row()
         .items_center()
         .rounded(px(if modern {
-            tokens.radii.md.max(10.0)
+            tokens.radii.md.max(8.0)
         } else {
             tokens.radii.sm
         }))
@@ -394,6 +494,129 @@ pub fn terminal(
         .on_click(|_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Left, focus)
         .into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn open_page(
+    tokens: &ThemeTokens,
+    id_suffix: &str,
+    active: bool,
+    text: String,
+    icon: LucideIcon,
+    close: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    focus: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let theme = tokens.ui;
+    let item_height = item_height(tokens);
+    let text_size = tokens.metrics.ui_text_xs;
+    let modern = tokens.is_modern_shell();
+    let icon_color = if active {
+        rgb(theme.accent)
+    } else {
+        rgb(theme.text_muted)
+    };
+    session_item_surface(tokens, active)
+        .id(SharedString::from(format!("session-page-row-{id_suffix}")))
+        .group("session-page-item")
+        .relative()
+        .w_full()
+        .h(px(item_height))
+        .pl(px(if modern { 8.0 } else { 6.0 }))
+        .pr(px(if modern { 6.0 } else { 8.0 }))
+        .gap(px(6.0))
+        .flex()
+        .flex_row()
+        .items_center()
+        .rounded(px(if modern {
+            tokens.radii.md.max(8.0)
+        } else {
+            tokens.radii.sm
+        }))
+        .cursor_pointer()
+        .child(
+            div()
+                .w(px(14.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(glyph(icon, SESSION_TREE_CHILD_ICON_SIZE, icon_color)),
+        )
+        .child(
+            div()
+                .min_w(px(0.0))
+                .flex_1()
+                .truncate()
+                .text_size(px(text_size))
+                .font_weight(if active {
+                    gpui::FontWeight::MEDIUM
+                } else {
+                    gpui::FontWeight::NORMAL
+                })
+                .text_color(rgb(if active {
+                    theme.text_heading
+                } else {
+                    theme.text_secondary
+                }))
+                .child(text),
+        )
+        .child(
+            div()
+                .id(SharedString::from(format!(
+                    "session-page-close-{id_suffix}"
+                )))
+                .size(px(20.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(tokens.radii.sm))
+                .opacity(0.0)
+                .group_hover("session-page-item", |button| button.opacity(0.75))
+                .hover(move |button| button.opacity(1.0).bg(rgb(theme.bg_hover)))
+                .child(glyph(LucideIcon::X, 12.0, rgb(theme.text_muted)))
+                .on_mouse_down(MouseButton::Left, close)
+                .on_click(|_, _, cx| cx.stop_propagation()),
+        )
+        .on_click(|_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Left, focus)
+        .into_any_element()
+}
+
+/// Renders only live terminal and open page rows under a Modern session node,
+/// keeping tree guides accurate when jump-host children continue below.
+#[allow(clippy::too_many_arguments)]
+pub fn active_page_segments<T, P>(
+    tokens: &ThemeTokens,
+    depth: usize,
+    ancestor_continues: &[bool],
+    continues: bool,
+    terminals: &[T],
+    pages: &[P],
+    mut terminal: impl FnMut(&T, usize) -> AnyElement,
+    mut page: impl FnMut(&P) -> AnyElement,
+) -> Vec<AnyElement> {
+    let mut remaining = terminals.len() + pages.len();
+    let mut children = Vec::with_capacity(remaining);
+    let guide = |last, child| {
+        tree_guide_child(
+            tokens,
+            TreeGuideMetrics::session_tree(),
+            depth,
+            ancestor_continues,
+            last,
+            child,
+        )
+    };
+    for (index, id) in terminals.iter().enumerate() {
+        remaining -= 1;
+        children.push(guide(!continues && remaining == 0, terminal(id, index + 1)));
+    }
+    for entry in pages {
+        remaining -= 1;
+        children.push(guide(!continues && remaining == 0, page(entry)));
+    }
+    children
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -460,7 +683,7 @@ pub fn action(
         .items_center()
         .relative()
         .rounded(px(if modern {
-            tokens.radii.md.max(10.0)
+            tokens.radii.md.max(8.0)
         } else {
             tokens.radii.sm
         }))

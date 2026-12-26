@@ -27,49 +27,64 @@ impl SessionTree<'_> {
         let motion_key = format!("session:{}:children", row.node_id.0);
         let mut children = Vec::new();
         if self.disclosure_motions.retained(&motion_key, expanded) {
-            let mut tools = Vec::new();
-            if !matches!(row.terminal_group, Some(TerminalGroup::Discovery(_))) {
-                let profile_id = match &row.terminal_group {
-                    Some(TerminalGroup::Profile(id)) => Some(id.clone()),
-                    _ => None,
-                };
-                tools.push(SessionActionSpec {
-                    debug_key: "new-terminal",
-                    icon: LucideIcon::Plus,
-                    label: self.i18n.t("sessions.tree.actions.new_terminal"),
-                    variant: SessionActionVariant::Primary,
-                    request: SessionRequest::OpenLocal(profile_id),
-                });
+            if self.tokens.is_modern_shell() {
+                children = self.render_modern_active_pages(
+                    1,
+                    &[],
+                    false,
+                    &row.node_view.terminal_ids,
+                    &[],
+                    cx,
+                );
+            } else {
+                let mut tools = Vec::new();
+                if !matches!(row.terminal_group, Some(TerminalGroup::Discovery(_))) {
+                    let profile_id = match &row.terminal_group {
+                        Some(TerminalGroup::Profile(id)) => Some(id.clone()),
+                        _ => None,
+                    };
+                    tools.push(SessionActionSpec {
+                        debug_key: "new-terminal",
+                        icon: LucideIcon::Plus,
+                        label: self.i18n.t("sessions.tree.actions.new_terminal"),
+                        variant: SessionActionVariant::Primary,
+                        request: SessionRequest::OpenLocal(profile_id),
+                    });
+                }
+                let mut lifecycle = Vec::new();
+                if let Some(TerminalGroup::Profile(profile_id)) = row.terminal_group.clone() {
+                    lifecycle.push(SessionActionSpec {
+                        debug_key: "remove",
+                        icon: LucideIcon::Trash2,
+                        label: self.i18n.t("sessions.tree.actions.remove_session"),
+                        variant: SessionActionVariant::Danger,
+                        request: SessionRequest::RemoveLocal(profile_id),
+                    });
+                }
+                children = self.render_session_child_segments(
+                    &row.node_id.0,
+                    1,
+                    &[],
+                    false,
+                    &row.node_view.terminal_ids,
+                    tools,
+                    lifecycle,
+                    cx,
+                );
             }
-            let mut lifecycle = Vec::new();
-            if let Some(TerminalGroup::Profile(profile_id)) = row.terminal_group.clone() {
-                lifecycle.push(SessionActionSpec {
-                    debug_key: "remove",
-                    icon: LucideIcon::Trash2,
-                    label: self.i18n.t("sessions.tree.actions.remove_session"),
-                    variant: SessionActionVariant::Danger,
-                    request: SessionRequest::RemoveLocal(profile_id),
-                });
-            }
-            children = self.render_session_child_segments(
-                &row.node_id.0,
-                1,
-                &[],
-                false,
-                &row.node_view.terminal_ids,
-                tools,
-                lifecycle,
-                cx,
-            );
         }
         let header = self.render_session_node_header(
             row.node_id.clone(),
             &row.node_view,
+            None,
+            false,
+            0,
             expanded,
             selected,
             in_selection,
             status,
             row.terminal_group.clone(),
+            cx,
         );
 
         tree::node(
@@ -128,14 +143,23 @@ impl SessionTree<'_> {
             ));
         }
 
+        let open_pages_count = if self.tokens.is_modern_shell() {
+            self.metadata.open_node_pages(&node_id, cx).len()
+        } else {
+            0
+        };
         let header = self.render_session_node_header(
             node_id,
             node_view,
+            row.saved_connection_id.as_deref(),
+            has_children,
+            open_pages_count,
             expanded,
             selected,
             in_selection,
             status,
             None,
+            cx,
         );
         let header = if node_depth == 0 {
             header
@@ -152,15 +176,138 @@ impl SessionTree<'_> {
         )
     }
 
+    pub(super) fn ssh_node_menu_target(
+        &self,
+        node_id: &NodeId,
+        saved_connection_id: Option<&str>,
+        status: ActiveSessionStatus,
+        cx: &App,
+    ) -> SessionContextMenuTarget {
+        let deploy_ready = self
+            .node_router
+            .node_state(node_id)
+            .is_ok_and(|s| s.state.readiness == oxideterm_ssh::NodeReadiness::Ready);
+        SessionContextMenuTarget::SshNode {
+            node_id: node_id.clone(),
+            saved_connection_id: saved_connection_id.map(str::to_owned),
+            status,
+            reconnecting: self.metadata.reconnecting(node_id, cx),
+            deploy_ready,
+        }
+    }
+
+    pub(super) fn render_ssh_hover_actions(
+        &self,
+        id_prefix: &str,
+        target: SessionContextMenuTarget,
+    ) -> Option<AnyElement> {
+        if !self.tokens.is_modern_shell() {
+            return None;
+        }
+        let SessionContextMenuTarget::SshNode {
+            node_id,
+            status,
+            reconnecting,
+            ..
+        } = &target
+        else {
+            return None;
+        };
+        let mut buttons = Vec::with_capacity(2);
+        let dispatch = self.active_sessions.dispatch.clone();
+        if *reconnecting {
+            let cancel_id = node_id.clone();
+            buttons.push(tree::node_hover_action_button(
+                self.tokens,
+                SharedString::from(format!("{id_prefix}-quick-cancel")),
+                LucideIcon::X,
+                self.i18n.t("sessions.tree.actions.cancel_reconnect"),
+                move |_, window, cx| {
+                    dispatch(
+                        SessionRequest::Lifecycle(
+                            cancel_id.clone(),
+                            SessionNodeRowAction::CancelReconnect,
+                        ),
+                        window,
+                        cx,
+                    );
+                    cx.stop_propagation();
+                },
+            ));
+        } else if matches!(
+            status,
+            ActiveSessionStatus::Active | ActiveSessionStatus::Connected
+        ) {
+            let term_id = node_id.clone();
+            buttons.push(tree::node_hover_action_button(
+                self.tokens,
+                SharedString::from(format!("{id_prefix}-quick-new")),
+                LucideIcon::Plus,
+                self.i18n.t("sessions.tree.actions.new_terminal"),
+                move |_, window, cx| {
+                    dispatch(SessionRequest::Terminal(term_id.clone()), window, cx);
+                    cx.stop_propagation();
+                },
+            ));
+        } else if matches!(
+            status,
+            ActiveSessionStatus::Idle | ActiveSessionStatus::Error
+        ) {
+            let reconnect_id = node_id.clone();
+            let action = if matches!(status, ActiveSessionStatus::Error) {
+                SessionNodeRowAction::Reconnect
+            } else {
+                SessionNodeRowAction::Connect
+            };
+            buttons.push(tree::node_hover_action_button(
+                self.tokens,
+                SharedString::from(format!("{id_prefix}-quick-reconnect")),
+                LucideIcon::RefreshCw,
+                self.i18n.t("sessions.actions.reconnect"),
+                move |_, window, cx| {
+                    dispatch(
+                        SessionRequest::Lifecycle(reconnect_id.clone(), action),
+                        window,
+                        cx,
+                    );
+                    cx.stop_propagation();
+                },
+            ));
+        }
+
+        let menu_dispatch = self.active_sessions.dispatch.clone();
+        let menu_target = target;
+        buttons.push(tree::node_hover_action_button(
+            self.tokens,
+            SharedString::from(format!("{id_prefix}-quick-more")),
+            LucideIcon::MoreVertical,
+            self.i18n.t("sftp.toolbar.more_actions"),
+            move |event, window, cx| {
+                menu_dispatch(
+                    SessionRequest::Menu(event.position, menu_target.clone()),
+                    window,
+                    cx,
+                );
+                cx.stop_propagation();
+            },
+        ));
+        Some(tree::node_hover_actions(self.tokens, buttons))
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn render_session_node_header(
         &self,
         node_id: NodeId,
         node: &ActiveSessionNode,
+        saved_connection_id: Option<&str>,
+        has_jump_children: bool,
+        open_pages_count: usize,
         expanded: bool,
         selected: bool,
         accent_bar: bool,
         status: SessionStatusStyle,
         terminal_group: Option<TerminalGroup>,
+        cx: &App,
     ) -> AnyElement {
         let local_group = terminal_group.is_some();
         let local_profile_id = match &terminal_group {
@@ -187,7 +334,15 @@ impl SessionTree<'_> {
             muted_text
         };
         let port_text = format!(":{}", node.port);
-        let terminal_count = node.terminal_ids.len();
+        let terminal_count = if self.tokens.is_modern_shell() {
+            node.terminal_ids.len() + open_pages_count
+        } else {
+            node.terminal_ids.len()
+        };
+        let dim_chevron = self.tokens.is_modern_shell()
+            && node.terminal_ids.is_empty()
+            && open_pages_count == 0
+            && !has_jump_children;
         let chevron_node_id = node_id.clone();
         let chevron_is_unsaved_local_group = matches!(terminal_group, Some(TerminalGroup::Local));
         let chevron_label = self.i18n.t(if expanded {
@@ -241,12 +396,56 @@ impl SessionTree<'_> {
         } else {
             port_text
         };
-        let right_click_deploy_node = (!local_group
-            && self
-                .node_router
-                .node_state(&node_id)
-                .is_ok_and(|s| s.state.readiness == oxideterm_ssh::NodeReadiness::Ready))
-        .then(|| node_id.clone());
+        let menu_target = if local_group {
+            let can_create = !matches!(terminal_group, Some(TerminalGroup::Discovery(_)));
+            SessionContextMenuTarget::LocalGroup {
+                profile_id: local_profile_id.map(str::to_owned),
+                can_create,
+            }
+        } else {
+            self.ssh_node_menu_target(&node_id, saved_connection_id, node.status(), cx)
+        };
+        let trailing_actions = if !self.tokens.is_modern_shell() {
+            None
+        } else if local_group {
+            let mut buttons = Vec::with_capacity(2);
+            if !matches!(terminal_group, Some(TerminalGroup::Discovery(_))) {
+                let profile = local_profile_id.map(str::to_owned);
+                let dispatch = self.active_sessions.dispatch.clone();
+                buttons.push(tree::node_hover_action_button(
+                    self.tokens,
+                    SharedString::from(format!("session-local-{}-quick-new", node_id.0)),
+                    LucideIcon::Plus,
+                    self.i18n.t("sessions.tree.actions.new_terminal"),
+                    move |_, window, cx| {
+                        dispatch(SessionRequest::OpenLocal(profile.clone()), window, cx);
+                        cx.stop_propagation();
+                    },
+                ));
+            }
+            let more_target = menu_target.clone();
+            let dispatch = self.active_sessions.dispatch.clone();
+            buttons.push(tree::node_hover_action_button(
+                self.tokens,
+                SharedString::from(format!("session-local-{}-quick-more", node_id.0)),
+                LucideIcon::MoreVertical,
+                self.i18n.t("sftp.toolbar.more_actions"),
+                move |event, window, cx| {
+                    dispatch(
+                        SessionRequest::Menu(event.position, more_target.clone()),
+                        window,
+                        cx,
+                    );
+                    cx.stop_propagation();
+                },
+            ));
+            Some(tree::node_hover_actions(self.tokens, buttons))
+        } else {
+            self.render_ssh_hover_actions(
+                &format!("session-node-{}", node_id.0),
+                menu_target.clone(),
+            )
+        };
         let row = self.reorderable_session_row(
             self.session_sidebar_row(selected, accent_bar, self.session_tree_node_height()),
             node_id.clone(),
@@ -269,6 +468,8 @@ impl SessionTree<'_> {
             show_ssh_badge,
             dot_color: status.dot_color,
             reorder_hint: local_profile_id.is_some(),
+            dim_chevron,
+            trailing_actions,
         }
         .render(self.tokens, row, move |_, window, cx| {
             if !cx.has_active_drag() {
@@ -290,7 +491,7 @@ impl SessionTree<'_> {
                 chevron_is_unsaved_local_group,
             )),
         ))
-        .on_mouse_down(MouseButton::Right, self.menu(right_click_deploy_node))
+        .on_mouse_down(MouseButton::Right, self.menu(menu_target))
         .into_any_element()
     }
 }

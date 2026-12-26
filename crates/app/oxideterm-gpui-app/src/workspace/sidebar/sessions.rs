@@ -4,8 +4,9 @@ use gpui::Div;
 use oxideterm_gpui_connections::active_sessions::TerminalGroup;
 use oxideterm_gpui_connections::active_sessions::{
     ActiveSessionSelectionMode, ActiveSessionSelectionTarget, ActiveSessionSidebarRow,
-    ActiveSessions, Disclosure, LocalSession, SessionFocus, SessionFrame, SessionMetadata,
-    SessionNodeRowAction, SessionPanelHost, SessionRequest, SessionTree, append_local_rows,
+    ActiveSessions, Disclosure, LocalSession, OpenNodePage, OpenNodePageKind,
+    SessionContextMenuTarget, SessionFocus, SessionFrame, SessionMetadata, SessionNodeRowAction,
+    SessionPanelHost, SessionRequest, SessionTree, append_local_rows,
     standalone_terminal_readiness, total_active_connections,
 };
 use oxideterm_gpui_ssh_runtime::sessions::{
@@ -240,6 +241,7 @@ impl WorkspaceApp {
             return None;
         }
         self.active_sessions.selection_menu(
+            self,
             &self.tokens,
             &self.i18n,
             self.privacy_mode,
@@ -256,18 +258,22 @@ impl WorkspaceApp {
         position: gpui::Point<gpui::Pixels>,
         cx: &mut Context<Self>,
     ) {
-        self.open_active_session_context_menu_for_node(position, None, cx);
+        self.open_active_session_context_menu_for_target(
+            position,
+            SessionContextMenuTarget::Empty,
+            cx,
+        );
     }
 
-    fn open_active_session_context_menu_for_node(
+    fn open_active_session_context_menu_for_target(
         &mut self,
         position: gpui::Point<gpui::Pixels>,
-        deploy_node_id: Option<NodeId>,
+        target: SessionContextMenuTarget,
         cx: &mut Context<Self>,
     ) {
         self.session_sort_menu_open = false;
         self.active_sessions.context_menu =
-            Some((f32::from(position.x), f32::from(position.y), deploy_node_id));
+            Some((f32::from(position.x), f32::from(position.y), target));
         cx.stop_propagation();
         cx.notify();
     }
@@ -584,6 +590,64 @@ impl SessionMetadata for WorkspaceApp {
         }
         (text, icon)
     }
+    fn open_node_pages(&self, id: &NodeId, cx: &App) -> Vec<OpenNodePage> {
+        let active_tab_id = self.active_content_tab_id(cx);
+        let ide_workspace = self.ide_workspace.read(cx);
+        let forwarding = self.forwarding.read(cx);
+        let mut sftp_count = 0usize;
+        let mut ide_count = 0usize;
+        let mut forwards_count = 0usize;
+        let mut pages = Vec::new();
+        for tab in self.tabs(cx) {
+            let kind = match tab.kind {
+                oxideterm_workspace::TabKind::Sftp
+                    if self.sftp_tab_nodes.get(&tab.id) == Some(id) =>
+                {
+                    sftp_count += 1;
+                    Some((
+                        OpenNodePageKind::Sftp,
+                        sftp_count,
+                        self.i18n.t("sessions.tree.actions.sftp"),
+                    ))
+                }
+                oxideterm_workspace::TabKind::Ide
+                    if ide_workspace.node_for_tab(tab.id) == Some(id) =>
+                {
+                    ide_count += 1;
+                    Some((
+                        OpenNodePageKind::Ide,
+                        ide_count,
+                        self.i18n.t("connections.monitor.ide"),
+                    ))
+                }
+                oxideterm_workspace::TabKind::Forwards
+                    if forwarding.node_for_tab(tab.id).as_ref() == Some(id) =>
+                {
+                    forwards_count += 1;
+                    Some((
+                        OpenNodePageKind::Forwards,
+                        forwards_count,
+                        self.i18n.t("sessions.tree.actions.port_forwarding"),
+                    ))
+                }
+                _ => None,
+            };
+            if let Some((kind, ordinal, base_label)) = kind {
+                let title = if ordinal > 1 {
+                    format!("{base_label} #{ordinal}")
+                } else {
+                    base_label
+                };
+                pages.push(OpenNodePage {
+                    tab_id: tab.id,
+                    kind,
+                    title,
+                    active: active_tab_id == Some(tab.id),
+                });
+            }
+        }
+        pages
+    }
 }
 impl SessionPanelHost for WorkspaceApp {
     fn session_frame(&mut self, cx: &mut Context<Self>) -> SessionFrame {
@@ -698,8 +762,8 @@ impl SessionPanelHost for WorkspaceApp {
                     cx.notify();
                 }
             }
-            Menu(position, node) => {
-                self.open_active_session_context_menu_for_node(position, node, cx)
+            Menu(position, target) => {
+                self.open_active_session_context_menu_for_target(position, target, cx)
             }
             Tooltip(id, label, position) => self.queue_workspace_tooltip(
                 id,
@@ -727,9 +791,12 @@ impl SessionPanelHost for WorkspaceApp {
             Close(id) => {
                 self.close_terminal_session(id, window, cx);
             }
-            OpenDesktop(id) => {
+            FocusTab(id) | OpenDesktop(id) => {
                 self.set_active_tab(id, window, cx);
                 self.dismiss_sidebar_overlay(cx);
+            }
+            CloseTab(id) => {
+                self.request_close_tab_by_id(id, window, cx);
             }
             Standalone(id, action) => match action {
                 SessionNodeRowAction::Disconnect => {

@@ -32,6 +32,31 @@ mod nodes;
 mod options;
 mod standalone;
 
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum OpenNodePageKind {
+    Sftp,
+    Ide,
+    Forwards,
+}
+
+impl OpenNodePageKind {
+    pub fn icon(self) -> LucideIcon {
+        match self {
+            Self::Sftp => LucideIcon::FolderOpen,
+            Self::Ide => LucideIcon::Code2,
+            Self::Forwards => LucideIcon::ArrowLeftRight,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct OpenNodePage {
+    pub tab_id: TabId,
+    pub kind: OpenNodePageKind,
+    pub title: String,
+    pub active: bool,
+}
+
 pub trait SessionMetadata {
     fn reconnecting(&self, id: &NodeId, cx: &App) -> bool;
     fn icon(&self, id: &NodeId) -> SessionIcon;
@@ -41,6 +66,9 @@ pub trait SessionMetadata {
         index: usize,
         cx: &App,
     ) -> (String, SessionIcon);
+    fn open_node_pages(&self, _id: &NodeId, _cx: &App) -> Vec<OpenNodePage> {
+        Vec::new()
+    }
 }
 
 pub struct SessionTree<'a> {
@@ -60,6 +88,7 @@ pub struct SessionTree<'a> {
     pub auth_prompt: bool,
 }
 
+#[derive(Default)]
 pub struct SessionFocus {
     terminal: Option<TerminalSessionId>,
     tab: Option<TabId>,
@@ -126,13 +155,15 @@ pub enum SessionRequest {
     ),
     Expand(Disclosure),
     Reorder(NodeId, NodeId),
-    Menu(Point<Pixels>, Option<NodeId>),
+    Menu(Point<Pixels>, SessionContextMenuTarget),
     Tooltip(String, String, Point<Pixels>),
     Leave(String),
     OpenLocal(Option<String>),
     RemoveLocal(String),
     Focus(TerminalSessionId),
     Close(TerminalSessionId),
+    FocusTab(TabId),
+    CloseTab(TabId),
     OpenDesktop(TabId),
     Standalone(String, SessionNodeRowAction),
     Lifecycle(NodeId, SessionNodeRowAction),
@@ -147,12 +178,12 @@ pub enum SessionRequest {
 }
 pub(super) type Dispatch = Rc<dyn Fn(SessionRequest, &mut Window, &mut App)>;
 
-struct SessionActionSpec {
-    debug_key: &'static str,
-    icon: LucideIcon,
-    label: String,
-    variant: SessionActionVariant,
-    request: SessionRequest,
+pub(in crate::active_sessions) struct SessionActionSpec {
+    pub debug_key: &'static str,
+    pub icon: LucideIcon,
+    pub label: String,
+    pub variant: SessionActionVariant,
+    pub request: SessionRequest,
 }
 #[derive(Clone, Copy)]
 struct SessionStatusStyle {
@@ -186,15 +217,16 @@ impl SessionTree<'_> {
     }
     fn menu(
         &self,
-        node: Option<NodeId>,
+        target: SessionContextMenuTarget,
     ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + use<> {
         let dispatch = self.active_sessions.dispatch.clone();
         move |event, window, cx| {
             dispatch(
-                SessionRequest::Menu(event.position, node.clone()),
+                SessionRequest::Menu(event.position, target.clone()),
                 window,
                 cx,
-            )
+            );
+            cx.stop_propagation();
         }
     }
     fn reorderable_session_row(
@@ -237,8 +269,18 @@ impl SessionTree<'_> {
         // This virtual row owns the node header plus expanded action/terminal
         // children. Hash all state that can change its visible height or labels.
         self.active_sessions.mode.hash(&mut hasher);
+        self.tokens.is_modern_shell().hash(&mut hasher);
         self.tokens.metrics.ui_text_xs.to_bits().hash(&mut hasher);
         row.node_id.hash(&mut hasher);
+        if self.tokens.is_modern_shell()
+            && row.group.is_none()
+            && row.terminal_group.is_none()
+            && row.standalone_session.is_none()
+        {
+            self.metadata
+                .open_node_pages(&row.node_id, cx)
+                .hash(&mut hasher);
+        }
         row.parent_id.hash(&mut hasher);
         row.title.hash(&mut hasher);
         row.port.hash(&mut hasher);
