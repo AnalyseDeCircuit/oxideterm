@@ -50,6 +50,7 @@ struct ModemTransferInner {
     state: Mutex<ModemTransferState>,
     available: Condvar,
     wake_host: Option<ModemWakeCallback>,
+    drained: std::sync::OnceLock<ModemWakeCallback>,
 }
 
 #[derive(Debug, Default)]
@@ -149,6 +150,7 @@ impl ModemTransfer {
                 state: Mutex::new(state),
                 available: Condvar::new(),
                 wake_host,
+                drained: Default::default(),
             }),
         }
     }
@@ -205,6 +207,11 @@ impl ModemTransfer {
             state.server_write_in_flight_bytes.saturating_sub(byte_len);
         state.server_write_bytes = state.server_write_bytes.saturating_sub(byte_len);
         self.inner.available.notify_all();
+        let empty = state.server_write_bytes == 0 && state.server_write_in_flight_bytes == 0;
+        drop(state);
+        if empty && let Some(wake) = self.inner.drained.get() {
+            wake();
+        }
     }
 
     pub fn restore_server_write(&self, bytes: Vec<u8>) {
@@ -220,6 +227,11 @@ impl ModemTransfer {
             state.server_writes.push_front(bytes);
         }
         self.inner.available.notify_all();
+    }
+
+    /// The owning pane subscribes once, then checks the current state to avoid lost wakes.
+    pub fn observe_drain(&self, wake: ModemWakeCallback) {
+        let _ = self.inner.drained.set(wake);
     }
 
     pub fn server_writes_drained(&self) -> bool {
@@ -411,8 +423,13 @@ mod tests {
         transfer.write_all(b"reply").unwrap();
         let reply = transfer.take_server_write().expect("queued reply");
         assert_eq!(reply, b"reply");
+        let (tx, rx) = mpsc::channel();
+        transfer.observe_drain(Arc::new(move || tx.send(()).unwrap()));
         assert!(!transfer.server_writes_drained());
+        assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
         transfer.complete_server_write(reply.len());
+        rx.try_recv()
+            .expect("the final write wakes the drain waiter");
         assert!(transfer.server_writes_drained());
     }
 

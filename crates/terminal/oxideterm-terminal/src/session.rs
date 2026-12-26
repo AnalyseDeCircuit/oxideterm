@@ -1,6 +1,5 @@
 use std::{
     collections::VecDeque,
-    io::{Read, Write},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -155,6 +154,8 @@ include!("session/ssh_pty.rs");
 mod ssh_worker;
 pub use ssh_worker::SshPtySession;
 pub(crate) use ssh_worker::event_bytes;
+mod transport_input;
+use transport_input::{InputBudget, TransportInput};
 include!("session/telnet.rs");
 include!("session/mosh.rs");
 include!("session/et.rs");
@@ -166,6 +167,8 @@ include!("session/docker_exec.rs");
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Read, Write};
+
     use oxideterm_terminal_engine::{
         TerminalParser,
         event::{Event as AlacEvent, VoidListener},
@@ -252,6 +255,8 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let proxy_port = listener.local_addr().unwrap().port();
         let (commands, command_rx) = tokio::sync::mpsc::channel(4);
+        let (_size_tx, sizes) = tokio::sync::watch::channel((80, 24));
+        let budget = InputBudget::new(crate::activity::terminal_activity_channel().0);
         let (worker_tx, events) = crate::backpressure::byte_bounded_channel(1024);
         let worker = run_telnet_worker(
             TelnetSessionConfig {
@@ -276,6 +281,8 @@ mod tests {
             TerminalEncoding::Utf8,
             TerminalResize::new(80, 24, 0, 0),
             command_rx,
+            sizes,
+            budget.clone(),
             tokio_util::sync::CancellationToken::new(),
             worker_tx,
         );
@@ -303,7 +310,7 @@ mod tests {
             stream.read_exact(&mut reply).await.unwrap();
             assert_eq!(reply, [255, 253, 1]);
             commands
-                .send(TelnetCommand::Data(vec![b'X', 255]))
+                .send(TelnetCommand::Data(budget.copy(&[b'X', 255]).unwrap()))
                 .await
                 .unwrap();
             stream.read_exact(&mut reply).await.unwrap();

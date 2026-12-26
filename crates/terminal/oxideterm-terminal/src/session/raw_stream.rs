@@ -489,9 +489,7 @@ macro_rules! raw_stream_inherent_methods {
         };
         let mut changed = false;
         while let Some(bytes) = transfer.take_server_write() {
-            let byte_len = bytes.len();
-            if self.write_protocol_bytes(&bytes).is_ok() {
-                transfer.complete_server_write(byte_len);
+            if self.queue_modem_write(&transfer, &bytes).is_ok() {
                 changed = true;
             } else {
                 transfer.restore_server_write(bytes);
@@ -609,23 +607,42 @@ macro_rules! raw_stream_inherent_methods {
             SerialSendMode::Hex => parse_serial_hex_input(bytes),
         }
     }
-    fn prepare_display_output(&mut self, bytes: &[u8]) -> Vec<u8> {
+    fn prepare_display_output<'a>(&mut self, bytes: &'a [u8]) -> std::borrow::Cow<'a, [u8]> {
+        use std::borrow::Cow;
         match self.runtime_options.display_mode {
             SerialDisplayMode::Text => {
                 // Serial ingress pairs: LineEndingIngress normalizes CR/LF,
                 // SerialConsoleIngress preserves OSC selectors while escaping
                 // invalid OSC prefixes and unsupported string controls in boot
                 // noise. BLE-UART bridges produce the same console traffic.
-                let normalized = self
-                    .line_ending_ingress
-                    .normalize(bytes, self.runtime_options.output_line_ending);
-                self.serial_console_ingress.filter(&normalized)
+                let ending = self.runtime_options.output_line_ending;
+                let normalized = if ending == SerialLineEnding::None
+                    || memchr::memchr2(b'\r', b'\n', bytes).is_none()
+                {
+                    if !bytes.is_empty() || ending == SerialLineEnding::None {
+                        self.line_ending_ingress.reset();
+                    }
+                    Cow::Borrowed(bytes)
+                } else {
+                    Cow::Owned(self.line_ending_ingress.normalize(bytes, ending))
+                };
+                if matches!(
+                    self.serial_console_ingress.pending_prefix,
+                    SerialEscapePrefix::None
+                ) && memchr::memchr(ESC_BYTE, &normalized).is_none()
+                {
+                    normalized
+                } else {
+                    Cow::Owned(self.serial_console_ingress.filter(&normalized))
+                }
             }
-            SerialDisplayMode::Hex => {
-                format_serial_hexdump(bytes, &mut self.hexdump_offset, false)
-            }
+            SerialDisplayMode::Hex => Cow::Owned(format_serial_hexdump(
+                bytes,
+                &mut self.hexdump_offset,
+                false,
+            )),
             SerialDisplayMode::Mixed => {
-                format_serial_hexdump(bytes, &mut self.hexdump_offset, true)
+                Cow::Owned(format_serial_hexdump(bytes, &mut self.hexdump_offset, true))
             }
         }
     }
@@ -636,8 +653,8 @@ macro_rules! raw_stream_inherent_methods {
     /// device traffic and would corrupt that text, so it bypasses them. The
     /// rest of the shared pipeline (magic scan, graphics ingress, triggers)
     /// still applies.
-    fn prepare_local_display_output(&self, bytes: &[u8]) -> Vec<u8> {
-        bytes.to_vec()
+    fn prepare_local_display_output<'a>(&self, bytes: &'a [u8]) -> std::borrow::Cow<'a, [u8]> {
+        std::borrow::Cow::Borrowed(bytes)
     }
 
     fn flush_buffered_modem_output(&mut self) -> bool {

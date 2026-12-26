@@ -439,7 +439,25 @@ impl TerminalSession {
         encoding: TerminalEncoding,
         scrollback_lines: usize,
     ) -> std::result::Result<Self, SerialError> {
-        let audit = terminal_audit_context("serial", &config.port_path);
+        Self::serial_checked(
+            config.check_port()?,
+            cols,
+            rows,
+            graphics_options,
+            encoding,
+            scrollback_lines,
+        )
+    }
+
+    pub fn serial_checked(
+        config: CheckedSerialConfig,
+        cols: usize,
+        rows: usize,
+        graphics_options: GraphicsOptions,
+        encoding: TerminalEncoding,
+        scrollback_lines: usize,
+    ) -> std::result::Result<Self, SerialError> {
+        let audit = terminal_audit_context("serial", &config.config().port_path);
         let result = SerialSession::new(
             config,
             audit.clone(),
@@ -450,18 +468,7 @@ impl TerminalSession {
             scrollback_lines,
         );
         if result.is_err() {
-            let operation = oxideterm_audit::AuditOperation::in_context(
-                audit.as_ref(),
-                oxideterm_audit::AuditCategory::Connection,
-                "serial_connect",
-                None,
-            );
-            operation.finish(
-                oxideterm_audit::AuditOutcome::Failed,
-                oxideterm_audit::AuditEvidence::Lifecycle,
-                None,
-                None,
-            );
+            record_serial_open_failure(audit.as_ref());
         }
         Ok(Self {
             audit,
@@ -1282,6 +1289,21 @@ impl TerminalSession {
     pub fn ssh_connection_handle(&self) -> Option<SshConnectionHandle> {
         self.backend.ssh_connection_handle()
     }
+}
+
+fn record_serial_open_failure(audit: Option<&oxideterm_audit::AuditContext>) {
+    oxideterm_audit::AuditOperation::in_context(
+        audit,
+        oxideterm_audit::AuditCategory::Connection,
+        "serial_connect",
+        None,
+    )
+    .finish(
+        oxideterm_audit::AuditOutcome::Failed,
+        oxideterm_audit::AuditEvidence::Lifecycle,
+        None,
+        None,
+    );
 }
 
 fn terminal_audit_context(protocol: &str, target: &str) -> Option<oxideterm_audit::AuditContext> {
