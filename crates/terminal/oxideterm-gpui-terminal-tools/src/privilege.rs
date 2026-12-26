@@ -138,6 +138,7 @@ pub fn saved_ssh_privilege_scope_id(
 fn privilege_credential_matches_prompt(
     credential: &SavedPrivilegeCredential,
     prompt: &PrivilegePromptMatch,
+    folded: &str,
 ) -> bool {
     if !credential.enabled {
         return false;
@@ -153,7 +154,7 @@ fn privilege_credential_matches_prompt(
                     .is_none_or(|hint| prompt_username == hint)
             }),
             PrivilegePromptType::Custom => {
-                privilege_prompt_matches_custom_patterns(prompt, &credential.prompt_patterns)
+                privilege_prompt_matches_custom_patterns(folded, &credential.prompt_patterns)
             }
             PrivilegePromptType::Su => false,
         },
@@ -165,40 +166,33 @@ fn privilege_credential_matches_prompt(
                     .is_none_or(|hint| prompt_user == hint)
             }),
             PrivilegePromptType::Custom => {
-                privilege_prompt_matches_custom_patterns(prompt, &credential.prompt_patterns)
+                privilege_prompt_matches_custom_patterns(folded, &credential.prompt_patterns)
             }
             PrivilegePromptType::Sudo => false,
         },
         PrivilegePromptMatch::Custom { .. } => {
             credential.prompt_type == PrivilegePromptType::Custom
-                && privilege_prompt_matches_custom_patterns(prompt, &credential.prompt_patterns)
+                && privilege_prompt_matches_custom_patterns(folded, &credential.prompt_patterns)
         }
         PrivilegePromptMatch::GenericPassword { .. } => match credential.prompt_type {
             // Bare `Password:` carries no reliable sudo/su identity. Offer only
             // scoped, click-to-send candidates and never infer a command kind.
             PrivilegePromptType::Sudo | PrivilegePromptType::Su => true,
             PrivilegePromptType::Custom => {
-                privilege_prompt_matches_custom_patterns(prompt, &credential.prompt_patterns)
+                privilege_prompt_matches_custom_patterns(folded, &credential.prompt_patterns)
             }
         },
     }
 }
 
-fn privilege_prompt_matches_custom_patterns(
-    prompt: &PrivilegePromptMatch,
-    patterns: &[String],
-) -> bool {
-    let prompt_text = match prompt {
-        PrivilegePromptMatch::Sudo { prompt_text, .. }
-        | PrivilegePromptMatch::Su { prompt_text, .. }
-        | PrivilegePromptMatch::Custom { prompt_text, .. }
-        | PrivilegePromptMatch::GenericPassword { prompt_text } => prompt_text,
-    }
-    .to_ascii_lowercase();
-    patterns
-        .iter()
-        .map(|pattern| pattern.trim().to_ascii_lowercase())
-        .any(|pattern| !pattern.is_empty() && prompt_text.contains(&pattern))
+fn privilege_prompt_matches_custom_patterns(folded: &str, patterns: &[String]) -> bool {
+    patterns.iter().map(|p| p.trim()).any(|p| {
+        !p.is_empty()
+            && folded
+                .as_bytes()
+                .windows(p.len())
+                .any(|part| part.eq_ignore_ascii_case(p.as_bytes()))
+    })
 }
 
 /// Credential sources for one terminal scope. Precedence is resolved after
@@ -297,15 +291,15 @@ fn privilege_host_patterns_are_specific(patterns: &[String]) -> bool {
     })
 }
 
-fn select_privilege_candidates(
-    scope: &PrivilegeCredentialScope,
+fn select_privilege_candidates<'a>(
+    scope: &'a PrivilegeCredentialScope,
     prompt: &PrivilegePromptMatch,
-) -> (String, Vec<SavedPrivilegeCredential>) {
+) -> (String, Vec<&'a SavedPrivilegeCredential>) {
+    let folded = zeroize::Zeroizing::new(privilege_prompt_text(prompt).to_ascii_lowercase());
     let exact = scope
         .exact
         .iter()
-        .filter(|credential| privilege_credential_matches_prompt(credential, prompt))
-        .cloned()
+        .filter(|credential| privilege_credential_matches_prompt(credential, prompt, &folded))
         .collect::<Vec<_>>();
     if !exact.is_empty() {
         return (
@@ -320,15 +314,15 @@ fn select_privilege_candidates(
     let mut host_matched = Vec::new();
     let mut generic = Vec::new();
     for credential in &scope.common {
-        if !privilege_credential_matches_prompt(credential, prompt) {
+        if !privilege_credential_matches_prompt(credential, prompt, &folded) {
             continue;
         }
         if privilege_host_patterns_are_specific(&credential.host_patterns) {
             if privilege_host_scope_matches(&scope.host, &credential.host_patterns) {
-                host_matched.push(credential.clone());
+                host_matched.push(credential);
             }
         } else {
-            generic.push(credential.clone());
+            generic.push(credential);
         }
     }
     if !host_matched.is_empty() {
@@ -356,9 +350,9 @@ fn build_privilege_prompt_helper_state_from_prompt(
     let matches = credentials
         .into_iter()
         .map(|credential| MatchedPrivilegeCredential {
-            connection_id: credential.connection_id,
-            credential_id: credential.id,
-            label: credential.label,
+            connection_id: credential.connection_id.clone(),
+            credential_id: credential.id.clone(),
+            label: credential.label.clone(),
         })
         .collect::<Vec<_>>();
     PrivilegePromptHelperState {
