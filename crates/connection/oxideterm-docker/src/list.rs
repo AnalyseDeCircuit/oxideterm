@@ -464,9 +464,12 @@ async fn inspect_kube_pod(
         .await
         .map_err(|error| ContainerError::Engine(error.to_string()))?;
     let spec = pod.spec.as_ref();
-    let volumes = spec
-        .map(|spec| spec.volumes.clone().unwrap_or_default())
-        .unwrap_or_default();
+    let volumes: std::collections::HashSet<_> = spec
+        .and_then(|spec| spec.volumes.as_deref())
+        .unwrap_or_default()
+        .iter()
+        .map(|volume| volume.name.as_str())
+        .collect();
     // Merge specs only when no container is pinned; a pinned pod describes
     // that container so sidecar mounts and ports stay out of the details. A
     // pin that names no container is stale (renamed or removed since the
@@ -485,44 +488,41 @@ async fn inspect_kube_pod(
     // kube-api-access volume sits in every container), so the merged view
     // keeps each distinct mapping once.
     let mut mounts = Vec::new();
+    let mut ports = Vec::new();
+    let mut seen_mounts = std::collections::HashSet::new();
+    let mut seen_ports = std::collections::HashSet::new();
     for container in spec
         .iter()
         .flat_map(|spec| spec.containers.iter())
         .filter(in_scope)
     {
-        for mount in container.volume_mounts.clone().unwrap_or_default() {
-            // Docker mounts show the host source path; pods surface the
-            // backing volume name instead.
-            let Some(volume) = volumes.iter().find(|volume| volume.name == mount.name) else {
-                continue;
-            };
-            let entry = ContainerMount {
-                source: volume.name.clone(),
-                destination: mount.mount_path,
-            };
-            if !mounts.contains(&entry) {
-                mounts.push(entry);
+        for mount in container.volume_mounts.as_deref().unwrap_or_default() {
+            if volumes.contains(mount.name.as_str())
+                && seen_mounts.insert((&mount.name, &mount.mount_path))
+            {
+                mounts.push(ContainerMount {
+                    source: mount.name.clone(),
+                    destination: mount.mount_path.clone(),
+                });
             }
         }
-    }
-    let mut ports = Vec::new();
-    for container in spec
-        .iter()
-        .flat_map(|spec| spec.containers.iter())
-        .filter(in_scope)
-    {
-        for port in container.ports.clone().unwrap_or_default() {
+        for port in container.ports.as_deref().unwrap_or_default() {
             let Ok(container_port) = u16::try_from(port.container_port) else {
                 continue;
             };
-            let entry = ContainerPort {
-                host_ip: port.host_ip,
-                host_port: port.host_port.map(|port| port.to_string()),
+            let protocol = port.protocol.as_deref().unwrap_or("TCP");
+            if seen_ports.insert((
+                port.host_ip.as_deref(),
+                port.host_port,
                 container_port,
-                protocol: port.protocol.unwrap_or_else(|| "TCP".to_string()),
-            };
-            if !ports.contains(&entry) {
-                ports.push(entry);
+                protocol,
+            )) {
+                ports.push(ContainerPort {
+                    host_ip: port.host_ip.clone(),
+                    host_port: port.host_port.map(|port| port.to_string()),
+                    container_port,
+                    protocol: protocol.to_owned(),
+                });
             }
         }
     }

@@ -830,16 +830,35 @@ async fn kube_attach_transport(
 
 /// Normalizes bare LF line endings to CRLF so non-TTY container/pod log streams
 /// align cleanly at column 0 in the terminal emulator without doubling CRLF.
-fn normalize_log_newlines(chunk: &[u8], prev_was_cr: &mut bool) -> Vec<u8> {
-    let mut normalized = Vec::with_capacity(chunk.len());
-    for &byte in chunk {
-        if byte == b'\n' && !*prev_was_cr {
-            normalized.push(b'\r');
+fn normalize_log_newlines(chunk: bytes::Bytes, prev_was_cr: &mut bool) -> bytes::Bytes {
+    let Some(&last) = chunk.last() else {
+        return chunk;
+    };
+    let prior_cr = std::mem::replace(prev_was_cr, last == b'\r');
+    let mut output = Vec::new();
+    let mut start = 0;
+    for (i, &byte) in chunk.iter().enumerate() {
+        if byte != b'\n'
+            || if i == 0 {
+                prior_cr
+            } else {
+                chunk[i - 1] == b'\r'
+            }
+        {
+            continue;
         }
-        normalized.push(byte);
-        *prev_was_cr = byte == b'\r';
+        if output.is_empty() {
+            output.reserve(chunk.len() + chunk.len() / 16 + 1);
+        }
+        output.extend_from_slice(&chunk[start..i]);
+        output.push(b'\r');
+        start = i;
     }
-    normalized
+    if output.is_empty() {
+        return chunk;
+    }
+    output.extend_from_slice(&chunk[start..]);
+    output.into()
 }
 
 async fn dial_logs(
@@ -876,7 +895,7 @@ async fn dial_docker_logs(
         futures_util::stream::unfold((stream, false), |(mut stream, mut prev_cr)| async move {
             match stream.next().await {
                 Some(Ok(output)) => {
-                    let normalized = normalize_log_newlines(&output.into_bytes(), &mut prev_cr);
+                    let normalized = normalize_log_newlines(output.into_bytes(), &mut prev_cr);
                     Some((Ok(std::io::Cursor::new(normalized)), (stream, prev_cr)))
                 }
                 Some(Err(error)) => Some((
@@ -925,14 +944,16 @@ async fn dial_kube_logs(
     let byte_stream = futures_util::stream::unfold(
         (
             Box::pin(log_reader),
-            vec![0_u8; LOG_READ_CHUNK_BYTES],
+            bytes::BytesMut::with_capacity(LOG_READ_CHUNK_BYTES),
             false,
         ),
         |(mut reader, mut buf, mut prev_cr)| async move {
+            buf.resize(LOG_READ_CHUNK_BYTES, 0);
             match reader.read(&mut buf).await {
                 Ok(0) => None,
                 Ok(read_count) => {
-                    let normalized = normalize_log_newlines(&buf[..read_count], &mut prev_cr);
+                    let normalized =
+                        normalize_log_newlines(buf.split_to(read_count).freeze(), &mut prev_cr);
                     Some((Ok(std::io::Cursor::new(normalized)), (reader, buf, prev_cr)))
                 }
                 Err(error) => Some((Err(error), (reader, buf, prev_cr))),
@@ -1033,12 +1054,16 @@ mod tests {
     fn normalize_log_newlines_converts_bare_lf_across_chunk_boundaries() {
         let mut prev_cr = false;
         assert_eq!(
-            normalize_log_newlines(b"line1\nline2\r\nline3\r", &mut prev_cr),
+            normalize_log_newlines(
+                bytes::Bytes::from_static(b"line1\nline2\r\nline3\r"),
+                &mut prev_cr
+            )
+            .as_ref(),
             b"line1\r\nline2\r\nline3\r"
         );
         assert!(prev_cr);
         assert_eq!(
-            normalize_log_newlines(b"\nline4\n", &mut prev_cr),
+            normalize_log_newlines(bytes::Bytes::from_static(b"\nline4\n"), &mut prev_cr).as_ref(),
             b"\nline4\r\n"
         );
         assert!(!prev_cr);
