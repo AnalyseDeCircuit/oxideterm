@@ -549,6 +549,7 @@ pub struct TerminalPane {
     control_bar_expanded: bool,
     focus_handle: FocusHandle,
     recording_playback: bool,
+    cast_grid: bool,
     preference_overrides: TerminalUiPreferenceOverrides,
     // The pane owns only its live-session highlight choice. Saved connection
     // defaults remain connection-store data and never affect node ownership.
@@ -1615,6 +1616,7 @@ impl TerminalPane {
             control_bar_expanded: true,
             focus_handle,
             recording_playback: false,
+            cast_grid: false,
             preference_overrides: TerminalUiPreferenceOverrides::default(),
             session_highlight_override: None,
             session_semantic_coloring_override: None,
@@ -2635,10 +2637,6 @@ impl TerminalPane {
     }
 
     pub(crate) fn sync_terminal_output_events_enabled(&mut self) {
-        let recording_requires_output = self
-            .recorder
-            .as_ref()
-            .is_some_and(|recorder| recorder.status().state == TerminalRecordingState::Recording);
         let log = self.session_log.as_ref().filter(|log| {
             log.status().state == crate::session_log::TerminalSessionLogState::Logging
         });
@@ -2646,8 +2644,7 @@ impl TerminalPane {
             .lock()
             .set_output_capture(oxideterm_terminal::OutputCapture {
                 magic: false,
-                raw: recording_requires_output
-                    || log.is_some_and(|log| log.include_control_sequences()),
+                raw: log.is_some_and(|log| log.include_control_sequences()),
                 printable: log.is_some_and(|log| !log.include_control_sequences()),
             });
     }
@@ -3209,6 +3206,13 @@ impl TerminalPane {
             terminal.set_focused(self.focused)?;
             self.kitty_file_transmission = terminal.kitty_file_transmission_control();
         }
+        if let Some(recorder) = self
+            .recorder
+            .as_ref()
+            .filter(|r| r.status().state == TerminalRecordingState::Recording)
+        {
+            next.lock().set_manual_recording(Some(recorder.feed()))?;
+        }
         self.terminal = next.clone();
         self.render_transport = Default::default();
         self.ssh_reconnect_generation = self.ssh_reconnect_generation.wrapping_add(1);
@@ -3236,6 +3240,15 @@ impl TerminalPane {
             return Err(error);
         }
         self.ssh_reconnect_generation = self.ssh_reconnect_generation.wrapping_add(1);
+        if let Some(recorder) = self
+            .recorder
+            .as_ref()
+            .filter(|r| r.status().state == TerminalRecordingState::Recording)
+        {
+            self.terminal
+                .lock()
+                .set_manual_recording(Some(recorder.feed()))?;
+        }
         self.ssh_reconnect_state = SshReconnectState::StartingShell;
         self.term_type_override_pending_reconnect = false;
         if self.preferences.emulation_mode != oxideterm_terminal::TerminalEmulationMode::Auto {
@@ -5167,9 +5180,6 @@ impl TerminalPane {
         let raw = matches!(&event, TerminalEvent::Output(_));
         match event {
             TerminalEvent::Output(bytes) | TerminalEvent::PrintableOutput(bytes) => {
-                if raw && let Some(recorder) = self.recorder.as_mut() {
-                    recorder.record_output(&bytes);
-                }
                 let session_log_failed = self
                     .session_log
                     .as_mut()
@@ -5782,7 +5792,7 @@ impl TerminalPane {
             }
         };
         if result.is_ok() {
-            if let Some(recorder) = self.recorder.as_mut() {
+            if let Some(recorder) = self.recorder.as_mut().filter(|r| r.captures_input()) {
                 recorder.record_input(&String::from_utf8_lossy(bytes));
             }
             self.last_terminal_input = Instant::now();
@@ -6294,6 +6304,9 @@ impl TerminalPane {
         }
         self.bounds = Some(bounds);
         self.viewport_scale_factor_bits = Some(scale_factor.to_bits());
+        if self.cast_grid {
+            return;
+        }
         let resize = self.grid_size_for_viewport(bounds, scale_factor);
 
         if self.last_pty_resize == Some(resize)
@@ -6449,9 +6462,6 @@ impl TerminalPane {
             // observe the grid instead of enqueueing the same resize again.
             self.last_pty_resize = Some(resize);
             self.last_pixel_area = measured.area();
-            if let Some(recorder) = self.recorder.as_mut() {
-                recorder.record_resize(cols, rows);
-            }
             if grid_changed {
                 self.autosuggest_input_start = None;
                 // Keep collapse identities while the parser publishes rebased boundaries.

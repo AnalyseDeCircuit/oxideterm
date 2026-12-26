@@ -51,6 +51,7 @@ oxideterm-workspace = { workspace = true, default-features = true }
 parking_lot.workspace = true
 polling.workspace = true
 serialport.workspace = true
+oxideterm-terminal-recording.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

@@ -770,6 +770,13 @@ impl TerminalSession {
         self.backend.set_output_events_enabled(enabled);
     }
 
+    pub fn set_manual_recording(
+        &mut self,
+        feed: Option<oxideterm_terminal_recording::RecordingFeed>,
+    ) -> Result<()> {
+        self.backend.set_manual_recording(feed)
+    }
+
     pub fn set_output_capture(&mut self, capture: crate::OutputCapture) {
         self.backend.set_output_capture(capture);
     }
@@ -943,6 +950,10 @@ impl TerminalSession {
     /// Publish the last synchronized frame even when the recording stops mid-update.
     pub fn finish_recording_output(&mut self) -> bool {
         self.backend.finish_recording_output()
+    }
+
+    pub fn swap_playback_checkpoint(&mut self, cols: usize, rows: usize, restore: bool) {
+        self.backend.swap_playback_checkpoint(cols, rows, restore);
     }
 
     pub fn reset_recording_playback(&mut self, cols: usize, rows: usize) {

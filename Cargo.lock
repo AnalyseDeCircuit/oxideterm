@@ -9351,6 +9351,7 @@ dependencies = [
  "oxideterm-terminal-engine",
  "oxideterm-terminal-graphics",
  "oxideterm-terminal-model",
+ "oxideterm-terminal-recording",
  "oxideterm-terminal-triggers",
  "oxideterm-tmux",
  "oxideterm-trzsz",
@@ -9468,7 +9469,10 @@ dependencies = [
 name = "oxideterm-terminal-recording"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "serde_json",
+ "tempfile",
+ "zeroize",
 ]
 
 [[package]]

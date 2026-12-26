@@ -53,6 +53,7 @@ pub struct DockerExecSession {
     encoding: TerminalEncoding,
     output_decoder: TerminalOutputDecoder,
     output_processor: Option<TerminalOutputProcessor>,
+    manual: crate::output::ManualCapture,
     output_capture: crate::OutputCapture,
     trigger_stream: Option<oxideterm_terminal_triggers::TerminalTriggerStream>,
     input_encoder: TerminalInputEncoder,
@@ -159,6 +160,7 @@ impl DockerExecSession {
             encoding,
             output_decoder: TerminalOutputDecoder::new(encoding),
             output_processor: None,
+            manual: Default::default(),
             output_capture: crate::OutputCapture::default(),
             trigger_stream: None,
             input_encoder: TerminalInputEncoder::new(encoding),
@@ -381,6 +383,7 @@ impl DockerExecSession {
             line_endings: None,
             prompts: None,
             recording: self.recording_sink.as_ref(),
+            manual: &self.manual,
             capture: self.output_capture,
         }
         .dispatch(
@@ -410,6 +413,7 @@ impl DockerExecSession {
             &mut self.pending_events,
             bytes,
             self.output_capture,
+            &self.manual,
         );
     }
 
@@ -656,6 +660,14 @@ impl TerminalSessionBackend for DockerExecSession {
         self.encoding_detector.set_encoding(self.encoding);
     }
 
+    fn set_manual_recording(
+        &mut self,
+        feed: Option<oxideterm_terminal_recording::RecordingFeed>,
+    ) -> Result<()> {
+        self.manual.set(feed, self.resize.cols, self.resize.rows);
+        Ok(())
+    }
+
     fn set_output_capture(&mut self, capture: crate::OutputCapture) {
         self.output_capture = capture;
     }
@@ -686,6 +698,7 @@ impl TerminalSessionBackend for DockerExecSession {
 
     fn resize_with_cell_size(&mut self, resize: TerminalResize) -> Result<()> {
         let grid_changed = self.resize.cols != resize.cols || self.resize.rows != resize.rows;
+        self.manual.resize(resize.cols, resize.rows);
         self.resize = resize;
         let size = TerminalSize {
             cols: resize.cols,

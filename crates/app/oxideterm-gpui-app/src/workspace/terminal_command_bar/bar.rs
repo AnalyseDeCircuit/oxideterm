@@ -337,11 +337,14 @@ impl WorkspaceApp {
     }
 
     fn render_terminal_recording_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+        let pending = oxideterm_gpui_terminal_tools::capture::pending_label(cx).map(str::to_owned);
         capture_menu(
             &self.tokens,
             &self.i18n,
             self.active_terminal_session_log_status(cx),
             self.active_terminal_session_log_available(cx),
+            self.active_terminal_recording_status(cx).state != TerminalRecordingState::Idle,
+            pending.as_deref(),
             |item, disabled, action| {
                 self.workspace_context_menu_styled_action(
                     item,
@@ -350,6 +353,13 @@ impl WorkspaceApp {
                     ContextMenuActionableStyle::default(),
                     |this| this.terminal_recording_menu_open = false,
                     move |this, _, window, cx| match action {
+                        CaptureAction::SavePending | CaptureAction::DiscardPending => {
+                            use oxideterm_gpui_terminal_tools::capture::SessionCaptureHost;
+                            this.resolve_pending_capture(
+                                matches!(action, CaptureAction::SavePending),
+                                cx,
+                            );
+                        }
                         CaptureAction::Record => this.start_active_terminal_recording(cx),
                         CaptureAction::OpenCast => this.open_terminal_cast_file(window, cx),
                         CaptureAction::StartLog => {

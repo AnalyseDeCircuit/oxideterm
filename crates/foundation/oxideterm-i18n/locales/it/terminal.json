@@ -210,6 +210,11 @@
       "line_ending_none": "Grezzo"
     },
     "recording": {
+      "interrupted": "Registrazione interrotta o non disponibile",
+      "pending": "La registrazione resta disponibile fino all’uscita. Salvala dal menu di registrazione.",
+      "retry_save": "Salva registrazione in sospeso",
+      "discard_pending": "Elimina registrazione in sospeso",
+      "read_failed": "Impossibile leggere la registrazione",
       "started": "Terminal recording started",
       "discarded": "Terminal recording discarded",
       "saved": "Terminal recording saved",

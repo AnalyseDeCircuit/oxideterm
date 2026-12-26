@@ -301,6 +301,11 @@
       "line_ending_none": "原样"
     },
     "recording": {
+      "interrupted": "录制中断或不可用",
+      "pending": "录像已保留到退出应用前，可从录制菜单重新保存。",
+      "retry_save": "保存待处理的录像",
+      "discard_pending": "丢弃待处理的录像",
+      "read_failed": "无法读取录像",
       "started": "终端录制已开始",
       "discarded": "终端录制已丢弃",
       "saved": "终端录制已保存",

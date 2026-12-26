@@ -38,6 +38,8 @@ pub use oxideterm_gpui_terminal_view::{
 };
 pub use oxideterm_terminal::TerminalOutputProcessor;
 pub use oxideterm_terminal_recording::{TerminalRecordingState, TerminalRecordingStatus};
+mod cast_stream;
+pub use cast_stream::{CastStep, CastStream};
 pub use oxideterm_terminal_semantic::SemanticShellDialect;
 pub use privilege_prompt::{
     PrivilegePromptConfidence, PrivilegePromptMatch, PrivilegePromptSnapshot,

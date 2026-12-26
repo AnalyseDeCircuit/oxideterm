@@ -1,4 +1,14 @@
+// Keep one previous parser and grid, not a visible-text approximation.
+struct PlaybackCheckpoint {
+    term: Arc<FairMutex<Term<LocalEventListener>>>,
+    size: TerminalSize,
+    engine: TerminalEngine,
+    graphics: TerminalGraphicsState,
+    shell_integration: TerminalShellIntegration,
+}
+
 struct PlaybackTerminalSession {
+    checkpoint: Option<PlaybackCheckpoint>,
     term: Arc<FairMutex<Term<LocalEventListener>>>,
     listener: LocalEventListener,
     event_rx: LocalEventReceiver,
@@ -23,6 +33,11 @@ impl PlaybackTerminalSession {
         // A recording must not inherit a live session's local file grant.
         graphics_options.kitty_file_transmission = KittyFileTransmissionControl::new();
         let (listener, event_rx) = local_event_channel();
+        let (cols, rows) = if oxideterm_terminal_recording::valid_size(cols, rows) {
+            (cols, rows)
+        } else {
+            (80, 24)
+        };
         let size = TerminalSize {
             cols: cols.max(2),
             rows: rows.max(2),
@@ -35,6 +50,7 @@ impl PlaybackTerminalSession {
             listener.clone(),
         )));
         Self {
+            checkpoint: None,
             term,
             listener,
             event_rx,
@@ -51,6 +67,9 @@ impl PlaybackTerminalSession {
     }
 
     fn reset(&mut self, cols: usize, rows: usize) {
+        if !oxideterm_terminal_recording::valid_size(cols, rows) {
+            return;
+        }
         self.size.cols = cols.max(2);
         self.size.rows = rows.max(2);
         let mut config = playback_config(self.scrollback_lines);
@@ -274,7 +293,50 @@ impl TerminalSessionBackend for PlaybackTerminalSession {
         self.flush_frame(true)
     }
 
+    fn swap_playback_checkpoint(&mut self, cols: usize, rows: usize, restore: bool) {
+        if !oxideterm_terminal_recording::valid_size(cols, rows) {
+            return;
+        }
+        let mut other = if restore {
+            self.checkpoint
+                .take()
+                .expect("cursor owns a playback checkpoint")
+        } else {
+            let size = TerminalSize {
+                cols: cols.max(2),
+                rows: rows.max(2),
+                cell_width: 0,
+                cell_height: 0,
+            };
+            let mut config = playback_config(self.scrollback_lines);
+            config.unicode_width_policy = self.unicode_width_policy;
+            PlaybackCheckpoint {
+                term: Arc::new(FairMutex::new(Term::new(
+                    config,
+                    &size,
+                    self.listener.clone(),
+                ))),
+                size,
+                engine: TerminalEngine::new(self.graphics_options.clone()),
+                graphics: crate::desktop_graphics_state(),
+                shell_integration: TerminalShellIntegration::default(),
+            }
+        };
+        std::mem::swap(&mut self.term, &mut other.term);
+        std::mem::swap(&mut self.size, &mut other.size);
+        std::mem::swap(&mut self.engine, &mut other.engine);
+        std::mem::swap(&mut self.graphics, &mut other.graphics);
+        std::mem::swap(&mut self.shell_integration, &mut other.shell_integration);
+        self.checkpoint = Some(other);
+        self.term
+            .lock()
+            .set_unicode_width_policy(self.unicode_width_policy);
+        self.pending_events.clear();
+        while self.event_rx.try_recv().is_ok() {}
+    }
+
     fn reset_recording_playback(&mut self, cols: usize, rows: usize) {
+        self.checkpoint = None;
         self.reset(cols, rows);
     }
 
@@ -287,6 +349,10 @@ impl TerminalSessionBackend for PlaybackTerminalSession {
     }
 
     fn resize_with_cell_size(&mut self, resize: TerminalResize) -> Result<()> {
+        anyhow::ensure!(
+            oxideterm_terminal_recording::valid_size(resize.cols, resize.rows),
+            "Invalid playback dimensions"
+        );
         let next = TerminalSize {
             cols: resize.cols,
             rows: resize.rows,

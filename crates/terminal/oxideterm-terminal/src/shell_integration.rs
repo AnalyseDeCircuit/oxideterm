@@ -207,6 +207,7 @@ impl Default for ShellIntegrationState {
 
 #[derive(Default)]
 pub(crate) struct TerminalShellIntegration {
+    capture_buffer: Vec<u8>,
     state: ShellIntegrationState,
     marks: Vec<TerminalCommandMark>,
     next_command_sequence: u64,
@@ -214,6 +215,19 @@ pub(crate) struct TerminalShellIntegration {
 }
 
 impl TerminalShellIntegration {
+    pub(crate) fn recycle_capture(&mut self, bytes: Vec<u8>) {
+        // Only the cleared scratch allocation is returned by the live recorder.
+        if bytes.is_empty() && bytes.capacity() <= 64 * 1024 {
+            self.capture_buffer = bytes;
+        }
+    }
+
+    fn take_capture(&mut self, len: usize) -> Vec<u8> {
+        let mut bytes = std::mem::take(&mut self.capture_buffer);
+        bytes.reserve(len);
+        bytes
+    }
+
     pub(crate) fn advance<T: EventListener>(
         &mut self,
         parser: &mut TerminalParser,
@@ -241,7 +255,7 @@ impl TerminalShellIntegration {
     ) -> (bool, Vec<u8>) {
         // Recording retains ordinary terminal protocols but excludes private
         // OSC 7719, whose clipboard payload can contain invisible user text.
-        let mut recordable = Vec::with_capacity(input.bytes().len());
+        let mut recordable = self.take_capture(input.bytes().len());
         let changed = self.advance_inner(
             parser,
             term,
@@ -285,7 +299,7 @@ impl TerminalShellIntegration {
         if !oxideterm_terminal_engine::stream::TextObserver::enabled(&observers) {
             return self.advance_observed(parser, term, input, capture, emit);
         }
-        let mut wire = capture.then(|| Vec::with_capacity(input.bytes().len()));
+        let mut wire = capture.then(|| self.take_capture(input.bytes().len()));
         self.advance_inner(
             parser,
             term,

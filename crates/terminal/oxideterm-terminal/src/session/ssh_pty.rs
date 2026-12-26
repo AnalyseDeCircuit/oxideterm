@@ -884,6 +884,13 @@ impl TerminalSessionBackend for SshPtyCore {
         self.parser_state.set_output_processor(processor)
     }
 
+    fn set_manual_recording(
+        &mut self,
+        feed: Option<oxideterm_terminal_recording::RecordingFeed>,
+    ) -> Result<()> {
+        self.parser_state.set_manual_recording(feed)
+    }
+
     fn set_output_capture(&mut self, capture: crate::OutputCapture) {
         self.parser_state.set_output_capture(capture)
     }

@@ -9,6 +9,8 @@ use std::path::Path;
 pub(in crate::workspace) struct WorkspaceTerminalEntity {
     pub(super) last_ssh_terminal_panes: HashMap<NodeId, PaneId>,
     pub(super) sftp_focus_pane: Option<PaneId>,
+    pub(super) cast_load: Option<Task<()>>,
+    pub(super) cast_load_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub(super) cast_player: Option<terminal_cast::TerminalCastPlayerState>,
     pub(super) cast_seek_dragging: bool,
     pub(super) cast_tick_generation: u64,
@@ -23,6 +25,8 @@ impl WorkspaceTerminalEntity {
         Self {
             last_ssh_terminal_panes: HashMap::new(),
             sftp_focus_pane: None,
+            cast_load: None,
+            cast_load_generation: Default::default(),
             cast_player: None,
             cast_seek_dragging: false,
             cast_tick_generation: 0,

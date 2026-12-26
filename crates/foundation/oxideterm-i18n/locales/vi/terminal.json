@@ -210,6 +210,11 @@
       "line_ending_none": "Thô"
     },
     "recording": {
+      "interrupted": "Đã gián đoạn hoặc không thể ghi",
+      "pending": "Bản ghi được giữ đến khi thoát ứng dụng. Hãy lưu từ menu ghi.",
+      "retry_save": "Lưu bản ghi đang chờ",
+      "discard_pending": "Bỏ bản ghi đang chờ",
+      "read_failed": "Không thể đọc bản ghi",
       "started": "Terminal recording started",
       "discarded": "Terminal recording discarded",
       "saved": "Terminal recording saved",

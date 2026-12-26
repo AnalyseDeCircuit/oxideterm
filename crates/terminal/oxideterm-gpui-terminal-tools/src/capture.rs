@@ -6,6 +6,7 @@ use oxideterm_gpui_terminal::{
     TerminalNotice, TerminalNoticeVariant, TerminalPane, TerminalSessionLogState,
 };
 use oxideterm_i18n::I18n;
+use oxideterm_terminal_recording::RecordedCast;
 use oxideterm_theme::ThemeTokens;
 use oxideterm_workspace::PaneId;
 use std::{
@@ -14,7 +15,23 @@ use std::{
     sync::Arc,
     time::SystemTime,
 };
-use zeroize::Zeroizing;
+
+pub struct PendingExport {
+    label: String,
+    recording: RecordedCast,
+    context: Option<oxideterm_audit::AuditContext>,
+}
+
+#[derive(Default)]
+struct Unsaved(std::collections::VecDeque<PendingExport>);
+impl gpui::Global for Unsaved {}
+
+pub fn pending_label(cx: &App) -> Option<&str> {
+    cx.try_global::<Unsaved>()?
+        .0
+        .front()
+        .map(|p| p.label.as_str())
+}
 
 fn terminal_recording_default_name_label(session_label: &str) -> String {
     // Tauri uses sessionId.slice(0, 8) in the suggested asciicast file name.
@@ -267,7 +284,10 @@ pub trait SessionCaptureHost: Sized + 'static {
         title: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let _ = pane.update(cx, |pane, cx| pane.start_recording(title, cx));
+        if !pane.update(cx, |pane, cx| pane.start_recording(title, cx)) {
+            self.capture_failure(cx);
+            return;
+        }
         self.capture_notice(
             TerminalNotice {
                 title: self.capture_i18n().t("terminal.recording.started"),
@@ -285,18 +305,68 @@ pub trait SessionCaptureHost: Sized + 'static {
         session_label: String,
         cx: &mut Context<Self>,
     ) {
-        let content = pane.update(cx, |pane, cx| pane.stop_recording(cx));
-        let Some(content) = content else {
+        let Some(pending) = pane.update(cx, |pane, cx| pane.finish_recording(cx)) else {
+            self.capture_failure(cx);
             return;
         };
-        let audit_context = pane.read(cx).audit_context();
-        self.prompt_save_terminal_recording(
-            terminal_recording_default_name_label(&session_label),
-            Zeroizing::new(content),
-            audit_context,
+        let context = pane.read(cx).audit_context();
+        let stamp = SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+        let label = format!(
+            "oxideterm-{}-{stamp}.cast",
+            terminal_recording_default_name_label(&session_label)
+        );
+        let worker = cx
+            .background_executor()
+            .spawn(async move { pending.wait() });
+        cx.spawn(async move |weak, cx| match worker.await {
+            Ok(recording) => {
+                let mut export = Some(PendingExport {
+                    label,
+                    context,
+                    recording,
+                });
+                let _ = weak.update(cx, |this, cx| {
+                    let item = export.take().unwrap();
+                    if item.recording.interrupted {
+                        this.capture_failure(cx);
+                    }
+                    this.prompt_save_terminal_recording(item, cx);
+                });
+                if let Some(item) = export {
+                    cx.update(|app| app.default_global::<Unsaved>().0.push_back(item));
+                }
+            }
+            Err(_) => {
+                let _ = weak.update(cx, |this, cx| this.capture_failure(cx));
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn capture_failure(&self, cx: &mut Context<Self>) {
+        self.capture_notice(
+            TerminalNotice {
+                title: self.capture_i18n().t("terminal.recording.interrupted"),
+                description: None,
+                status_text: None,
+                progress: None,
+                variant: TerminalNoticeVariant::Error,
+            },
             cx,
         );
-        cx.notify();
+    }
+
+    fn resolve_pending_capture(&mut self, save: bool, cx: &mut Context<Self>) {
+        if let Some(item) = cx.default_global::<Unsaved>().0.pop_front() {
+            if save {
+                self.prompt_save_terminal_recording(item, cx);
+            }
+            cx.notify();
+        }
     }
 
     fn save_terminal_output_to_file(
@@ -388,81 +458,93 @@ pub trait SessionCaptureHost: Sized + 'static {
 
     fn prompt_save_terminal_recording(
         &mut self,
-        session_label: String,
-        content: Zeroizing<String>,
-        audit_context: Option<oxideterm_audit::AuditContext>,
+        mut export: PendingExport,
         cx: &mut Context<Self>,
     ) {
         let directory = std::env::var_os("HOME")
             .map(PathBuf::from)
             .map(|home| home.join("Downloads"))
             .unwrap_or_else(|| PathBuf::from("."));
-        let timestamp = SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|duration| duration.as_millis())
-            .unwrap_or_default();
-        let suggested = format!("oxideterm-{session_label}-{timestamp}.cast");
-        let receiver = cx.prompt_for_new_path(&directory, Some(&suggested));
+        let receiver = cx.prompt_for_new_path(&directory, Some(&export.label));
+        let bytes = export.recording.bytes;
         let mut audit = oxideterm_audit::AuditOperation::in_request(
-            audit_context.as_ref(),
+            export.context.as_ref(),
             oxideterm_audit::AuditCategory::Automation,
             "terminal_recording_export",
-            Some(&format!("bytes={}", content.len())),
+            Some(&format!("bytes={bytes}")),
         );
         cx.spawn(async move |weak, cx| {
             let result = match receiver.await {
-                Ok(Ok(Some(path))) => fs::write(&path, content.as_bytes())
-                    .map(|_| Some(path))
-                    .map_err(|error| error.to_string()),
+                Ok(Ok(Some(path))) => {
+                    let (returned, result) = cx
+                        .background_executor()
+                        .spawn(async move {
+                            let result = export
+                                .recording
+                                .save(&path)
+                                .map(|_| Some(path))
+                                .map_err(|e| e.to_string());
+                            (export, result)
+                        })
+                        .await;
+                    export = returned;
+                    result
+                }
                 Ok(Ok(None)) => Ok(None),
                 Ok(Err(error)) => Err(error.to_string()),
                 Err(error) => Err(error.to_string()),
             };
             if let Ok(Some(path)) = &result {
-                audit.summary(&format!("bytes={}; path={}", content.len(), path.display()));
+                audit.summary(&format!("bytes={bytes}; path={}", path.display()));
             }
+            let partial = export.recording.interrupted;
+            let saved = matches!(result, Ok(Some(_)));
             audit.finish(
                 match &result {
-                    Ok(Some(_)) => oxideterm_audit::AuditOutcome::Succeeded,
+                    Ok(Some(_)) if !partial => oxideterm_audit::AuditOutcome::Succeeded,
                     Ok(None) => oxideterm_audit::AuditOutcome::Cancelled,
-                    Err(_) => oxideterm_audit::AuditOutcome::Failed,
+                    _ => oxideterm_audit::AuditOutcome::Failed,
                 },
                 oxideterm_audit::AuditEvidence::Lifecycle,
                 None,
-                result
-                    .as_ref()
-                    .ok()
-                    .and_then(|path| path.as_ref())
-                    .map(|_| content.len() as u64),
+                saved.then_some(bytes),
             );
+            if !saved {
+                cx.update(|app| app.default_global::<Unsaved>().0.push_back(export));
+            }
             let _ = weak.update(cx, |this, cx| {
-                match result {
-                    Ok(Some(path)) => {
-                        this.capture_notice(
-                            TerminalNotice {
-                                title: this.capture_i18n().t("terminal.recording.saved"),
-                                description: Some(path.to_string_lossy().to_string()),
-                                status_text: None,
-                                progress: None,
-                                variant: TerminalNoticeVariant::Success,
-                            },
-                            cx,
-                        );
-                    }
-                    Ok(None) => {}
-                    Err(error) => {
-                        this.capture_notice(
-                            TerminalNotice {
-                                title: this.capture_i18n().t("terminal.recording.save_failed"),
-                                description: Some(error),
-                                status_text: None,
-                                progress: None,
-                                variant: TerminalNoticeVariant::Error,
-                            },
-                            cx,
-                        );
-                    }
-                }
+                let (key, description, variant) = match result {
+                    Ok(Some(path)) if !partial => (
+                        "terminal.recording.saved",
+                        Some(path.to_string_lossy().into_owned()),
+                        TerminalNoticeVariant::Success,
+                    ),
+                    Ok(Some(path)) => (
+                        "terminal.recording.interrupted",
+                        Some(path.to_string_lossy().into_owned()),
+                        TerminalNoticeVariant::Error,
+                    ),
+                    Ok(None) => (
+                        "terminal.recording.pending",
+                        None,
+                        TerminalNoticeVariant::Default,
+                    ),
+                    Err(error) => (
+                        "terminal.recording.save_failed",
+                        Some(error),
+                        TerminalNoticeVariant::Error,
+                    ),
+                };
+                this.capture_notice(
+                    TerminalNotice {
+                        title: this.capture_i18n().t(key),
+                        description,
+                        status_text: None,
+                        progress: None,
+                        variant,
+                    },
+                    cx,
+                );
                 cx.notify();
             });
         })

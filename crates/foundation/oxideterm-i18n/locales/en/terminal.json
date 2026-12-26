@@ -301,6 +301,11 @@
       "line_ending_none": "Raw"
     },
     "recording": {
+      "interrupted": "Recording interrupted or unavailable",
+      "pending": "Recording kept until you quit. Save it from the recording menu.",
+      "retry_save": "Save pending recording",
+      "discard_pending": "Discard pending recording",
+      "read_failed": "Could not read recording",
       "started": "Terminal recording started",
       "discarded": "Terminal recording discarded",
       "saved": "Terminal recording saved",

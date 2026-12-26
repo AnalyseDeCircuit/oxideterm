@@ -473,6 +473,7 @@ pub struct BleSession {
     encoding: TerminalEncoding,
     output_decoder: TerminalOutputDecoder,
     output_processor: Option<TerminalOutputProcessor>,
+    manual: crate::output::ManualCapture,
     output_capture: crate::OutputCapture,
     trigger_stream: Option<oxideterm_terminal_triggers::TerminalTriggerStream>,
     input_encoder: TerminalInputEncoder,
@@ -610,6 +611,7 @@ impl BleSession {
             encoding,
             output_decoder: TerminalOutputDecoder::new(encoding),
             output_processor: None,
+            manual: Default::default(),
             output_capture: crate::OutputCapture::default(),
             trigger_stream: None,
             input_encoder: TerminalInputEncoder::new(encoding),
@@ -888,6 +890,7 @@ impl TerminalSessionBackend for BleSession {
 
     fn resize_with_cell_size(&mut self, resize: TerminalResize) -> Result<()> {
         let grid_changed = self.resize.cols != resize.cols || self.resize.rows != resize.rows;
+        self.manual.resize(resize.cols, resize.rows);
         self.resize = resize;
         let size = TerminalSize {
             cols: resize.cols,

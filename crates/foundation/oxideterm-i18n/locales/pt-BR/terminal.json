@@ -210,6 +210,11 @@
       "line_ending_none": "Bruto"
     },
     "recording": {
+      "interrupted": "Gravação interrompida ou indisponível",
+      "pending": "A gravação será mantida até você sair. Salve-a no menu de gravação.",
+      "retry_save": "Salvar gravação pendente",
+      "discard_pending": "Descartar gravação pendente",
+      "read_failed": "Não foi possível ler a gravação",
       "started": "Terminal recording started",
       "discarded": "Terminal recording discarded",
       "saved": "Terminal recording saved",

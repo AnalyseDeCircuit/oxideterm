@@ -203,7 +203,7 @@ impl SshPtySession {
         bytes: usize,
         apply: impl FnOnce(&mut SshPtyCore) -> Result<()> + Send + 'static,
     ) -> Result<()> {
-        self.enqueue_request(bytes, Order::Output, apply)
+        self.enqueue_request(bytes, Order::Output, false, apply)
     }
 
     fn enqueue_input(
@@ -223,13 +223,14 @@ impl SshPtySession {
         {
             anyhow::bail!("Terminal channel is owned by an IDE");
         }
-        self.enqueue_request(bytes, order, apply)
+        self.enqueue_request(bytes, order, false, apply)
     }
 
     fn enqueue_request(
         &self,
         bytes: usize,
         order: Order,
+        release_recording: bool,
         apply: impl FnOnce(&mut SshPtyCore) -> Result<()> + Send + 'static,
     ) -> Result<()> {
         if self.shared.cancelled.load(Ordering::Acquire) {
@@ -243,7 +244,8 @@ impl SshPtySession {
         // Retain that one owned request, preserving the existing input contract;
         // additional payloads still see backpressure until it is accepted.
         let oversized_request = bytes > CONTROL_BYTES && controls.bytes == 0;
-        if controls.queue.len() >= CONTROL_COUNT
+        // A single release barrier must still fit after a full input burst.
+        if controls.queue.len() >= CONTROL_COUNT + usize::from(release_recording)
             || (!oversized_request && bytes > CONTROL_BYTES.saturating_sub(controls.bytes))
         {
             drop(controls);
@@ -711,6 +713,7 @@ fn finish_worker(shared: &Shared) {
         }
         core.parser_state.interrupt_trzsz_transfer();
         core.parser_state.interrupt_modem_transfer();
+        let _ = core.set_manual_recording(None);
         core.parser_state.interrupt_recording();
         core.output_queue.clear();
         core.output_queue_bytes = 0;
@@ -1243,6 +1246,23 @@ impl TerminalSessionBackend for SshPtySession {
             core.set_output_processor(processor);
             Ok(())
         });
+    }
+
+    fn set_manual_recording(
+        &mut self,
+        feed: Option<oxideterm_terminal_recording::RecordingFeed>,
+    ) -> Result<()> {
+        if self.shared.finished.load(Ordering::Acquire)
+            || self.shared.cancelled.load(Ordering::Acquire)
+        {
+            if feed.is_none() {
+                return Ok(());
+            }
+            anyhow::bail!("SSH terminal is closed");
+        }
+        self.enqueue_request(0, Order::Output, feed.is_none(), move |core| {
+            core.set_manual_recording(feed)
+        })
     }
 
     fn set_output_capture(&mut self, capture: crate::OutputCapture) {

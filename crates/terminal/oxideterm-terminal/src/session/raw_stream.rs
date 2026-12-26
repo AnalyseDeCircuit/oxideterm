@@ -234,9 +234,17 @@ macro_rules! raw_stream_backend_methods {
         Ok(())
     }
 
-    fn set_output_capture(&mut self, capture: crate::OutputCapture) {
-        self.output_capture = capture;
-    }
+        fn set_manual_recording(
+            &mut self,
+            feed: Option<oxideterm_terminal_recording::RecordingFeed>,
+        ) -> Result<()> {
+            self.manual.set(feed, self.resize.cols, self.resize.rows);
+            Ok(())
+        }
+
+        fn set_output_capture(&mut self, capture: crate::OutputCapture) {
+            self.output_capture = capture;
+        }
 
     fn set_output_processor(&mut self, processor: Option<TerminalOutputProcessor>) {
         self.output_processor = processor;
@@ -427,6 +435,7 @@ macro_rules! raw_stream_inherent_methods {
             line_endings: None,
             prompts: None,
             recording: self.recording_sink.as_ref(),
+            manual: &self.manual,
             capture: self.output_capture,
         }
         .dispatch(
@@ -466,6 +475,7 @@ macro_rules! raw_stream_inherent_methods {
             &mut self.pending_events,
             bytes,
             self.output_capture,
+            &self.manual,
         );
     }
 

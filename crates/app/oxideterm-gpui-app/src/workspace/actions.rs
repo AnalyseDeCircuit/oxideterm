@@ -3314,21 +3314,27 @@ impl WorkspaceApp {
 
     pub(super) fn pause_active_terminal_recording(&mut self, cx: &mut Context<Self>) {
         if let Some(pane) = self.active_pane(cx) {
-            let _ = pane.update(cx, |pane, cx| pane.pause_recording(cx));
+            if !pane.update(cx, |pane, cx| pane.pause_recording(cx)) {
+                self.capture_failure(cx);
+            }
         }
         cx.notify();
     }
 
     pub(super) fn resume_active_terminal_recording(&mut self, cx: &mut Context<Self>) {
         if let Some(pane) = self.active_pane(cx) {
-            let _ = pane.update(cx, |pane, cx| pane.resume_recording(cx));
+            if !pane.update(cx, |pane, cx| pane.resume_recording(cx)) {
+                self.capture_failure(cx);
+            }
         }
         cx.notify();
     }
 
     pub(super) fn discard_active_terminal_recording(&mut self, cx: &mut Context<Self>) {
         if let Some(pane) = self.active_pane(cx) {
-            let _ = pane.update(cx, |pane, cx| pane.discard_recording(cx));
+            if !pane.update(cx, |pane, cx| pane.discard_recording(cx)) {
+                self.capture_failure(cx);
+            }
         }
         cx.notify();
     }

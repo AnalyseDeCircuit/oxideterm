@@ -604,6 +604,23 @@ impl LocalPtySession {
         self.set_output_capture(enabled.into());
     }
 
+    pub(crate) fn set_manual_recording(
+        &mut self,
+        feed: Option<oxideterm_terminal_recording::RecordingFeed>,
+    ) -> Result<()> {
+        let stopping = feed.is_none();
+        if self
+            .notifier
+            .0
+            .send(LocalGraphicsMsg::ManualRecording(feed))
+            .is_err()
+            && !stopping
+        {
+            anyhow::bail!("Local terminal is closed");
+        }
+        Ok(())
+    }
+
     pub(crate) fn set_output_capture(&mut self, capture: crate::OutputCapture) {
         let _ = self.notifier.0.send(LocalGraphicsMsg::SetOutputCapture(capture));
     }

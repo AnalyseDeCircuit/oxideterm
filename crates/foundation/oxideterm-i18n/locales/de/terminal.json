@@ -210,6 +210,11 @@
       "line_ending_none": "Roh"
     },
     "recording": {
+      "interrupted": "Aufnahme unterbrochen oder nicht verfügbar",
+      "pending": "Die Aufnahme bleibt bis zum Beenden verfügbar. Speichere sie im Aufnahmemenü.",
+      "retry_save": "Ausstehende Aufnahme speichern",
+      "discard_pending": "Ausstehende Aufnahme verwerfen",
+      "read_failed": "Aufnahme kann nicht gelesen werden",
       "started": "Terminal recording started",
       "discarded": "Terminal recording discarded",
       "saved": "Terminal recording saved",

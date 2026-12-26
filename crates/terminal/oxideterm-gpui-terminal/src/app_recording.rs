@@ -16,7 +16,10 @@ impl TerminalPane {
             .unwrap_or_default()
     }
 
-    pub fn start_recording(&mut self, title: Option<String>, cx: &mut Context<Self>) {
+    pub fn start_recording(&mut self, title: Option<String>, cx: &mut Context<Self>) -> bool {
+        if self.recorder.is_some() || self.recording_playback || self.terminal_exited {
+            return false;
+        }
         let context = self.terminal.lock().audit_context();
         let audit = oxideterm_audit::AuditOperation::in_request(
             context.as_ref(),
@@ -33,12 +36,24 @@ impl TerminalPane {
                 palette: asciicast_palette(self.preferences.theme.tokens.terminal),
             }),
         };
-        self.recorder = Some(TerminalRecorder::start(
-            self.snapshot.cols,
-            self.snapshot.rows,
-            options,
-        ));
-        self.sync_terminal_output_events_enabled();
+        let recorder = TerminalRecorder::try_live(self.snapshot.cols, self.snapshot.rows, options)
+            .ok()
+            .filter(|r| {
+                self.terminal
+                    .lock()
+                    .set_manual_recording(Some(r.feed()))
+                    .is_ok()
+            });
+        self.recorder = recorder;
+        if self.recorder.is_none() {
+            audit.finish(
+                oxideterm_audit::AuditOutcome::Failed,
+                oxideterm_audit::AuditEvidence::Lifecycle,
+                None,
+                None,
+            );
+            return false;
+        }
         audit.finish(
             oxideterm_audit::AuditOutcome::Succeeded,
             oxideterm_audit::AuditEvidence::Lifecycle,
@@ -47,87 +62,99 @@ impl TerminalPane {
         );
         cx.emit(TerminalPaneEvent::RecordingStatusChanged);
         cx.notify();
+        true
     }
 
-    pub fn pause_recording(&mut self, cx: &mut Context<Self>) {
-        if let Some(recorder) = self.recorder.as_mut() {
-            let before = recorder.status().state;
-            recorder.pause();
-            let changed = recorder.status().state != before;
-            let context = self.terminal.lock().audit_context();
-            let audit = oxideterm_audit::AuditOperation::in_request(
-                context.as_ref(),
-                oxideterm_audit::AuditCategory::Automation,
-                "terminal_recording_pause",
-                None,
-            );
-            audit.finish(
-                if changed {
-                    oxideterm_audit::AuditOutcome::Succeeded
-                } else {
-                    oxideterm_audit::AuditOutcome::Unchanged
-                },
-                oxideterm_audit::AuditEvidence::Lifecycle,
-                None,
-                None,
-            );
-            self.sync_terminal_output_events_enabled();
+    pub fn recording_interrupted(&self) -> bool {
+        self.recorder
+            .as_ref()
+            .is_some_and(TerminalRecorder::interrupted)
+    }
+
+    pub fn pause_recording(&mut self, cx: &mut Context<Self>) -> bool {
+        self.set_recording_paused(true, cx)
+    }
+    pub fn resume_recording(&mut self, cx: &mut Context<Self>) -> bool {
+        self.set_recording_paused(false, cx)
+    }
+    fn set_recording_paused(&mut self, paused: bool, cx: &mut Context<Self>) -> bool {
+        let Some(recorder) = self.recorder.as_mut() else {
+            return false;
+        };
+        if (recorder.status().state == TerminalRecordingState::Paused) == paused {
+            return true;
+        }
+        let mut terminal = self.terminal.lock();
+        let context = terminal.audit_context();
+        let audit = oxideterm_audit::AuditOperation::in_request(
+            context.as_ref(),
+            oxideterm_audit::AuditCategory::Automation,
+            if paused {
+                "terminal_recording_pause"
+            } else {
+                "terminal_recording_resume"
+            },
+            None,
+        );
+        let success = terminal
+            .set_manual_recording((!paused).then(|| recorder.feed()))
+            .is_ok();
+        drop(terminal);
+        audit.finish(
+            if success {
+                oxideterm_audit::AuditOutcome::Succeeded
+            } else {
+                oxideterm_audit::AuditOutcome::Failed
+            },
+            oxideterm_audit::AuditEvidence::Lifecycle,
+            None,
+            None,
+        );
+        if success {
+            recorder.set_live_paused(paused);
             cx.emit(TerminalPaneEvent::RecordingStatusChanged);
             cx.notify();
         }
+        success
     }
 
-    pub fn resume_recording(&mut self, cx: &mut Context<Self>) {
-        if let Some(recorder) = self.recorder.as_mut() {
-            let before = recorder.status().state;
-            recorder.resume();
-            let changed = recorder.status().state != before;
-            let context = self.terminal.lock().audit_context();
-            let audit = oxideterm_audit::AuditOperation::in_request(
-                context.as_ref(),
-                oxideterm_audit::AuditCategory::Automation,
-                "terminal_recording_resume",
-                None,
-            );
-            audit.finish(
-                if changed {
-                    oxideterm_audit::AuditOutcome::Succeeded
-                } else {
-                    oxideterm_audit::AuditOutcome::Unchanged
-                },
-                oxideterm_audit::AuditEvidence::Lifecycle,
-                None,
-                None,
-            );
-            self.sync_terminal_output_events_enabled();
-            cx.emit(TerminalPaneEvent::RecordingStatusChanged);
-            cx.notify();
+    fn take_recorder(&mut self, cx: &mut Context<Self>) -> Option<TerminalRecorder> {
+        let recording = self.recorder.as_ref()?;
+        if recording.status().state == TerminalRecordingState::Recording
+            && self.terminal.lock().set_manual_recording(None).is_err()
+            && !self.terminal_exited
+        {
+            return None;
         }
+        cx.emit(TerminalPaneEvent::RecordingStatusChanged);
+        cx.notify();
+        self.recorder.take()
     }
-
-    pub fn discard_recording(&mut self, cx: &mut Context<Self>) {
-        if self.recorder.take().is_some() {
-            let context = self.terminal.lock().audit_context();
-            oxideterm_audit::AuditOperation::in_request(
-                context.as_ref(),
-                oxideterm_audit::AuditCategory::Automation,
-                "terminal_recording_discard",
-                None,
-            )
-            .finish(
-                oxideterm_audit::AuditOutcome::Succeeded,
-                oxideterm_audit::AuditEvidence::Lifecycle,
-                None,
-                None,
-            );
-            self.sync_terminal_output_events_enabled();
-            cx.emit(TerminalPaneEvent::RecordingStatusChanged);
-            cx.notify();
+    pub fn discard_recording(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.take_recorder(cx).is_none() {
+            return false;
         }
+        let context = self.terminal.lock().audit_context();
+        oxideterm_audit::AuditOperation::in_request(
+            context.as_ref(),
+            oxideterm_audit::AuditCategory::Automation,
+            "terminal_recording_discard",
+            None,
+        )
+        .finish(
+            oxideterm_audit::AuditOutcome::Succeeded,
+            oxideterm_audit::AuditEvidence::Lifecycle,
+            None,
+            None,
+        );
+        true
     }
 
-    pub fn stop_recording(&mut self, cx: &mut Context<Self>) -> Option<String> {
-        let recorder = self.recorder.take()?;
+    pub fn finish_recording(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<oxideterm_terminal_recording::PendingCast> {
+        let recorder = self.take_recorder(cx)?;
         let context = self.terminal.lock().audit_context();
         let audit = oxideterm_audit::AuditOperation::in_request(
             context.as_ref(),
@@ -135,17 +162,90 @@ impl TerminalPane {
             "terminal_recording_stop",
             None,
         );
-        self.sync_terminal_output_events_enabled();
-        cx.emit(TerminalPaneEvent::RecordingStatusChanged);
-        cx.notify();
-        let content = recorder.stop();
+        let pending = recorder.finish();
         audit.finish(
             oxideterm_audit::AuditOutcome::Succeeded,
             oxideterm_audit::AuditEvidence::Lifecycle,
             None,
-            Some(content.len() as u64),
+            None,
         );
-        Some(content)
+        Some(pending)
+    }
+
+    // The MCP adapter still consumes a contiguous artifact. Interactive saves
+    // transfer PendingCast to the background exporter instead.
+    pub fn stop_recording(&mut self, cx: &mut Context<Self>) -> Option<String> {
+        self.finish_recording(cx)?
+            .wait()
+            .and_then(|mut cast| cast.content(usize::MAX))
+            .ok()
+    }
+
+    pub fn use_recorded_grid(&mut self) {
+        self.cast_grid = true;
+        self.pending_pty_resize = None;
+        self.pty_resize_task = None;
+    }
+
+    pub(crate) fn swap_cast_checkpoint(
+        &mut self,
+        cols: usize,
+        rows: usize,
+        restore: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let snapshot = {
+            let mut terminal = self.terminal.lock();
+            terminal.swap_playback_checkpoint(cols, rows, restore);
+            terminal.snapshot()
+        };
+        self.snapshot = self.stamp_snapshot(snapshot);
+        self.set_selection(None);
+        self.mark_terminal_content_changed(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn apply_cast_batch(
+        &mut self,
+        events: &[oxideterm_terminal_recording::AsciicastEvent],
+        cx: &mut Context<Self>,
+    ) -> usize {
+        use oxideterm_terminal_recording::{AsciicastEventKind, parse_cast_resize};
+        let start = Instant::now();
+        let mut bytes = 0;
+        let mut applied = 0;
+        let mut resized = false;
+        let mut terminal = self.terminal.lock();
+        for event in events.iter().take(256) {
+            if applied > 0
+                && (start.elapsed() >= Duration::from_millis(4) || bytes + event.data.len() > 65536)
+            {
+                break;
+            }
+            match event.kind {
+                AsciicastEventKind::Output => terminal.feed_recording_output(event.data.as_bytes()),
+                AsciicastEventKind::Resize => {
+                    if let Some((cols, rows)) = parse_cast_resize(&event.data) {
+                        if terminal.resize_with_cell_size(cols, rows, 0, 0).is_ok() {
+                            resized = true;
+                        }
+                    }
+                }
+                AsciicastEventKind::Input => {}
+            }
+            bytes += event.data.len();
+            applied += 1;
+        }
+        let _ = terminal.take_events();
+        let snapshot = resized.then(|| terminal.snapshot());
+        drop(terminal);
+        if let Some(snapshot) = snapshot {
+            self.snapshot = self.stamp_snapshot(snapshot);
+        }
+        self.snapshot_dirty = true;
+        self.mark_terminal_content_changed(cx);
+        cx.notify();
+        applied
     }
 
     pub fn reset_recording_playback(&mut self, cols: usize, rows: usize, cx: &mut Context<Self>) {

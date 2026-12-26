@@ -210,6 +210,11 @@
       "line_ending_none": "そのまま"
     },
     "recording": {
+      "interrupted": "録画が中断されたか、利用できません",
+      "pending": "アプリを終了するまで録画を保持します。録画メニューから保存できます。",
+      "retry_save": "未保存の録画を保存",
+      "discard_pending": "未保存の録画を破棄",
+      "read_failed": "録画を読み込めません",
       "started": "Terminal recording started",
       "discarded": "Terminal recording discarded",
       "saved": "Terminal recording saved",

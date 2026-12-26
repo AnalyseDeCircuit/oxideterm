@@ -587,6 +587,21 @@ fn ssh_control_boundary_preserves_recording_encoding_resize_and_clear_order() {
     fixture.terminal.set_output_events_enabled(true);
     fixture.barrier();
     fixture.terminal.take_events();
+    let manual = oxideterm_terminal_recording::TerminalRecorder::try_live(
+        80,
+        24,
+        oxideterm_terminal_recording::TerminalRecordingOptions {
+            capture_input: false,
+            title: None,
+            theme: None,
+        },
+    )
+    .unwrap();
+    fixture
+        .terminal
+        .set_manual_recording(Some(manual.feed()))
+        .unwrap();
+    fixture.barrier();
     let before = "before 中文\r\n".repeat(200);
     {
         let shared = fixture.terminal.shared.clone();
@@ -594,6 +609,7 @@ fn ssh_control_boundary_preserves_recording_encoding_resize_and_clear_order() {
         let start = core.handle.as_ref().unwrap().output_rx.published_sequence();
         fixture.send(before.as_bytes());
         wait_until(|| core.handle.as_ref().unwrap().output_rx.published_sequence() > start);
+        fixture.terminal.set_manual_recording(None).unwrap();
         fixture.terminal.set_output_events_enabled(false);
         fixture.terminal.set_encoding(TerminalEncoding::Gbk);
         fixture
@@ -617,6 +633,16 @@ fn ssh_control_boundary_preserves_recording_encoding_resize_and_clear_order() {
         .flatten()
         .collect();
     assert_eq!(recorded, before.as_bytes());
+    let saved =
+        oxideterm_terminal_recording::AsciicastRecording::parse("manual", &manual.stop()).unwrap();
+    assert_eq!(
+        saved
+            .events
+            .iter()
+            .map(|e| e.data.as_str())
+            .collect::<String>(),
+        before
+    );
     fixture.send(b"\xc4\xe3\xba\xc3 after\r\n");
     wait_until(|| fixture.terminal.buffer_text().contains("你好 after"));
     let snapshot = fixture.terminal.snapshot();

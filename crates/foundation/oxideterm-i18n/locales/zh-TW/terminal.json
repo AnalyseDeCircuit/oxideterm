@@ -210,6 +210,11 @@
       "line_ending_none": "原樣"
     },
     "recording": {
+      "interrupted": "錄製中斷或無法使用",
+      "pending": "錄影會保留到結束應用程式前，可從錄製選單重新儲存。",
+      "retry_save": "儲存待處理的錄影",
+      "discard_pending": "捨棄待處理的錄影",
+      "read_failed": "無法讀取錄影",
       "started": "終端錄製已開始",
       "discarded": "終端錄製已丟棄",
       "saved": "終端錄製已儲存",

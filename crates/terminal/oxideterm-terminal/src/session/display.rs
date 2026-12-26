@@ -15,6 +15,7 @@ pub(super) struct SessionDisplay<'a> {
     pub(super) line_endings: Option<(&'a mut LineEndingIngress, SerialLineEnding)>,
     pub(super) prompts: Option<&'a mut crate::privilege_prompt::TerminalPrivilegePromptStream>,
     pub(super) recording: Option<&'a oxideterm_audit::RecordingSink>,
+    pub(super) manual: &'a crate::output::ManualCapture,
     pub(super) capture: crate::OutputCapture,
 }
 
@@ -26,9 +27,10 @@ pub(super) fn display_notice(
     events: &mut Vec<TerminalEvent>,
     bytes: &[u8],
     capture: crate::OutputCapture,
+    manual: &crate::output::ManualCapture,
 ) {
     TerminalEngine::dispatch_notice(&mut term.lock(), bytes, |parser, term, bytes| {
-        if !capture.printable && !capture.raw {
+        if !capture.printable && !capture.raw && !manual.enabled() {
             shell.advance(parser, term, bytes, |event| events.push(event));
             return;
         }
@@ -36,13 +38,18 @@ pub(super) fn display_notice(
             parser,
             term,
             oxideterm_terminal_engine::ShellInput::new(bytes, None, None),
-            capture.raw,
+            capture.raw || manual.enabled(),
             None,
             capture.printable,
             &mut crate::output::Delivery::new(None, &mut |event| events.push(event)),
         );
         if !wire.is_empty() {
-            events.push(TerminalEvent::Output(wire));
+            if capture.raw {
+                manual.output(&wire);
+                events.push(TerminalEvent::Output(wire));
+            } else {
+                manual.output_owned(wire);
+            }
         }
     });
 }
@@ -78,6 +85,7 @@ impl SessionDisplay<'_> {
             cell_width: resize.cell_width,
             cell_height: resize.cell_height,
         };
+        let manual = (!matches!(input, Input::Local(_))).then_some(self.manual);
         let mut local_decoder = None;
         if matches!(input, Input::Local(_)) {
             self.recording = None;
@@ -151,6 +159,7 @@ impl SessionDisplay<'_> {
                     }
                     let input = oxideterm_terminal_engine::ShellInput::new(&decoded, valid, proof);
                     let capture = self.capture.raw
+                        || manual.is_some_and(|m| m.enabled())
                         || self
                             .recording
                             .is_some_and(oxideterm_audit::RecordingSink::is_enabled);
@@ -166,7 +175,12 @@ impl SessionDisplay<'_> {
                     if !output.is_empty() {
                         record(&output);
                         if self.capture.raw {
+                            if let Some(m) = manual {
+                                m.output(&output);
+                            }
                             delivery.emit(TerminalEvent::Output(output));
+                        } else if let Some(m) = manual {
+                            self.shell.recycle_capture(m.output_owned(output));
                         }
                     }
                 }

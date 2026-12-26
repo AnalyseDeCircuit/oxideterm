@@ -35,6 +35,7 @@ pub struct MoshTerminalSession {
     palette: TerminalPalette,
     output_queue: VecDeque<crate::backpressure::ByteBoundedItem<MoshTerminalWorkerEvent>>,
     output_processor: Option<TerminalOutputProcessor>,
+    manual: crate::output::ManualCapture,
     output_capture: crate::OutputCapture,
     trigger_stream: Option<oxideterm_terminal_triggers::TerminalTriggerStream>,
     shell_integration: TerminalShellIntegration,
@@ -166,6 +167,7 @@ impl MoshTerminalSession {
             palette: TerminalPalette::default(),
             output_queue: VecDeque::new(),
             output_processor: None,
+            manual: Default::default(),
             output_capture: crate::OutputCapture::default(),
             trigger_stream: None,
             shell_integration: TerminalShellIntegration::default(),
@@ -342,6 +344,7 @@ impl MoshTerminalSession {
                         &mut self.pending_events,
                         format!("\r\nMosh connection failed: {error}\r\n").as_bytes(),
                         crate::OutputCapture::default(),
+                        &Default::default(),
                     );
                     self.pending_events.push(TerminalEvent::ChildExited(None));
                     report.mark_changed();
@@ -381,6 +384,7 @@ impl MoshTerminalSession {
         if columns < 2 || rows < 2 {
             return;
         }
+        self.manual.resize(columns.into(), rows.into());
         self.resize.cols = usize::from(columns);
         self.resize.rows = usize::from(rows);
         self.term.lock().resize(TerminalSize {
@@ -418,6 +422,7 @@ impl MoshTerminalSession {
             line_endings: None,
             prompts: None,
             recording: self.recording_sink.as_ref(),
+            manual: &self.manual,
             capture: self.output_capture,
         }
         .dispatch(
@@ -706,6 +711,14 @@ impl TerminalSessionBackend for MoshTerminalSession {
         self.output_processor = processor;
     }
 
+    fn set_manual_recording(
+        &mut self,
+        feed: Option<oxideterm_terminal_recording::RecordingFeed>,
+    ) -> Result<()> {
+        self.manual.set(feed, self.resize.cols, self.resize.rows);
+        Ok(())
+    }
+
     fn set_output_capture(&mut self, capture: crate::OutputCapture) {
         self.output_capture = capture;
     }
@@ -740,6 +753,7 @@ impl TerminalSessionBackend for MoshTerminalSession {
     fn resize_with_cell_size(&mut self, resize: TerminalResize) -> Result<()> {
         self.reconcile_prediction();
         let grid_changed = self.resize.cols != resize.cols || self.resize.rows != resize.rows;
+        self.manual.resize(resize.cols, resize.rows);
         self.resize = resize;
         let replies = {
             let mut term = self.term.lock();

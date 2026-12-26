@@ -110,6 +110,9 @@ impl WorkspaceApp {
     ) -> AnyElement {
         let theme = self.tokens.ui;
         let is_paused = status.state == TerminalRecordingState::Paused;
+        let interrupted = self
+            .active_pane(cx)
+            .is_some_and(|pane| pane.read(cx).recording_interrupted());
         // Clear the top-right terminal search bar when both are open at once.
         let top_offset = if self.search_visible(cx) { 64.0 } else { 12.0 };
         div()
@@ -145,7 +148,9 @@ impl WorkspaceApp {
                             rgb(theme.error)
                         },
                     ))
-                    .child(if is_paused {
+                    .child(if interrupted {
+                        self.i18n.t("terminal.recording.interrupted")
+                    } else if is_paused {
                         self.i18n.t("terminal.recording.paused")
                     } else {
                         self.i18n.t("terminal.recording.recording")
@@ -255,7 +260,11 @@ impl WorkspaceApp {
                                                 .truncate()
                                                 .text_size(px(14.0))
                                                 .text_color(rgb(theme.text))
-                                                .child(player.file_name),
+                                                .child(if player.read_failed {
+                                                    self.i18n.t("terminal.recording.read_failed")
+                                                } else {
+                                                    player.file_name
+                                                }),
                                         )
                                         .child(
                                             div()
@@ -472,10 +481,9 @@ impl WorkspaceApp {
                                     })
                                     .when(!search_results_empty, |panel| {
                                         panel.child(div().flex().flex_col().gap(px(2.0)).children(
-                                            search_results.into_iter().map(|result| {
+                                            search_results.iter().map(|result| {
                                                 let at = result.at;
-                                                let seek_ratio = at / duration.max(1.0);
-                                                let snippet = result.snippet;
+                                                let snippet = result.snippet.clone();
                                                 div()
                                                     .h(px(22.0))
                                                     .flex()
@@ -491,8 +499,11 @@ impl WorkspaceApp {
                                                         MouseButton::Left,
                                                         cx.listener(
                                                             move |this, _event, _window, cx| {
-                                                                this.seek_terminal_cast(
-                                                                    seek_ratio, cx,
+                                                                this.terminal.update(
+                                                                    cx,
+                                                                    |owner, cx| {
+                                                                        owner.seek_cast_time(at, cx)
+                                                                    },
                                                                 );
                                                                 cx.stop_propagation();
                                                             },

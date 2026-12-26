@@ -876,6 +876,14 @@ impl WorkspaceApp {
             .tab_host
             .read(cx)
             .terminal_session_id_for_pane(*pane_id);
+        if let Some(pane) = self.tab_host.read(cx).panes().get(pane_id).cloned()
+            && pane.read(cx).recording_status().state
+                != oxideterm_terminal_recording::TerminalRecordingState::Idle
+        {
+            use oxideterm_gpui_terminal_tools::capture::SessionCaptureHost;
+            let label = session_id.map_or_else(|| pane_id.0.to_string(), |id| id.0.to_string());
+            self.stop_capture(pane, label, cx);
+        }
         self.release_shell_ide_for_pane(*pane_id, cx);
         self.clear_workspace_tooltip(&format!("terminal-timestamp-{}", pane_id.0), cx);
         // Drop the BLE GATT registry entry with the pane. Notification pumps

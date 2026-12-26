@@ -32,15 +32,21 @@ impl LiveSessions<'_> {
         let stopped_content = match action {
             RecordingPaneAction::Status => None,
             RecordingPaneAction::Start(title) => {
-                pane.update(cx, |pane, cx| pane.start_recording(title, cx));
+                if !pane.update(cx, |pane, cx| pane.start_recording(title, cx)) {
+                    return Err("Terminal recording control unavailable".to_owned());
+                }
                 None
             }
             RecordingPaneAction::Pause => {
-                pane.update(cx, |pane, cx| pane.pause_recording(cx));
+                if !pane.update(cx, |pane, cx| pane.pause_recording(cx)) {
+                    return Err("Terminal recording control unavailable".to_owned());
+                }
                 None
             }
             RecordingPaneAction::Resume => {
-                pane.update(cx, |pane, cx| pane.resume_recording(cx));
+                if !pane.update(cx, |pane, cx| pane.resume_recording(cx)) {
+                    return Err("Terminal recording control unavailable".to_owned());
+                }
                 None
             }
             RecordingPaneAction::Stop => pane

@@ -24,6 +24,7 @@ pub(super) struct SshParser {
     output_decoder: TerminalOutputDecoder,
     output_processor: Option<TerminalOutputProcessor>,
     shell_channel: Option<crate::shell_channel::ShellChannelSink>,
+    manual: crate::output::ManualCapture,
     output_capture: crate::OutputCapture,
     recording_sink: Option<oxideterm_audit::RecordingSink>,
     recording_pending: Option<Arc<std::sync::Mutex<crate::recording_output::RecordingOutput>>>,
@@ -132,6 +133,7 @@ impl SshParser {
                 output_decoder: TerminalOutputDecoder::new(encoding),
                 output_processor: None,
                 shell_channel: None,
+                manual: Default::default(),
                 output_capture: crate::OutputCapture::default(),
                 recording_sink: None,
                 recording_pending: None,
@@ -419,7 +421,9 @@ impl SshParser {
             .tmux_controller
             .take()
             .expect("SSH tmux controller must remain owned by its terminal session");
-        let record_output = self.output_capture.raw
+        let manual = self.manual.clone();
+        let record_output = manual.enabled()
+            || self.output_capture.raw
             || self
                 .recording_sink
                 .as_ref()
@@ -440,6 +444,7 @@ impl SshParser {
                     if let Some(pending) = &recording_pending {
                         pending.lock().expect("SSH recording output").output(bytes);
                     }
+                    manual.output(bytes);
                     if !output_events_enabled {
                         return;
                     }
@@ -510,7 +515,8 @@ impl SshParser {
                 .sync_deadline()
                 .is_some_and(|at| eof || at <= Instant::now())
         {
-            let record = self.output_capture.raw
+            let record = self.manual.enabled()
+                || self.output_capture.raw
                 || self
                     .recording_sink
                     .as_ref()
@@ -526,6 +532,7 @@ impl SshParser {
                         if let Some(pending) = &self.recording_pending {
                             pending.lock().expect("SSH recording output").output(bytes);
                         }
+                        self.manual.output(bytes);
                         if !self.output_capture.raw {
                             return;
                         }
@@ -557,6 +564,7 @@ impl SshParser {
             line_endings: None,
             prompts: Some(&mut self.privilege_prompt),
             recording: self.recording_sink.as_ref(),
+            manual: &self.manual,
             capture: self.output_capture,
         }
         .dispatch_with_login(
@@ -738,6 +746,7 @@ impl SshParser {
             &mut self.pending_events,
             bytes,
             self.output_capture,
+            &self.manual,
         );
     }
 
@@ -1118,6 +1127,14 @@ impl SshParser {
         self.encoding_detector.set_encoding(self.encoding);
     }
 
+    pub(super) fn set_manual_recording(
+        &mut self,
+        feed: Option<oxideterm_terminal_recording::RecordingFeed>,
+    ) -> Result<()> {
+        self.manual.set(feed, self.resize.cols, self.resize.rows);
+        Ok(())
+    }
+
     pub(super) fn set_output_capture(&mut self, capture: crate::OutputCapture) {
         self.output_capture = capture;
     }
@@ -1291,6 +1308,7 @@ impl SshParser {
 
     pub(super) fn resize_with_cell_size(&mut self, resize: TerminalResize) -> Result<()> {
         let grid_changed = self.resize.cols != resize.cols || self.resize.rows != resize.rows;
+        self.manual.resize(resize.cols, resize.rows);
         self.resize = resize;
         let size = TerminalSize {
             cols: resize.cols,

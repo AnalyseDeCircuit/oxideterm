@@ -210,6 +210,11 @@
       "line_ending_none": "Sin cambios"
     },
     "recording": {
+      "interrupted": "Grabación interrumpida o no disponible",
+      "pending": "La grabación se conservará hasta que salgas. Guárdala desde el menú de grabación.",
+      "retry_save": "Guardar grabación pendiente",
+      "discard_pending": "Descartar grabación pendiente",
+      "read_failed": "No se pudo leer la grabación",
       "started": "Terminal recording started",
       "discarded": "Terminal recording discarded",
       "saved": "Terminal recording saved",

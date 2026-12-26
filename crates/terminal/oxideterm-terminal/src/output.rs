@@ -40,6 +40,48 @@ pub struct OutputCapture {
     pub magic: bool,
 }
 
+// This tap is owned by the parser. Only callbacks inside a single dispatch
+// share it; it never enters the foreground event queue.
+#[derive(Default, Clone)]
+pub(crate) struct ManualCapture(
+    Option<std::sync::Arc<std::sync::Mutex<oxideterm_terminal_recording::RecordingFeed>>>,
+);
+
+impl ManualCapture {
+    pub(crate) fn set(
+        &mut self,
+        next: Option<oxideterm_terminal_recording::RecordingFeed>,
+        cols: usize,
+        rows: usize,
+    ) {
+        self.0.take();
+        let mut active = None;
+        oxideterm_terminal_recording::RecordingFeed::install(&mut active, next, cols, rows);
+        self.0 = active.map(|feed| std::sync::Arc::new(std::sync::Mutex::new(feed)));
+    }
+    pub(crate) fn enabled(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|feed| feed.lock().unwrap().enabled())
+    }
+    pub(crate) fn resize(&self, cols: usize, rows: usize) {
+        if let Some(feed) = &self.0 {
+            feed.lock().unwrap().resize(cols, rows);
+        }
+    }
+    pub(crate) fn output(&self, bytes: &[u8]) {
+        if let Some(feed) = &self.0 {
+            feed.lock().unwrap().output(bytes);
+        }
+    }
+    pub(crate) fn output_owned(&self, bytes: Vec<u8>) -> Vec<u8> {
+        if let Some(feed) = &self.0 {
+            return feed.lock().unwrap().output_owned(bytes);
+        }
+        Vec::new()
+    }
+}
+
 // Only adjacent trims commute. Never move one past a created mark,
 // a prompt or any other event with a position in terminal history.
 pub(crate) fn merge_trim(last: Option<&mut TerminalEvent>, next: &TerminalEvent) -> bool {

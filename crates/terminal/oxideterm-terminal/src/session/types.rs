@@ -305,6 +305,15 @@ pub trait TerminalSessionBackend: Send {
     fn set_output_events_enabled(&mut self, enabled: bool) {
         self.set_output_capture(enabled.into());
     }
+    fn set_manual_recording(
+        &mut self,
+        feed: Option<oxideterm_terminal_recording::RecordingFeed>,
+    ) -> Result<()> {
+        if feed.is_some() {
+            anyhow::bail!("Terminal does not support recording");
+        }
+        Ok(())
+    }
     fn set_output_capture(&mut self, _capture: crate::OutputCapture) {}
     fn set_trigger_rules(
         &mut self,
@@ -362,6 +371,7 @@ pub trait TerminalSessionBackend: Send {
         false
     }
     fn reset_recording_playback(&mut self, _cols: usize, _rows: usize) {}
+    fn swap_playback_checkpoint(&mut self, _cols: usize, _rows: usize, _restore: bool) {}
     fn feed_trzsz_terminal_output(&mut self, _bytes: &[u8]) {}
     fn interrupt_trzsz_transfer(&mut self) {}
     fn finish_trzsz_transfer(&mut self) {}

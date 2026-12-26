@@ -210,6 +210,11 @@
       "line_ending_none": "원본"
     },
     "recording": {
+      "interrupted": "녹화가 중단되었거나 사용할 수 없습니다",
+      "pending": "앱을 종료할 때까지 녹화가 유지됩니다. 녹화 메뉴에서 저장하세요.",
+      "retry_save": "보류 중인 녹화 저장",
+      "discard_pending": "보류 중인 녹화 삭제",
+      "read_failed": "녹화를 읽을 수 없습니다",
       "started": "Terminal recording started",
       "discarded": "Terminal recording discarded",
       "saved": "Terminal recording saved",

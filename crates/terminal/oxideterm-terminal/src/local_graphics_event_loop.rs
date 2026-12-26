@@ -74,6 +74,7 @@ pub(crate) enum LocalGraphicsMsg {
     SetEncoding(TerminalEncoding),
     SetPalette(TerminalPalette),
     SetOutputProcessor(Option<TerminalOutputProcessor>),
+    ManualRecording(Option<oxideterm_terminal_recording::RecordingFeed>),
     SetOutputCapture(crate::OutputCapture),
     SetTriggerRules(Option<Arc<oxideterm_terminal_triggers::CompiledTriggerSet>>),
     StartModemTransfer {
@@ -260,7 +261,8 @@ where
             let output_events_enabled = state.output_capture.raw;
             let recording_sink = state.recording_sink.as_ref();
             let recording_pending = state.recording_pending.clone();
-            let record_output = output_events_enabled
+            let record_output = state.manual.enabled()
+                || output_events_enabled
                 || recording_sink.is_some_and(oxideterm_audit::RecordingSink::is_enabled);
             let shell_integration = &mut state.shell_integration;
             state.engine.dispatch(
@@ -305,7 +307,11 @@ where
                                 pending.borrow_mut().output(&recordable);
                             }
                             if output_events_enabled {
+                                state.manual.output(&recordable);
                                 delivery.emit(TerminalEvent::Output(recordable));
+                            } else {
+                                shell_integration
+                                    .recycle_capture(state.manual.output_owned(recordable));
                             }
                         }
                         priority_writes.extend(protocol.drain(terminal, size));
@@ -428,7 +434,9 @@ where
             .tmux_controller
             .take()
             .expect("local tmux controller must remain owned by the reader state");
-        let record_output = state.output_capture.raw
+        let manual = state.manual.clone();
+        let record_output = manual.enabled()
+            || state.output_capture.raw
             || state
                 .recording_sink
                 .as_ref()
@@ -452,6 +460,7 @@ where
                     if let Some(pending) = &recording_pending {
                         pending.borrow_mut().output(bytes);
                     }
+                    manual.output(bytes);
                     if !output_events_enabled {
                         return;
                     }
@@ -532,7 +541,8 @@ where
                 .sync_deadline()
                 .is_some_and(|at| eof || at <= Instant::now())
         {
-            let record = state.output_capture.raw
+            let record = state.manual.enabled()
+                || state.output_capture.raw
                 || state
                     .recording_sink
                     .as_ref()
@@ -548,6 +558,7 @@ where
                         if let Some(pending) = &state.recording_pending {
                             pending.borrow_mut().output(bytes);
                         }
+                        state.manual.output(bytes);
                         if !state.output_capture.raw {
                             return;
                         }
@@ -705,6 +716,7 @@ where
                         let _ = self.graphics_tx.send(changes);
                     }
                     if grid_changed {
+                        state.manual.resize(self.size.cols, self.size.rows);
                         if let Some(pending) = &state.recording_pending {
                             pending
                                 .borrow_mut()
@@ -731,6 +743,9 @@ where
                     state.output_processor = processor;
                     state.utf8_guard = Utf8ResidualGuard::default();
                     state.privilege_prompt = TerminalPrivilegePromptStream::default();
+                }
+                LocalGraphicsMsg::ManualRecording(feed) => {
+                    state.manual.set(feed, self.size.cols, self.size.rows);
                 }
                 LocalGraphicsMsg::SetOutputCapture(capture) => {
                     state.output_capture = capture;
@@ -1527,6 +1542,7 @@ struct LocalGraphicsState {
     utf8_guard: Utf8ResidualGuard,
     magic_scan: MagicScanWindow,
     output_processor: Option<TerminalOutputProcessor>,
+    manual: crate::output::ManualCapture,
     output_capture: crate::OutputCapture,
     recording_sink: Option<oxideterm_audit::RecordingSink>,
     recording_pending: Option<Rc<RefCell<RecordingOutput>>>,
@@ -1564,6 +1580,7 @@ impl LocalGraphicsState {
             utf8_guard: Utf8ResidualGuard::default(),
             magic_scan: MagicScanWindow::default(),
             output_processor: None,
+            manual: Default::default(),
             output_capture: crate::OutputCapture::default(),
             recording_sink,
             recording_pending,

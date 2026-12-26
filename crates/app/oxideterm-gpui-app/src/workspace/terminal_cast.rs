@@ -1,61 +1,51 @@
 use super::*;
 use oxideterm_editor_core::utf16::replace_utf16;
+use oxideterm_gpui_terminal::{CastStep, CastStream};
 use oxideterm_terminal_recording::{
-    AsciicastEvent, AsciicastEventKind, AsciicastRecording, TerminalRecordingPlayback,
-    TerminalRecordingSearchResult, parse_cast_resize,
+    AsciicastRecording, IndexedCast, TerminalRecordingPlayback, TerminalRecordingSearchResult,
+};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
 };
 
 mod render;
 
-#[derive(Debug)]
 pub(in crate::workspace) struct TerminalCastPlayerState {
     playback: TerminalRecordingPlayback,
     pane: Option<gpui::Entity<TerminalPane>>,
+    stream: CastStream,
     search_visible: bool,
     pub(super) search_focused: bool,
     pub(super) search_query: String,
+    results: Arc<[TerminalRecordingSearchResult]>,
+    search_generation: Arc<AtomicU64>,
+    search_task: Option<gpui::Task<()>>,
+    read_failed: bool,
 }
-
 impl TerminalCastPlayerState {
-    fn parse(file_name: String, content: &str) -> Result<Self, String> {
-        Ok(Self {
-            playback: TerminalRecordingPlayback::new(AsciicastRecording::parse(
-                file_name, content,
-            )?),
+    fn new((recording, source): (AsciicastRecording, Arc<IndexedCast>)) -> Self {
+        Self {
+            stream: CastStream::new(source, recording.width, recording.height),
+            playback: TerminalRecordingPlayback::new(recording),
             pane: None,
             search_visible: false,
             search_focused: false,
             search_query: String::new(),
-        })
+            results: Arc::default(),
+            search_generation: Default::default(),
+            search_task: None,
+            read_failed: false,
+        }
     }
-
     fn with_pane(mut self, pane: gpui::Entity<TerminalPane>) -> Self {
         self.pane = Some(pane);
         self
     }
-
-    fn toggle_playing(&mut self) {
-        self.playback.toggle_playing();
-    }
-
-    fn set_speed(&mut self, speed: f64) {
-        self.playback.set_speed(speed);
-    }
-
-    fn advance_to_now(&mut self) {
-        self.playback.advance_to_now();
-    }
-
-    fn seek(&mut self, ratio: f64) {
-        self.playback.seek_ratio(ratio);
-    }
-
-    fn reset_replay(&mut self) {
-        self.playback.reset_replay();
-    }
-
-    fn take_due_events(&mut self) -> &[AsciicastEvent] {
-        self.playback.take_due_slice()
+}
+impl Drop for TerminalCastPlayerState {
+    fn drop(&mut self) {
+        self.search_generation.fetch_add(1, Ordering::Release);
     }
 }
 
@@ -71,25 +61,8 @@ pub(in crate::workspace) struct TerminalCastRenderSnapshot {
     search_visible: bool,
     search_focused: bool,
     search_query: String,
-    search_results: Vec<TerminalRecordingSearchResult>,
-}
-
-fn apply_terminal_cast_events(
-    pane: &mut TerminalPane,
-    events: &[AsciicastEvent],
-    cx: &mut gpui::Context<TerminalPane>,
-) {
-    for event in events {
-        match event.kind {
-            AsciicastEventKind::Output => pane.feed_recording_output(event.data.as_bytes(), cx),
-            AsciicastEventKind::Resize => {
-                if let Some((cols, rows)) = parse_cast_resize(&event.data) {
-                    pane.resize_recording_playback(cols, rows, cx);
-                }
-            }
-            AsciicastEventKind::Input => {}
-        }
-    }
+    search_results: Arc<[TerminalRecordingSearchResult]>,
+    read_failed: bool,
 }
 
 impl WorkspaceTerminalEntity {
@@ -108,7 +81,8 @@ impl WorkspaceTerminalEntity {
             search_visible: player.search_visible,
             search_focused: player.search_focused,
             search_query: player.search_query.clone(),
-            search_results: player.playback.search(&player.search_query),
+            search_results: player.results.clone(),
+            read_failed: player.read_failed,
         })
     }
 
@@ -135,10 +109,13 @@ impl WorkspaceTerminalEntity {
         self.cast_tick_task = None;
         self.cast_seek_dragging = false;
         self.cast_player = Some(player);
-        self.rebuild_cast_playback(cx);
+        self.schedule_cast_tick(cx);
+        cx.notify();
     }
 
     pub(in crate::workspace) fn close_cast_player(&mut self) -> bool {
+        self.cast_load_generation.fetch_add(1, Ordering::Release);
+        self.cast_load = None;
         let was_open = self.cast_player.take().is_some();
         if was_open {
             self.cast_tick_generation = self.cast_tick_generation.saturating_add(1);
@@ -152,7 +129,7 @@ impl WorkspaceTerminalEntity {
 
     pub(in crate::workspace) fn toggle_cast_playback(&mut self, cx: &mut Context<Self>) {
         let should_schedule = self.cast_player.as_mut().is_some_and(|player| {
-            player.toggle_playing();
+            player.playback.toggle_playing();
             player.playback.playing()
         });
         if should_schedule {
@@ -163,7 +140,7 @@ impl WorkspaceTerminalEntity {
 
     pub(in crate::workspace) fn set_cast_speed(&mut self, speed: f64, cx: &mut Context<Self>) {
         if let Some(player) = self.cast_player.as_mut() {
-            player.set_speed(speed);
+            player.playback.set_speed(speed);
             cx.notify();
         }
     }
@@ -172,15 +149,16 @@ impl WorkspaceTerminalEntity {
         let Some(player) = self.cast_player.as_mut() else {
             return;
         };
-        let target_position =
-            (player.playback.recording().duration * ratio.clamp(0.0, 1.0)).max(0.0);
-        if (player.playback.position() - target_position).abs() <= f64::EPSILON {
-            // Seekbar drags can repeat inside one playback timestamp. Rebuilding
-            // the terminal replay is expensive, so skip unchanged seeks.
+        let target = player.playback.recording().duration * ratio.clamp(0., 1.);
+        self.seek_cast_time(target, cx);
+    }
+
+    fn seek_cast_time(&mut self, target: f64, cx: &mut Context<Self>) {
+        let Some(player) = self.cast_player.as_mut() else {
             return;
-        }
-        player.seek(ratio);
-        self.rebuild_cast_playback(cx);
+        };
+        player.playback.seek_time(target);
+        self.schedule_cast_tick(cx);
         cx.notify();
     }
 
@@ -189,12 +167,9 @@ impl WorkspaceTerminalEntity {
         seconds: f64,
         cx: &mut Context<Self>,
     ) {
-        let Some(player) = self.cast_player.as_ref() else {
-            return;
-        };
-        let duration = player.playback.recording().duration.max(1.0);
-        let target = (player.playback.position() + seconds) / duration;
-        self.seek_cast(target, cx);
+        if let Some(player) = &self.cast_player {
+            self.seek_cast_time(player.playback.position() + seconds, cx);
+        }
     }
 
     pub(in crate::workspace) fn toggle_cast_search(&mut self, cx: &mut Context<Self>) -> bool {
@@ -291,16 +266,8 @@ impl WorkspaceTerminalEntity {
             self.cast_tick_generation = self.cast_tick_generation.wrapping_add(1);
             self.cast_tick_scheduled = false;
             self.cast_tick_task = None;
-        } else if let Some(player) = self.cast_player.as_mut()
-            && player.playback.playing()
-        {
-            // Preserve the playback clock; a hidden window doesn't pause the recording.
-            player.advance_to_now();
-            let playing = player.playback.playing();
-            self.feed_due_cast_events(cx);
-            if playing {
-                self.schedule_cast_tick(cx);
-            }
+        } else if self.cast_player.is_some() {
+            self.schedule_cast_tick(cx);
             cx.notify();
         }
     }
@@ -311,91 +278,112 @@ impl WorkspaceTerminalEntity {
         }
         self.cast_tick_scheduled = true;
         let generation = self.cast_tick_generation;
-        // Retain the task on the entity so teardown cancels a pending timer
-        // before another GPUI test or workspace can install its scheduler.
         self.cast_tick_task = Some(cx.spawn(async move |terminal, cx| {
+            let mut delay = Duration::from_millis(1);
+            let mut page = None;
             loop {
-                Timer::after(Duration::from_millis(33)).await;
-                let should_continue = terminal
-                    .update(cx, |terminal, cx| {
-                        if terminal.cast_tick_generation != generation {
-                            return false;
+                Timer::after(delay).await;
+                let next = terminal
+                    .update(cx, |owner, cx| {
+                        if owner.cast_tick_generation != generation {
+                            return None;
                         }
-                        let should_continue = terminal.cast_player.as_mut().is_some_and(|player| {
-                            player.advance_to_now();
-                            player.playback.playing()
-                        });
-                        terminal.feed_due_cast_events(cx);
-                        if !should_continue {
-                            terminal.cast_tick_scheduled = false;
+                        let player = owner.cast_player.as_mut()?;
+                        if let Some((index, data)) = page.take() {
+                            match data {
+                                Ok(events) => player.stream.supply(index, events),
+                                Err(_) => {
+                                    player.read_failed = true;
+                                }
+                            }
                         }
+                        if player.read_failed {
+                            if player.playback.playing() {
+                                player.playback.toggle_playing();
+                            }
+                            owner.cast_tick_scheduled = false;
+                            cx.notify();
+                            return None;
+                        }
+                        // Coalesce drag targets before moving the emulator.
+                        if owner.cast_seek_dragging {
+                            return Some((None, 16));
+                        }
+                        player.playback.advance_to_now();
+                        let at = player.playback.position();
+                        let end = at >= player.playback.recording().duration;
+                        let step = if let Some(pane) = &player.pane {
+                            pane.update(cx, |pane, cx| player.stream.drive(pane, at, end, cx))
+                        } else {
+                            CastStep::Idle
+                        };
                         cx.notify();
-                        should_continue
+                        match step {
+                            CastStep::Read(index) => {
+                                Some((Some((index, player.stream.source.clone())), 1))
+                            }
+                            CastStep::More => Some((None, 2)),
+                            CastStep::Idle if player.playback.playing() => Some((None, 33)),
+                            CastStep::Idle => {
+                                owner.cast_tick_scheduled = false;
+                                None
+                            }
+                        }
                     })
-                    .unwrap_or(false);
-                if !should_continue {
+                    .ok()
+                    .flatten();
+                let Some((load, ms)) = next else {
                     break;
+                };
+                delay = Duration::from_millis(ms);
+                if let Some((index, source)) = load {
+                    page = Some((
+                        index,
+                        cx.background_executor()
+                            .spawn(async move { source.page(index) })
+                            .await,
+                    ));
                 }
             }
         }));
     }
 
-    fn rebuild_cast_playback(&mut self, cx: &mut Context<Self>) {
+    fn update_cast_search(&mut self, cx: &mut Context<Self>) {
         let Some(player) = self.cast_player.as_mut() else {
             return;
         };
-        let Some(pane) = player.pane.clone() else {
-            return;
-        };
-        player.reset_replay();
-        let width = player.playback.recording().width;
-        let height = player.playback.recording().height;
-        let query = (!player.search_query.is_empty()).then(|| player.search_query.clone());
-        let at_end = player.playback.position() >= player.playback.recording().duration;
-        let events = player.take_due_events();
-        let _ = pane.update(cx, |pane, cx| {
-            pane.reset_recording_playback(width, height, cx);
-            apply_terminal_cast_events(pane, events, cx);
-            if at_end {
-                pane.finish_recording_output(cx);
-            }
-            pane.set_search_query(query, Some(0), cx);
-        });
-    }
-
-    fn feed_due_cast_events(&mut self, cx: &mut Context<Self>) {
-        let Some(player) = self.cast_player.as_mut() else {
-            return;
-        };
-        let Some(pane) = player.pane.clone() else {
-            return;
-        };
-        let query = (!player.search_query.is_empty()).then(|| player.search_query.clone());
-        let at_end = player.playback.position() >= player.playback.recording().duration;
-        let events = player.take_due_events();
-        if events.is_empty() && !at_end {
+        let token = player.search_generation.clone();
+        let generation = token.fetch_add(1, Ordering::AcqRel) + 1;
+        player.search_task = None;
+        player.results = Arc::default();
+        let query = player.search_query.clone();
+        if let Some(pane) = &player.pane {
+            pane.update(cx, |pane, cx| {
+                pane.set_search_query((!query.is_empty()).then(|| query.clone()), Some(0), cx);
+            });
+        }
+        cx.notify();
+        if query.trim().is_empty() {
             return;
         }
-        let _ = pane.update(cx, |pane, cx| {
-            apply_terminal_cast_events(pane, events, cx);
-            if at_end {
-                pane.finish_recording_output(cx);
-            }
-            pane.set_search_query(query, Some(0), cx);
+        let source = player.stream.source.clone();
+        let worker = cx.background_executor().spawn(async move {
+            source.search(&query, || token.load(Ordering::Acquire) != generation)
         });
-    }
-
-    fn update_cast_search(&mut self, cx: &mut Context<Self>) {
-        let Some(player) = self.cast_player.as_ref() else {
-            return;
-        };
-        let Some(pane) = player.pane.clone() else {
-            return;
-        };
-        let query = (!player.search_query.is_empty()).then(|| player.search_query.clone());
-        let _ = pane.update(cx, |pane, cx| {
-            pane.set_search_query(query, Some(0), cx);
-        });
+        player.search_task = Some(cx.spawn(async move |terminal, cx| {
+            let results = worker.await;
+            let _ = terminal.update(cx, |owner, cx| {
+                if let Some(player) = owner.cast_player.as_mut()
+                    && player.search_generation.load(Ordering::Acquire) == generation
+                {
+                    match results {
+                        Ok(hits) => player.results = hits.into(),
+                        Err(_) => player.read_failed = true,
+                    }
+                    cx.notify();
+                }
+            });
+        }));
     }
 }
 
@@ -410,21 +398,29 @@ impl WorkspaceApp {
             )),
         });
         let window_handle = window.window_handle();
-        cx.spawn(async move |weak, cx| {
+        let token = self.terminal.read(cx).cast_load_generation.clone();
+        let generation = token.fetch_add(1, Ordering::AcqRel) + 1;
+        let task = cx.spawn(async move |weak, cx| {
             let Ok(Ok(Some(paths))) = receiver.await else {
                 return;
             };
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            let file_name = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("recording.cast")
-                .to_string();
-            let result = fs::read_to_string(&path)
-                .map_err(|error| error.to_string())
-                .and_then(|content| TerminalCastPlayerState::parse(file_name, &content));
+            let cancel = token.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    IndexedCast::open(&path, || {
+                        cancel.load(Ordering::Acquire) != generation
+                            || Arc::strong_count(&cancel) == 1
+                    })
+                })
+                .await
+                .map(TerminalCastPlayerState::new);
+            if token.load(Ordering::Acquire) != generation {
+                return;
+            }
             let _ = cx.update_window(window_handle, |_, window, cx| {
                 let _ = weak.update(cx, |this, cx| {
                     match result {
@@ -447,8 +443,9 @@ impl WorkspaceApp {
                     cx.notify();
                 });
             });
-        })
-        .detach();
+        });
+        self.terminal
+            .update(cx, |owner, _| owner.cast_load = Some(task));
     }
 
     fn open_terminal_cast_player(
@@ -462,8 +459,11 @@ impl WorkspaceApp {
         let cols = player.playback.recording().width;
         let rows = player.playback.recording().height;
         let pane = cx.new(|cx| {
-            TerminalPane::new_recording_playback(cols, rows, preferences, window, cx)
-                .expect("recording playback terminal should not spawn a PTY")
+            let mut pane =
+                TerminalPane::new_recording_playback(cols, rows, preferences, window, cx)
+                    .expect("recording playback terminal should not spawn a PTY");
+            pane.use_recorded_grid();
+            pane
         });
         self.terminal.update(cx, |terminal, cx| {
             terminal.open_cast_player(player.with_pane(pane), cx);
@@ -546,8 +546,10 @@ mod tests {
             "{\"version\":2,\"width\":80,\"height\":24,\"duration\":2.0}\n",
             "[0.5,\"o\",\"hello world\"]\n"
         );
-        TerminalCastPlayerState::parse("demo.cast".to_string(), cast)
-            .expect("parse terminal recording")
+        TerminalCastPlayerState::new(
+            IndexedCast::read("demo.cast".to_owned(), std::io::Cursor::new(cast), || false)
+                .unwrap(),
+        )
     }
 
     #[gpui::test]
@@ -557,6 +559,9 @@ mod tests {
             terminal.open_cast_player(sample_cast_player(), cx);
             terminal.toggle_cast_search(cx);
             assert!(terminal.replace_cast_search(None, "world", cx));
+        });
+        cx.run_until_parked();
+        terminal.update(cx, |terminal, cx| {
             terminal.begin_cast_seek_drag();
             terminal.toggle_cast_playback(cx);
         });
@@ -569,7 +574,14 @@ mod tests {
             assert!(snapshot.search_visible);
             assert!(snapshot.search_focused);
             assert_eq!(snapshot.search_query, "world");
-            assert_eq!(snapshot.search_results.len(), 1);
+            assert_eq!(
+                snapshot
+                    .search_results
+                    .iter()
+                    .map(|hit| hit.snippet.as_str())
+                    .collect::<Vec<_>>(),
+                ["hello world"]
+            );
             assert!(terminal.cast_seek_dragging);
             assert!(terminal.cast_tick_scheduled);
             assert!(terminal.cast_tick_task.is_some());

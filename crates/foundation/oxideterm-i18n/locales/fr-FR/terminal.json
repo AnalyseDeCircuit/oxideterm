@@ -210,6 +210,11 @@
       "line_ending_none": "Brut"
     },
     "recording": {
+      "interrupted": "Enregistrement interrompu ou indisponible",
+      "pending": "L’enregistrement reste disponible jusqu’à la fermeture de l’application. Sauvegardez-le depuis le menu d’enregistrement.",
+      "retry_save": "Sauvegarder l’enregistrement en attente",
+      "discard_pending": "Supprimer l’enregistrement en attente",
+      "read_failed": "Lecture de l’enregistrement impossible",
       "started": "Terminal recording started",
       "discarded": "Terminal recording discarded",
       "saved": "Terminal recording saved",
