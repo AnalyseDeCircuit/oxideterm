@@ -389,6 +389,8 @@ impl WorkspaceRuntimeEntity {
     }
 
     pub(super) fn clear_reconnect_restore_state(&mut self, node_id: &NodeId) {
+        self.grace_routes.remove(node_id);
+        self.restoring_routes.remove(node_id);
         self.recovery_tasks.remove(node_id);
         self.recovery_counts.remove(node_id);
         self.ide_pending.remove(node_id);

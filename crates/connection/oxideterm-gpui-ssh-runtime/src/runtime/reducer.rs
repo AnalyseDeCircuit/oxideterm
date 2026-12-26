@@ -66,7 +66,7 @@ impl WorkspaceRuntimeEntity {
             .as_ref()
             .is_some_and(|watch| watch.pending.swap(false, Ordering::AcqRel))
         {
-            self.request_immediate_active_ssh_probe(cx);
+            self.network_change(cx);
         }
         if active_connections_changed {
             self.push_runtime_effect(WorkspaceRuntimeEffect::ActiveConnectionsChanged, cx);
@@ -323,7 +323,30 @@ impl WorkspaceRuntimeEntity {
                 job_id,
             } => {
                 self.complete_reconnect_grace_probe(&node_id, &job_id);
-                self.reconnect_job_is_current(&node_id, &job_id).then(|| {
+                if !self.reconnect_job_is_current(&node_id, &job_id) {
+                    return None;
+                }
+                if !self.ssh_registry.get(&connection_id).is_some_and(|h| {
+                    h.has_open_transport()
+                        && self
+                            .grace_routes
+                            .get(&node_id)
+                            .and_then(|m| m.get(&connection_id))
+                            == h.transport_identity().as_ref()
+                }) || self.node_router.connection_id_for_node(&node_id).as_ref()
+                    != Some(&connection_id)
+                {
+                    return self.reduce_reconnect_worker_result(
+                        ReconnectWorkerResult::GraceExpired {
+                            node_id,
+                            connection_id,
+                            job_id,
+                            detail: "transport changed during grace probe".to_string(),
+                        },
+                        cx,
+                    );
+                }
+                Some({
                     let _ = self.reconnect_orchestrator.complete_phase(
                         &node_id.0,
                         PhaseResult::Ok,
@@ -352,7 +375,20 @@ impl WorkspaceRuntimeEntity {
                         PhaseResult::Failed,
                         Some(detail.clone()),
                     );
-                    self.apply_grace_expiration(&connection_id);
+                    let same_route = self.node_router.connection_id_for_node(&node_id).as_ref()
+                        == Some(&connection_id)
+                        && self.ssh_registry.get(&connection_id).is_some_and(|h| {
+                            matches!(h.state(), ConnectionState::LinkDown)
+                                && self
+                                    .grace_routes
+                                    .get(&node_id)
+                                    .and_then(|m| m.get(&connection_id))
+                                    == h.transport_identity().as_ref()
+                        });
+                    self.grace_routes.remove(&node_id);
+                    if same_route {
+                        self.apply_grace_expiration(&connection_id);
+                    }
                     let _ = self
                         .reconnect_orchestrator
                         .advance(&node_id.0, ReconnectPhase::SshConnect);
@@ -506,6 +542,14 @@ impl WorkspaceRuntimeEntity {
                 affected_children,
                 ..
             } => {
+                if status == "link_down"
+                    && !self
+                        .ssh_registry
+                        .get(&connection_id)
+                        .is_some_and(|h| matches!(h.state(), ConnectionState::LinkDown))
+                {
+                    return None;
+                }
                 let node_id = self.node_router.node_id_for_connection(&connection_id)?;
                 let event_state = readiness_for_runtime_connection_status(&status)?;
                 let state = self

@@ -162,6 +162,15 @@ impl NodeEventEmitter {
         self.connection_nodes.unbind(connection_id, node_id)
     }
 
+    pub fn bound_nodes(&self, id: &str) -> Vec<NodeId> {
+        self.connection_nodes
+            .nodes
+            .read()
+            .get(id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
     pub fn node_id_for_connection(&self, connection_id: &str) -> Option<NodeId> {
         self.connection_nodes.primary(connection_id)
     }

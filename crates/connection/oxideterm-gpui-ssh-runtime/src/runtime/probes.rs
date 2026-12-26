@@ -32,6 +32,7 @@ impl WorkspaceRuntimeEntity {
 
     fn sync_latency_sampling(&mut self, cx: &mut Context<Self>) {
         if self.lifecycle != WorkspaceRuntimeLifecycle::Running
+            || !*self.network_epoch.borrow()
             || !self.latency_monitor.has_pending_work(&self.ssh_registry)
         {
             self.latency_timer = None;
@@ -42,20 +43,90 @@ impl WorkspaceRuntimeEntity {
         }
     }
 
+    pub fn observe_network_clients(&mut self, needed: bool) {
+        if self.network_clients != needed {
+            self.network_clients = needed;
+            self.sync_network_watch();
+        }
+    }
+
+    pub fn network_availability(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.network_epoch.subscribe()
+    }
+
+    pub(super) fn pause_network(&mut self) {
+        self.network_epoch.send_replace(false);
+        self.probe_cancel.cancel();
+        self.latency_timer = None;
+        self.active_probe_timer_generation = self.active_probe_timer_generation.wrapping_add(1);
+        self.active_probe_timer_task = None;
+        self.active_probe_immediate_scheduled = false;
+        self.network_settle = None;
+    }
+
+    pub(super) fn network_change(&mut self, cx: &mut Context<Self>) {
+        if self.sleeping || self.lifecycle != WorkspaceRuntimeLifecycle::Running {
+            return;
+        }
+        self.pause_network();
+        self.pending_immediate_active_probe = self.ssh_active_probe_in_flight;
+        self.network_settle = Some(cx.spawn(async move |weak, cx| {
+            Timer::after(RECONNECT_DEBOUNCE_DELAY).await;
+            let online = cx
+                .background_executor()
+                .spawn(async { oxideterm_gpui_platform::network_monitor::network_available() })
+                .await;
+            let _ = weak.update(cx, |runtime, cx| {
+                runtime.network_settle = None;
+                if runtime.sleeping || runtime.lifecycle != WorkspaceRuntimeLifecycle::Running {
+                    return;
+                }
+                if !online && runtime.network_watch.is_some() {
+                    return;
+                }
+                runtime.network_epoch.send_replace(true);
+                if !runtime.ssh_registry.has_probe_candidates()
+                    && runtime.ssh_registry.has_dedicated_transports()
+                {
+                    runtime.active_probe_immediate_scheduled = true;
+                    runtime.start_active_ssh_probe(cx);
+                } else {
+                    runtime.request_immediate_active_ssh_probe(cx);
+                }
+                runtime.sync_latency_sampling(cx);
+                runtime.push_runtime_effect(WorkspaceRuntimeEffect::NetworkSettled, cx);
+            });
+        }));
+    }
+
     pub(super) fn sync_network_watch(&mut self) -> bool {
         // The transport pool, not terminal visibility, owns probe demand. Idle
         // connections and non-terminal consumers still need network changes.
         let needed = self.lifecycle == WorkspaceRuntimeLifecycle::Running
             && self.ssh_registry.has_probe_candidates();
-        if !needed {
+        let listen = self.lifecycle == WorkspaceRuntimeLifecycle::Running
+            && (needed
+                || self.ssh_registry.has_dedicated_transports()
+                || self.network_clients
+                || !self.reconnect_roots.is_empty()
+                || !self.pending_reconnect_node_ids.is_empty()
+                || self
+                    .reconnect_schedule_tasks
+                    .iter()
+                    .any(|t| t.retry && !t.task.is_ready()));
+        if !listen {
             self.network_watch = None;
+            if !self.sleeping && self.network_settle.is_none() && !*self.network_epoch.borrow() {
+                self.network_epoch.send_replace(true);
+            }
+        }
+        if !needed || !*self.network_epoch.borrow() {
             self.active_probe_timer_task = None;
             self.active_probe_immediate_scheduled = false;
             self.pending_immediate_active_probe = false;
             self.last_immediate_active_probe_at = None;
-            return false;
         }
-        if self.network_watch.is_none() {
+        if listen && self.network_watch.is_none() {
             // A callback already dispatched by a retired watcher must not set
             // the pending flag of a later pool generation.
             let pending = Arc::new(AtomicBool::new(false));
@@ -72,7 +143,7 @@ impl WorkspaceRuntimeEntity {
                 _subscription: subscription,
             });
         }
-        true
+        needed && *self.network_epoch.borrow()
     }
 
     fn sync_active_probe_timer(&mut self, cx: &mut Context<Self>) {
@@ -179,10 +250,15 @@ impl WorkspaceRuntimeEntity {
     }
 
     pub(super) fn start_active_ssh_probe(&mut self, cx: &mut Context<Self>) {
-        if !self.sync_network_watch() {
+        let was_immediate = std::mem::take(&mut self.active_probe_immediate_scheduled);
+        if !self.sync_network_watch()
+            && !(was_immediate
+                && self.lifecycle == WorkspaceRuntimeLifecycle::Running
+                && *self.network_epoch.borrow()
+                && self.ssh_registry.has_dedicated_transports())
+        {
             return;
         }
-        let was_immediate = std::mem::take(&mut self.active_probe_immediate_scheduled);
         if self.ssh_active_probe_in_flight {
             if was_immediate {
                 self.pending_immediate_active_probe = true;
@@ -199,9 +275,16 @@ impl WorkspaceRuntimeEntity {
         let ssh_registry = self.ssh_registry.clone();
         let timeout = self.reconnect_timing.proactive_keepalive_timeout;
         let result_sender = self.active_probe_tx.clone();
+        self.probe_cancel = tokio_util::sync::CancellationToken::new();
+        let cancel = self.probe_cancel.clone();
+        let visible = if was_immediate {
+            self.latency_monitor.visible_connections()
+        } else {
+            Default::default()
+        };
         let task = self.task_runtime.spawn(async move {
             let changed = ssh_registry
-                .probe_active_connections_with_force(timeout, was_immediate)
+                .probe_network_round(timeout, was_immediate, &visible, &cancel)
                 .await
                 .len();
             let _ = result_sender.send(changed);

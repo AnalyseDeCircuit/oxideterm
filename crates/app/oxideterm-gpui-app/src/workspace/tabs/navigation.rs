@@ -159,9 +159,41 @@ impl WorkspaceApp {
         }
     }
 
+    pub(in crate::workspace) fn network_settled(&mut self, cx: &mut Context<Self>) {
+        self.sync_standalone_consoles();
+        for ftp in self.ftp_sessions.values() {
+            ftp.invalidate_browse_socket();
+        }
+        for pane in self.tab_host.read(cx).panes().values() {
+            let terminal = pane.read(cx);
+            if matches!(
+                terminal.session_kind(),
+                oxideterm_terminal::TerminalSessionKind::Mosh
+                    | oxideterm_terminal::TerminalSessionKind::Telnet
+            ) {
+                terminal.shared_session().lock().network_resumed();
+            }
+        }
+    }
+
     pub(in crate::workspace) fn sync_active_tab_surface(&mut self, cx: &mut Context<Self>) {
-        self.workspace_runtime
-            .update(cx, |runtime, cx| runtime.clear_latency_demand(cx));
+        let clients = !self.ftp_sessions.is_empty()
+            || !self.standalone_sftp_sessions.is_empty()
+            || self
+                .tabs(cx)
+                .iter()
+                .any(|t| t.kind == TabKind::RemoteDesktop)
+            || self.tab_host.read(cx).panes().values().any(|p| {
+                matches!(
+                    p.read(cx).session_kind(),
+                    oxideterm_terminal::TerminalSessionKind::Mosh
+                        | oxideterm_terminal::TerminalSessionKind::Telnet
+                )
+            });
+        self.workspace_runtime.update(cx, |runtime, cx| {
+            runtime.observe_network_clients(clients);
+            runtime.clear_latency_demand(cx);
+        });
         self.sync_plugin_overlay_visibility(cx);
         if !self.tabs(cx).iter().any(|tab| {
             tab.kind == TabKind::NotificationCenter

@@ -1943,24 +1943,67 @@ impl SshConnectionRegistry {
         timeout: Duration,
         force: bool,
     ) -> Vec<ConnectionInfo> {
+        self.probe_network_round(
+            timeout,
+            force,
+            &HashSet::new(),
+            &tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+    }
+
+    pub async fn probe_network_round(
+        &self,
+        timeout: Duration,
+        force: bool,
+        visible: &HashSet<String>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Vec<ConnectionInfo> {
         use futures_util::{StreamExt, stream};
         const PROBE_CONCURRENCY: usize = 8;
         // Futures belong to this round and are cancelled together on shutdown.
-        let candidates = self
+        let mut candidates = self
             .inner
             .entries()
-            .filter(|entry| entry.accepts_active_probe())
+            .filter(|entry| {
+                entry.accepts_active_probe()
+                    || (force
+                        && entry
+                            .config
+                            .ssh_channel_strategy
+                            .requires_dedicated_consumers()
+                        && matches!(
+                            *entry.state.read(),
+                            ConnectionState::Idle | ConnectionState::Active
+                        ))
+            })
             .map(|entry| SshConnectionHandle {
                 entry: entry.value().clone(),
             })
             .collect::<Vec<_>>();
+        if force && !visible.is_empty() {
+            candidates.sort_by_key(|h| !visible.contains(h.connection_id()));
+        }
         let probes = stream::iter(candidates)
             .map(|handle| async move {
                 let identity = handle.transport_identity();
-                let result = self
-                    .probe_active_connection(&handle, timeout, force, &identity)
-                    .await;
-                if result == ProbeConnectionStatus::Dead
+                // Cancel outstanding I/O, never the retirement of a confirmed dead transport.
+                if cancel.is_cancelled() {
+                    return Vec::new();
+                }
+                // Single-channel appliances cannot receive SSH global requests.
+                let result = if handle.requires_dedicated_consumers() {
+                    (!handle.has_open_transport() && identity.is_some())
+                        .then_some(ProbeConnectionStatus::Dead)
+                } else {
+                    cancel
+                        .run_until_cancelled(
+                            self.probe_active_connection(&handle, timeout, force, &identity),
+                        )
+                        .await
+                };
+                if result == Some(ProbeConnectionStatus::Dead)
+                    && !cancel.is_cancelled()
                     && matches!(
                         handle.state(),
                         ConnectionState::Active | ConnectionState::Idle
@@ -2107,49 +2150,79 @@ impl SshConnectionRegistry {
             return ProbeConnectionStatus::NotApplicable;
         }
 
-        match handle.probe_alive(timeout).await {
-            KeepaliveProbeResult::Ok => {
-                if matches!(state, ConnectionState::LinkDown) {
-                    handle.entry.reset_heartbeat_failures();
-                    handle.entry.touch();
-                    let _ = self.mark_state_without_event(connection_id, ConnectionState::Active);
-                    self.emit_connection_status_changed(connection_id, "connected", Vec::new());
-                }
-                ProbeConnectionStatus::Alive
-            }
-            KeepaliveProbeResult::Timeout => {
-                if matches!(state, ConnectionState::Active | ConnectionState::Idle) {
-                    return ProbeConnectionStatus::Dead;
-                }
-
-                // LinkDown grace probing matches Tauri probe_single_connection:
-                // a timeout gets one 1.5s retry before the old connection is
-                // considered still dead.
-                sleep(Duration::from_millis(1500)).await;
-                match handle.probe_alive(timeout).await {
-                    KeepaliveProbeResult::Ok => {
-                        if matches!(state, ConnectionState::LinkDown) {
-                            handle.entry.reset_heartbeat_failures();
-                            handle.entry.touch();
-                            let _ = self
-                                .mark_state_without_event(connection_id, ConnectionState::Active);
-                            self.emit_connection_status_changed(
-                                connection_id,
-                                "connected",
-                                Vec::new(),
-                            );
-                        }
-                        ProbeConnectionStatus::Alive
-                    }
-                    KeepaliveProbeResult::Timeout | KeepaliveProbeResult::IoError => {
-                        let _ =
-                            self.mark_state_without_event(connection_id, ConnectionState::LinkDown);
-                        ProbeConnectionStatus::Dead
-                    }
-                }
-            }
-            KeepaliveProbeResult::IoError => ProbeConnectionStatus::Dead,
+        if !handle.has_open_transport() {
+            return ProbeConnectionStatus::Dead;
         }
+        let identity = handle.transport_identity();
+        let mut result = handle.probe_alive(timeout).await;
+        if matches!(result, KeepaliveProbeResult::Timeout)
+            && matches!(state, ConnectionState::LinkDown)
+        {
+            sleep(Duration::from_millis(1500)).await;
+            if handle.transport_identity() != identity || !handle.has_open_transport() {
+                return ProbeConnectionStatus::Dead;
+            }
+            result = handle.probe_alive(timeout).await;
+        }
+        // Only the current reconnect job may commit the result.
+        if matches!(result, KeepaliveProbeResult::Ok)
+            && handle.transport_identity() == identity
+            && handle.has_open_transport()
+        {
+            ProbeConnectionStatus::Alive
+        } else {
+            ProbeConnectionStatus::Dead
+        }
+    }
+
+    pub fn recover_probed_transport(
+        &self,
+        id: &str,
+        expected: &SshTransportIdentity,
+    ) -> Option<ConnectionInfo> {
+        let slot = self.inner.by_id.get_mut(id)?;
+        let handle = SshConnectionHandle {
+            entry: slot.value().clone(),
+        };
+        if !handle.has_open_transport() {
+            return None;
+        }
+        let physical = slot.physical.read();
+        if physical
+            .transport
+            .as_ref()
+            .map(|t| SshTransportIdentity(Arc::downgrade(t)))
+            .as_ref()
+            != Some(expected)
+        {
+            return None;
+        }
+        let mut state = slot.state.write();
+        if !matches!(
+            *state,
+            ConnectionState::Active | ConnectionState::Idle | ConnectionState::LinkDown
+        ) {
+            return None;
+        }
+        let from = connection_state_label(&state);
+        *state = ConnectionState::Active;
+        slot.reset_heartbeat_failures();
+        slot.touch();
+        drop(state);
+        drop(physical);
+        if from != connection_state_label(&ConnectionState::Active) {
+            slot.audit_observation(
+                "ssh_connection_state",
+                &serde_json::json!({"from": from, "to": connection_state_label(&ConnectionState::Active)}).to_string(),
+            );
+        }
+        let info = slot.info();
+        let entry = Arc::clone(&slot);
+        drop(slot);
+        if entry.first_visible_terminal_started() {
+            self.maybe_spawn_remote_env_detection(entry, false);
+        }
+        Some(info)
     }
 
     pub fn acquire_sftp_session(
@@ -2306,6 +2379,19 @@ impl SshConnectionRegistry {
                 entry: entry.value().clone(),
             })
             .collect()
+    }
+
+    pub fn has_dedicated_transports(&self) -> bool {
+        self.inner.entries().any(|entry| {
+            entry
+                .config
+                .ssh_channel_strategy
+                .requires_dedicated_consumers()
+                && matches!(
+                    *entry.state.read(),
+                    ConnectionState::Idle | ConnectionState::Active
+                )
+        })
     }
 
     pub fn has_probe_candidates(&self) -> bool {
@@ -4667,6 +4753,19 @@ mod tests {
             registry.mark_state(handle.connection_id(), ConnectionState::Active);
             handle
         });
+        let cancelled = tokio_util::sync::CancellationToken::new();
+        let visible = HashSet::from(["first".to_owned()]);
+        let (changes, ()) = tokio::join!(
+            biased;
+            registry.probe_network_round(Duration::from_secs(1), true, &visible, &cancelled),
+            async { cancelled.cancel(); }
+        );
+        assert!(changes.is_empty());
+        assert!(
+            handles
+                .iter()
+                .all(|handle| handle.state() == ConnectionState::Active)
+        );
         // Missing slots enter the IO-error confirmation delay. Replace one
         // after the first poll, before its confirmation can run.
         let started = tokio::time::Instant::now();
@@ -4686,6 +4785,15 @@ mod tests {
         );
         assert_eq!(handles[2].state(), ConnectionState::Active);
         assert_eq!(handles[2].physical::<u32>().as_deref(), Some(&42));
+        let old = handles[2].transport_identity().unwrap();
+        handles[2].set_physical(Arc::new(43_u32));
+        registry.mark_state(handles[2].connection_id(), ConnectionState::LinkDown);
+        assert!(
+            registry
+                .recover_probed_transport(handles[2].connection_id(), &old)
+                .is_none()
+        );
+        assert_eq!(handles[2].state(), ConnectionState::LinkDown);
     }
 
     #[tokio::test]

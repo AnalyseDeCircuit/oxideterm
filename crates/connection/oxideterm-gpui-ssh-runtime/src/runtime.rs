@@ -63,6 +63,7 @@ pub enum WorkspaceRuntimeEvent {
 
 #[derive(Debug)]
 pub enum WorkspaceRuntimeEffect {
+    NetworkSettled,
     Reconnect(ReconnectRuntimeEffect),
     Node(NodeRuntimeEffect),
     OpenReadySshTerminals {
@@ -408,6 +409,14 @@ pub struct WorkspaceRuntimeEntity {
     active_probe_task: Option<tokio::task::AbortHandle>,
     active_probe_timer_generation: u64,
     active_probe_timer_task: Option<Task<()>>,
+    network_epoch: tokio::sync::watch::Sender<bool>,
+    network_settle: Option<Task<()>>,
+    sleeping: bool,
+    network_clients: bool,
+    probe_cancel: tokio_util::sync::CancellationToken,
+    grace_routes: HashMap<NodeId, HashMap<String, oxideterm_ssh::SshTransportIdentity>>,
+    restoring_routes: HashMap<NodeId, (String, oxideterm_ssh::SshTransportIdentity)>,
+    _sleep_subscription: Option<gpui::Subscription>,
     network_watch: Option<NetworkWatch>,
     _system_wake_subscription: Option<gpui::Subscription>,
     latency_monitor: oxideterm_ssh::SshLatencyMonitor,
@@ -537,10 +546,19 @@ impl WorkspaceRuntimeEntity {
         let (node_event_subscription, node_event_rx) = node_router
             .emitter()
             .subscribe_bounded_with_wake(256, Some(Arc::new(move || emitter_wake.mark())));
+        let weak = cx.weak_entity();
+        let sleep_subscription = cx.on_system_sleep(move |cx| {
+            let _ = weak.update(cx, |entity, _| {
+                entity.sleeping = true;
+                entity.pause_network();
+            });
+        });
         let weak_entity = cx.weak_entity();
         let system_wake_subscription = cx.on_system_wake(move |cx| {
             let _ = weak_entity.update(cx, |entity, cx| {
-                entity.request_immediate_active_ssh_probe(cx);
+                entity.sleeping = false;
+                oxideterm_gpui_platform::network_monitor::rearm_network_monitor();
+                entity.network_change(cx);
             });
         });
         let mut entity = Self {
@@ -601,6 +619,14 @@ impl WorkspaceRuntimeEntity {
             active_probe_task: None,
             active_probe_timer_generation: 0,
             active_probe_timer_task: None,
+            network_epoch: tokio::sync::watch::channel(true).0,
+            sleeping: false,
+            network_clients: false,
+            network_settle: None,
+            probe_cancel: Default::default(),
+            grace_routes: HashMap::new(),
+            restoring_routes: HashMap::new(),
+            _sleep_subscription: Some(sleep_subscription),
             network_watch: None,
             _system_wake_subscription: Some(system_wake_subscription),
             latency_monitor: oxideterm_ssh::SshLatencyMonitor::default(),
@@ -683,6 +709,11 @@ impl WorkspaceRuntimeEntity {
         self.clear_reconnect_cascade();
         self.active_probe_timer_generation = self.active_probe_timer_generation.wrapping_add(1);
         self.active_probe_timer_task = None;
+        self._sleep_subscription = None;
+        self.network_settle = None;
+        self.probe_cancel.cancel();
+        self.grace_routes.clear();
+        self.restoring_routes.clear();
         self._system_wake_subscription = None;
         self.network_watch = None;
         self.pending_immediate_active_probe = false;

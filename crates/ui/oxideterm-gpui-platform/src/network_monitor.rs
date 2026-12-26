@@ -56,7 +56,7 @@ impl<B: Send + 'static> NetworkWatcherHub<B> {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let id = state.next_id;
             state.next_id = state.next_id.wrapping_add(1).max(1);
-            let should_start = state.subscribers.is_empty() && state.backend.is_none();
+            let should_start = state.backend.is_none();
             state.subscribers.push((id, callback));
             (id, should_start)
         };
@@ -122,6 +122,98 @@ fn global_hub() -> &'static Arc<NetworkWatcherHub<platform::PlatformWatcher>> {
     HUB.get_or_init(|| Arc::new(NetworkWatcherHub::new(platform::PlatformWatcher::start)))
 }
 
+/// Only a definite loss of all external interfaces should hold remote retries.
+/// No traffic is generated, and unknown platforms retain their normal backoff.
+pub fn network_available() -> bool {
+    if global_hub()
+        .state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .backend
+        .is_none()
+    {
+        return true;
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    unsafe {
+        let mut first = std::ptr::null_mut();
+        if libc::getifaddrs(&mut first) != 0 {
+            return true;
+        }
+        let mut it = first;
+        let mut up = false;
+        while !it.is_null() {
+            let entry = &*it;
+            let flags = entry.ifa_flags as i32;
+            if flags & (libc::IFF_UP | libc::IFF_RUNNING | libc::IFF_LOOPBACK)
+                == (libc::IFF_UP | libc::IFF_RUNNING)
+                && !entry.ifa_addr.is_null()
+                && matches!(
+                    (*entry.ifa_addr).sa_family as i32,
+                    libc::AF_INET | libc::AF_INET6
+                )
+            {
+                up = true;
+                break;
+            }
+            it = entry.ifa_next;
+        }
+        libc::freeifaddrs(first);
+        up
+    }
+    #[cfg(target_os = "windows")]
+    unsafe {
+        use windows::Win32::{
+            Foundation::NO_ERROR,
+            NetworkManagement::{
+                IpHelper::{FreeMibTable, GetIfTable2, IF_TYPE_SOFTWARE_LOOPBACK},
+                Ndis::IfOperStatusUp,
+            },
+        };
+        let mut table = std::ptr::null_mut();
+        if GetIfTable2(&mut table) != NO_ERROR || table.is_null() {
+            return true;
+        }
+        let rows = std::slice::from_raw_parts(
+            std::ptr::addr_of!((*table).Table)
+                .cast::<windows::Win32::NetworkManagement::IpHelper::MIB_IF_ROW2>(),
+            (*table).NumEntries as usize,
+        );
+        let up = rows
+            .iter()
+            .any(|r| r.Type != IF_TYPE_SOFTWARE_LOOPBACK && r.OperStatus == IfOperStatusUp);
+        FreeMibTable(table.cast());
+        up
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        true
+    }
+}
+
+pub fn rearm_network_monitor() {
+    let hub = global_hub();
+    let retired = {
+        let mut state = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.subscribers.is_empty() {
+            return;
+        }
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        let stopped = state
+            .backend
+            .as_ref()
+            .is_some_and(|b| b.thread.as_ref().is_some_and(|t| t.is_finished()));
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        let stopped = false;
+        if state.backend.is_some() && !stopped {
+            return;
+        }
+        state.backend.take()
+    };
+    drop(retired);
+    drop(hub.subscribe(Arc::new(|| {})));
+}
+
 /// Subscribes to OS-level network interface / route change notifications.
 ///
 /// The callback runs on an OS background thread and must be lightweight and
@@ -154,7 +246,7 @@ mod platform {
     pub(super) struct PlatformWatcher {
         pub(super) stop_requested: Arc<AtomicBool>,
         run_loop: CFRunLoop,
-        thread: Option<JoinHandle<()>>,
+        pub(super) thread: Option<JoinHandle<()>>,
     }
 
     fn on_dynamic_store_change(
@@ -267,8 +359,8 @@ mod platform {
     use windows::Win32::{
         Foundation::{HANDLE, NO_ERROR},
         NetworkManagement::IpHelper::{
-            CancelMibChangeNotify2, MIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE,
-            NotifyIpInterfaceChange,
+            CancelMibChangeNotify2, MIB_IPFORWARD_ROW2, MIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE,
+            NotifyIpInterfaceChange, NotifyRouteChange2,
         },
         Networking::WinSock::AF_UNSPEC,
     };
@@ -276,7 +368,8 @@ mod platform {
     use super::NetworkChangeCallback;
 
     pub(super) struct PlatformWatcher {
-        handle: HANDLE,
+        interface: Option<HANDLE>,
+        route: Option<HANDLE>,
         context_ptr: *mut NetworkChangeCallback,
     }
 
@@ -296,6 +389,16 @@ mod platform {
         callback();
     }
 
+    unsafe extern "system" fn route_changed(
+        context: *const c_void,
+        _row: *const MIB_IPFORWARD_ROW2,
+        _kind: MIB_NOTIFICATION_TYPE,
+    ) {
+        if !context.is_null() {
+            unsafe { (&*context.cast::<NetworkChangeCallback>())() };
+        }
+    }
+
     impl PlatformWatcher {
         pub(super) fn start(on_change: NetworkChangeCallback) -> Option<Self> {
             let context_ptr = Box::into_raw(Box::new(on_change));
@@ -309,14 +412,27 @@ mod platform {
                     &mut handle,
                 )
             };
-            if status != NO_ERROR {
+            let interface = (status == NO_ERROR).then_some(handle);
+            let mut route = HANDLE::default();
+            let route = (unsafe {
+                NotifyRouteChange2(
+                    AF_UNSPEC,
+                    Some(route_changed),
+                    context_ptr.cast(),
+                    false,
+                    &mut route,
+                )
+            } == NO_ERROR)
+                .then_some(route);
+            if interface.is_none() && route.is_none() {
                 unsafe {
                     drop(Box::from_raw(context_ptr));
                 }
                 return None;
             }
             Some(Self {
-                handle,
+                interface,
+                route,
                 context_ptr,
             })
         }
@@ -327,8 +443,14 @@ mod platform {
             // `CancelMibChangeNotify2` waits for any in-flight callback to
             // finish before returning, so freeing `context_ptr` afterward is safe.
             unsafe {
-                let _ = CancelMibChangeNotify2(self.handle);
-                drop(Box::from_raw(self.context_ptr));
+                let mut stopped = true;
+                for handle in [self.interface, self.route].into_iter().flatten() {
+                    stopped &= CancelMibChangeNotify2(handle) == NO_ERROR;
+                }
+                // A failed cancellation may still have outstanding callbacks.
+                if stopped {
+                    drop(Box::from_raw(self.context_ptr));
+                }
             }
         }
     }
@@ -349,7 +471,7 @@ mod platform {
     pub(super) struct PlatformWatcher {
         stop_requested: Arc<AtomicBool>,
         wake_write_fd: RawFd,
-        thread: Option<JoinHandle<()>>,
+        pub(super) thread: Option<JoinHandle<()>>,
     }
 
     impl PlatformWatcher {
@@ -367,8 +489,11 @@ mod platform {
 
             let mut addr: libc::sockaddr_nl = unsafe { mem::zeroed() };
             addr.nl_family = libc::AF_NETLINK as u16;
-            addr.nl_groups =
-                (libc::RTMGRP_LINK | libc::RTMGRP_IPV4_IFADDR | libc::RTMGRP_IPV6_IFADDR) as u32;
+            addr.nl_groups = (libc::RTMGRP_LINK
+                | libc::RTMGRP_IPV4_ROUTE
+                | libc::RTMGRP_IPV6_ROUTE
+                | libc::RTMGRP_IPV4_IFADDR
+                | libc::RTMGRP_IPV6_IFADDR) as u32;
             let bind_rc = unsafe {
                 libc::bind(
                     nl_fd,

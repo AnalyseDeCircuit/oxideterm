@@ -41,6 +41,10 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> bool {
         match effect {
+            runtime_entity::WorkspaceRuntimeEffect::NetworkSettled => {
+                self.network_settled(cx);
+                false
+            }
             runtime_entity::WorkspaceRuntimeEffect::Reconnect(effect) => {
                 self.apply_reconnect_worker_effect(effect, window, cx)
             }
@@ -118,7 +122,10 @@ impl WorkspaceApp {
                 self.apply_workspace_runtime_connection_trace_event(event, cx);
                 true
             }
-            runtime_entity::WorkspaceRuntimeEffect::ActiveConnectionsChanged => true,
+            runtime_entity::WorkspaceRuntimeEffect::ActiveConnectionsChanged => {
+                self.sync_standalone_consoles();
+                true
+            }
         }
     }
 
@@ -624,7 +631,7 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
                     event_severity,
                     WorkspaceEventCategory::Connection,
                     Some(node_id.clone()),
-                    Some(connection_id),
+                    Some(connection_id.clone()),
                     match status.as_str() {
                         "link_down" => "event_log.events.link_down",
                         "disconnected" => "event_log.events.disconnected",
@@ -672,7 +679,13 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
                     });
                 }
                 if status == "link_down" {
-                    self.schedule_grace_period_reconnect(&node_id, cx);
+                    for owner in self.node_router.emitter().bound_nodes(&connection_id) {
+                        if self.node_router.connection_id_for_node(&owner).as_ref()
+                            == Some(&connection_id)
+                        {
+                            self.schedule_grace_period_reconnect(&owner, cx);
+                        }
+                    }
                 }
                 if status == "disconnected" {
                     let mut nodes_to_close = if affected_children.is_empty() {
@@ -799,7 +812,13 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
                             .await;
                     });
                     if matches!(state, NodeReadiness::Error)
-                        && reason.to_ascii_lowercase().contains("link")
+                        && self
+                            .node_router
+                            .connection_id_for_node(&node_id)
+                            .and_then(|id| self.ssh_registry.get(&id))
+                            .is_some_and(|h| {
+                                matches!(h.state(), oxideterm_ssh::ConnectionState::LinkDown)
+                            })
                     {
                         self.schedule_grace_period_reconnect(&node_id, cx);
                     }
@@ -979,6 +998,9 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
                 reason,
             );
         for affected_node_id in &affected {
+            self.workspace_runtime.update(cx, |runtime, cx| {
+                runtime.cancel_stale_restoration(affected_node_id, cx)
+            });
             self.ensure_workspace_ssh_node_from_runtime(affected_node_id);
             self.ai.authority.update(cx, |runtime, _cx| {
                 runtime.revoke_node_connection(affected_node_id)
@@ -1038,8 +1060,7 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
             return;
         }
         self.workspace_runtime
-            .read(cx)
-            .enter_recovered_node(node_id);
+            .update(cx, |r, cx| r.enter_recovered_node(node_id, cx));
         self.log_reconnect_phase(node_id, ReconnectPhase::AwaitTerminal, None);
         let mut replies = Vec::new();
         let old_session_ids = self
@@ -1282,6 +1303,20 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
                 return;
             }
             Some(runtime_entity::ReconnectPhaseOutcome::Continue) => {}
+        }
+        if !self
+            .workspace_runtime
+            .read(cx)
+            .restore_transport_current(node_id)
+        {
+            self.finish_reconnect_job_with_verification(
+                node_id,
+                Err(self.i18n.t("sftp.errors.connection_lost")),
+                None,
+                cx,
+            );
+            self.schedule_grace_period_reconnect(node_id, cx);
+            return;
         }
         self.log_reconnect_phase(node_id, ReconnectPhase::Verify, None);
         let (verification_detail, drift) = self.verify_forward_rules_for_reconnect(node_id, cx);

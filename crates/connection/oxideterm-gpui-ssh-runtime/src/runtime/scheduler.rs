@@ -24,8 +24,13 @@ impl WorkspaceRuntimeEntity {
         // Bound the batch window even if the network keeps flapping.
         self.reconnect_debounce_generation = self.reconnect_debounce_generation.wrapping_add(1);
         let generation = self.reconnect_debounce_generation;
+        self.sync_network_watch();
+        let mut availability = self.network_epoch.subscribe();
         self.reconnect_debounce_task = Some(cx.spawn(async move |entity, cx| {
             Timer::after(RECONNECT_DEBOUNCE_DELAY).await;
+            if availability.wait_for(|up| *up).await.is_err() {
+                return;
+            }
             let _ = entity.update(cx, |entity, cx| {
                 entity.flush_reconnect_roots(generation, cx);
             });
@@ -56,7 +61,19 @@ impl WorkspaceRuntimeEntity {
         });
     }
 
-    pub fn enter_recovered_node(&self, node: &NodeId) {
+    pub fn enter_recovered_node(&mut self, node: &NodeId, cx: &mut Context<Self>) {
+        if let Some(id) = self.node_router.connection_id_for_node(node)
+            && let Some(identity) = self
+                .ssh_registry
+                .get(&id)
+                .and_then(|h| h.transport_identity())
+        {
+            self.restoring_routes.insert(node.clone(), (id, identity));
+        }
+        self.grace_routes.remove(node);
+        // Transport capacity must not depend on the size of a resumed file.
+        self.release_reconnect_pipeline(node, cx);
+        self.schedule_next_reconnect_cascade(node, cx);
         self.reconnect_orchestrator
             .update_snapshot(&node.0, |snapshot| *snapshot = snapshot.for_node(&node.0));
         if !self
@@ -292,8 +309,21 @@ impl WorkspaceRuntimeEntity {
             ReconnectScheduleAction::StartReconnectPipeline { .. }
                 | ReconnectScheduleAction::RetryNodeConnect { .. }
         );
+        let mut availability = self.network_epoch.subscribe();
         let task = cx.spawn(async move |entity, cx| {
-            Timer::after(delay).await;
+            if retry {
+                if *availability.borrow() {
+                    tokio::select! {
+                        _ = availability.changed() => {},
+                        _ = Timer::after(delay) => {}
+                    }
+                }
+                if availability.wait_for(|up| *up).await.is_err() {
+                    return;
+                }
+            } else {
+                Timer::after(delay).await;
+            }
             let _ = entity.update(cx, |entity, cx| {
                 entity.push_reconnect_schedule_action(action, cx);
             });
@@ -424,7 +454,21 @@ impl WorkspaceRuntimeEntity {
         }
     }
 
+    pub fn restore_transport_current(&self, node: &NodeId) -> bool {
+        self.restoring_routes
+            .get(node)
+            .is_none_or(|(id, identity)| {
+                self.node_router.connection_id_for_node(node).as_ref() == Some(id)
+                    && self.ssh_registry.get(id).is_some_and(|h| {
+                        h.has_open_transport()
+                            && h.transport_identity().as_ref() == Some(identity)
+                            && matches!(h.state(), ConnectionState::Active | ConnectionState::Idle)
+                    })
+            })
+    }
+
     pub fn schedule_grace_reconnect(&mut self, node_id: &NodeId, cx: &mut Context<Self>) {
+        self.cancel_stale_restoration(node_id, cx);
         if self
             .node_router
             .runtime_store()
@@ -433,6 +477,14 @@ impl WorkspaceRuntimeEntity {
             && !self.has_active_reconnect_job(node_id)
         {
             self.queue_reconnect_root(node_id.clone(), cx);
+        }
+    }
+
+    pub fn cancel_stale_restoration(&mut self, node_id: &NodeId, cx: &mut Context<Self>) {
+        if !self.restore_transport_current(node_id) {
+            self.reconnect_orchestrator.cancel(&node_id.0);
+            self.clear_reconnect_restore_state(node_id);
+            self.release_reconnect_pipeline(node_id, cx);
         }
     }
 
@@ -453,6 +505,13 @@ impl WorkspaceRuntimeEntity {
         let Some(connection_id) = self.node_router.connection_id_for_node(node_id) else {
             return GraceClaim::Skip;
         };
+        if !self
+            .ssh_registry
+            .get(&connection_id)
+            .is_some_and(|h| matches!(h.state(), ConnectionState::LinkDown))
+        {
+            return GraceClaim::Skip;
+        }
         if self.has_active_reconnect_job(node_id)
             || self.has_active_reconnect_job_for_ancestor(node_id)
         {
@@ -477,7 +536,9 @@ impl WorkspaceRuntimeEntity {
             .node_metadata(node_id)
             .and_then(|snapshot| snapshot.parent_id);
         while let Some(parent_id) = cursor {
-            if self.has_active_reconnect_job(&parent_id) {
+            if !self.restoring_routes.contains_key(&parent_id)
+                && self.has_active_reconnect_job(&parent_id)
+            {
                 return true;
             }
             cursor = self

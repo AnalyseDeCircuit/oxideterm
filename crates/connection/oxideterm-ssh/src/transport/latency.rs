@@ -121,6 +121,14 @@ impl SshLatencyMonitor {
             })
     }
 
+    pub fn visible_connections(&self) -> std::collections::HashSet<String> {
+        self.visible
+            .iter()
+            .filter(|(_, at)| at.elapsed() < self.interval * 2)
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     pub fn mark_visible(&mut self, connection_id: &str) {
         if let Some(at) = self.visible.get_mut(connection_id) {
             *at = Instant::now();

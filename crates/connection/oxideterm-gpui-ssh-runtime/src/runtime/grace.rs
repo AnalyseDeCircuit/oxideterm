@@ -11,6 +11,17 @@ impl WorkspaceRuntimeEntity {
         let timing = self.reconnect_orchestrator.timing();
         let task_node_id = request.node_id.clone();
         let task_job_id = request.job_id.clone();
+        let identities = std::iter::once(&request.connection_id)
+            .chain(
+                request
+                    .old_connections_by_node
+                    .iter()
+                    .map(|s| &s.old_connection_id),
+            )
+            .filter_map(|id| Some((id.clone(), registry.get(id)?.transport_identity()?)))
+            .collect();
+        self.grace_routes.insert(task_node_id.clone(), identities);
+        let mut network = self.network_epoch.subscribe();
         let task = self.task_runtime.spawn(async move {
             let ReconnectGraceProbeRequest {
                 node_id,
@@ -53,7 +64,7 @@ impl WorkspaceRuntimeEntity {
                                 return None;
                             }
                             let item = store.load(&id).await.ok()??;
-                            (item.transfer_id == id && item.is_incomplete()).then_some((node, id))
+                            (item.transfer_id == id && item.can_recover_interrupted()).then_some((node, id))
                         }
                     })
                     .buffered(RECONNECT_PARALLELISM);
@@ -71,15 +82,28 @@ impl WorkspaceRuntimeEntity {
                     })
                     .collect::<Vec<_>>()
             };
-            let probe = async {
+            let probe = async |network: &mut tokio::sync::watch::Receiver<bool>| {
                 let deadline = tokio::time::Instant::now() + timing.grace_period;
                 loop {
-                    match registry
-                        .probe_single_connection(&connection_id, timing.proactive_keepalive_timeout)
-                        .await
-                    {
+                    if network.wait_for(|up| *up).await.is_err() {
+                        return Err("network monitor closed".to_string());
+                    }
+                    let probe = async {
+                        if !registry.get(&connection_id).is_some_and(|h| h.has_open_transport()) {
+                            return ProbeConnectionStatus::NotFound;
+                        }
+                        registry
+                            .probe_single_connection(&connection_id, timing.proactive_keepalive_timeout)
+                            .await
+                    };
+                    let status = tokio::select! {
+                        biased;
+                        _ = network.changed() => continue,
+                        result = tokio::time::timeout_at(deadline, probe) => result.unwrap_or(ProbeConnectionStatus::Dead),
+                    };
+                    match status {
                         ProbeConnectionStatus::Alive => {
-                            let recovered = stream::iter(0..old_connections_by_node.len())
+                            let children = stream::iter(0..old_connections_by_node.len())
                                 .map(|index| {
                                     let old = &old_connections_by_node[index];
                                     let registry = &registry;
@@ -107,30 +131,40 @@ impl WorkspaceRuntimeEntity {
                                 })
                                 .buffered(RECONNECT_PARALLELISM)
                                 .filter_map(std::future::ready)
-                                .collect::<Vec<_>>()
-                                .await;
+                                .collect::<Vec<_>>();
+                            let recovered = tokio::select! {
+                                biased;
+                                _ = network.changed() => continue,
+                                result = tokio::time::timeout_at(deadline, children) => result.unwrap_or_default()
+                            };
                             break Ok(recovered);
                         }
-                        ProbeConnectionStatus::NotFound => {
+                        ProbeConnectionStatus::NotFound | ProbeConnectionStatus::NotApplicable => {
                             break Err(format!(
                                 "connection {connection_id} is unavailable for grace probe"
                             ));
                         }
-                        ProbeConnectionStatus::Dead | ProbeConnectionStatus::NotApplicable => {
+                        ProbeConnectionStatus::Dead => {
                             let now = tokio::time::Instant::now();
-                            if now >= deadline {
+                            if now >= deadline || !registry.get(&connection_id).is_some_and(|h| h.has_open_transport()) {
                                 break Err(format!(
                                     "connection {connection_id} did not recover within {:?}",
                                     timing.grace_period
                                 ));
                             }
-                            tokio::time::sleep_until(deadline.min(now + Duration::from_secs(3)))
-                                .await;
+                            tokio::select! {
+                                _ = tokio::time::sleep_until(deadline.min(now + Duration::from_secs(3))) => {},
+                                _ = network.changed() => {}
+                            }
                         }
                     }
                 }
             };
-            let (transfers_by_node, outcome) = tokio::join!(inventory, probe);
+            let (transfers_by_node, mut outcome) = tokio::join!(inventory, probe(&mut network));
+            // An old probe may finish while the transfer manager is draining its workers.
+            while network.has_changed().unwrap_or(false) {
+                outcome = probe(&mut network).await;
+            }
             let transfer_count = transfers_by_node
                 .iter()
                 .map(|entry| entry.transfer_ids.len())
@@ -175,6 +209,7 @@ impl WorkspaceRuntimeEntity {
     }
 
     pub fn cancel_reconnect_grace_probe(&mut self, node_id: &NodeId) {
+        self.grace_routes.remove(node_id);
         if let Some((_, abort_handle)) = self.reconnect_grace_probe_tasks.remove(node_id) {
             abort_handle.abort();
         }
@@ -204,12 +239,17 @@ impl WorkspaceRuntimeEntity {
             let connection_matches_node =
                 self.node_router.connection_id_for_node(&node_id).as_deref()
                     == Some(connection_id.as_str());
-            let has_physical_transport = self
-                .ssh_registry
-                .get(&connection_id)
-                .is_some_and(|handle| handle.has_physical());
+            let Some(handle) = self.ssh_registry.get(&connection_id) else {
+                continue;
+            };
+            let Some(identity) = handle.transport_identity() else {
+                continue;
+            };
             if !connection_matches_node
-                || !has_physical_transport
+                || self
+                    .grace_routes
+                    .get(root_node_id)
+                    .is_some_and(|routes| routes.get(&connection_id) != Some(&identity))
                 || self
                     .node_router
                     .runtime_store()
@@ -220,7 +260,7 @@ impl WorkspaceRuntimeEntity {
             }
             let Some(connection) = self
                 .ssh_registry
-                .mark_state_without_event(&connection_id, ConnectionState::Active)
+                .recover_probed_transport(&connection_id, &identity)
             else {
                 continue;
             };
@@ -262,6 +302,11 @@ impl WorkspaceRuntimeEntity {
             NodeReadiness::Disconnected => ConnectionState::Disconnected,
             NodeReadiness::Ready | NodeReadiness::Connecting => return Vec::new(),
         };
+        let subtree = self
+            .node_router
+            .subtree_postorder(root_node_id)
+            .into_iter()
+            .collect::<HashSet<_>>();
         let affected_node_ids = self
             .node_router
             .connection_id_for_node(root_node_id)
@@ -273,10 +318,17 @@ impl WorkspaceRuntimeEntity {
                             .descendant_connection_ids(&root_connection_id)
                     })
                     .into_iter()
-                    .filter_map(|connection_id| {
-                        self.node_router.node_id_for_connection(&connection_id)
+                    .flat_map(|connection_id| {
+                        self.node_router
+                            .emitter()
+                            .bound_nodes(&connection_id)
+                            .into_iter()
+                            .filter(move |node| {
+                                self.node_router.connection_id_for_node(node).as_ref()
+                                    == Some(&connection_id)
+                            })
                     })
-                    .filter(|node_id| node_id != root_node_id)
+                    .filter(|node| node != root_node_id && subtree.contains(node))
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
