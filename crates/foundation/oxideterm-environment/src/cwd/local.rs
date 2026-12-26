@@ -34,7 +34,7 @@ pub fn list_local_current_directory(
         let name = name.to_string_lossy();
         let key = (
             kind != CurrentDirectoryEntryKind::Directory,
-            name.trim().to_lowercase(),
+            name.to_lowercase(),
             index,
         );
         if rows.len() == max_entries && rows.last_key_value().is_some_and(|(last, _)| last < &key) {
@@ -71,7 +71,6 @@ pub fn current_directory_path_is_explicit(value: &str) -> bool {
 }
 
 pub(crate) fn expand_local_home_path(path: &str) -> PathBuf {
-    let path = path.trim();
     if path == "~" {
         return local_home().unwrap_or_else(|| PathBuf::from(path));
     }

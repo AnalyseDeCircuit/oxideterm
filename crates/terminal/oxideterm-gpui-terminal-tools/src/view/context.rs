@@ -47,10 +47,9 @@ impl PanelView {
 
     pub(super) fn render_terminal_cwd_entry_list(
         &self,
-        visible: Vec<terminal_cwd::TerminalCwdVisibleEntry>,
+        visible: std::sync::Arc<[terminal_cwd::TerminalCwdVisibleEntry]>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.terminal.read(cx).sync_cwd_list_state(&visible);
         let total = visible.len();
         let state = self.terminal.read(cx).cwd_list_state();
         let spec = terminal_cwd::terminal_cwd_list_spec();

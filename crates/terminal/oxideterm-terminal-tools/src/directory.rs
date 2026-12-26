@@ -1,8 +1,8 @@
 // Copyright (C) 2026 OxideTerm contributors.
 // SPDX-License-Identifier: GPL-3.0-only
 
-use oxideterm_environment::{CurrentDirectoryEntry, sort_current_directory_entries};
-use oxideterm_sftp::{FileType as RemotePathFileType, ListFilter, SortOrder};
+use oxideterm_environment::CurrentDirectoryEntry;
+use oxideterm_sftp::FileType as RemotePathFileType;
 use oxideterm_ssh::{NodeId, NodeRouter};
 use std::{future::Future, time::Duration};
 const TERMINAL_CWD_REMOTE_LIST_TIMEOUT: Duration = Duration::from_secs(15);
@@ -32,41 +32,30 @@ pub async fn list_remote(
         TERMINAL_CWD_REMOTE_LIST_TIMEOUT,
         async move |shared| {
             let sftp = shared.lock().await;
-            sftp.list_dir_with_cwd(
-                &cwd,
-                Some(ListFilter {
-                    show_hidden: true,
-                    pattern: None,
-                    sort: SortOrder::Name,
-                }),
-            )
-            .await
+            sftp.list_dir_unsorted(&cwd).await
         },
     )
     .await?;
-    let (_, entries) = entries;
-    // SFTP already sorted by kind and Unicode lowercase. The picker trims
-    // names, so only whitespace at the boundaries can invalidate that order.
-    let needs_sort = entries
-        .iter()
-        .any(|entry| entry.name.trim().len() != entry.name.len());
-    let rows = entries
-        .into_iter()
-        .filter_map(|entry| match entry.file_type {
-            RemotePathFileType::Directory => CurrentDirectoryEntry::new(entry.name, entry.path),
-            RemotePathFileType::File
-            | RemotePathFileType::Symlink
-            | RemotePathFileType::Unknown => {
-                CurrentDirectoryEntry::new_file(entry.name, entry.path)
+    let mut best = std::collections::BTreeMap::new();
+    for (order, entry) in entries.into_iter().enumerate() {
+        let file = entry.file_type != RemotePathFileType::Directory;
+        let key = (file, entry.name.to_lowercase(), order);
+        if best.len() == max_entries && best.last_key_value().is_some_and(|(last, _)| last < &key) {
+            continue;
+        }
+        let row = if file {
+            CurrentDirectoryEntry::new_file(entry.name, entry.path)
+        } else {
+            CurrentDirectoryEntry::new(entry.name, entry.path)
+        };
+        if let Some(row) = row {
+            best.insert(key, row);
+            if best.len() > max_entries {
+                best.pop_last();
             }
-        });
-    if !needs_sort {
-        return Ok(rows.take(max_entries).collect());
+        }
     }
-    let mut rows = rows.collect::<Vec<_>>();
-    sort_current_directory_entries(&mut rows);
-    rows.truncate(max_entries);
-    Ok::<_, ()>(rows)
+    Ok(best.into_values().collect())
 }
 #[cfg(test)]
 mod tests {

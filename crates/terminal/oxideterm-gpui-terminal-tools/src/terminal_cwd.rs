@@ -59,6 +59,8 @@ pub(crate) struct TerminalCwdPickerState {
     snapshot: Option<CurrentDirectorySnapshot>,
     query: String,
     entries: Vec<CurrentDirectoryEntry>,
+    visible: std::sync::Arc<[TerminalCwdVisibleEntry]>,
+    remote_job: Option<crate::model::PanelJob>,
     highlighted_path: Option<String>,
     loading: bool,
     local_list_task: Option<Task<()>>,
@@ -79,6 +81,8 @@ impl Default for TerminalCwdPickerState {
             snapshot: None,
             query: String::new(),
             entries: Vec::new(),
+            visible: Default::default(),
+            remote_job: None,
             highlighted_path: None,
             loading: false,
             local_list_task: None,
@@ -102,6 +106,8 @@ impl TerminalCwdPickerState {
     }
 
     fn next_generation(&mut self) -> u64 {
+        self.remote_job = None;
+        self.visible = Default::default();
         self.local_list_task = None;
         self.clear_probe_wait();
         self.generation = self.generation.saturating_add(1);
@@ -349,15 +355,8 @@ impl TerminalTools {
         }
     }
 
-    pub fn visible_cwd_entries(&self) -> Vec<TerminalCwdVisibleEntry> {
-        let Some(path) = self.cwd_browse_path() else {
-            return Vec::new();
-        };
-        oxideterm_gpui_command_sender::cwd::choices(
-            path,
-            &self.cwd_picker.entries,
-            &self.cwd_picker.query,
-        )
+    pub fn visible_cwd_entries(&self) -> std::sync::Arc<[TerminalCwdVisibleEntry]> {
+        self.cwd_picker.visible.clone()
     }
 
     pub fn replace_cwd_query(
@@ -475,7 +474,7 @@ impl TerminalTools {
     }
 
     fn spawn_remote_cwd_directory_list(
-        &self,
+        &mut self,
         key: CurrentDirectoryKey,
         generation: u64,
         node_id: NodeId,
@@ -483,7 +482,7 @@ impl TerminalTools {
         let node_router = self.node_router.clone();
         let tx = self.cwd_tx.clone();
         let cwd = key.path().to_string();
-        self.runtime.spawn(async move {
+        let job = self.runtime.spawn(async move {
             let remote_result = oxideterm_terminal_tools::directory::list_remote(
                 node_router,
                 node_id,
@@ -500,6 +499,7 @@ impl TerminalTools {
                 outcome,
             });
         });
+        self.cwd_picker.remote_job = Some(crate::model::PanelJob(job.abort_handle()));
     }
 
     fn load_cwd_directory(
@@ -539,6 +539,7 @@ impl TerminalTools {
         {
             return false;
         }
+        self.cwd_picker.remote_job = None;
         self.cwd_picker.loading = false;
         match outcome {
             TerminalCwdListOutcome::Ready(entries) => {
@@ -561,7 +562,17 @@ impl TerminalTools {
     }
 
     fn ensure_cwd_highlight(&mut self) {
-        let visible = self.visible_cwd_entries();
+        let Some(path) = self.cwd_browse_path() else {
+            return;
+        };
+        let visible = oxideterm_gpui_command_sender::cwd::choices(
+            path,
+            &self.cwd_picker.entries,
+            &self.cwd_picker.query,
+        );
+        self.sync_cwd_list_state(&visible);
+        self.cwd_picker.visible = visible.into();
+        let visible = &self.cwd_picker.visible;
         if visible
             .iter()
             .any(|entry| Some(entry.path.as_str()) == self.cwd_picker.highlighted_path.as_deref())

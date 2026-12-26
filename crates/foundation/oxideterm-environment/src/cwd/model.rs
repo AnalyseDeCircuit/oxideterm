@@ -129,16 +129,11 @@ impl CurrentDirectoryEntry {
         kind: CurrentDirectoryEntryKind,
     ) -> Option<Self> {
         let name = name.into();
-        let name = name.trim();
         let path = normalize_current_directory_path(path)?;
         if name.is_empty() || name.chars().any(char::is_control) {
             return None;
         }
-        Some(Self {
-            name: name.to_string(),
-            path,
-            kind,
-        })
+        Some(Self { name, path, kind })
     }
 
     pub fn name(&self) -> &str {
@@ -202,11 +197,10 @@ pub fn current_directory_parent(path: &str) -> Option<String> {
 
 fn normalize_current_directory_path(path: impl Into<String>) -> Option<String> {
     let path = path.into();
-    let path = path.trim();
-    if path.is_empty() || path.chars().any(char::is_control) {
+    if path.trim().is_empty() || path.chars().any(char::is_control) {
         return None;
     }
-    Some(trim_redundant_trailing_separators(path))
+    Some(trim_redundant_trailing_separators(&path))
 }
 
 fn trim_redundant_trailing_separators(path: &str) -> String {
@@ -303,5 +297,11 @@ mod tests {
     fn entry_rejects_control_names() {
         assert!(CurrentDirectoryEntry::new("ok", "/tmp/ok").is_some());
         assert!(CurrentDirectoryEntry::new("bad\nname", "/tmp/bad").is_none());
+        let row = CurrentDirectoryEntry::new(" job ", "/tmp/ job ").unwrap();
+        assert_eq!((row.name(), row.path()), (" job ", "/tmp/ job "));
+        assert_eq!(
+            current_directory_cd_command(row.path()).as_deref(),
+            Some("cd '/tmp/ job '")
+        );
     }
 }
