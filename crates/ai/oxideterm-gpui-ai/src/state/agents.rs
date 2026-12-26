@@ -65,6 +65,7 @@ pub struct AiAgentWorkspace {
     communication_versions: std::cell::RefCell<HashMap<(AgentRunId, u64), bool>>,
     pub model_picker_open: bool,
     pub expanded_groups: HashMap<AgentGroupId, bool>,
+    pub by_parent: HashMap<String, Vec<AgentRunId>>,
     pub parent_revisions: HashMap<String, u64>,
     pub communication_pages: HashMap<AgentRunId, AgentCommunicationView>,
     pub detail_lists: HashMap<AgentRunId, gpui::ListState>,
@@ -109,6 +110,7 @@ impl AiAgentWorkspace {
             communication_versions: std::cell::RefCell::new(HashMap::new()),
             model_picker_open: false,
             expanded_groups: HashMap::new(),
+            by_parent: HashMap::new(),
             parent_revisions: HashMap::new(),
             detail_scroll: HashMap::new(),
             detail_lists: HashMap::new(),
@@ -203,6 +205,19 @@ impl AiWorkspaceEntity {
             .map(|message| message.id.clone())
             .collect();
         self.history_agent_created(&conversation, id.clone());
+        let ids = self
+            .agents
+            .by_parent
+            .entry(record.parent_message_id.clone())
+            .or_default();
+        if !ids.contains(&id) {
+            ids.push(id.clone());
+        }
+        self.chat_ui
+            .message_signature_cache
+            .borrow_mut()
+            .dirty
+            .insert(record.parent_message_id.clone());
         self.agents.records.insert(id, record);
         for message in messages {
             self.history_message_changed(&conversation, &message);
@@ -278,6 +293,11 @@ impl AiWorkspaceEntity {
                             .dirty
                             .borrow_mut()
                             .insert(record.snapshot.run.run_id.clone());
+                        self.chat_ui
+                            .message_signature_cache
+                            .borrow_mut()
+                            .dirty
+                            .insert(record.parent_message_id.clone());
                         *self
                             .agents
                             .parent_revisions
@@ -533,6 +553,7 @@ impl AiWorkspaceEntity {
                         let state = ai.history.auxiliary_pages.entry(owner).or_default();
                         state.before = page.before;
                         state.after = page.after;
+                        state.ordered = page.messages.iter().map(|m| m.id.clone()).collect();
                         state.descriptions = page
                             .messages
                             .into_iter()

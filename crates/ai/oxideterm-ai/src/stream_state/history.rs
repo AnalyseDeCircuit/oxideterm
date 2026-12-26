@@ -324,6 +324,7 @@ pub fn finalize_streaming_ai_messages_on_cancel(
         if message.role != AiChatRole::Assistant || !message.is_streaming {
             continue;
         }
+        super::materialize_plain_turn(message);
         let pending_calls = message
             .tool_calls
             .iter()
@@ -425,21 +426,28 @@ pub fn cancel_rejected_tool_call(call: &serde_json::Value) -> Option<(String, St
     Some((id.to_string(), name.to_string(), arguments.to_string()))
 }
 
-pub fn ai_estimated_tokens(text: &str) -> usize {
-    if text.is_empty() {
-        return 0;
+#[derive(Default)]
+pub struct TextTokenEstimate(usize);
+impl TextTokenEstimate {
+    pub fn push(&mut self, text: &str) {
+        for ch in text.chars() {
+            self.0 += if matches!(ch as u32,0x4e00..=0x9fff|0x3040..=0x309f|0x30a0..=0x30ff|0xac00..=0xd7af)
+            {
+                6
+            } else {
+                ch.len_utf16()
+            };
+        }
     }
-    let cjk_count = text
-        .chars()
-        .filter(|ch| {
-            matches!(
-                *ch as u32,
-                0x4e00..=0x9fff | 0x3040..=0x309f | 0x30a0..=0x30ff | 0xac00..=0xd7af
-            )
-        })
-        .count();
-    let non_cjk_count = text.encode_utf16().count().saturating_sub(cjk_count);
-    ((cjk_count as f64 * 1.5 + non_cjk_count as f64 * 0.25) * 1.15).ceil() as usize
+    pub fn tokens(&self) -> usize {
+        (self.0 as f64 * 0.25 * 1.15).ceil() as usize
+    }
+}
+
+pub fn ai_estimated_tokens(text: &str) -> usize {
+    let mut estimate = TextTokenEstimate::default();
+    estimate.push(text);
+    estimate.tokens()
 }
 
 pub fn ai_response_reserve(context_window: usize) -> usize {
@@ -847,11 +855,28 @@ pub fn expand_ai_live_turn_replays(
     history: &mut Vec<AiChatMessage>,
     replays: &std::collections::HashMap<String, AiLiveTurnReplay>,
 ) {
-    if replays.is_empty() {
-        return;
-    }
+    expand_replays(history, |id| replays.get(id), replays.values())
+}
+
+pub fn expand_scoped_turn_replays(
+    history: &mut Vec<AiChatMessage>,
+    replays: &std::collections::HashMap<String, (u64, AiLiveTurnReplay)>,
+    scope: u64,
+) {
+    expand_replays(
+        history,
+        |id| replays.get(id).filter(|(s, _)| *s == scope).map(|(_, r)| r),
+        replays
+            .values()
+            .filter_map(|(s, r)| (*s == scope).then_some(r)),
+    )
+}
+fn expand_replays<'a>(
+    history: &mut Vec<AiChatMessage>,
+    lookup: impl Fn(&str) -> Option<&'a AiLiveTurnReplay>,
+    replays: impl Iterator<Item = &'a AiLiveTurnReplay>,
+) {
     let user_overrides: std::collections::HashMap<&str, &str> = replays
-        .values()
         .filter_map(|replay| replay.user_override.as_ref())
         .map(|(id, content)| (id.as_str(), content.as_str()))
         .collect();
@@ -865,7 +890,7 @@ pub fn expand_ai_live_turn_replays(
         }
         if message.role == AiChatRole::Assistant
             && !message.is_streaming
-            && let Some(replay) = replays.get(&message.id)
+            && let Some(replay) = lookup(&message.id)
             && !replay.messages.is_empty()
         {
             expanded_ids.insert(message.id);
@@ -878,7 +903,7 @@ pub fn expand_ai_live_turn_replays(
                 // already contains the original tool messages for that turn.
                 continue;
             }
-            if let Some(replay) = replays.get(assistant_id)
+            if let Some(replay) = lookup(assistant_id)
                 && !replay.messages.is_empty()
             {
                 expanded_ids.insert(assistant_id.to_owned());

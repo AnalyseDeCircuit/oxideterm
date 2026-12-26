@@ -7,7 +7,83 @@ pub struct History(Rc<RefCell<Store>>);
 #[derive(Clone, Default)]
 struct Store {
     heads: HashMap<String, ConversationHead>,
-    branches: HashMap<(String, String), Rc<Vec<AiChatMessage>>>,
+    branches: HashMap<(String, String), Rc<BranchRows>>,
+}
+#[derive(Clone)]
+struct Row {
+    revision: u64,
+    view: Arc<HistoryMessageView>,
+}
+impl std::ops::Deref for Row {
+    type Target = AiChatMessage;
+    fn deref(&self) -> &AiChatMessage {
+        &self.view.message
+    }
+}
+#[derive(Clone, Default)]
+struct BranchRows {
+    rows: Vec<Row>,
+    positions: HashMap<String, usize>,
+}
+impl std::ops::Deref for BranchRows {
+    type Target = [Row];
+    fn deref(&self) -> &[Row] {
+        &self.rows
+    }
+}
+impl BranchRows {
+    fn put(&mut self, message: AiChatMessage, revision: u64) {
+        let i = *self
+            .positions
+            .entry(message.id.clone())
+            .or_insert(self.rows.len());
+        let row = Row {
+            revision,
+            view: Arc::new(HistoryMessageView {
+                message,
+                section: 0,
+                first_section: 0,
+                sections: 1,
+                more: vec![],
+            }),
+        };
+        if i == self.rows.len() {
+            self.rows.push(row);
+        } else {
+            self.rows[i] = row;
+        }
+    }
+    fn reindex(&mut self) {
+        self.positions = self
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (m.id.clone(), i))
+            .collect();
+    }
+    fn get_id(&self, id: &str) -> Option<&Row> {
+        self.rows.get(*self.positions.get(id)?)
+    }
+}
+impl Store {
+    fn put(
+        &mut self,
+        c: String,
+        b: String,
+        message: AiChatMessage,
+        revision: u64,
+    ) -> Result<(), HistoryWriteFailed> {
+        let h = self
+            .heads
+            .get_mut(&c)
+            .filter(|h| h.active_branch == b)
+            .ok_or(HistoryWriteFailed)?;
+        let rows = Rc::make_mut(self.branches.get_mut(&(c, b)).ok_or(HistoryWriteFailed)?);
+        rows.put(message, revision);
+        h.revision = revision;
+        h.conversation.message_count = rows.len();
+        Ok(())
+    }
 }
 fn done() -> HostTask {
     HostTask::new(|| {})
@@ -17,10 +93,14 @@ impl AiHistoryHost for History {
         &self,
         limit: usize,
     ) -> HostFuture<Result<(AiHistorySession, Vec<ConversationHead>, u64), HistoryReadFailed>> {
-        let mut heads: Vec<_> = self.0.borrow().heads.values().cloned().collect();
-        heads.sort_by_key(|v| std::cmp::Reverse(v.conversation.updated_at_ms));
+        let store = self.0.borrow();
+        let mut heads: Vec<_> = store.heads.values().collect();
+        heads.sort_by(|a, b| {
+            (b.conversation.updated_at_ms, &b.conversation.id)
+                .cmp(&(a.conversation.updated_at_ms, &a.conversation.id))
+        });
         let rev = heads.iter().map(|v| v.revision).max().unwrap_or(0);
-        heads.truncate(limit);
+        let heads = heads.into_iter().take(limit).cloned().collect();
         let session = AiHistorySession {
             reader: Rc::new(self.clone()),
             writer: Rc::new(self.clone()),
@@ -34,6 +114,23 @@ impl AiHistoryWriter for History {
     }
     fn submit(&self, ops: Vec<HistoryMutation>) -> HostFuture<Result<(), HistoryWriteFailed>> {
         let result = (|| {
+            // A single validated replacement cannot fail after mutation. Multi-operation
+            // batches stage metadata and share unmodified immutable rows until commit.
+            if matches!(ops.as_slice(), [HistoryMutation::PutMessage { .. }]) {
+                let Some(HistoryMutation::PutMessage {
+                    conversation_id,
+                    branch_id,
+                    message,
+                    revision,
+                }) = ops.into_iter().next()
+                else {
+                    unreachable!()
+                };
+                return self
+                    .0
+                    .borrow_mut()
+                    .put(conversation_id, branch_id, message, revision);
+            }
             let mut all = self.0.borrow().clone();
             for op in ops {
                 use HistoryMutation::*;
@@ -42,6 +139,14 @@ impl AiHistoryWriter for History {
                         conversation,
                         revision,
                     } => {
+                        let mut conversation = conversation;
+                        let mut rows = BranchRows::default();
+                        for message in std::mem::take(&mut conversation.messages) {
+                            rows.put(message, revision);
+                        }
+                        conversation.messages_loaded = false;
+                        all.branches
+                            .insert((conversation.id.clone(), "main".into()), Rc::new(rows));
                         all.heads.insert(
                             conversation.id.clone(),
                             ConversationHead {
@@ -62,10 +167,19 @@ impl AiHistoryWriter for History {
                             .heads
                             .get_mut(&conversation.id)
                             .ok_or(HistoryWriteFailed)?;
-                        conversation.messages = std::mem::take(&mut h.conversation.messages);
+                        conversation.messages.clear();
+                        conversation.messages_loaded = false;
                         h.conversation = conversation;
                         h.metadata_revision = revision;
                         h.revision = revision;
+                    }
+                    PutMessage {
+                        conversation_id,
+                        branch_id,
+                        message,
+                        revision,
+                    } => {
+                        all.put(conversation_id, branch_id, message, revision)?;
                     }
                     Rename {
                         conversation_id,
@@ -82,30 +196,6 @@ impl AiHistoryWriter for History {
                         h.title_revision = revision;
                         h.revision = revision;
                     }
-                    PutMessage {
-                        conversation_id,
-                        branch_id,
-                        message,
-                        revision,
-                    } => {
-                        let h = all
-                            .heads
-                            .get_mut(&conversation_id)
-                            .filter(|h| h.active_branch == branch_id)
-                            .ok_or(HistoryWriteFailed)?;
-                        if let Some(m) = h
-                            .conversation
-                            .messages
-                            .iter_mut()
-                            .find(|m| m.id == message.id)
-                        {
-                            *m = message
-                        } else {
-                            h.conversation.messages.push(message);
-                        }
-                        h.revision = revision;
-                        h.conversation.message_count = h.conversation.messages.len();
-                    }
                     DeleteMessage {
                         conversation_id,
                         branch_id,
@@ -117,9 +207,17 @@ impl AiHistoryWriter for History {
                             .get_mut(&conversation_id)
                             .filter(|h| h.active_branch == branch_id)
                             .ok_or(HistoryWriteFailed)?;
-                        h.conversation.messages.retain(|m| m.id != message_id);
+                        let rows = Rc::make_mut(
+                            all.branches
+                                .get_mut(&(conversation_id, branch_id))
+                                .ok_or(HistoryWriteFailed)?,
+                        );
+                        if let Some(&i) = rows.positions.get(&message_id) {
+                            rows.rows.remove(i);
+                            rows.reindex();
+                        }
                         h.revision = revision;
-                        h.conversation.message_count = h.conversation.messages.len();
+                        h.conversation.message_count = rows.len();
                     }
                     DeleteConversation {
                         conversation_id, ..
@@ -148,27 +246,34 @@ impl AiHistoryWriter for History {
                         {
                             return Err(HistoryWriteFailed);
                         }
-                        let old = &head.conversation.messages;
-                        let index = |id: &str| {
-                            old.iter()
-                                .position(|m| m.id == id)
-                                .ok_or(HistoryWriteFailed)
-                        };
+                        let old = all
+                            .branches
+                            .get(&(conversation_id.clone(), source_branch))
+                            .ok_or(HistoryWriteFailed)?;
+                        let index =
+                            |id: &str| old.positions.get(id).copied().ok_or(HistoryWriteFailed);
                         let prefix = match (after_message, before_message) {
                             (Some(id), None) => index(&id)? + 1,
                             (None, Some(id)) => index(&id)?,
                             (None, None) => 0,
                             _ => return Err(HistoryWriteFailed),
                         };
-                        let mut next = old[..prefix].to_vec();
-                        next.append(&mut messages);
-                        let previous = std::mem::replace(&mut head.conversation.messages, next);
+                        let mut next = BranchRows {
+                            rows: old[..prefix].to_vec(),
+                            positions: Default::default(),
+                        };
+                        next.reindex();
+                        for message in messages.drain(..) {
+                            next.put(message, revision);
+                        }
+                        head.conversation.message_count = next.len();
+                        head.conversation.turn_count = next
+                            .iter()
+                            .map(|m| ai_conversation_turn_count(std::slice::from_ref(&**m)))
+                            .sum();
                         all.branches
-                            .insert((conversation_id, source_branch), Rc::new(previous));
+                            .insert((conversation_id, branch_id.clone()), Rc::new(next));
                         head.active_branch = branch_id;
-                        head.conversation.message_count = head.conversation.messages.len();
-                        head.conversation.turn_count =
-                            ai_conversation_turn_count(&head.conversation.messages);
                         head.structure_revision = revision;
                         head.revision = revision;
                     }
@@ -203,16 +308,11 @@ impl History {
         let store = self.0.borrow();
         let h = store.heads.get(conversation).ok_or(HistoryReadFailed)?;
         let mut view = h.conversation.clone();
-        if h.active_branch != branch {
-            view.messages = store
-                .branches
-                .get(&(conversation.into(), branch.into()))
-                .ok_or(HistoryReadFailed)?
-                .as_ref()
-                .clone();
-            view.message_count = view.messages.len();
-            view.turn_count = ai_conversation_turn_count(&view.messages);
-        }
+        let rows = store.messages(conversation, branch)?;
+        view.messages = rows.iter().map(|m| m.view.message.clone()).collect();
+        view.message_count = view.messages.len();
+        view.messages_loaded = true;
+        view.turn_count = ai_conversation_turn_count(&view.messages);
         Ok(view)
     }
     pub(super) fn request_messages(
@@ -221,15 +321,12 @@ impl History {
         reply: &str,
     ) -> Result<Vec<(String, String)>, HistoryReadFailed> {
         let store = self.0.borrow();
-        let messages = &store
-            .heads
-            .get(c)
-            .ok_or(HistoryReadFailed)?
-            .conversation
-            .messages;
-        let end = messages
-            .iter()
-            .position(|m| m.id == reply && m.role == AiChatRole::Assistant)
+        let head = store.heads.get(c).ok_or(HistoryReadFailed)?;
+        let messages = store.messages(c, &head.active_branch)?;
+        let end = *messages
+            .positions
+            .get(reply)
+            .filter(|&&i| messages[i].role == AiChatRole::Assistant)
             .ok_or(HistoryReadFailed)?;
         Ok(messages[..end]
             .iter()
@@ -246,13 +343,16 @@ impl History {
             .collect())
     }
 
-    fn msg(&self, c: &str, storage: &str) -> Result<AiChatMessage, HistoryReadFailed> {
-        let (branch, id) = storage.split_once(':').ok_or(HistoryReadFailed)?;
-        let store = self.0.borrow();
-        store
+    fn msg(&self, c: &str, storage: &str, revision: u64) -> Result<Row, HistoryReadFailed> {
+        let (len, raw) = storage.split_once(':').ok_or(HistoryReadFailed)?;
+        let (branch, id) = raw
+            .split_at_checked(len.parse().map_err(|_| HistoryReadFailed)?)
+            .ok_or(HistoryReadFailed)?;
+        self.0
+            .borrow()
             .messages(c, branch)?
-            .iter()
-            .find(|m| m.id == id)
+            .get_id(id)
+            .filter(|row| row.revision == revision)
             .cloned()
             .ok_or(HistoryReadFailed)
     }
@@ -282,19 +382,19 @@ impl History {
                     let m = &messages[i];
                     MessageDescriptor {
                         id: m.id.clone(),
-                        storage_id: format!("{branch}:{}", m.id),
+                        storage_id: format!("{}:{branch}{}", branch.len(), m.id),
                         sequence: i as u64 + 1,
                         role: m.role,
                         timestamp_ms: m.timestamp_ms,
                         preview: m.content.chars().take(160).collect(),
-                        turn_count: ai_conversation_turn_count(std::slice::from_ref(m)),
+                        turn_count: ai_conversation_turn_count(std::slice::from_ref(&**m)),
                         history_count: m
                             .metadata
                             .as_ref()
                             .filter(|m| m.kind == "compaction-anchor")
                             .and_then(|m| m.original_count)
                             .unwrap_or(1),
-                        revision,
+                        revision: m.revision,
                     }
                 })
                 .collect(),
@@ -303,29 +403,19 @@ impl History {
 }
 
 impl Store {
-    fn messages(&self, c: &str, branch: &str) -> Result<&[AiChatMessage], HistoryReadFailed> {
-        let head = self.heads.get(c).ok_or(HistoryReadFailed)?;
-        if head.active_branch == branch {
-            Ok(&head.conversation.messages)
-        } else {
-            self.branches
-                .get(&(c.into(), branch.into()))
-                .map(|m| m.as_slice())
-                .ok_or(HistoryReadFailed)
-        }
+    fn messages(&self, c: &str, branch: &str) -> Result<&BranchRows, HistoryReadFailed> {
+        self.branches
+            .get(&(c.into(), branch.into()))
+            .map(Rc::as_ref)
+            .ok_or(HistoryReadFailed)
     }
 }
 
 fn message_range(
-    messages: &[AiChatMessage],
+    messages: &BranchRows,
     range: &AiHistoryRange,
 ) -> Result<std::ops::Range<usize>, HistoryReadFailed> {
-    let index = |id: &str| {
-        messages
-            .iter()
-            .position(|m| m.id == id)
-            .ok_or(HistoryReadFailed)
-    };
+    let index = |id: &str| messages.positions.get(id).copied().ok_or(HistoryReadFailed);
     let start = range
         .first_message_id
         .as_deref()
@@ -450,10 +540,13 @@ impl AiHistoryReader for History {
         &self,
         conversation: String,
         storage: String,
-        _revision: u64,
+        revision: u64,
         reply: HistoryReply<String>,
     ) -> HostTask {
-        reply(self.msg(&conversation, &storage).map(|m| m.content));
+        reply(
+            self.msg(&conversation, &storage, revision)
+                .map(|m| m.content.clone()),
+        );
         done()
     }
     fn message_by_id(
@@ -463,12 +556,16 @@ impl AiHistoryReader for History {
         id: String,
         reply: HistoryReply<oxideterm_ai::AiChatMessage>,
     ) -> HostTask {
-        reply(self.branch(&conversation, &branch).and_then(|c| {
-            c.messages
-                .into_iter()
-                .find(|m| m.id == id)
-                .ok_or(HistoryReadFailed)
-        }));
+        reply(
+            self.0
+                .borrow()
+                .messages(&conversation, &branch)
+                .and_then(|rows| {
+                    rows.get_id(&id)
+                        .map(|m| m.view.message.clone())
+                        .ok_or(HistoryReadFailed)
+                }),
+        );
         done()
     }
     fn retry_messages(
@@ -489,7 +586,10 @@ impl AiHistoryReader for History {
         let result = (|| {
             let store = self.0.borrow();
             let messages = store.messages(&conversation, &range.branch_id)?;
-            Ok(messages[message_range(messages, &range)?].to_vec())
+            Ok(messages[message_range(messages, &range)?]
+                .iter()
+                .map(|m| m.view.message.clone())
+                .collect())
         })();
         reply(result);
         done()
@@ -509,9 +609,8 @@ impl AiHistoryReader for History {
         limit: usize,
         reply: HistoryReply<Vec<ConversationHead>>,
     ) -> HostTask {
-        let mut rows = self
-            .0
-            .borrow()
+        let store = self.0.borrow();
+        let mut rows = store
             .heads
             .values()
             .filter(|h| {
@@ -520,13 +619,13 @@ impl AiHistoryReader for History {
                         (h.conversation.updated_at_ms, &h.conversation.id) < (*time, id)
                     })
             })
-            .cloned()
             .collect::<Vec<_>>();
         rows.sort_by(|a, b| {
             (b.conversation.updated_at_ms, &b.conversation.id)
                 .cmp(&(a.conversation.updated_at_ms, &a.conversation.id))
         });
-        rows.truncate(limit);
+        let rows = rows.into_iter().take(limit).cloned().collect();
+        drop(store);
         reply(Ok(rows));
         done()
     }
@@ -558,19 +657,14 @@ impl AiHistoryReader for History {
         &self,
         conversation: String,
         storage_id: String,
-        _revision: u64,
+        revision: u64,
         _section: Option<u64>,
         reply: HistoryReply<Arc<HistoryMessageView>>,
     ) -> HostTask {
-        reply(self.msg(&conversation, &storage_id).map(|message| {
-            Arc::new(HistoryMessageView {
-                message,
-                section: 0,
-                first_section: 0,
-                sections: 1,
-                more: vec![],
-            })
-        }));
+        reply(
+            self.msg(&conversation, &storage_id, revision)
+                .map(|row| row.view),
+        );
         done()
     }
     fn content(
@@ -602,7 +696,10 @@ impl AiHistoryReader for History {
                 limit,
             )?;
             Ok(HistoryPage {
-                messages: messages[range].to_vec(),
+                messages: messages[range]
+                    .iter()
+                    .map(|m| m.view.message.clone())
+                    .collect(),
                 before,
                 revision,
             })

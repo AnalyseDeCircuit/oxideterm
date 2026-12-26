@@ -3,7 +3,7 @@ use oxideterm_ai::{AiHistoryRange, MessagePage};
 
 pub struct ArchiveView {
     pub range: AiHistoryRange,
-    pub messages: Vec<oxideterm_ai::MessageDescriptor>,
+    pub messages: Arc<[oxideterm_ai::MessageDescriptor]>,
     pub list: gpui::ListState,
     pub before: Option<HistoryCursor>,
     pub expanded: bool,
@@ -32,10 +32,11 @@ impl AiWorkspaceEntity {
         if let Some(view) = self.history.archives.get_mut(&key) {
             if view.expanded && view.range == range {
                 view.expanded = false;
-                view.messages.clear();
+                view.messages = Arc::default();
                 self.history
                     .auxiliary_pages
                     .remove(&HistoryViewOwner::Archive(conversation, message));
+                self.chat_ui.message_signature_cache.borrow_mut().relayout();
                 view.revision += 1;
                 if let Some(task) = self.history.archive_tasks.remove(&key) {
                     task.abort();
@@ -47,7 +48,7 @@ impl AiWorkspaceEntity {
             key,
             ArchiveView {
                 range: range,
-                messages: Vec::new(),
+                messages: Arc::default(),
                 list: gpui::ListState::new(0, gpui::ListAlignment::Top, gpui::px(500.0)),
                 before: None,
                 expanded: true,
@@ -94,6 +95,7 @@ impl AiWorkspaceEntity {
         };
         view.loading = true;
         view.failed = false;
+        self.chat_ui.message_signature_cache.borrow_mut().relayout();
         view.revision += 1;
         let revision = view.revision;
         let before = view.cursors.last().cloned().flatten();
@@ -145,6 +147,7 @@ impl AiWorkspaceEntity {
         }
         self.history.archive_tasks.remove(&delivery.key);
         view.loading = false;
+        self.chat_ui.message_signature_cache.borrow_mut().relayout();
         view.revision += 1;
         match delivery.result {
             Ok(page) => {
@@ -160,7 +163,7 @@ impl AiWorkspaceEntity {
                     HistoryViewOwner::Archive(delivery.key.0, delivery.key.1),
                     state,
                 );
-                view.messages = page.messages;
+                view.messages = page.messages.into();
                 view.before = page.before;
             }
             Err(()) => view.failed = true,

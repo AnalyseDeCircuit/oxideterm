@@ -48,43 +48,38 @@ pub fn ai_chat_virtual_list_spec() -> TauriVirtualListSpec {
 
 #[derive(Default)]
 pub struct AiChatMessageSignatureCache {
-    pub conversation_id: Option<String>,
-    pub signatures: HashMap<String, u64>,
+    pub(crate) structure: u64,
+    pub(crate) revision: u64,
+    pub(crate) layout: u64,
+    pub(crate) dirty: HashSet<String>,
+    versions: HashMap<String, u64>,
+    stable: HashMap<String, u64>,
 }
-
 impl AiChatMessageSignatureCache {
-    pub fn select_conversation(&mut self, conversation_id: &str) {
-        if self.conversation_id.as_deref() == Some(conversation_id) {
-            return;
-        }
-        self.conversation_id = Some(conversation_id.to_string());
-        self.signatures.clear();
-    }
-
-    pub fn signature_for(&mut self, message_id: &str, compute: impl FnOnce() -> u64) -> u64 {
-        if let Some(signature) = self.signatures.get(message_id) {
-            return *signature;
-        }
-        let signature = compute();
-        self.signatures.insert(message_id.to_string(), signature);
-        signature
-    }
-
-    pub fn invalidate_message(&mut self, message_id: &str) {
-        self.signatures.remove(message_id);
-    }
-
     pub fn invalidate_all(&mut self) {
-        self.signatures.clear();
+        self.revision = self.revision.wrapping_add(1);
+        self.structure = self.revision;
+        self.versions.clear();
+        self.stable.clear();
+        self.dirty.clear();
     }
-
-    pub fn needs_prune(&self, retained_count: usize) -> bool {
-        self.signatures.len() > retained_count.saturating_add(32)
+    pub fn invalidate_message(&mut self, id: &str) {
+        self.append(id);
+        self.stable.insert(id.into(), self.revision);
     }
-
-    pub fn prune(&mut self, retained_message_ids: &HashSet<&str>) {
-        self.signatures
-            .retain(|message_id, _| retained_message_ids.contains(message_id.as_str()));
+    pub(crate) fn append(&mut self, id: &str) {
+        self.revision = self.revision.wrapping_add(1);
+        self.versions.insert(id.into(), self.revision);
+        self.dirty.insert(id.into());
+    }
+    pub(crate) fn version(&self, id: &str, tail: bool) -> u64 {
+        (if tail { &self.versions } else { &self.stable })
+            .get(id)
+            .copied()
+            .unwrap_or(self.structure)
+    }
+    pub(crate) fn relayout(&mut self) {
+        self.layout = self.layout.wrapping_add(1);
     }
 }
 

@@ -20,6 +20,7 @@ impl HistoryViewOwner {
 #[derive(Default)]
 pub struct HistoryPageState {
     pub branch: String,
+    pub ordered: Vec<String>,
     pub descriptions: HashMap<String, MessageDescriptor>,
     pub before: Option<HistoryCursor>,
     pub after: Option<HistoryCursor>,
@@ -33,7 +34,8 @@ pub struct HistoryPageState {
     pub body_revisions: HashMap<String, u64>,
     body_tokens: HashMap<String, u64>,
     sections: HashMap<String, u64>,
-    body_tasks: HashMap<String, crate::bridge::HostTask>,
+    pub(crate) collapsed: HashSet<String>,
+    pub(crate) body_tasks: HashMap<String, crate::bridge::HostTask>,
     anchor: Option<(String, gpui::Pixels)>,
 }
 
@@ -290,15 +292,25 @@ impl AiWorkspaceEntity {
             page.bodies.retain(|id, _| unchanged.contains(id));
             page.body_leases.retain(|id, _| unchanged.contains(id));
             page.descriptions.clear();
+            page.ordered.clear();
             page.sections.clear();
             page.body_revisions.clear();
             page.body_tokens.clear();
         }
-        let old_ids: HashSet<_> = page.descriptions.keys().cloned().collect();
+        // Both cursor directions return chronological, non-overlapping slices.
+        // Keep the old row objects (including hydrated headers) for the overlap.
+        let mut order = Vec::with_capacity(page.ordered.len() + incoming.messages.len());
+        if !matches!(delivery.direction, PageDirection::Older) {
+            order.append(&mut page.ordered);
+        }
         for description in incoming.messages {
+            if !page.descriptions.contains_key(&description.id) {
+                order.push(description.id.clone());
+            }
             page.descriptions
                 .insert(description.id.clone(), description);
         }
+        order.append(&mut page.ordered);
         match delivery.direction {
             PageDirection::Initial | PageDirection::Around(_) => {
                 page.before = incoming.before;
@@ -307,35 +319,29 @@ impl AiWorkspaceEntity {
             PageDirection::Older => page.before = incoming.before,
             PageDirection::Newer => page.after = incoming.after,
         }
-        let mut descriptions: Vec<_> = page.descriptions.values().cloned().collect();
-        descriptions.sort_unstable_by_key(|message| message.sequence);
-        if descriptions.len() > WINDOW_MESSAGES {
-            match delivery.direction {
-                PageDirection::Older => {
-                    descriptions.truncate(WINDOW_MESSAGES);
-                    page.after = descriptions.last().map(|message| HistoryCursor {
-                        conversation_id: delivery.id.clone(),
-                        branch_id: delivery.branch.clone(),
-                        revision: incoming.revision,
-                        before_sequence: message.sequence,
-                    });
-                }
-                _ => {
-                    descriptions.drain(..descriptions.len() - WINDOW_MESSAGES);
-                    page.before = descriptions.first().map(|message| HistoryCursor {
-                        conversation_id: delivery.id.clone(),
-                        branch_id: delivery.branch.clone(),
-                        revision: incoming.revision,
-                        before_sequence: message.sequence,
-                    });
-                }
+        if order.len() > WINDOW_MESSAGES {
+            let older = matches!(delivery.direction, PageDirection::Older);
+            let edge = if older {
+                order.truncate(WINDOW_MESSAGES);
+                &order[WINDOW_MESSAGES - 1]
+            } else {
+                order.drain(..order.len() - WINDOW_MESSAGES);
+                &order[0]
+            };
+            let cursor = HistoryCursor {
+                conversation_id: delivery.id.clone(),
+                branch_id: delivery.branch.clone(),
+                revision: incoming.revision,
+                before_sequence: page.descriptions[edge].sequence,
+            };
+            if older {
+                page.after = Some(cursor);
+            } else {
+                page.before = Some(cursor);
             }
         }
-        let retained: HashSet<_> = descriptions
-            .iter()
-            .map(|message| message.id.clone())
-            .collect();
-        page.descriptions.retain(|id, _| retained.contains(id));
+        let retained: HashSet<_> = order.iter().collect();
+        page.collapsed.retain(|id| retained.contains(id));
         page.bodies.retain(|id, _| retained.contains(id));
         page.body_leases.retain(|id, _| retained.contains(id));
         page.sections.retain(|id, _| retained.contains(id));
@@ -344,30 +350,36 @@ impl AiWorkspaceEntity {
         page.body_tokens.retain(|id, _| retained.contains(id));
         page.body_tasks.retain(|id, _| retained.contains(id));
         let changes = self.history.changes.borrow();
-        let pending = &changes.messages;
+        let pending = changes.messages.get(&delivery.id);
+        let is_pending = |id: &str| pending.is_some_and(|messages| messages.contains_key(id));
         let mut live = HashMap::new();
         let mut tail = Vec::new();
         for message in std::mem::take(&mut conversation.messages) {
-            if pending.contains_key(&(delivery.id.clone(), message.id.clone()))
-                || message.is_streaming
-            {
-                if retained.contains(&message.id) {
+            if retained.contains(&message.id) {
+                if !fresh || message.is_streaming || is_pending(&message.id) {
                     live.insert(message.id.clone(), message);
-                } else {
-                    tail.push(message);
                 }
-            } else if !fresh && !old_ids.contains(&message.id) && !retained.contains(&message.id) {
+            } else if is_pending(&message.id)
+                || message.is_streaming
+                || (!fresh && !page.descriptions.contains_key(&message.id))
+            {
                 tail.push(message);
             }
         }
-        conversation.messages = descriptions
-            .into_iter()
-            .map(|description| {
-                live.remove(&description.id)
-                    .unwrap_or_else(|| preview_message(&description))
+        conversation.messages = order
+            .iter()
+            .map(|id| {
+                live.remove(id)
+                    .unwrap_or_else(|| preview_message(&page.descriptions[id]))
             })
             .chain(tail)
             .collect();
+        page.descriptions.retain(|id, _| retained.contains(id));
+        page.ordered = order;
+        self.chat_ui
+            .message_signature_cache
+            .borrow_mut()
+            .invalidate_all();
         conversation.messages_loaded = true;
         drop(changes);
         self.history
@@ -427,7 +439,8 @@ impl AiWorkspaceEntity {
             .changes
             .borrow()
             .messages
-            .get(&(owner.conversation().into(), id.into()))
+            .get(owner.conversation())
+            .and_then(|messages| messages.get(id))
             .copied()
             .unwrap_or(self.history.committed);
         oxideterm_ai::live_message_view(message, owner.conversation(), revision, section)
@@ -489,7 +502,15 @@ impl AiWorkspaceEntity {
         section: Option<u64>,
         retry: bool,
     ) {
-        if self.live_history_view(&owner, &message).is_some() {
+        if !matches!(owner, HistoryViewOwner::Archive(..))
+            && (self
+                .history_view(&owner)
+                .is_none_or(|p| !p.descriptions.contains_key(&message))
+                || self.history_message_is_pending(owner.conversation(), &message))
+            && self
+                .history_message(owner.conversation(), &message)
+                .is_some()
+        {
             let page = match &owner {
                 HistoryViewOwner::Main(id) => self.history.pages.entry(id.clone()).or_default(),
                 _ => self
@@ -517,7 +538,7 @@ impl AiWorkspaceEntity {
         let Some(page) = self.history_view_mut(&owner) else {
             return;
         };
-        let Some(description) = page.descriptions.get(&message).cloned() else {
+        let Some(description) = page.descriptions.get(&message) else {
             return;
         };
         if !retry && (page.body_tasks.contains_key(&message) || page.body_errors.contains(&message))
@@ -538,13 +559,17 @@ impl AiWorkspaceEntity {
         *token += 1;
         let token = *token;
         let key = message.clone();
-        let storage_id = description.storage_id;
+        let storage_id = description.storage_id.clone();
         let revision = description.revision;
-        let task = store.body(
-            owner.conversation().to_owned(),
-            storage_id.clone(),
-            revision,
-            section,
+        let collapsed = matches!(owner, HistoryViewOwner::Main(_)) && !retry && section.is_none();
+        if collapsed {
+            page.collapsed.insert(message.clone());
+        } else {
+            page.collapsed.remove(&message);
+        }
+        let conversation = owner.conversation().to_owned();
+        let storage = storage_id.clone();
+        let reply: crate::bridge::history::HistoryReply<Arc<HistoryMessageView>> =
             Box::new(move |result| {
                 let result = result.map_err(|_| ());
                 let _ = sender.send(Delivery::Body(BodyDelivery {
@@ -557,8 +582,12 @@ impl AiWorkspaceEntity {
                     result,
                 }));
                 wake.mark();
-            }),
-        );
+            });
+        let task = if collapsed {
+            store.collapsed_body(conversation, storage, revision, reply)
+        } else {
+            store.body(conversation, storage, revision, section, reply)
+        };
         page.body_tasks.insert(key, task);
     }
 

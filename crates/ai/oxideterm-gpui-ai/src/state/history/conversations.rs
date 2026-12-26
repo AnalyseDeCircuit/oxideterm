@@ -95,16 +95,16 @@ impl AiWorkspaceEntity {
         };
         page.advance(&heads);
         heads.truncate(CONVERSATION_PAGE_SIZE);
+        let mut known: std::collections::HashSet<_> = self
+            .conversation_state
+            .conversations
+            .iter()
+            .map(|item| item.id.clone())
+            .collect();
         for head in heads {
             let id = &head.conversation.id;
             // Local edits and deletions can precede this snapshot's delivery.
-            if self.history.deleted_conversations.contains(id)
-                || self
-                    .conversation_state
-                    .conversations
-                    .iter()
-                    .any(|item| &item.id == id)
-            {
+            if self.history.deleted_conversations.contains(id) || !known.insert(id.clone()) {
                 continue;
             }
             self.history.branches.insert(id.clone(), head.active_branch);

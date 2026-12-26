@@ -161,7 +161,7 @@ pub struct HistoryStreamSnapshot {
     parts: usize,
     last_text: Option<Arc<Zeroizing<String>>>,
     turn_exists: bool,
-    fields: fields::MessageFields,
+    fields: Arc<fields::MessageFields>,
     tool_links: Arc<std::collections::BTreeMap<String, ToolParts>>,
 }
 
@@ -190,10 +190,120 @@ pub(crate) enum Change {
     Remove,
 }
 
+// This work item owns only the growing text, never earlier tools, branch tails
+// or provider payloads. Redact the whole changed field on the worker: a suffix
+// can change whether the end of the previous prefix was sensitive.
+pub struct HistoryTextUpdate {
+    base: HistoryStreamSnapshot,
+    revision: u64,
+    thinking: bool,
+    text: Zeroizing<String>,
+    part_start: Option<usize>,
+}
+impl HistoryTextUpdate {
+    pub fn prepare(self) -> (HistoryStreamDelta, HistoryStreamSnapshot) {
+        let mut next = self.base;
+        let mut fields = Vec::new();
+        let safe = Arc::new(Zeroizing::new(crate::sanitize_for_persistence(&self.text)));
+        if let Some(start) = self.part_start {
+            let part = if start == 0 {
+                safe.clone()
+            } else {
+                Arc::new(Zeroizing::new(crate::sanitize_for_persistence(
+                    &self.text[start..],
+                )))
+            };
+            add_text(
+                &mut fields,
+                vec![
+                    "turn".into(),
+                    "parts".into(),
+                    (next.parts - 1).to_string(),
+                    "text".into(),
+                ],
+                next.last_text.as_ref().unwrap(),
+                &part,
+            );
+            next.last_text = Some(part);
+        }
+        if self.thinking {
+            add_text(
+                &mut fields,
+                vec!["thinking_content".into()],
+                next.thinking.as_ref().unwrap(),
+                &safe,
+            );
+            next.thinking = Some(safe);
+        } else {
+            add_text(&mut fields, vec!["content".into()], &next.content, &safe);
+            next.content = safe;
+        }
+        let delta = HistoryStreamDelta {
+            base_revision: next.revision,
+            revision: self.revision,
+            fields,
+            tool_parts: Default::default(),
+        };
+        next.revision = self.revision;
+        (delta, next)
+    }
+}
+
 impl HistoryStreamSnapshot {
+    /// Only used for append-only deliveries. A new part requires a structural diff.
+    pub fn text_update(&self, message: &AiChatMessage, revision: u64) -> Option<HistoryTextUpdate> {
+        if !message.is_streaming || self.message_id != message.id {
+            return None;
+        }
+        let parts = message
+            .turn
+            .as_ref()
+            .and_then(|t| t.get("parts"))
+            .and_then(Value::as_array);
+        if parts.map_or(0, Vec::len) != self.parts || parts.is_some() != self.turn_exists {
+            return None;
+        }
+        let last = parts.and_then(|p| p.last());
+        let thinking = if let Some(last) = last {
+            self.last_text.as_ref()?;
+            match last.get("type")?.as_str()? {
+                "thinking" => true,
+                "text" => false,
+                _ => return None,
+            }
+        } else {
+            if message.thinking_content.is_some() {
+                return None;
+            }
+            false
+        };
+        let text = if thinking {
+            self.thinking.as_ref()?;
+            message.thinking_content.as_ref()?
+        } else {
+            &message.content
+        };
+        let part_start = if let Some(last) = last {
+            let part = last.get("text")?.as_str()?;
+            if !text.ends_with(part) {
+                return None;
+            }
+            Some(text.len() - part.len())
+        } else {
+            None
+        };
+        Some(HistoryTextUpdate {
+            base: self.clone(),
+            revision,
+            thinking,
+            text: Zeroizing::new(text.clone()),
+            part_start,
+        })
+    }
+
     pub fn capture(message: &AiChatMessage, revision: u64) -> Self {
         let mut snapshot = Self::capture_text(message, revision);
-        snapshot.fields = fields::MessageFields::capture(message);
+        snapshot.fields = Arc::new(fields::MessageFields::capture(message));
         snapshot.tool_links = Arc::new(tool_part_links(message));
         snapshot
     }
@@ -232,7 +342,7 @@ impl HistoryStreamSnapshot {
             parts: parts.map_or(0, Vec::len),
             last_text,
             turn_exists: parts.is_some(),
-            fields: fields::MessageFields::default(),
+            fields: Default::default(),
             tool_links: Arc::default(),
         }
     }
@@ -318,7 +428,11 @@ impl HistoryStreamSnapshot {
                     .get(self.parts.checked_sub(1)?)?
                     .get("text")?
                     .as_str()?;
-                let safe = Zeroizing::new(crate::sanitize_for_persistence(text));
+                let safe = if current.parts == self.parts {
+                    current.last_text.clone()?
+                } else {
+                    Arc::new(Zeroizing::new(crate::sanitize_for_persistence(text)))
+                };
                 add_text(
                     &mut fields,
                     vec![
@@ -344,7 +458,10 @@ impl HistoryStreamSnapshot {
             }
         }
         let tool_parts = if structural {
-            current.fields = fields::MessageFields::capture_next(message, Some(&self.fields));
+            current.fields = Arc::new(fields::MessageFields::capture_next(
+                message,
+                Some(&self.fields),
+            ));
             self.fields
                 .edits(&current.fields, message, self.parts, &mut fields)?;
             let links = tool_part_links(message);
@@ -360,7 +477,11 @@ impl HistoryStreamSnapshot {
             current.tool_links = Arc::new(links);
             changed
         } else {
-            current.fields = self.fields.advance_text(message, self.parts);
+            current.fields = if self.parts == current.parts {
+                self.fields.clone()
+            } else {
+                Arc::new(self.fields.advance_text(message, self.parts))
+            };
             current.tool_links = self.tool_links.clone();
             std::collections::BTreeMap::new()
         };
@@ -380,11 +501,15 @@ fn add_text(fields: &mut Vec<FieldEdit>, path: Vec<String>, previous: &str, curr
     if previous == current {
         return;
     }
-    let mut keep = previous
-        .bytes()
-        .zip(current.bytes())
-        .take_while(|(left, right)| left == right)
-        .count();
+    let mut keep = if current.starts_with(previous) {
+        previous.len()
+    } else {
+        previous
+            .bytes()
+            .zip(current.bytes())
+            .take_while(|(left, right)| left == right)
+            .count()
+    };
     while !previous.is_char_boundary(keep) || !current.is_char_boundary(keep) {
         keep -= 1;
     }

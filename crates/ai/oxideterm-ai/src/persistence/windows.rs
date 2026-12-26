@@ -105,6 +105,24 @@ impl ConversationStore {
         revision: u64,
         section: Option<u64>,
     ) -> Result<Arc<HistoryMessageView>> {
+        self.read_message_view(conversation, storage_id, revision, section, false)
+    }
+    pub fn collapsed_message_view(
+        &self,
+        conversation: &str,
+        storage_id: &str,
+        revision: u64,
+    ) -> Result<Arc<HistoryMessageView>> {
+        self.read_message_view(conversation, storage_id, revision, None, true)
+    }
+    fn read_message_view(
+        &self,
+        conversation: &str,
+        storage_id: &str,
+        revision: u64,
+        section: Option<u64>,
+        collapsed: bool,
+    ) -> Result<Arc<HistoryMessageView>> {
         let guard = self.db.read();
         let tx = guard
             .as_ref()
@@ -120,6 +138,10 @@ impl ConversationStore {
         if revision != description.revision {
             return Err(anyhow!("History content cursor expired"));
         }
+        let cache_key = format!("message:{storage_id}:{revision}:{section:?}:{collapsed}");
+        if let Some(view) = self.cache.lock().get_message(conversation, &cache_key) {
+            return Ok(view);
+        }
         let table = tx.open_table(MESSAGES)?;
         let root: StoredValue = rmp_serde::from_slice(
             table
@@ -128,13 +150,14 @@ impl ConversationStore {
                 .value(),
         )?;
         let mut fields = super::content::object_fields(&tx, conversation, root.clone())?;
-        let parts = fields
-            .get("turn")
-            .cloned()
+        let mut turn = fields
+            .remove("turn")
             .filter(|value| !matches!(value, StoredValue::Scalar(Value::Null)))
             .map(|turn| super::content::object_fields(&tx, conversation, turn))
             .transpose()?
-            .and_then(|mut fields| fields.remove("parts"))
+            .unwrap_or_default();
+        let parts = turn
+            .remove("parts")
             .map(array_length)
             .transpose()?
             .unwrap_or(0);
@@ -162,17 +185,12 @@ impl ConversationStore {
         } else {
             section.saturating_sub(HistoryMessageView::ACTIVITY_WINDOW - 1)
         };
-        let cache_key = format!("message:{storage_id}:{revision}:{section}:{complete}");
-        if let Some(view) = self.cache.lock().get_message(conversation, &cache_key) {
-            return Ok(view);
-        }
         for field in [
             "content",
             "context",
             "thinking_content",
             "tool_calls",
             "turn",
-            "suggestions",
         ] {
             fields.remove(field);
         }
@@ -201,6 +219,54 @@ impl ConversationStore {
             let mut cursor = cursor.clone();
             cursor.path = path;
             let source = resolve(&tx, conversation, root.clone(), &cursor.path)?;
+            if collapsed && cursor.path[0] == "tool_calls" {
+                let mut fields = super::content::object_fields(&tx, conversation, source)?;
+                // Exclude only the large details of completed cards. Interactive cards,
+                // errors and question answers still need their complete payload.
+                let mut header = serde_json::Map::new();
+                for key in ["name", "status"] {
+                    if let Some(field) = fields.remove(key) {
+                        header.insert(
+                            key.into(),
+                            super::content::load_value(&tx, conversation, field, &self.cache)?,
+                        );
+                    }
+                }
+                if matches!(
+                    header.get("status").and_then(Value::as_str),
+                    Some("success" | "completed")
+                ) && header
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .is_some_and(|n| n != "ask_user")
+                {
+                    fields.remove("arguments");
+                    if let Some(value) = fields.remove("result") {
+                        let node = super::tool_payloads::resolve(&tx, conversation, value)?;
+                        if matches!(node, StoredValue::Object(_) | StoredValue::ObjectRef { .. }) {
+                            let mut result =
+                                super::content::object_fields(&tx, conversation, node)?;
+                            result.retain(|k, _| {
+                                matches!(
+                                    k.as_str(),
+                                    "imageIds" | "meta" | "error" | "waitDeadline" | "ok"
+                                )
+                            });
+                            fields.insert("result".into(), StoredValue::Object(result));
+                        }
+                    }
+                }
+                let mut card = super::content::load_value(
+                    &tx,
+                    conversation,
+                    StoredValue::Object(fields),
+                    &self.cache,
+                )?;
+                card.as_object_mut()
+                    .ok_or_else(|| anyhow!("Invalid history tool card"))?
+                    .extend(header);
+                return Ok(card);
+            }
             if complete {
                 return super::content::load_value(&tx, conversation, source, &self.cache);
             }
@@ -267,19 +333,22 @@ impl ConversationStore {
                 let kind = part.get("type").and_then(Value::as_str).unwrap_or_default();
                 if matches!(kind, "tool_call" | "tool_result") {
                     let id = part
-                        .get("id")
-                        .or_else(|| part.get("toolCallId"))
+                        .get(if kind == "tool_result" {
+                            "toolCallId"
+                        } else {
+                            "id"
+                        })
                         .and_then(Value::as_str)
                         .ok_or_else(|| anyhow!("History tool identity is missing"))?;
+                    if !tools.insert(id.to_owned()) {
+                        continue;
+                    }
                     let links: ToolParts = tx
                         .open_table(TOOL_PARTS)?
                         .get((conversation, storage_id, id))?
                         .map(|row| rmp_serde::from_slice(row.value()))
                         .transpose()?
                         .ok_or_else(|| anyhow!("History tool index is missing"))?;
-                    if !tools.insert(id.to_owned()) {
-                        continue;
-                    }
                     if let Some(index) = links.projection {
                         message
                             .tool_calls
@@ -297,13 +366,22 @@ impl ConversationStore {
                         visible_parts.extend(group);
                     }
                 } else {
-                    visible_parts.push(read(path)?);
+                    visible_parts.push(if complete {
+                        super::content::load_value(
+                            &tx,
+                            conversation,
+                            StoredValue::Object(fields),
+                            &self.cache,
+                        )?
+                    } else {
+                        read(path)?
+                    });
                 }
             } else if section == 0 {
-                message.content = read(vec!["content".into()])?
-                    .as_str()
-                    .ok_or_else(|| anyhow!("History text is invalid"))?
-                    .to_owned();
+                let Value::String(text) = read(vec!["content".into()])? else {
+                    return Err(anyhow!("History text is invalid"));
+                };
+                message.content = text;
             } else if thinking && section == 1 {
                 message.thinking_content = Some(
                     read(vec!["thinking_content".into()])?
@@ -318,8 +396,35 @@ impl ConversationStore {
                 ])?);
             }
         }
-        if !visible_parts.is_empty() {
-            message.turn = Some(serde_json::json!({"parts":visible_parts}));
+        if !visible_parts.is_empty() || !turn.is_empty() {
+            let mut display = serde_json::Map::new();
+            if !visible_parts.is_empty() {
+                display.insert("parts".into(), Value::Array(visible_parts));
+            }
+            if let Some(checkpoint) = turn.remove("agentCheckpoint") {
+                display.insert(
+                    "agentCheckpoint".into(),
+                    super::content::load_value(&tx, conversation, checkpoint, &self.cache)?,
+                );
+            }
+            if let Some(rounds @ StoredValue::Array { .. }) = turn.remove("toolRounds")
+                && let Some(last) = array_length(rounds.clone())?.checked_sub(1)
+            {
+                let row = resolve(&tx, conversation, rounds, &[last.to_string()])?;
+                if let Some(marker) =
+                    super::content::object_fields(&tx, conversation, row)?.remove("statefulMarker")
+                {
+                    let marker =
+                        super::content::load_value(&tx, conversation, marker, &self.cache)?;
+                    display.insert(
+                        "toolRounds".into(),
+                        serde_json::json!([{"statefulMarker":marker}]),
+                    );
+                }
+            }
+            if !display.is_empty() {
+                message.turn = Some(Value::Object(display));
+            }
         }
         message.is_streaming = false;
         normalize_interrupted_assistant_projection(&mut message);

@@ -78,6 +78,25 @@ impl AiChatDeliveryBatch {
         self.deliveries.extend(deliveries);
     }
 
+    pub(crate) fn text_only(&self) -> bool {
+        #[cfg(not(target_family = "wasm"))]
+        if !self.hosted.iter().all(|d| {
+            matches!(
+                d.event,
+                PortableStreamEvent::Stream(AiStreamEvent::Content(_) | AiStreamEvent::Thinking(_))
+            )
+        }) {
+            return false;
+        }
+        self.deliveries.iter().all(|d| {
+            matches!(
+                d.event,
+                AiStreamDeliveryEvent::Stream(
+                    AiStreamEvent::Content(_) | AiStreamEvent::Thinking(_)
+                )
+            )
+        })
+    }
     pub(crate) fn has_deliveries(&self) -> bool {
         #[cfg(not(target_family = "wasm"))]
         if !self.hosted.is_empty() {

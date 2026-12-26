@@ -23,6 +23,9 @@ fn fit_ai_image_preview_dimensions(
 impl AiAssistantSidebarView {
     fn cached_ai_image_thumbnail(&self, image: &AiImageAttachment, cx: &App) -> Arc<gpui::Image> {
         let mut cache = self.state.read(cx).chat_ui().image_thumbnails.borrow_mut();
+        if let Some(image) = cache.get(&image.id) {
+            return image.clone();
+        }
         if cache.len() >= 64 {
             cache.clear();
         }
@@ -43,7 +46,7 @@ impl AiAssistantSidebarView {
         &self,
         images: &[AiImageAttachment],
         draft: bool,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> AnyElement {
         let tile_size = if draft {
             AI_DRAFT_IMAGE_TILE_SIZE
@@ -59,7 +62,11 @@ impl AiAssistantSidebarView {
             .gap(px(6.0));
         for image in images {
             let thumbnail = self.cached_ai_image_thumbnail(image, cx);
-            let image_copy = image.clone();
+            let image_copy = if draft {
+                image.clone()
+            } else {
+                image.preview_only()
+            };
             let title = if image.name.is_empty() {
                 self.i18n.t("ai.images.pasted")
             } else {

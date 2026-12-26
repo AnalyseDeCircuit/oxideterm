@@ -98,10 +98,12 @@ pub fn live_message_view(
     let mut tools = HashSet::new();
     for section in first_section..=section {
         if let Some(part) = parts.and_then(|parts| parts.get(section as usize)) {
-            let tool_id = part
-                .get("toolCallId")
-                .or_else(|| part.get("id"))
-                .and_then(Value::as_str);
+            let tool_id = match part["type"].as_str() {
+                Some("tool_result") => part.get("toolCallId"),
+                Some("tool_call") => part.get("id"),
+                _ => None,
+            }
+            .and_then(Value::as_str);
             let call = tool_id.and_then(|id| tool_indices.get(id).copied());
             if let Some(index) = call {
                 if tools.insert(index) {
@@ -119,10 +121,14 @@ pub fn live_message_view(
                 ])?);
             }
         } else if section == 0 {
-            output.content = read(vec!["content".into()])?
-                .as_str()
-                .ok_or_else(|| anyhow!("Live text is invalid"))?
-                .to_owned();
+            output.content = if complete {
+                message.content.clone()
+            } else {
+                let Value::String(text) = read(vec!["content".into()])? else {
+                    return Err(anyhow!("Live text is invalid"));
+                };
+                text
+            };
         } else if thinking && section == 1 {
             output.thinking_content = Some(
                 read(vec!["thinking_content".into()])?
@@ -137,8 +143,28 @@ pub fn live_message_view(
             ])?);
         }
     }
-    if !visible_parts.is_empty() {
-        output.turn = Some(serde_json::json!({"parts":visible_parts}));
+    if let Some(source) = &message.turn {
+        let mut turn = serde_json::Map::new();
+        if !visible_parts.is_empty() {
+            turn.insert("parts".into(), Value::Array(visible_parts));
+        }
+        if let Some(value) = source.get("agentCheckpoint") {
+            turn.insert("agentCheckpoint".into(), value.clone());
+        }
+        if let Some(marker) = source
+            .get("toolRounds")
+            .and_then(Value::as_array)
+            .and_then(|v| v.last())
+            .and_then(|v| v.get("statefulMarker"))
+        {
+            turn.insert(
+                "toolRounds".into(),
+                serde_json::json!([{"statefulMarker":marker}]),
+            );
+        }
+        if !turn.is_empty() {
+            output.turn = Some(Value::Object(turn));
+        }
     }
     if !output.is_streaming {
         normalize_interrupted_assistant_projection(&mut output);

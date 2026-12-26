@@ -44,6 +44,31 @@ pub fn set_ai_provider_parts(
     providers.insert(provider_type.to_string(), serde_json::Value::Array(parts));
 }
 
+mod index;
+pub use index::{TurnToolIndex, restore_result_parts, restore_tool_payloads};
+fn round_state(status: &str) -> Option<(&'static str, &'static str)> {
+    match status {
+        "pending_user_approval" => Some(("approvalState", "pending")),
+        "approved" => Some(("approvalState", "approved")),
+        "rejected" => Some(("approvalState", "rejected")),
+        "running" => Some(("executionState", "running")),
+        "completed" => Some(("executionState", "completed")),
+        "error" => Some(("executionState", "error")),
+        "pending" | "partial" | "complete" => Some(("executionState", "pending")),
+        _ => None,
+    }
+}
+
+/// Plain streaming text stays in the message until there is another
+/// activity to order relative to it, or the turn is finalized.
+pub fn materialize_plain_turn(message: &mut AiChatMessage) {
+    if message.is_streaming && message.turn.is_none() && !message.content.is_empty() {
+        let text = std::mem::take(&mut message.content);
+        append_ai_turn_text_part(message, "text", &text, false);
+        message.content = text;
+    }
+}
+
 pub fn upsert_ai_tool_call(
     message: &mut AiChatMessage,
     id: &str,
@@ -94,7 +119,9 @@ pub fn update_ai_tool_call_status(
         round_id_override,
         round_number_override,
     );
-    let result_for_turn = result.clone();
+    if let Some(value) = result.as_ref() {
+        append_ai_turn_tool_result(message, id, name, status, value);
+    }
     if let Some(slot) = message.tool_calls.iter_mut().find(|call| {
         call.get("id")
             .and_then(serde_json::Value::as_str)
@@ -110,9 +137,6 @@ pub fn update_ai_tool_call_status(
         if let Some(summary) = summary {
             object.insert("summary".to_string(), serde_json::json!(summary));
         }
-    }
-    if let Some(result) = result_for_turn {
-        append_ai_turn_tool_result(message, id, name, status, &result);
     }
 }
 
@@ -599,16 +623,7 @@ pub fn upsert_ai_turn_round_tool_call(
         else {
             return;
         };
-        let state_field = match status {
-            "pending_user_approval" => Some(("approvalState", "pending")),
-            "approved" => Some(("approvalState", "approved")),
-            "rejected" => Some(("approvalState", "rejected")),
-            "running" => Some(("executionState", "running")),
-            "completed" => Some(("executionState", "completed")),
-            "error" => Some(("executionState", "error")),
-            "pending" | "partial" | "complete" => Some(("executionState", "pending")),
-            _ => None,
-        };
+        let state_field = round_state(status);
         if let Some(existing) = tool_calls.iter_mut().find(|tool_call| {
             tool_call
                 .get("id")
@@ -742,8 +757,7 @@ pub fn ai_turn_round_has_result(message: &AiChatMessage, round_id: &str) -> bool
             tool_calls
                 .iter()
                 .filter_map(|tool_call| tool_call.get("id").and_then(serde_json::Value::as_str))
-                .map(str::to_string)
-                .collect::<Vec<_>>()
+                .collect::<std::collections::HashSet<_>>()
         })
     else {
         return false;
@@ -760,9 +774,7 @@ pub fn ai_turn_round_has_result(message: &AiChatMessage, round_id: &str) -> bool
                     && part
                         .get("toolCallId")
                         .and_then(serde_json::Value::as_str)
-                        .is_some_and(|tool_call_id| {
-                            round_tool_ids.iter().any(|id| id == tool_call_id)
-                        })
+                        .is_some_and(|tool_call_id| round_tool_ids.contains(tool_call_id))
             })
         })
 }

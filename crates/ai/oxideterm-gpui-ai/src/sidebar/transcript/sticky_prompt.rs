@@ -7,7 +7,7 @@ struct AiStickyPrompt {
 fn ai_sticky_prompt_overlay(
     mut list: AnyElement,
     state: gpui::ListState,
-    prompts: Vec<AiStickyPrompt>,
+    prompts: Rc<[AiStickyPrompt]>,
     message_end: usize,
     mut render: impl FnMut(AiStickyPrompt, &mut Window, &mut App) -> Option<AnyElement> + 'static,
 ) -> impl IntoElement {
@@ -85,7 +85,7 @@ impl AiAssistantSidebarView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let ai = self.state.read(cx);
-        let conversation = ai.conversation_state().active_conversation()?;
+        let conversation = ai.active_sidebar_conversation()?;
         if conversation.id != conversation_id {
             return None;
         }

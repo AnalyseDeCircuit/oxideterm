@@ -330,19 +330,17 @@ impl ConversationStore {
         let end = before
             .map(|cursor| cursor.before_sequence)
             .unwrap_or(u64::MAX);
-        let descriptions = tx.open_table(DESCRIPTORS)?;
-        let mut messages = Vec::new();
-        let mut more = false;
-        for (_, id) in page_keys(&tx, conversation, branch_id, end, limit.saturating_add(1))? {
-            if messages.len() == limit {
-                more = true;
-                break;
-            }
-            let row = descriptions
-                .get((conversation, id.as_str()))?
-                .ok_or_else(|| anyhow!("History description is missing"))?;
-            messages.push(rmp_serde::from_slice::<MessageDescriptor>(row.value())?);
-        }
+        let mut messages = range_descriptors(
+            &tx,
+            conversation,
+            branch_id,
+            0,
+            end,
+            limit.saturating_add(1),
+            true,
+        )?;
+        let more = messages.len() > limit;
+        messages.truncate(limit);
         messages.reverse();
         let after = before
             .and_then(|_| messages.last())
@@ -388,7 +386,7 @@ impl ConversationStore {
         {
             return Err(anyhow!("History cursor expired"));
         }
-        let keys = range_keys(
+        let mut messages = range_descriptors(
             &tx,
             conversation,
             branch_id,
@@ -397,17 +395,8 @@ impl ConversationStore {
             limit.saturating_add(1),
             false,
         )?;
-        let more = keys.len() > limit;
-        let table = tx.open_table(DESCRIPTORS)?;
-        let mut messages = Vec::new();
-        for (_, id) in keys.into_iter().take(limit) {
-            messages.push(rmp_serde::from_slice::<MessageDescriptor>(
-                table
-                    .get((conversation, id.as_str()))?
-                    .ok_or_else(|| anyhow!("History description is missing"))?
-                    .value(),
-            )?);
-        }
+        let more = messages.len() > limit;
+        messages.truncate(limit);
         let cursor = |message: &MessageDescriptor| HistoryCursor {
             conversation_id: conversation.into(),
             branch_id: branch_id.into(),
@@ -541,10 +530,15 @@ pub(super) fn page_keys(
     end: u64,
     limit: usize,
 ) -> Result<Vec<(u64, String)>> {
-    range_keys(tx, conversation, branch_id, 0, end, limit, true)
+    Ok(
+        range_descriptors(tx, conversation, branch_id, 0, end, limit, true)?
+            .into_iter()
+            .map(|desc| (desc.sequence, desc.storage_id))
+            .collect(),
+    )
 }
 
-fn range_keys(
+fn range_descriptors(
     tx: &redb::ReadTransaction,
     conversation: &str,
     branch_id: &str,
@@ -552,7 +546,7 @@ fn range_keys(
     mut end: u64,
     limit: usize,
     newest: bool,
-) -> Result<Vec<(u64, String)>> {
+) -> Result<Vec<MessageDescriptor>> {
     if limit == 0 {
         return Ok(Vec::new());
     }
@@ -600,9 +594,7 @@ fn range_keys(
             if excluded {
                 continue;
             }
-            result
-                .entry(key.value().2)
-                .or_insert_with(|| id.value().to_owned());
+            result.entry(key.value().2).or_insert(description);
             accepted += 1;
             if accepted == limit {
                 break;
@@ -632,8 +624,8 @@ fn range_keys(
         }
     }
     Ok(if newest {
-        result.into_iter().rev().collect()
+        result.into_values().rev().collect()
     } else {
-        result.into_iter().collect()
+        result.into_values().collect()
     })
 }

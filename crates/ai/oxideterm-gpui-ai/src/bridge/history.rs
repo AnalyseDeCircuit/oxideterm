@@ -180,6 +180,15 @@ pub trait AiHistoryReader {
         window: MessageWindow,
         reply: HistoryReply<(String, MessagePage)>,
     ) -> HostTask;
+    fn collapsed_body(
+        &self,
+        conversation: String,
+        storage_id: String,
+        revision: u64,
+        reply: HistoryReply<Arc<HistoryMessageView>>,
+    ) -> HostTask {
+        self.body(conversation, storage_id, revision, None, reply)
+    }
     fn body(
         &self,
         conversation: String,
@@ -410,6 +419,18 @@ impl AiHistoryReader for DesktopHistoryReader {
                 };
                 Ok((branch, page))
             },
+            reply,
+        )
+    }
+    fn collapsed_body(
+        &self,
+        conversation: String,
+        storage_id: String,
+        revision: u64,
+        reply: HistoryReply<Arc<HistoryMessageView>>,
+    ) -> HostTask {
+        self.read(
+            move |store| store.collapsed_message_view(&conversation, &storage_id, revision),
             reply,
         )
     }

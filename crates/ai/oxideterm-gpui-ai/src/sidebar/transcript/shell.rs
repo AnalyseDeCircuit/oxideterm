@@ -23,7 +23,7 @@ impl AiAssistantSidebarView {
                                 .min_w_0()
                                 .h_full()
                                 .min_h_0()
-                                .child(self.render_ai_sidebar_chat_body(cx)),
+                                .child(self.body.clone()),
                         ),
                 )
                 .children(self.render_ai_history_status(cx))

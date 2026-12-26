@@ -16,7 +16,7 @@ impl AiAssistantSidebarView {
         body: Div,
         action: impl Fn(&mut AiAssistantSidebarView, &mut Window, &mut Context<AiAssistantSidebarView>)
         + 'static,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
         let action = std::rc::Rc::new(action);
         let click = action.clone();
@@ -46,7 +46,7 @@ impl AiAssistantSidebarView {
         label: String,
         action: impl Fn(&mut AiAssistantSidebarView, &mut Window, &mut Context<AiAssistantSidebarView>)
         + 'static,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> AnyElement {
         let body = oxideterm_gpui_ui::button::button_with(
             &self.tokens,
@@ -109,7 +109,7 @@ impl AiAssistantSidebarView {
     fn render_agent_model_picker(
         &self,
         target: oxideterm_ai::agent::AgentRunId,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> AnyElement {
         let mut list = div()
             .id("agent-model-options")
@@ -131,58 +131,68 @@ impl AiAssistantSidebarView {
         list.into_any_element()
     }
 
-    fn render_ai_agent_group(
-        &self,
-        message_id: &str,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let mut latest = std::collections::BTreeMap::new();
-        for record in self
-            .state
-            .read(cx)
-            .agents
-            .records
-            .values()
-            .filter(|record| record.parent_message_id == message_id)
-        {
-            let slot = latest
-                .entry(record.snapshot.run.agent_id.clone())
-                .or_insert(record);
-            if slot.created_at_ms < record.created_at_ms {
-                *slot = record;
+    fn render_ai_agent_group(&self, message_id: &str, cx: &Context<Self>) -> Option<AnyElement> {
+        let agents = &self.state.read(cx).agents;
+        let ids = agents.by_parent.get(message_id)?;
+        let records = ids.iter().filter_map(|run| agents.records.get(run));
+        let revision = agents
+            .parent_revisions
+            .get(message_id)
+            .copied()
+            .unwrap_or_default();
+        let rows = {
+            let mut cache = self.markdown.borrow_mut();
+            let frame = cache.frame;
+            let entry = cache
+                .groups
+                .entry(message_id.to_owned())
+                .or_insert_with(|| (frame, revision, Rc::default()));
+            if entry.1 != revision || entry.2.is_empty() {
+                let mut latest = std::collections::BTreeMap::new();
+                for record in records.clone() {
+                    let slot = latest
+                        .entry(&record.snapshot.run.agent_id)
+                        .or_insert(record);
+                    if slot.created_at_ms < record.created_at_ms {
+                        *slot = record;
+                    }
+                }
+                let mut latest: Vec<_> = latest.into_values().collect();
+                latest.sort_by_key(|r| r.created_at_ms);
+                entry.2 = latest
+                    .into_iter()
+                    .map(|r| {
+                        (
+                            r.snapshot.run.run_id.clone(),
+                            r.target_labels
+                                .iter()
+                                .map(AgentText::as_str)
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                        )
+                    })
+                    .collect();
+                entry.1 = revision;
             }
-        }
-        if latest.is_empty() {
-            return None;
-        }
-        let mut rows: Vec<_> = latest
-            .values()
-            .map(|record| {
-                (
-                    record.created_at_ms,
-                    record.snapshot.clone(),
-                    record
-                        .target_labels
-                        .iter()
-                        .map(AgentText::as_str)
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                )
-            })
-            .collect();
-        rows.sort_by_key(|(created_at, _, _)| *created_at);
-        let group_id = rows[0].1.run.group_id.clone();
-        let active = rows
+            entry.0 = frame;
+            entry.2.clone()
+        };
+        let group_id = agents
+            .records
+            .get(&rows.first()?.0)?
+            .snapshot
+            .run
+            .group_id
+            .clone();
+        let snapshots = rows
             .iter()
-            .any(|(_, snapshot, _)| !snapshot.state.is_terminal());
-        let done = rows
-            .iter()
-            .filter(|(_, snapshot, _)| snapshot.state == AgentState::Completed)
+            .filter_map(|(id, _)| agents.records.get(id).map(|r| &r.snapshot));
+        let active = snapshots.clone().any(|s| !s.state.is_terminal());
+        let done = snapshots
+            .clone()
+            .filter(|s| s.state == AgentState::Completed)
             .count();
-        let running = rows
-            .iter()
-            .filter(|(_, snapshot, _)| snapshot.state == AgentState::Running)
-            .count();
+        let running = snapshots.filter(|s| s.state == AgentState::Running).count();
         let expanded = self
             .state
             .read(cx)
@@ -226,6 +236,11 @@ impl AiAssistantSidebarView {
                         ai.agents
                             .expanded_groups
                             .insert(toggle_group.clone(), !expanded);
+                        ai.chat_ui()
+                            .message_signature_cache
+                            .borrow_mut()
+                            .dirty
+                            .insert(parent_message_id.clone());
                         *ai.agents
                             .parent_revisions
                             .entry(parent_message_id.clone())
@@ -250,24 +265,15 @@ impl AiAssistantSidebarView {
             ));
         }
         let mut block = ai_tool_block(&self.tokens).child(header);
-        let records: Vec<_> = self
-            .state
-            .read(cx)
-            .agents
-            .records
-            .values()
-            .filter(|record| record.parent_message_id == message_id)
-            .collect();
-        let parent_usage = records
-            .iter()
-            .max_by_key(|record| record.revision)
-            .map(|record| record.parent_usage)
-            .unwrap_or_default();
-        let child_usage = oxideterm_ai::agent::AgentUsage::total(
-            records.iter().map(|record| record.snapshot.usage),
-        );
-        let total_usage = oxideterm_ai::agent::AgentUsage::total([parent_usage, child_usage]);
         if expanded {
+            let parent_usage = records
+                .clone()
+                .max_by_key(|record| record.revision)
+                .map(|record| record.parent_usage)
+                .unwrap_or_default();
+            let child_usage =
+                oxideterm_ai::agent::AgentUsage::total(records.map(|record| record.snapshot.usage));
+            let total_usage = oxideterm_ai::agent::AgentUsage::total([parent_usage, child_usage]);
             block = block.child(
                 div()
                     .text_size(px(11.0))
@@ -282,7 +288,11 @@ impl AiAssistantSidebarView {
             );
         }
         if expanded {
-            for (_, snapshot, labels) in rows {
+            for (run, labels) in rows.iter() {
+                let Some(snapshot) = agents.records.get(run).map(|r| &r.snapshot) else {
+                    continue;
+                };
+                let labels = labels.clone();
                 let id = snapshot.run.run_id.clone();
                 let status = self.agent_state_label(snapshot.state);
                 let summary = snapshot
@@ -428,26 +438,8 @@ impl AiAssistantSidebarView {
         Some(block.into_any_element())
     }
 
-    fn render_agent_markdown(&self, id: String, text: &str, cx: &mut Context<Self>) -> AnyElement {
-        let message = AiChatMessage {
-            id,
-            role: AiChatRole::Assistant,
-            content: text.to_owned(),
-            timestamp_ms: 0,
-            model: None,
-            context: None,
-            thinking_content: None,
-            is_streaming: false,
-            metadata: None,
-            tool_call_id: None,
-            tool_calls: Vec::new(),
-            turn: None,
-            transcript_ref: None,
-            summary_ref: None,
-            branches: None,
-            suggestions: Vec::new(),
-        };
-        self.render_ai_message_content(&message, None, cx)
+    fn render_agent_markdown(&self, id: String, text: &str, cx: &Context<Self>) -> AnyElement {
+        self.render_ai_markdown_content(&id, &id, text, false, None, cx)
     }
 
     fn render_ai_agent_detail(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -560,20 +552,28 @@ impl AiAssistantSidebarView {
         let (descriptions, live, older, newer) = {
             let ai = self.state.read(cx);
             let page = ai.history_view(&owner);
-            let mut descriptions: Vec<_> = page
-                .map(|page| page.descriptions.values().cloned().collect())
-                .unwrap_or_default();
-            descriptions.sort_unstable_by_key(|message| message.sequence);
             let live: Vec<_> = ai
                 .agents
                 .records
-                .get(&id)
-                .into_iter()
-                .flat_map(|record| &record.messages)
-                .filter_map(|message| ai.live_history_view(&owner, &message.id))
+                .get(&id)?
+                .messages
+                .iter()
+                .filter(|message| {
+                    message.is_streaming
+                        || page.is_none_or(|p| !p.descriptions.contains_key(&message.id))
+                        || ai.history_message_is_pending(
+                            &record.snapshot.conversation_id,
+                            &message.id,
+                        )
+                })
                 .collect();
-            descriptions
-                .retain(|description| !live.iter().any(|view| view.message.id == description.id));
+            let ids: HashSet<_> = live.iter().map(|m| m.id.as_str()).collect();
+            let descriptions: Vec<_> = page
+                .into_iter()
+                .flat_map(|p| p.ordered.iter())
+                .filter(|id| !ids.contains(id.as_str()))
+                .cloned()
+                .collect();
             (
                 descriptions,
                 live,
@@ -602,7 +602,9 @@ impl AiAssistantSidebarView {
         }
         if !descriptions.is_empty() {
             if let Some(list) = self.state.read(cx).agents.detail_lists.get(&id).cloned() {
-                list.reset(descriptions.len());
+                if list.item_count() != descriptions.len() {
+                    list.reset(descriptions.len());
+                }
                 let entity = cx.entity();
                 let owner = owner.clone();
                 body = body.child(
@@ -611,7 +613,16 @@ impl AiAssistantSidebarView {
                             return div().into_any_element();
                         };
                         entity.update(cx, |this, cx| {
-                            this.render_ai_history_description(owner.clone(), description, cx)
+                            let Some(description) = this
+                                .state
+                                .read(cx)
+                                .history_view(&owner)
+                                .and_then(|p| p.descriptions.get(description))
+                                .cloned()
+                            else {
+                                return div().into_any_element();
+                            };
+                            this.render_ai_history_description(owner.clone(), &description, cx)
                         })
                     })
                     .w_full()
@@ -620,7 +631,7 @@ impl AiAssistantSidebarView {
             }
         }
         for view in live {
-            body = body.child(self.render_ai_owned_message(owner.clone(), view, false, None, cx));
+            body = body.child(self.render_ai_history_message(view, false, None, true, cx));
         }
         let auxiliary_key = format!("agent-{id}-context");
         let auxiliary_open = self

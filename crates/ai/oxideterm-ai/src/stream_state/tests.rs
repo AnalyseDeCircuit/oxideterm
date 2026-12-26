@@ -418,6 +418,72 @@ fn compaction_and_provider_history_scrub_runtime_handles() {
 }
 
 #[test]
+fn indexed_tool_calls_match_results_by_id_in_reverse_order_and_keep_round_boundaries() {
+    let mut assistant = message("assistant", AiChatRole::Assistant, "intro");
+    assistant.is_streaming = true;
+    materialize_plain_turn(&mut assistant);
+    let mut index = TurnToolIndex::default();
+    for id in ["read", "list"] {
+        index.update(
+            &mut assistant,
+            id,
+            "inspect",
+            "{}",
+            "pending",
+            Some("complete"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
+    }
+    for (id, output) in [("list", "files"), ("read", "body")] {
+        index.update(
+            &mut assistant,
+            id,
+            "inspect",
+            "{}",
+            "completed",
+            None,
+            Some(9),
+            Some(&serde_json::json!({"ok":true,"output":output})),
+            None,
+            None,
+            None,
+            None,
+        );
+    }
+    index.update(
+        &mut assistant,
+        "later",
+        "next",
+        "{}",
+        "running",
+        Some("partial"),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+    restore_tool_payloads(&mut assistant);
+    let turn = assistant.turn.as_ref().unwrap();
+    assert_eq!(turn["parts"][0]["text"], "intro");
+    assert_eq!(turn["parts"][3]["toolCallId"], "list");
+    assert_eq!(turn["parts"][3]["envelope"]["output"], "files");
+    assert_eq!(turn["parts"][4]["output"], "body");
+    assert_eq!(
+        turn["toolRounds"][0]["toolCalls"][1]["executionState"],
+        "completed"
+    );
+    assert_eq!(turn["toolRounds"][1]["toolCalls"][0]["id"], "later");
+    assert_eq!(assistant.tool_calls[0]["result"]["output"], "body");
+}
+
+#[test]
 fn tool_status_updates_legacy_and_structured_turn_views() {
     let mut assistant = message("assistant", AiChatRole::Assistant, "");
 

@@ -98,8 +98,38 @@ impl super::AiConversationPrompt<'_> {
         // Its pre-trim budget drives diagnostics, never the actual request body.
         let model = model?;
         let budget = visible.map(|conversation| {
-            let alternate =
-                (conversation.messages != model.messages).then(|| compose(conversation));
+            // The visible page is a diagnostic input only. Reuse the model budget
+            // when it is the same source; never compare tool payloads just to decide.
+            let same_inputs = conversation.messages.len() == model.messages.len()
+                && conversation
+                    .messages
+                    .iter()
+                    .zip(&model.messages)
+                    .all(|(a, b)| {
+                        a.id == b.id
+                            && a.role == b.role
+                            && a.content.len() == b.content.len()
+                            && a.context == b.context
+                            && a.model == b.model
+                            && a.is_streaming == b.is_streaming
+                            && a.turn.is_none()
+                            && b.turn.is_none()
+                            && a.metadata.is_none()
+                            && b.metadata.is_none()
+                            && a.summary_ref == b.summary_ref
+                            && a.transcript_ref == b.transcript_ref
+                            && a.content == b.content
+                    });
+            let alternate = (!same_inputs).then(|| {
+                self.compose_ai_stream_history_for_conversation(
+                    Some(id),
+                    super::prompt::budget_messages(&conversation.messages),
+                    config,
+                    pending.request_content.clone(),
+                    pending.task_system_prompt.as_deref(),
+                    pending.rag_system_prompt.as_deref(),
+                )
+            });
             let (messages, usage) = match alternate.as_ref() {
                 Some(other) => (other, ai_request_token_breakdown(other, config, reserve)),
                 None => (&history, prompt_usage.clone()),

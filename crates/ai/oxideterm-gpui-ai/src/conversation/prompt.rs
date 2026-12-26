@@ -1,14 +1,12 @@
 use oxideterm_ai::{
     AiChatMessage, AiChatRole, AiChatStreamConfig, AiConversation, active_model_selection,
-    active_provider_view, provider_views as ai_provider_views, stream_state::*,
+    stream_state::*,
 };
 use oxideterm_settings::{AiActiveBackend, AiSettings};
 
 use crate::{
-    sidebar::transcript::ai_chat_message_base_signature,
     state::{
-        AiChatMessageSignatureCache, AiContextTokenBreakdown, AiContextTokenBreakdownKey,
-        AiWorkspaceEntity,
+        AiContextTokenBreakdown, AiContextTokenBreakdownKey, AiWorkspaceEntity,
         skills::{AiSkillCatalog, AiSkillCatalogHost},
     },
     stream::ai_context_token_breakdown_from_prompt,
@@ -24,6 +22,35 @@ pub struct AiConversationPrompt<'a, Skills: AiSkillCatalogHost + ?Sized = AiSkil
     pub settings: &'a AiSettings,
     pub settings_updated_at: u64,
     pub skills: &'a Skills,
+}
+
+// The estimate uses the provider-visible fields, not UI events or inactive branches.
+pub(super) fn budget_messages(messages: &[AiChatMessage]) -> Vec<AiChatMessage> {
+    messages
+        .iter()
+        .map(|m| AiChatMessage {
+            id: m.id.clone(),
+            role: m.role,
+            content: m.content.clone(),
+            timestamp_ms: m.timestamp_ms,
+            model: m.model.clone(),
+            context: m.context.clone(),
+            thinking_content: None,
+            is_streaming: m.is_streaming,
+            metadata: m.metadata.clone(),
+            tool_call_id: m.tool_call_id.clone(),
+            tool_calls: Vec::new(),
+            turn: m
+                .turn
+                .as_ref()
+                .and_then(|t| t.get("providerParts"))
+                .map(|parts| serde_json::json!({"providerParts":parts})),
+            transcript_ref: m.transcript_ref.clone(),
+            summary_ref: m.summary_ref.clone(),
+            branches: None,
+            suggestions: Vec::new(),
+        })
+        .collect()
 }
 
 fn append_deduped_context_message(history: &mut Vec<AiChatMessage>, id: &str, content: String) {
@@ -79,7 +106,7 @@ impl<Skills: AiSkillCatalogHost + ?Sized> AiConversationPrompt<'_, Skills> {
         config.input_usage = self.state.input_usage_for(&conversation.id);
         let history = self.compose_ai_stream_history_for_conversation(
             Some(&conversation.id),
-            conversation.messages.clone(),
+            budget_messages(&conversation.messages),
             &config,
             None,
             None,
@@ -146,11 +173,10 @@ impl<Skills: AiSkillCatalogHost + ?Sized> AiConversationPrompt<'_, Skills> {
             base_system_prompt,
             turn_context_prompt,
         );
-        if let Some(conversation_id) = conversation_id {
-            let replays = self
-                .state
-                .live_turn_replays_for(conversation_id, config.input_scope());
-            expand_ai_live_turn_replays(&mut history, &replays);
+        if let Some(replays) =
+            conversation_id.and_then(|id| self.state.chat_ui().live_turn_replays.get(id))
+        {
+            expand_scoped_turn_replays(&mut history, replays, config.input_scope());
         }
         if let Some(memory) = memory_context_prompt {
             // Skip re-injecting identical memory context when an earlier replayed
@@ -222,14 +248,14 @@ impl<Skills: AiSkillCatalogHost + ?Sized> AiConversationPrompt<'_, Skills> {
             .as_ref()
             .map(|config| self.context_window(config))
             .unwrap_or(AI_COMPACTION_DEFAULT_CONTEXT_WINDOW);
-        let conversation_fingerprint = {
-            let ai = self.state;
-            ai_conversation_token_fingerprint(
-                ai.conversation_state().active_conversation(),
-                &ai.chat_ui().message_signature_cache,
-            )
-        };
-        let conversation = self.state.conversation_state().active_conversation();
+        let conversation = self.state.active_sidebar_conversation();
+        let scope = config.map(AiChatStreamConfig::input_scope);
+        let conversation_fingerprint = self
+            .state
+            .chat_ui()
+            .message_signature_cache
+            .borrow()
+            .revision;
         if let Some(prepared) =
             self.state
                 .chat_ui()
@@ -252,12 +278,11 @@ impl<Skills: AiSkillCatalogHost + ?Sized> AiConversationPrompt<'_, Skills> {
                             conversation.messages.last().is_some_and(|message| {
                                 message.role == AiChatRole::User
                                     || (message.role == AiChatRole::Assistant
-                                        && message.is_streaming
-                                        && message.content.is_empty())
+                                        && message.is_streaming)
                             })
                         })
                         && config.is_some_and(|config| {
-                            prepared.breakdown.request_scope == config.input_scope()
+                            Some(prepared.breakdown.request_scope) == scope
                                 && config
                                     .input_usage
                                     .last_input_for(prepared.breakdown.request_scope)
@@ -267,12 +292,20 @@ impl<Skills: AiSkillCatalogHost + ?Sized> AiConversationPrompt<'_, Skills> {
                         && prepared.model == model
                 })
         {
-            return prepared.breakdown.clone();
+            let mut breakdown = prepared.breakdown.clone();
+            if let Some(chat) = conversation
+                && let Some(last) = chat.messages.last().filter(|m| m.is_streaming)
+            {
+                let output = self.state.streamed_output_tokens(&chat.id, &last.id);
+                breakdown.messages = breakdown.messages.saturating_add(output);
+                breakdown.total = breakdown.total.saturating_add(output);
+            }
+            return breakdown;
         }
         let conversation_id = conversation.map(|conversation| conversation.id.as_str());
         let request_configuration_fingerprint = config
             .as_ref()
-            .map(|config| self.ai_request_configuration_fingerprint(conversation_id, config))
+            .map(|config| self.ai_request_configuration_fingerprint(scope.unwrap(), config))
             .unwrap_or(0);
         let cache_key = AiContextTokenBreakdownKey {
             conversation_id: conversation.map(|conversation| conversation.id.clone()),
@@ -294,7 +327,7 @@ impl<Skills: AiSkillCatalogHost + ?Sized> AiConversationPrompt<'_, Skills> {
             let mut history = self.compose_ai_stream_history_for_conversation(
                 conversation_id,
                 conversation
-                    .map(|conversation| conversation.messages.clone())
+                    .map(|conversation| budget_messages(&conversation.messages))
                     .unwrap_or_default(),
                 config,
                 None,
@@ -331,22 +364,13 @@ impl<Skills: AiSkillCatalogHost + ?Sized> AiConversationPrompt<'_, Skills> {
         breakdown_without_draft
     }
 
-    fn ai_request_configuration_fingerprint(
-        &self,
-        conversation_id: Option<&str>,
-        config: &AiChatStreamConfig,
-    ) -> u64 {
+    fn ai_request_configuration_fingerprint(&self, scope: u64, config: &AiChatStreamConfig) -> u64 {
         let settings = self.settings;
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         std::hash::Hash::hash(&self.settings_updated_at, &mut hasher);
-        std::hash::Hash::hash(&config.input_scope(), &mut hasher);
+        std::hash::Hash::hash(&scope, &mut hasher);
         std::hash::Hash::hash(&config.input_usage.cache_key(), &mut hasher);
-        std::hash::Hash::hash(
-            &self
-                .state
-                .live_turn_replay_fingerprint(conversation_id, config.input_scope()),
-            &mut hasher,
-        );
+        std::hash::Hash::hash(&self.state.chat_ui().replay_revision, &mut hasher);
         std::hash::Hash::hash(&config.provider_id, &mut hasher);
         std::hash::Hash::hash(&config.provider_type, &mut hasher);
         std::hash::Hash::hash(&config.model, &mut hasher);
@@ -357,10 +381,7 @@ impl<Skills: AiSkillCatalogHost + ?Sized> AiConversationPrompt<'_, Skills> {
         if let Some(memory_context) = config.memory_context.as_deref() {
             ai_hash_text_shape(memory_context, &mut hasher);
         }
-        let providers = ai_provider_views(&settings.providers);
-        if let Some(provider) = active_provider_view(&providers, config.provider_id.as_deref()) {
-            ai_hash_text_shape(&provider.name, &mut hasher);
-        }
+
         if settings.skills.enabled {
             // Skill content hashes make catalog edits invalidate the prompt
             // without rebuilding the full catalog string on every repaint.
@@ -437,28 +458,6 @@ mod context_usage_tests {
             None,
         );
     }
-}
-
-fn ai_conversation_token_fingerprint(
-    conversation: Option<&AiConversation>,
-    signature_cache: &std::cell::RefCell<AiChatMessageSignatureCache>,
-) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    let Some(conversation) = conversation else {
-        return 0;
-    };
-    std::hash::Hash::hash(&conversation.id, &mut hasher);
-    std::hash::Hash::hash(&conversation.messages.len(), &mut hasher);
-    let mut signature_cache = signature_cache.borrow_mut();
-    signature_cache.select_conversation(&conversation.id);
-    for message in &conversation.messages {
-        // Streaming already invalidates the changed row in this shared cache,
-        // so long conversations are not rehashed during unrelated repaints.
-        let signature =
-            signature_cache.signature_for(&message.id, || ai_chat_message_base_signature(message));
-        std::hash::Hash::hash(&signature, &mut hasher);
-    }
-    std::hash::Hasher::finish(&hasher)
 }
 
 fn ai_hash_text_shape(text: &str, hasher: &mut std::collections::hash_map::DefaultHasher) {

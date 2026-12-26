@@ -42,6 +42,7 @@ struct JournalBatch {
 }
 
 struct PendingMessage {
+    text: Option<(String, oxideterm_ai::HistoryTextUpdate)>,
     conversation: String,
     branch: String,
     message: Option<AiChatMessage>,
@@ -118,7 +119,20 @@ impl JournalBatch {
     /// Sanitization, hashing and delta construction run off the GPUI thread.
     fn prepare(mut self, sanitize: bool, stream_deltas: bool) -> Self {
         for mut pending in std::mem::take(&mut self.pending) {
-            let message = pending.message.as_ref().unwrap();
+            if let Some((id, text)) = pending.text.take() {
+                let (delta, base) = text.prepare();
+                self.streams
+                    .push(((pending.conversation.clone(), id.clone()), Some(base)));
+                self.operations.push(HistoryMutation::StreamText {
+                    conversation_id: pending.conversation.clone(),
+                    branch_id: pending.branch.clone(),
+                    message_id: id,
+                    delta,
+                });
+                continue;
+            }
+            let message = pending.message.as_mut().unwrap();
+            oxideterm_ai::stream_state::restore_tool_payloads(message);
             let key = (pending.conversation.clone(), message.id.clone());
             if let Some((delta, snapshot)) = pending
                 .base
@@ -165,7 +179,7 @@ impl JournalBatch {
 #[derive(Default)]
 struct Changes {
     revision: u64,
-    messages: HashMap<(String, String), u64>,
+    messages: HashMap<String, HashMap<String, u64>>,
     full_messages: HashMap<(String, String), u64>,
     stream_bases: HashMap<(String, String), oxideterm_ai::HistoryStreamSnapshot>,
     metadata: HashMap<String, u64>,
@@ -203,7 +217,10 @@ impl Changes {
         self.revision
     }
     fn acknowledged(&mut self, revision: u64) {
-        self.messages.retain(|_, value| *value > revision);
+        self.messages.retain(|_, messages| {
+            messages.retain(|_, value| *value > revision);
+            !messages.is_empty()
+        });
         self.full_messages.retain(|_, value| *value > revision);
         self.metadata.retain(|_, value| *value > revision);
         self.created.retain(|_, value| *value > revision);
@@ -619,7 +636,9 @@ impl AiWorkspaceEntity {
         cx.notify();
     }
     fn drain_history(&mut self, cx: &mut Context<Self>) {
+        let mut notify = false;
         while let Ok(delivery) = self.history.receiver.try_recv() {
+            notify |= !matches!(&delivery, Delivery::StreamSave);
             match delivery {
                 Delivery::Conversations(generation, epoch, archived, result)
                     if generation == self.history.generation
@@ -707,10 +726,25 @@ impl AiWorkspaceEntity {
                         match result {
                             Ok(records) => {
                                 for record in records {
-                                    self.agents
-                                        .records
-                                        .entry(record.snapshot.run.run_id.clone())
-                                        .or_insert(record);
+                                    let run = record.snapshot.run.run_id.clone();
+                                    if let std::collections::hash_map::Entry::Vacant(slot) =
+                                        self.agents.records.entry(run.clone())
+                                    {
+                                        let parent = record.parent_message_id.clone();
+                                        self.agents
+                                            .by_parent
+                                            .entry(parent.clone())
+                                            .or_default()
+                                            .push(run);
+                                        self.chat_ui
+                                            .message_signature_cache
+                                            .borrow_mut()
+                                            .dirty
+                                            .insert(parent.clone());
+                                        *self.agents.parent_revisions.entry(parent).or_default() +=
+                                            1;
+                                        slot.insert(record);
+                                    }
                                 }
                             }
                             Err(()) => {
@@ -731,21 +765,29 @@ impl AiWorkspaceEntity {
                     self.history.committed = self.history.committed.max(revision);
                     let active = self.conversation_state.active_conversation_id.clone();
                     let changed = active.as_ref().is_some_and(|active| {
-                        self.history.changes.borrow().messages.iter().any(
-                            |((id, message), version)| {
-                                id == active
-                                    && !self.agents.message_runs.contains_key(message)
-                                    && *version <= revision
-                            },
-                        )
+                        self.history
+                            .changes
+                            .borrow()
+                            .messages
+                            .get(active)
+                            .is_some_and(|messages| {
+                                messages.iter().any(|(message, version)| {
+                                    *version <= revision
+                                        && !self.agents.message_runs.contains_key(message)
+                                })
+                            })
                     });
                     let agent_changed = self.agents.detail.clone().filter(|run| {
-                        self.history.changes.borrow().messages.iter().any(
-                            |((_, message), version)| {
+                        self.history
+                            .changes
+                            .borrow()
+                            .messages
+                            .values()
+                            .flatten()
+                            .any(|(message, version)| {
                                 *version <= revision
                                     && self.agents.message_runs.get(message) == Some(run)
-                            },
-                        )
+                            })
                     });
                     self.history.changes.borrow_mut().acknowledged(revision);
                     {
@@ -777,22 +819,25 @@ impl AiWorkspaceEntity {
                         !self.loading_conversations.contains(id)
                             && !self.history_has_unsaved_messages(id)
                     }) {
-                        let structural = self.history.pages.get(&id).is_none_or(|page| {
-                            self.history
-                                .branches
-                                .get(&id)
-                                .is_some_and(|branch| branch != &page.branch)
-                                || self.conversation_state.active_conversation().is_some_and(
-                                    |conversation| {
-                                        page.descriptions.keys().any(|id| {
-                                            !conversation
+                        let structural = !changed
+                            && self.history.pages.get(&id).is_none_or(|page| {
+                                self.history
+                                    .branches
+                                    .get(&id)
+                                    .is_some_and(|branch| branch != &page.branch)
+                                    || self.conversation_state.active_conversation().is_some_and(
+                                        |conversation| {
+                                            let visible: HashSet<_> = conversation
                                                 .messages
                                                 .iter()
-                                                .any(|message| &message.id == id)
-                                        })
-                                    },
-                                )
-                        });
+                                                .map(|m| m.id.as_str())
+                                                .collect();
+                                            page.descriptions
+                                                .keys()
+                                                .any(|id| !visible.contains(id.as_str()))
+                                        },
+                                    )
+                            });
                         if changed || structural {
                             self.refresh_history_page(id);
                         }
@@ -840,7 +885,9 @@ impl AiWorkspaceEntity {
             .hosted_answers
             .retain(|_, answer| answer.lock().is_some());
         self.start_history_write(cx);
-        cx.notify();
+        if notify || matches!(self.history.status, HistoryStatus::Failed) {
+            cx.notify();
+        }
     }
 
     pub fn request_history_conversation(&mut self, id: String) {
@@ -872,9 +919,11 @@ impl AiWorkspaceEntity {
             .changes
             .borrow()
             .messages
-            .keys()
-            .any(|(id, message)| {
-                id == conversation && !self.agents.message_runs.contains_key(message)
+            .get(conversation)
+            .is_some_and(|messages| {
+                messages
+                    .keys()
+                    .any(|message| !self.agents.message_runs.contains_key(message))
             })
     }
 
@@ -883,7 +932,8 @@ impl AiWorkspaceEntity {
             .changes
             .borrow()
             .messages
-            .contains_key(&(conversation.into(), message.into()))
+            .get(conversation)
+            .is_some_and(|messages| messages.contains_key(message))
     }
 
     pub fn create_conversation(
@@ -957,6 +1007,10 @@ impl AiWorkspaceEntity {
         created
     }
     pub fn add_message(&mut self, conversation: &str, message: AiChatMessage) {
+        self.chat_ui
+            .message_signature_cache
+            .borrow_mut()
+            .invalidate_all();
         let id = message.id.clone();
         let counts = self
             .conversation_state
@@ -987,13 +1041,19 @@ impl AiWorkspaceEntity {
                 .records
                 .get(run)
                 .filter(|record| record.snapshot.conversation_id == conversation)
-                .and_then(|record| record.messages.iter().find(|message| message.id == id));
+                .and_then(|record| {
+                    record
+                        .messages
+                        .iter()
+                        .rev()
+                        .find(|message| message.id == id)
+                });
         }
         self.conversation_state
             .conversations
             .iter()
             .find(|item| item.id == conversation)
-            .and_then(|item| item.messages.iter().find(|message| message.id == id))
+            .and_then(|item| item.messages.iter().rev().find(|message| message.id == id))
     }
 
     fn history_message_branch(&self, conversation: &str, message: &str) -> String {
@@ -1030,7 +1090,9 @@ impl AiWorkspaceEntity {
     pub fn history_message_deleted(&self, conversation: &str, id: &str) {
         let branch = self.history_message_branch(conversation, id);
         let mut changes = self.history.changes.borrow_mut();
-        changes.messages.remove(&(conversation.into(), id.into()));
+        if let Some(messages) = changes.messages.get_mut(conversation) {
+            messages.remove(id);
+        }
         changes
             .full_messages
             .remove(&(conversation.into(), id.into()));
@@ -1052,25 +1114,29 @@ impl AiWorkspaceEntity {
         if self.history_message(conversation, message).is_none() {
             return;
         }
-        let mut changes = self.history.changes.borrow_mut();
-        let version = changes.next();
-        changes
-            .messages
-            .insert((conversation.into(), message.into()), version);
-        changes
-            .full_messages
-            .insert((conversation.into(), message.into()), version);
+        self.mark_history_change(conversation, message, true);
     }
-
-    pub fn history_stream_text_changed(&self, conversation: &str, message: &str) {
-        if self.history_message(conversation, message).is_none() {
-            return;
-        }
+    pub(super) fn mark_history_change(&self, conversation: &str, message: &str, structural: bool) {
         let mut changes = self.history.changes.borrow_mut();
         let revision = changes.next();
-        changes
+        if structural {
+            changes
+                .full_messages
+                .insert((conversation.into(), message.into()), revision);
+        }
+        if let Some(current) = changes
             .messages
-            .insert((conversation.into(), message.into()), revision);
+            .get_mut(conversation)
+            .and_then(|m| m.get_mut(message))
+        {
+            *current = revision;
+        } else {
+            changes
+                .messages
+                .entry(conversation.into())
+                .or_default()
+                .insert(message.into(), revision);
+        }
     }
     pub fn history_metadata_changed(&self, conversation: &str) {
         if !self
@@ -1116,7 +1182,7 @@ impl AiWorkspaceEntity {
         let mut changes = self.history.changes.borrow_mut();
         let version = changes.next();
         changes.deleted.insert(conversation.into(), version);
-        changes.messages.retain(|(id, _), _| id != conversation);
+        changes.messages.remove(conversation);
         changes
             .full_messages
             .retain(|(id, _), _| id != conversation);
@@ -1283,14 +1349,19 @@ impl AiWorkspaceEntity {
         for message in &conversation.messages {
             if let Some(revision) = changes
                 .messages
-                .remove(&(id.to_owned(), message.id.clone()))
+                .get_mut(id)
+                .and_then(|messages| messages.remove(&message.id))
             {
                 changes.extra.push((
                     revision,
                     HistoryMutation::PutMessage {
                         conversation_id: id.into(),
                         branch_id: branch.clone(),
-                        message: message.clone(),
+                        message: {
+                            let mut snapshot = message.clone();
+                            oxideterm_ai::stream_state::restore_tool_payloads(&mut snapshot);
+                            snapshot
+                        },
                         revision,
                     },
                 ));
@@ -1328,9 +1399,9 @@ impl AiWorkspaceEntity {
                 revision,
             },
         ));
-        changes.messages.retain(|(conversation, message), _| {
-            conversation != id || self.agents.message_runs.contains_key(message)
-        });
+        if let Some(messages) = changes.messages.get_mut(id) {
+            messages.retain(|message, _| self.agents.message_runs.contains_key(message));
+        }
         self.history.branches.insert(id.into(), branch_id);
         self.chat_ui.live_turn_replays.remove(id);
         if let Some(page) = self.history.pages.get_mut(id) {
@@ -1354,7 +1425,10 @@ impl AiWorkspaceEntity {
             .checked_sub(1)
             .and_then(|index| conversation.messages.get(index))
             .map(|message| message.id.clone());
-        let messages = conversation.messages[first..].to_vec();
+        let mut messages = conversation.messages[first..].to_vec();
+        for message in &mut messages {
+            oxideterm_ai::stream_state::restore_tool_payloads(message);
+        }
         let source_branch = self
             .history
             .branches
@@ -1380,9 +1454,9 @@ impl AiWorkspaceEntity {
                 revision,
             },
         ));
-        changes.messages.retain(|(conversation, message), _| {
-            conversation != id || self.agents.message_runs.contains_key(message)
-        });
+        if let Some(messages) = changes.messages.get_mut(id) {
+            messages.retain(|message, _| self.agents.message_runs.contains_key(message));
+        }
         self.history.branches.insert(id.into(), branch_id);
         self.chat_ui.live_turn_replays.remove(id);
         if let Some(page) = self.history.pages.get_mut(id) {
@@ -1437,32 +1511,43 @@ impl AiWorkspaceEntity {
                 revision: *revision,
             });
         }
-        let mut pending = Vec::with_capacity(changes.messages.len());
-        for ((conversation_id, message_id), revision) in &changes.messages {
-            let branch = self.history_message_branch(conversation_id, message_id);
-            let messages = self
-                .agents
-                .message_runs
-                .get(message_id)
-                .and_then(|run| self.agents.records.get(run))
-                .filter(|record| &record.snapshot.conversation_id == conversation_id)
-                .map(|record| &record.messages)
-                .or_else(|| {
-                    self.conversation_state
+        let mut pending = Vec::new();
+        for (conversation_id, dirty) in &changes.messages {
+            // Scan each affected branch once, stopping at its oldest pending row.
+            let mut counts = HashMap::new();
+            for id in dirty.keys() {
+                *counts
+                    .entry(self.agents.message_runs.get(id))
+                    .or_insert(0usize) += 1;
+            }
+            for (run, count) in counts {
+                let rows = match run {
+                    Some(run) => self
+                        .agents
+                        .records
+                        .get(run)
+                        .filter(|r| &r.snapshot.conversation_id == conversation_id)
+                        .map(|r| &r.messages),
+                    None => self
+                        .conversation_state
                         .conversations
                         .iter()
-                        .find(|conversation| &conversation.id == conversation_id)
-                        .map(|conversation| &conversation.messages)
-                });
-            let Some((index, message)) = messages.and_then(|messages| {
-                messages
-                    .iter()
-                    .enumerate()
-                    .find(|(_, message)| &message.id == message_id)
-            }) else {
-                continue;
-            };
-            pending.push((conversation_id, branch, index, message, *revision));
+                        .find(|c| &c.id == conversation_id)
+                        .map(|c| &c.messages),
+                };
+                let Some(rows) = rows else { continue };
+                let mut remaining = count;
+                for (index, message) in rows.iter().enumerate().rev() {
+                    if let Some(&revision) = dirty.get(&message.id) {
+                        let branch = self.history_message_branch(conversation_id, &message.id);
+                        pending.push((conversation_id, branch, index, message, revision));
+                        remaining -= 1;
+                        if remaining == 0 {
+                            break;
+                        }
+                    }
+                }
+            }
         }
         // New identities retain their order within the branch even after an earlier reply changes.
         pending.sort_unstable_by(|left, right| {
@@ -1472,18 +1557,25 @@ impl AiWorkspaceEntity {
             .into_iter()
             .map(|(conversation_id, branch_id, _, message, revision)| {
                 let key = (conversation_id.clone(), message.id.clone());
+                let structural = changes.full_messages.contains_key(&key);
+                let base = self
+                    .history
+                    .write
+                    .is_none()
+                    .then(|| changes.stream_bases.get(&key))
+                    .flatten();
+                let text = base
+                    .filter(|_| !structural)
+                    .and_then(|b| b.text_update(message, revision))
+                    .map(|v| (message.id.clone(), v));
                 PendingMessage {
                     conversation: conversation_id.clone(),
                     branch: branch_id,
-                    message: Some(message.clone()),
+                    message: text.is_none().then(|| message.clone()),
+                    base: if text.is_none() { base.cloned() } else { None },
                     revision,
-                    base: self
-                        .history
-                        .write
-                        .is_none()
-                        .then(|| changes.stream_bases.get(&key).cloned())
-                        .flatten(),
-                    structural: changes.full_messages.contains_key(&key),
+                    structural,
+                    text,
                 }
             })
             .collect();

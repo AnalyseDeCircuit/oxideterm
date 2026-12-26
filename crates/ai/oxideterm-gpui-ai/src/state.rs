@@ -416,6 +416,8 @@ fn next_history_timestamp() -> i64 {
     }
 }
 struct AiChatStreamRun {
+    tools: oxideterm_ai::stream_state::TurnToolIndex,
+    output: oxideterm_ai::stream_state::TextTokenEstimate,
     hosted_commands: HashMap<String, gpui::Task<()>>,
     conversation_id: String,
     assistant_id: String,
@@ -852,6 +854,7 @@ impl AiWorkspaceEntity {
     }
 
     pub fn clear_chat_expansions(&mut self) {
+        self.chat_ui.message_signature_cache.borrow_mut().relayout();
         self.chat_ui.thinking_expansion_state.clear();
         self.chat_ui.tool_call_expansion_state.clear();
         self.chat_ui.user_message_expansion_state.clear();
@@ -944,51 +947,12 @@ impl AiWorkspaceEntity {
         if replay.messages.is_empty() {
             return;
         }
+        self.chat_ui.replay_revision = self.chat_ui.replay_revision.wrapping_add(1);
         self.chat_ui
             .live_turn_replays
             .entry(conversation_id.to_owned())
             .or_default()
             .insert(assistant_id.to_owned(), (scope, replay));
-    }
-
-    pub fn live_turn_replays_for(
-        &self,
-        conversation_id: &str,
-        scope: u64,
-    ) -> HashMap<String, oxideterm_ai::stream_state::AiLiveTurnReplay> {
-        let Some(entries) = self.chat_ui.live_turn_replays.get(conversation_id) else {
-            return HashMap::new();
-        };
-        entries
-            .iter()
-            .filter_map(|(assistant_id, (entry_scope, replay))| {
-                (*entry_scope == scope).then(|| (assistant_id.clone(), replay.clone()))
-            })
-            .collect()
-    }
-
-    pub fn live_turn_replay_fingerprint(&self, conversation_id: Option<&str>, scope: u64) -> u64 {
-        let Some(entries) = conversation_id.and_then(|id| self.chat_ui.live_turn_replays.get(id))
-        else {
-            return 0;
-        };
-        let mut keys = entries
-            .iter()
-            .filter_map(|(assistant_id, (entry_scope, replay))| {
-                (*entry_scope == scope).then_some((
-                    assistant_id.as_str(),
-                    replay.messages.len(),
-                    replay
-                        .user_override
-                        .as_ref()
-                        .map(|(_, content)| content.len()),
-                ))
-            })
-            .collect::<Vec<_>>();
-        keys.sort_unstable();
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        std::hash::Hash::hash(&keys, &mut hasher);
-        std::hash::Hasher::finish(&hasher)
     }
 
     pub fn set_prepared_prompt_usage(&mut self, usage: AiPreparedPromptUsage) {
@@ -1025,6 +989,7 @@ impl AiWorkspaceEntity {
     }
 
     fn anchor_chat_before_disclosure(&self) {
+        self.chat_ui.message_signature_cache.borrow_mut().relayout();
         // Manual disclosures grow below the clicked header; they are not new
         // messages and must not pull the viewport along with the list tail.
         let list = &self.chat_ui.message_list_state;
@@ -1480,6 +1445,17 @@ impl AiWorkspaceEntity {
     pub fn knowledge_page(&self) -> &Entity<KnowledgePage> {
         &self.knowledge_page
     }
+    pub(crate) fn active_sidebar_conversation(&self) -> Option<&oxideterm_ai::AiConversation> {
+        let state = &self.conversation_state;
+        let id = state.active_conversation_id.as_ref()?;
+        let slot = &self.chat_ui.active_slot;
+        if let Some(c) = state.conversations.get(slot.get()).filter(|c| &c.id == id) {
+            return Some(c);
+        }
+        let i = state.conversations.iter().position(|c| &c.id == id)?;
+        slot.set(i);
+        state.conversations.get(i)
+    }
     pub fn conversation_state(&self) -> &oxideterm_ai::AiChatState {
         &self.conversation_state
     }
@@ -1508,20 +1484,25 @@ impl AiWorkspaceEntity {
         message_id: &str,
         update: impl FnOnce(&mut oxideterm_ai::AiChatMessage),
     ) {
+        let update = |message: &mut oxideterm_ai::AiChatMessage| {
+            oxideterm_ai::stream_state::materialize_plain_turn(message);
+            update(message);
+        };
         if let Some(run_id) = self.agents.message_runs.get(message_id).cloned() {
-            if let Some(record) = self.agents.records.get_mut(&run_id) {
-                if let Some(message) = record
+            if let Some(record) = self.agents.records.get_mut(&run_id)
+                && record.snapshot.conversation_id == conversation_id
+                && let Some(message) = record
                     .messages
                     .iter_mut()
-                    .find(|message| message.id == message_id)
-                {
-                    update(message);
-                    record.revision = next_history_timestamp();
-                    self.agents.dirty.borrow_mut().insert(run_id);
-                }
+                    .rev()
+                    .find(|m| m.id == message_id)
+            {
+                update(message);
+                record.revision = next_history_timestamp();
+                self.agents.dirty.borrow_mut().insert(run_id);
+                self.mark_history_change(conversation_id, message_id, true);
+                self.schedule_history_stream_save();
             }
-            self.history_message_changed(conversation_id, message_id);
-            self.schedule_history_stream_save();
             return;
         }
         // Streaming changes one assistant message at a time. Invalidate only
@@ -1530,9 +1511,13 @@ impl AiWorkspaceEntity {
             .message_signature_cache
             .borrow_mut()
             .invalidate_message(message_id);
-        self.conversation_state
-            .update_message(conversation_id, message_id, update);
-        self.history_message_changed(conversation_id, message_id);
+        if !self
+            .conversation_state
+            .try_update_message(conversation_id, message_id, update)
+        {
+            return;
+        }
+        self.mark_history_change(conversation_id, message_id, true);
         self.schedule_history_stream_save();
     }
 
@@ -1544,6 +1529,11 @@ impl AiWorkspaceEntity {
         thinking: bool,
     ) {
         let append = |message: &mut oxideterm_ai::AiChatMessage| {
+            if !thinking && message.is_streaming && message.turn.is_none() {
+                message.content.push_str(text);
+                return;
+            }
+            oxideterm_ai::stream_state::materialize_plain_turn(message);
             if thinking {
                 message
                     .thinking_content
@@ -1569,24 +1559,40 @@ impl AiWorkspaceEntity {
                 if let Some(target) = record
                     .messages
                     .iter_mut()
+                    .rev()
                     .find(|target| target.id == message)
                 {
                     append(target);
                     record.revision = next_history_timestamp();
+                } else {
+                    return;
                 }
+            } else {
+                return;
             }
-            self.history_stream_text_changed(conversation, message);
+            self.mark_history_change(conversation, message, false);
             self.schedule_history_stream_save();
             return;
         }
         self.chat_ui
             .message_signature_cache
             .borrow_mut()
-            .invalidate_message(message);
-        self.conversation_state
-            .update_message(conversation, message, append);
-        self.history_stream_text_changed(conversation, message);
+            .append(message);
+        if !self
+            .conversation_state
+            .try_update_message(conversation, message, append)
+        {
+            return;
+        }
+        self.mark_history_change(conversation, message, false);
         self.schedule_history_stream_save();
+    }
+
+    pub(crate) fn streamed_output_tokens(&self, conversation: &str, message: &str) -> usize {
+        self.chat_stream_runs
+            .values()
+            .find(|r| r.conversation_id == conversation && r.assistant_id == message)
+            .map_or(0, |r| r.output.tokens())
     }
 
     pub fn chat_is_loading(&self) -> bool {
@@ -1717,7 +1723,6 @@ impl AiWorkspaceEntity {
         }
         self.close_agent_detail();
         self.history.archives.clear();
-        self.load_agent_summaries(&id);
         // Selecting can reload a previously unloaded conversation with the same
         // identifier, so identity comparison alone cannot prove cached rows valid.
         self.chat_ui
@@ -1756,6 +1761,8 @@ impl AiWorkspaceEntity {
         self.set_sidebar_visible(self.sidebar_visible);
         if needs_loading {
             self.request_history_conversation(id);
+        } else {
+            self.load_agent_summaries(&id);
         }
     }
 
@@ -1780,6 +1787,10 @@ impl AiWorkspaceEntity {
             .map(|record| record.snapshot.run.run_id.clone())
             .collect();
         self.agents.records.retain(|run, _| !removed.contains(run));
+        self.agents.by_parent.retain(|_, ids| {
+            ids.retain(|run| !removed.contains(run));
+            !ids.is_empty()
+        });
         self.agents
             .message_runs
             .retain(|_, run| !removed.contains(run));
@@ -2893,6 +2904,8 @@ impl AiWorkspaceEntity {
         self.chat_stream_runs.insert(
             self.chat_stream_generation,
             AiChatStreamRun {
+                tools: Default::default(),
+                output: Default::default(),
                 hosted_commands: HashMap::new(),
                 conversation_id,
                 assistant_id,
@@ -2980,6 +2993,7 @@ impl AiWorkspaceEntity {
             .filter(|record| record.snapshot.conversation_id == conversation_id)
         {
             for message in &mut record.messages {
+                oxideterm_ai::stream_state::materialize_plain_turn(message);
                 message.is_streaming = false;
                 for call in &mut message.tool_calls {
                     if matches!(
@@ -4066,10 +4080,15 @@ impl AiWorkspaceEntity {
         let frame = self.chat_stream_environment(cx);
         // Keep the unprocessed tail in the AI entity, not the window broker.
         let mut batch = std::mem::take(&mut self.chat_stream_batch);
+        let text_only = batch.text_only();
         let delivery =
             batch.next_window_delivery(self, &frame.i18n, |data| frame.diagnostic(data), cx);
         self.chat_stream_batch = batch;
-        cx.notify();
+        if text_only && delivery.is_none() {
+            cx.emit(TranscriptTextChanged);
+        } else {
+            cx.notify();
+        }
         if let Some(delivery) = delivery {
             self.next_chat_window_ticket += 1;
             self.chat_window_ticket = Some(self.next_chat_window_ticket);
@@ -4235,6 +4254,8 @@ impl Drop for AiWorkspaceEntity {
     }
 }
 
+pub(crate) struct TranscriptTextChanged;
+impl gpui::EventEmitter<TranscriptTextChanged> for AiWorkspaceEntity {}
 impl gpui::EventEmitter<AiWorkspaceEvent> for AiWorkspaceEntity {}
 
 /// Identifies the AI confirmation whose retained payload may finish exiting.
@@ -4269,12 +4290,14 @@ pub struct AiChatWorkspaceState {
     pub overlay_window_size: Option<(f32, f32)>,
     pub overlay_window_bounds_subscription: Option<Subscription>,
     pub message_list_state: ListState,
+    active_slot: std::cell::Cell<usize>,
     pub message_list_cache: RefCell<VirtualListSignatureCache>,
     pub message_signature_cache: RefCell<AiChatMessageSignatureCache>,
     pub context_token_cache: RefCell<AiContextTokenBreakdownCache>,
     pub prepared_prompt_usage: Option<AiPreparedPromptUsage>,
     input_usage: RefCell<HashMap<String, oxideterm_ai::AiInputUsage>>,
     pub prompt_cache_stats: HashMap<String, AiPromptCacheStats>,
+    pub(crate) replay_revision: u64,
     pub live_turn_replays:
         HashMap<String, HashMap<String, (u64, oxideterm_ai::stream_state::AiLiveTurnReplay)>>,
     pub conversation_list_open: bool,
@@ -4334,6 +4357,7 @@ impl AiChatWorkspaceState {
         Self {
             overlay_window_size,
             overlay_window_bounds_subscription: None,
+            active_slot: Default::default(),
             message_list_state: tauri_virtual_list_state(
                 0,
                 ListAlignment::Top,
@@ -4345,6 +4369,7 @@ impl AiChatWorkspaceState {
             prepared_prompt_usage: None,
             input_usage: Default::default(),
             prompt_cache_stats: HashMap::new(),
+            replay_revision: 0,
             live_turn_replays: HashMap::new(),
             conversation_list_open: false,
             show_archived_conversations: false,

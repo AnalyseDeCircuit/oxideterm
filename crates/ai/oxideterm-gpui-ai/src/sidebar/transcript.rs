@@ -23,11 +23,9 @@ use oxideterm_ai::{AiAutocompleteCandidate, AiAutocompleteKind, AiProviderView};
 use oxideterm_ai::{
     AiChatMessage, AiChatRole, AiImageAttachment,
     agent::{AgentModel, AgentState, AgentText},
-    ai_visible_suggestion_content,
 };
 use oxideterm_gpui_markdown::{
-    MarkdownBlockLayout, MarkdownDocument, MarkdownOptions, parser as markdown_parser,
-    render as markdown_render,
+    MarkdownDocument, MarkdownOptions, parser as markdown_parser, render as markdown_render,
     render::{MarkdownCodeBlockActions, MarkdownTextLink},
 };
 use oxideterm_gpui_ui::select::{OverlayAnchor, SelectAnchorId, select_anchor_probe};
@@ -336,11 +334,22 @@ impl From<AiTranscriptBindings> for PortableTranscriptBindings {
 
 #[derive(Default)]
 struct ToolScrolls {
-    retained: bool,
     handles: HashMap<String, ScrollHandle>,
 }
 
+struct TranscriptBody(gpui::WeakEntity<AiAssistantSidebarView>);
+impl Render for TranscriptBody {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.0
+            .update(cx, |view, cx| view.render_ai_sidebar_chat_body(cx))
+            .unwrap_or_else(|_| div().into_any_element())
+    }
+}
 pub struct AiAssistantSidebarView {
+    body: Entity<TranscriptBody>,
+    rows: Option<Rc<ChatRows>>,
+    markdown: RefCell<TranscriptMarkdown>,
+
     state: Entity<AiWorkspaceEntity>,
     message_editor: gpui::AnyView,
     views: AiSidebarChildren,
@@ -349,7 +358,7 @@ pub struct AiAssistantSidebarView {
     tokens: ThemeTokens,
     i18n: I18n,
     disclosure_motions: DisclosureMotions,
-    conversation_scroll: ScrollHandle,
+    conversation_scroll: gpui::UniformListScrollHandle,
     tool_scrolls: RefCell<HashMap<String, ToolScrolls>>,
 }
 
@@ -385,7 +394,19 @@ impl AiAssistantSidebarView {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
+        let parent = cx.weak_entity();
+        let body = cx.new(|cx| {
+            cx.subscribe(
+                &state,
+                |_, _, _: &crate::state::TranscriptTextChanged, cx| cx.notify(),
+            )
+            .detach();
+            TranscriptBody(parent)
+        });
         Self {
+            body,
+            rows: None,
+            markdown: Default::default(),
             state,
             message_editor: message_editor.into(),
             views,
@@ -394,7 +415,7 @@ impl AiAssistantSidebarView {
             tokens,
             i18n,
             disclosure_motions: DisclosureMotions::default(),
-            conversation_scroll: ScrollHandle::new(),
+            conversation_scroll: gpui::UniformListScrollHandle::new(),
             tool_scrolls: RefCell::default(),
         }
     }
@@ -452,7 +473,6 @@ impl AiAssistantSidebarView {
         scrolls.insert(
             owner.to_owned(),
             ToolScrolls {
-                retained: false,
                 handles: HashMap::from([(key, handle.clone())]),
             },
         );
@@ -682,6 +702,12 @@ impl AiAssistantSidebarView {
             cx.background_executor().timer(delay).await;
             let _ = weak.update(cx, |this, cx| {
                 if this.disclosure_motions.finish(&key, generation) {
+                    this.state
+                        .read(cx)
+                        .chat_ui()
+                        .message_signature_cache
+                        .borrow_mut()
+                        .relayout();
                     cx.notify();
                 }
             });

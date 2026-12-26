@@ -259,6 +259,23 @@ impl AiWorkspaceEntity {
         applied
     }
 
+    pub(super) fn update_tool_message(
+        &mut self,
+        generation: u64,
+        conversation: &str,
+        id: &str,
+        update: impl FnOnce(&mut TurnToolIndex, &mut oxideterm_ai::AiChatMessage),
+    ) {
+        let Some(run) = self.chat_stream_runs.get_mut(&generation) else {
+            return;
+        };
+        let mut tools = std::mem::take(&mut run.tools);
+        self.update_chat_message(conversation, id, |m| update(&mut tools, m));
+        if let Some(run) = self.chat_stream_runs.get_mut(&generation) {
+            run.tools = tools;
+        }
+    }
+
     pub fn apply_stream_event_state(
         &mut self,
         generation: u64,
@@ -291,6 +308,9 @@ impl AiWorkspaceEntity {
                 AiStreamApplyOutcome::Applied
             }
             AiStreamEvent::Content(chunk) => {
+                if let Some(stream) = self.chat_stream_runs.get_mut(&generation) {
+                    stream.output.push(&chunk);
+                }
                 self.append_chat_stream_text(conversation_id, message_id, &chunk, false);
                 AiStreamApplyOutcome::Applied
             }
@@ -322,10 +342,27 @@ impl AiWorkspaceEntity {
                             .to_string()
                     })
                     .unwrap_or_else(|| "{}".into());
-                self.update_chat_message(conversation_id, message_id, |message| {
-                    upsert_ai_tool_call(message, &id, &name, &persisted_arguments, "running");
-                    upsert_ai_turn_tool_call(message, &id, &name, &persisted_arguments, "partial");
-                });
+                self.update_tool_message(
+                    generation,
+                    conversation_id,
+                    message_id,
+                    |tools, message| {
+                        tools.update(
+                            message,
+                            &id,
+                            &name,
+                            &persisted_arguments,
+                            "running",
+                            Some("partial"),
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                        );
+                    },
+                );
                 AiStreamApplyOutcome::Applied
             }
             AiStreamEvent::ToolCallComplete {
@@ -334,10 +371,27 @@ impl AiWorkspaceEntity {
                 arguments,
             } => {
                 let persisted_arguments = sanitize_ai_tool_arguments_for_persistence(&arguments);
-                self.update_chat_message(conversation_id, message_id, |message| {
-                    upsert_ai_tool_call(message, &id, &name, &persisted_arguments, "pending");
-                    upsert_ai_turn_tool_call(message, &id, &name, &persisted_arguments, "complete");
-                });
+                self.update_tool_message(
+                    generation,
+                    conversation_id,
+                    message_id,
+                    |tools, message| {
+                        tools.update(
+                            message,
+                            &id,
+                            &name,
+                            &persisted_arguments,
+                            "pending",
+                            Some("complete"),
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                        );
+                    },
+                );
                 AiStreamApplyOutcome::Applied
             }
             AiStreamEvent::Done => {

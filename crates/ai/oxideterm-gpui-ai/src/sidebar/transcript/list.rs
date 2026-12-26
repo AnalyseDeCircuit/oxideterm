@@ -1,11 +1,15 @@
 #[derive(Clone, Copy, Debug)]
 struct AiMessageViewport {
+    origin: f32,
+    width: f32,
     top: f32,
     height: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
 struct AiChatListViewportSnapshot {
+    origin: f32,
+    width: f32,
     item_ix: usize,
     offset_in_item: f32,
     height: f32,
@@ -25,215 +29,118 @@ fn ai_chat_bottom_spacer_signature() -> u64 {
     std::hash::Hasher::finish(&hasher)
 }
 
-pub fn ai_chat_message_base_signature(message: &AiChatMessage) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    let role = match message.role {
-        AiChatRole::User => 0u8,
-        AiChatRole::Assistant => 1,
-        AiChatRole::System => 2,
-        AiChatRole::Tool => 3,
-    };
-    std::hash::Hash::hash(&"message", &mut hasher);
-    std::hash::Hash::hash(&message.id, &mut hasher);
-    std::hash::Hash::hash(&role, &mut hasher);
-    std::hash::Hash::hash(&message.content, &mut hasher);
-    std::hash::Hash::hash(&message.thinking_content, &mut hasher);
-    std::hash::Hash::hash(&message.is_streaming, &mut hasher);
-    std::hash::Hash::hash(&message.timestamp_ms, &mut hasher);
-    std::hash::Hash::hash(&message.model, &mut hasher);
-    std::hash::Hash::hash(&message.context, &mut hasher);
-    std::hash::Hash::hash(&message.tool_call_id, &mut hasher);
-    std::hash::Hash::hash(&message.tool_calls.len(), &mut hasher);
-    std::hash::Hash::hash(&message.suggestions.len(), &mut hasher);
-    if let Some(branches) = message.branches.as_ref() {
-        std::hash::Hash::hash(&branches.total, &mut hasher);
-        std::hash::Hash::hash(&branches.active_index, &mut hasher);
-    }
-    if let Some(turn) = message.turn.as_ref() {
-        // Hash JSON in place. Serializing tool output here would allocate a
-        // secret-capable temporary string on every invalidated render row.
-        ai_chat_hash_json_value(turn, &mut hasher);
-    }
-    if let Some(metadata) = message.metadata.as_ref() {
-        std::hash::Hash::hash(&metadata.kind, &mut hasher);
-        std::hash::Hash::hash(&metadata.original_count, &mut hasher);
-        for image in &metadata.images {
-            std::hash::Hash::hash(&image.id, &mut hasher);
-            std::hash::Hash::hash(&(image.width, image.height), &mut hasher);
-        }
-    }
-    if let Some(transcript_ref) = message.transcript_ref.as_ref() {
-        ai_chat_hash_json_value(transcript_ref, &mut hasher);
-    }
-    if let Some(summary_ref) = message.summary_ref.as_ref() {
-        ai_chat_hash_json_value(summary_ref, &mut hasher);
-    }
-    for tool_call in &message.tool_calls {
-        ai_chat_hash_json_value(tool_call, &mut hasher);
-    }
-    std::hash::Hasher::finish(&hasher)
-}
-
-fn ai_chat_message_list_signature(
-    base_signature: u64,
-    thinking_expanded: Option<&bool>,
-    user_message_expanded: bool,
-) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    std::hash::Hash::hash(&base_signature, &mut hasher);
-    std::hash::Hash::hash(&thinking_expanded, &mut hasher);
-    std::hash::Hash::hash(&user_message_expanded, &mut hasher);
-    std::hash::Hasher::finish(&hasher)
-}
-
-pub fn ai_chat_hash_json_value(
-    value: &serde_json::Value,
-    hasher: &mut std::collections::hash_map::DefaultHasher,
-) {
-    match value {
-        serde_json::Value::Null => std::hash::Hash::hash(&0u8, hasher),
-        serde_json::Value::Bool(value) => {
-            std::hash::Hash::hash(&1u8, hasher);
-            std::hash::Hash::hash(value, hasher);
-        }
-        serde_json::Value::Number(value) => {
-            std::hash::Hash::hash(&2u8, hasher);
-            if let Some(value) = value.as_i64() {
-                std::hash::Hash::hash(&0u8, hasher);
-                std::hash::Hash::hash(&value, hasher);
-            } else if let Some(value) = value.as_u64() {
-                std::hash::Hash::hash(&1u8, hasher);
-                std::hash::Hash::hash(&value, hasher);
-            } else if let Some(value) = value.as_f64() {
-                std::hash::Hash::hash(&2u8, hasher);
-                std::hash::Hash::hash(&value.to_bits(), hasher);
-            }
-        }
-        serde_json::Value::String(value) => {
-            std::hash::Hash::hash(&3u8, hasher);
-            std::hash::Hash::hash(value, hasher);
-        }
-        serde_json::Value::Array(values) => {
-            std::hash::Hash::hash(&4u8, hasher);
-            std::hash::Hash::hash(&values.len(), hasher);
-            for value in values {
-                ai_chat_hash_json_value(value, hasher);
-            }
-        }
-        serde_json::Value::Object(values) => {
-            std::hash::Hash::hash(&5u8, hasher);
-            std::hash::Hash::hash(&values.len(), hasher);
-            for (key, value) in values {
-                std::hash::Hash::hash(key, hasher);
-                ai_chat_hash_json_value(value, hasher);
-            }
-        }
-    }
+struct ChatRows {
+    conversation: String,
+    structure: (u64, u64, usize, Option<usize>, u64, bool, bool),
+    items: Vec<AiChatListItem>,
+    positions: HashMap<String, usize>,
+    prompts: Rc<[AiStickyPrompt]>,
+    message_end: usize,
 }
 
 impl AiAssistantSidebarView {
     pub fn render_ai_sidebar_chat_body(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        self.markdown.borrow_mut().begin(
+            self.state
+                .read(cx)
+                .conversation_state()
+                .active_conversation_id
+                .as_deref(),
+        );
         if let Some(detail) = self.render_ai_agent_detail(cx) {
             return detail;
         }
         if let Some(error) = self.state.read(cx).chat_initialization_error().copied() {
             return self.render_ai_sidebar_initialization_error(error, cx);
         }
-        let Some((conversation_id, items, signatures, prompts, message_end)) = ({
-            let ai = self.state.read(cx);
-            let conversation = ai.conversation_state().active_conversation();
-            let scrolls = self.tool_scrolls.get_mut();
-            let rows = conversation.and_then(|conversation| {
-                if conversation.messages.is_empty() {
-                    return None;
+        let ai = self.state.read(cx);
+        let Some(chat) = ai
+            .active_sidebar_conversation()
+            .filter(|c| !c.messages.is_empty())
+        else {
+            self.rows = None;
+            self.tool_scrolls.get_mut().clear();
+            return self.render_ai_sidebar_empty_chat(cx);
+        };
+        let ui = ai.chat_ui();
+        let page = ai.history.pages.get(&chat.id);
+        let before = page.is_some_and(|p| p.before.is_some());
+        let after = page.is_some_and(|p| p.after.is_some());
+        let mut changes = ui.message_signature_cache.borrow_mut();
+        let shape = (
+            changes.structure,
+            changes.layout,
+            chat.messages.len(),
+            ui.context_trim_notice_count,
+            ui.context_trim_notice_sequence,
+            before,
+            after,
+        );
+        let virtual_spec = ai_chat_virtual_list_spec();
+        if let Some(rows) = self.rows.as_ref().filter(|rows| {
+            rows.conversation == chat.id
+                && rows.structure == shape
+                && ui.message_list_state.item_count() == rows.items.len()
+        }) {
+            for id in changes.dirty.drain() {
+                if let Some(&i) = rows.positions.get(&id) {
+                    ui.message_list_state.remeasure_items(i..i + 1);
                 }
-                let chat_ui = ai.chat_ui();
-                let mut items = Vec::with_capacity(conversation.messages.len().saturating_add(2));
-                let mut signatures =
-                    Vec::with_capacity(conversation.messages.len().saturating_add(2));
-                let page = ai.history.pages.get(&conversation.id);
-                if page.is_some_and(|page| page.before.is_some()) {
-                    items.push(AiChatListItem::HistoryPage { older: true });
-                    signatures.push(0x686973746f727901);
-                }
-                if let Some(count) = chat_ui.context_trim_notice_count {
-                    let sequence = chat_ui.context_trim_notice_sequence;
-                    items.push(AiChatListItem::TrimNotice { count });
-                    signatures.push(ai_chat_trim_notice_signature(sequence, count));
-                }
-                let last_assistant_index = conversation
-                    .messages
-                    .iter()
-                    .rposition(|message| message.role == AiChatRole::Assistant);
-                let mut prompts = Vec::new();
-                let mut signature_cache = chat_ui.message_signature_cache.borrow_mut();
-                signature_cache.select_conversation(&conversation.id);
-                for (index, message) in conversation.messages.iter().enumerate() {
-                    if let Some(group) = scrolls.get_mut(&message.id) {
-                        group.retained = true;
-                    }
-                    let base_signature = signature_cache
-                        .signature_for(&message.id, || ai_chat_message_base_signature(message));
-                    let signature = ai_chat_message_list_signature(
-                        base_signature
-                            ^ ai.agents
-                                .parent_revisions
-                                .get(&message.id)
-                                .copied()
-                                .unwrap_or_default()
-                            ^ ai.history
-                                .archives
-                                .get(&(conversation.id.clone(), message.id.clone()))
-                                .map(|view| view.revision.rotate_left(16))
-                                .unwrap_or_default()
-                            ^ page
-                                .and_then(|page| page.body_revisions.get(&message.id))
-                                .copied()
-                                .unwrap_or_default()
-                                .rotate_left(24),
-                        chat_ui.thinking_expansion_state.get(&message.id),
-                        chat_ui.user_message_expansion_state.contains(&message.id),
-                    );
-                    if message.role == AiChatRole::User {
-                        prompts.push(AiStickyPrompt {
-                            list_index: items.len(),
-                            message_index: index,
-                        });
-                    }
-                    items.push(AiChatListItem::Message {
-                        index,
-                        last_assistant: last_assistant_index == Some(index),
+            }
+            drop(changes);
+        } else {
+            let mut items = Vec::with_capacity(chat.messages.len() + 4);
+            let mut signatures = Vec::with_capacity(items.capacity());
+            let mut positions = HashMap::with_capacity(chat.messages.len());
+            let mut prompts = Vec::new();
+            if before {
+                items.push(AiChatListItem::HistoryPage { older: true });
+                signatures.push(0x686973746f727901);
+            }
+            if let Some(count) = ui.context_trim_notice_count {
+                items.push(AiChatListItem::TrimNotice { count });
+                signatures.push(ai_chat_trim_notice_signature(
+                    ui.context_trim_notice_sequence,
+                    count,
+                ));
+            }
+            let last = chat
+                .messages
+                .iter()
+                .rposition(|m| m.role == AiChatRole::Assistant);
+            for (index, m) in chat.messages.iter().enumerate() {
+                if m.role == AiChatRole::User {
+                    prompts.push(AiStickyPrompt {
+                        list_index: items.len(),
+                        message_index: index,
                     });
-                    signatures
-                        .push(signature ^ self.disclosure_motions.message_signature(&message.id));
                 }
-                let message_end = items.len();
-                if page.is_some_and(|page| page.after.is_some()) {
-                    items.push(AiChatListItem::HistoryPage { older: false });
-                    signatures.push(0x686973746f727902);
-                }
-                if signature_cache.needs_prune(conversation.messages.len()) {
-                    let retained_message_ids = conversation
-                        .messages
-                        .iter()
-                        .map(|message| message.id.as_str())
-                        .collect::<HashSet<_>>();
-                    signature_cache.prune(&retained_message_ids);
-                }
-                items.push(AiChatListItem::BottomSpacer);
-                signatures.push(ai_chat_bottom_spacer_signature());
-                Some((
-                    conversation.id.clone(),
-                    items,
-                    signatures,
-                    prompts,
-                    message_end,
-                ))
-            });
-            // Reuse the list walk, not the virtual viewport: off-screen cards
-            // remain scrollable until the message leaves the loaded page.
-            scrolls.retain(|id, group| {
-                std::mem::take(&mut group.retained)
+                positions.insert(m.id.clone(), items.len());
+                items.push(AiChatListItem::Message {
+                    index,
+                    last_assistant: last == Some(index),
+                });
+                let mut hash = std::collections::hash_map::DefaultHasher::new();
+                (
+                    &m.id,
+                    changes.version(&m.id, true),
+                    changes.layout,
+                    last == Some(index),
+                )
+                    .hash(&mut hash);
+                signatures.push(hash.finish());
+            }
+            let message_end = items.len();
+            if after {
+                items.push(AiChatListItem::HistoryPage { older: false });
+                signatures.push(0x686973746f727902);
+            }
+            items.push(AiChatListItem::BottomSpacer);
+            signatures.push(ai_chat_bottom_spacer_signature());
+            changes.dirty.clear();
+            drop(changes);
+            self.tool_scrolls.get_mut().retain(|id, _| {
+                positions.contains_key(id)
                     || ai.agents.message_runs.contains_key(id)
                     || ai
                         .history
@@ -241,14 +148,21 @@ impl AiAssistantSidebarView {
                         .values()
                         .any(|page| page.descriptions.contains_key(id))
             });
-            rows
-        }) else {
-            return self.render_ai_sidebar_empty_chat(cx);
-        };
-
-        let virtual_spec = ai_chat_virtual_list_spec();
-        self.sync_ai_chat_list_state(&conversation_id, &signatures, virtual_spec, cx);
-
+            let id = chat.id.clone();
+            self.rows = Some(Rc::new(ChatRows {
+                conversation: id.clone(),
+                structure: shape,
+                items,
+                positions,
+                prompts: prompts.into(),
+                message_end,
+            }));
+            self.sync_ai_chat_list_state(&id, &signatures, virtual_spec, cx);
+        }
+        let rows = self.rows.as_ref().unwrap().clone();
+        let prompts = rows.prompts.clone();
+        let message_end = rows.message_end;
+        let conversation_id = rows.conversation.clone();
         let entity = cx.entity();
         let state = self.state.read(cx).chat_ui().message_list_state.clone();
         let viewport = self.ai_chat_list_viewport_snapshot(cx);
@@ -256,7 +170,7 @@ impl AiAssistantSidebarView {
             .id("ai-chat-scrollbar")
             .right_inset(self.frame().scrollbar_right_inset);
         let list = tauri_virtual_list(state.clone(), virtual_spec, move |index, _window, cx| {
-            let Some(item) = items.get(index).cloned() else {
+            let Some(item) = rows.items.get(index).cloned() else {
                 return div().into_any_element();
             };
             let message_viewport = Self::ai_message_viewport_for_list_item(index, viewport);
@@ -343,61 +257,34 @@ impl AiAssistantSidebarView {
                 index,
                 last_assistant,
             } => {
-                let live = {
-                    let ai = self.state.read(cx);
-                    ai.conversation_state()
-                        .active_conversation()
-                        .and_then(|conversation| {
-                            conversation.messages.get(index).and_then(|message| {
-                                let owner = crate::state::history::HistoryViewOwner::Main(
-                                    conversation.id.clone(),
-                                );
-                                ai.live_history_view(&owner, &message.id)
-                                    .map(|view| (owner, view))
-                            })
-                        })
+                let ai = self.state.read(cx);
+                let Some(chat) = ai.active_sidebar_conversation() else {
+                    return div().into_any_element();
                 };
-                if let Some((owner, view)) = live {
-                    return self.render_ai_owned_message(owner, view, last_assistant, viewport, cx);
-                }
-                let (message, last_assistant) = {
-                    let ai = self.state.read(cx);
-                    let Some(conversation) = ai.conversation_state().active_conversation() else {
-                        return div().into_any_element();
-                    };
-                    let Some(message) = conversation.messages.get(index) else {
-                        return div().into_any_element();
-                    };
-                    // Release the Entity read guard before GPUI mutably borrows
-                    // its context; only the visible message is copied.
-                    (message.clone(), last_assistant)
+                let Some(message) = chat.messages.get(index) else {
+                    return div().into_any_element();
                 };
-                let stored = {
-                    let ai = self.state.read(cx);
-                    let id = ai
-                        .conversation_state()
-                        .active_conversation_id
-                        .clone()
-                        .unwrap_or_default();
-                    ai.history
-                        .pages
-                        .get(&id)
-                        .filter(|page| page.descriptions.contains_key(&message.id))
-                        .filter(|_| {
-                            !message.is_streaming
-                                && !ai.history_message_is_pending(&id, &message.id)
-                        })
-                        .map(|page| {
-                            (
-                                id,
-                                page.bodies
-                                    .get(&message.id)
-                                    .and_then(std::sync::Weak::upgrade),
-                                page.body_errors.contains(&message.id),
-                            )
-                        })
+                let Some(page) = ai.history.pages.get(&chat.id).filter(|p| {
+                    p.descriptions.contains_key(&message.id)
+                        && !message.is_streaming
+                        && !ai.history_message_is_pending(&chat.id, &message.id)
+                }) else {
+                    return self.render_ai_message(message, last_assistant, viewport, cx);
                 };
-                if let Some((conversation, view, failed)) = stored {
+                let conversation = chat.id.clone();
+                let failed = page.body_errors.contains(&message.id);
+                let expanded = ai.chat_ui().tool_call_expansion_state.iter().any(|key| {
+                    key.strip_prefix(&message.id).is_some_and(|suffix| {
+                        suffix.starts_with(':') || suffix.starts_with("-tools-")
+                    })
+                });
+                let needs_details = expanded && page.collapsed.contains(&message.id);
+                let view = page
+                    .bodies
+                    .get(&message.id)
+                    .and_then(std::sync::Weak::upgrade)
+                    .filter(|_| !needs_details);
+                {
                     if let Some(view) = view {
                         return self.render_ai_stored_message(
                             &conversation,
@@ -407,21 +294,23 @@ impl AiAssistantSidebarView {
                             cx,
                         );
                     }
-                    if !failed {
+                    let id = message.id.clone();
+                    let placeholder =
+                        self.render_ai_history_message(message, false, viewport, true, cx);
+                    if !failed && !page.body_tasks.contains_key(&id) {
                         self.state.update(cx, |ai, _| {
                             ai.request_history_body(
                                 conversation.clone(),
-                                message.id.clone(),
+                                id.clone(),
                                 None,
-                                false,
+                                expanded,
                             )
                         });
                     }
-                    let id = message.id.clone();
                     return div()
                         .flex()
                         .flex_col()
-                        .child(self.render_ai_history_message(&message, false, viewport, true, cx))
+                        .child(placeholder)
                         .child(
                             ai_message_action(
                                 &self.tokens,
@@ -437,10 +326,7 @@ impl AiAssistantSidebarView {
                                 ),
                                 false,
                             )
-                            .id(gpui::SharedString::from(format!(
-                                "ai-history-retry-{}",
-                                message.id
-                            )))
+                            .id(gpui::SharedString::from(format!("ai-history-retry-{}", id)))
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
                                     this.state.update(cx, |ai, _| {
@@ -457,7 +343,6 @@ impl AiAssistantSidebarView {
                         )
                         .into_any_element();
                 }
-                self.render_ai_message(&message, last_assistant, viewport, cx)
             }
             AiChatListItem::BottomSpacer => div().h(px(16.0)).into_any_element(),
         }
@@ -481,6 +366,8 @@ impl AiAssistantSidebarView {
             .message_list_state
             .logical_scroll_top();
         Some(AiChatListViewportSnapshot {
+            origin: bounds.origin.y.into(),
+            width: bounds.size.width.into(),
             item_ix: scroll_top.item_ix,
             offset_in_item: f32::from(scroll_top.offset_in_item),
             height,
@@ -500,6 +387,8 @@ impl AiAssistantSidebarView {
             0.0
         };
         Some(AiMessageViewport {
+            origin: viewport.origin,
+            width: viewport.width,
             top,
             height: viewport.height,
         })

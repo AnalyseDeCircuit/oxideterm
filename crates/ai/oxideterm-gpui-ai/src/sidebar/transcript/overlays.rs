@@ -82,14 +82,17 @@ impl AiAssistantSidebarView {
         let loading = page.loading();
         let failed = page.failed;
         let has_more = page.has_more;
-        let count = self
-            .state
-            .read(cx)
-            .conversation_state()
-            .conversations
+        let conversations = &self.state.read(cx).conversation_state().conversations;
+        let mut order: Vec<_> = conversations
             .iter()
-            .filter(|item| item.archived == show_archived)
-            .count();
+            .enumerate()
+            .filter_map(|(i, c)| (c.archived == show_archived).then_some(i))
+            .collect();
+        order.sort_unstable_by(|&i, &j| {
+            let (a, b) = (&conversations[i], &conversations[j]);
+            (b.updated_at_ms, &b.id).cmp(&(a.updated_at_ms, &a.id))
+        });
+        let count = order.len();
         let dropdown_height = (count as f32 * AI_CONVERSATION_ROW_HEIGHT
             + 36.0
             + if loading || failed || has_more {
@@ -101,43 +104,18 @@ impl AiAssistantSidebarView {
             AI_CONVERSATION_EMPTY_HEIGHT + 36.0,
             AI_CONVERSATION_MAX_HEIGHT,
         );
-        let scroll_handle = self.conversation_scroll.clone();
+        let scroll_handle = self.conversation_scroll.0.borrow().base_handle.clone();
         let mut list = div()
             .id("ai-conversation-dropdown-scroll")
             .w_full()
             .flex()
             .flex_col()
             .h_full()
-            .overflow_y_scroll()
-            .track_scroll(&scroll_handle)
+            .min_h_0()
             // Conversation dropdown mirrors a browser popover list: wheel input
             // stays with the overlay and cannot scroll the message/sidebar body.
             .on_scroll(|_, _, cx| cx.stop_propagation());
 
-        let mut conversation_rows = {
-            let ai = self.state.read(cx);
-            let state = ai.conversation_state();
-            state
-                .conversations
-                .iter()
-                .filter(|conversation| conversation.archived == show_archived)
-                .map(|conversation| AiConversationListRow {
-                    archived: conversation.archived,
-                    id: Arc::from(conversation.id.as_str()),
-                    title: conversation.title.clone(),
-                    cli_origin: conversation.origin == "cli",
-                    turn_count: conversation.turn_count,
-                    updated_at_ms: conversation.updated_at_ms,
-                    active: state.active_conversation_id.as_deref()
-                        == Some(conversation.id.as_str()),
-                })
-                .collect::<Vec<_>>()
-        };
-        conversation_rows.sort_by(|a, b| {
-            b.updated_at_ms
-                .cmp(&a.updated_at_ms)
-                .then_with(|| b.id.cmp(&a.id))
-        });
         list = list.child(
             div()
                 .flex_none()
@@ -178,7 +156,7 @@ impl AiAssistantSidebarView {
                         ),
                 ),
         );
-        if conversation_rows.is_empty() && !loading && !failed {
+        if order.is_empty() && !loading && !failed {
             list = list.child(
                 div()
                     .p(px(16.0))
@@ -199,14 +177,43 @@ impl AiAssistantSidebarView {
                     )),
             );
         } else {
-            let conversation_count = conversation_rows.len();
-            for (index, conversation) in conversation_rows.into_iter().enumerate() {
-                list = list.child(self.render_ai_conversation_item(
-                    conversation,
-                    index + 1 == conversation_count && !loading && !failed && !has_more,
-                    cx,
-                ));
-            }
+            let owner = cx.entity();
+            list = list.child(
+                oxideterm_gpui_ui::virtual_list::tauri_virtual_uniform_list(
+                    "ai-conversation-rows",
+                    count,
+                    self.conversation_scroll.clone(),
+                    TauriVirtualListSpec::new(px(AI_CONVERSATION_ROW_HEIGHT), 2),
+                    move |range, _, app| {
+                        owner.update(app, |view, cx| {
+                            range
+                                .filter_map(|i| {
+                                    let state = view.state.read(cx).conversation_state();
+                                    let c = state.conversations.get(*order.get(i)?)?;
+                                    let row = AiConversationListRow {
+                                        archived: c.archived,
+                                        id: Arc::from(c.id.as_str()),
+                                        title: c.title.clone(),
+                                        cli_origin: c.origin == "cli",
+                                        turn_count: c.turn_count,
+                                        updated_at_ms: c.updated_at_ms,
+                                        active: state.active_conversation_id.as_ref()
+                                            == Some(&c.id),
+                                    };
+                                    Some(view.render_ai_conversation_item(
+                                        row,
+                                        i + 1 == count && !loading && !failed && !has_more,
+                                        cx,
+                                    ))
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                    },
+                )
+                .flex_1()
+                .min_h_0()
+                .w_full(),
+            );
         }
         if loading || failed || has_more {
             list = list.child(

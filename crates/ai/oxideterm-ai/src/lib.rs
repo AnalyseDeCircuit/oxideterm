@@ -34,7 +34,9 @@ pub use images::{
     model_image_input, prepare_image_history, set_message_images,
 };
 mod history_journal;
-pub use history_journal::{HistoryMutation, HistoryStreamDelta, HistoryStreamSnapshot};
+pub use history_journal::{
+    HistoryMutation, HistoryStreamDelta, HistoryStreamSnapshot, HistoryTextUpdate,
+};
 #[path = "persistence/view.rs"]
 mod history_view;
 #[path = "persistence/live_windows.rs"]

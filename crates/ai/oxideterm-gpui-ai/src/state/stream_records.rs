@@ -177,27 +177,18 @@ impl AiWorkspaceEntity {
                 arguments,
                 status,
             );
-            self.update_chat_message(conversation_id, message_id, |message| {
-                update_ai_tool_call_status(
+            self.update_tool_message(generation, conversation_id, message_id, |tools, message| {
+                let (id, number) = tools.update(
                     message,
                     tool_call_id,
                     name,
                     &persisted_arguments,
                     status,
-                    persisted_result.clone(),
-                    risk.clone(),
-                    persisted_summary,
-                    round_id_override.as_deref(),
-                    round_number_override,
-                );
-                if let Some(call) = message.tool_calls.iter_mut().find(|call| {
-                    call.get("id").and_then(serde_json::Value::as_str) == Some(tool_call_id)
-                }) {
-                    call["approvalGeneration"] = serde_json::json!(generation);
-                }
-                let (id, number) = ai_turn_round_for_tool_call_with_override(
-                    message,
-                    tool_call_id,
+                    None,
+                    Some(generation),
+                    persisted_result.as_ref(),
+                    risk.as_deref(),
+                    persisted_summary.as_deref(),
                     round_id_override.as_deref(),
                     round_number_override,
                 );
@@ -285,8 +276,7 @@ impl AiWorkspaceEntity {
                     .as_ref()
                     .and_then(|value| value.get("output"))
                     .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
+                    .unwrap_or_default();
                 let error = persisted_result
                     .as_ref()
                     .and_then(|value| value.get("error"))
@@ -514,9 +504,8 @@ impl AiWorkspaceEntity {
             .turn
             .as_ref()
             .and_then(|turn| turn.get("parts"))
-            .cloned()
-            .unwrap_or_else(|| serde_json::json!([]));
-        let has_parts = parts.as_array().is_some_and(|parts| !parts.is_empty());
+            .and_then(serde_json::Value::as_array);
+        let has_parts = parts.is_some_and(|p| !p.is_empty());
         let tool_round_count = message
             .turn
             .as_ref()
@@ -529,14 +518,21 @@ impl AiWorkspaceEntity {
         let now = ai_now_ms();
         let mut entries = Vec::new();
         if has_parts {
+            let mut parts = parts.unwrap().clone();
+            restore_result_parts(&mut parts, &message.tool_calls);
+            let parts = serde_json::Value::Array(parts);
             entries.push(ai_transcript_entry(
                 format!("transcript-assistant-parts-{message_id}"),
                 conversation_id,
                 "assistant_part",
-                serde_json::json!({
-                    "parts": parts,
-                    "completeTurnParts": true,
-                }),
+                serde_json::Value::Object(
+                    [
+                        ("parts".into(), parts),
+                        ("completeTurnParts".into(), true.into()),
+                    ]
+                    .into_iter()
+                    .collect(),
+                ),
                 Some(message_id.to_string()),
                 Some(message_id.to_string()),
                 now,

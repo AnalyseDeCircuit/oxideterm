@@ -198,6 +198,14 @@ impl AiChatState {
         message_id: &str,
         update: impl FnOnce(&mut AiChatMessage),
     ) {
+        self.try_update_message(conversation_id, message_id, update);
+    }
+    pub fn try_update_message(
+        &mut self,
+        conversation_id: &str,
+        message_id: &str,
+        update: impl FnOnce(&mut AiChatMessage),
+    ) -> bool {
         if let Some(message) = self
             .conversations
             .iter_mut()
@@ -206,10 +214,14 @@ impl AiChatState {
                 conversation
                     .messages
                     .iter_mut()
+                    .rev()
                     .find(|message| message.id == message_id)
             })
         {
             update(message);
+            true
+        } else {
+            false
         }
     }
 }

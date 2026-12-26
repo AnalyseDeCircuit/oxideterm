@@ -1198,7 +1198,7 @@ fn stream_deltas_keep_closed_unicode_chunks_and_redact_across_commit_boundaries(
     };
     item.content.push_str("efgh\nDone 中文");
     crate::stream_state::append_ai_turn_text_part(&mut item, "text", "efgh\nDone 中文", false);
-    let (delta, next) = base.delta(&item, 3).unwrap();
+    let (delta, next) = base.text_update(&item, 3).unwrap().prepare();
     let operation = HistoryMutation::StreamText {
         conversation_id: "history".into(),
         branch_id: "main".into(),
@@ -2217,6 +2217,10 @@ fn default_message_views_keep_complete_activity_and_tool_cards_live_and_after_re
     let mut item = message(0);
     item.role = AiChatRole::Assistant;
     item.content = "正文🙂".repeat(30_000);
+    item.suggestions.push(crate::AiFollowUpSuggestion {
+        icon: "Search".into(),
+        text: "check results".into(),
+    });
     let output = "完整输出🙂".repeat(30_000);
     item.tool_calls = vec![serde_json::json!({
         "id":"read", "name":"read_file", "arguments":"{}", "status":"success",
@@ -2226,7 +2230,7 @@ fn default_message_views_keep_complete_activity_and_tool_cards_live_and_after_re
         .map(|index| serde_json::json!({"type":"text", "text":format!("activity {index}")}))
         .collect::<Vec<_>>();
     parts.push(serde_json::json!({"type":"tool_call", "id":"read"}));
-    parts.push(serde_json::json!({"type":"tool_result", "toolCallId":"read", "output":output}));
+    parts.push(serde_json::json!({"type":"tool_result","id":"result-event", "toolCallId":"read", "output":output}));
     parts.push(serde_json::json!({"type":"text", "text":item.content}));
     store
         .apply(vec![HistoryMutation::Create {
@@ -2235,10 +2239,19 @@ fn default_message_views_keep_complete_activity_and_tool_cards_live_and_after_re
         }])
         .unwrap();
 
-    for (revision, structured, empty_content) in
-        [(2, true, false), (3, false, false), (4, false, true)]
-    {
-        item.turn = structured.then(|| serde_json::json!({"parts":parts}));
+    for (revision, structured, empty_content, checkpoint) in [
+        (2, true, false, true),
+        (3, false, false, false),
+        (4, false, false, true),
+        (5, false, true, false),
+    ] {
+        item.turn = checkpoint.then(|| {
+            serde_json::json!({
+                "parts": if structured { parts.as_slice() } else { &[] },
+                "agentCheckpoint":{"compactionCount":2},
+                "toolRounds":[{"statefulMarker":"awaiting-summary"}]
+            })
+        });
         if empty_content {
             item.content.clear();
         }
@@ -2255,6 +2268,15 @@ fn default_message_views_keep_complete_activity_and_tool_cards_live_and_after_re
             .unwrap()
             .messages
             .remove(0);
+        let collapsed = store
+            .collapsed_message_view("history", &description.storage_id, revision)
+            .unwrap();
+        assert_eq!(collapsed.message.tool_calls[0]["name"], "read_file");
+        assert!(
+            collapsed.message.tool_calls[0]["result"]
+                .get("output")
+                .is_none()
+        );
         let live = live_message_view(&item, "history", revision, None).unwrap();
         let stored = store
             .message_view("history", &description.storage_id, revision, None)
@@ -2270,6 +2292,14 @@ fn default_message_views_keep_complete_activity_and_tool_cards_live_and_after_re
                 expected_call["actionable"] = Value::Bool(false);
             }
             assert_eq!(view.message.tool_calls, vec![expected_call]);
+            assert_eq!(view.message.suggestions[0].text, "check results");
+            if checkpoint {
+                let turn = view.message.turn.as_ref().unwrap();
+                assert_eq!(turn["agentCheckpoint"]["compactionCount"], 2);
+                assert_eq!(turn["toolRounds"][0]["statefulMarker"], "awaiting-summary");
+            } else {
+                assert!(view.message.turn.is_none());
+            }
             if structured {
                 let mut expected = (0..40)
                     .map(|index| serde_json::json!({"type":"text", "text":format!("activity {index}")}))
@@ -2287,7 +2317,6 @@ fn default_message_views_keep_complete_activity_and_tool_cards_live_and_after_re
                     "正文🙂".repeat(30_000)
                 };
                 assert_eq!(view.message.content, expected);
-                assert!(view.message.turn.is_none());
             }
             assert!(
                 view.more.is_empty(),
