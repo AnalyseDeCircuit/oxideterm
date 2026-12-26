@@ -4,7 +4,7 @@
 use std::{
     collections::HashMap,
     net::TcpListener as StdTcpListener,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
     sync::mpsc::Sender,
     sync::{Arc, Mutex, Weak},
     time::Duration,
@@ -33,6 +33,7 @@ pub struct ForwardingManager {
     dynamic_forwards: DashMap<String, DynamicForward>,
     stopped_forwards: DashMap<String, ForwardRule>,
     rules_revision: AtomicU64,
+    retired: AtomicBool,
     closing_rules: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     suspension: tokio::sync::Mutex<()>,
     port_detection: Mutex<PortDetectionTracker>,
@@ -139,6 +140,7 @@ impl ForwardingManager {
             dynamic_forwards: DashMap::new(),
             stopped_forwards: DashMap::new(),
             rules_revision: AtomicU64::new(0),
+            retired: AtomicBool::new(false),
             closing_rules: Mutex::default(),
             suspension: tokio::sync::Mutex::default(),
             port_detection: Mutex::new(PortDetectionTracker::default()),
@@ -227,6 +229,11 @@ impl ForwardingManager {
             Box::pin(
                 async {
                     rule.normalize_hosts_for_runtime();
+                    if self.retired.load(Ordering::Acquire) {
+                        return Err(ForwardingError::ConnectionFailed(
+                            "Forwarding session closed".into(),
+                        ));
+                    }
                     if self.has_rule(&rule.id) {
                         return Err(ForwardingError::AlreadyExists(rule.id));
                     }
@@ -279,6 +286,14 @@ impl ForwardingManager {
                             }),
                     };
 
+                    // A bind or remote listen can finish after the registry drained
+                    // this manager. Only retire handles on this exact instance.
+                    if result.is_ok() && self.retired.load(Ordering::Acquire) {
+                        self.stop_all().await;
+                        return Err(ForwardingError::ConnectionFailed(
+                            "Forwarding session closed".into(),
+                        ));
+                    }
                     match &result {
                         Ok(active_rule) => {
                             tracing::info!(
@@ -807,6 +822,10 @@ impl ForwardingManager {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .ignore_port(port);
+    }
+
+    pub(crate) fn retire(&self) {
+        self.retired.store(true, Ordering::Release);
     }
 
     pub(crate) fn begin_stop_all(&self) -> ForwardingStopBatch {

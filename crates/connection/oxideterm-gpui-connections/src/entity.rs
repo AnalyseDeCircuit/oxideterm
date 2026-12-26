@@ -87,7 +87,7 @@ pub struct ConnectionFlowEntity {
     active_proxy_connect_run: Option<NativeProxyConnectRun>,
     cancelled_proxy_connect_runs: VecDeque<NativeProxyConnectRun>,
     pub(crate) terminal_preflights: HashMap<String, crate::preflight::PendingTerminalPreflight>,
-    pub(crate) sftp_opens: HashMap<String, std::sync::Weak<Option<u64>>>,
+    pub(crate) sftp_opens: HashMap<String, SftpOpen>,
     pub(crate) form_attempt: Option<(String, u64)>,
     pending_sftp_pair_launches: HashMap<String, PendingStandaloneSftpPairLaunch>,
     next_proxy_connect_generation: u64,
@@ -132,6 +132,11 @@ pub enum KeyboardInteractiveSubmitResult {
     Missing,
     Blocked,
     Submitted,
+}
+
+pub(crate) struct SftpOpen {
+    pub(crate) ticket: std::sync::Weak<Option<u64>>,
+    pub(crate) console: bool,
 }
 
 impl ConnectionFlowEntity {

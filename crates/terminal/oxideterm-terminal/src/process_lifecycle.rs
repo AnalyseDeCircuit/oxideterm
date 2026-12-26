@@ -24,6 +24,23 @@ use windows::Win32::{
 #[cfg(unix)]
 const LOCAL_PTY_TERMINATE_GRACE: Duration = Duration::from_millis(350);
 
+#[cfg(unix)]
+static REAPERS: parking_lot::Mutex<usize> = parking_lot::Mutex::new(0);
+#[cfg(unix)]
+static REAPED: parking_lot::Condvar = parking_lot::Condvar::new();
+
+/// Called only at final workspace shutdown, never during interactive pane removal.
+#[cfg(unix)]
+pub fn finish_local_pty_closes() {
+    let mut count = REAPERS.lock();
+    if REAPED
+        .wait_while_for(&mut count, |n| *n != 0, Duration::from_secs(2))
+        .timed_out()
+    {
+        tracing::warn!("Timed out waiting for PTY cleanup");
+    }
+}
+
 pub(crate) struct LocalPtyProcessTree {
     #[cfg(not(windows))]
     root: parking_lot::Mutex<Option<u32>>,
@@ -42,13 +59,50 @@ impl LocalPtyProcessTree {
         }
     }
 
+    #[cfg(unix)]
+    pub(crate) fn retire(&self, finish: impl FnOnce() + Send + 'static) {
+        let Some(pid) = self.root.lock().take() else {
+            return finish();
+        };
+        // Keep each PTY alive until the process tree has been captured and signalled.
+        // Only a burst of closes owns a reaper; there is no idle thread or timer.
+        type Pending = Vec<(u32, Box<dyn FnOnce() + Send>)>;
+        static CLOSING: parking_lot::Mutex<Pending> = parking_lot::Mutex::new(Vec::new());
+        let mut queue = CLOSING.lock();
+        queue.push((pid, Box::new(finish)));
+        if queue.len() > 1 {
+            return;
+        }
+        *REAPERS.lock() += 1;
+        drop(queue);
+        let drain = || {
+            let batch = std::mem::take(&mut *CLOSING.lock());
+            cleanup_process_trees(batch.iter().map(|(pid, _)| *pid));
+            for (_, finish) in batch {
+                finish();
+            }
+            *REAPERS.lock() -= 1;
+            REAPED.notify_all();
+        };
+        if thread::Builder::new()
+            .name("pty-reaper".into())
+            .spawn(move || {
+                thread::sleep(Duration::from_millis(2));
+                drain();
+            })
+            .is_err()
+        {
+            // Losing the reaper must not orphan a shell.
+            drain();
+        }
+    }
+
     pub(crate) fn terminate(&self) {
-        // Pane shutdown and a failed IDE restoration can close the same PTY concurrently.
-        let mut root = self.root.lock();
-        #[cfg(not(windows))]
-        cleanup_local_pty_process_tree(root.take());
+        let root = self.root.lock().take();
+        #[cfg(unix)]
+        cleanup_process_trees(root.into_iter());
         #[cfg(windows)]
-        if let Some(job) = root.take() {
+        if let Some(job) = root {
             job.terminate();
         }
     }
@@ -61,37 +115,41 @@ struct UnixProcessEntry {
     ppid: u32,
     pgid: u32,
     session_id: u32,
+    started: String,
     is_zombie: bool,
 }
 
 #[cfg(unix)]
-pub(crate) fn cleanup_local_pty_process_tree(shell_pid: Option<u32>) {
-    let Some(root_pid) = shell_pid else {
+fn cleanup_process_trees(roots: impl Iterator<Item = u32>) {
+    let roots = roots.collect::<Vec<_>>();
+    if roots.is_empty() {
         return;
-    };
-
-    let first_snapshot = unix_process_snapshot();
-    let mut targets = unix_related_processes(root_pid, &first_snapshot);
+    }
+    let first = unix_process_snapshot();
+    // A shell that exited before the first snapshot may have lost its PID.
+    let children = first
+        .iter()
+        .filter(|p| p.ppid == std::process::id())
+        .map(|p| p.pid)
+        .collect::<HashSet<_>>();
+    let mut targets =
+        related_processes(roots.into_iter().filter(|id| children.contains(id)), &first);
     if targets.is_empty() {
         return;
     }
-
-    // Close semantics differ from the interactive "terminate foreground task"
-    // command: closing a local PTY owns the whole shell subtree, including
-    // background jobs that are no longer the foreground process group.
     signal_unix_targets(&targets, libc::SIGTERM);
     thread::sleep(LOCAL_PTY_TERMINATE_GRACE);
-
-    let second_snapshot = unix_process_snapshot();
-    targets.extend(unix_related_processes(root_pid, &second_snapshot));
-    targets.retain(|entry| unix_pid_is_alive(entry.pid));
-    if !targets.is_empty() {
-        signal_unix_targets(&targets, libc::SIGKILL);
-    }
+    let second = unix_process_snapshot();
+    // Do not use a recycled PID or an old process group for escalation.
+    let live: HashMap<_, _> = second.iter().map(|p| (p.pid, p)).collect();
+    targets.retain(|p| {
+        live.get(&p.pid).is_some_and(|next| {
+            next.started == p.started && next.session_id == p.session_id && !next.is_zombie
+        })
+    });
+    let survivors = targets.iter().map(|p| p.pid);
+    signal_unix_targets(&related_processes(survivors, &second), libc::SIGKILL);
 }
-
-#[cfg(all(not(unix), not(windows)))]
-pub(crate) fn cleanup_local_pty_process_tree(_shell_pid: Option<u32>) {}
 
 #[cfg(unix)]
 fn signal_unix_targets(entries: &[UnixProcessEntry], signal: libc::c_int) {
@@ -119,17 +177,11 @@ fn signal_unix_targets(entries: &[UnixProcessEntry], signal: libc::c_int) {
 }
 
 #[cfg(unix)]
-fn unix_pid_is_alive(pid: u32) -> bool {
-    let status = unsafe { libc::kill(pid as libc::pid_t, 0) };
-    if status == 0 {
-        return true;
-    }
-
-    std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
-}
-
-#[cfg(unix)]
-fn unix_related_processes(root_pid: u32, entries: &[UnixProcessEntry]) -> Vec<UnixProcessEntry> {
+fn related_processes(
+    roots: impl IntoIterator<Item = u32>,
+    entries: &[UnixProcessEntry],
+) -> Vec<UnixProcessEntry> {
+    let by_pid: HashMap<_, _> = entries.iter().map(|entry| (entry.pid, entry)).collect();
     let mut children_by_parent: HashMap<u32, Vec<&UnixProcessEntry>> = HashMap::new();
     for entry in entries {
         children_by_parent
@@ -139,13 +191,13 @@ fn unix_related_processes(root_pid: u32, entries: &[UnixProcessEntry]) -> Vec<Un
     }
 
     let mut seen = HashSet::new();
-    let mut queue = VecDeque::from([root_pid]);
+    let mut queue: VecDeque<_> = roots.into_iter().collect();
     let mut related = Vec::new();
     while let Some(pid) = queue.pop_front() {
         if !seen.insert(pid) {
             continue;
         }
-        if let Some(entry) = entries.iter().find(|entry| entry.pid == pid) {
+        if let Some(&entry) = by_pid.get(&pid) {
             related.push(entry.clone());
         }
         if let Some(children) = children_by_parent.get(&pid) {
@@ -175,7 +227,8 @@ fn unix_process_snapshot() -> Vec<UnixProcessEntry> {
 #[cfg(all(unix, not(target_os = "linux")))]
 fn unix_process_snapshot() -> Vec<UnixProcessEntry> {
     let output = Command::new("ps")
-        .args(["-axo", "pid=,ppid=,pgid=,sess=,stat=,comm="])
+        .env("LC_ALL", "C")
+        .args(["-axo", "pid=,ppid=,pgid=,sess=,stat=,lstart="])
         .output();
     let Ok(output) = output else {
         return Vec::new();
@@ -203,6 +256,7 @@ fn parse_linux_proc_stat(stat: &str) -> Option<UnixProcessEntry> {
         ppid,
         pgid,
         session_id,
+        started: parts.nth(15).unwrap_or_default().to_owned(),
         is_zombie: state == "Z",
     })
 }
@@ -223,6 +277,7 @@ fn parse_ps_process_snapshot(output: &str) -> Vec<UnixProcessEntry> {
                 ppid,
                 pgid,
                 session_id,
+                started: parts.collect::<Vec<_>>().join(" "),
                 is_zombie: stat.contains('Z'),
             })
         })
@@ -300,7 +355,7 @@ mod tests {
             entry(20, 1, 20, 20, false),
         ];
 
-        let related = unix_related_processes(10, &entries)
+        let related = related_processes([10], &entries)
             .into_iter()
             .map(|entry| entry.pid)
             .collect::<Vec<_>>();
@@ -311,7 +366,11 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn linux_proc_stat_parser_handles_command_names_with_spaces() {
-        let entry = parse_linux_proc_stat("1234 (sleep worker) S 100 1234 1234 0 -1 0").unwrap();
+        let entry = parse_linux_proc_stat(
+            "1234 (sleep worker) S 100 1234 1234 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 14731 0",
+        )
+        .unwrap();
+        assert_eq!(entry.started, "14731");
 
         assert_eq!(entry.pid, 1234);
         assert_eq!(entry.ppid, 100);
@@ -323,9 +382,16 @@ mod tests {
     #[cfg(all(unix, not(target_os = "linux")))]
     #[test]
     fn ps_snapshot_parser_marks_zombies() {
-        let entries = parse_ps_process_snapshot("10 1 10 10 Ss sh\n11 10 10 10 Z sleep\n");
+        let entries =
+            parse_ps_process_snapshot("10 1 10 10 Ss Sat Dec 26 21:41:38 2026\n11 10 10 10 Z\n");
 
-        assert_eq!(entries[0], entry(10, 1, 10, 10, false));
+        assert_eq!(
+            entries[0],
+            UnixProcessEntry {
+                started: "Sat Dec 26 21:41:38 2026".into(),
+                ..entry(10, 1, 10, 10, false)
+            }
+        );
         assert_eq!(entries[1], entry(11, 10, 10, 10, true));
     }
 
@@ -335,6 +401,7 @@ mod tests {
             ppid,
             pgid,
             session_id,
+            started: String::new(),
             is_zombie,
         }
     }

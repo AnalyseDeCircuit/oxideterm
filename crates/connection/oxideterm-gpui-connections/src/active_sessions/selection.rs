@@ -62,7 +62,7 @@ pub(super) fn active_session_row_selection_target(
 /// Selection targets a batch delete may actually execute. Local rows are
 /// workspaces rather than session records, and live sessions must return to
 /// Idle/Error before their record can be removed.
-pub(super) fn active_session_row_removal_target(
+pub fn active_session_row_removal_target(
     row: &ActiveSessionSidebarRow,
 ) -> Option<ActiveSessionSelectionTarget> {
     if row.terminal_group.is_some()

@@ -88,6 +88,9 @@
     "toast": {
       "connection_deleted": "Conexão excluída",
       "connections_deleted": "{{count}} conexões excluídas",
+      "delete_failed": "Não foi possível salvar a exclusão. Tente novamente.",
+      "cleanup_failed": "Não foi possível remover alguns registros relacionados.",
+      "delete_skipped": "{{count}} ignorados",
       "connection_duplicated": "Conexão duplicada",
       "connection_not_found": "Conexão salva não encontrada",
       "connect_group_skipped": "{{count}} perfis precisam de credenciais ou atenção antes de conectar",

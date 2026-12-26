@@ -34,6 +34,8 @@ include!("store/privilege_sync.rs");
 include!("store/tests.rs");
 
 mod credential_sync;
+mod deletion;
+pub use deletion::ProfileKind;
 mod saved_identity;
 mod ssh_login;
 pub use ssh_login::SshLoginCredential;

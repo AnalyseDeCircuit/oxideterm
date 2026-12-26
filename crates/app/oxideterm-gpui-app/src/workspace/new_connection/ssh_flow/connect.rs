@@ -151,18 +151,14 @@ impl WorkspaceApp {
         };
         let (primary, primary_path) = adopt(sftp.primary);
         let secondary = sftp.secondary.map(adopt);
-        let open_in_console = sftp
-            .saved_profile_id
-            .as_deref()
-            .is_some_and(|id| self.pending_sftp_console_standalone_profiles.remove(id))
-            || self
-                .pending_sftp_console_standalone_profiles
-                .remove(&primary);
         if let Some(profile_id) = sftp.saved_profile_id {
             self.record_profile_usage(oxideterm_connections::UsageKind::Sftp, profile_id, cx);
         }
         self.set_connection_status(None, cx);
-        if open_in_console && secondary.is_none() {
+        if sftp.console
+            && secondary.is_none()
+            && self.settings_store.settings().sftp.console_enabled
+        {
             self.open_sftp_console_for_standalone(primary, sftp.title, primary_path, window, cx);
             return;
         }

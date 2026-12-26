@@ -163,6 +163,25 @@ impl WorkspaceApp {
         Ok(config)
     }
 
+    pub(in crate::workspace) fn track_local_start(
+        &mut self,
+        profile: Option<String>,
+        task: gpui::Task<()>,
+        cx: &mut Context<Self>,
+    ) {
+        self.tab_host.update(cx, |host, _| {
+            host.local_starts.retain(|(_, task)| !task.is_ready());
+            host.local_starts.push((profile, task));
+        });
+    }
+
+    pub(in crate::workspace) fn cancel_local_starts(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.tab_host.update(cx, |host, _| {
+            host.local_starts
+                .retain(|(profile, _)| profile.as_deref() != Some(id));
+        });
+    }
+
     pub(super) fn open_local_terminal_from_form(
         &mut self,
         plan: LocalFormSubmission,
@@ -181,7 +200,8 @@ impl WorkspaceApp {
             let i18n = self.i18n.clone();
             let epoch = self.app_lock.lock_enter_gen;
             let (gate, window_close) = self.spawn_window_pre_connect(command, window, cx);
-            cx.spawn(async move |workspace, cx| {
+            let profile_id = plan.profile_id().map(str::to_owned);
+            let task = cx.spawn(async move |workspace, cx| {
                 let _window_close = window_close;
                 let Ok(result) = gate.await else {
                     return;
@@ -199,8 +219,8 @@ impl WorkspaceApp {
                         this.open_local_terminal_from_form_after_gate(plan, window, cx);
                     });
                 });
-            })
-            .detach();
+            });
+            self.track_local_start(profile_id, task, cx);
             return;
         }
         self.open_local_terminal_from_form_after_gate(plan, window, cx);
@@ -236,7 +256,8 @@ impl WorkspaceApp {
             }
             if let Some(config) = config {
                 let shell_id = config.shell.as_ref().map(|shell| shell.id.clone());
-                let instance = LocalTerminalInstance::new(&config, title);
+                let mut instance = LocalTerminalInstance::new(&config, title);
+                instance.profile_id = profile_id.clone();
                 let profile_id = profile_id.clone();
                 self.start_local_build(
                     config,
@@ -321,6 +342,7 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.cancel_local_starts(id, cx);
         let session_ids = self
             .tab_host
             .read(cx)
@@ -367,7 +389,7 @@ impl WorkspaceApp {
         let profile_id = id.to_string();
         let epoch = self.app_lock.lock_enter_gen;
         let (gate, window_close) = self.spawn_window_pre_connect(command, window, cx);
-        cx.spawn(async move |workspace, cx| {
+        let task = cx.spawn(async move |workspace, cx| {
             let _window_close = window_close;
             let Ok(result) = gate.await else {
                 return;
@@ -385,8 +407,8 @@ impl WorkspaceApp {
                     this.open_saved_local_terminal_profile_after_gate(&profile_id, window, cx);
                 });
             });
-        })
-        .detach();
+        });
+        self.track_local_start(Some(id.to_owned()), task, cx);
     }
 
     pub(in crate::workspace) fn spawn_window_pre_connect(
@@ -457,7 +479,8 @@ impl WorkspaceApp {
             Ok(config) => config,
             Err(error) => return self.report_local_start_error(error, cx),
         };
-        let instance = LocalTerminalInstance::new(&config, profile.name);
+        let mut instance = LocalTerminalInstance::new(&config, profile.name);
+        instance.profile_id = Some(id.to_owned());
         self.start_local_build(
             config,
             instance,

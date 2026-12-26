@@ -1212,12 +1212,30 @@ impl WorkspaceApp {
     ) {
         // The node remains owned by NodeRouter; only the failed pane's projections and consumer
         // are revoked before its session is shut down.
+        self.release_terminal_session(session_id, cx);
+        self.close_terminal_pane(&pane_id, cx);
+    }
+
+    pub(in crate::workspace) fn release_terminal_session(
+        &mut self,
+        session_id: TerminalSessionId,
+        cx: &mut Context<Self>,
+    ) {
         self.pending_auto_close_terminal_sessions
             .remove(&session_id);
+        self.standalone_connections.release_surface(
+            standalone_connections::StandaloneConnectionSurface::Terminal(session_id),
+        );
+        self.release_public_mcp_terminal_for_closed_session(session_id, cx);
+        self.close_sftp_console_for_session(session_id);
+        self.serial_terminal_configs.remove(&session_id);
+        self.telnet_terminal_profile_ids.remove(&session_id);
         self.terminal_saved_connection_refs.remove(&session_id);
         self.clear_terminal_trigger_session_overrides(session_id);
+        self.ai
+            .authority
+            .update(cx, |runtime, _| runtime.revoke_terminal_session(session_id));
         self.unregister_ssh_terminal_session(session_id, cx);
-        self.close_terminal_pane(&pane_id, cx);
     }
 
     pub(super) fn close_active_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1291,19 +1309,7 @@ impl WorkspaceApp {
             }
             return;
         }
-        let session_id = Some(session_id);
-        if let Some(session_id) = session_id {
-            self.standalone_connections.release_surface(
-                standalone_connections::StandaloneConnectionSurface::Terminal(session_id),
-            );
-            self.release_public_mcp_terminal_for_closed_session(session_id, cx);
-            self.close_sftp_console_for_session(session_id);
-            self.serial_terminal_configs.remove(&session_id);
-            self.telnet_terminal_profile_ids.remove(&session_id);
-            self.terminal_saved_connection_refs.remove(&session_id);
-            self.clear_terminal_trigger_session_overrides(session_id);
-            self.unregister_ssh_terminal_session(session_id, cx);
-        }
+        self.release_terminal_session(session_id, cx);
         self.sync_session_retention(cx);
 
         self.close_terminal_pane(&active_pane_id, cx);
@@ -1345,9 +1351,29 @@ impl WorkspaceApp {
         }
         let mut pane_ids = Vec::new();
         root_pane.collect_pane_ids(&mut pane_ids);
-        for pane in pane_ids.into_iter().filter(|id| *id != active_pane_id) {
+        pane_ids.retain(|id| *id != active_pane_id);
+        self.request_close_other_panes(tab_id, pane_ids, window, cx);
+    }
+
+    pub(in crate::workspace) fn close_other_panes(
+        &mut self,
+        tab_id: TabId,
+        panes: Vec<PaneId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for pane in panes {
+            let Some(root_pane) = self
+                .tab_by_id(tab_id, cx)
+                .and_then(|tab| tab.root_pane.as_ref())
+            else {
+                break;
+            };
+            if root_pane.pane_count() <= 1 {
+                break;
+            }
             if let Some(page) = root_pane.page_id_for_pane(pane) {
-                self.close_tab_by_id(page, window, cx);
+                self.request_close_tab_by_id(page, window, cx);
             } else {
                 self.close_terminal_pane_in_tab(tab_id, pane, window, cx);
             }

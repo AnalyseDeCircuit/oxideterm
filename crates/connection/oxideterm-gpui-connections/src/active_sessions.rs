@@ -15,6 +15,7 @@ pub use tree_view::{
 mod drag;
 pub use panel::{SessionFrame, SessionPanelHost};
 pub use rows::*;
+pub use selection::active_session_row_removal_target;
 pub use selection::{ActiveSessionSelectionMode, ActiveSessionSelectionTarget, SessionSelection};
 
 use gpui::{AnyView, App, AppContext, WeakEntity};

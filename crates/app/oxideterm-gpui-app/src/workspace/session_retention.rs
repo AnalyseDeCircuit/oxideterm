@@ -4,6 +4,8 @@ use oxideterm_workspace::session_retention::SessionRetention;
 
 #[derive(Default)]
 pub(super) struct RetentionRuntime {
+    pub(super) removing_batch: bool,
+    pub(super) removed_nodes: HashSet<NodeId>,
     pub(super) ftp_routes: HashMap<String, oxideterm_connections::SavedSshIdentity>,
     pub(super) usage_writer: Arc<oxideterm_connections::UsageWriter>,
     pub(super) recent_profiles: HashSet<(oxideterm_connections::UsageKind, String)>,
@@ -55,6 +57,9 @@ impl WorkspaceApp {
 
     /// Returns whether removing SSH nodes already requested a tree snapshot write.
     pub(super) fn sync_session_retention(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.session_retention.removing_batch {
+            return false;
+        }
         let duration = self.session_retention.duration;
         if duration.is_none() && self.session_retention.closed_nodes.is_empty() {
             return false;
@@ -200,13 +205,6 @@ impl WorkspaceApp {
             return false;
         }
         if ssh_tree_changed {
-            if self
-                .active_ssh_node_id
-                .as_ref()
-                .is_some_and(|id| removed_nodes.contains(id))
-            {
-                self.active_ssh_node_id = None;
-            }
             self.saved_ssh_nodes
                 .retain(|_, id| !removed_nodes.contains(id));
             self.persist_session_tree_snapshot();
@@ -222,6 +220,30 @@ impl WorkspaceApp {
                     .forget(&TabAffinity::Standalone(id.clone()));
             }
         }
+        self.finish_removed_session_records(&removed_nodes, &standalone, cx);
+        ssh_tree_changed
+    }
+
+    pub(super) fn finish_removed_session_records(
+        &mut self,
+        removed_nodes: &HashSet<NodeId>,
+        standalone: &HashSet<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.session_retention.removing_batch {
+            self.session_retention
+                .removed_nodes
+                .extend(removed_nodes.iter().cloned());
+            return;
+        }
+        if self
+            .active_ssh_node_id
+            .as_ref()
+            .is_some_and(|id| removed_nodes.contains(id))
+        {
+            self.active_ssh_node_id = None;
+        }
+        self.invalidate_tab_affinities(cx);
         // Retired records must not linger as sidebar selection targets; the
         // prune reads the live row list, which no longer contains them.
         self.prune_active_session_selection(cx);
@@ -238,7 +260,6 @@ impl WorkspaceApp {
             self.sync_active_tab_surface(cx);
         }
         cx.notify();
-        ssh_tree_changed
     }
 }
 
@@ -598,6 +619,9 @@ mod tests {
                 );
                 let closed =
                     ws.materialize_ssh_root_node(config("closed.invalid"), "Closed".into(), None);
+                // Only creation is asynchronous. The disconnect below must be
+                // durable on return without another flush from the test.
+                ws.session_retention.tree_writer.flush();
                 let previous_generation = read_tree().nodes[0].generation;
                 ws.disconnect_ssh_node(&closed, window, cx);
                 let saved = read_tree();

@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace::terminal_command_bar::delete_saved_console_profile;
+use crate::workspace::terminal_command_bar::clear_saved_console_history;
 use oxideterm_remote_desktop::RemoteDesktopSecret;
 
 impl WorkspaceApp {
@@ -94,43 +94,79 @@ impl WorkspaceApp {
             }
             CatalogDeletion::Group(group) => return self.delete_session_group(&group, cx),
         };
-        let result = self.remove_catalog_target(&target, true, cx);
-        if self.connections.session_manager.update(cx, |state, cx| {
-            state.finish_single_delete(target, result, &self.i18n, cx)
-        }) {
-            self.queue_cloud_sync_dirty_refresh(cx);
-        }
+        let result = self.delete_catalog_targets(std::slice::from_ref(&target), cx);
+        self.connections
+            .session_manager
+            .update(cx, |state, cx| match result {
+                Ok((deleted, _, false)) => {
+                    state.finish_single_delete(target, Ok(deleted > 0), &self.i18n, cx);
+                }
+                Ok(_) => {
+                    state.set_status(Some(self.i18n.t("sessionManager.toast.cleanup_failed")), cx)
+                }
+                Err(_) => {
+                    state.set_status(Some(self.i18n.t("sessionManager.toast.delete_failed")), cx)
+                }
+            });
     }
 
-    fn remove_catalog_target(
+    fn delete_catalog_targets(
         &mut self,
-        target: &SessionManagerSelectionTarget,
-        single: bool,
+        targets: &[SessionManagerSelectionTarget],
         cx: &mut Context<Self>,
-    ) -> anyhow::Result<bool> {
-        match remove_catalog_target(&mut self.connection_store, target, single)? {
-            CatalogRemoval::Completed(changed) => Ok(changed),
-            CatalogRemoval::DeleteConsole { id, kind } => delete_saved_console_profile(
-                &mut self.connection_store,
-                &self.terminal_history_store,
-                kind,
-                id,
-            ),
-            CatalogRemoval::StopTunnel(id) => {
+    ) -> anyhow::Result<(usize, usize, bool)> {
+        use SessionManagerSelectionTarget as Target;
+        let profiles = targets
+            .iter()
+            .filter_map(Target::deletion)
+            .collect::<Vec<_>>();
+        let removed = self.connection_store.delete_profiles(&profiles)?;
+        let deleted = removed.iter().filter(|&&changed| changed).count();
+        if deleted > 0 {
+            self.queue_cloud_sync_dirty_refresh(cx);
+        }
+        let mut owners = HashSet::new();
+        let mut failed = false;
+        let mut outcomes = removed.into_iter();
+        for target in targets {
+            if let Target::Tunnel(id) = target {
+                // The tunnel job reports completion and schedules its own sync.
                 self.stop_ssh_tunnel(id, true, cx);
-                Ok(false)
+                continue;
             }
-            CatalogRemoval::ReleaseSavedSsh(id) => {
-                // Owner-bound forwards must not be restored by a later sync.
-                self.forwarding_service
-                    .registry()
-                    .delete_owned_forwards(id)
-                    .map_err(|error| anyhow::anyhow!(error.to_string()))?;
-                self.release_ide_runtime_for_saved_connection(id, cx);
-                self.sync_saved_ssh_tools(cx);
-                Ok(true)
+            if outcomes.next() != Some(true) && targets.len() != 1 {
+                continue;
+            }
+            if let Some((kind, id)) = target.console_history() {
+                failed |=
+                    clear_saved_console_history(&self.terminal_history_store, kind, id).is_err();
+            }
+            match target {
+                Target::Connection(id) => {
+                    owners.insert(id.as_str());
+                    self.release_ide_runtime_for_saved_connection(id, cx);
+                }
+                Target::LocalTerminal(id) => self.cancel_local_starts(id, cx),
+                Target::StandaloneSftp(id) => self
+                    .connections
+                    .flow
+                    .update(cx, |flow, _| flow.cancel_saved_sftp_open(id)),
+                _ => {}
             }
         }
+        if !owners.is_empty() {
+            if let Some(store) = self.forwarding_service.registry().saved_store() {
+                match store.delete_forwards_for_owners(&owners) {
+                    Ok(count) if count > 0 && deleted == 0 => {
+                        self.queue_cloud_sync_dirty_refresh(cx)
+                    }
+                    Err(_) => failed = true,
+                    _ => {}
+                }
+            }
+            self.sync_saved_ssh_tools(cx);
+        }
+        Ok((deleted, profiles.len() - deleted, failed))
     }
 
     pub(super) fn cancel_session_manager_delete(&mut self, cx: &mut Context<Self>) {
@@ -246,15 +282,17 @@ impl WorkspaceApp {
         // workspace task runtime, not the GPUI background executor.
         let task_runtime = self.workspace_runtime.read(cx).task_runtime();
         let reopening = candidate.is_some();
+        let owner = attempt_id.clone();
         let task = cx.spawn_in(window, async move |workspace, cx| {
-            let resolved = task_runtime
-                .spawn(async move { resolve_saved_container_launch(profile).await })
-                .await
-                .unwrap_or_else(|join_error| {
-                    Err(SavedContainerResolveError::Engine(
-                        oxideterm_docker::ContainerError::Engine(join_error.to_string()),
-                    ))
-                });
+            let resolved = tokio_util::task::AbortOnDropHandle::new(
+                task_runtime.spawn(async move { resolve_saved_container_launch(profile).await }),
+            )
+            .await
+            .unwrap_or_else(|join_error| {
+                Err(SavedContainerResolveError::Engine(
+                    oxideterm_docker::ContainerError::Engine(join_error.to_string()),
+                ))
+            });
             let _ = workspace.update_in(cx, |this, window, cx| {
                 if !this.accepts_launch(epoch, cx)
                     || this
@@ -329,7 +367,8 @@ impl WorkspaceApp {
                 host.container_reopens.insert(id.to_owned(), task);
             });
         } else {
-            task.detach();
+            self.standalone_connections
+                .track_start(owner.as_deref(), task);
         }
     }
 
@@ -437,7 +476,8 @@ impl WorkspaceApp {
             let plan = prepare_saved_desktop_open(&reader, &settings, &id, &i18n);
             (id, revision, plan)
         });
-        cx.spawn_in(window, async move |weak, cx| {
+        let owner = runtime_connection_attempt_id.clone();
+        let task = cx.spawn_in(window, async move |weak, cx| {
             let (id, revision, plan) = load.await;
             let _ = weak.update_in(cx, |this, window, cx| {
                 if !this.accepts_launch(epoch, cx)
@@ -460,8 +500,9 @@ impl WorkspaceApp {
                 }
                 this.finish_desktop_open(plan, runtime_connection_attempt_id, window, cx);
             });
-        })
-        .detach();
+        });
+        self.standalone_connections
+            .track_start(owner.as_deref(), task);
     }
 
     fn finish_desktop_open(
@@ -529,13 +570,27 @@ impl WorkspaceApp {
         targets: Vec<SessionManagerSelectionTarget>,
         cx: &mut Context<Self>,
     ) {
-        let manager = self.connections.session_manager.clone();
-        let i18n = self.i18n.clone();
-        if delete_catalog_selection(&manager, targets, &i18n, cx, |target, cx| {
-            self.remove_catalog_target(target, false, cx)
-        }) {
-            self.queue_cloud_sync_dirty_refresh(cx);
-        }
+        let result = self.delete_catalog_targets(&targets, cx);
+        self.connections.session_manager.update(cx, |manager, cx| {
+            let Ok((deleted, skipped, failed)) = result else {
+                manager.set_status(Some(self.i18n.t("sessionManager.toast.delete_failed")), cx);
+                return;
+            };
+            manager.finish_batch_delete(deleted, &self.i18n, cx);
+            if failed || skipped > 0 {
+                let mut parts = vec![connections_deleted_label(&self.i18n, deleted)];
+                if skipped > 0 {
+                    parts.push(self.i18n_replace(
+                        "sessionManager.toast.delete_skipped",
+                        &[("count", skipped.to_string())],
+                    ));
+                }
+                if failed {
+                    parts.push(self.i18n.t("sessionManager.toast.cleanup_failed"));
+                }
+                manager.set_status(Some(parts.join(" · ")), cx);
+            }
+        });
     }
 
     pub(super) fn open_catalog_profile_editor(

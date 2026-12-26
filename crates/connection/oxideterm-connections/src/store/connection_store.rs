@@ -460,7 +460,14 @@ impl ConnectionStore {
         }
         // Imports can reuse a slot whose earlier deletion was deferred. A live
         // reference retires that cleanup request rather than its current secret.
-        let active_ids = self.credential_reference_ids();
+        let mut active_ids = self.credential_reference_ids();
+        // Proxy commands are deliberately excluded from sync credential bindings.
+        active_ids.extend(self.data.connections.iter().filter_map(|p|
+            p.proxy_command.as_ref()?.keychain_id.clone()));
+        for profile in &self.data.standalone_sftp_profiles {
+            active_ids.extend(profile.proxy_command.as_ref().and_then(|p|p.keychain_id.clone()));
+            active_ids.extend(profile.secondary_endpoint.as_ref().and_then(|s|s.proxy_command.as_ref()).and_then(|p|p.keychain_id.clone()));
+        }
         let active_privilege_ids = collect_active_privilege_keychain_ids(&self.data);
         self.data
             .pending_keychain_cleanup
@@ -748,41 +755,7 @@ impl ConnectionStore {
     }
 
     pub fn delete(&mut self, id: &str) -> Result<bool> {
-        let gate = self.revision.gate.clone();
-        let generation = gate.lock();
-        self.refresh_for_write(generation.get())?;
-        let audit = oxideterm_audit::AuditOperation::begin(
-            oxideterm_audit::AuditCategory::Configuration,
-            "configuration_delete",
-            Some(id),
-            None,
-        );
-        let audit_result = (|| {
-            let keychain_ids = self
-                .get(id)
-                .map(collect_connection_keychain_ids)
-                .unwrap_or_default();
-            let privilege_keychain_ids = self
-                .get(id)
-                .map(collect_privilege_keychain_ids)
-                .unwrap_or_default();
-            let deleted = self
-                .remove_connection_with_tombstone_at(id, Utc::now())
-                .is_some();
-            if deleted {
-                self.normalize();
-                self.save()?;
-                for keychain_id in keychain_ids {
-                    let _ = self.keychain.delete(&keychain_id);
-                }
-                for keychain_id in privilege_keychain_ids {
-                    let _ = self.privilege_keychain.delete(&keychain_id);
-                }
-            }
-            Ok(deleted)
-        })();
-        audit.changed(&audit_result);
-        audit_result
+        self.delete_profiles(&[(ProfileKind::Connection, id)]).map(|removed| removed[0])
     }
 
     pub fn set_connection_managed_ssh_key(
@@ -1983,32 +1956,7 @@ impl ConnectionStore {
     }
 
     pub fn delete_serial_profile(&mut self, id: &str) -> Result<bool> {
-        let audit = oxideterm_audit::AuditOperation::begin(
-            oxideterm_audit::AuditCategory::Configuration,
-            "configuration_delete",
-            Some(id),
-            None,
-        );
-        let audit_result = (|| {
-            let before = self.data.serial_profiles.len();
-            self.data.serial_profiles.retain(|profile| profile.id != id);
-            let deleted = self.data.serial_profiles.len() != before;
-            if deleted {
-                self.data.serial_tombstones =
-                    active_connection_tombstones(&self.data.serial_tombstones);
-                self.data.serial_tombstones.retain(|t| t.id != id);
-                self.data
-                    .serial_tombstones
-                    .push(DeletedConnectionTombstone {
-                        id: id.to_owned(),
-                        deleted_at: Utc::now(),
-                    });
-                self.save()?;
-            }
-            Ok(deleted)
-        })();
-        audit.changed(&audit_result);
-        audit_result
+        self.delete_profiles(&[(ProfileKind::Serial, id)]).map(|removed| removed[0])
     }
 
     pub fn mark_serial_profile_used(&mut self, id: &str) -> Result<bool> {
@@ -2106,34 +2054,7 @@ impl ConnectionStore {
     }
 
     pub fn delete_container_profile(&mut self, id: &str) -> Result<bool> {
-        let audit = oxideterm_audit::AuditOperation::begin(
-            oxideterm_audit::AuditCategory::Configuration,
-            "configuration_delete",
-            Some(id),
-            None,
-        );
-        let audit_result = (|| {
-            let before = self.data.container_profiles.len();
-            self.data
-                .container_profiles
-                .retain(|profile| profile.id != id);
-            let deleted = self.data.container_profiles.len() != before;
-            if deleted {
-                self.data.container_tombstones =
-                    active_connection_tombstones(&self.data.container_tombstones);
-                self.data.container_tombstones.retain(|t| t.id != id);
-                self.data
-                    .container_tombstones
-                    .push(DeletedConnectionTombstone {
-                        id: id.to_owned(),
-                        deleted_at: Utc::now(),
-                    });
-                self.save()?;
-            }
-            Ok(deleted)
-        })();
-        audit.changed(&audit_result);
-        audit_result
+        self.delete_profiles(&[(ProfileKind::Container, id)]).map(|removed| removed[0])
     }
 
     pub fn mark_container_profile_used(&mut self, id: &str) -> Result<bool> {
@@ -2242,30 +2163,7 @@ impl ConnectionStore {
     }
 
     pub fn delete_ble_profile(&mut self, id: &str) -> Result<bool> {
-        let audit = oxideterm_audit::AuditOperation::begin(
-            oxideterm_audit::AuditCategory::Configuration,
-            "configuration_delete",
-            Some(id),
-            None,
-        );
-        let audit_result = (|| {
-            let before = self.data.ble_profiles.len();
-            self.data.ble_profiles.retain(|profile| profile.id != id);
-            let deleted = self.data.ble_profiles.len() != before;
-            if deleted {
-                self.data.ble_tombstones = active_connection_tombstones(&self.data.ble_tombstones);
-                self.data.ble_tombstones.retain(|t| t.id != id);
-                self.data.ble_tombstones.push(DeletedConnectionTombstone {
-                    id: id.to_owned(),
-                    deleted_at: Utc::now(),
-                });
-                self.normalize();
-                self.save()?;
-            }
-            Ok(deleted)
-        })();
-        audit.changed(&audit_result);
-        audit_result
+        self.delete_profiles(&[(ProfileKind::Ble, id)]).map(|removed| removed[0])
     }
 
     pub fn mark_ble_profile_used(&mut self, id: &str) -> Result<bool> {
@@ -2485,42 +2383,7 @@ impl ConnectionStore {
     }
 
     pub fn delete_telnet_profile(&mut self, id: &str) -> Result<bool> {
-        let audit = oxideterm_audit::AuditOperation::begin(
-            oxideterm_audit::AuditCategory::Configuration,
-            "configuration_delete",
-            Some(id),
-            None,
-        );
-        let audit_result = (|| {
-            let proxy_ids = self
-                .data
-                .telnet_profiles
-                .iter()
-                .find(|p| p.id == id)
-                .map(|p| collect_keychain_ids_for_upstream_proxy(&p.upstream_proxy))
-                .unwrap_or_default();
-            let before = self.data.telnet_profiles.len();
-            self.data.telnet_profiles.retain(|profile| profile.id != id);
-            let deleted = self.data.telnet_profiles.len() != before;
-            if deleted {
-                self.data.telnet_tombstones =
-                    active_connection_tombstones(&self.data.telnet_tombstones);
-                self.data.telnet_tombstones.retain(|t| t.id != id);
-                self.data
-                    .telnet_tombstones
-                    .push(DeletedConnectionTombstone {
-                        id: id.to_owned(),
-                        deleted_at: Utc::now(),
-                    });
-                self.save()?;
-                for reference in proxy_ids {
-                    self.delete_or_queue_connection_keychain_entry(reference)?;
-                }
-            }
-            Ok(deleted)
-        })();
-        audit.changed(&audit_result);
-        audit_result
+        self.delete_profiles(&[(ProfileKind::Telnet, id)]).map(|removed| removed[0])
     }
 
     pub fn mark_telnet_profile_used(&mut self, id: &str) -> Result<bool> {
@@ -2653,37 +2516,7 @@ impl ConnectionStore {
     }
 
     pub fn delete_mosh_profile(&mut self, id: &str) -> Result<bool> {
-        let audit = oxideterm_audit::AuditOperation::begin(
-            oxideterm_audit::AuditCategory::Configuration,
-            "configuration_delete",
-            Some(id),
-            None,
-        );
-        let audit_result = (|| {
-            let keychain_ids = self
-                .get_mosh_profile(id)
-                .map(collect_mosh_keychain_ids)
-                .unwrap_or_default();
-            let before = self.data.mosh_profiles.len();
-            self.data.mosh_profiles.retain(|profile| profile.id != id);
-            let deleted = self.data.mosh_profiles.len() != before;
-            if deleted {
-                self.data.mosh_tombstones =
-                    active_connection_tombstones(&self.data.mosh_tombstones);
-                self.data.mosh_tombstones.retain(|t| t.id != id);
-                self.data.mosh_tombstones.push(DeletedConnectionTombstone {
-                    id: id.to_owned(),
-                    deleted_at: Utc::now(),
-                });
-                self.save()?;
-                for keychain_id in keychain_ids {
-                    let _ = self.keychain.delete(&keychain_id);
-                }
-            }
-            Ok(deleted)
-        })();
-        audit.changed(&audit_result);
-        audit_result
+        self.delete_profiles(&[(ProfileKind::Mosh, id)]).map(|removed| removed[0])
     }
 
     pub fn load_mosh_profile_runtime_secrets(
@@ -3008,39 +2841,7 @@ impl ConnectionStore {
     }
 
     pub fn delete_et_profile(&mut self, id: &str) -> Result<bool> {
-        let audit = oxideterm_audit::AuditOperation::begin(
-            oxideterm_audit::AuditCategory::Configuration,
-            "configuration_delete",
-            Some(id),
-            None,
-        );
-        let audit_result = (|| {
-            let keychain_ids = self
-                .get_et_profile(id)
-                .map(collect_et_keychain_ids)
-                .unwrap_or_default();
-            let before = self.data.et_profiles.len();
-            self.data.et_profiles.retain(|profile| profile.id != id);
-            let deleted = self.data.et_profiles.len() != before;
-            if deleted {
-                self.data.et_tombstones = active_connection_tombstones(&self.data.et_tombstones);
-                self.data.et_tombstones.retain(|t| t.id != id);
-                self.data.et_tombstones.push(DeletedConnectionTombstone {
-                    id: id.to_owned(),
-                    deleted_at: Utc::now(),
-                });
-                self.save()?;
-                let retained = self.credential_reference_ids();
-                for reference in keychain_ids {
-                    if !retained.contains(&reference) {
-                        self.delete_or_queue_connection_keychain_entry(reference)?;
-                    }
-                }
-            }
-            Ok(deleted)
-        })();
-        audit.changed(&audit_result);
-        audit_result
+        self.delete_profiles(&[(ProfileKind::Et, id)]).map(|removed| removed[0])
     }
 
     pub fn load_et_profile_runtime_secrets(
@@ -3419,41 +3220,7 @@ impl ConnectionStore {
     }
 
     pub fn delete_standalone_sftp_profile(&mut self, id: &str) -> Result<bool> {
-        let audit = oxideterm_audit::AuditOperation::begin(
-            oxideterm_audit::AuditCategory::Configuration,
-            "configuration_delete",
-            Some(id),
-            None,
-        );
-        let audit_result = (|| {
-            let keychain_ids = self
-                .get_standalone_sftp_profile(id)
-                .map(collect_standalone_sftp_keychain_ids)
-                .unwrap_or_default();
-            let before = self.data.standalone_sftp_profiles.len();
-            self.data
-                .standalone_sftp_profiles
-                .retain(|profile| profile.id != id);
-            let deleted = self.data.standalone_sftp_profiles.len() != before;
-            if deleted {
-                self.data.standalone_sftp_tombstones =
-                    active_connection_tombstones(&self.data.standalone_sftp_tombstones);
-                self.data.standalone_sftp_tombstones.retain(|t| t.id != id);
-                self.data
-                    .standalone_sftp_tombstones
-                    .push(DeletedConnectionTombstone {
-                        id: id.to_owned(),
-                        deleted_at: Utc::now(),
-                    });
-                self.save()?;
-                for keychain_id in keychain_ids {
-                    let _ = self.keychain.delete(&keychain_id);
-                }
-            }
-            Ok(deleted)
-        })();
-        audit.changed(&audit_result);
-        audit_result
+        self.delete_profiles(&[(ProfileKind::StandaloneSftp, id)]).map(|removed| removed[0])
     }
 
     pub fn mark_standalone_sftp_profile_used(&mut self, id: &str) -> Result<bool> {
@@ -3654,47 +3421,7 @@ impl ConnectionStore {
     }
 
     pub fn delete_remote_desktop_profile(&mut self, id: &str) -> Result<bool> {
-        let audit = oxideterm_audit::AuditOperation::begin(
-            oxideterm_audit::AuditCategory::Configuration,
-            "configuration_delete",
-            Some(id),
-            None,
-        );
-        let audit_result = (|| {
-            let proxy_ids = self
-                .get_remote_desktop_profile(id)
-                .map(|profile| collect_keychain_ids_for_upstream_proxy(&profile.upstream_proxy))
-                .unwrap_or_default();
-            let credential_ref = self
-                .get_remote_desktop_profile(id)
-                .and_then(|profile| profile.credential_ref.clone());
-            let before = self.data.remote_desktop_profiles.len();
-            self.data
-                .remote_desktop_profiles
-                .retain(|profile| profile.id != id);
-            let deleted = self.data.remote_desktop_profiles.len() != before;
-            if deleted {
-                self.data.remote_desktop_tombstones =
-                    active_connection_tombstones(&self.data.remote_desktop_tombstones);
-                self.data.remote_desktop_tombstones.retain(|t| t.id != id);
-                self.data
-                    .remote_desktop_tombstones
-                    .push(DeletedConnectionTombstone {
-                        id: id.to_owned(),
-                        deleted_at: Utc::now(),
-                    });
-                self.save()?;
-                for reference in proxy_ids {
-                    self.delete_or_queue_connection_keychain_entry(reference)?;
-                }
-                if let Some(reference) = credential_ref {
-                    self.delete_or_queue_connection_keychain_entry(reference)?;
-                }
-            }
-            Ok(deleted)
-        })();
-        audit.changed(&audit_result);
-        audit_result
+        self.delete_profiles(&[(ProfileKind::RemoteDesktop, id)]).map(|removed| removed[0])
     }
 
     pub fn mark_remote_desktop_profile_used(&mut self, id: &str) -> Result<bool> {

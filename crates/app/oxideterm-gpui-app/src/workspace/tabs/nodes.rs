@@ -153,9 +153,10 @@ impl WorkspaceApp {
     ) {
         self.terminal_tools
             .update(cx, |tools, cx| tools.forget_node_metadata(node_id, cx));
-        self.forwarding_service
-            .registry()
-            .forget_inactive_session(&self.forwarding_session_id_for_node(node_id));
+        self.forwarding.update(cx, |forwarding, cx| {
+            forwarding.untrack_port_profiler(node_id, cx)
+        });
+        self.retire_node_forwarding(node_id, cx);
         self.forget_closed_ssh_session(node_id);
         self.ssh_nodes.remove(node_id);
         self.ssh_terminal_command_histories.remove(node_id);
@@ -186,6 +187,17 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.can_remove_inactive_session_subtree(cleanup_root, cx) {
+            self.remove_session_tree_for_replacement(cleanup_root, window, cx);
+        }
+    }
+
+    pub(in crate::workspace) fn remove_session_tree_for_replacement(
+        &mut self,
+        cleanup_root: &NodeId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mut nodes_to_remove = self.node_router.subtree_postorder(cleanup_root);
         if nodes_to_remove.is_empty() {
             nodes_to_remove.push(cleanup_root.clone());
@@ -194,6 +206,11 @@ impl WorkspaceApp {
             // A failed node can still own stale tabs, reconnect jobs, forwards,
             // or transfer records. Clear those owners before dropping the tree.
             self.close_embedded_sftp_for_node(node_id, cx);
+            self.close_matching_sftp_consoles(
+                &oxideterm_gpui_sftp::SftpRemoteId::Node(node_id.clone()),
+                window,
+                cx,
+            );
             self.close_tabs_for_node(node_id, window, cx);
             let _ = self.interrupt_sftp_transfers_by_node(
                 node_id,
@@ -202,6 +219,11 @@ impl WorkspaceApp {
             );
         }
         self.cleanup_temporary_session_tree_node(cleanup_root, cx);
+        self.finish_removed_session_records(
+            &nodes_to_remove.into_iter().collect(),
+            &HashSet::new(),
+            cx,
+        );
         self.persist_session_tree_snapshot();
         self.sync_session_retention(cx);
         cx.notify();

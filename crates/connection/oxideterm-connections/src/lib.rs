@@ -104,8 +104,8 @@ pub use store::{
     normalize_terminal_type, privilege_host_pattern_matches, privilege_host_scope_matches,
     validate_group_name,
 };
+pub use store::{LaunchProfile, ProfileKind, SshToolPreferences, UsageKind, UsageWriter};
 pub use store::{SSH_COMMON_PRIVILEGE_SCOPE_ID, TotpBinding, TotpResolver};
-pub use store::{LaunchProfile, SshToolPreferences, UsageKind, UsageWriter};
 pub use store::{
     SaveEtProfileRequest, SavedEtJumphost, SavedEtProfile, SavedEtProfileRuntimeSecrets,
     SavedEtTunnel, SavedEtTunnelEndpoint,

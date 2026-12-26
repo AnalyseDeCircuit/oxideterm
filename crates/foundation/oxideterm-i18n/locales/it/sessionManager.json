@@ -88,6 +88,9 @@
     "toast": {
       "connection_deleted": "Connessione eliminata",
       "connections_deleted": "{{count}} connessioni eliminate",
+      "delete_failed": "Impossibile salvare la cancellazione. Riprova.",
+      "cleanup_failed": "Impossibile rimuovere alcuni elementi associati.",
+      "delete_skipped": "{{count}} ignorati",
       "connection_duplicated": "Connessione duplicata",
       "connection_not_found": "Connessione salvata non trovata",
       "connect_group_skipped": "{{count}} profili richiedono credenziali o controlli prima della connessione",

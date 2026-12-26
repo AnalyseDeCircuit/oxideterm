@@ -117,6 +117,7 @@ pub enum StandaloneConnectionLaunch {
 
 pub struct StandaloneConnectionRecord {
     pending_ble: Option<crate::ble::BlePendingOpen>,
+    pending_start: Option<gpui::Task<()>>,
     pub id: StandaloneConnectionId,
     attempt_id: String,
     pub kind: StandaloneConnectionKind,
@@ -1025,6 +1026,7 @@ impl StandaloneConnectionRegistry {
         let id = uuid::Uuid::new_v4().to_string();
         self.records.push(StandaloneConnectionRecord {
             pending_ble: None,
+            pending_start: None,
             id: id.clone(),
             attempt_id: id.clone(),
             kind,
@@ -1046,6 +1048,7 @@ impl StandaloneConnectionRegistry {
         let id = uuid::Uuid::new_v4().to_string();
         self.records.push(StandaloneConnectionRecord {
             pending_ble: None,
+            pending_start: None,
             id: id.clone(),
             attempt_id: id.clone(),
             kind,
@@ -1076,6 +1079,7 @@ impl StandaloneConnectionRegistry {
         record.surface = Some(surface);
         self.surface_revision = self.surface_revision.wrapping_add(1);
         record.pending_ble = None;
+        record.pending_start = None;
         record.readiness = ActiveSessionReadiness::Connecting;
         true
     }
@@ -1107,12 +1111,14 @@ impl StandaloneConnectionRegistry {
             record.surface = None;
             record.readiness = ActiveSessionReadiness::Error;
             record.pending_ble = None;
+            record.pending_start = None;
         }
     }
 
     pub fn mark_disconnected(&mut self, id: &str) {
         if let Some(record) = self.record_mut(id) {
             record.pending_ble = None;
+            record.pending_start = None;
             record.surface = None;
             record.readiness = ActiveSessionReadiness::Disconnected;
         }
@@ -1124,6 +1130,31 @@ impl StandaloneConnectionRegistry {
                 && record.surface.is_none()
                 && record.readiness == ActiveSessionReadiness::Connecting
         })
+    }
+
+    pub fn track_start(&mut self, attempt: Option<&str>, task: gpui::Task<()>) {
+        let Some(attempt) = attempt else {
+            task.detach();
+            return;
+        };
+        if let Some(record) = self.records.iter_mut().find(|record| {
+            record.attempt_id == attempt
+                && record.surface.is_none()
+                && record.readiness == ActiveSessionReadiness::Connecting
+        }) {
+            record.pending_start = Some(task);
+        }
+    }
+
+    pub fn cancel_pending_starts(&mut self) {
+        for record in &mut self.records {
+            if record.pending_start.take().is_some()
+                && record.surface.is_none()
+                && record.readiness == ActiveSessionReadiness::Connecting
+            {
+                record.readiness = ActiveSessionReadiness::Disconnected;
+            }
+        }
     }
 
     pub fn set_ble_pending(&mut self, attempt_id: &str, task: crate::ble::BlePendingOpen) {
@@ -1146,6 +1177,7 @@ impl StandaloneConnectionRegistry {
             .find(|record| record.attempt_id == attempt_id)
         {
             record.pending_ble = None;
+            record.pending_start = None;
             record.readiness = ActiveSessionReadiness::Disconnected;
         }
     }
@@ -1264,6 +1296,7 @@ impl StandaloneConnectionRegistry {
     pub fn begin_reconnect(&mut self, id: &str) -> Option<String> {
         let record = self.record_mut(id)?;
         record.pending_ble = None;
+        record.pending_start = None;
         let attempt_id = uuid::Uuid::new_v4().to_string();
         record.attempt_id = attempt_id.clone();
         record.surface = None;
@@ -1323,6 +1356,7 @@ impl StandaloneConnectionRegistry {
         let mut record = self.records.remove(index);
         self.surface_revision = self.surface_revision.wrapping_add(1);
         record.pending_ble = None;
+        record.pending_start = None;
         self.persist();
         self.flush();
         Some(record)

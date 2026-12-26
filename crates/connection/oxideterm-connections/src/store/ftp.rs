@@ -261,33 +261,7 @@ impl ConnectionStore {
     }
 
     pub fn delete_ftp_profile(&mut self, id: &str) -> Result<bool> {
-        let audit = oxideterm_audit::AuditOperation::begin(
-            oxideterm_audit::AuditCategory::Configuration,
-            "configuration_delete",
-            Some(id),
-            Some("ftp_profile"),
-        );
-        let audit_result = (|| {
-        let Some(profile) = self.get_ftp_profile(id).cloned() else {
-            return Ok(false);
-        };
-        self.data.ftp_profiles.retain(|p| p.id != id);
-        self.data.ftp_tombstones = active_connection_tombstones(&self.data.ftp_tombstones);
-        self.data.ftp_tombstones.retain(|t| t.id != id);
-        self.data.ftp_tombstones.push(DeletedConnectionTombstone {
-            id: id.to_owned(),
-            deleted_at: Utc::now(),
-        });
-        self.save()?;
-        let mut references = collect_keychain_ids_for_upstream_proxy(&profile.upstream_proxy);
-        references.extend(profile.password_keychain_id);
-        for reference in references {
-            self.delete_or_queue_connection_keychain_entry(reference)?;
-        }
-        Ok(true)
-        })();
-        audit.changed(&audit_result);
-        audit_result
+        self.delete_profiles(&[(ProfileKind::Ftp, id)]).map(|removed| removed[0])
     }
 
     pub fn export_ftp_profiles_snapshot(&self) -> Result<FtpProfilesSyncSnapshot> {

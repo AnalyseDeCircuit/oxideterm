@@ -116,11 +116,15 @@ impl WorkspaceApp {
                     {
                         return;
                     }
-                    if saved_profile_id.is_some()
-                        && !saved.is_some_and(|previous| {
-                            app.connection_store.serial_profiles().contains(&previous)
-                        })
-                    {
+                    // A deleted profile may already have been absent when the
+                    // reconnect plan selected its retained device settings.
+                    if saved_profile_id.as_ref().is_some_and(|id| {
+                        app.connection_store
+                            .serial_profiles()
+                            .iter()
+                            .find(|p| &p.id == id)
+                            != saved.as_ref()
+                    }) {
                         app.standalone_connections
                             .mark_attempt_error(&connection_attempt_id);
                         cx.notify();
@@ -235,25 +239,42 @@ impl WorkspaceApp {
                                 // bollard requires a Tokio context; the engine
                                 // listing must run on the workspace task runtime.
                                 let task_runtime = self.workspace_runtime.read(cx).task_runtime();
-                                cx.spawn_in(window, async move |workspace, cx| {
-                                    let resolved = task_runtime
-                                        .spawn(async move {
+                                let epoch = self.app_lock.lock_enter_gen;
+                                let profile_id = profile.id.clone();
+                                let revision = profile.updated_at;
+                                let task = cx.spawn_in(window, async move |workspace, cx| {
+                                    let resolved = tokio_util::task::AbortOnDropHandle::new(
+                                        task_runtime.spawn(async move {
                                             resolve_saved_container_launch(profile).await
-                                        })
-                                        .await
-                                        .unwrap_or_else(|join_error| {
-                                            Err(SavedContainerResolveError::Engine(
-                                                oxideterm_docker::ContainerError::Engine(
-                                                    join_error.to_string(),
-                                                ),
-                                            ))
-                                        });
-                                    let _ =
-                                        workspace.update_in(
-                                            cx,
-                                            |this, window, cx| match resolved {
-                                                Ok(config) => {
-                                                    let _ = this
+                                        }),
+                                    )
+                                    .await
+                                    .unwrap_or_else(|join_error| {
+                                        Err(SavedContainerResolveError::Engine(
+                                            oxideterm_docker::ContainerError::Engine(
+                                                join_error.to_string(),
+                                            ),
+                                        ))
+                                    });
+                                    let _ = workspace.update_in(cx, |this, window, cx| {
+                                        if !this
+                                            .standalone_connections
+                                            .is_connecting_attempt(&attempt_id)
+                                        {
+                                            return;
+                                        }
+                                        if !this.accepts_launch(epoch, cx)
+                                            || this
+                                                .connection_store
+                                                .get_container_profile(&profile_id)
+                                                .is_none_or(|p| p.updated_at != revision)
+                                        {
+                                            this.standalone_connections.cancel_attempt(&attempt_id);
+                                            return;
+                                        }
+                                        match resolved {
+                                            Ok(config) => {
+                                                let _ = this
                                                     .create_container_terminal_tab_for_connection(
                                                         config,
                                                         terminal_options,
@@ -262,26 +283,27 @@ impl WorkspaceApp {
                                                         window,
                                                         cx,
                                                     );
-                                                }
-                                                Err(error) => {
-                                                    this.standalone_connections
-                                                        .mark_attempt_error(&attempt_id);
-                                                    this.connections.session_manager.update(
-                                                        cx,
-                                                        |state, cx| {
-                                                            state.set_status(
-                                                                Some(saved_container_error_label(
-                                                                    error, &this.i18n,
-                                                                )),
-                                                                cx,
-                                                            );
-                                                        },
-                                                    );
-                                                }
-                                            },
-                                        );
-                                })
-                                .detach();
+                                            }
+                                            Err(error) => {
+                                                this.standalone_connections
+                                                    .mark_attempt_error(&attempt_id);
+                                                this.connections.session_manager.update(
+                                                    cx,
+                                                    |state, cx| {
+                                                        state.set_status(
+                                                            Some(saved_container_error_label(
+                                                                error, &this.i18n,
+                                                            )),
+                                                            cx,
+                                                        );
+                                                    },
+                                                );
+                                            }
+                                        }
+                                    });
+                                });
+                                self.standalone_connections
+                                    .track_start(Some(&connection_attempt_id), task);
                                 Ok(())
                             }
                         }
@@ -438,6 +460,36 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let target =
+            oxideterm_gpui_connections::active_sessions::ActiveSessionSelectionTarget::Standalone(
+                connection_id.to_owned(),
+            );
+        if !self
+            .unfiltered_active_session_sidebar_rows(cx)
+            .iter()
+            .filter_map(
+                oxideterm_gpui_connections::active_sessions::active_session_row_removal_target,
+            )
+            .any(|row| row == target)
+        {
+            return;
+        }
+        self.close_removed_standalone_surface(connection_id, window, cx);
+        self.standalone_connections.remove(connection_id);
+        self.finish_removed_session_records(
+            &Default::default(),
+            &std::collections::HashSet::from([connection_id.to_owned()]),
+            cx,
+        );
+        self.sync_session_retention(cx);
+    }
+
+    pub(in crate::workspace) fn close_removed_standalone_surface(
+        &mut self,
+        connection_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let surface = self
             .standalone_connections
             .record(connection_id)
@@ -446,9 +498,6 @@ impl WorkspaceApp {
             self.close_standalone_connection_surface(surface, window, cx);
         }
         self.expanded_standalone_connections.remove(connection_id);
-        self.standalone_connections.remove(connection_id);
-        self.sync_session_retention(cx);
-        cx.notify();
     }
 
     fn close_standalone_connection_surface(

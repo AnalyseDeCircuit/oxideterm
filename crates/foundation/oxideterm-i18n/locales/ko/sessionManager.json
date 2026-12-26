@@ -88,6 +88,9 @@
     "toast": {
       "connection_deleted": "연결이 삭제되었습니다",
       "connections_deleted": "{{count}}개 연결이 삭제되었습니다",
+      "delete_failed": "삭제 결과를 저장하지 못했습니다. 다시 시도하세요.",
+      "cleanup_failed": "일부 관련 기록을 삭제하지 못했습니다.",
+      "delete_skipped": "{{count}}개 건너뜀",
       "connection_duplicated": "연결이 복제되었습니다",
       "connection_not_found": "저장된 연결을 찾을 수 없습니다",
       "connect_group_skipped": "{{count}}개 프로필은 연결 전에 자격 증명 또는 확인이 필요합니다",

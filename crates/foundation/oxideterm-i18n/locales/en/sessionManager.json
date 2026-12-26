@@ -88,6 +88,9 @@
     "toast": {
       "connection_deleted": "Connection deleted",
       "connections_deleted": "{{count}} connections deleted",
+      "delete_failed": "Could not save the deletion. Try again.",
+      "cleanup_failed": "Some related records could not be removed.",
+      "delete_skipped": "Skipped {{count}}",
       "connection_duplicated": "Connection duplicated",
       "connection_not_found": "Saved connection was not found",
       "connect_group_skipped": "{{count}} profiles need credentials or attention before connecting",

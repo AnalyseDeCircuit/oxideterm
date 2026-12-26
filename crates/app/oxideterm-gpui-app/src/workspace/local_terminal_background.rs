@@ -61,11 +61,55 @@ impl WorkspaceApp {
         } else {
             (None, title)
         };
+        // Only discovery keeps a pane scheduler. Other PTYs still need an event
+        // reader to observe child exit, answer queries and release startup files.
+        let drain = discovery_pane.is_none().then(|| {
+            let wake = session.lock().activity_receiver();
+            cx.spawn(async move |weak, cx| {
+                loop {
+                    let Ok(Some((running, more))) = weak.update(cx, |ws, cx| {
+                        let detached = ws.detached_local_terminals.get(&session_id)?;
+                        let mut backend = detached.session.lock();
+                        let budget = oxideterm_terminal::TerminalDrainBudget::normal();
+                        let report = backend.read_pending_with_budget(budget);
+                        // A hidden terminal cannot present approval or clipboard requests.
+                        let (events, pending) = backend.take_frame_events(budget);
+                        let running = backend.lifecycle().is_running();
+                        drop(backend);
+                        if ws.settings_store.settings().terminal.local_resume {
+                            for event in events {
+                                if let oxideterm_terminal::TerminalEvent::SaveResume(update) = event
+                                {
+                                    cx.background_executor()
+                                        .spawn(async move {
+                                            if update.save().is_err() {
+                                                tracing::warn!(
+                                                    "Could not update protected program resume data"
+                                                );
+                                            }
+                                        })
+                                        .detach();
+                                }
+                            }
+                        }
+                        Some((running, report.budget_exhausted || pending))
+                    }) else {
+                        break;
+                    };
+                    if more {
+                        tokio::task::yield_now().await;
+                    } else if !running || !wake.notified().await {
+                        break;
+                    }
+                }
+            })
+        });
         self.detached_local_terminals.insert(
             session_id,
             DetachedLocalTerminalSession {
                 history,
                 discovery_pane,
+                _drain: drain,
                 instance,
                 session_id,
                 title: title.clone(),
@@ -205,6 +249,7 @@ impl WorkspaceApp {
         };
         let tab_id = self.alloc_tab_id(cx);
         let pane_id = self.alloc_pane_id(cx);
+        drop(detached._drain);
         let title = detached.title.clone();
         let pane = match detached.discovery_pane {
             Some((pane, _)) => {
@@ -277,7 +322,8 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         if let Some(detached) = self.detached_local_terminals.remove(&session_id) {
-            self.release_public_mcp_terminal_for_closed_session(session_id, cx);
+            drop(detached._drain);
+            self.release_terminal_session(session_id, cx);
             self.close_plugin_connection_terminal(&detached.session, cx);
             let mut terminal = detached.session.lock();
             if let Some(clear) = terminal.forget_resume() {
@@ -292,9 +338,6 @@ impl WorkspaceApp {
             terminal.shutdown();
             drop(terminal);
         }
-        self.ai.authority.update(cx, |runtime, _cx| {
-            runtime.revoke_terminal_session(session_id);
-        });
         if self.detached_local_terminals.is_empty() {
             self.detached_local_terminals_popover_open = false;
         }

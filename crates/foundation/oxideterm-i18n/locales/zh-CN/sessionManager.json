@@ -88,6 +88,9 @@
     "toast": {
       "connection_deleted": "连接已删除",
       "connections_deleted": "已删除 {{count}} 个连接",
+      "delete_failed": "删除未能保存，请重试。",
+      "cleanup_failed": "部分关联记录未能清理。",
+      "delete_skipped": "跳过 {{count}} 项",
       "connection_duplicated": "连接已复制",
       "connection_not_found": "未找到该已保存连接",
       "connect_group_skipped": "{{count}} 个配置在连接前需要凭据或需要处理",

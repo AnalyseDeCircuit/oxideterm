@@ -73,6 +73,16 @@ impl WorkspaceApp {
         cx: &App,
         add: &mut impl FnMut(TabAffinity),
     ) {
+        if let Some(console) = self.sftp_consoles.get(&session_id) {
+            use oxideterm_gpui_sftp::SftpRemoteId;
+            match &console.remote_id {
+                SftpRemoteId::Node(id) => add(TabAffinity::Ssh(id.clone())),
+                SftpRemoteId::Standalone(id) | SftpRemoteId::Ftp(id) => {
+                    add(TabAffinity::FileTransfer(id.clone()))
+                }
+                _ => {}
+            }
+        }
         let host = self.tab_host.read(cx);
         let terminal = host
             .terminal_location(session_id)

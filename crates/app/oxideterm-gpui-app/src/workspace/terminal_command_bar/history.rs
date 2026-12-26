@@ -8,10 +8,6 @@ pub(in crate::workspace) fn delete_saved_console_profile(
     profile_kind: SavedConsoleProfileKind,
     id: &str,
 ) -> anyhow::Result<bool> {
-    let mut history_prefix = serde_json::to_string(&(profile_kind.connection_kind(), id))?;
-    // Keep the JSON field boundary so similar IDs cannot match; targets may have changed.
-    history_prefix.pop();
-    history_prefix.push(',');
     let deleted = match profile_kind {
         SavedConsoleProfileKind::Telnet => connections.delete_telnet_profile(id),
         SavedConsoleProfileKind::Mosh => connections.delete_mosh_profile(id),
@@ -19,9 +15,22 @@ pub(in crate::workspace) fn delete_saved_console_profile(
         SavedConsoleProfileKind::Serial => connections.delete_serial_profile(id),
     }?;
     if deleted {
-        terminal_history_store.remove_scopes_with_prefix(&history_prefix);
+        clear_saved_console_history(terminal_history_store, profile_kind, id)?;
     }
     Ok(deleted)
+}
+
+pub(in crate::workspace) fn clear_saved_console_history(
+    terminal_history_store: &TerminalHistoryStore,
+    profile_kind: SavedConsoleProfileKind,
+    id: &str,
+) -> anyhow::Result<()> {
+    let mut history_prefix = serde_json::to_string(&(profile_kind.connection_kind(), id))?;
+    // Keep the JSON field boundary so similar IDs cannot match; targets may have changed.
+    history_prefix.pop();
+    history_prefix.push(',');
+    terminal_history_store.remove_scopes_with_prefix(&history_prefix);
+    Ok(())
 }
 
 #[cfg(test)]

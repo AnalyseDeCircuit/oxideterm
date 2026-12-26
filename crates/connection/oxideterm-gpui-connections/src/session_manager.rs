@@ -62,9 +62,7 @@ pub use groups::*;
 pub use interaction::*;
 pub use labels::*;
 #[cfg(not(target_family = "wasm"))]
-pub use mutations::{
-    CatalogRemoval, SavedConsoleProfileKind, delete_catalog_selection, remove_catalog_target,
-};
+pub use mutations::SavedConsoleProfileKind;
 #[cfg(not(target_family = "wasm"))]
 pub use oxide_assets::*;
 #[cfg(not(target_family = "wasm"))]

@@ -291,8 +291,16 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         if let Some(id) = non_ssh_id.strip_prefix("standalone:") {
-            self.remove_standalone_connection(id, window, cx);
+            self.disconnect_standalone_connection(id, window, cx);
         } else if let Some(endpoint) = non_ssh_id.strip_prefix("standalone-sftp:") {
+            self.connections
+                .flow
+                .update(cx, |flow, _| flow.cancel_saved_sftp_open(endpoint));
+            self.close_matching_sftp_consoles(
+                &oxideterm_gpui_sftp::SftpRemoteId::Standalone(endpoint.to_owned()),
+                window,
+                cx,
+            );
             let tab_ids: Vec<TabId> = self
                 .standalone_sftp_tabs
                 .iter()

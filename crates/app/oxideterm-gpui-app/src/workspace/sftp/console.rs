@@ -24,6 +24,21 @@ const SFTP_CONSOLE_DEFAULT_ROWS: usize = 24;
 pub(in crate::workspace) use oxideterm_gpui_sftp::native::SftpConsoleRuntime;
 use oxideterm_gpui_sftp::native::WorkspaceSftpConsoleHost;
 impl WorkspaceApp {
+    pub(in crate::workspace) fn close_matching_sftp_consoles(
+        &mut self,
+        remote: &SftpRemoteId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ids = self
+            .sftp_consoles
+            .iter()
+            .filter_map(|(id, console)| (&console.remote_id == remote).then_some(*id))
+            .collect::<Vec<_>>();
+        for id in ids {
+            self.close_terminal_session(id, window, cx);
+        }
+    }
     pub(in crate::workspace) fn standalone_endpoint_has_interactive_users(
         &self,
         endpoint_id: &str,
@@ -174,18 +189,18 @@ impl WorkspaceApp {
         use SessionManagerOpenTarget as Target;
         match target {
             Target::StandaloneSftp(profile_id) => {
-                if let Some(runtime) = self.standalone_sftp_sessions.get(&profile_id) {
+                if let Some(runtime) = self
+                    .standalone_sftp_sessions
+                    .get(&profile_id)
+                    .filter(|r| r.handle.has_open_transport())
+                {
                     let title = runtime.title.clone();
                     self.open_sftp_console_for_standalone(profile_id, title, None, window, cx);
                 } else {
-                    self.pending_sftp_console_standalone_profiles
-                        .insert(profile_id.clone());
-                    self.open_session_manager_target_with_sftp(
-                        Target::StandaloneSftp(profile_id),
-                        false,
-                        window,
-                        cx,
-                    );
+                    self.open_saved_standalone_sftp_profile(&profile_id, window, cx);
+                    self.connections
+                        .flow
+                        .update(cx, |flow, _| flow.request_sftp_console(&profile_id));
                 }
             }
             Target::Connection(id) => {

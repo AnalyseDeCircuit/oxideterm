@@ -3621,6 +3621,37 @@ mod tests {
     }
 
     #[test]
+    fn batch_delete_rolls_back_both_catalogs_and_reloads_newer_disk_edits() {
+        let mut store = load_empty_store("batch-delete");
+        store.upsert(request("shared", SavedAuth::Agent)).unwrap();
+        store.upsert_local_terminal_profile(SaveLocalTerminalProfileRequest {
+            id: Some("shared".into()),
+            name: "Shell".into(),
+            ..Default::default()
+        }).unwrap();
+        let mut peer = ConnectionStore::load(store.path.clone()).unwrap();
+        let targets = [
+            (ProfileKind::LocalTerminal, "shared"),
+            (ProfileKind::Connection, "shared"),
+            (ProfileKind::Connection, "shared"),
+        ];
+        inject_atomic_replace_failure();
+        assert!(store.delete_profiles(&targets).is_err());
+        assert_eq!(store.get("shared").unwrap().id, "shared");
+        assert_eq!(store.local_terminal_profiles()[0].name, "Shell");
+        assert!(store.data.connection_tombstones.is_empty());
+        assert!(store.data.local_terminal_tombstones.is_empty());
+        peer.upsert(request("newer", SavedAuth::Agent)).unwrap();
+        assert_eq!(store.delete_profiles(&targets).unwrap(), [true, true, false]);
+        let disk = ConnectionStore::load_read_only(store.path()).unwrap();
+        assert!(disk.get("shared").is_none());
+        assert!(disk.local_terminal_profiles().is_empty());
+        assert_eq!(disk.get("newer").unwrap().id, "newer");
+        assert_eq!(disk.data.connection_tombstones[0].id,"shared");
+        assert_eq!(disk.data.local_terminal_tombstones[0].id,"shared");
+    }
+
+    #[test]
     fn saved_connection_sync_exports_tombstone_and_applies_remote_delete() {
         let mut target = load_empty_store("sync-delete-target");
         target.upsert(request("conn-1", SavedAuth::Agent)).unwrap();

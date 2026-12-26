@@ -646,15 +646,16 @@ impl WorkspaceApp {
         root_ids.sort_by(|left, right| left.0.cmp(&right.0));
         root_ids.dedup();
 
-        let mut disconnected = 0usize;
+        self.session_retention.removing_batch = true;
         for node_id in root_ids {
             if self.ssh_nodes.contains_key(&node_id) {
                 self.disconnect_ssh_node(&node_id, window, cx);
-                disconnected += 1;
             }
         }
-
-        let _ = disconnected;
+        self.session_retention.removing_batch = false;
+        if !self.sync_session_retention(cx) {
+            self.persist_session_tree_snapshot();
+        }
     }
 
     pub(super) fn cancel_all_reconnects_from_palette(&mut self, cx: &mut Context<Self>) {

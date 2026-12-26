@@ -122,16 +122,32 @@ impl ConnectionFlowEntity {
         if self
             .sftp_opens
             .get(id)
-            .and_then(std::sync::Weak::upgrade)
+            .and_then(|open| open.ticket.upgrade())
             .is_some()
         {
             return Ok(None);
         }
         let ticket = std::sync::Arc::new(None);
-        self.sftp_opens.retain(|_, weak| weak.strong_count() > 0);
         self.sftp_opens
-            .insert(id.to_owned(), std::sync::Arc::downgrade(&ticket));
+            .retain(|_, open| open.ticket.strong_count() > 0);
+        self.sftp_opens.insert(
+            id.to_owned(),
+            crate::entity::SftpOpen {
+                ticket: std::sync::Arc::downgrade(&ticket),
+                console: false,
+            },
+        );
         Ok(Some(SavedSftpOpen::Load(ticket)))
+    }
+
+    pub fn request_sftp_console(&mut self, id: &str) {
+        if let Some(open) = self.sftp_opens.get_mut(id) {
+            open.console = true;
+        }
+    }
+
+    pub fn cancel_saved_sftp_open(&mut self, id: &str) {
+        self.sftp_opens.remove(id);
     }
 
     pub fn finish_saved_sftp_open(

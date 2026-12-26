@@ -409,6 +409,6 @@ impl TerminalSessionBackend for LocalPtySession {
 
     fn forget_resume(&mut self)->Option<crate::resume::Update>{LocalPtySession::forget_resume(self)}
     fn shutdown(&mut self) {
-        LocalPtySession::shutdown(self);
+        LocalPtySession::close_interactive(self);
     }
 }

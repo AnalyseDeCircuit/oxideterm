@@ -26,14 +26,14 @@ pub(in crate::workspace) struct SshTunnels {
 
     pending_starts: HashMap<NodeId, VecDeque<String>>,
     waiting_connections: VecDeque<NodeId>,
-    active_start_nodes: HashSet<NodeId>,
+    active_start_nodes: HashMap<NodeId, (String, tokio::task::AbortHandle)>,
     pending_stops: HashMap<String, super::forwards::ForwardStopRequest>,
     jobs: HashMap<String, Task<()>>,
 }
 
 impl SshTunnels {
     pub(super) fn has_pending_start(&self, node: &NodeId) -> bool {
-        self.active_start_nodes.contains(node)
+        self.active_start_nodes.contains_key(node)
             || self
                 .pending_starts
                 .get(node)
@@ -49,6 +49,29 @@ pub(in crate::workspace) struct TunnelForm {
 }
 
 impl WorkspaceApp {
+    pub(in crate::workspace) fn retire_node_forwarding(
+        &mut self,
+        node: &NodeId,
+        cx: &mut Context<Self>,
+    ) {
+        self.ssh_tunnels.pending_starts.remove(node);
+        self.ssh_tunnels.waiting_connections.retain(|id| id != node);
+        if let Some((id, worker)) = self.ssh_tunnels.active_start_nodes.remove(node) {
+            worker.abort();
+            self.ssh_tunnels.jobs.remove(&id);
+        }
+        // Detach the old manager before the node id can be rebound on reconnect.
+        let session = self.forwarding_session_id_for_node(node);
+        if let Some(manager) = self.forwarding_service.registry().take_session(&session) {
+            self.forwarding_runtime.spawn(async move {
+                manager.stop_all().await;
+            });
+        }
+        if !self.ssh_tunnels.pending_stops.is_empty() {
+            self.flush_ssh_tunnel_stops(cx);
+        }
+    }
+
     pub(in crate::workspace) fn saved_ssh_tunnels(&self) -> Vec<PersistedForward> {
         self.forwarding_service
             .registry()
@@ -522,7 +545,7 @@ impl WorkspaceApp {
         if *readiness != NodeReadiness::Ready {
             return;
         }
-        if self.ssh_tunnels.active_start_nodes.contains(node) {
+        if self.ssh_tunnels.active_start_nodes.contains_key(node) {
             return;
         }
         let Some(id) = self
@@ -553,11 +576,23 @@ impl WorkspaceApp {
                     .start_saved_tunnel(worker_node, owner, worker_id)
                     .await
             }));
-        self.ssh_tunnels.active_start_nodes.insert(node.clone());
+        let abort = worker.abort_handle();
+        let worker_id = abort.id();
+        self.ssh_tunnels
+            .active_start_nodes
+            .insert(node.clone(), (id.clone(), abort));
         let task_id = id.clone();
         let task = cx.spawn(async move |weak, cx| {
             let outcome = worker.await;
             let _ = weak.update(cx, |this, cx| {
+                if this
+                    .ssh_tunnels
+                    .active_start_nodes
+                    .get(&node)
+                    .is_none_or(|(_, handle)| handle.id() != worker_id)
+                {
+                    return;
+                }
                 this.ssh_tunnels.jobs.remove(&task_id);
                 this.ssh_tunnels.active_start_nodes.remove(&node);
                 match outcome {

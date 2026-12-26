@@ -27,7 +27,7 @@ pub(in crate::workspace) struct WorkspaceTabHostEntity {
         ),
     >,
     pub(in crate::workspace) container_reopens: HashMap<String, gpui::Task<()>>,
-    pub(in crate::workspace) local_starts: Vec<gpui::Task<()>>,
+    pub(in crate::workspace) local_starts: Vec<(Option<String>, gpui::Task<()>)>,
     pub(in crate::workspace) ssh_usage: Vec<(NodeId, String)>,
     pub(in crate::workspace) ssh_tree_dirty: bool,
     pub(in crate::workspace) ssh_flush_task: Option<gpui::Task<()>>,
@@ -739,6 +739,8 @@ impl WorkspaceTabHostEntity {
     pub(in crate::workspace) fn detached_close_dialog(&self) -> Option<TabId> {
         match self.close_confirm.as_ref()? {
             TabCloseConfirm::SshPane { tab_id, .. }
+            | TabCloseConfirm::SshPanes { tab_id, .. }
+            | TabCloseConfirm::LocalChildPanes { tab_id, .. }
             | TabCloseConfirm::LocalChildPane { tab_id, .. }
                 if self.is_detached(*tab_id) =>
             {

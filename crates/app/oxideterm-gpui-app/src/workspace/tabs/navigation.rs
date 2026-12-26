@@ -433,18 +433,29 @@ impl WorkspaceApp {
         session_id: TerminalSessionId,
         cx: &mut Context<Self>,
     ) {
-        // This method is also the shared terminal-session close path for local
-        // panes. Revoke only this session; NodeRouter remains the SSH owner.
-        self.ai.authority.update(cx, |runtime, _cx| {
-            runtime.revoke_terminal_session(session_id);
-        });
-        let forwarding_registry = self.forwarding_service.registry().clone();
-        let forwarding_runtime = self.forwarding_runtime.clone();
-        let forwarding_session_id = session_id.0.to_string();
-        forwarding_runtime.spawn(async move {
-            let _ = forwarding_registry.remove(&forwarding_session_id).await;
-        });
-
+        if self
+            .workspace_runtime
+            .read(cx)
+            .ssh_terminal_node_id(session_id)
+            .is_none()
+            && self
+                .tab_host
+                .read(cx)
+                .terminal_location(session_id)
+                .and_then(|location| self.terminal_kind_for_pane(location.pane_id, cx))
+                != Some(oxideterm_terminal::TerminalSessionKind::SshPty)
+        {
+            return;
+        }
+        if let Some(manager) = self
+            .forwarding_service
+            .registry()
+            .take_session(&session_id.0.to_string())
+        {
+            self.forwarding_runtime.spawn(async move {
+                manager.stop_all().await;
+            });
+        }
         let batching = self.tab_host.read(cx).closing_batch;
         let node_id = self.workspace_runtime.update(cx, |runtime, cx| {
             let removed = runtime.unregister_ssh_terminal_session(session_id);
@@ -652,14 +663,8 @@ impl WorkspaceApp {
             self.forwarding.update(cx, |forwarding, cx| {
                 forwarding.untrack_port_profiler(affected_node_id, cx);
             });
-            let forwarding_registry = self.forwarding_service.registry().clone();
-            let forwarding_runtime = self.forwarding_runtime.clone();
-            let forwarding_session_id = self.forwarding_session_id_for_node(affected_node_id);
-            forwarding_runtime.spawn(async move {
-                let _ = forwarding_registry.remove(&forwarding_session_id).await;
-            });
+            self.retire_node_forwarding(affected_node_id, cx);
         }
-
         // Tauri's `disconnectNode` closes tabs by affected nodeId, not just by
         // terminal session id. Keep SFTP/forwards tabs from surviving as orphaned
         // node-scoped surfaces after an explicit disconnect.
@@ -925,6 +930,33 @@ impl WorkspaceApp {
         }
     }
 
+    pub(in crate::workspace) fn request_close_other_panes(
+        &mut self,
+        tab_id: TabId,
+        panes: Vec<PaneId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.ssh_close_confirmation_enabled()
+            && panes.iter().any(|&pane| {
+                self.terminal_kind_for_pane(pane, cx)
+                    == Some(oxideterm_terminal::TerminalSessionKind::SshPty)
+            })
+        {
+            self.skip_future_ssh_close_confirmations = false;
+            self.tab_host.update(cx, |host, cx| {
+                host.open_close_confirm(TabCloseConfirm::SshPanes { tab_id, panes }, cx)
+            });
+            cx.notify();
+        } else {
+            self.request_local_terminal_close_check(
+                LocalTerminalCloseCheck::Panes { tab_id, panes },
+                window,
+                cx,
+            );
+        }
+    }
+
     fn request_local_terminal_close_check(
         &mut self,
         request: LocalTerminalCloseCheck,
@@ -944,7 +976,9 @@ impl WorkspaceApp {
                     root_pane.collect_pane_ids(&mut pane_ids);
                     pane_ids
                 })
-                .filter(|pane| !matches!(request, LocalTerminalCloseCheck::Pane {pane_id,..} if pane_id != *pane) && seen_panes.insert(*pane))
+                .filter(|pane| !matches!(request, LocalTerminalCloseCheck::Pane {pane_id,..} if pane_id != *pane)
+                    && !matches!(&request,LocalTerminalCloseCheck::Panes{panes,..} if !panes.contains(pane))
+                    && seen_panes.insert(*pane))
                 .filter_map(|pane_id| {
                     let pane = tab_host.panes().get(&pane_id)?.read(cx);
                     if pane.session_kind() != oxideterm_terminal::TerminalSessionKind::LocalPty {
@@ -963,6 +997,9 @@ impl WorkspaceApp {
             // Preserve immediate close behavior when the selected tabs do not own a live local
             // terminal pane; there is no process state that needs a background refresh.
             match request {
+                LocalTerminalCloseCheck::Panes { tab_id, panes } => {
+                    self.close_other_panes(tab_id, panes, window, cx)
+                }
                 LocalTerminalCloseCheck::Pane { tab_id, pane_id } => {
                     self.close_terminal_pane_in_tab(tab_id, pane_id, window, cx)
                 }
@@ -997,6 +1034,19 @@ impl WorkspaceApp {
         }
 
         match completion.request {
+            LocalTerminalCloseCheck::Panes { tab_id, panes } => {
+                if completion.has_foreground_child {
+                    self.tab_host.update(cx, |host, cx| {
+                        host.open_close_confirm(
+                            TabCloseConfirm::LocalChildPanes { tab_id, panes },
+                            cx,
+                        )
+                    });
+                    cx.notify();
+                } else {
+                    self.close_other_panes(tab_id, panes, window, cx);
+                }
+            }
             LocalTerminalCloseCheck::Pane { tab_id, pane_id } => {
                 if completion.has_foreground_child {
                     self.tab_host.update(cx, |host, cx| {
@@ -1058,6 +1108,7 @@ impl WorkspaceApp {
                 && matches!(
                     &confirm,
                     TabCloseConfirm::Single { .. }
+                        | TabCloseConfirm::SshPanes { .. }
                         | TabCloseConfirm::SshPane { .. }
                         | TabCloseConfirm::Other { .. }
                 )
@@ -1107,6 +1158,14 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         match confirm {
+            TabCloseConfirm::SshPanes { tab_id, panes } => self.request_local_terminal_close_check(
+                LocalTerminalCloseCheck::Panes { tab_id, panes },
+                window,
+                cx,
+            ),
+            TabCloseConfirm::LocalChildPanes { tab_id, panes } => {
+                self.close_other_panes(tab_id, panes, window, cx)
+            }
             TabCloseConfirm::SshPane { tab_id, pane_id }
             | TabCloseConfirm::LocalChildPane { tab_id, pane_id } => {
                 self.close_terminal_pane_in_tab(tab_id, pane_id, window, cx)
@@ -1387,16 +1446,7 @@ impl WorkspaceApp {
             root_pane.collect_session_ids(&mut session_ids);
         }
         for session_id in session_ids {
-            self.standalone_connections.release_surface(
-                standalone_connections::StandaloneConnectionSurface::Terminal(session_id),
-            );
-            self.release_public_mcp_terminal_for_closed_session(session_id, cx);
-            self.close_sftp_console_for_session(session_id);
-            self.serial_terminal_configs.remove(&session_id);
-            self.telnet_terminal_profile_ids.remove(&session_id);
-            self.terminal_saved_connection_refs.remove(&session_id);
-            self.clear_terminal_trigger_session_overrides(session_id);
-            self.unregister_ssh_terminal_session(session_id, cx);
+            self.release_terminal_session(session_id, cx);
         }
         for pane_id in pane_ids {
             self.close_terminal_pane(&pane_id, cx);

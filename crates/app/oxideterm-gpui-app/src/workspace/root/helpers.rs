@@ -1200,6 +1200,9 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn enqueue_session_tree_snapshot(&self) -> bool {
+        if self.session_retention.removing_batch {
+            return false;
+        }
         // Build the disk projection inside the SSH runtime so secret-bearing
         // configs and endpoint tokens are never cloned into an app snapshot.
         let persisted = self.node_router.export_persistence_snapshot();
@@ -1210,6 +1213,11 @@ impl WorkspaceApp {
             .lock()
             .replace((path, persisted))
             .is_none()
+            || self
+                .session_retention
+                .tree_writer
+                .failed
+                .swap(false, std::sync::atomic::Ordering::Relaxed)
     }
 
     pub(in crate::workspace) fn schedule_tree_write(&self) {
@@ -1221,6 +1229,9 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn persist_session_tree_snapshot(&self) {
+        if self.session_retention.removing_batch {
+            return;
+        }
         self.enqueue_session_tree_snapshot();
         self.session_retention.tree_writer.flush();
     }
@@ -1228,6 +1239,7 @@ impl WorkspaceApp {
 
 #[derive(Default)]
 pub(in crate::workspace) struct SessionTreeWriter {
+    failed: std::sync::atomic::AtomicBool,
     pending: parking_lot::Mutex<Option<(std::path::PathBuf, NodeTreePersistenceSnapshot)>>,
     serial: parking_lot::Mutex<()>,
 }
@@ -1241,6 +1253,11 @@ impl SessionTreeWriter {
             return;
         };
         if let Err(error) = write_session_tree_snapshot(&path, &persisted) {
+            self.failed
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            self.pending
+                .lock()
+                .get_or_insert_with(|| (path.clone(), persisted));
             tracing::warn!(
                 path = %path.display(),
                 error = %error,

@@ -88,6 +88,9 @@
     "toast": {
       "connection_deleted": "Đã xóa kết nối",
       "connections_deleted": "Đã xóa {{count}} kết nối",
+      "delete_failed": "Không thể lưu thao tác xóa. Hãy thử lại.",
+      "cleanup_failed": "Không thể xóa một số bản ghi liên quan.",
+      "delete_skipped": "Đã bỏ qua {{count}} mục",
       "connection_duplicated": "Đã nhân bản kết nối",
       "connection_not_found": "Không tìm thấy kết nối đã lưu",
       "connect_group_skipped": "{{count}} hồ sơ cần thông tin đăng nhập hoặc được xem lại trước khi kết nối",

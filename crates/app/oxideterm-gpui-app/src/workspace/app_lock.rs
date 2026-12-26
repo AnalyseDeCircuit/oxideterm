@@ -214,6 +214,7 @@ impl WorkspaceApp {
     fn enter_app_lock(&mut self, cx: &mut Context<Self>) {
         // Close admission immediately, before the worker can block on disk.
         self.set_app_lock_admission(true);
+        self.standalone_connections.cancel_pending_starts();
         // A shell launch started before locking must not take focus after unlock.
         self.tab_host.update(cx, |host, _| {
             host.container_reopens.clear();

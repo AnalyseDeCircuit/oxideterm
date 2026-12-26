@@ -1340,7 +1340,6 @@ impl WorkspaceApp {
             standalone_sftp_tabs: HashMap::new(),
             standalone_sftp_sessions: HashMap::new(),
             sftp_consoles: HashMap::new(),
-            pending_sftp_console_standalone_profiles: HashSet::new(),
             ftp_sessions: HashMap::new(),
             container_file_sessions: HashMap::new(),
             dedicated_sftp_connections: Arc::new(parking_lot::Mutex::new(HashMap::new())),

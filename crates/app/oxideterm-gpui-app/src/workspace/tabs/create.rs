@@ -281,6 +281,7 @@ impl WorkspaceApp {
             .and_then(|_| self.active_pane(cx))
             .and_then(|pane| pane.read(cx).measured_grid());
         let launch = TerminalPane::prepare_local_session(&preferences, grid);
+        let profile_id = instance.profile_id.clone();
         let audit = oxideterm_audit::AuditContext::current_request();
         let session = cx.background_executor().spawn(async move {
             if let Some(live) = duplicate {
@@ -300,7 +301,18 @@ impl WorkspaceApp {
         let task = cx.spawn_in(window, async move |weak, cx| {
             let result = session.await;
             let _ = weak.update_in(cx, |workspace, window, cx| {
-                if !workspace.accepts_launch(epoch, cx) {
+                if !workspace.accepts_launch(epoch, cx)
+                    || instance.profile_id.as_ref().is_some_and(|id| {
+                        !workspace
+                            .connection_store
+                            .local_terminal_profiles()
+                            .iter()
+                            .any(|profile| &profile.id == id)
+                    })
+                {
+                    if let Ok((session, _)) = result {
+                        session.lock().shutdown();
+                    }
                     return;
                 }
                 match result {
@@ -320,10 +332,7 @@ impl WorkspaceApp {
                 }
             });
         });
-        self.tab_host.update(cx, |host, _| {
-            host.local_starts.retain(|task| !task.is_ready());
-            host.local_starts.push(task);
-        });
+        self.track_local_start(profile_id, task, cx);
     }
 
     fn offer_previous_program(&mut self, window: &mut Window, cx: &mut Context<Self>) {

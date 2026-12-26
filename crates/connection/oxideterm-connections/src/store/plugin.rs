@@ -244,44 +244,7 @@ impl ConnectionStore {
     }
 
     pub fn delete_plugin_profile(&mut self, id: &str) -> Result<bool> {
-        if !self
-            .data
-            .plugin_profiles
-            .iter()
-            .any(|profile| profile.id == id)
-        {
-            return Ok(false);
-        }
-        let previous = self.data.clone();
-        let credentials = self
-            .data
-            .plugin_profiles
-            .iter()
-            .find(|p| p.id == id)
-            .unwrap()
-            .credential_refs
-            .values()
-            .flatten()
-            .cloned()
-            .collect::<Vec<_>>();
-        self.data.pending_keychain_cleanup.extend(credentials);
-        self.data.plugin_profiles.retain(|profile| profile.id != id);
-        self.data.plugin_tombstones.retain(|entry| entry.id != id);
-        self.data
-            .plugin_tombstones
-            .push(DeletedConnectionTombstone {
-                id: id.into(),
-                deleted_at: Utc::now(),
-            });
-        self.data
-            .cleared_credentials
-            .retain(|target| target.owner != CredentialOwner::PluginConnection(id.into()));
-        if let Err(error) = self.save() {
-            self.data = previous;
-            return Err(error);
-        }
-        let _ = self.retry_persisted_keychain_cleanup();
-        Ok(true)
+        self.delete_profiles(&[(ProfileKind::Plugin, id)]).map(|removed| removed[0])
     }
 
     pub fn save_plugin_profile_credentials(

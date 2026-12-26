@@ -90,6 +90,7 @@ impl StandaloneConnectionRegistry {
                 let launch = snapshot.launch.restore(snapshot.kind, store)?;
                 Some(StandaloneConnectionRecord {
                     pending_ble: None,
+                    pending_start: None,
                     id: snapshot.id,
                     attempt_id: uuid::Uuid::new_v4().to_string(),
                     kind: snapshot.kind,
@@ -143,7 +144,12 @@ impl StandaloneConnectionRegistry {
             .replace((path.clone(), snapshots))
             .is_none();
         if let Some(runtime) = &self.write_runtime {
-            if schedule {
+            if schedule
+                || self
+                    .writer
+                    .failed
+                    .swap(false, std::sync::atomic::Ordering::Relaxed)
+            {
                 let writer = self.writer.clone();
                 runtime.spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_millis(120)).await;
@@ -158,6 +164,7 @@ impl StandaloneConnectionRegistry {
 
 #[derive(Default)]
 pub(super) struct SnapshotWriter {
+    failed: std::sync::atomic::AtomicBool,
     pending: std::sync::Mutex<Option<(PathBuf, Vec<SessionSnapshot>)>>,
     serial: std::sync::Mutex<()>,
 }
@@ -177,6 +184,12 @@ impl SnapshotWriter {
             .map_err(std::io::Error::other)
             .and_then(|bytes| oxideterm_atomic_file::durable_write(&path, &bytes));
         if let Err(error) = result {
+            self.failed
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            self.pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_or_insert_with(|| (path.clone(), snapshots));
             tracing::warn!(
                 path = %path.display(),
                 error = %error,

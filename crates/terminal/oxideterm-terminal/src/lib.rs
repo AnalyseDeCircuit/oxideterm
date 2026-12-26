@@ -35,6 +35,8 @@ pub use output::OutputCapture;
 pub mod login;
 mod process;
 mod process_lifecycle;
+#[cfg(unix)]
+pub use process_lifecycle::finish_local_pty_closes;
 mod recording_output;
 #[cfg(test)]
 #[path = "../tests/support/recording.rs"]

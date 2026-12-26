@@ -24,7 +24,9 @@ mod sender;
 
 struct ToolWindow(gpui::WeakEntity<WorkspaceApp>);
 
-pub(in crate::workspace) use history::{SavedConsoleProfileKind, delete_saved_console_profile};
+pub(in crate::workspace) use history::{
+    SavedConsoleProfileKind, clear_saved_console_history, delete_saved_console_profile,
+};
 pub(in crate::workspace) const TERMINAL_SYNC_HEADER_HEIGHT: f32 = 26.0;
 pub(super) use oxideterm_gpui_terminal_tools::privilege::PrivilegeCredentialPicker;
 use oxideterm_gpui_terminal_tools::privilege::*;

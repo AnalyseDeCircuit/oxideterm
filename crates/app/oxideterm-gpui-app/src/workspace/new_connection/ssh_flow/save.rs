@@ -915,7 +915,7 @@ impl WorkspaceApp {
                 title,
                 open_sftp,
             } => {
-                self.remove_inactive_session_tree_node(&node, window, cx);
+                self.remove_session_tree_for_replacement(&node, window, cx);
                 self.start_saved_connection_flow(
                     id,
                     TerminalLaunchOrigin::Manual,

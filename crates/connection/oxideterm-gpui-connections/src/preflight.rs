@@ -299,7 +299,7 @@ impl ConnectionFlowEntity {
             && profile.is_none_or(|id| {
                 self.sftp_opens
                     .get(id)
-                    .and_then(std::sync::Weak::upgrade)
+                    .and_then(|open| open.ticket.upgrade())
                     .is_some_and(|active| std::sync::Arc::ptr_eq(&active, owner))
             })
     }
@@ -525,9 +525,22 @@ impl ConnectionFlowEntity {
             ..
         } = &intent
         {
-            self.sftp_opens.retain(|_, weak| weak.strong_count() > 0);
             self.sftp_opens
-                .insert(id.clone(), std::sync::Arc::downgrade(owner));
+                .retain(|_, open| open.ticket.strong_count() > 0);
+            let ticket = std::sync::Arc::downgrade(owner);
+            if self
+                .sftp_opens
+                .get(id)
+                .is_none_or(|open| !open.ticket.ptr_eq(&ticket))
+            {
+                self.sftp_opens.insert(
+                    id.clone(),
+                    crate::entity::SftpOpen {
+                        ticket,
+                        console: false,
+                    },
+                );
+            }
         }
         let route = if intent == SshConnectionIntent::Test {
             RoutePreflight::Test

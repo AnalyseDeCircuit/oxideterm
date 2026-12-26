@@ -576,13 +576,24 @@ impl SavedForwardStore {
         &self,
         owner_connection_id: &str,
     ) -> Result<usize, SavedForwardError> {
+        self.delete_forwards_for_owners(&HashSet::from([owner_connection_id]))
+    }
+
+    pub fn delete_forwards_for_owners(
+        &self,
+        owners: &HashSet<&str>,
+    ) -> Result<usize, SavedForwardError> {
         let mut audit = forward_configuration_audit("forward_rule_delete", None);
         audit.summary("scope=owner_connection");
         let result = self.commit_update(|data| {
             let now = Utc::now();
             let mut removed = Vec::new();
             data.forwards.retain(|forward| {
-                if forward.owner_connection_id.as_deref() == Some(owner_connection_id) {
+                if forward
+                    .owner_connection_id
+                    .as_deref()
+                    .is_some_and(|owner| owners.contains(owner))
+                {
                     removed.push(forward.id.clone());
                     false
                 } else {

@@ -1,8 +1,7 @@
-use gpui::{App, Context, Entity};
+use gpui::Context;
 use oxideterm_connections::ConnectionStore;
 use oxideterm_i18n::I18n;
 use oxideterm_terminal_triggers::SavedConnectionKind;
-use std::ops::DerefMut;
 
 use super::{
     SessionManagerRowActionTarget as Row, SessionManagerSelectionTarget as Target,
@@ -120,16 +119,24 @@ impl SessionManagerState {
     }
 }
 
-fn delete_catalog_profile(store: &mut ConnectionStore, target: &Target) -> anyhow::Result<bool> {
-    match target {
-        Target::Plugin(id) => store.delete_plugin_profile(id),
-        Target::Ble(id) => store.delete_ble_profile(id),
-        Target::Container(id) => store.delete_container_profile(id),
-        Target::LocalTerminal(id) => store.delete_local_terminal_profile(id),
-        Target::Ftp(id) => store.delete_ftp_profile(id),
-        Target::StandaloneSftp(id) => store.delete_standalone_sftp_profile(id),
-        Target::RemoteDesktop(id) => store.delete_remote_desktop_profile(id),
-        _ => Ok(false),
+impl Target {
+    pub fn deletion(&self) -> Option<(oxideterm_connections::ProfileKind, &str)> {
+        use oxideterm_connections::ProfileKind;
+        Some(match self {
+            Self::Tunnel(_) => return None,
+            Self::Connection(id) => (ProfileKind::Connection, id),
+            Self::Serial(id) => (ProfileKind::Serial, id),
+            Self::Container(id) => (ProfileKind::Container, id),
+            Self::Ble(id) => (ProfileKind::Ble, id),
+            Self::Telnet(id) => (ProfileKind::Telnet, id),
+            Self::Mosh(id) => (ProfileKind::Mosh, id),
+            Self::Et(id) => (ProfileKind::Et, id),
+            Self::StandaloneSftp(id) => (ProfileKind::StandaloneSftp, id),
+            Self::RemoteDesktop(id) => (ProfileKind::RemoteDesktop, id),
+            Self::Ftp(id) => (ProfileKind::Ftp, id),
+            Self::Plugin(id) => (ProfileKind::Plugin, id),
+            Self::LocalTerminal(id) => (ProfileKind::LocalTerminal, id),
+        })
     }
 }
 
@@ -152,82 +159,14 @@ impl SavedConsoleProfileKind {
     }
 }
 
-pub enum CatalogRemoval<'a> {
-    Completed(bool),
-    DeleteConsole {
-        id: &'a str,
-        kind: SavedConsoleProfileKind,
-    },
-    StopTunnel(&'a str),
-    ReleaseSavedSsh(&'a str),
-}
-
-pub fn remove_catalog_target<'a>(
-    store: &mut ConnectionStore,
-    target: &'a Target,
-    single: bool,
-) -> anyhow::Result<CatalogRemoval<'a>> {
-    Ok(match target {
-        Target::Serial(id) => CatalogRemoval::DeleteConsole {
-            id,
-            kind: SavedConsoleProfileKind::Serial,
-        },
-        Target::Telnet(id) => CatalogRemoval::DeleteConsole {
-            id,
-            kind: SavedConsoleProfileKind::Telnet,
-        },
-        Target::Mosh(id) => CatalogRemoval::DeleteConsole {
-            id,
-            kind: SavedConsoleProfileKind::Mosh,
-        },
-        Target::Et(id) => CatalogRemoval::DeleteConsole {
-            id,
-            kind: SavedConsoleProfileKind::Et,
-        },
-        Target::Tunnel(id) => CatalogRemoval::StopTunnel(id),
-        Target::Connection(id) => {
-            let removed = match store.delete(id) {
-                Err(_) if !single => return Ok(CatalogRemoval::Completed(false)),
-                result => result?,
-            };
-            if removed || single {
-                // A single delete still retires owner-bound resources if the saved row is gone.
-                CatalogRemoval::ReleaseSavedSsh(id)
-            } else {
-                CatalogRemoval::Completed(false)
-            }
-        }
-        _ => CatalogRemoval::Completed(delete_catalog_profile(store, target)?),
-    })
-}
-
-pub fn delete_catalog_selection<C: DerefMut<Target = App>>(
-    manager: &Entity<SessionManagerState>,
-    targets: Vec<Target>,
-    i18n: &I18n,
-    cx: &mut C,
-    mut remove: impl FnMut(&Target, &mut C) -> anyhow::Result<bool>,
-) -> bool {
-    let mut deleted = 0;
-    for target in targets {
-        match remove(&target, cx) {
-            Ok(true) => deleted += 1,
-            Ok(false) => {}
-            Err(error) => {
-                let status = match &target {
-                    Target::Connection(_) | Target::Ftp(_) => error.to_string(),
-                    Target::Plugin(_) => i18n.t("plugin.connections.failed"),
-                    _ => continue,
-                };
-                manager.update(&mut **cx, |state, cx| state.set_status(Some(status), cx));
-                if !matches!(target, Target::Ftp(_)) {
-                    return false;
-                }
-            }
-        }
+impl Target {
+    pub fn console_history(&self) -> Option<(SavedConsoleProfileKind, &str)> {
+        Some(match self {
+            Self::Serial(id) => (SavedConsoleProfileKind::Serial, id),
+            Self::Telnet(id) => (SavedConsoleProfileKind::Telnet, id),
+            Self::Mosh(id) => (SavedConsoleProfileKind::Mosh, id),
+            Self::Et(id) => (SavedConsoleProfileKind::Et, id),
+            _ => return None,
+        })
     }
-    manager.update(&mut **cx, |state, cx| {
-        state.finish_batch_delete(deleted, i18n, cx)
-    });
-    deleted > 0
 }

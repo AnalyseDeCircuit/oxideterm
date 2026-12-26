@@ -81,6 +81,10 @@ pub struct LocalFormSubmission {
 }
 
 impl LocalFormSubmission {
+    pub fn profile_id(&self) -> Option<&str> {
+        self.request.id.as_deref()
+    }
+
     pub fn shell_id(&self) -> Option<&str> {
         self.request.shell_id.as_deref()
     }

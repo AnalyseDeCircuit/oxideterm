@@ -88,6 +88,9 @@
     "toast": {
       "connection_deleted": "Verbindung gelöscht",
       "connections_deleted": "{{count}} Verbindungen gelöscht",
+      "delete_failed": "Löschen konnte nicht gespeichert werden. Bitte erneut versuchen.",
+      "cleanup_failed": "Einige zugehörige Einträge konnten nicht entfernt werden.",
+      "delete_skipped": "{{count}} übersprungen",
       "connection_duplicated": "Verbindung dupliziert",
       "connection_not_found": "Gespeicherte Verbindung wurde nicht gefunden",
       "connect_group_skipped": "{{count}} Profile benötigen Zugangsdaten oder eine Korrektur, bevor sie verbunden werden",

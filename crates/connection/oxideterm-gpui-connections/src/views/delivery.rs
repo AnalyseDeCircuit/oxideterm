@@ -20,6 +20,7 @@ pub struct SftpConnectedEndpoint {
 }
 
 pub struct SftpConnected {
+    pub console: bool,
     pub title: String,
     pub saved_profile_id: Option<String>,
     pub primary: SftpConnectedEndpoint,
@@ -122,6 +123,10 @@ impl ConnectionFlowEntity {
                 Ok(handle) => self.sftp_connected(
                     *owner,
                     SftpConnected {
+                        console: saved_profile_id
+                            .as_ref()
+                            .and_then(|id| self.sftp_opens.get(id))
+                            .is_some_and(|open| open.console),
                         title,
                         saved_profile_id,
                         primary: SftpConnectedEndpoint {
@@ -159,6 +164,7 @@ impl ConnectionFlowEntity {
                 Ok((primary_handle, secondary_handle)) => self.sftp_connected(
                     *owner,
                     SftpConnected {
+                        console: false,
                         title,
                         saved_profile_id: Some(saved_profile_id),
                         primary: SftpConnectedEndpoint {

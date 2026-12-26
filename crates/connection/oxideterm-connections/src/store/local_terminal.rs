@@ -53,23 +53,7 @@ impl ConnectionStore {
     }
 
     pub fn delete_local_terminal_profile(&mut self, id: &str) -> Result<bool> {
-        if !self.data.local_terminal_profiles.iter().any(|p| p.id == id) {
-            return Ok(false);
-        }
-        let previous = self.data.clone();
-        self.data.local_terminal_profiles.retain(|p| p.id != id);
-        self.data.local_terminal_tombstones.retain(|p| p.id != id);
-        self.data
-            .local_terminal_tombstones
-            .push(DeletedConnectionTombstone {
-                id: id.to_owned(),
-                deleted_at: Utc::now(),
-            });
-        if let Err(error) = self.save() {
-            self.data = previous;
-            return Err(error);
-        }
-        Ok(true)
+        self.delete_profiles(&[(ProfileKind::LocalTerminal, id)]).map(|removed| removed[0])
     }
 
     pub fn mark_local_terminal_profile_used(&mut self, id: &str) -> Result<bool> {

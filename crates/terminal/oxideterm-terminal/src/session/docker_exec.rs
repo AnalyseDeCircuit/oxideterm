@@ -42,7 +42,7 @@ pub struct DockerExecSession {
     pending_events: Vec<TerminalEvent>,
     resize: TerminalResize,
     lifecycle: TerminalLifecycle,
-    runtime: Option<Runtime>,
+    shutdown: tokio_util::sync::CancellationToken,
     command_tx: tokio::sync::mpsc::Sender<DockerExecCommand>,
     title: Option<String>,
     engine: TerminalEngine,
@@ -65,7 +65,6 @@ pub struct DockerExecSession {
 enum DockerExecCommand {
     Data(Vec<u8>),
     Resize { cols: u16, rows: u16 },
-    Close,
 }
 
 #[derive(Debug)]
@@ -121,7 +120,8 @@ impl DockerExecSession {
             pending
         });
 
-        let runtime = Runtime::new().ok();
+        let shutdown = tokio_util::sync::CancellationToken::new();
+        let runtime = ssh_worker::standalone_runtime();
         if let Some(runtime) = runtime.as_ref() {
             let worker_config = config.clone();
             runtime.spawn(run_docker_exec_worker(
@@ -129,6 +129,7 @@ impl DockerExecSession {
                 resize,
                 command_rx,
                 worker_tx,
+                shutdown.clone(),
             ));
         } else {
             let _ = worker_tx.send_control(DockerExecWorkerEvent::Failed(
@@ -149,7 +150,7 @@ impl DockerExecSession {
             pending_events: Vec::new(),
             resize,
             lifecycle: TerminalLifecycle::Running,
-            runtime,
+            shutdown,
             command_tx,
             title: None,
             engine: TerminalEngine::new(graphics_options),
@@ -520,7 +521,6 @@ impl DockerExecSession {
 
 impl Drop for DockerExecSession {
     fn drop(&mut self) {
-        // Dropping this backend cancels its private runtime and any pending recording.
         self.shutdown();
     }
 }
@@ -959,8 +959,7 @@ impl TerminalSessionBackend for DockerExecSession {
             }
             self.connected = false;
         }
-        let _ = self.send_command(DockerExecCommand::Close);
-        self.runtime = None;
+        self.shutdown.cancel();
         self.lifecycle = TerminalLifecycle::Closed;
     }
 }
@@ -973,14 +972,16 @@ async fn run_docker_exec_worker(
     initial_resize: TerminalResize,
     mut command_rx: tokio::sync::mpsc::Receiver<DockerExecCommand>,
     worker_tx: crate::backpressure::ByteBoundedSender<DockerExecWorkerEvent>,
+    shutdown: tokio_util::sync::CancellationToken,
 ) {
-    let mut transport = match oxideterm_docker::open_container_exec(
-        &config.connection,
-        initial_resize.cols as u16,
-        initial_resize.rows as u16,
-    )
-    .await
-    {
+    let opened = tokio::select! {
+        biased;
+        _ = shutdown.cancelled() => return,
+        result = oxideterm_docker::open_container_exec(
+            &config.connection, initial_resize.cols as u16, initial_resize.rows as u16,
+        ) => result,
+    };
+    let mut transport = match opened {
         Ok(transport) => transport,
         Err(error) => {
             let _ = worker_tx.send_control(DockerExecWorkerEvent::Failed(error.to_string()));
@@ -989,57 +990,61 @@ async fn run_docker_exec_worker(
     };
     let _ = worker_tx.send_control(DockerExecWorkerEvent::Connected);
     let mut buffer = zeroize::Zeroizing::new(vec![0_u8; 8192]);
-    let mut pending_output: Option<std::pin::Pin<Box<_>>> = None;
-    loop {
-        tokio::select! {
-            sent = async {
-                match &mut pending_output {
-                    Some(send) => send.await,
-                    None => std::future::pending::<std::result::Result<(), DockerExecWorkerEvent>>().await,
+    let pump = async {
+        let mut pending_output: Option<std::pin::Pin<Box<_>>> = None;
+        loop {
+            tokio::select! {
+                sent = async {
+                    match &mut pending_output {
+                        Some(send) => send.await,
+                        None => std::future::pending::<std::result::Result<(), DockerExecWorkerEvent>>().await,
+                    }
+                } => {
+                    pending_output = None;
+                    if sent.is_err() { break; }
                 }
-            } => {
-                pending_output = None;
-                if sent.is_err() { break; }
-            }
-            read_result = transport.read_output(&mut buffer), if pending_output.is_none() => {
-                match read_result {
-                    Ok(0) => {
-                        let _ = worker_tx.send_control(DockerExecWorkerEvent::Eof);
-                        break;
-                    }
-                    Ok(read_count) => {
-                        let data = buffer[..read_count].to_vec();
-                        let data_len = data.len();
-                        pending_output = Some(Box::pin(worker_tx.send_async(
-                            DockerExecWorkerEvent::Output(data), data_len,
-                        )));
-                    }
-                    Err(_) => {
-                        let _ = worker_tx.send_control(DockerExecWorkerEvent::Closed);
-                        break;
-                    }
-                }
-            }
-            command = command_rx.recv() => {
-                match command {
-                    Some(DockerExecCommand::Data(bytes)) => {
-                        if transport.write_input(&bytes).await.is_err() {
+                read_result = transport.read_output(&mut buffer), if pending_output.is_none() => {
+                    match read_result {
+                        Ok(0) => {
+                            let _ = worker_tx.send_control(DockerExecWorkerEvent::Eof);
+                            break;
+                        }
+                        Ok(read_count) => {
+                            let data = buffer[..read_count].to_vec();
+                            let data_len = data.len();
+                            pending_output = Some(Box::pin(worker_tx.send_async(
+                                DockerExecWorkerEvent::Output(data), data_len,
+                            )));
+                        }
+                        Err(_) => {
                             let _ = worker_tx.send_control(DockerExecWorkerEvent::Closed);
                             break;
                         }
                     }
-                    Some(DockerExecCommand::Resize { cols, rows }) => {
-                        // A late resize on a closing session is a no-op; the
-                        // transport tolerates it so shutdown never blocks.
-                        let _ = transport.resize(cols, rows).await;
-                    }
-                    Some(DockerExecCommand::Close) | None => {
-                        transport.close().await;
-                        let _ = worker_tx.send_control(DockerExecWorkerEvent::Closed);
-                        break;
+                }
+                command = command_rx.recv() => {
+                    match command {
+                        Some(DockerExecCommand::Data(bytes)) => {
+                            if transport.write_input(&bytes).await.is_err() {
+                                let _ = worker_tx.send_control(DockerExecWorkerEvent::Closed);
+                                break;
+                            }
+                        }
+                        Some(DockerExecCommand::Resize { cols, rows }) => {
+                            // A late resize on a closing session is a no-op; the
+                            // transport tolerates it so shutdown never blocks.
+                            let _ = transport.resize(cols, rows).await;
+                        }
+                        None => break,
                     }
                 }
             }
         }
+    };
+    tokio::select! {
+        biased;
+        _ = shutdown.cancelled() => {},
+        _ = pump => {},
     }
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), transport.close()).await;
 }

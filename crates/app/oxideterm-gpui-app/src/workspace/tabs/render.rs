@@ -357,12 +357,15 @@ impl WorkspaceApp {
         };
         let (title_key, description_key, other_tab_count) = match &snapshot.confirm {
             TabCloseConfirm::ApplicationQuit => ("menu.quit", Some("menu.confirm_quit"), None),
-            TabCloseConfirm::Single { .. } | TabCloseConfirm::SshPane { .. } => (
+            TabCloseConfirm::Single { .. }
+            | TabCloseConfirm::SshPanes { .. }
+            | TabCloseConfirm::SshPane { .. } => (
                 "tabbar.confirm_close_terminal_title",
                 Some("tabbar.confirm_close_terminal_desc"),
                 None,
             ),
             TabCloseConfirm::LocalChildPane { .. }
+            | TabCloseConfirm::LocalChildPanes { .. }
             | TabCloseConfirm::LocalChildProcess { .. }
             | TabCloseConfirm::LocalChildProcessBatch { .. } => {
                 ("tabbar.child_process_warning", None, None)
@@ -381,6 +384,7 @@ impl WorkspaceApp {
         let is_ssh_confirmation = matches!(
             &snapshot.confirm,
             TabCloseConfirm::Single { .. }
+                | TabCloseConfirm::SshPanes { .. }
                 | TabCloseConfirm::SshPane { .. }
                 | TabCloseConfirm::Other { .. }
         );
