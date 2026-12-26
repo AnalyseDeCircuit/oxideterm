@@ -1403,6 +1403,7 @@ impl WorkspaceApp {
             window.is_visible(),
             cx,
         );
+        workspace.inspect_app_lock_configuration(window, cx);
         if workspace.app_lock.locked {
             workspace.focus_app_lock_screen(window, cx);
         }

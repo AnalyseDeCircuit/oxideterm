@@ -156,8 +156,8 @@ impl AppLockStore {
 #[derive(Serialize, Deserialize)]
 struct PasswordVerifier {
     version: u32,
-    salt: String,
-    digest: String,
+    salt: Zeroizing<String>,
+    digest: Zeroizing<String>,
 }
 
 impl PasswordVerifier {
@@ -167,8 +167,8 @@ impl PasswordVerifier {
         let digest = derive_digest(password, &salt)?;
         Ok(Self {
             version: VERIFIER_VERSION,
-            salt: BASE64.encode(salt),
-            digest: BASE64.encode(*digest),
+            salt: Zeroizing::new(BASE64.encode(salt)),
+            digest: Zeroizing::new(BASE64.encode(digest.as_slice())),
         })
     }
 
@@ -179,12 +179,14 @@ impl PasswordVerifier {
                 self.version
             ));
         }
-        let salt = BASE64
-            .decode(&self.salt)
-            .context("application lock verifier salt is invalid")?;
+        let salt = Zeroizing::new(
+            BASE64
+                .decode(self.salt.as_bytes())
+                .context("application lock verifier salt is invalid")?,
+        );
         let expected = Zeroizing::new(
             BASE64
-                .decode(&self.digest)
+                .decode(self.digest.as_bytes())
                 .context("application lock verifier digest is invalid")?,
         );
         if salt.len() != SALT_LENGTH || expected.len() != DIGEST_LENGTH {
@@ -238,16 +240,16 @@ mod tests {
         let first = PasswordVerifier::create("same password").expect("first verifier");
         let second = PasswordVerifier::create("same password").expect("second verifier");
 
-        assert_ne!(first.salt, second.salt);
-        assert_ne!(first.digest, second.digest);
+        assert!(first.salt != second.salt);
+        assert!(first.digest != second.digest);
     }
 
     #[test]
     fn malformed_verifier_is_rejected_without_panicking() {
         let verifier = PasswordVerifier {
             version: VERIFIER_VERSION,
-            salt: BASE64.encode([0_u8; 3]),
-            digest: BASE64.encode([0_u8; DIGEST_LENGTH]),
+            salt: Zeroizing::new(BASE64.encode([0_u8; 3])),
+            digest: Zeroizing::new(BASE64.encode([0_u8; DIGEST_LENGTH])),
         };
 
         assert!(verifier.verify("password").is_err());

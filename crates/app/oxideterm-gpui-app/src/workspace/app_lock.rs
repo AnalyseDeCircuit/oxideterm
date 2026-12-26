@@ -40,6 +40,7 @@ pub(super) struct AppLockState {
     store: AppLockStore,
     marker_path: PathBuf,
     pub(super) configured: bool,
+    configuration_pending: bool,
     pub(super) locked: bool,
     unlock_presence: oxideterm_gpui_ui::motion::ExitPresence,
     lock_enter_gen: u64,
@@ -51,7 +52,7 @@ pub(super) struct AppLockState {
     lock_after_configure: bool,
     pending: bool,
     biometric_available: bool,
-    biometric_check_pending: bool,
+    biometric_probe_started: bool,
     current_password: String,
     new_password: String,
     confirm_password: String,
@@ -62,13 +63,8 @@ pub(super) struct AppLockState {
 
 impl AppLockState {
     pub(super) fn load(store: AppLockStore, settings_path: &Path) -> Self {
-        let (configured, mut error) = match store.is_configured() {
-            Ok(configured) => (configured, None),
-            Err(_) => (
-                false,
-                Some("settings_view.general.app_lock_unavailable".to_string()),
-            ),
-        };
+        // Only the local marker gates the first frame. Query the verifier asynchronously.
+        let mut error = None;
         let marker_path = settings_path.with_file_name(APP_LOCK_MARKER);
         let locked = marker_path.try_exists().unwrap_or_else(|_| {
             // An unreadable marker cannot be treated as permission to unlock.
@@ -78,7 +74,8 @@ impl AppLockState {
         Self {
             store,
             marker_path,
-            configured,
+            configured: false,
+            configuration_pending: true,
             locked,
             unlock_presence: oxideterm_gpui_ui::motion::ExitPresence::visible(),
             lock_enter_gen: 0,
@@ -90,7 +87,7 @@ impl AppLockState {
             lock_after_configure: false,
             pending: false,
             biometric_available: false,
-            biometric_check_pending: false,
+            biometric_probe_started: false,
             current_password: String::new(),
             new_password: String::new(),
             confirm_password: String::new(),
@@ -100,16 +97,15 @@ impl AppLockState {
         }
     }
 
-    fn set_locked(&mut self, locked: bool) -> std::io::Result<()> {
-        // The marker contains no credentials and must be durable before the UI
-        // changes state, even if the process exits without running shutdown.
+    fn publish_marker(
+        path: &Path,
+        locked: bool,
+    ) -> std::io::Result<oxideterm_atomic_file::Published> {
         if locked {
-            oxideterm_atomic_file::durable_write(&self.marker_path, b"")?;
+            oxideterm_atomic_file::publish(path, b"")
         } else {
-            oxideterm_atomic_file::durable_remove(&self.marker_path)?;
+            oxideterm_atomic_file::publish_removal(path)
         }
-        self.locked = locked;
-        Ok(())
     }
 
     fn clear_passwords(&mut self) {
@@ -158,19 +154,68 @@ impl Drop for AppLockState {
 }
 
 impl WorkspaceApp {
+    pub(super) fn inspect_app_lock_configuration(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let store = self.app_lock.store.clone();
+        let task = self
+            .forwarding_runtime
+            .handle()
+            .spawn_blocking(move || store.is_configured());
+        cx.spawn_in(window, async move |weak, cx| {
+            let result = task.await;
+            let _ = weak.update_in(cx, |this, window, cx| {
+                this.app_lock.configuration_pending = false;
+                match result {
+                    Ok(Ok(configured)) => this.app_lock.configured = configured,
+                    _ if this.app_lock.error.is_none() => {
+                        this.app_lock.error =
+                            Some("settings_view.general.app_lock_unavailable".to_string())
+                    }
+                    _ => {}
+                }
+                if std::mem::take(&mut this.app_lock.lock_after_configure) {
+                    this.activate_app_lock(window, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(in crate::workspace) fn activate_app_lock(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.app_lock.pending || self.app_lock.locked || self.app_lock.dialog.is_some() {
+            return;
+        }
+        if self.app_lock.configuration_pending {
+            self.app_lock.lock_after_configure = true;
+            return;
+        }
         if !self.app_lock.configured {
             self.open_app_lock_dialog(AppLockDialog::Configure, true, window, cx);
             return;
         }
-        if !self.begin_app_lock(cx) {
-            cx.notify();
-            return;
-        }
+        self.enter_app_lock(cx);
+        self.focus_app_lock_screen(window, cx);
+    }
+
+    fn enter_app_lock(&mut self, cx: &mut Context<Self>) {
+        // Close admission immediately, before the worker can block on disk.
+        self.set_app_lock_admission(true);
+        self.app_lock.unlock_exiting = false;
+        self.app_lock.unlock_anim_started = None;
+        self.app_lock.unlock_presence.reopen();
+        self.app_lock.lock_enter_gen = self.app_lock.lock_enter_gen.wrapping_add(1);
+        self.app_lock.lock_anim_started =
+            (self.tokens.motion.enabled && self.tokens.motion.spatial_enabled).then(Instant::now);
+        self.app_lock.error_shake_gen = 0;
+        self.persist_app_lock(true, cx);
 
         // Locking releases forwarded input before sensitive surfaces stop rendering,
         // preventing a held key or mouse button from remaining active remotely.
@@ -196,68 +241,74 @@ impl WorkspaceApp {
         self.clear_workspace_tooltip("activity-app-lock", cx);
         self.clear_app_lock_input_state();
         self.app_lock.error = None;
-        self.focus_app_lock_screen(window, cx);
         // Detached tab windows share the workspace lock state but own separate render roots.
         cx.refresh_windows();
     }
 
-    fn persist_app_lock(&mut self, locked: bool, cx: &App) -> bool {
-        {
-            let admission = self.public_mcp.admission();
-            let mut suspended = admission.lock();
-            if self.app_lock.set_locked(locked).is_ok() {
-                *suspended = locked;
-                return true;
-            }
-        }
-        self.app_lock.error = Some(APP_LOCK_STATE_UNAVAILABLE.to_string());
-        if locked {
-            self.push_workspace_notice(
-                TerminalNotice {
-                    title: self.i18n.t(APP_LOCK_STATE_UNAVAILABLE),
-                    description: None,
-                    status_text: None,
-                    progress: None,
-                    variant: TerminalNoticeVariant::Warning,
-                },
-                cx,
-            );
-        }
-        false
+    fn set_app_lock_admission(&mut self, locked: bool) {
+        let admission = self.public_mcp.admission();
+        let mut suspended = admission.lock();
+        self.app_lock.locked = locked;
+        *suspended = locked;
     }
 
-    fn begin_app_lock(&mut self, cx: &App) -> bool {
-        let was_locked = self.app_lock.locked;
-        let audit = oxideterm_audit::AuditOperation::begin(
-            oxideterm_audit::AuditCategory::Security,
-            "app_lock",
-            None,
-            None,
-        );
-        let persisted = self.persist_app_lock(true, cx);
-        if persisted && !was_locked {
-            self.app_lock.unlock_exiting = false;
-            self.app_lock.unlock_anim_started = None;
-            self.app_lock.unlock_presence.reopen();
-            self.app_lock.lock_enter_gen = self.app_lock.lock_enter_gen.wrapping_add(1);
-            self.app_lock.lock_anim_started = (self.tokens.motion.enabled
-                && self.tokens.motion.spatial_enabled)
-                .then(Instant::now);
-            self.app_lock.error_shake_gen = 0;
-        }
-        audit.finish(
-            if !persisted {
-                oxideterm_audit::AuditOutcome::Failed
-            } else if was_locked {
-                oxideterm_audit::AuditOutcome::Unchanged
-            } else {
-                oxideterm_audit::AuditOutcome::Succeeded
-            },
-            oxideterm_audit::AuditEvidence::Lifecycle,
-            None,
-            None,
-        );
-        persisted
+    fn persist_app_lock(&mut self, locked: bool, cx: &mut Context<Self>) {
+        self.app_lock.pending = true;
+        let path = self.app_lock.marker_path.clone();
+        let task = self.forwarding_runtime.handle().spawn_blocking(move || {
+            let audit = locked.then(|| {
+                oxideterm_audit::AuditOperation::begin(
+                    oxideterm_audit::AuditCategory::Security,
+                    "app_lock",
+                    None,
+                    None,
+                )
+            });
+            let result = AppLockState::publish_marker(&path, locked)
+                .map(|published| published.into_result().is_ok());
+            if let Some(audit) = audit {
+                audit.finish(
+                    if matches!(result, Ok(true)) {
+                        oxideterm_audit::AuditOutcome::Succeeded
+                    } else {
+                        oxideterm_audit::AuditOutcome::Failed
+                    },
+                    oxideterm_audit::AuditEvidence::Lifecycle,
+                    None,
+                    None,
+                );
+            }
+            result
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            let _ = weak.update(cx, |this, cx| {
+                this.app_lock.pending = false;
+                // A directory sync failure cannot undo a published removal. A failure
+                // before removal leaves the workspace locked and admission closed.
+                if !locked && matches!(result, Ok(Ok(_))) {
+                    this.set_app_lock_admission(false);
+                    this.complete_app_unlock(cx);
+                }
+                if !matches!(result, Ok(Ok(true))) {
+                    if this.app_lock.locked {
+                        this.app_lock.error = Some(APP_LOCK_STATE_UNAVAILABLE.to_string());
+                    }
+                    this.push_workspace_notice(
+                        TerminalNotice {
+                            title: this.i18n.t(APP_LOCK_STATE_UNAVAILABLE),
+                            description: None,
+                            status_text: None,
+                            progress: None,
+                            variant: TerminalNoticeVariant::Warning,
+                        },
+                        cx,
+                    );
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(super) fn focus_app_lock_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -275,6 +326,9 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.app_lock.configuration_pending || self.app_lock.pending || self.app_lock.locked {
+            return;
+        }
         self.clear_app_lock_input_state();
         self.app_lock.dialog = Some(dialog);
         self.app_lock.lock_after_configure = lock_after_configure;
@@ -447,12 +501,16 @@ impl WorkspaceApp {
                         this.app_lock.configured = dialog != AppLockDialog::Remove;
                         this.app_lock.dialog = None;
                         this.app_lock.lock_after_configure = false;
-                        this.clear_app_lock_input_state();
-                        if should_lock && this.begin_app_lock(cx) {
-                            this.suspend_public_mcp_runtime(cx);
-                            this.focused_settings_input =
-                                Some(SettingsInput::AppLockCurrentPassword);
+                        if should_lock {
+                            this.enter_app_lock(cx);
+                            this.focus_settings_input(
+                                SettingsInput::AppLockCurrentPassword,
+                                String::new(),
+                                cx,
+                            );
                             this.refresh_app_lock_biometric_availability(cx);
+                        } else {
+                            this.clear_app_lock_input_state();
                         }
                         cx.refresh_windows();
                     }
@@ -524,7 +582,7 @@ impl WorkspaceApp {
             let _ = weak.update(cx, |this, cx| {
                 this.app_lock.pending = false;
                 match result {
-                    Ok(true) => this.finish_app_unlock(cx),
+                    Ok(true) => this.persist_app_lock(false, cx),
                     Ok(false) => {
                         this.register_app_lock_failure(cx);
                     }
@@ -587,7 +645,7 @@ impl WorkspaceApp {
             let _ = weak.update(cx, |this, cx| {
                 this.app_lock.pending = false;
                 match result {
-                    Ok(BiometricOutcome::Verified) => this.finish_app_unlock(cx),
+                    Ok(BiometricOutcome::Verified) => this.persist_app_lock(false, cx),
                     Ok(BiometricOutcome::Canceled) => {
                         // Cancellation is not an authentication failure; password remains ready.
                     }
@@ -612,10 +670,9 @@ impl WorkspaceApp {
         .detach();
     }
 
-    fn finish_app_unlock(&mut self, cx: &mut Context<Self>) {
-        if !self.persist_app_lock(false, cx) {
-            return;
-        }
+    fn complete_app_unlock(&mut self, cx: &mut Context<Self>) {
+        self.app_lock.biometric_available = false;
+        self.app_lock.biometric_probe_started = false;
         self.app_lock.failed_attempts = 0;
         self.app_lock.retry_at = None;
         self.app_lock.lock_anim_started = None;
@@ -663,17 +720,20 @@ impl WorkspaceApp {
     }
 
     fn refresh_app_lock_biometric_availability(&mut self, cx: &mut Context<Self>) {
-        if self.app_lock.biometric_check_pending {
+        if self.app_lock.biometric_probe_started {
             return;
         }
         self.app_lock.biometric_available = false;
-        self.app_lock.biometric_check_pending = true;
+        self.app_lock.biometric_probe_started = true;
+        let generation = self.app_lock.lock_enter_gen;
         let runtime = self.forwarding_runtime.handle().clone();
         cx.spawn(async move |weak, cx| {
             // Windows availability is a WinRT async operation; keep it off the GPUI thread.
             let availability = runtime.spawn_blocking(biometric_availability).await;
             let _ = weak.update(cx, |this, cx| {
-                this.app_lock.biometric_check_pending = false;
+                if !this.app_lock.locked || this.app_lock.lock_enter_gen != generation {
+                    return;
+                }
                 this.app_lock.biometric_available =
                     matches!(availability, Ok(BiometricAvailability::Available));
                 cx.notify();
@@ -807,7 +867,7 @@ impl WorkspaceApp {
     pub(super) fn settings_app_lock_state(&self) -> (bool, bool, Option<String>) {
         (
             self.app_lock.configured,
-            self.app_lock.pending,
+            self.app_lock.pending || self.app_lock.configuration_pending,
             self.app_lock.error.clone(),
         )
     }
@@ -1156,16 +1216,22 @@ mod tests {
             .set_password(Zeroizing::new("test-only-app-password".into()))
             .unwrap();
 
-        let mut state = AppLockState::load(store.clone(), &settings);
-        assert!(state.configured);
+        let state = AppLockState::load(store.clone(), &settings);
+        assert!(store.is_configured().unwrap());
         assert!(!state.locked, "configuring a password alone does not lock");
-        state.set_locked(true).unwrap();
+        AppLockState::publish_marker(&state.marker_path, true)
+            .unwrap()
+            .into_result()
+            .unwrap();
         assert_eq!(std::fs::read(&state.marker_path).unwrap(), b"");
         drop(state);
 
-        let mut reopened = AppLockState::load(store.clone(), &settings);
+        let reopened = AppLockState::load(store.clone(), &settings);
         assert!(reopened.locked, "a new workspace must start locked");
-        reopened.set_locked(false).unwrap();
+        AppLockState::publish_marker(&reopened.marker_path, false)
+            .unwrap()
+            .into_result()
+            .unwrap();
         assert!(!AppLockState::load(store, &settings).locked);
     }
 
@@ -1182,6 +1248,7 @@ mod tests {
             store: AppLockStore::new(),
             marker_path: PathBuf::new(),
             configured: true,
+            configuration_pending: false,
             locked: false,
             unlock_presence: oxideterm_gpui_ui::motion::ExitPresence::visible(),
             lock_enter_gen: 0,
@@ -1193,7 +1260,7 @@ mod tests {
             lock_after_configure: false,
             pending: false,
             biometric_available: false,
-            biometric_check_pending: false,
+            biometric_probe_started: false,
             current_password: "current-secret".into(),
             new_password: String::new(),
             confirm_password: String::new(),

@@ -127,13 +127,15 @@ mod platform {
             context
         };
 
-        let outcome = receiver
-            .recv()
-            .context("macOS biometric authentication response channel closed")?;
-        // The evaluation callback has completed, so the context can no longer outlive Rust state.
+        let outcome = receiver.recv_timeout(std::time::Duration::from_secs(120));
         unsafe {
+            if outcome.is_err() {
+                let _: () = msg_send![context, invalidate];
+            }
             let _: () = msg_send![context, release];
         }
+        let outcome =
+            outcome.context("macOS biometric authentication was interrupted or timed out")?;
         Ok(outcome)
     }
 }
@@ -154,7 +156,25 @@ mod platform {
         },
     };
     use windows_core::HSTRING;
-    use windows_future::IAsyncOperation;
+    use windows_future::{AsyncOperationCompletedHandler, IAsyncOperation};
+    fn wait_for<T: windows_core::RuntimeType + 'static>(
+        op: IAsyncOperation<T>,
+        seconds: u64,
+    ) -> Result<T> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        op.SetCompleted(&AsyncOperationCompletedHandler::new(move |_, _| {
+            let _ = tx.send(());
+            Ok(())
+        }))?;
+        if rx
+            .recv_timeout(std::time::Duration::from_secs(seconds))
+            .is_err()
+        {
+            let _ = op.Cancel();
+            anyhow::bail!("Windows Hello operation timed out");
+        }
+        Ok(op.GetResults()?)
+    }
 
     struct WinRtApartment {
         initialized_here: bool,
@@ -197,8 +217,11 @@ mod platform {
         if windows_core::factory::<UserConsentVerifier, IUserConsentVerifierInterop>().is_err() {
             return BiometricAvailability::Unavailable;
         }
-        match UserConsentVerifier::CheckAvailabilityAsync().and_then(|operation| operation.get()) {
-            Ok(UserConsentVerifierAvailability::Available) => BiometricAvailability::Available,
+        match UserConsentVerifier::CheckAvailabilityAsync()
+            .ok()
+            .and_then(|operation| wait_for(operation, 10).ok())
+        {
+            Some(UserConsentVerifierAvailability::Available) => BiometricAvailability::Available,
             _ => BiometricAvailability::Unavailable,
         }
     }
@@ -220,9 +243,8 @@ mod platform {
             )
         }
         .context("failed to start Windows Hello verification")?;
-        let result = operation
-            .get()
-            .context("Windows Hello verification did not complete")?;
+        let result =
+            wait_for(operation, 120).context("Windows Hello verification did not complete")?;
         Ok(match result {
             UserConsentVerificationResult::Verified => BiometricOutcome::Verified,
             UserConsentVerificationResult::Canceled => BiometricOutcome::Canceled,
